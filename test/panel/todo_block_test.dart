@@ -26,7 +26,7 @@ import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_filter_menu.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerAddTask, TrackerTaskType, trackerTabPath;
+    show TrackerAddTask, TrackerRef, TrackerTaskType, trackerTabPath;
 import 'package:saqlume/tracker/tracker_rows.dart';
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -2089,7 +2089,7 @@ void main() {
       WidgetTester tester,
       Map<String, Object?> Function(Map<String, Object?> payload) answer, {
       bool Function(String path, {int? line})? tab,
-      void Function(String project, int number)? item,
+      void Function(String project, TrackerRef item)? item,
     }) async {
       Directory('$project/.git').createSync();
       Directory('$project/.tracker').createSync();

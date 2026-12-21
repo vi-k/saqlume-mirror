@@ -207,7 +207,7 @@ extension LiveHelperDaemon {
         }
         return await askWindowToSay(
             RoutineSay(
-                project: project, number: telling.number, run: telling.run, holder: value,
+                project: project, owner: .task(telling.number), run: telling.run, holder: value,
                 process: process, text: telling.text))
     }
 

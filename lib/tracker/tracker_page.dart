@@ -1107,8 +1107,11 @@ String? _placeNoted(
   return null;
 }
 
+/// A run's end: its id after its routine's key, `mail-4`, or, a run begun
+/// before routines went apart, after its number, `84-4` (task 426).
 final _runEnded = RegExp(
-  r'^run (\d+-\d+) (found|stopped|failed):(?: (.*))?$',
+  r'^run ((?:\d+|[a-z][a-z0-9]*(?:-[a-z0-9]+)*)-\d+) '
+  r'(found|stopped|failed):(?: (.*))?$',
   dotAll: true,
 );
 

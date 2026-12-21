@@ -16,7 +16,7 @@ final class RoutineBookAwayTests: XCTestCase {
         next: Date? = nil, run: RoutineRunState? = nil, runs: Int = 4, limit: Int = 3600
     ) -> RoutineTask {
         var task = RoutineTask(
-            number: 152, status: status, rule: .every(seconds: 1800), next: next ?? t0,
+            key: .of("models"), status: status, rule: .every(seconds: 1800), next: next ?? t0,
             runner: runner, limit: limit, run: run, runs: runs)
         task.whenAway = away
         return task
@@ -36,7 +36,7 @@ final class RoutineBookAwayTests: XCTestCase {
 
     private func run(
         _ phase: RoutinePhase, by: RoutineTrigger = .schedule, due: Double = 0,
-        started: Double = 0, phaseStarted: Double = 0, id: String = "152-5"
+        started: Double = 0, phaseStarted: Double = 0, id: String = "models-5"
     ) -> RoutineRunState {
         RoutineRunState(
             id: id, by: by, due: at(due), started: at(started), phase: phase, phaseStarted: at(phaseStarted))
@@ -140,7 +140,7 @@ final class RoutineBookAwayTests: XCTestCase {
             return XCTFail("not a failure")
         }
         XCTAssertEqual(failure.why, RoutineWhy.commandChanged.rawValue)
-        XCTAssertEqual(failure.begin.run.id, "152-5")
+        XCTAssertEqual(failure.begin.run.id, "models-5")
         XCTAssertFalse(failure.killCommand)
         guard case .fail(let owner)? = RoutineBook.startNow(waiting, by: .owner, world(41, gate: .ownerHere, print: false)) else {
             return XCTFail("not a failure")
@@ -158,7 +158,7 @@ final class RoutineBookAwayTests: XCTestCase {
     func testRunNowOnAWaitingRunStartsItWithTheGateShut() {
         let waiting = task(run: run(.away, started: 0.5, phaseStarted: 0.5), runs: 5)
         let begin = begun(RoutineBook.startNow(waiting, by: .owner, world(10, gate: .ownerHere)))
-        XCTAssertEqual(begin?.run.id, "152-5")
+        XCTAssertEqual(begin?.run.id, "models-5")
         XCTAssertEqual(begin?.run.by, .owner)
         XCTAssertEqual(begin?.run.phase, .command)
         XCTAssertEqual(begin?.runs, 5)
@@ -198,14 +198,14 @@ final class RoutineBookAwayTests: XCTestCase {
             XCTAssertEqual(finish?.line.outcome, .nothing)
             XCTAssertEqual(finish?.line.why, why.rawValue)
             XCTAssertEqual(finish?.line.interrupted, 1)
-            XCTAssertEqual(finish?.line.log, "152-5")
+            XCTAssertEqual(finish?.line.log, "models-5")
             XCTAssertEqual(finish?.noted, false, "no feed, no banner")
             XCTAssertNil(finish?.next)
             XCTAssertNil(finish?.line.next)
             XCTAssertEqual(finish?.status, .open)
             XCTAssertEqual(finish?.then, RoutineBegin(
                 run: RoutineRunState(
-                    id: "152-6", by: .schedule, due: t0, started: at(9), phase: .away, phaseStarted: at(9)),
+                    id: "models-6", by: .schedule, due: t0, started: at(9), phase: .away, phaseStarted: at(9)),
                 runs: 6, missed: nil))
         }
     }
@@ -234,14 +234,14 @@ final class RoutineBookAwayTests: XCTestCase {
                 interrupted: interrupted)
         }
         let history = [
-            line("152-1", .nothing), line("152-2", .nothing, interrupted: 1),
-            line("152-3", .missed), line("152-4", .nothing, interrupted: 2),
+            line("models-1", .nothing), line("models-2", .nothing, interrupted: 1),
+            line("models-3", .missed), line("models-4", .nothing, interrupted: 2),
         ]
         XCTAssertEqual(
             RoutineBook.interrupted(going, why: .ownerBack, history: history, at: at(9), zone: zone)?.line.interrupted,
             3)
         XCTAssertEqual(
-            RoutineBook.interrupted(going, why: .ownerBack, history: history + [line("152-5", .nothing)], at: at(9), zone: zone)?.line.interrupted,
+            RoutineBook.interrupted(going, why: .ownerBack, history: history + [line("models-5", .nothing)], at: at(9), zone: zone)?.line.interrupted,
             1)
     }
 
@@ -272,8 +272,8 @@ final class RoutineBookAwayTests: XCTestCase {
 
     func testAHeaderWithTheConditionReadsAsATaskThatWaits() {
         let doc = TrackerFormat.parse("---\nstatus: open\nrunner: command\nwhen: away\n---\n")
-        XCTAssertEqual(RoutineTask(doc, number: 1)?.whenAway, true)
+        XCTAssertEqual(RoutineTask(doc, key: .of("tools"))?.whenAway, true)
         let plain = TrackerFormat.parse("---\nstatus: open\nrunner: command\n---\n")
-        XCTAssertEqual(RoutineTask(plain, number: 1)?.whenAway, false)
+        XCTAssertEqual(RoutineTask(plain, key: .of("tools"))?.whenAway, false)
     }
 }

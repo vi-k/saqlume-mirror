@@ -106,7 +106,7 @@ void main() {
         stoodAt: DateTime.utc(2026, 8, 20),
         routine: const LoadRunRoutine(
           project: '/p',
-          number: 349,
+          key: 'models-full',
           title: 'Models',
         ),
       ),
@@ -116,8 +116,8 @@ void main() {
     expect(find.textContaining('Сессию это не останавливает'), findsNothing);
     expect(
       find.text(
-        'Запуск задачи #349 на этом кончится. Сама задача останется '
-        'в расписании.',
+        'Запуск сценария @models-full на этом кончится. Сам сценарий '
+        'останется в расписании.',
       ),
       findsOneWidget,
     );
@@ -142,7 +142,7 @@ void main() {
         heldSince: DateTime.utc(2026, 8, 20),
         routine: const LoadRunRoutine(
           project: '/p',
-          number: 349,
+          key: 'models-full',
           title: 'Models',
         ),
       ),

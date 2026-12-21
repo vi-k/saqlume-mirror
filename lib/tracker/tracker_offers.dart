@@ -629,7 +629,6 @@ const trackerRefusals = {
   'tracker_release_has_tasks',
   'tracker_offer_decided',
   'tracker_not_routine',
-  'tracker_is_routine',
   'owner_only',
   'invalid_response',
 };
@@ -665,6 +664,10 @@ const trackerRoutineRefusals = {
   'routine_once_is_rule',
   'routine_once_needs_time',
   'routine_not_once',
+  // A routine's key the owner wrote (task 426).
+  'tracker_routine_bad_key',
+  'tracker_routine_key_reserved',
+  'tracker_routine_key_taken',
 };
 
 /// One open offer the dialog asks of: the item's number, the offer's, its
@@ -765,7 +768,7 @@ Future<TrackerOffersFirst> _decideOffersOf(
     // does not read says the offers by their numbers.
     final notes = <int, TrackerOffer>{};
     try {
-      final task = await book.task(project, item.number);
+      final task = await book.task(project, item.ref);
       for (final offer in trackerOffersOf(task)) {
         notes[offer.offer.number] = offer.offer;
       }

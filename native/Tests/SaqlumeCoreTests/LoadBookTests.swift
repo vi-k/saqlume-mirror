@@ -438,7 +438,7 @@ final class LoadBookTests: XCTestCase {
         LoadAsk(
             label: label, command: ["models"], cwd: "/w", session: nil,
             root: ProcessIdentity(pid: 10, startTime: 10, uid: 501), loadClass: idle ? .idle : .default,
-            routine: run.map { LoadRoutine(project: "/p", number: 1, title: "t", run: $0, away: idle) }, pauses: true)
+            routine: run.map { LoadRoutine(project: "/p", key: .of("tools"), title: "t", run: $0, away: idle) }, pauses: true)
     }
 
     /// Puts a request of [asked] on a place.

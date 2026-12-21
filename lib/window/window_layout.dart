@@ -22,6 +22,9 @@ import '../panel/block_colour.dart';
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
 import '../tracker/tracker_model.dart'
     show
+        TrackerNumber,
+        TrackerRef,
+        TrackerRoutineKey,
         TrackerTaskType,
         isTrackerTab,
         trackerNewTabOf,
@@ -225,6 +228,7 @@ final class WindowLayout {
     Set<String> trackerAllReleases = const {},
     Set<String> trackerArchiveByNumber = const {},
     Set<String> trackerRoutinePausedShown = const {},
+    Set<String> trackerRoutineClosedShown = const {},
     Map<String, List<String>> todoFolded = const {},
     Map<String, Set<int>> trackerFolded = const {},
     Map<String, Set<int>> trackerClosedShown = const {},
@@ -278,6 +282,7 @@ final class WindowLayout {
       trackerAllReleases: trackerAllReleases,
       trackerArchiveByNumber: trackerArchiveByNumber,
       trackerRoutinePausedShown: trackerRoutinePausedShown,
+      trackerRoutineClosedShown: trackerRoutineClosedShown,
       todoFolded: todoFolded,
       trackerFolded: trackerFolded,
       trackerClosedShown: trackerClosedShown,
@@ -326,6 +331,7 @@ final class WindowLayout {
     required this.trackerAllReleases,
     required this.trackerArchiveByNumber,
     required this.trackerRoutinePausedShown,
+    required this.trackerRoutineClosedShown,
     required this.todoFolded,
     required this.trackerFolded,
     required this.trackerClosedShown,
@@ -562,6 +568,11 @@ final class WindowLayout {
   /// ([trackerClosedShown]): «периодические задачи на паузе пусть
   /// отдельной сворачиваемой группой как закрытые в эпике» (the owner).
   final Set<String> trackerRoutinePausedShown;
+
+  /// The projects whose closed routines stand unfolded under their row
+  /// «Closed · N» in the block «Routines», under «Paused · N» (task 426):
+  /// folded unless here.
+  final Set<String> trackerRoutineClosedShown;
 
   /// The words of the folded sections of each task file, by its path: the
   /// owner's word of 2026-10-31, «сделать разделы». A section renamed is
@@ -911,6 +922,7 @@ final class WindowLayout {
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
+    trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -966,6 +978,7 @@ final class WindowLayout {
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
+    trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1166,6 +1179,7 @@ final class WindowLayout {
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
+    trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1214,6 +1228,7 @@ final class WindowLayout {
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
+    trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1263,6 +1278,7 @@ final class WindowLayout {
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
+    trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1311,6 +1327,7 @@ final class WindowLayout {
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
+    trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1371,6 +1388,17 @@ final class WindowLayout {
       copyWith(
         trackerRoutinePausedShown: Set.unmodifiable({
           for (final kept in trackerRoutinePausedShown)
+            if (kept != project) kept,
+          if (shown) project,
+        }),
+      );
+
+  /// [project]'s closed routines [shown] under their row or folded
+  /// ([trackerRoutineClosedShown]).
+  WindowLayout withTrackerRoutineClosedShown(String project, bool shown) =>
+      copyWith(
+        trackerRoutineClosedShown: Set.unmodifiable({
+          for (final kept in trackerRoutineClosedShown)
             if (kept != project) kept,
           if (shown) project,
         }),
@@ -1809,6 +1837,19 @@ final class WindowLayout {
   WindowLayout withItemPageClosed(String path) =>
       _withFileTabs(trackerPageKey(path), null);
 
+  /// The tracker's tabs at the paths [moves] names, each from its old path
+  /// to its new, in every row it is open in: a routine's from its number to
+  /// its key (task 426). A tab at the new path already keeps its own.
+  WindowLayout withTrackerTabsRenamed(Map<String, String> moves) {
+    var next = this;
+    for (final key in fileTabs.keys) {
+      for (final MapEntry(key: from, value: to) in moves.entries) {
+        next = next.withFileRenamed(key, from, to);
+      }
+    }
+    return next;
+  }
+
   /// The tracker's tab [path] moved from the row or page [from] to [to],
   /// last there, not shown: a task gone to another epic (task 125). The
   /// same layout when [from] has no such tab.
@@ -2168,6 +2209,7 @@ final class WindowLayout {
     Set<String>? trackerAllReleases,
     Set<String>? trackerArchiveByNumber,
     Set<String>? trackerRoutinePausedShown,
+    Set<String>? trackerRoutineClosedShown,
     Map<String, List<String>>? todoFolded,
     Map<String, Set<int>>? trackerFolded,
     Map<String, Set<int>>? trackerClosedShown,
@@ -2219,6 +2261,8 @@ final class WindowLayout {
           trackerArchiveByNumber ?? this.trackerArchiveByNumber,
       trackerRoutinePausedShown:
           trackerRoutinePausedShown ?? this.trackerRoutinePausedShown,
+      trackerRoutineClosedShown:
+          trackerRoutineClosedShown ?? this.trackerRoutineClosedShown,
       todoFolded: todoFolded ?? this.todoFolded,
       trackerFolded: trackerFolded ?? this.trackerFolded,
       trackerClosedShown: trackerClosedShown ?? this.trackerClosedShown,
@@ -2276,6 +2320,8 @@ final class WindowLayout {
       'tracker_archive_by_number': [...trackerArchiveByNumber]..sort(),
     if (trackerRoutinePausedShown.isNotEmpty)
       'tracker_routine_paused_shown': [...trackerRoutinePausedShown]..sort(),
+    if (trackerRoutineClosedShown.isNotEmpty)
+      'tracker_routine_closed_shown': [...trackerRoutineClosedShown]..sort(),
     if (todoFolded.isNotEmpty) 'todo_folded': todoFolded,
     if (trackerFolded.isNotEmpty)
       'tracker_folded': {
@@ -2623,6 +2669,10 @@ final class WindowLayout {
             case final List stored)
           ...stored.whereType<String>(),
       }),
+      trackerRoutineClosedShown: Set.unmodifiable({
+        if (value['tracker_routine_closed_shown'] case final List stored)
+          ...stored.whereType<String>(),
+      }),
       todoFolded: Map.unmodifiable({
         if (value['todo_folded'] case final Map stored)
           for (final MapEntry(key: file, value: words) in stored.entries)
@@ -2867,16 +2917,39 @@ final class SessionPanes {
     if (offersShown case final shown?)
       'offers_shown': {
         'project': shown.project,
-        'item': shown.item,
+        ..._offerItemJson(shown.item),
         'offer': shown.offer,
       },
     if (offersChosen case final chosen?)
       'offers_chosen': {
         'project': chosen.project,
-        'item': chosen.item,
+        ..._offerItemJson(chosen.item),
         'offer': chosen.offer,
         'stage': ?offersChosenStage,
       },
+  };
+
+  /// An offer's item as the file writes it: `item`, a number, or a
+  /// routine's `routine`, its key (task 426).
+  static Map<String, Object> _offerItemJson(TrackerRef item) => switch (item) {
+    TrackerNumber(:final value) => {'item': value},
+    TrackerRoutineKey(:final value) => {'routine': value},
+  };
+
+  static SessionOfferKey? _offerKeyOf(Object? value) => switch (value) {
+    {
+      'project': final String project,
+      'routine': final String key,
+      'offer': final int offer,
+    } =>
+      (project: project, item: TrackerRoutineKey(key), offer: offer),
+    {
+      'project': final String project,
+      'item': final int item,
+      'offer': final int offer,
+    } =>
+      (project: project, item: TrackerNumber(item), offer: offer),
+    _ => null,
   };
 
   /// What was written; a filter or a view this build does not know is
@@ -2893,24 +2966,8 @@ final class SessionPanes {
           .where((known) => known.name == view)
           .firstOrNull,
       offersOpen: value['offers_open'] == true,
-      offersShown: switch (value['offers_shown']) {
-        {
-          'project': final String project,
-          'item': final int item,
-          'offer': final int offer,
-        } =>
-          (project: project, item: item, offer: offer),
-        _ => null,
-      },
-      offersChosen: switch (value['offers_chosen']) {
-        {
-          'project': final String project,
-          'item': final int item,
-          'offer': final int offer,
-        } =>
-          (project: project, item: item, offer: offer),
-        _ => null,
-      },
+      offersShown: _offerKeyOf(value['offers_shown']),
+      offersChosen: _offerKeyOf(value['offers_chosen']),
       offersChosenStage: switch (value['offers_chosen']) {
         {'stage': final String stage} => stage,
         _ => null,

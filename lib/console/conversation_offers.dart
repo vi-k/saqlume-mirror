@@ -18,7 +18,7 @@ import '../tracker/tracker_edits.dart';
 import '../tracker/tracker_feed.dart' show TrackerActionWord;
 import '../tracker/tracker_grid.dart';
 import '../tracker/tracker_model.dart'
-    show TrackerChange, TrackerEditDecision, TrackerOfferDecision;
+    show TrackerChange, TrackerEditDecision, TrackerOfferDecision, TrackerRef;
 import '../tracker/tracker_offers.dart';
 import '../tracker/tracker_questions.dart' show trackerQuestionPresses;
 import '../tracker/tracker_session_offers.dart';
@@ -68,7 +68,7 @@ abstract interface class SessionOffers implements Listenable {
   TrackerAnswerTyped typed(SessionOffer offer);
 
   /// Opens the tab of item [item] of [project], as `#12` on the page does.
-  void open(String project, int item);
+  void open(String project, TrackerRef item);
 
   /// Whose they are, the session's row: History's drawer hands the block
   /// on to another session's, whose tabs stand in an order of their own
@@ -130,8 +130,8 @@ int consoleTabsLines(List<String> labels, int columns) {
 /// A tab's label: `#<item>/<offer>`; `#<item>` of an acceptance.
 String offerTabLabel(SessionOffer offer) =>
     offer.kind == SessionOfferKind.acceptance
-    ? '#${offer.item}'
-    : '#${offer.item}/${offer.offer}';
+    ? offer.item.written
+    : '${offer.item.written}/${offer.offer}';
 
 /// The title of [offer]'s tab: its note's, or «Finding 1» or «Question 1»
 /// while the feed is not read; the stage an acceptance is of.
@@ -174,7 +174,7 @@ String offerFrom(AppLocalizations words, SessionOffer offer) {
       null => words.conversationEditOf(title),
     },
   };
-  return '#${offer.item} $from'
+  return '${offer.item.written} $from'
       '${offer.optional ? ' · ${words.trackerQuestionOptional}' : ''}';
 }
 
@@ -835,7 +835,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
       Act(
         OwnerAction.offerAnswer,
         place: WayPlace.conversation,
-        item: offer.item,
+        item: offer.item.number,
         what: ActOf.finding,
         to: decision,
       ),
@@ -860,7 +860,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
         Act(
           OwnerAction.offerAnswer,
           place: WayPlace.conversation,
-          item: offer.item,
+          item: offer.item.number,
           what: ActOf.edit,
           to: decision,
         ),
@@ -877,7 +877,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
       Act(
         OwnerAction.itemAnswer,
         place: WayPlace.conversation,
-        item: offer.item,
+        item: offer.item.number,
         option: option,
       ),
       said,
@@ -934,7 +934,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
             Act(
               OwnerAction.itemStage,
               place: WayPlace.conversation,
-              item: offer.item,
+              item: offer.item.number,
               what: press == TrackerAcceptance.accept
                   ? ActOf.accept
                   : ActOf.acceptSkip,
@@ -998,7 +998,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
       };
       final said = offer.kind == SessionOfferKind.question
           ? '? $title → $label'
-          : '✓ $label · #${offer.item} «$title»';
+          : '✓ $label · ${offer.item.written} «$title»';
       _hold(row, offer, said, send);
       return;
     }
@@ -1260,14 +1260,16 @@ class _ConversationOffersState extends State<ConversationOffers> {
       ),
     );
     _itemLink.onTap = () => widget.offers.open(offer.project, offer.item);
-    final number = '#${offer.item}';
+    final number = offer.item.written;
     final from = consoleWrap(offerFrom(words, offer), wide);
     final verdict = offerVerdictLines(words, offer, wide);
     final presses = offerPressLines(words, offer, wide);
     final labels = [for (final each in offers) offerTabLabel(each)];
     final tabKeys = <String>[];
     for (final (index, each) in offers.indexed) {
-      final key = '${each.item}-${each.offer}';
+      // A task's tab by its number as before task 426, a routine's by
+      // `@key`.
+      final key = '${each.item.number ?? each.item.written}-${each.offer}';
       tabKeys.add(tabKeys.contains(key) ? '$key-$index' : key);
     }
     // What stands whatever the text, in lines: the text gives way first,

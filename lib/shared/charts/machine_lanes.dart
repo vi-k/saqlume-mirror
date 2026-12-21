@@ -42,11 +42,10 @@ enum MachineChartKind {
   swap;
 
   /// Whether the window draws it on the system it answers: on Linux the
-  /// helper reads neither the lid nor the name servers yet (task 421).
+  /// helper does not read the lid yet (task 421).
   bool get shown => switch (this) {
     lid => lidShown,
-    network => networkShown,
-    thermal || swap => true,
+    thermal || network || swap => true,
   };
 
   String label(AppLocalizations words) => switch (this) {
@@ -69,7 +68,10 @@ enum MachineChartKind {
           ? words.machineRowThermalExplanationLinux
           : words.machineRowThermalExplanation,
     lid => words.machineRowLidExplanation,
-    network => words.machineRowNetworkExplanation,
+    network =>
+      keysAreLinux
+          ? words.machineRowNetworkExplanationLinux
+          : words.machineRowNetworkExplanation,
     swap =>
       keysAreLinux
           ? words.machineRowSwapExplanationLinux

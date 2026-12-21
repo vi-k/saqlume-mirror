@@ -765,6 +765,22 @@ final class NativeControl {
     }
   }
 
+  /// Linux: Plasma's keyboard layouts as XKB names, `layout`, `variant`,
+  /// `options` and `model`, and the one it has now, `group` (-1 without
+  /// Plasma), for the html tab's page to type in (task 410). Null from the
+  /// Mac's host, or one too old to be asked.
+  Future<Map<Object?, Object?>?> keyboardLayouts() async {
+    try {
+      return await _channel.invokeMapMethod<Object?, Object?>(
+        'keyboardLayouts',
+      );
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   /// How soon a second press is a double click, as this Mac's owner set it
   /// in System Settings (`NSEvent.doubleClickInterval`); null from a host
   /// too old to be asked.

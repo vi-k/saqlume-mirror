@@ -5,6 +5,7 @@ import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
+import 'package:saqlume/tracker/tracker_model.dart' show TrackerNumber;
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
@@ -462,8 +463,8 @@ void main() {
     final window = WindowController(memory: memory);
     addTearDown(window.dispose);
     const key = 'job:0123abcd';
-    const shown = (project: '/p', item: 237, offer: 1);
-    const chosen = (project: '/p', item: 213, offer: 0);
+    const shown = (project: '/p', item: TrackerNumber(237), offer: 1);
+    const chosen = (project: '/p', item: TrackerNumber(213), offer: 0);
     window.setOffersOf(
       key,
       const OffersPlace(

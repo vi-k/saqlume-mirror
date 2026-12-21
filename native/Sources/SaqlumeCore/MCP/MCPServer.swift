@@ -81,6 +81,9 @@ public actor MCPServer {
     /// And the fifth, of task 419 (`TrackerFields.releases`): a session's
     /// releases.
     private var releasesKnown = false
+    /// And the sixth, of task 426 (`TrackerFields.routines`): routines by
+    /// key.
+    private var routinesKnown = false
     private var initialized = false
 
     /// The question `initialize` asked, until it is answered: a `tools/list`
@@ -142,6 +145,7 @@ public actor MCPServer {
         judgesKnown = heard.judgesKnown
         reviewsKnown = heard.reviewsKnown
         releasesKnown = heard.releasesKnown
+        routinesKnown = heard.routinesKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -174,7 +178,8 @@ public actor MCPServer {
         let shown = fieldsKnown ? reviewed : SaqlumeTools.withoutTrackerFields(reviewed)
         let briefed = briefsKnown ? shown : SaqlumeTools.withoutBriefFields(shown)
         let judged = judgesKnown ? briefed : SaqlumeTools.withoutJudgeFields(briefed)
-        return releasesKnown ? judged : SaqlumeTools.withoutReleaseFields(judged)
+        let released = releasesKnown ? judged : SaqlumeTools.withoutReleaseFields(judged)
+        return routinesKnown ? released : SaqlumeTools.beforeRoutineKeys(released)
     }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
@@ -263,6 +268,7 @@ public actor MCPServer {
         judgesKnown = heard?.judgesKnown ?? false
         reviewsKnown = heard?.reviewsKnown ?? false
         releasesKnown = heard?.releasesKnown ?? false
+        routinesKnown = heard?.routinesKnown ?? false
     }
 
     /// Whether the helper says the caller is in an own session, whether it
@@ -271,7 +277,7 @@ public actor MCPServer {
     /// nothing in time.
     private func callerStanding() async -> (
         own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool, briefsKnown: Bool,
-        judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool
+        judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -288,7 +294,8 @@ public actor MCPServer {
             named.isSuperset(of: TrackerFields.briefs),
             named.isSuperset(of: TrackerFields.judges),
             named.isSuperset(of: TrackerFields.reviews),
-            named.isSuperset(of: TrackerFields.releases)
+            named.isSuperset(of: TrackerFields.releases),
+            named.isSuperset(of: TrackerFields.routines)
         )
     }
 

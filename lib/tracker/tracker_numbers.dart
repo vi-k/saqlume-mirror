@@ -10,9 +10,11 @@ library;
 import 'package:flutter/foundation.dart';
 
 import '../markdown/md_doc.dart' show MdNumberLinks;
+import 'routine_key.dart';
 import 'tracker_model.dart';
 
 const _scheme = 'saqlume-task:';
+const _routineScheme = 'saqlume-routine:';
 
 /// The numbers [project]'s tracker knows, live and archived: which `#N`
 /// a page makes a link ([links]). Equal sets of numbers are equal, so a
@@ -32,14 +34,21 @@ final class TrackerKnownNumbers {
               row.number,
           },
         ]..sort(),
+        {
+          for (final item in list.routines) ?item.routineKey,
+          for (final row in list.routineArchive) row.key,
+        },
       );
 
-  const TrackerKnownNumbers._(this.project, this.numbers);
+  const TrackerKnownNumbers._(this.project, this.numbers, this.routines);
 
   final String project;
 
   /// Ascending, each once.
   final List<int> numbers;
+
+  /// The keys of the routines, live and closed (task 426).
+  final Set<String> routines;
 
   /// Whether the tracker knows task [number].
   bool knows(int number) {
@@ -61,6 +70,8 @@ final class TrackerKnownNumbers {
   /// other links ([MdNumberLinks]).
   MdNumberLinks get links => MdNumberLinks(
     (number) => knows(number) ? trackerTaskAddress(number) : null,
+    routine: (key) =>
+        routines.contains(key) ? trackerRoutineAddress(key) : null,
     key: this,
   );
 
@@ -68,10 +79,15 @@ final class TrackerKnownNumbers {
   bool operator ==(Object other) =>
       other is TrackerKnownNumbers &&
       other.project == project &&
-      listEquals(other.numbers, numbers);
+      listEquals(other.numbers, numbers) &&
+      setEquals(other.routines, routines);
 
   @override
-  int get hashCode => Object.hash(project, Object.hashAll(numbers));
+  int get hashCode => Object.hash(
+    project,
+    Object.hashAll(numbers),
+    Object.hashAllUnordered(routines),
+  );
 }
 
 final _known = Expando<(TrackerArchiveRows?, TrackerKnownNumbers)>();
@@ -94,6 +110,16 @@ TrackerKnownNumbers trackerKnownNumbers(
 
 /// The address of the link a task's number [number] becomes.
 String trackerTaskAddress(int number) => '$_scheme$number';
+
+/// The address of the link a routine's key [key] becomes (task 426).
+String trackerRoutineAddress(String key) => '$_routineScheme$key';
+
+/// The key of the routine [address] names, or null when it names none.
+String? trackerRoutineOfAddress(String address) {
+  if (!address.startsWith(_routineScheme)) return null;
+  final key = address.substring(_routineScheme.length);
+  return routineKeyProblem(key) == null ? key : null;
+}
 
 /// The number of the task [address] names, or null when it names none.
 int? trackerTaskOfAddress(String address) {

@@ -603,7 +603,10 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
   /// which its card's «Answer first» names (task 267).
   void _openOffers(int number, {int? question}) {
     final main = _book.list(_project)?.project ?? _project;
-    _book.askOffers(trackerTabPath(main, number), question: question);
+    _book.askOffers(
+      trackerTabPath(main, TrackerNumber(number)),
+      question: question,
+    );
     final open = _openTask;
     if (open != null) {
       open(number);
@@ -1331,7 +1334,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
       ),
     );
     if (withTasks == null || !_still(at)) return;
-    await _change(TrackerRemove(number: item.number, withTasks: withTasks));
+    await _change(TrackerRemove(ref: item.ref, withTasks: withTasks));
   }
 
   /// Who holds [item]: its program, the name the window's sessions give it,
@@ -2566,22 +2569,35 @@ class _TrackerRowsState extends State<TrackerRows>
     final (:entries, :none, :unfolded) = _trackerEntries(words, list);
     if (none != null) return [SliverToBoxAdapter(child: none)];
     _seekNew(list, entries, unfolded);
-    Widget built(List<TrackerRowEntry> entries, {Color? section}) =>
-        SliverList.builder(
-          itemCount: entries.length,
-          itemBuilder: (context, at) => _BuiltRow(
-            entry: entries[at],
-            onBuilt: _rowBuilt,
-            onGone: _rowGone,
-            child: _entryRow(
-              context,
-              words,
-              list,
-              entries[at],
-              section: section,
-            ),
+    Widget built(List<TrackerRowEntry> entries, {Color? section}) {
+      // Each row by what it shows, so a row keeps its element as rows come
+      // and go over it: built by its place, the place's row stood where the
+      // row before it had, and a card open beside it went on standing over
+      // another task (the review of task 427).
+      final keys = [for (final entry in entries) _rowKey(entry)];
+      final at = {for (final (place, key) in keys.indexed) key: place};
+      final keyed = at.length == keys.length;
+      return SliverList.builder(
+        itemCount: entries.length,
+        findChildIndexCallback: keyed
+            ? (key) => key is ValueKey<Object> ? at[key.value] : null
+            : null,
+        itemBuilder: (context, place) => _BuiltRow(
+          key: keyed ? ValueKey<Object>(keys[place]) : null,
+          entry: entries[place],
+          onBuilt: _rowBuilt,
+          onGone: _rowGone,
+          child: _entryRow(
+            context,
+            words,
+            list,
+            entries[place],
+            section: section,
           ),
-        );
+        ),
+      );
+    }
+
     final slivers = <Widget>[];
     var loose = <TrackerRowEntry>[];
     void closeLoose() {
@@ -2839,7 +2855,10 @@ class _TrackerRowsState extends State<TrackerRows>
     context,
     blockPaint(
       context,
-      trackerItemBlock(widget.book, trackerTabPath(project, number)),
+      trackerItemBlock(
+        widget.book,
+        trackerTabPath(project, TrackerNumber(number)),
+      ),
     ).nested,
   );
 
@@ -3933,8 +3952,8 @@ class _TrackerRowsState extends State<TrackerRows>
 
   /// Whether the centre is at the item [number] of [project]
   /// ([WindowController.trackerHere]).
-  bool _isHere(String project, int number) =>
-      widget.window.trackerHere.value.contains(trackerTabPath(project, number));
+  bool _isHere(String project, int number) => widget.window.trackerHere.value
+      .contains(trackerTabPath(project, TrackerNumber(number)));
 
   /// The number of the task of [project] whose tab or page the centre shows
   /// ([WindowController.trackerShown]), which a fold keeps in sight (task
@@ -3942,7 +3961,12 @@ class _TrackerRowsState extends State<TrackerRows>
   Set<int> _shownHere(String project) {
     final shown = widget.window.trackerShown.value;
     final tab = shown == null ? null : trackerTabOf(shown);
-    return tab != null && tab.project == project ? {tab.number} : const {};
+    return switch (tab) {
+      (project: final at, ref: TrackerNumber(:final value))
+          when at == project =>
+        {value},
+      _ => const {},
+    };
   }
 
   /// [_here] round the row of archived [row], on its ground lit.
@@ -4263,10 +4287,25 @@ final class _SectionPiece extends _Piece {
   final List<TrackerRowEntry> entries;
 }
 
+/// What a row of the lazy window shows, as the key it is built under.
+Object _rowKey(TrackerRowEntry entry) => switch (entry) {
+  TrackerLooseTaskEntry(:final item) => ('task', item.folder),
+  TrackerEpicTaskEntry(:final item) => ('task', item.folder),
+  TrackerEpicEntry(:final epic) => ('epic', epic.folder),
+  TrackerArchivedEpicEntry(:final row) => ('archived epic', row.path),
+  TrackerArchivedTaskEntry(:final row) => ('archived', row.path),
+  TrackerGroupFoldEntry(:final epic, :final group) => (
+    'group',
+    epic.folder,
+    group,
+  ),
+};
+
 /// A row of the lazy window, which tells the rows it was built and went:
 /// the card of a row scrolled away goes (task 82).
 class _BuiltRow extends StatefulWidget {
   const _BuiltRow({
+    super.key,
     required this.entry,
     required this.onBuilt,
     required this.onGone,

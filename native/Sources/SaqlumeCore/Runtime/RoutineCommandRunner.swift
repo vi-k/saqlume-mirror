@@ -22,7 +22,8 @@ import Foundation
 /// there (`adopt`) as this one watches its own.
 final class RoutineCommandRunner: Sendable {
     /// Where the logs of every project's routines lie:
-    /// `<root>/<hash of the project>/<number>/<run id>.log`.
+    /// `<root>/<hash of the project>/<owner>/<run id>.log`, the owner a
+    /// routine's key or a reviewed task's number (task 426).
     let root: String
     /// Where they lay before task 393, `periodic-runs` beside a root named
     /// `routine-runs`: a log or a run's folder there is found by its id as
@@ -67,26 +68,27 @@ final class RoutineCommandRunner: Sendable {
         self.boot = boot
     }
 
-    /// The folder of task [number]'s logs in [project].
-    func folder(project: String, number: Int) -> String {
-        Self.folder(in: root, project: project, number: number)
+    /// The folder of the logs of [owner]'s runs in [project]: a routine's
+    /// key, or a reviewed task's number (task 426).
+    func folder(project: String, owner: String) -> String {
+        Self.folder(in: root, project: project, owner: owner)
     }
 
-    private static func folder(in root: String, project: String, number: Int) -> String {
+    private static func folder(in root: String, project: String, owner: String) -> String {
         let digest = SHA256.hash(data: Data(project.utf8)).map { String(format: "%02x", $0) }.joined()
-        return root + "/" + digest.prefix(16) + "/\(number)"
+        return root + "/" + digest.prefix(16) + "/\(owner)"
     }
 
     /// The task's folder under [formerRoot]; nil with none.
-    private func formerFolder(project: String, number: Int) -> String? {
-        formerRoot.map { Self.folder(in: $0, project: project, number: number) }
+    private func formerFolder(project: String, owner: String) -> String? {
+        formerRoot.map { Self.folder(in: $0, project: project, owner: owner) }
     }
 
     /// [name] in the task's folder: under [formerRoot] when it is there and
     /// not under [root], else under [root].
-    private func found(_ name: String, project: String, number: Int) -> String {
-        let path = folder(project: project, number: number) + "/" + name
-        guard let former = formerFolder(project: project, number: number).map({ $0 + "/" + name }) else {
+    private func found(_ name: String, project: String, owner: String) -> String {
+        let path = folder(project: project, owner: owner) + "/" + name
+        guard let former = formerFolder(project: project, owner: owner).map({ $0 + "/" + name }) else {
             return path
         }
         var info = stat()
@@ -94,12 +96,12 @@ final class RoutineCommandRunner: Sendable {
     }
 
     /// The log of run [id], whether it is still there or not.
-    func log(project: String, number: Int, id: String) -> String {
-        found("\(id).log", project: project, number: number)
+    func log(project: String, owner: String, id: String) -> String {
+        found("\(id).log", project: project, owner: owner)
     }
 
-    private func work(project: String, number: Int, id: String) -> RoutineRunFolder {
-        RoutineRunFolder(path: found(RoutineRunFolder.prefix + id, project: project, number: number))
+    private func work(project: String, owner: String, id: String) -> RoutineRunFolder {
+        RoutineRunFolder(path: found(RoutineRunFolder.prefix + id, project: project, owner: owner))
     }
 
     /// Starts [order]; [ended] is called once, on a thread of the runner's,
@@ -110,8 +112,8 @@ final class RoutineCommandRunner: Sendable {
         _ order: RoutineCommandOrder, ended: @escaping @Sendable (RoutineCommandResult) -> Void
     ) -> RoutineCommandStart? {
         let fileManager = FileManager.default
-        let logs = folder(project: order.project, number: order.number)
-        let work = work(project: order.project, number: order.number, id: order.id)
+        let logs = folder(project: order.project, owner: order.folderOwner)
+        let work = work(project: order.project, owner: order.folderOwner, id: order.id)
         work.remove()
         guard let keeper = keeper(), (try? fileManager.createDirectory(
             atPath: work.path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
@@ -119,14 +121,20 @@ final class RoutineCommandRunner: Sendable {
         if let data = order.state { fileManager.createFile(atPath: work.state, contents: data) }
         let logPath = logs + "/\(order.id).log"
         let kept = RoutineRunOrder(
-            project: order.project, number: order.number, title: order.title, id: order.id, shell: shell,
+            project: order.project, owner: order.owner, title: order.title, id: order.id, shell: shell,
             command: order.command, log: logPath, boot: boot())
 
         var environment = ProcessInfo.processInfo.environment
         if let terminal = path.path() { environment["PATH"] = terminal }
         // Each under its name and its name before task 393, the same: a
         // script of before reads the old.
-        var said = ["TASK": String(order.number), "RUN": order.id, "STATE": work.state, "RESULT": work.result]
+        // A routine's command is told its key (task 426), a review's its
+        // task: a routine's number is gone.
+        var said = ["RUN": order.id, "STATE": work.state, "RESULT": work.result]
+        switch order.owner {
+        case let .routine(key): said["KEY"] = key.value
+        case let .task(number): said["TASK"] = String(number)
+        }
         if let folder = order.folder { said["FOLDER"] = folder }
         for (name, value) in said {
             for family in families { environment[family + name] = value }
@@ -228,7 +236,7 @@ final class RoutineCommandRunner: Sendable {
     func adopt(
         _ order: RoutineRunOrder, ended: @escaping @Sendable (RoutineCommandResult) -> Void
     ) -> RoutineAdoption {
-        let work = work(project: order.project, number: order.number, id: order.id)
+        let work = work(project: order.project, owner: order.folderOwner, id: order.id)
         // Held and not started: its keeper is at it this instant.
         var started = work.started
         for _ in 0..<100 where started == nil && work.isHeld {
@@ -247,39 +255,71 @@ final class RoutineCommandRunner: Sendable {
     /// The process of the run of [order] if it still goes, for a run no task
     /// has.
     func going(_ order: RoutineRunOrder) -> RoutineRunStarted? {
-        let work = work(project: order.project, number: order.number, id: order.id)
+        let work = work(project: order.project, owner: order.folderOwner, id: order.id)
         return work.isHeld ? work.started : nil
     }
 
     /// Whether a command of task [number] goes, the header's run or not.
-    func isBusy(project: String, number: Int) -> Bool {
-        folders(project: project, number: number).contains { logs in
+    func isBusy(project: String, owner: String) -> Bool {
+        folders(project: project, owner: owner).contains { logs in
             ((try? FileManager.default.contentsOfDirectory(atPath: logs)) ?? [])
                 .contains { $0.hasPrefix(RoutineRunFolder.prefix) && RoutineRunFolder(path: logs + "/" + $0).isHeld }
         }
     }
 
     /// The task's folder, and its folder under [formerRoot].
-    private func folders(project: String, number: Int) -> [String] {
-        [folder(project: project, number: number)] + (formerFolder(project: project, number: number).map { [$0] } ?? [])
+    private func folders(project: String, owner: String) -> [String] {
+        [folder(project: project, owner: owner)] + (formerFolder(project: project, owner: owner).map { [$0] } ?? [])
     }
 
     /// Keeps [memory] of run [id] for the helper after this one.
-    func remember(_ memory: RoutineRunMemory, project: String, number: Int, id: String) {
-        work(project: project, number: number, id: id).write(memory)
+    func remember(_ memory: RoutineRunMemory, project: String, owner: String, id: String) {
+        work(project: project, owner: owner, id: id).write(memory)
     }
 
     /// The end of run [id] is written, or nobody's: its folder goes, and the
     /// oldest logs of its task.
-    func forget(project: String, number: Int, id: String) {
-        work(project: project, number: number, id: id).remove()
-        prune(project: project, number: number)
+    func forget(project: String, owner: String, id: String) {
+        work(project: project, owner: owner, id: id).remove()
+        prune(project: project, owner: owner)
     }
 
     /// Keeps the [keptLogs] newest logs of task [number], counted under
-    /// [root] and [formerRoot] together.
-    func prune(project: String, number: Int) {
-        Self.prune(folders(project: project, number: number))
+    /// [root] and [formerRoot] together; and the link the move apart left at
+    /// a routine's number to [owner]'s folder goes once no run is going in
+    /// it (`moveNumbered`).
+    func prune(project: String, owner: String) {
+        Self.prune(folders(project: project, owner: owner))
+        Self.dropNumberedLinks(root: root, project: project, owner: owner)
+    }
+
+    /// Moves the logs of routine [number] of [project], as a build before
+    /// task 426 kept them under its number, to its key's folder (task 426):
+    /// the folder whole, with a run's folder going in it, and a link at the
+    /// old place, for the keeper of a command going writes by its path. A
+    /// folder moved already, or one the key has already, stays.
+    static func moveNumbered(root: String, project: String, number: Int, key: RoutineKey) {
+        let from = folder(in: root, project: project, owner: String(number))
+        let to = folder(in: root, project: project, owner: key.value)
+        var info = stat()
+        guard lstat(from, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, lstat(to, &info) != 0, errno == ENOENT
+        else { return }
+        guard TrackerDesk.renameExclusively(from, to) else { return }
+        symlink(key.value, from)
+    }
+
+    /// The links `moveNumbered` left to [owner]'s folder of [project], gone
+    /// once no run's folder is in it.
+    private static func dropNumberedLinks(root: String, project: String, owner: String) {
+        let target = folder(in: root, project: project, owner: owner)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: target)) ?? []
+        guard !names.contains(where: { $0.hasPrefix(RoutineRunFolder.prefix) }) else { return }
+        let base = (target as NSString).deletingLastPathComponent
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: base)) ?? []
+        where Int(name) != nil {
+            let path = base + "/" + name
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == owner { unlink(path) }
+        }
     }
 
     /// Moves the logs under [formerRoot] to their place under [root], each
@@ -383,7 +423,8 @@ final class RoutineCommandRunner: Sendable {
 struct RoutineCommandOrder: Equatable, Sendable {
     /// The project's folder: the command's working folder.
     let project: String
-    let number: Int
+    /// Whose run it is: a routine's, or a task's review (task 426).
+    let owner: RunOwner
     /// The run's id: its log's name.
     let id: String
     let command: String

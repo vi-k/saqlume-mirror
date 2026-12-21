@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/console/console_link.dart' show linuxPagesInTabs;
 import 'package:saqlume/console/held_sends.dart' show heldSendDelay;
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/offers_place.dart';
@@ -15,7 +16,7 @@ import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerTaskType, trackerPageKey, trackerTabPath;
+    show TrackerNumber, TrackerTaskType, trackerPageKey, trackerTabPath;
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/tab_rail.dart';
 import 'package:saqlume/window/window_layout.dart';
@@ -1679,7 +1680,11 @@ void main() {
     group('each row keeps its offers open or folded, and their tab', () {
       const a = 'job:975e0f1b';
       const b = 'terminal:t0000abcd';
-      const shown = (project: '/Users/owner/dev/app', item: 209, offer: 2);
+      const shown = (
+        project: '/Users/owner/dev/app',
+        item: TrackerNumber(209),
+        offer: 2,
+      );
 
       test('a new row, and one of a layout written before them, is folded '
           'on the first tab', () {
@@ -1741,7 +1746,11 @@ void main() {
       // neighbour stands in, with the stage of an acceptance.
       test('the one chosen and its stage survive a write and a read, '
           'beside the view and History', () {
-        const chosen = (project: '/Users/owner/dev/app', item: 213, offer: 0);
+        const chosen = (
+          project: '/Users/owner/dev/app',
+          item: TrackerNumber(213),
+          offer: 0,
+        );
         const place = OffersPlace(
           open: true,
           shown: shown,
@@ -2054,7 +2063,7 @@ void main() {
   /// tabs over it (the owner's task 125,
   /// `docs/records/2026-12-05-tracker-tab-rework-design.md`).
   group("a tracker item's page in the centre", () {
-    final item = trackerTabPath('/Users/owner/dev/app', 13);
+    final item = trackerTabPath('/Users/owner/dev/app', TrackerNumber(13));
 
     test('is remembered with its tabs', () {
       final written = layout()
@@ -2095,7 +2104,7 @@ void main() {
 
     // Task 238, requirement 9: the page goes with the tabs open on it.
     test('closed, it lets its tabs go, and only its own', () {
-      final other = trackerTabPath('/Users/owner/dev/app', 9);
+      final other = trackerTabPath('/Users/owner/dev/app', TrackerNumber(9));
       final written = layout()
           .withFileOpened(trackerPageKey(item), '/Users/owner/dev/app/a.md')
           .withFileOpened(trackerPageKey(other), '/Users/owner/dev/app/b.md');
@@ -2142,7 +2151,7 @@ void main() {
     });
 
     test('a console, a terminal, an item or a page takes its place', () {
-      final item = trackerTabPath('/Users/owner/dev/app', 13);
+      final item = trackerTabPath('/Users/owner/dev/app', TrackerNumber(13));
       final shown = layout()
           .withTerminals(const [(id: 't0000000a', folder: '/a')])
           .showing(DashboardSection.overview, project: folder);
@@ -2166,7 +2175,7 @@ void main() {
     });
 
     test('read under anything else, it is not the centre', () {
-      final item = trackerTabPath('/Users/owner/dev/app', 13);
+      final item = trackerTabPath('/Users/owner/dev/app', TrackerNumber(13));
       for (final stored in [
         {'centre_job': '975e0f1b', 'centre_project': folder},
         {'centre_item': item, 'centre_project': folder},
@@ -3591,6 +3600,25 @@ void main() {
       expect(identical(opened.withFileRenamed(other, a, c), opened), isTrue);
     });
 
+    // Task 426: a routine moved apart from the tasks.
+    test("a routine's tabs go from its number to its key in every row", () {
+      const from = 'tracker:/p#84', to = 'tracker:/p@mail';
+      final opened = WindowLayout.initial
+          .withFileOpened(job, from)
+          .withFileOpened(job, b)
+          .withFileShown(job, from)
+          .withFileOpened(other, from);
+      final renamed = opened.withTrackerTabsRenamed({from: to});
+      expect(renamed.fileTabs[job]!.files, [to, b]);
+      expect(renamed.fileTabs[job]!.shown, to);
+      expect(renamed.fileTabs[other]!.files, [to]);
+      expect(
+        renamed.withTrackerTabsRenamed({from: to}).fileTabs,
+        renamed.fileTabs,
+        reason: 'told again, nothing more moves',
+      );
+    });
+
     test('closing a file not shown keeps what is shown', () {
       final opened = WindowLayout.initial
           .withFileOpened(job, a)
@@ -3703,6 +3731,27 @@ void main() {
       expect(on.files, [a, two]);
       expect(on.places, {a: 9});
       expect(on.anchors, isEmpty);
+    });
+
+    // Task 410: on Linux a page's tab is kept across a restart while the
+    // window may show pages, and let go once it may not.
+    test("on Linux a page's tab is read back while pages may be shown", () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      final was = linuxPagesInTabs;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        linuxPagesInTabs = was;
+      });
+      const page = '/p/one.html';
+      var may = true;
+      linuxPagesInTabs = () => may;
+      final stored = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, page)
+          .encode();
+      expect(WindowLayout.decode(stored)!.fileTabs[job]!.files, [a, page]);
+      may = false;
+      expect(WindowLayout.decode(stored)!.fileTabs[job]!.files, [a]);
     });
 
     test('a tab remembers where it was read across a restart', () {

@@ -26,7 +26,7 @@ struct RoutineRunFolder: Equatable, Sendable {
     /// What to run; nil for one this build cannot read, of another version
     /// too.
     var order: RoutineRunOrder? {
-        read("order.json", RoutineRunOrder.self).flatMap { $0.version == RoutineRunOrder.version ? $0 : nil }
+        read("order.json", RoutineRunOrder.self)
     }
     var started: RoutineRunStarted? { read("started.json", RoutineRunStarted.self) }
     var end: RoutineRunEnd? { read("end.json", RoutineRunEnd.self) }
@@ -98,15 +98,44 @@ struct RoutineRunFolder: Equatable, Sendable {
     }
 }
 
-/// `order.json`: what the keeper runs, and for which task.
+/// Whose run a command is (task 426): a routine's, by its key, or a task's
+/// review, by the task's number.
+enum RunOwner: Hashable, Sendable {
+    case routine(RoutineKey)
+    case task(Int)
+
+    /// The name of the folder of its logs.
+    var folderName: String {
+        switch self {
+        case let .routine(key): key.value
+        case let .task(number): String(number)
+        }
+    }
+}
+
+extension RoutineCommandOrder {
+    /// The name of the folder of the order's logs.
+    var folderOwner: String { owner.folderName }
+}
+
+/// `order.json`: what the keeper runs, and for which routine or task.
 struct RoutineRunOrder: Codable, Equatable, Sendable {
     /// A keeper of one build meets the helper of the next: what either reads
-    /// of the other changes with this number.
-    static let version = 1
+    /// of the other changes with this number. Version 2 (task 426) names a
+    /// routine by its key (`routine`) or a review by its task (`task`),
+    /// exactly one; version 1, still read, has `number` alone — a reviewed
+    /// task's under `review-runs`, a routine's under `routine-runs`, which
+    /// the desk finds by the run's id in its header.
+    static let version = 2
 
     var version = RoutineRunOrder.version
     let project: String
-    let number: Int
+    /// The routine of a version 2 order.
+    var routine: RoutineKey? = nil
+    /// The reviewed task of a version 2 order.
+    var task: Int? = nil
+    /// The number of a version 1 order.
+    var number: Int? = nil
     let title: String
     let id: String
     let shell: String
@@ -114,6 +143,71 @@ struct RoutineRunOrder: Codable, Equatable, Sendable {
     let log: String
     /// The Mac's boot the run began in (`kern.bootsessionuuid`).
     let boot: String?
+
+    init(
+        project: String, owner: RunOwner, title: String, id: String, shell: String, command: String, log: String,
+        boot: String?
+    ) {
+        self.project = project
+        switch owner {
+        case let .routine(key): routine = key
+        case let .task(number): task = number
+        }
+        self.title = title
+        self.id = id
+        self.shell = shell
+        self.command = command
+        self.log = log
+        self.boot = boot
+    }
+
+    /// An order of version 1, as a build before task 426 wrote it.
+    init(
+        project: String, number: Int, title: String, id: String, shell: String, command: String, log: String,
+        boot: String?
+    ) {
+        version = 1
+        self.project = project
+        self.number = number
+        self.title = title
+        self.id = id
+        self.shell = shell
+        self.command = command
+        self.log = log
+        self.boot = boot
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        project = try container.decode(String.self, forKey: .project)
+        routine = try container.decodeIfPresent(RoutineKey.self, forKey: .routine)
+        task = try container.decodeIfPresent(Int.self, forKey: .task)
+        number = try container.decodeIfPresent(Int.self, forKey: .number)
+        title = try container.decode(String.self, forKey: .title)
+        id = try container.decode(String.self, forKey: .id)
+        shell = try container.decode(String.self, forKey: .shell)
+        command = try container.decode(String.self, forKey: .command)
+        log = try container.decode(String.self, forKey: .log)
+        boot = try container.decodeIfPresent(String.self, forKey: .boot)
+        // Version 1 names its number alone; version 2 a routine or a task,
+        // exactly one. Any other is no order of a build this one meets.
+        let fits = switch version {
+        case 1: number != nil && routine == nil && task == nil
+        case 2: number == nil && (routine == nil) != (task == nil)
+        default: false
+        }
+        guard fits else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .version, in: container, debugDescription: "no order of version \(version)")
+        }
+    }
+
+    /// Its owner, nil for a version 1 order (`number`).
+    var owner: RunOwner? { routine.map(RunOwner.routine) ?? task.map(RunOwner.task) }
+
+    /// The name of the folder of its logs: the key, or the number.
+    var folderOwner: String { routine?.value ?? (task ?? number).map(String.init) ?? "" }
 
     /// The boot the Mac is in now.
     static func currentBoot() -> String? {

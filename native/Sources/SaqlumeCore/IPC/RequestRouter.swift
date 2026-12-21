@@ -163,6 +163,15 @@ actor RequestRouter {
                 context = context.naming(thread: try HelperRouteRequest.threadID(thread))
             }
             typedRequest = try HelperRouteRequest.decode(kind: kind, payload: payload)
+        } catch let failure as any HelperRouteFailure {
+            // A refusal the payload itself earns, a routine called by number
+            // (task 426): said as the tracker says it.
+            return errorResponse(
+                requestID: request.requestID,
+                type: request.type,
+                code: failure.routeFailureCode,
+                message: failure.routeFailureMessage
+            )
         } catch {
             return errorResponse(
                 requestID: request.requestID,

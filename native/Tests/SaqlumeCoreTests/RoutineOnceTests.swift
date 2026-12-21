@@ -98,7 +98,7 @@ final class RoutineOnceTests: XCTestCase {
         report: RoutineCommandReport? = nil, runs: Int = 0
     ) -> RoutineTask {
         RoutineTask(
-            number: 7, status: status, rule: once, next: next, runner: .command, run: run, runReport: report,
+            key: .of("check"), status: status, rule: once, next: next, runner: .command, run: run, runReport: report,
             runs: runs)
     }
 

@@ -76,7 +76,7 @@ void main() {
       words,
       RoutineTaskSummary(
         project: '/p',
-        number: 349,
+        key: 'models-full',
         title: 'Models',
         status: RoutineStatus.open,
         runner: RoutineRunner.command,
@@ -261,7 +261,7 @@ void main() {
     RoutineTaskSummary task(DateTime next, {RoutinePhase? phase}) =>
         RoutineTaskSummary(
           project: '/p',
-          number: 7,
+          key: 'tools',
           title: 'Mail',
           status: RoutineStatus.open,
           runner: RoutineRunner.command,
@@ -313,7 +313,7 @@ void main() {
       RoutinePhase? phase,
     }) => RoutineTaskSummary(
       project: '/p',
-      number: 7,
+      key: 'tools',
       title: 'Release',
       status: status,
       runner: RoutineRunner.agent,
@@ -345,7 +345,7 @@ void main() {
       'one\'s condition came', () {
     RoutineTaskSummary stopped({required bool once}) => RoutineTaskSummary(
       project: '/p',
-      number: 7,
+      key: 'tools',
       title: 'Release',
       status: RoutineStatus.stopped,
       runner: RoutineRunner.agent,
@@ -408,7 +408,7 @@ void main() {
     final now = at.add(const Duration(hours: 1));
     final waiting = RoutineTaskSummary(
       project: '/p',
-      number: 152,
+      key: 'models',
       title: 'Models',
       status: RoutineStatus.open,
       runner: RoutineRunner.command,

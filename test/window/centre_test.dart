@@ -57,6 +57,7 @@ import 'package:saqlume/window/file_tabs_bar.dart';
 import 'package:saqlume/window/history_drawer.dart';
 import 'package:saqlume/window/html_page_view.dart';
 import 'package:saqlume/window/image_file_view.dart';
+import 'package:saqlume/window/linux_pages.dart';
 import 'package:saqlume/window/tracker_held_tabs.dart'
     show trackerHolderTabs, trackerTasksHeld;
 import 'package:saqlume/window/window_controller.dart';
@@ -794,6 +795,63 @@ void main() {
       expect(find.byType(MarkdownView), findsOneWidget);
       expect(find.byType(ImageFileView), findsNothing);
     });
+
+    // Task 410: on Linux a page's tab is saqlume-page's, shown while it may
+    // be; a window whose program cannot start (no Qt WebEngine) closes the
+    // pages' tabs, restored ones too, and the page shown goes to the browser,
+    // as before.
+    testWidgets(
+      "on Linux a page's tabs close when saqlume-page cannot show them",
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+      (tester) async {
+        final was = linuxPagesInTabs;
+        linuxPagesInTabs = () => LinuxPages.shared.engine.value != false;
+        addTearDown(() => linuxPagesInTabs = was);
+        final page = '${room.path}/a.html';
+        File(page).writeAsStringSync('<p>a</p>');
+        expect(consoleLinkIsTabPage(page), isTrue, reason: 'not asked yet');
+        window
+          ..openFileTab('job:975e0f1b', a)
+          ..openFileTab('job:975e0f1b', page);
+        await console(tester);
+        await tester.pump();
+        await tester.pump();
+        expect(LinuxPages.shared.engine.value, isFalse);
+        expect(consoleLinkIsTabPage(page), isFalse);
+        expect(window.layout.fileTabs['job:975e0f1b']!.files, [a]);
+        expect(opener.asked, [Uri.file(page)]);
+      },
+    );
+
+    // Task 410: the program answers --check before the window is built, and
+    // a window started without Qt WebEngine let a page's tab read back from
+    // the layout stay, its source shown as code. It closes, and no browser
+    // comes up at the start.
+    testWidgets(
+      "on Linux a page's tab read back goes when the engine said no before",
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+      (tester) async {
+        final was = linuxPagesInTabs;
+        linuxPagesInTabs = () => LinuxPages.shared.engine.value != false;
+        addTearDown(() => linuxPagesInTabs = was);
+        // The answer is the window's for its run: a case before may have
+        // had it, and its check waits in that case's fake time.
+        if (LinuxPages.shared.engine.value == null) {
+          await tester.runAsync(LinuxPages.shared.check);
+        }
+        expect(LinuxPages.shared.engine.value, isFalse);
+        final page = '${room.path}/b.html';
+        File(page).writeAsStringSync('<p>b</p>');
+        window
+          ..openFileTab('job:975e0f1b', a)
+          ..openFileTab('job:975e0f1b', page);
+        await console(tester);
+        await tester.pump();
+        await tester.pump();
+        expect(window.layout.fileTabs['job:975e0f1b']!.files, [a]);
+        expect(opener.asked, isEmpty, reason: 'no one opened it now');
+      },
+    );
 
     // Task 394: «html во вкладке через WKWebView, сначала проба». A page is
     // a platform view, made anew for another file.
@@ -2309,7 +2367,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('tracker-new-create')));
         await tester.pumpAndSettle();
 
-        final made = trackerTabPath(project, 15);
+        final made = trackerTabPath(project, TrackerNumber(15));
         expect(
           window.layout.fileTabs[job],
           FileTabs(files: [a, made], shown: made),
@@ -2348,7 +2406,7 @@ void main() {
 
         helper.letGo('tracker_change');
         await tester.pumpAndSettle();
-        final made = trackerTabPath(project, 15);
+        final made = trackerTabPath(project, TrackerNumber(15));
         expect(window.layout.fileTabs[job]?.files, [made]);
         expect(book.newDraft(path), isNull);
       });
@@ -2389,7 +2447,7 @@ void main() {
         helper.letGo('tracker_change');
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        final made = trackerTabPath(project, 15);
+        final made = trackerTabPath(project, TrackerNumber(15));
         expect(
           window.layout.fileTabs[job],
           FileTabs(files: [a, made], shown: a),
@@ -2448,7 +2506,7 @@ void main() {
       final held = find.byKey(const ValueKey('held-13'));
       expect(held, findsNothing);
 
-      final path = trackerTabPath(project, 13);
+      final path = trackerTabPath(project, TrackerNumber(13));
       window.holdTrackerTabs({
         job: [path],
       });
@@ -2680,7 +2738,7 @@ void main() {
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
       window.holdTrackerTabs({
-        job: [trackerTabPath(project, 13)],
+        job: [trackerTabPath(project, TrackerNumber(13))],
       });
       await tester.pumpAndSettle();
 
@@ -2756,7 +2814,7 @@ void main() {
               ..sessions = fakeSessions(started: started),
       );
       await tester.runAsync(() => book.watch(project));
-      controller.showItem(trackerTabPath(project, 13));
+      controller.showItem(trackerTabPath(project, TrackerNumber(13)));
       await tester.pumpAndSettle();
 
       final work = find.byKey(const ValueKey('tracker-heading-work'));
@@ -2811,7 +2869,10 @@ void main() {
         ),
       );
       await tester.runAsync(() => book.watch(project));
-      window.openFileTab('job:aaaaaaaa', trackerTabPath(project, 13));
+      window.openFileTab(
+        'job:aaaaaaaa',
+        trackerTabPath(project, TrackerNumber(13)),
+      );
       await show(tester, controller, consoles, '975e0f1b');
       expect(todo.shownJob, '975e0f1b');
       final before = todo.shownSend;
@@ -2859,7 +2920,10 @@ void main() {
       );
       await tester.runAsync(() => book.watch(project));
       for (final job in ['975e0f1b', 'aaaaaaaa']) {
-        window.openFileTab('job:$job', trackerTabPath(project, 13));
+        window.openFileTab(
+          'job:$job',
+          trackerTabPath(project, TrackerNumber(13)),
+        );
       }
       await show(tester, controller, consoles, '975e0f1b');
       await show(tester, controller, consoles, 'aaaaaaaa');
@@ -2913,7 +2977,10 @@ void main() {
       );
       await tester.runAsync(() => book.watch(project));
       for (final job in ['975e0f1b', 'aaaaaaaa']) {
-        window.openFileTab('job:$job', trackerTabPath(project, 13));
+        window.openFileTab(
+          'job:$job',
+          trackerTabPath(project, TrackerNumber(13)),
+        );
       }
       await show(tester, controller, consoles, '975e0f1b');
       await show(tester, controller, consoles, 'aaaaaaaa');
@@ -2996,7 +3063,7 @@ void main() {
       final line = find.byKey(const ValueKey('conversation-offers-line'));
       expect(line, findsNothing);
 
-      final path = trackerTabPath(project, 13);
+      final path = trackerTabPath(project, TrackerNumber(13));
       window.holdTrackerTabs({
         job: [path],
       });
@@ -3136,7 +3203,7 @@ void main() {
       await tester.runAsync(() => book.watch(project));
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
-      final path = trackerTabPath(project, 13);
+      final path = trackerTabPath(project, TrackerNumber(13));
       window.holdTrackerTabs({
         job: [path],
       });
@@ -3201,7 +3268,7 @@ void main() {
       const job = 'job:975e0f1b';
       final line = find.byKey(const ValueKey('conversation-offers-line'));
       final opened = find.byKey(const ValueKey('conversation-offers-open'));
-      final path = trackerTabPath(project, 13);
+      final path = trackerTabPath(project, TrackerNumber(13));
 
       void listed(int revision, Map<int, String> offers) {
         helper
@@ -3358,11 +3425,16 @@ void main() {
       // opened was forgotten on each read of the tracker.
       testWidgets('an edit it proposed, holding no task, keeps its list '
           'open over a read of the tracker', (tester) async {
+        // A routine, by its key apart from the items (task 426).
         Map<String, Object?> list(int revision) => {
           ..._offersList(project, revision, {}),
-          'items': [
+          'items': const <Object?>[],
+          'routines': [
             {
               ..._offersItem(revision, {1: 'edit'}),
+              'number': 0,
+              'key': 'feed',
+              'folder': 'routines/feed',
               'status': null,
               'is_routine': true,
               'routine': {
@@ -3381,7 +3453,7 @@ void main() {
           ..reply('tracker_list', list(revision))
           ..reply('tracker_task', {
             ..._offersTask(project, revision, {}),
-            'item': (list(revision)['items']! as List).single,
+            'item': (list(revision)['routines']! as List).single,
           });
         void read(int revision) {
           listed(revision);
@@ -3570,7 +3642,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       window.holdTrackerTabs({
-        job: [trackerTabPath(project, 21)],
+        job: [trackerTabPath(project, TrackerNumber(21))],
       });
       helper.hold('tracker_archived_task');
       await _pressHistoryTab(tester);
@@ -3628,7 +3700,7 @@ void main() {
       await tester.tap(closed(89));
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
-      expect(controller.centreItem, trackerTabPath(project, 89));
+      expect(controller.centreItem, trackerTabPath(project, TrackerNumber(89)));
     });
 
     /// The first review of task 182, finding 5: 122 closed tasks in a
@@ -3829,7 +3901,10 @@ void main() {
       });
       await tester.pumpAndSettle();
       window.holdTrackerTabs({
-        job: [trackerTabPath(project, 30), trackerTabPath(project, 31)],
+        job: [
+          trackerTabPath(project, TrackerNumber(30)),
+          trackerTabPath(project, TrackerNumber(31)),
+        ],
       });
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
@@ -4141,9 +4216,9 @@ void main() {
         final (controller, consoles) = await withTracker(tester, [
           itemOf(13, 'Feed'),
         ]);
-        final path = trackerTabPath(project, 13);
+        final path = trackerTabPath(project, TrackerNumber(13));
 
-        consoles.links.trackerItem!(project, 13);
+        consoles.links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
 
         expect(controller.centreItem, path);
@@ -4174,7 +4249,7 @@ void main() {
           itemOf(13, 'Card', inEpic: 10),
           itemOf(14, 'Refund', inEpic: 10),
         ]);
-        consoles.links.trackerItem!(project, 10);
+        consoles.links.trackerItem!(project, TrackerNumber(10));
         await tester.pumpAndSettle();
         expect(window.layout.trackerEpicViewOf(project, 10), HeldView.full);
         expect(find.byKey(const ValueKey('held-13-plate')), findsOneWidget);
@@ -4202,10 +4277,10 @@ void main() {
           itemOf(13, 'Card', inEpic: 10),
           itemOf(14, 'Refund', inEpic: 10),
         ]);
-        final epic = trackerTabPath(project, 10);
-        final task = trackerTabPath(project, 13);
+        final epic = trackerTabPath(project, TrackerNumber(10));
+        final task = trackerTabPath(project, TrackerNumber(13));
 
-        consoles.links.trackerItem!(project, 13);
+        consoles.links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
 
         expect(controller.centreItem, epic);
@@ -4224,7 +4299,7 @@ void main() {
         );
 
         // The epic pressed: its own tab, the task's beside it.
-        consoles.links.trackerItem!(project, 10);
+        consoles.links.trackerItem!(project, TrackerNumber(10));
         await tester.pumpAndSettle();
         expect(controller.centreItem, epic);
         expect(
@@ -4255,8 +4330,8 @@ void main() {
           ),
           findsOneWidget,
         );
-        final other = trackerTabPath(project, 14);
-        consoles.links.pressItem!(project, 14);
+        final other = trackerTabPath(project, TrackerNumber(14));
+        consoles.links.pressItem!(project, TrackerNumber(14));
         await tester.pumpAndSettle();
         expect(controller.centreItem, epic);
         expect(
@@ -4285,12 +4360,12 @@ void main() {
             },
           ],
         );
-        final epic = trackerTabPath(project, 10);
-        final old = trackerTabPath(project, 14);
-        consoles.links.trackerItem!(project, 10);
+        final epic = trackerTabPath(project, TrackerNumber(10));
+        final old = trackerTabPath(project, TrackerNumber(14));
+        consoles.links.trackerItem!(project, TrackerNumber(10));
         await tester.pumpAndSettle();
 
-        consoles.links.trackerItem!(project, 14);
+        consoles.links.trackerItem!(project, TrackerNumber(14));
         await tester.pumpAndSettle();
         expect(controller.centreItem, epic);
         expect(
@@ -4305,7 +4380,7 @@ void main() {
         final (controller, consoles) = await withTracker(tester, [
           itemOf(13, 'Feed', status: 'working'),
         ]);
-        final path = trackerTabPath(project, 13);
+        final path = trackerTabPath(project, TrackerNumber(13));
         await show(tester, controller, consoles, '975e0f1b');
         window.holdTrackerTabs({
           job: [path],
@@ -4314,7 +4389,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(controller.centreJob, isNull);
 
-        consoles.links.trackerItem!(project, 13);
+        consoles.links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
 
         expect(controller.centreJob, '975e0f1b');
@@ -4329,8 +4404,8 @@ void main() {
         final (controller, consoles) = await withTracker(tester, [
           itemOf(13, 'Feed'),
         ]);
-        final path = trackerTabPath(project, 13);
-        consoles.links.trackerItem!(project, 13);
+        final path = trackerTabPath(project, TrackerNumber(13));
+        consoles.links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         await cmdClick(tester, consoles, a);
         expect(
@@ -4343,7 +4418,7 @@ void main() {
         expect(find.byType(ConsoleView), findsOneWidget);
 
         // Back: the page with its file, as it was.
-        consoles.links.trackerItem!(project, 13);
+        consoles.links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         expect(controller.centreItem, path);
         expect(window.layout.fileTabs[trackerPageKey(path)]?.files, [a]);
@@ -4364,7 +4439,7 @@ void main() {
         final (controller, consoles) = await withTracker(tester, [
           itemOf(13, 'Feed', status: 'working'),
         ]);
-        final path = trackerTabPath(project, 13);
+        final path = trackerTabPath(project, TrackerNumber(13));
         await show(tester, controller, consoles, '975e0f1b');
         window.holdTrackerTabs({
           job: [path],
@@ -4373,16 +4448,16 @@ void main() {
         await tester.pumpAndSettle();
         expect(controller.centreJob, isNull);
 
-        consoles.links.pressItem!(project, 13);
+        consoles.links.pressItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         expect(controller.centreJob, '975e0f1b');
         expect(conversationShown(job), isTrue);
 
-        consoles.links.pressItem!(project, 13);
+        consoles.links.pressItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         expect(window.layout.fileTabs[job]?.shown, path);
 
-        consoles.links.pressItem!(project, 13);
+        consoles.links.pressItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         expect(window.layout.fileTabs[job]?.shown, path);
         expect(controller.centreJob, '975e0f1b');
@@ -4396,13 +4471,13 @@ void main() {
           ..showFileTab(job, null);
         await tester.pumpAndSettle();
         expect(find.byType(ConsoleView).hitTestable(), findsOneWidget);
-        consoles.links.pressItem!(project, 13);
+        consoles.links.pressItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         expect(conversationShown(job), isTrue);
 
         await cmdClick(tester, consoles, a);
         expect(window.layout.fileTabs[job]?.shown, a);
-        consoles.links.pressItem!(project, 13);
+        consoles.links.pressItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         expect(conversationShown(job), isTrue);
       });
@@ -4416,8 +4491,8 @@ void main() {
           itemOf(10, 'Payments', epic: true, status: 'working'),
           itemOf(13, 'Card', inEpic: 10),
         ]);
-        final epic = trackerTabPath(project, 10);
-        final task = trackerTabPath(project, 13);
+        final epic = trackerTabPath(project, TrackerNumber(10));
+        final task = trackerTabPath(project, TrackerNumber(13));
         await show(tester, controller, consoles, '975e0f1b');
         window.holdTrackerTabs({
           job: [epic],
@@ -4425,7 +4500,7 @@ void main() {
         controller.openSection(DashboardSection.overview);
         await tester.pumpAndSettle();
 
-        consoles.links.pressItem!(project, 13);
+        consoles.links.pressItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         expect(controller.centreJob, '975e0f1b');
         expect(window.layout.fileTabs[job]?.shown, task);
@@ -4439,8 +4514,8 @@ void main() {
         final (controller, consoles) = await withTracker(tester, [
           itemOf(13, 'Feed', status: 'working'),
         ]);
-        final path = trackerTabPath(project, 13);
-        consoles.links.pressItem!(project, 13);
+        final path = trackerTabPath(project, TrackerNumber(13));
+        consoles.links.pressItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         expect(controller.centreItem, path);
         expect(controller.centreJob, isNull);
@@ -4472,7 +4547,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         final book = tester.widget<CentreApp>(find.byType(CentreApp)).tracker!;
-        final path = trackerTabPath(project, 13);
+        final path = trackerTabPath(project, TrackerNumber(13));
         final rows = controller.agentRows;
         expect(trackerHolderTabs('claude conv-far', rows, const []), (
           key: null,
@@ -4492,7 +4567,7 @@ void main() {
         window.holdTrackerTabs(held.held);
         await tester.pumpAndSettle();
 
-        consoles.links.pressItem!(project, 13);
+        consoles.links.pressItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         expect(controller.centreItem, path);
         expect(controller.centreJob, isNull);
@@ -4509,8 +4584,8 @@ void main() {
           itemOf(13, 'Feed', status: 'working'),
           itemOf(14, 'Card', status: 'working'),
         ]);
-        final feed = trackerTabPath(project, 13);
-        final card = trackerTabPath(project, 14);
+        final feed = trackerTabPath(project, TrackerNumber(13));
+        final card = trackerTabPath(project, TrackerNumber(14));
         await show(tester, controller, consoles, '975e0f1b');
         window
           ..holdTrackerTabs({
@@ -4563,7 +4638,7 @@ void main() {
         ]);
         await show(tester, controller, consoles, '975e0f1b');
         window.holdTrackerTabs({
-          job: [trackerTabPath(project, 13)],
+          job: [trackerTabPath(project, TrackerNumber(13))],
         });
         await tester.pumpAndSettle();
         await _pressHistoryTab(tester);
@@ -4615,7 +4690,8 @@ void main() {
             itemOf(number, 'Item', status: 'working'),
         ]);
         final paths = [
-          for (final number in numbers) trackerTabPath(project, number),
+          for (final number in numbers)
+            trackerTabPath(project, TrackerNumber(number)),
         ];
         await show(tester, controller, consoles, '975e0f1b');
         window
@@ -4627,8 +4703,14 @@ void main() {
         expect(scroll.pixels, 0);
 
         for (final (name, ask) in [
-          ('a press', () => consoles.links.pressItem!(project, 101)),
-          ('a link', () => consoles.links.trackerItem!(project, 101)),
+          (
+            'a press',
+            () => consoles.links.pressItem!(project, TrackerNumber(101)),
+          ),
+          (
+            'a link',
+            () => consoles.links.trackerItem!(project, TrackerNumber(101)),
+          ),
           (
             'the Open Files block',
             () => consoles.links.showOpenFile!(paths.first),
@@ -4656,9 +4738,13 @@ void main() {
         ]);
         await show(tester, controller, consoles, '975e0f1b');
         window.holdTrackerTabs({
-          job: [for (final number in mine) trackerTabPath(project, number)],
+          job: [
+            for (final number in mine)
+              trackerTabPath(project, TrackerNumber(number)),
+          ],
           'job:aaaaaaaa': [
-            for (final number in theirs) trackerTabPath(project, number),
+            for (final number in theirs)
+              trackerTabPath(project, TrackerNumber(number)),
           ],
         });
         await tester.pumpAndSettle();
@@ -4681,7 +4767,7 @@ void main() {
         final (controller, consoles) = await withTracker(tester, [
           itemOf(13, 'Feed', status: 'working'),
         ]);
-        final path = trackerTabPath(project, 13);
+        final path = trackerTabPath(project, TrackerNumber(13));
         await show(tester, controller, consoles, '975e0f1b');
         window
           ..holdTrackerTabs({
@@ -4692,7 +4778,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(window.layout.fileTabs[job]?.files, isEmpty);
 
-        consoles.links.trackerItem!(project, 13);
+        consoles.links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         expect(controller.centreJob, '975e0f1b');
         expect(window.layout.fileTabs[job]?.files, [path]);
@@ -4707,8 +4793,8 @@ void main() {
           itemOf(10, 'Payments', epic: true, status: 'working'),
           itemOf(13, 'Feed', status: 'working'),
         ]);
-        final epic = trackerTabPath(project, 10);
-        final task = trackerTabPath(project, 13);
+        final epic = trackerTabPath(project, TrackerNumber(10));
+        final task = trackerTabPath(project, TrackerNumber(13));
         await show(tester, controller, consoles, '975e0f1b');
         window
           ..holdTrackerTabs({
@@ -4738,12 +4824,12 @@ void main() {
           itemOf(10, 'Payments', epic: true),
           itemOf(13, 'Card', inEpic: 10),
         ]);
-        final epic = trackerTabPath(project, 10);
-        final task = trackerTabPath(project, 13);
-        consoles.links.trackerItem!(project, 10);
+        final epic = trackerTabPath(project, TrackerNumber(10));
+        final task = trackerTabPath(project, TrackerNumber(13));
+        consoles.links.trackerItem!(project, TrackerNumber(10));
         await tester.pumpAndSettle();
         await cmdClick(tester, consoles, a);
-        consoles.links.trackerItem!(project, 13);
+        consoles.links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         final page = trackerPageKey(epic);
         expect(window.layout.fileTabs[page]?.files, [a, task]);
@@ -4763,8 +4849,8 @@ void main() {
         final (_, consoles) = await withTracker(tester, [
           itemOf(13, 'Feed'),
         ], onCloseItem: closed.add);
-        final path = trackerTabPath(project, 13);
-        consoles.links.trackerItem!(project, 13);
+        final path = trackerTabPath(project, TrackerNumber(13));
+        consoles.links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         await tester.tap(_closeOfTab('#13'), kind: PointerDeviceKind.mouse);
         await tester.pumpAndSettle();
@@ -4779,8 +4865,8 @@ void main() {
         final (_, consoles) = await withTracker(tester, [
           itemOf(10, 'Payments', epic: true),
         ], onCloseItem: closed.add);
-        final epic = trackerTabPath(project, 10);
-        consoles.links.trackerItem!(project, 10);
+        final epic = trackerTabPath(project, TrackerNumber(10));
+        consoles.links.trackerItem!(project, TrackerNumber(10));
         await tester.pumpAndSettle();
         final book = tester
             .widget<FileTabsBar>(find.byType(FileTabsBar))

@@ -5,8 +5,15 @@ import '../tracker/tracker_model.dart' show isTrackerTab, trackerTabOf;
 /// journal tells of it: an item of a tracker by its number, a new one not
 /// made yet as such, a file by its kind alone.
 Act tabAct(OwnerAction action, String path, {ActBy? by, Enum? place}) {
-  if (trackerTabOf(path) case (project: _, :final number)) {
-    return Act(action, by: by, place: place, what: ActOf.item, item: number);
+  // A routine's key is the owner's word: the journal names no routine.
+  if (trackerTabOf(path) case (project: _, :final ref)) {
+    return Act(
+      action,
+      by: by,
+      place: place,
+      what: ActOf.item,
+      item: ref.number,
+    );
   }
   return isTrackerTab(path)
       ? Act(action, by: by, place: place, what: ActOf.newItem)

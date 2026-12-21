@@ -35,6 +35,7 @@ const pairs = {
   'ruleNetworkGoneWatches': 'ruleNetworkGoneWatchesLinux',
   'machineRowThermalExplanation': 'machineRowThermalExplanationLinux',
   'machineRowSwapExplanation': 'machineRowSwapExplanationLinux',
+  'machineRowNetworkExplanation': 'machineRowNetworkExplanationLinux',
   'failureAdbAnotherNetwork': 'failureAdbAnotherNetworkLinux',
   'failureAdbPolicyBlocked': 'failureAdbPolicyBlockedLinux',
   'settingsActionLogDescription': 'settingsActionLogDescriptionLinux',

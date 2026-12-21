@@ -674,17 +674,31 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(changes, [
             .create,
             .addRoutine(
-                title: "Почта", body: "Проверить почту.",
+                key: "mail", title: "Почта", body: "Проверить почту.",
                 settings: RoutineSettings(rule: "every 30m", runner: .command, command: "tool/mail.sh", limit: 600)),
-            .routine(number: 84, change: .settings(RoutineSettings(
+            .routine(key: .of("mail"), change: .settings(RoutineSettings(
                 rule: "at 03:00 daily", zone: "Asia/Yekaterinburg", runner: .agent, agent: "claude",
                 login: "/Users/owner/.claude-work", model: "opus"))),
-            .routine(number: 84, change: .nextOnce(
+            .routine(key: .of("mail"), change: .nextOnce(
                 RoutineFormat.moment("2026-12-14T09:00:00+05:00")!, reason: "after the release")),
-            .routine(number: 84, change: .pause),
-            .routine(number: 84, change: .resume(next: nil)),
-            .routine(number: 84, change: .close(.done)),
-            .routine(number: 84, change: .onceAt(rule: "once 2026-12-20 09:00", zone: "Asia/Yekaterinburg")),
+            .routine(key: .of("mail"), change: .pause),
+            .routine(key: .of("mail"), change: .resume(next: nil)),
+            .routine(key: .of("mail"), change: .close(.done)),
+            .routine(key: .of("mail"), change: .onceAt(rule: "once 2026-12-20 09:00", zone: "Asia/Yekaterinburg")),
+            // A routine's feed and files, by its key (task 426).
+            .routineFeed(key: .of("mail"), change: .comment(number: 0, text: "Twice a day is enough.", images: [])),
+            .routineFeed(key: .of("mail"), change: .edit(number: 0, title: "Mail", body: "Check the mail.")),
+            .routineFeed(
+                key: .of("mail"), change: .deleteEntry(number: 0, entry: 2, at: "2026-11-20 12:30", author: "owner")),
+            .routineFeed(key: .of("mail"), change: .deleteFile(number: 0, name: "plan.md")),
+            .routineFeed(
+                key: .of("mail"),
+                change: .editEntry(
+                    number: 0, entry: 2, at: "2026-11-20 12:30", author: "owner", text: "Fixed the typo.", keep: [],
+                    images: [], files: [])),
+            .removeRoutine(key: .of("mail")),
+            .reopenRoutine(key: .of("mail")),
+            .forgetRoutine(key: .of("mail")),
             .addTask(epic: 3, title: "Fix the login form", body: "It forgets the email.", after: 12),
             .addEpic(title: "Payments", body: "Cards and refunds.", after: 3),
             .addTask(
@@ -748,10 +762,10 @@ final class TrackerRouteTests: XCTestCase {
             .decideOffer(number: 167, offer: 2, decision: .fix),
             .decideOffer(number: 167, offer: 3, decision: .drop),
             // A session's edit of a periodic task decided (task 334).
-            .decideEdit(number: 84, edit: 2, decision: .accept, base: "9f2c41d07ab3e5c6"),
+            .decideEdit(key: .of("mail"), edit: 2, decision: .accept, base: "9f2c41d07ab3e5c6"),
             .decideEdit(
-                number: 84, edit: 3, decision: .accept, base: "9f2c41d07ab3e5c6", scriptPrint: "5d0e8a1fc3b7"),
-            .decideEdit(number: 84, edit: 4, decision: .reject, base: "9f2c41d07ab3e5c6"),
+                key: .of("mail"), edit: 3, decision: .accept, base: "9f2c41d07ab3e5c6", scriptPrint: "5d0e8a1fc3b7"),
+            .decideEdit(key: .of("mail"), edit: 4, decision: .reject, base: "9f2c41d07ab3e5c6"),
             // Their answer to a question, and the stage they let pass with
             // an acceptance (task 267).
             .answerQuestion(number: 267, offer: 2, answer: .option(1)),
@@ -15170,12 +15184,12 @@ extension TrackerRouteTests {
             if let when { fields["when"] = when }
             return .object(fields)
         }
-        let path = project + "/.tracker/2-mail/routine.md"
+        let path = project + "/.tracker/routines/mail/routine.md"
         func header() throws -> TrackerDocument {
             TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
         }
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("add_periodic"), "title": .string("Mail"), "settings": settings(.string("away")),
+            "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"), "settings": settings(.string("away")),
         ]), context: Self.windowCaller)
         XCTAssertEqual(try header().routineWhen, .away)
 
@@ -15202,17 +15216,17 @@ extension TrackerRouteTests {
         XCTAssertEqual(onBattery, .onBattery)
 
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("routine"), "number": .number(2), "action": .string("settings"),
+            "kind": .string("routine"), "routine": .string("mail"), "action": .string("settings"),
             "settings": settings(nil),
         ]), context: Self.windowCaller)
         XCTAssertEqual(try header().routineWhen, .away, "a save without the key keeps the condition")
         let bad = await Self.routineRefusal(try Self.change(project, [
-            "kind": .string("routine"), "number": .number(2), "action": .string("settings"),
+            "kind": .string("routine"), "routine": .string("mail"), "action": .string("settings"),
             "settings": settings(.string("later")),
         ]), running)
         XCTAssertEqual(bad, .badRoutine("routine_bad_value"))
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("routine"), "number": .number(2), "action": .string("settings"),
+            "kind": .string("routine"), "routine": .string("mail"), "action": .string("settings"),
             "settings": settings(.null),
         ]), context: Self.windowCaller)
         XCTAssertNil(try header().routineWhen, "null takes the condition away")
@@ -15237,16 +15251,16 @@ extension TrackerRouteTests {
         }
         func change(_ way: JSONValue?) throws -> HelperRouteRequest {
             try Self.change(project, [
-                "kind": .string("routine"), "number": .number(2), "action": .string("settings"),
+                "kind": .string("routine"), "routine": .string("mail"), "action": .string("settings"),
                 "settings": settings(way),
             ])
         }
         func header() throws -> TrackerDocument {
             TrackerFormat.parse(
-                try String(contentsOfFile: project + "/.tracker/2-mail/routine.md", encoding: .utf8))
+                try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8))
         }
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("add_periodic"), "title": .string("Mail"), "settings": settings(.string("ask")),
+            "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"), "settings": settings(.string("ask")),
         ]), context: Self.windowCaller)
         XCTAssertEqual(try header().routineOnReturn, .ask)
         _ = try await running.daemon.handle(try change(nil), context: Self.windowCaller)
@@ -15270,7 +15284,7 @@ extension TrackerRouteTests {
         guard case var .object(settings) = Self.routineSettings("true") else { return XCTFail("no settings") }
         settings["when"] = .string("away")
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("add_periodic"), "title": .string("Mail"), "settings": .object(settings),
+            "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"), "settings": .object(settings),
         ]), context: Self.windowCaller)
         func presence(locked: Bool) -> PresenceFacts {
             PresenceFacts(
@@ -15286,7 +15300,7 @@ extension TrackerRouteTests {
         await running.daemon.runSamplingCycle()
 
         let header = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/2-mail/routine.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8))
         XCTAssertEqual(header.routineRun?.phase, .away)
         await running.runtime.shutdown()
     }
@@ -15300,31 +15314,31 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.trackerWithATask(project, running)
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"),
             "settings": Self.routineSettings("tool/mail.sh"),
         ]), context: Self.windowCaller)
         let state = await running.daemon.trackerState
         let routine = try XCTUnwrap(state.routine)
         let saved = RoutineSettings.print(runner: .command, command: "tool/mail.sh", script: nil)
-        let matches = await routine.printMatches(project: project, number: 2, print: saved)
+        let matches = await routine.printMatches(project: project, routineKey: .of("mail"), print: saved)
         XCTAssertTrue(matches)
 
-        let path = project + "/.tracker/2-mail/routine.md"
+        let path = project + "/.tracker/routines/mail/routine.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         try text.replacingOccurrences(of: "command: tool/mail.sh", with: "command: tool/other.sh")
             .write(toFile: path, atomically: false, encoding: .utf8)
         let desks = await running.daemon.trackerState.desks
         await desks[project]?.rescan()
         let edited = await routine.printMatches(
-            project: project, number: 2, print: RoutineSettings.print(runner: .command, command: "tool/other.sh", script: nil))
+            project: project, routineKey: .of("mail"), print: RoutineSettings.print(runner: .command, command: "tool/other.sh", script: nil))
         XCTAssertFalse(edited, "an edit past the window keeps the owner's print")
 
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("routine"), "number": .number(2), "action": .string("settings"),
+            "kind": .string("routine"), "routine": .string("mail"), "action": .string("settings"),
             "settings": Self.routineSettings("tool/other.sh"),
         ]), context: Self.windowCaller)
         let allowed = await routine.printMatches(
-            project: project, number: 2, print: RoutineSettings.print(runner: .command, command: "tool/other.sh", script: nil))
+            project: project, routineKey: .of("mail"), print: RoutineSettings.print(runner: .command, command: "tool/other.sh", script: nil))
         XCTAssertTrue(allowed, "the owner's save allows the changed command")
     }
 
@@ -15342,9 +15356,16 @@ extension TrackerRouteTests {
         func add(
             _ title: String, _ schedule: JSONValue, _ more: [String: JSONValue] = [:]
         ) async -> (String?, HelperRouteResponse?) {
+            // The routine's key is its title's (task 426) unless a case
+            // names its own.
+            var keyed = schedule
+            if case var .object(settings) = schedule, settings["key"] == nil {
+                settings["key"] = .string(title.lowercased())
+                keyed = .object(settings)
+            }
             var fields: [String: JSONValue] = [
                 "title": .string(title), "text": .string("Check the mail."),
-                "quote": .string("заведи проверку почты"), "schedule": schedule,
+                "quote": .string("заведи проверку почты"), "schedule": keyed,
             ]
             fields.merge(more) { $1 }
             do {
@@ -15377,10 +15398,27 @@ extension TrackerRouteTests {
             "Bill", .object(["rule": .string("at 09:00 monthly 32"), "runner": .string("command"), "command": .string("x")]))
         XCTAssertEqual(noDay, "routine_rule_bad_month_day")
 
+        guard case var .object(unkeyed) = command else { return XCTFail("no settings") }
+        unkeyed["key"] = nil
+        do {
+            _ = try await running.daemon.handle(
+                try Self.agent(.addTask, [
+                    "title": .string("Mail"), "quote": .string("заведи проверку почты"),
+                    "schedule": .object(unkeyed),
+                ]), context: Self.sessionCaller)
+            XCTFail("a routine with no key")
+        } catch {
+            XCTAssertEqual((error as? any HelperRouteFailure)?.routeFailureCode, "routine_key_needed")
+        }
+        unkeyed["key"] = .string("Mail")
+        let (badKey, _) = await add("Mail", .object(unkeyed))
+        XCTAssertEqual(badKey, "tracker_routine_bad_key")
+
         let (_, added) = await add("Mail", command)
-        XCTAssertEqual(added?.payload["number"], .number(2))
+        XCTAssertEqual(added?.payload["routine"], .string("mail"))
+        XCTAssertNil(added?.payload["number"], "a routine has no number (task 426)")
         XCTAssertEqual(added?.payload["awaits_allow"], .bool(true))
-        let text = try String(contentsOfFile: project + "/.tracker/2-mail/routine.md", encoding: .utf8)
+        let text = try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8)
         let doc = TrackerFormat.parse(text)
         XCTAssertEqual(doc.value("status"), "open")
         XCTAssertEqual(doc.value("command"), "tool/mail.sh")
@@ -15388,7 +15426,7 @@ extension TrackerRouteTests {
             doc.entries.first?.text.contains("on the owner's word: заведи проверку почты каждые полчаса"), true)
         let state = await running.daemon.trackerState
         let routine = try XCTUnwrap(state.routine)
-        let waits = await routine.summary.first { $0.number == 2 }?.commandChanged
+        let waits = await routine.summary.first { $0.key == .of("mail") }?.commandChanged
         XCTAssertEqual(waits, true, "the command waits for the owner's Allow")
 
         let (_, agent) = await add(
@@ -15401,24 +15439,26 @@ extension TrackerRouteTests {
                 "agent": .string("claude"),
             ]))
         let bill = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/4-bill/routine.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.tracker/routines/bill/routine.md", encoding: .utf8))
         XCTAssertEqual(bill.value("rule"), "at 09:00 monthly 31")
         XCTAssertEqual(bill.value("zone"), "Asia/Almaty")
         // One run (task 393): a moment passed is refused, one ahead is taken.
         let (past, _) = await add(
             "Release", .object([
+                "key": .string("launch"),
                 "rule": .string("once 2020-01-01 09:00"), "zone": .string("UTC"), "runner": .string("agent"),
                 "agent": .string("claude"),
             ]))
         XCTAssertEqual(past, "routine_rule_past")
         let (_, release) = await add(
             "Release", .object([
+                "key": .string("launch"),
                 "rule": .string("once 2099-01-01 09:00"), "zone": .string("UTC"), "runner": .string("agent"),
                 "agent": .string("claude"),
             ]))
-        XCTAssertEqual(release?.payload["number"], .number(5))
+        XCTAssertEqual(release?.payload["routine"], .string("launch"), "release is a word of its own")
         let once = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/5-release/routine.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.tracker/routines/launch/routine.md", encoding: .utf8))
         XCTAssertEqual(once.value("rule"), "once 2099-01-01 09:00")
         XCTAssertEqual(once.routineNext, ISO8601DateFormatter().date(from: "2099-01-01T09:00:00Z"))
         await running.runtime.shutdown()
@@ -15443,7 +15483,7 @@ extension TrackerRouteTests {
             do {
                 let answer = try await running.daemon.handle(try Self.agent(.addTask, [
                     "title": .string("Mail"), "quote": .string("заведи проверку почты скриптом"),
-                    "schedule": .object(schedule),
+                    "schedule": .object(schedule.merging(["key": .string("mail")]) { own, _ in own }),
                 ]), context: Self.sessionCaller)
                 return (nil, answer)
             } catch {
@@ -15459,19 +15499,19 @@ extension TrackerRouteTests {
             "rule": .string("every 30m"), "runner": .string("command"), "script": .string("echo hi\n"),
         ])
         XCTAssertEqual(added?.payload["awaits_allow"], .bool(true))
-        let folder = project + "/.tracker/2-mail"
+        let folder = project + "/.tracker/routines/mail"
         XCTAssertEqual(try String(contentsOfFile: folder + "/run.sh", encoding: .utf8), "echo hi\n")
         let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/routine.md", encoding: .utf8))
         XCTAssertEqual(doc.value("command"), RoutineFormat.scriptCommand)
 
         let state = await running.daemon.trackerState
         let routine = try XCTUnwrap(state.routine)
-        func waits() async -> Bool? { await routine.summary.first { $0.number == 2 }?.commandChanged }
+        func waits() async -> Bool? { await routine.summary.first { $0.key == .of("mail") }?.commandChanged }
         let before = await waits()
         XCTAssertEqual(before, true, "the script waits for the owner's Allow")
         // The tab gives the script with its print, which Allow sends back.
         let read = try HelperRouteRequest.decode(
-            kind: .trackerTask, payload: ["project": .string(project), "number": .number(2)])
+            kind: .trackerTask, payload: ["project": .string(project), "routine": .string("mail")])
         let tab = try await running.daemon.handle(read, context: Self.windowCaller)
         XCTAssertEqual(tab.payload["script"], .string("echo hi\n"))
         guard case let .string(shown)? = tab.payload["script_print"] else {
@@ -15479,7 +15519,7 @@ extension TrackerRouteTests {
         }
         func save(allowing: String?) async throws {
             var change: [String: JSONValue] = [
-                "kind": .string("routine"), "number": .number(2), "action": .string("settings"),
+                "kind": .string("routine"), "routine": .string("mail"), "action": .string("settings"),
                 "settings": Self.routineSettings(RoutineFormat.scriptCommand),
             ]
             if let allowing { change["script_print"] = .string(allowing) }
@@ -15515,40 +15555,43 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.trackerWithATask(project, running)
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"),
             "settings": Self.routineSettings("tool/mail.sh"),
         ]), context: Self.windowCaller)
 
-        let runTask = try HelperRouteRequest.decode(
-            kind: .routineRun, payload: ["project": .string(project), "number": .number(1)])
-        let notRoutine = await Self.routineRefusal(runTask, running)
-        XCTAssertEqual(notRoutine, .notRoutine(1))
+        let runNone = try HelperRouteRequest.decode(
+            kind: .routineRun, payload: ["project": .string(project), "routine": .string("bill")])
+        let notRoutine = await Self.routineRefusal(runNone, running)
+        XCTAssertEqual(notRoutine, .notRoutine(.of("bill")))
+        // A number names no routine any more (task 426).
+        XCTAssertThrowsError(try HelperRouteRequest.decode(
+            kind: .routineRun, payload: ["project": .string(project), "number": .number(1)]))
 
         let pause = try Self.change(project, [
-            "kind": .string("routine"), "number": .number(2), "action": .string("pause"),
+            "kind": .string("routine"), "routine": .string("mail"), "action": .string("pause"),
         ])
         _ = try await running.daemon.handle(pause, context: Self.windowCaller)
         let twice = await Self.routineRefusal(pause, running)
-        XCTAssertEqual(twice, .routineNotOpen(2))
+        XCTAssertEqual(twice, .routineNotOpen(.of("mail")))
         let pausedByAScript = await Self.sessionRefusal(try HelperRouteRequest.decode(
-            kind: .routineRun, payload: ["project": .string(project), "number": .number(2)]), running)
-        XCTAssertEqual(pausedByAScript, .routineNotOpen(2), "a paused task waits for the owner")
+            kind: .routineRun, payload: ["project": .string(project), "routine": .string("mail")]), running)
+        XCTAssertEqual(pausedByAScript, .routineNotOpen(.of("mail")), "a paused task waits for the owner")
 
         // A run going on, as the header says it.
-        let path = project + "/.tracker/2-mail/routine.md"
+        let path = project + "/.tracker/routines/mail/routine.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         try text.replacingOccurrences(
             of: "status: paused",
-            with: "status: open\nrun: 2-1 owner 2026-12-13T10:00:00Z 2026-12-13T10:00:00Z command 2026-12-13T10:00:00Z"
+            with: "status: open\nrun: mail-1 owner 2026-12-13T10:00:00Z 2026-12-13T10:00:00Z command 2026-12-13T10:00:00Z"
         ).write(toFile: path, atomically: false, encoding: .utf8)
         let desks = await running.daemon.trackerState.desks
         await desks[project]?.rescan()
         let runRoutine = try HelperRouteRequest.decode(
-            kind: .routineRun, payload: ["project": .string(project), "number": .number(2)])
+            kind: .routineRun, payload: ["project": .string(project), "routine": .string("mail")])
         let going = await Self.routineRefusal(runRoutine, running)
-        XCTAssertEqual(going, .routineRunning(2))
+        XCTAssertEqual(going, .routineRunning(.of("mail")))
         let goingForAScript = await Self.sessionRefusal(runRoutine, running)
-        XCTAssertEqual(goingForAScript, .routineRunning(2))
+        XCTAssertEqual(goingForAScript, .routineRunning(.of("mail")))
     }
 
     /// `saqlume-run-periodic` from a script: a run of an open task begins,
@@ -15560,22 +15603,22 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.trackerWithATask(project, running)
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"),
             "settings": Self.routineSettings("tool/mail.sh"),
         ]), context: Self.windowCaller)
 
         _ = try await running.daemon.handle(try HelperRouteRequest.decode(
-            kind: .routineRun, payload: ["project": .string(project), "number": .number(2)]),
+            kind: .routineRun, payload: ["project": .string(project), "routine": .string("mail")]),
             context: Self.sessionCaller)
 
         // The command is not there and ends at once: its run, a trigger's,
         // ends as it does, and is not lost (review round 1).
-        let history = project + "/.tracker/2-mail/runs.jsonl"
+        let history = project + "/.tracker/routines/mail/runs.jsonl"
         func lines() -> [RoutineRunLine] {
             RoutineFormat.runs(in: (try? String(contentsOfFile: history, encoding: .utf8)) ?? "")
         }
         for _ in 0..<300 where lines().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(lines().map(\.id), ["2-1"])
+        XCTAssertEqual(lines().map(\.id), ["mail-1"])
         XCTAssertEqual(lines().first?.by, .trigger)
         await running.runtime.shutdown()
     }
@@ -15589,17 +15632,17 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.trackerWithATask(project, running)
         let added = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"),
             "settings": Self.routineSettings("tool/mail.sh"),
         ]), context: Self.windowCaller)
-        // The number it got, for the new tab to become its tab.
-        XCTAssertEqual(added.payload["made"], .number(2))
+        // The key it got, for the new tab to become its tab (task 426).
+        XCTAssertEqual(added.payload["made"], .string("mail"))
         let read = try HelperRouteRequest.decode(
-            kind: .trackerTask, payload: ["project": .string(project), "number": .number(2)])
+            kind: .trackerTask, payload: ["project": .string(project), "routine": .string("mail")])
         var tab = try await running.daemon.handle(read, context: Self.windowCaller)
         XCTAssertEqual(tab.payload["command_changed"], .bool(false))
 
-        let path = project + "/.tracker/2-mail/routine.md"
+        let path = project + "/.tracker/routines/mail/routine.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         try text.replacingOccurrences(of: "tool/mail.sh", with: "tool/other.sh")
             .write(toFile: path, atomically: false, encoding: .utf8)
@@ -15610,7 +15653,7 @@ extension TrackerRouteTests {
 
         // The owner's Allow: the same settings saved again.
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("routine"), "number": .number(2), "action": .string("settings"),
+            "kind": .string("routine"), "routine": .string("mail"), "action": .string("settings"),
             "settings": Self.routineSettings("tool/other.sh"),
         ]), context: Self.windowCaller)
         tab = try await running.daemon.handle(read, context: Self.windowCaller)
@@ -15625,12 +15668,12 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.trackerWithATask(project, running)
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"),
             "settings": Self.routineSettings("tool/mail.sh"),
         ]), context: Self.windowCaller)
-        let runs = project + "/.tracker/2-mail/runs.jsonl"
+        let runs = project + "/.tracker/routines/mail/runs.jsonl"
         var history = ""
-        for id in ["2-1", "2-2"] {
+        for id in ["mail-1", "mail-2"] {
             history = RoutineFormat.appending(
                 RoutineRunLine(id: id, started: "s", ended: "e", by: .schedule, outcome: .found, report: id), to: history)
         }
@@ -15639,7 +15682,7 @@ extension TrackerRouteTests {
         await desks[project]?.rescan()
         _ = try await running.daemon.handle(try HelperRouteRequest.decode(
             kind: .routineAnnounced,
-            payload: ["project": .string(project), "number": .number(2), "ids": .array([.string("2-1")])]),
+            payload: ["project": .string(project), "routine": .string("mail"), "ids": .array([.string("mail-1")])]),
             context: Self.windowCaller)
         let lines = RoutineFormat.runs(in: try String(contentsOfFile: runs, encoding: .utf8))
         XCTAssertEqual(lines.map(\.announced), [true, false])
@@ -15656,12 +15699,12 @@ extension TrackerRouteTests {
         try await Self.trackerWithATask(project, running)
         try Self.withoutReleases(project)
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"),
             "settings": Self.routineSettings("tool/mail.sh"),
         ]), context: Self.windowCaller)
-        let runs = project + "/.tracker/2-mail/runs.jsonl"
+        let runs = project + "/.tracker/routines/mail/runs.jsonl"
         var history = ""
-        for id in ["2-1", "2-2"] {
+        for id in ["mail-1", "mail-2"] {
             history = RoutineFormat.appending(
                 RoutineRunLine(
                     id: id, started: "2026-12-14T08:30:00+05:00", ended: "2026-12-14T08:31:00+05:00",
@@ -15674,20 +15717,22 @@ extension TrackerRouteTests {
         // The announcement commits the history as the desk keeps it.
         _ = try await running.daemon.handle(try HelperRouteRequest.decode(
             kind: .routineAnnounced,
-            payload: ["project": .string(project), "number": .number(2), "ids": .array([.string("2-1")])]),
+            payload: ["project": .string(project), "routine": .string("mail"), "ids": .array([.string("mail-1")])]),
             context: Self.windowCaller)
-        // The log of 2-1 is kept; that of 2-2 is gone.
+        // The log of mail-1 is kept; that of mail-2 is gone.
         let base = await running.daemon.baseDirectory
         let logs = RoutineCommandRunner(root: LiveHelperDaemon.routineLogs(baseDirectory: base), path: TerminalPath())
         try FileManager.default.createDirectory(
-            atPath: logs.folder(project: project, number: 2), withIntermediateDirectories: true)
-        try "one letter\n".write(toFile: logs.log(project: project, number: 2, id: "2-1"), atomically: false, encoding: .utf8)
+            atPath: logs.folder(project: project, owner: "mail"), withIntermediateDirectories: true)
+        try "one letter\n".write(toFile: logs.log(project: project, owner: "mail", id: "mail-1"), atomically: false, encoding: .utf8)
         _ = try await running.daemon.handle(try Self.change(project, [
-            "kind": .string("routine"), "number": .number(2), "action": .string("close"), "status": .string("done"),
+            "kind": .string("routine"), "routine": .string("mail"), "action": .string("close"), "status": .string("done"),
         ]), context: Self.windowCaller)
         await running.daemon.runSamplingCycle()
 
-        let tab = try await running.daemon.handle(try Self.archivedTask(project, 2), context: Self.windowCaller)
+        let tab = try await running.daemon.handle(try HelperRouteRequest.decode(
+            kind: .trackerArchivedRoutine, payload: ["project": .string(project), "routine": .string("mail")]),
+            context: Self.windowCaller)
 
         XCTAssertEqual(tab.payload["archived"], .bool(true))
         guard case let .array(lines)? = tab.payload["runs"] else { return XCTFail("no runs: \(tab.payload.keys)") }
@@ -15695,10 +15740,10 @@ extension TrackerRouteTests {
             guard case let .object(fields) = line else { return nil }
             return fields
         }
-        XCTAssertEqual(fields.map { $0["id"] }, [.string("2-1"), .string("2-2")])
-        XCTAssertEqual(fields.map { $0["report"] }, [.string("report 2-1"), .string("report 2-2")])
-        XCTAssertEqual(fields.first?["log_path"], .string(logs.log(project: project, number: 2, id: "2-1")))
-        XCTAssertEqual(fields.last?["log"], .string("2-2"))
+        XCTAssertEqual(fields.map { $0["id"] }, [.string("mail-1"), .string("mail-2")])
+        XCTAssertEqual(fields.map { $0["report"] }, [.string("report mail-1"), .string("report mail-2")])
+        XCTAssertEqual(fields.first?["log_path"], .string(logs.log(project: project, owner: "mail", id: "mail-1")))
+        XCTAssertEqual(fields.last?["log"], .string("mail-2"))
         XCTAssertNil(fields.last?["log_path"], "a log gone has no path")
         await running.runtime.shutdown()
     }
@@ -15707,15 +15752,15 @@ extension TrackerRouteTests {
 // MARK: - A session's tools on a periodic task (task 84, step 10)
 
 extension TrackerRouteTests {
-    /// A tracker with task 1 and periodic task 2, its run 2-1 in phase
+    /// A tracker with task 1 and periodic task 2, its run mail-1 in phase
     /// [phase], held by [holder].
     private static func routineWithARun(
         _ project: String, _ running: RunningDaemon, phase: String, holder: String? = nil,
-        report: RoutineCommandReport? = nil
+        report: RoutineCommandReport? = nil, run: String = "mail-1"
     ) async throws {
         try await trackerWithATask(project, running)
         _ = try await running.daemon.handle(try change(project, [
-            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"),
             "settings": .object([
                 "rule": .string("every 1h"), "runner": .string("agent"), "agent": .string("claude"),
             ]),
@@ -15723,12 +15768,12 @@ extension TrackerRouteTests {
         // The cycle places the session, and its tick of the periodic
         // tasks comes now, before the run: the next is a minute away.
         await running.daemon.runSamplingCycle()
-        let path = project + "/.tracker/2-mail/routine.md"
+        let path = project + "/.tracker/routines/mail/routine.md"
         var text = try String(contentsOfFile: path, encoding: .utf8)
         let moment = RoutineFormat.stamp(await running.daemon.dependencies.clock(), zone: TimeZone(identifier: "UTC")!)
         text = text.replacingOccurrences(
             of: "runs: 0",
-            with: "runs: 1\nrun: 2-1 schedule \(moment) \(moment) \(phase) \(moment)"
+            with: "runs: 1\nrun: \(run) schedule \(moment) \(moment) \(phase) \(moment)"
                 + (holder.map { "\nsession: \($0)" } ?? "")
                 + (report.map { "\nrun_report: \($0.written)" } ?? ""))
         try text.write(toFile: path, atomically: false, encoding: .utf8)
@@ -15750,14 +15795,14 @@ extension TrackerRouteTests {
         try await trackerWithATask(project, running)
         let gate = project + "/gate", began = project + "/began"
         _ = try await running.daemon.handle(try change(project, [
-            "kind": .string("add_periodic"), "title": .string("Night run"),
+            "kind": .string("add_periodic"), "key": .string("night-run"), "title": .string("Night run"),
             "settings": .object([
                 "rule": .string("every 1h"), "runner": .string("command"),
                 "command": .string("echo $$ > '\(began)'; echo one; while [ ! -e '\(gate)' ]; do sleep 0.05; done; echo two"),
             ]),
         ]), context: windowCaller)
         _ = try await running.daemon.handle(try HelperRouteRequest.decode(
-            kind: .routineRun, payload: ["project": .string(project), "number": .number(2)]), context: windowCaller)
+            kind: .routineRun, payload: ["project": .string(project), "routine": .string("night-run")]), context: windowCaller)
         var pid: pid_t = 0
         for _ in 0..<500 where pid == 0 {
             pid = pid_t(((try? String(contentsOfFile: began, encoding: .utf8)) ?? "")
@@ -15782,11 +15827,11 @@ extension TrackerRouteTests {
 
         let second = try await fixture.start()
         let going = await second.daemon.trackerState.routine?.goingRuns
-        XCTAssertEqual(going?.map(\.run), ["2-1"])
+        XCTAssertEqual(going?.map(\.run), ["night-run-1"])
         await second.daemon.runSamplingCycle()
         XCTAssertEqual(kill(pid, 0), 0, "the next helper stopped it")
         FileManager.default.createFile(atPath: gate, contents: nil)
-        let file = project + "/.tracker/2-night-run/runs.jsonl"
+        let file = project + "/.tracker/routines/night-run/runs.jsonl"
         var runs: [RoutineRunLine] = []
         for _ in 0..<500 where runs.isEmpty {
             runs = RoutineFormat.runs(in: (try? String(contentsOfFile: file, encoding: .utf8)) ?? "")
@@ -15796,7 +15841,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(runs.first?.report, "two")
         let base = await second.daemon.baseDirectory
         let log = RoutineCommandRunner(root: LiveHelperDaemon.routineLogs(baseDirectory: base), path: TerminalPath())
-            .log(project: project, number: 2, id: "2-1")
+            .log(project: project, owner: "night-run", id: "night-run-1")
         XCTAssertEqual(
             try String(contentsOfFile: log, encoding: .utf8), "one\nsaqlume: \(RoutineDesk.tookOver)\ntwo\n")
         await second.runtime.shutdown()
@@ -15837,20 +15882,20 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.routineWithARun(project, running, phase: "launching")
 
-        let taken = try await running.daemon.handle(try Self.agent(.takeTask, ["task": .number(2)]), context: Self.sessionCaller)
-        XCTAssertEqual(taken.payload["run"], .string("2-1"))
+        let taken = try await running.daemon.handle(try Self.agent(.takeTask, ["routine": .string("mail")]), context: Self.sessionCaller)
+        XCTAssertEqual(taken.payload["run"], .string("mail-1"))
         XCTAssertEqual(taken.payload["stage_text"], .string(LiveHelperDaemon.routineRunRules))
         XCTAssertNil(taken.payload["command_report"], "a run no command handed over has no report of one")
-        let path = project + "/.tracker/2-mail/routine.md"
+        let path = project + "/.tracker/routines/mail/routine.md"
         var doc = TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
         XCTAssertEqual(doc.routineRun?.phase, .agent)
         XCTAssertEqual(doc.session, "claude \(Self.claudeSession)")
-        let again = await Self.sessionRefusal(try Self.agent(.takeTask, ["task": .number(2)]), running)
-        XCTAssertEqual(again, .routineNotRunning(2))
+        let again = await Self.sessionRefusal(try Self.agent(.takeTask, ["routine": .string("mail")]), running)
+        XCTAssertEqual(again, .routineNotRunning(.of("mail")))
 
         // A task the run found, under its periodic task.
         let added = try await running.daemon.handle(try Self.agent(.addTask, [
-            "title": .string("Answer the letter"), "routine": .number(2),
+            "title": .string("Answer the letter"), "routine": .string("mail"),
         ]), context: Self.sessionCaller)
         let number = try XCTUnwrap(added.payload["number"].flatMap { value -> Int? in
             if case let .number(n) = value { return Int(n) } else { return nil }
@@ -15860,14 +15905,14 @@ extension TrackerRouteTests {
             if case let .string(folder) = value { return folder } else { return nil }
         })
         let addedHeader = try String(contentsOfFile: addedFolder + "/task.md", encoding: .utf8)
-        XCTAssertTrue(addedHeader.contains("\nroutine: 2\n"), addedHeader)
+        XCTAssertTrue(addedHeader.contains("\nroutine: mail\n"), addedHeader)
         XCTAssertFalse(addedHeader.contains("periodic"), addedHeader)
 
         // The task's older logs, as many as are kept: the session's makes
         // one too many, and the oldest goes (review round 1).
         let base = await running.daemon.baseDirectory
         let logs = RoutineCommandRunner(root: LiveHelperDaemon.routineLogs(baseDirectory: base), path: TerminalPath())
-        let logFolder = logs.folder(project: project, number: 2)
+        let logFolder = logs.folder(project: project, owner: "mail")
         try FileManager.default.createDirectory(atPath: logFolder, withIntermediateDirectories: true)
         for old in 0..<RoutineCommandRunner.keptLogs {
             let file = logFolder + "/old-\(old).log"
@@ -15876,29 +15921,29 @@ extension TrackerRouteTests {
                 [.modificationDate: Date(timeIntervalSince1970: TimeInterval(1_000_000 + old))], ofItemAtPath: file)
         }
         _ = try await running.daemon.handle(try Self.agent(.finishRun, [
-            "task": .number(2), "outcome": .string("found"), "report": .string("one letter"),
+            "routine": .string("mail"), "outcome": .string("found"), "report": .string("one letter"),
             "details": .string("The letter from the bank."), "state": .object(["seen": .number(3)]),
         ]), context: Self.sessionCaller)
         let kept = try FileManager.default.contentsOfDirectory(atPath: logFolder)
         XCTAssertEqual(kept.count, RoutineCommandRunner.keptLogs, "a session's logs are kept as a command's")
         XCTAssertFalse(kept.contains("old-0.log"), "the oldest goes")
-        XCTAssertTrue(kept.contains("2-1.log"))
+        XCTAssertTrue(kept.contains("mail-1.log"))
         doc = TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
         XCTAssertNil(doc.routineRun)
         XCTAssertNil(doc.session)
-        let lines = RoutineFormat.runs(in: try String(contentsOfFile: project + "/.tracker/2-mail/runs.jsonl", encoding: .utf8))
+        let lines = RoutineFormat.runs(in: try String(contentsOfFile: project + "/.tracker/routines/mail/runs.jsonl", encoding: .utf8))
         XCTAssertEqual(lines.map(\.outcome), [.found])
         XCTAssertEqual(lines.first?.report, "one letter")
         XCTAssertEqual(lines.first?.session, "claude \(Self.claudeSession)")
-        XCTAssertEqual(lines.first?.log, "2-1")
-        let log = try String(contentsOfFile: logs.log(project: project, number: 2, id: "2-1"), encoding: .utf8)
+        XCTAssertEqual(lines.first?.log, "mail-1")
+        let log = try String(contentsOfFile: logs.log(project: project, owner: "mail", id: "mail-1"), encoding: .utf8)
         XCTAssertEqual(log, "The letter from the bank.\n")
         XCTAssertEqual(
-            try String(contentsOfFile: project + "/.tracker/2-mail/state.json", encoding: .utf8), #"{"seen":3}"#)
+            try String(contentsOfFile: project + "/.tracker/routines/mail/state.json", encoding: .utf8), #"{"seen":3}"#)
 
         // The read: its rule, memory, runs and the task its run added.
         let read = try await running.daemon.handle(
-            try Self.agent(.describeTracker, ["task": .number(2)]), context: Self.sessionCaller)
+            try Self.agent(.describeTracker, ["routine": .string("mail")]), context: Self.sessionCaller)
         XCTAssertEqual(read.payload["state"], .object(["seen": .number(3)]))
         guard case let .array(runs)? = read.payload["runs"], case let .array(addedTasks)? = read.payload["added_tasks"]
         else { return XCTFail("\(read.payload)") }
@@ -15911,12 +15956,12 @@ extension TrackerRouteTests {
         // The window's tab reads them too.
         let tab = try await running.daemon.handle(
             try HelperRouteRequest.decode(
-                kind: .trackerTask, payload: ["project": .string(project), "number": .number(2)]),
+                kind: .trackerTask, payload: ["project": .string(project), "routine": .string("mail")]),
             context: Self.windowCaller)
         guard case let .array(tabRuns)? = tab.payload["runs"] else { return XCTFail("\(tab.payload)") }
         XCTAssertEqual(tabRuns.count, 1)
         if case let .object(line)? = tabRuns.first {
-            XCTAssertEqual(line["log_path"], .string(logs.log(project: project, number: 2, id: "2-1")))
+            XCTAssertEqual(line["log_path"], .string(logs.log(project: project, owner: "mail", id: "mail-1")))
         }
         XCTAssertEqual(tab.payload["state"], .object(["seen": .number(3)]))
         XCTAssertNotNil(routine["next_reason"] ?? routine["runs"], "keys as the wire spells them")
@@ -15934,12 +15979,12 @@ extension TrackerRouteTests {
             project, running, phase: "launching", report: RoutineCommandReport(report: "2 письма от банка"))
         let base = await running.daemon.baseDirectory
         let logs = RoutineCommandRunner(root: LiveHelperDaemon.routineLogs(baseDirectory: base), path: TerminalPath())
-        let log = logs.log(project: project, number: 2, id: "2-1")
+        let log = logs.log(project: project, owner: "mail", id: "mail-1")
         try FileManager.default.createDirectory(
             atPath: (log as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try "letter 1\nletter 2\n".write(toFile: log, atomically: false, encoding: .utf8)
 
-        let taken = try await running.daemon.handle(try Self.agent(.takeTask, ["task": .number(2)]), context: Self.sessionCaller)
+        let taken = try await running.daemon.handle(try Self.agent(.takeTask, ["routine": .string("mail")]), context: Self.sessionCaller)
         XCTAssertEqual(taken.payload["command_report"], .string("2 письма от банка"))
         XCTAssertEqual(taken.payload["command_log"], .string(log))
         await running.runtime.shutdown()
@@ -15973,16 +16018,116 @@ extension TrackerRouteTests {
         XCTAssertEqual(
             try HelperRouteRequest.decode(kind: .finishRun, payload: try payload("finish_run")),
             .finishRun(
-                task: 84, outcome: .found, report: "2 new issues", details: "#12 and #14 are new.",
+                routine: .key(.of("mail")), outcome: .found, report: "2 new issues", details: "#12 and #14 are new.",
                 state: Data(#"{"seen":[12,14]}"#.utf8), next: RoutineFormat.moment("2026-12-14T09:00:00+05:00"),
                 nextReason: "after the release"))
-        XCTAssertEqual(try HelperRouteRequest.decode(kind: .runRoutine, payload: try payload("run_routine")), .runRoutine(task: 84))
+        XCTAssertEqual(try HelperRouteRequest.decode(kind: .runRoutine, payload: try payload("run_routine")), .runRoutine(routine: .of("mail")))
         XCTAssertEqual(
             try HelperRouteRequest.decode(kind: .routineRun, payload: try payload("routine_run")),
-            .routineRun(project: "/Users/owner/dev/app", number: 84))
+            .routineRun(project: "/Users/owner/dev/app", routine: .of("mail")))
         XCTAssertEqual(
             try HelperRouteRequest.decode(kind: .routineAnnounced, payload: try payload("routine_announced")),
-            .routineAnnounced(project: "/Users/owner/dev/app", number: 84, ids: ["84-216"], through: "84-219"))
+            .routineAnnounced(project: "/Users/owner/dev/app", routine: .of("mail"), ids: ["mail-216"], through: "mail-219"))
+        // A session whose run began before routines went apart names it by
+        // the number (Т23).
+        let lines = try Self.fixtureLines("finish_run")
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(
+                kind: .finishRun, payload: try ProtocolCodec.decodeRequest(Data(try XCTUnwrap(lines.last).utf8)).payload),
+            .finishRun(
+                routine: .number(349), outcome: .nothing, report: "quiet", details: nil, state: nil, next: nil,
+                nextReason: nil))
+    }
+
+    /// A session launched before routines went apart names its routine by
+    /// the number its prompt gave, the base of its run (task 426, «Идущий
+    /// запуск», Т23): it reads it, writes in its feed and ends it; once the
+    /// run ended, the number names nothing, and the routine is by key.
+    func testARunBegunBeforeTheMoveApartGoesOnByItsNumber() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.routineWithARun(
+            project, running, phase: "agent", holder: "claude \(Self.claudeSession)", run: "349-4")
+
+        func ask(_ step: String, _ kind: HelperRouteKind, _ payload: [String: JSONValue]) async -> HelperRouteResponse? {
+            do {
+                return try await running.daemon.handle(try Self.agent(kind, payload), context: Self.sessionCaller)
+            } catch {
+                XCTFail("\(step): \(error)")
+                return nil
+            }
+        }
+        let read = await ask("describe", .describeTracker, ["task": .number(349)])
+        guard case let .object(item)? = read?.payload["item"] else { return XCTFail("\(String(describing: read?.payload))") }
+        XCTAssertEqual(item["key"], .string("mail"), "the routine, not a task")
+        _ = await ask("post", .postTask, ["task": .number(349), "text": .string("читаю почту")])
+        let feed = (try? String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8)) ?? ""
+        XCTAssertTrue(feed.contains("читаю почту"), "in its feed: \(feed)")
+        _ = await ask(
+            "finish", .finishRun, ["task": .number(349), "outcome": .string("nothing"), "report": .string("тихо")])
+        let header = try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8)
+        XCTAssertFalse(header.contains("run: 349-4"), header)
+
+        let again = await Self.sessionRefusal(
+            try Self.agent(.finishRun, ["task": .number(349), "outcome": .string("nothing"), "report": .string("")]),
+            running)
+        XCTAssertEqual(again, .routineByKey(nil), "the run ended, the number names nothing")
+        await running.runtime.shutdown()
+    }
+
+    /// A helper starting over a tracker a build before task 426 kept moves
+    /// its routines apart before it reads them: none waits for the move, the
+    /// snapshot names the number moved, and the session of the run going
+    /// ends it by that number (П6 «Когда», Т23).
+    func testAHelperStartingOverRoutinesOfANumberMovesThemFirst() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, first) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.routineWithARun(
+            project, first, phase: "agent", holder: "claude \(Self.claudeSession)", run: "84-4")
+        await first.runtime.shutdown()
+        // As a build before task 426 kept it: a folder of a number.
+        let tracker = project + "/.tracker", fm = FileManager.default
+        try fm.moveItem(atPath: tracker + "/routines/mail", toPath: tracker + "/84-mail")
+        try fm.moveItem(atPath: tracker + "/84-mail/routine.md", toPath: tracker + "/84-mail/periodic.md")
+        try? fm.removeItem(atPath: tracker + "/routines")
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: TrackerHistory.git() ?? "/usr/bin/git")
+        git.arguments = ["-C", tracker, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "before 426"]
+        _ = try? git.run()
+        git.waitUntilExit()
+
+        let second = try await fixture.start()
+        XCTAssertTrue(fm.fileExists(atPath: tracker + "/routines/mail/routine.md"))
+        XCTAssertFalse(fm.fileExists(atPath: tracker + "/84-mail"))
+        let waiting = await second.daemon.trackerState.routine?.awaitingMove
+        XCTAssertEqual(waiting, [])
+        _ = try await second.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        let entries = await second.daemon.trackerEntries
+        XCTAssertEqual(entries.first { $0.project == project }?.movedRoutines, ["84": "mail"])
+        _ = try await second.daemon.handle(
+            try Self.agent(.finishRun, ["task": .number(84), "outcome": .string("nothing"), "report": .string("")]),
+            context: Self.sessionCaller)
+        let header = try String(contentsOfFile: tracker + "/routines/mail/routine.md", encoding: .utf8)
+        XCTAssertFalse(header.contains("run: 84-4"), header)
+        await second.runtime.shutdown()
+    }
+
+    /// Such a session not yet in its run takes it by the number (Т23).
+    func testARunLaunchedBeforeTheMoveApartIsTakenByItsNumber() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.routineWithARun(project, running, phase: "launching", run: "349-4")
+        _ = try await running.daemon.handle(try Self.agent(.takeTask, ["task": .number(349)]), context: Self.sessionCaller)
+        let header = try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8)
+        XCTAssertTrue(header.contains("run: 349-4 schedule"), header)
+        XCTAssertTrue(header.contains("session: claude \(Self.claudeSession)"), header)
+        await running.runtime.shutdown()
     }
 
     func testOnlyTheRunsHolderEndsItOrAddsTasksUnderIt() async throws {
@@ -15991,25 +16136,28 @@ extension TrackerRouteTests {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         try await Self.routineWithARun(project, running, phase: "agent", holder: "claude other-session")
-        let end = try Self.agent(.finishRun, ["task": .number(2), "outcome": .string("nothing"), "report": .string("")])
+        let end = try Self.agent(.finishRun, ["routine": .string("mail"), "outcome": .string("nothing"), "report": .string("")])
         let notHolder = await Self.sessionRefusal(end, running)
-        XCTAssertEqual(notHolder, .routineNotRunning(2))
+        XCTAssertEqual(notHolder, .routineNotRunning(.of("mail")))
         // `periodic`, as a saqlume-mcp started before task 393 sends it,
         // names the routine as `routine` does.
         for key in ["routine", "periodic"] {
-            let add = try Self.agent(.addTask, ["title": .string("X"), key: .number(2)])
+            let add = try Self.agent(.addTask, ["title": .string("X"), key: .string("mail")])
             let notHolderAdds = await Self.sessionRefusal(add, running)
-            XCTAssertEqual(notHolderAdds, .routineNotRunning(2), key)
+            XCTAssertEqual(notHolderAdds, .routineNotRunning(.of("mail")), key)
         }
         let failed = try? HelperRouteRequest.decode(
-            kind: .finishRun, payload: ["task": .number(2), "outcome": .string("failed"), "report": .string("")])
+            kind: .finishRun, payload: ["routine": .string("mail"), "outcome": .string("failed"), "report": .string("")])
         XCTAssertNil(failed, "failed is the helper's")
-        let going = await Self.sessionRefusal(try Self.agent(.runRoutine, ["task": .number(2)]), running)
-        XCTAssertEqual(going, .routineRunning(2))
-        let aTask = await Self.sessionRefusal(try Self.agent(.runRoutine, ["task": .number(1)]), running)
-        XCTAssertEqual(aTask, .notRoutine(1))
-        let setStage = await Self.sessionRefusal(try Self.agent(.setTask, ["task": .number(2), "status": .string("review")]), running)
-        XCTAssertEqual(setStage, .routineOwnerOnly(2))
+        let going = await Self.sessionRefusal(try Self.agent(.runRoutine, ["routine": .string("mail")]), running)
+        XCTAssertEqual(going, .routineRunning(.of("mail")))
+        // A task's number is no routine's: the server's message names the
+        // field.
+        XCTAssertThrowsError(try Self.agent(.runRoutine, ["task": .number(1)])) { error in
+            XCTAssertEqual(error as? TrackerRefusal, .routineByKey(nil))
+        }
+        // set_task names a task alone: a routine has no stages for a session.
+        XCTAssertThrowsError(try Self.agent(.setTask, ["routine": .string("mail"), "status": .string("review")]))
     }
 }
 
@@ -16029,7 +16177,8 @@ extension TrackerRouteTests {
         _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
         fixture.clock.advance(by: 60)
         _ = try await running.daemon.handle(try agent(.addTask, [
-            "title": .string("Mail"), "quote": .string("заведи проверку почты"), "schedule": .object(schedule),
+            "title": .string("Mail"), "quote": .string("заведи проверку почты"),
+            "schedule": .object(schedule.merging(["key": .string("mail")]) { own, _ in own }),
         ]), context: sessionCaller)
     }
 
@@ -16050,7 +16199,7 @@ extension TrackerRouteTests {
     private static func tab(_ project: String, _ running: RunningDaemon) async throws -> HelperRouteResponse {
         try await running.daemon.handle(
             try HelperRouteRequest.decode(
-                kind: .trackerTask, payload: ["project": .string(project), "number": .number(2)]),
+                kind: .trackerTask, payload: ["project": .string(project), "routine": .string("mail")]),
             context: windowCaller)
     }
 
@@ -16064,14 +16213,53 @@ extension TrackerRouteTests {
 
     private static func propose(_ fields: [String: JSONValue]) throws -> HelperRouteRequest {
         try agent(.proposeEdit, [
-            "task": .number(2), "reason": .string("a longer gap"), "verdict": .string("No defect: accuracy"),
+            "routine": .string("mail"), "reason": .string("a longer gap"), "verdict": .string("No defect: accuracy"),
             "recommend": .string("accept"),
         ].merging(fields) { $1 })
     }
 
     private func waits(_ running: RunningDaemon) async -> Bool? {
         let state = await running.daemon.trackerState
-        return await state.routine?.summary.first { $0.number == 2 }?.commandChanged
+        return await state.routine?.summary.first { $0.key == .of("mail") }?.commandChanged
+    }
+
+    /// The window's list carries the routines apart from the items, by key
+    /// with their stamps, and the closed ones as the rows of their own
+    /// archive (task 426).
+    func testTheWindowsListCarriesTheRoutinesApartAndTheirArchive() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.routineASessionAdded(
+            project, running, fixture,
+            schedule: ["rule": .string("every 30m"), "runner": .string("command"), "command": .string("tool/mail.sh")])
+
+        func objects(_ value: JSONValue?) -> [[String: JSONValue]] {
+            guard case let .array(values)? = value else { return [] }
+            return values.compactMap { if case let .object(object) = $0 { object } else { nil } }
+        }
+        let live = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        let routines = objects(live.payload["routines"])
+        XCTAssertEqual(routines.map { $0["key"] }, [.string("mail")])
+        XCTAssertEqual(routines.first?["folder"], .string("routines/mail"))
+        XCTAssertNotNil(routines.first?["stamp"], "a tab reads it again by its stamp")
+        XCTAssertFalse(
+            objects(live.payload["items"]).contains { $0["key"] != nil || $0["is_routine"] == .bool(true) },
+            "no routine among the items")
+        XCTAssertEqual(live.payload["routine_archive"], .array([]))
+
+        _ = try await running.daemon.handle(
+            try Self.change(
+                project, ["kind": .string("routine"), "routine": .string("mail"), "action": .string("close"),
+                          "status": .string("done")]),
+            context: Self.windowCaller)
+        let closed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        XCTAssertEqual(closed.payload["routines"], .array([]))
+        let rows = objects(closed.payload["routine_archive"])
+        XCTAssertEqual(rows.map { $0["key"] }, [.string("mail")])
+        XCTAssertEqual(rows.first?["status"], .string("done"))
+        XCTAssertEqual(rows.first?["title"], .string("Mail"))
     }
 
     func testASessionProposesAnEditTheOwnerAcceptsAndTheSessionHearsOfIt() async throws {
@@ -16082,21 +16270,21 @@ extension TrackerRouteTests {
         try await Self.routineASessionAdded(
             project, running, fixture, schedule: ["rule": .string("every 30m"), "runner": .string("command"), "command": .string("tool/mail.sh")])
 
-        let read = try await running.daemon.handle(try Self.agent(.describeTracker, ["task": .number(2)]), context: Self.sessionCaller)
+        let read = try await running.daemon.handle(try Self.agent(.describeTracker, ["routine": .string("mail")]), context: Self.sessionCaller)
         let base = try XCTUnwrap(Self.string(read.payload["base"]))
         XCTAssertEqual(read.payload["edits"], .array([]))
 
         let unjudged = await Self.sessionRefusal(
-            try Self.agent(.proposeEdit, ["task": .number(2), "reason": .string("r"), "title": .string("x")]), running)
+            try Self.agent(.proposeEdit, ["routine": .string("mail"), "reason": .string("r"), "title": .string("x")]), running)
         XCTAssertEqual(unjudged, .noVerdict)
         let proposed = try await running.daemon.handle(
             try Self.propose(["base": .string(base), "title": .string("Mail and chat"), "settings": .object(["rule": .string("every 1h")])]),
             context: Self.sessionCaller)
         XCTAssertEqual(proposed.payload["edit"], .number(1))
         let desks = await running.daemon.trackerState.desks
-        let row = await desks[project]?.index().item(2)?.routine?.editOpen
+        let row = await desks[project]?.index().routine(.of("mail"))?.routine?.editOpen
         XCTAssertEqual(row, TrackerItemEditOpen(number: 1, session: "claude \(Self.claudeSession)", title: "a longer gap"))
-        let summary = await running.daemon.trackerState.routine?.summary.first { $0.number == 2 }
+        let summary = await running.daemon.trackerState.routine?.summary.first { $0.key == .of("mail") }
         XCTAssertEqual(summary?.editsOpen, 1)
 
         let tab = try await Self.tab(project, running)
@@ -16110,11 +16298,11 @@ extension TrackerRouteTests {
 
         _ = await Self.notice(running)
         try await Self.owner(project, running, [
-            "kind": .string("decide_edit"), "number": .number(2), "edit": .number(1),
+            "kind": .string("decide_edit"), "routine": .string("mail"), "edit": .number(1),
             "decision": .string("accept"), "base": try XCTUnwrap(edit["base"]),
         ])
         let doc = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/2-mail/routine.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8))
         XCTAssertEqual(doc.title, "Mail and chat")
         XCTAssertEqual(doc.routineRule, .every(seconds: 3600))
         // An edit of the rule alone is no Allow of the command a session set
@@ -16122,11 +16310,11 @@ extension TrackerRouteTests {
         let waitingAfter = await waits(running)
         XCTAssertEqual(waitingAfter, true, "the command still waits for the owner's Allow")
         let heard = await Self.notice(running)
-        XCTAssertEqual(heard, "Saqlume: the owner accepted edit 1 of routine 2 \"Mail and chat\".")
+        XCTAssertEqual(heard, "Saqlume: the owner accepted edit 1 of routine @mail \"Mail and chat\".")
 
         // Over the task as it was before the acceptance: refused.
         let stale = await Self.sessionRefusal(try Self.propose(["base": .string(base), "title": .string("Mail")]), running)
-        XCTAssertEqual(stale, .routineEditStale(2, nil))
+        XCTAssertEqual(stale, .routineEditStale(.of("mail"), nil))
         await running.runtime.shutdown()
     }
 
@@ -16141,7 +16329,7 @@ extension TrackerRouteTests {
         let first = try await Self.tab(project, running)
         let shown = try XCTUnwrap(Self.string(first.payload["script_print"]))
         try await Self.owner(project, running, [
-            "kind": .string("routine"), "number": .number(2), "action": .string("settings"),
+            "kind": .string("routine"), "routine": .string("mail"), "action": .string("settings"),
             "settings": Self.routineSettings(RoutineFormat.scriptCommand), "script_print": .string(shown),
         ])
         let allowed = await waits(running)
@@ -16153,7 +16341,7 @@ extension TrackerRouteTests {
         let limitTab = try await Self.tab(project, running)
         let limit = try XCTUnwrap(Self.firstEdit(limitTab))
         try await Self.owner(project, running, [
-            "kind": .string("decide_edit"), "number": .number(2), "edit": .number(1),
+            "kind": .string("decide_edit"), "routine": .string("mail"), "edit": .number(1),
             "decision": .string("accept"), "base": try XCTUnwrap(limit["base"]),
         ])
         let kept = await waits(running)
@@ -16171,17 +16359,17 @@ extension TrackerRouteTests {
         XCTAssertEqual(script["script_after"], .string("echo bye\n"), "Allow shows the text it allows")
         let unallowed = await Self.routineRefusal(
             try Self.change(project, [
-                "kind": .string("decide_edit"), "number": .number(2), "edit": .number(2),
+                "kind": .string("decide_edit"), "routine": .string("mail"), "edit": .number(2),
                 "decision": .string("accept"), "base": try XCTUnwrap(script["base"]),
             ]), running)
-        XCTAssertEqual(unallowed, .routineEditNeedsAllow(2, 2))
+        XCTAssertEqual(unallowed, .routineEditNeedsAllow(.of("mail"), 2))
         try await Self.owner(project, running, [
-            "kind": .string("decide_edit"), "number": .number(2), "edit": .number(2),
+            "kind": .string("decide_edit"), "routine": .string("mail"), "edit": .number(2),
             "decision": .string("accept"), "base": try XCTUnwrap(script["base"]),
             "script_print": try XCTUnwrap(script["script_print"]),
         ])
         XCTAssertEqual(
-            try String(contentsOfFile: project + "/.tracker/2-mail/run.sh", encoding: .utf8), "echo bye\n")
+            try String(contentsOfFile: project + "/.tracker/routines/mail/run.sh", encoding: .utf8), "echo bye\n")
         let newScript = await waits(running)
         XCTAssertEqual(newScript, false, "the Allow under the edit is the owner's Allow of its script")
 
@@ -16201,7 +16389,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(command["script_was"], .string("echo bye\n"))
         XCTAssertEqual(command["script_print"], .string(RoutineSettings.scriptPrint(Data("echo bye\n".utf8))))
         try await Self.owner(project, running, [
-            "kind": .string("decide_edit"), "number": .number(2), "edit": .number(3),
+            "kind": .string("decide_edit"), "routine": .string("mail"), "edit": .number(3),
             "decision": .string("accept"), "base": try XCTUnwrap(command["base"]),
             "script_print": try XCTUnwrap(command["script_print"]),
         ])
@@ -16224,18 +16412,18 @@ extension TrackerRouteTests {
         // Typed before the edit: no word on it (review bar, Д9).
         let before = await Self.sessionRefusal(
             try Self.agent(.setEdit, [
-                "task": .number(2), "edit": .number(1), "decision": .string("accept"), "quote": .string("бери правку"),
+                "routine": .string("mail"), "edit": .number(1), "decision": .string("accept"), "quote": .string("бери правку"),
             ]), running)
-        XCTAssertEqual(before, .editWord(2, 1))
+        XCTAssertEqual(before, .editWord(.of("mail"), 1))
         fixture.clock.advance(by: 5)
         try await Self.ownerTyped(running, fixture, "да, бери правку")
         let decided = try await running.daemon.handle(
             try Self.agent(.setEdit, [
-                "task": .number(2), "edit": .number(1), "decision": .string("accept"), "quote": .string("да, бери правку"),
+                "routine": .string("mail"), "edit": .number(1), "decision": .string("accept"), "quote": .string("да, бери правку"),
             ]), context: Self.sessionCaller)
         XCTAssertEqual(decided.payload["state"], .string("accepted"))
         let doc = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/2-mail/routine.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8))
         XCTAssertEqual(doc.title, "Mail and chat")
 
         // An edit of the command only the owner's press accepts.
@@ -16245,9 +16433,9 @@ extension TrackerRouteTests {
         try await Self.ownerTyped(running, fixture, "принимай")
         let press = await Self.sessionRefusal(
             try Self.agent(.setEdit, [
-                "task": .number(2), "edit": .number(2), "decision": .string("accept"), "quote": .string("принимай"),
+                "routine": .string("mail"), "edit": .number(2), "decision": .string("accept"), "quote": .string("принимай"),
             ]), running)
-        XCTAssertEqual(press, .routineEditNeedsPress(2, 2))
+        XCTAssertEqual(press, .routineEditNeedsPress(.of("mail"), 2))
         await running.runtime.shutdown()
     }
 }

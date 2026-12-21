@@ -35,7 +35,7 @@ final class RoutineCommandRunnerTests: XCTestCase {
         let done = expectation(description: "ended")
         let box = OSAllocatedUnfairLock<RoutineCommandResult?>(initialState: nil)
         let start = try XCTUnwrap(runner.start(
-            RoutineCommandOrder(project: project, number: 84, id: id, command: command, state: state, folder: folder)
+            RoutineCommandOrder(project: project, owner: .routine(.of("mail")), id: id, command: command, state: state, folder: folder)
         ) { result in
             box.withLock { $0 = result }
             done.fulfill()
@@ -48,7 +48,7 @@ final class RoutineCommandRunnerTests: XCTestCase {
     /// the idle class, and any command finds the wrapper the helper published.
     func testARunForWhileAwayAsksForTheIdleClassAndFindsTheWrapper() throws {
         let command = "echo \"[${SAQLUME_RUN_CLASS-none}] ${SAQLUME_RUN_BIN-none}\""
-        var order = RoutineCommandOrder(project: project, number: 84, id: "84-1", command: command)
+        var order = RoutineCommandOrder(project: project, owner: .routine(.of("mail")), id: "84-1", command: command)
         order.idle = true
         order.runBinary = "/opt/saqlume-run"
         let done = expectation(description: "ended")
@@ -76,7 +76,7 @@ final class RoutineCommandRunnerTests: XCTestCase {
         XCTAssertEqual(result.report, "12 моделей, все зелёные")
         XCTAssertNil(result.why)
         XCTAssertEqual(result.log, "84-1")
-        XCTAssertEqual(start.log, runner.log(project: project, number: 84, id: "84-1"))
+        XCTAssertEqual(start.log, runner.log(project: project, owner: "mail", id: "84-1"))
         let log = try String(contentsOfFile: start.log, encoding: .utf8)
         XCTAssertTrue(log.hasPrefix("first\n"))
         #if os(macOS)
@@ -103,17 +103,17 @@ final class RoutineCommandRunnerTests: XCTestCase {
 
     func testRunsInTheProjectWithItsVariablesAndTheTerminalsPath() throws {
         let (start, _) = try run(
-            "pwd; echo \"$PATH\"; echo \"$SAQLUME_ROUTINE_TASK $SAQLUME_ROUTINE_RUN\"; "
+            "pwd; echo \"$PATH\"; echo \"$SAQLUME_ROUTINE_KEY $SAQLUME_ROUTINE_RUN ${SAQLUME_ROUTINE_TASK-none}\"; "
                 + "case \"$SAQLUME_ROUTINE_RESULT\" in */result) echo result-ok;; esac; "
                 // Each under its name before task 393 too, the same.
-                + "[ \"$SAQLUME_PERIODIC_TASK $SAQLUME_PERIODIC_RUN $SAQLUME_PERIODIC_RESULT $SAQLUME_PERIODIC_STATE\" = "
-                + "\"$SAQLUME_ROUTINE_TASK $SAQLUME_ROUTINE_RUN $SAQLUME_ROUTINE_RESULT $SAQLUME_ROUTINE_STATE\" ] "
+                + "[ \"$SAQLUME_PERIODIC_KEY $SAQLUME_PERIODIC_RUN $SAQLUME_PERIODIC_RESULT $SAQLUME_PERIODIC_STATE\" = "
+                + "\"$SAQLUME_ROUTINE_KEY $SAQLUME_ROUTINE_RUN $SAQLUME_ROUTINE_RESULT $SAQLUME_ROUTINE_STATE\" ] "
                 + "&& echo former-ok")
         let lines = try String(contentsOfFile: start.log, encoding: .utf8).split(separator: "\n")
         let real = try XCTUnwrap(realpath(project, nil).map { String(cString: $0) })
         XCTAssertEqual(lines.first.map(String.init), real)
         XCTAssertEqual(lines.dropFirst().first, "/usr/bin:/bin")
-        XCTAssertEqual(lines.dropFirst(2).first, "84 84-1")
+        XCTAssertEqual(lines.dropFirst(2).first, "mail 84-1 none", "the key, no number (task 426)")
         XCTAssertEqual(lines.dropFirst(3).first, "result-ok")
         XCTAssertEqual(lines.dropFirst(4).first, "former-ok")
     }
@@ -157,8 +157,9 @@ final class RoutineCommandRunnerTests: XCTestCase {
             root: folder + "/review-runs", path: path, shell: "/bin/sh", keeper: { RoutineKeeperTests.keeper },
             families: ["SAQLUME_REVIEW_"])
         var order = RoutineCommandOrder(
-            project: project, number: 84, id: "84-1",
-            command: "echo \"$SAQLUME_REVIEW_TASK ${SAQLUME_ROUTINE_TASK-none} ${SAQLUME_PERIODIC_TASK-none} $LOGIN\"; exit 4")
+            project: project, owner: .task(84), id: "84-1",
+            command: "echo \"$SAQLUME_REVIEW_TASK ${SAQLUME_REVIEW_KEY-none} ${SAQLUME_ROUTINE_TASK-none} "
+                + "${SAQLUME_PERIODIC_TASK-none} $LOGIN\"; exit 4")
         order.environment = ["LOGIN": "/вход"]
         let done = expectation(description: "ended")
         let box = OSAllocatedUnfairLock<RoutineCommandResult?>(initialState: nil)
@@ -169,7 +170,7 @@ final class RoutineCommandRunnerTests: XCTestCase {
         wait(for: [done], timeout: 10)
         let result = try XCTUnwrap(box.withLock { $0 })
         XCTAssertEqual(result.code, 4)
-        XCTAssertEqual(result.report, "84 none none /вход")
+        XCTAssertEqual(result.report, "84 none none none /вход")
         XCTAssertTrue(start.log.hasPrefix(folder + "/review-runs/"), start.log)
         let (_, ok) = try run("true", id: "84-2")
         XCTAssertEqual(ok.code, 0)
@@ -202,7 +203,7 @@ final class RoutineCommandRunnerTests: XCTestCase {
         let marker = folder + "/child"
         let start = try XCTUnwrap(runner.start(
             RoutineCommandOrder(
-                project: project, number: 84, id: "84-1",
+                project: project, owner: .routine(.of("mail")), id: "84-1",
                 command: "sleep 60 & echo $! > \(marker); wait $!")
         ) { result in
             box.withLock { $0 = result }
@@ -275,7 +276,7 @@ final class RoutineCommandRunnerTests: XCTestCase {
     }
 
     func testATaskKeepsItsThirtyNewestLogs() throws {
-        let logs = runner.folder(project: project, number: 84)
+        let logs = runner.folder(project: project, owner: "mail")
         try FileManager.default.createDirectory(atPath: logs, withIntermediateDirectories: true)
         for index in 1...33 {
             let file = logs + "/84-\(index).log"
@@ -301,7 +302,7 @@ final class RoutineCommandRunnerTests: XCTestCase {
             root: folder + "/" + RoutineCommandRunner.rootName, path: path, shell: "/bin/sh",
             keeper: { RoutineKeeperTests.keeper })
         XCTAssertEqual(made.formerRoot, folder + "/periodic-runs")
-        let new = made.folder(project: project, number: 84)
+        let new = made.folder(project: project, owner: "mail")
         let old = new.replacingOccurrences(of: made.root, with: try XCTUnwrap(made.formerRoot))
         try FileManager.default.createDirectory(atPath: old, withIntermediateDirectories: true)
         return (made, old, new)
@@ -313,12 +314,12 @@ final class RoutineCommandRunnerTests: XCTestCase {
         let (runner, old, new) = try runnerBeside()
         try "one\n".write(toFile: old + "/84-1.log", atomically: false, encoding: .utf8)
         try "two\n".write(toFile: old + "/84-2.log", atomically: false, encoding: .utf8)
-        XCTAssertEqual(runner.log(project: project, number: 84, id: "84-1"), old + "/84-1.log")
-        XCTAssertEqual(runner.log(project: project, number: 84, id: "84-9"), new + "/84-9.log", "a new one's place")
+        XCTAssertEqual(runner.log(project: project, owner: "mail", id: "84-1"), old + "/84-1.log")
+        XCTAssertEqual(runner.log(project: project, owner: "mail", id: "84-9"), new + "/84-9.log", "a new one's place")
         runner.moveFormerLogs()
         XCTAssertEqual(text(new + "/84-1.log"), "one\n")
         XCTAssertEqual(text(new + "/84-2.log"), "two\n")
-        XCTAssertEqual(runner.log(project: project, number: 84, id: "84-1"), new + "/84-1.log")
+        XCTAssertEqual(runner.log(project: project, owner: "mail", id: "84-1"), new + "/84-1.log")
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder + "/periodic-runs"), "the empty root goes")
         // A root of another name has none.
         XCTAssertNil(self.runner.formerRoot)
@@ -338,17 +339,17 @@ final class RoutineCommandRunnerTests: XCTestCase {
         let held = try XCTUnwrap(going.hold())
         defer { close(held) }
         going.write(RoutineRunOrder(
-            project: project, number: 84, title: "Почта", id: "84-3", shell: "/bin/sh", command: "true",
+            project: project, owner: .routine(.of("mail")), title: "Почта", id: "84-3", shell: "/bin/sh", command: "true",
             log: old + "/84-3.log", boot: nil))
         XCTAssertEqual(runner.kept().map(\.id), ["84-3"], "a helper's start takes it up")
         runner.moveFormerLogs()
         XCTAssertEqual(text(new + "/84-1.log"), "84-1\n")
         XCTAssertEqual(text(old + "/84-3.log"), "84-3\n")
         XCTAssertEqual(text(old + "/84-4.log"), "84-4\n")
-        XCTAssertEqual(runner.log(project: project, number: 84, id: "84-3"), old + "/84-3.log")
-        XCTAssertTrue(runner.isBusy(project: project, number: 84))
+        XCTAssertEqual(runner.log(project: project, owner: "mail", id: "84-3"), old + "/84-3.log")
+        XCTAssertTrue(runner.isBusy(project: project, owner: "mail"))
 
-        runner.forget(project: project, number: 84, id: "84-4")
+        runner.forget(project: project, owner: "mail", id: "84-4")
         XCTAssertFalse(FileManager.default.fileExists(atPath: ended.path))
         runner.moveFormerLogs()
         XCTAssertEqual(text(new + "/84-4.log"), "84-4\n")
@@ -364,7 +365,7 @@ final class RoutineCommandRunnerTests: XCTestCase {
             try FileManager.default.setAttributes(
                 [.modificationDate: Date(timeIntervalSince1970: TimeInterval(1_000_000 + index))], ofItemAtPath: file)
         }
-        runner.prune(project: project, number: 84)
+        runner.prune(project: project, owner: "mail")
         let left = try FileManager.default.contentsOfDirectory(atPath: old).count
             + FileManager.default.contentsOfDirectory(atPath: new).count
         XCTAssertEqual(left, 30)
@@ -379,18 +380,18 @@ final class RoutineCommandRunnerTests: XCTestCase {
         let new = URL(fileURLWithPath: folder + "/routine-prints.json")
         let old = URL(fileURLWithPath: folder + "/periodic-prints.json")
         let before = RoutinePrints(url: old)
-        before.set(project: project, number: 84, print: "mail")
+        before.set(project: project, routineKey: .of("mail"), print: "mail")
         var prints = RoutinePrints(url: new, formerURL: old)
-        XCTAssertTrue(prints.matches(project: project, number: 84, print: "mail"))
-        prints.set(project: project, number: 85, print: "bank")
+        XCTAssertTrue(prints.matches(project: project, routineKey: .of("mail"), print: "mail"))
+        prints.set(project: project, routineKey: .of("bank"), print: "bank")
         XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
         prints = RoutinePrints(url: new, formerURL: old)
-        XCTAssertTrue(prints.matches(project: project, number: 84, print: "mail"), "carried into the new file")
-        XCTAssertTrue(prints.matches(project: project, number: 85, print: "bank"))
+        XCTAssertTrue(prints.matches(project: project, routineKey: .of("mail"), print: "mail"), "carried into the new file")
+        XCTAssertTrue(prints.matches(project: project, routineKey: .of("bank"), print: "bank"))
 
         // With the new file there, an old one beside it is not read.
-        RoutinePrints(url: old).set(project: project, number: 86, print: "stale")
+        RoutinePrints(url: old).set(project: project, routineKey: .of("old"), print: "stale")
         prints = RoutinePrints(url: new, formerURL: old)
-        XCTAssertFalse(prints.matches(project: project, number: 86, print: "stale"))
+        XCTAssertFalse(prints.matches(project: project, routineKey: .of("old"), print: "stale"))
     }
 }

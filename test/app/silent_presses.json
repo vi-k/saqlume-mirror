@@ -104,7 +104,8 @@
     "MenuItemButton.onPressed: tracker.connected ? () => unawaited(_startTracker(project, todo: todo)…"
   ],
   "lib/panel/blocks/tracker_routine_block.dart": [
-    "PlainPress.onPressed: open == null ? null : () => open(project, task.number)",
+    "PlainPress.onPressed: open",
+    "PlainPress.onPressed: open",
     "TrackerOffersPill.onPressed: open == null ? null : () { widget.tracker?.askOffers( trackerTabPath(p…"
   ],
   "lib/panel/compact_block.dart": [

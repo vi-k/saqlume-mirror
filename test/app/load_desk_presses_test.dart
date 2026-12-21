@@ -180,13 +180,13 @@ void main() {
   group('pausing a run from its task (task 152)', () {
     Map<String, Object?> shown({
       List<String>? by,
-      String run = '13-3',
+      String run = 'mail-3',
       Map<String, Object?>? loadDesk,
     }) => snapshotJson(loadDesk: loadDesk)
       ..['routine_tasks'] = [
         {
           'project': '/p',
-          'number': 13,
+          'key': 'mail',
           'title': 'Mail',
           'status': 'open',
           'runner': 'command',
@@ -210,8 +210,8 @@ void main() {
 
       final pressed = controller.routinePauseRun(
         '/p',
-        13,
-        '13-3',
+        'mail',
+        'mail-3',
         paused: true,
       );
       expect(controller.routineTasks.single.paused?.by, [LoadPauseBy.owner]);
@@ -236,7 +236,7 @@ void main() {
       final controller = await connected(null);
       await publish(shown());
       await expectLater(
-        controller.routinePauseRun('/p', 13, '13-3', paused: true),
+        controller.routinePauseRun('/p', 'mail', 'mail-3', paused: true),
         throwsA(isA<HelperProtocolException>()),
       );
       expect(controller.routineTasks.single.paused, isNull);
@@ -246,7 +246,7 @@ void main() {
       helper.reply('routine_pause_run', {'paused': false});
       final controller = await connected(null);
       await publish(shown(by: ['owner']));
-      await controller.routinePauseRun('/p', 13, '13-3', paused: false);
+      await controller.routinePauseRun('/p', 'mail', 'mail-3', paused: false);
       expect(controller.routineTasks.single.paused, isNull);
       // No snapshot showed it: the mark is taken back.
       beats.fire(_limit);
@@ -261,16 +261,16 @@ void main() {
                 ...standing(),
                 'routine': {
                   'project': '/p',
-                  'number': 13,
+                  'key': 'mail',
                   'title': 'Mail',
-                  'run': '13-3',
+                  'run': 'mail-3',
                 },
               },
             ],
           ),
         ),
       );
-      await controller.routinePauseRun('/p', 13, '13-3', paused: false);
+      await controller.routinePauseRun('/p', 'mail', 'mail-3', paused: false);
       expect(controller.routineTasks.single.paused?.by, isEmpty);
     });
 
@@ -278,8 +278,8 @@ void main() {
       helper.reply('routine_pause_run', {'paused': true});
       final controller = await connected(null);
       await publish(shown());
-      await controller.routinePauseRun('/p', 13, '13-3', paused: true);
-      await publish(shown(run: '13-4'));
+      await controller.routinePauseRun('/p', 'mail', 'mail-3', paused: true);
+      await publish(shown(run: 'mail-4'));
       expect(controller.routineTasks.single.paused, isNull);
       expect(beats.live(_limit), 0);
     });

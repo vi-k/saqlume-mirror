@@ -67,7 +67,7 @@ enum RoutineBook {
             // seen, no missed line piles up, and sleep or a new helper
             // cannot lose it.
             let run = RoutineRunState(
-                id: "\(task.number)-\(runs + 1)", by: by, due: next, started: world.now, phase: .away,
+                id: "\(task.key)-\(runs + 1)", by: by, due: next, started: world.now, phase: .away,
                 phaseStarted: world.now)
             return .begin(RoutineBegin(run: run, runs: runs + 1, missed: missed))
         }
@@ -121,7 +121,7 @@ enum RoutineBook {
             finish.line.nextReason = nil
             finish.then = RoutineBegin(
                 run: RoutineRunState(
-                    id: "\(task.number)-\(task.runs + 1)", by: run.by, due: run.due, started: at,
+                    id: "\(task.key)-\(task.runs + 1)", by: run.by, due: run.due, started: at,
                     phase: .away, phaseStarted: at),
                 runs: task.runs + 1, missed: nil)
         }
@@ -341,7 +341,7 @@ enum RoutineBook {
         missed: RoutineRunLine?, _ world: RoutineWorld
     ) -> RoutineStep {
         let runs = before + 1
-        let id = "\(task.number)-\(runs)"
+        let id = "\(task.key)-\(runs)"
         let phase: RoutinePhase
         switch task.runner {
         case .command, .commandThenAgent: phase = .command
@@ -362,7 +362,7 @@ enum RoutineBook {
         _ task: RoutineTask, counter: Int, from: Date, _ world: RoutineWorld, why: RoutineWhy
     ) -> RoutineRunLine {
         RoutineRunLine(
-            id: "\(task.number)-\(counter)", started: RoutineFormat.stamp(from, zone: world.zone),
+            id: "\(task.key)-\(counter)", started: RoutineFormat.stamp(from, zone: world.zone),
             ended: RoutineFormat.stamp(world.now, zone: world.zone), by: .schedule,
             outcome: .missed, report: "", why: why.rawValue)
     }
@@ -370,7 +370,8 @@ enum RoutineBook {
 
 /// What the book reads of a periodic task: its header.
 struct RoutineTask: Equatable, Sendable {
-    var number: Int
+    /// The routine's key (task 426): the base of its runs' ids.
+    var key: RoutineKey
     var status: RoutineStatus
     var rule: RoutineRule?
     var next: Date?
@@ -383,11 +384,11 @@ struct RoutineTask: Equatable, Sendable {
     var whenAway: Bool = false
 
     init(
-        number: Int, status: RoutineStatus, rule: RoutineRule?, next: Date?,
+        key: RoutineKey, status: RoutineStatus, rule: RoutineRule?, next: Date?,
         runner: RoutineRunner, limit: Int = RoutineFormat.defaultLimit,
         run: RoutineRunState? = nil, runReport: RoutineCommandReport? = nil, runs: Int = 0
     ) {
-        self.number = number
+        self.key = key
         self.status = status
         self.rule = rule
         self.next = next
@@ -398,12 +399,12 @@ struct RoutineTask: Equatable, Sendable {
         self.runs = runs
     }
 
-    /// [doc]'s header as task [number]; nil without a status or a runner
+    /// [doc]'s header as routine [key]; nil without a status or a runner
     /// it can read.
-    init?(_ doc: TrackerDocument, number: Int) {
+    init?(_ doc: TrackerDocument, key: RoutineKey) {
         guard let status = doc.routineStatus, let runner = doc.routineRunner else { return nil }
         self.init(
-            number: number, status: status, rule: doc.routineRule, next: doc.routineNext,
+            key: key, status: status, rule: doc.routineRule, next: doc.routineNext,
             runner: runner, limit: doc.routineLimit, run: doc.routineRun,
             runReport: doc.routineRunReport, runs: doc.routineRuns)
         whenAway = doc.routineWhen == .away

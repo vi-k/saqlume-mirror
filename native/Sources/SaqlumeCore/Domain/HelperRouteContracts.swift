@@ -91,6 +91,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerChange = "tracker_change"
     case trackerArchive = "tracker_archive"
     case trackerArchivedTask = "tracker_archived_task"
+    case trackerArchivedRoutine = "tracker_archived_routine"
     case trackerAnalytics = "tracker_analytics"
     case trackerEventsSeen = "tracker_events_seen"
     case trackerEventsMissed = "tracker_events_missed"
@@ -655,6 +656,8 @@ enum HelperRouteRequest: Equatable, Sendable {
     case trackerList(project: String)
     /// One task or epic whole: its request, its feed and the files beside it.
     case trackerTask(project: String, number: Int)
+    /// One live routine whole (task 426): `tracker_task` with `routine`.
+    case trackerRoutine(project: String, key: RoutineKey)
     /// The owner changes a project's tracker from the window. Refused to any
     /// other caller. `delivered` is whether the window already typed the
     /// owner's words into the console of the session they are for: false
@@ -677,6 +680,8 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// An archived task or epic, read from its snapshot unpacked into the
     /// cache.
     case trackerArchivedTask(project: String, number: Int)
+    /// A closed routine, read from its snapshot (task 426).
+    case trackerArchivedRoutine(project: String, key: RoutineKey)
     /// The analytics of the project's tracker over a period (task 269):
     /// the last `days` (all time when nil), or `since` a change.
     case trackerAnalytics(project: String, asked: TrackerAnalyticsAsked)
@@ -695,22 +700,22 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// where its prompt was (task 411): each the helper holds waits a whole
     /// patience more from now. Refused to any caller but the window.
     case trackerEventsWait(project: String, ids: [String])
-    /// The owner's Run now of periodic task `number` (task 84): a run
+    /// The owner's Run now of routine `routine` (task 84, 426): a run
     /// begins at once, the task's state as it was. Refused while one goes on
     /// (`tracker_routine_running`) or the task is closed. From a caller
     /// other than the window — `saqlume-run-routine` — a trigger, refused
     /// unless the task is open (`tracker_routine_not_open`).
-    case routineRun(project: String, number: Int)
+    case routineRun(project: String, routine: RoutineKey)
     /// The owner's "Stop" on the review the app runs for task `number`
     /// (task 390): its program goes and the review stands stopped.
     case reviewStop(project: String, number: Int)
     /// The owner's "Again" on a review that waits or was stopped: its step
     /// begins anew with the first agent free.
     case reviewAgain(project: String, number: Int)
-    /// The window announced the ends `ids` of periodic task `number`
+    /// The window announced the ends `ids` of routine `routine`
     /// (task 84): their lines say so, and the summary no longer brings them.
     /// Refused to any caller but the window.
-    case routineAnnounced(project: String, number: Int, ids: [String], through: String? = nil)
+    case routineAnnounced(project: String, routine: RoutineKey, ids: [String], through: String? = nil)
     /// The window borrows every note waiting in the tracker's box of
     /// [holder], a session asleep it woke, to type them into its console:
     /// each by an id of the helper's, set aside where the hook bridge does
@@ -741,8 +746,11 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// that `deferred` finds; at most one of the five.
     /// `feed` asks a periodic task's whole feed; without it, its last
     /// entries (task 84).
+    /// `routine` reads a routine, live or closed, and `routineArchive` finds
+    /// rows of the routines' archive (task 426).
     case describeTracker(
-        epic: Int?, task: Int?, archive: String?, release: Int? = nil, deferred: String? = nil, feed: Bool = false)
+        epic: Int?, task: Int?, archive: String?, release: Int? = nil, deferred: String? = nil, feed: Bool = false,
+        routine: RoutineKey? = nil, routineArchive: String? = nil)
     /// A session's entry in the feed of a task, an epic or a release of its project's
     /// tracker, signed with its name. `text` is trimmed, 1 to 20 000
     /// characters.
@@ -788,14 +796,15 @@ enum HelperRouteRequest: Equatable, Sendable {
     case addTask(
         epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil,
-        routine: Int? = nil, schedule: RoutineSettings? = nil, script: String? = nil)
+        routine: RoutineName? = nil, schedule: RoutineSettings? = nil, script: String? = nil,
+        scheduleKey: String? = nil)
     /// A session of a periodic task's run ends it (task 84): `finish_run`.
     case finishRun(
-        task: Int, outcome: RoutineOutcome, report: String, details: String?, state: Data?, next: Date?,
+        routine: RoutineName, outcome: RoutineOutcome, report: String, details: String?, state: Data?, next: Date?,
         nextReason: String?)
     /// A session starts a run of periodic task `task` now, as the owner's
     /// Run now does, by `trigger` (task 84): `run_routine`.
-    case runRoutine(task: Int)
+    case runRoutine(routine: RoutineKey)
     /// A session puts a file into the folder of a task or an epic: a copy of
     /// a file of the project, or a text. The feed always says so. With
     /// `project`, into a task the session added to that project (task 93).
@@ -852,10 +861,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     case setOffer(TrackerTarget, offer: Int, added: Int?, quote: String)
     /// A session proposes an edit of periodic task `task` (task 334);
     /// `unfit` names the verdict or reason that does not fit one line.
-    case proposeEdit(task: Int, proposal: RoutineEditProposal, unfit: [String] = [])
+    case proposeEdit(routine: RoutineKey, proposal: RoutineEditProposal, unfit: [String] = [])
     /// A session decides edit `edit` of periodic task `task` on the
     /// owner's words `quote`.
-    case setEdit(task: Int, edit: Int, decision: RoutineEditDecision, quote: String)
+    case setEdit(routine: RoutineKey, edit: Int, decision: RoutineEditDecision, quote: String)
     /// A session says what it does with findings of a round of review of task
     /// `task` otherwise than the judge advised (task 390), or why the round
     /// was none (task 269); the desk checks the fields.
@@ -886,11 +895,11 @@ enum HelperRouteRequest: Equatable, Sendable {
     case pauseLoadRun(token: String, paused: Bool)
     /// The same of the command of `run`, periodic task `number`'s: it stands
     /// whole, whether a request of it holds a place or not.
-    case routinePauseRun(project: String, number: Int, run: String, paused: Bool)
+    case routinePauseRun(project: String, routine: RoutineKey, run: String, paused: Bool)
     /// The owner's answer to «the run goes, you are back» (`ask` of
     /// `away_return`): what the run does till they leave. Refused to any
     /// caller but the window.
-    case routineReturnAnswer(project: String, number: Int, run: String, answer: AwayReturn)
+    case routineReturnAnswer(project: String, routine: RoutineKey, run: String, answer: AwayReturn)
     /// The wrapper of a run that stands let its lock go.
     case loadPlacePaused(token: String)
     /// An agent reads the queue, and where its own runs stand in it
@@ -972,10 +981,11 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .askPermission: .askPermission
         case .answerPermission: .answerPermission
         case .trackerList: .trackerList
-        case .trackerTask: .trackerTask
+        case .trackerTask, .trackerRoutine: .trackerTask
         case .trackerChange: .trackerChange
         case .trackerArchive: .trackerArchive
         case .trackerArchivedTask: .trackerArchivedTask
+        case .trackerArchivedRoutine: .trackerArchivedRoutine
         case .trackerAnalytics: .trackerAnalytics
         case .trackerEventsSeen: .trackerEventsSeen
         case .trackerEventsMissed: .trackerEventsMissed
@@ -1088,12 +1098,24 @@ enum TrackerTarget: Equatable, Sendable {
     case task(Int)
     case epic(Int)
     case release(Int)
+    /// A routine, by its key (task 426): it has no number.
+    case routine(RoutineKey)
 
-    var number: Int {
+    /// The number of a task, an epic or a release; nil for a routine.
+    var number: Int? {
         switch self {
         case let .task(number), let .epic(number), let .release(number): number
+        case .routine: nil
         }
     }
+}
+
+/// How a session names a routine (task 426): by its key, or by the number
+/// it had before the move apart — accepted only from the session of the
+/// run that went in the minute of the move («Идущий запуск»).
+enum RoutineName: Equatable, Sendable {
+    case key(RoutineKey)
+    case number(Int)
 }
 
 /// What `set_release` does to a release: exactly one of the two.

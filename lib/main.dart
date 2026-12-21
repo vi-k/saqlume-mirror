@@ -54,6 +54,7 @@ import 'tracker/tracker_saving.dart';
 import 'tracker/tracker_task_view.dart' show trackerFeedLog;
 import 'window/agent_versions.dart';
 import 'window/consent_plaque.dart';
+import 'window/linux_pages.dart';
 import 'window/native_window_memory.dart';
 import 'window/saqlume_app.dart';
 import 'window/window_controller.dart';
@@ -126,6 +127,12 @@ Future<void> main() async {
   final remembered = await native.rememberedTheme().catchError(
     (Object _) => null,
   );
+  // An html tab on Linux is kept by the layout read below while saqlume-page
+  // has not said it cannot show it (task 410): set after the read, the
+  // layout lets go of every html tab at the start.
+  if (Platform.isLinux) {
+    linuxPagesInTabs = () => LinuxPages.shared.engine.value != false;
+  }
   // The layout before the first frame, for the same reason: a window that
   // came up in the first layout and rearranged itself would flash too.
   final window = await WindowController.load(const NativeWindowMemory());
@@ -242,6 +249,12 @@ Future<void> main() async {
     note: note,
   );
   errors.followHelper(client.states, version: () => client.helperVersion);
+  if (Platform.isLinux) {
+    // Whether html opens in a tab (task 410): asked now, answered before
+    // the owner opens one; a tab shown before the answer waits for it.
+    errors.followPages(LinuxPages.shared.notes);
+    unawaited(LinuxPages.shared.check());
+  }
   // The owner's setting is the helper's, and it reaches the window with the
   // snapshot the controller keeps.
   late final AppController controller;

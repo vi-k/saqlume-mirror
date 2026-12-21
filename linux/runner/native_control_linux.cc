@@ -24,6 +24,15 @@ constexpr gint64 kTokenMicroseconds = 30 * G_USEC_PER_SEC;
 // The desktop portal, through which KDE's dialog takes a picture.
 constexpr gchar kPortal[] = "org.freedesktop.portal.Desktop";
 constexpr gchar kPortalPath[] = "/org/freedesktop/portal/desktop";
+// Plasma's keyboard layouts (task 410): the html tab's page types in them.
+constexpr gchar kKeyboard[] = "org.kde.keyboard";
+constexpr gchar kKeyboardPath[] = "/Layouts";
+constexpr gchar kKeyboardInterface[] = "org.kde.KeyboardLayouts";
+// Where KWin takes the layouts from when Plasma's settings name none.
+constexpr gchar kLocale[] = "org.freedesktop.locale1";
+constexpr gchar kLocalePath[] = "/org/freedesktop/locale1";
+// A question to the bus about the keyboard waits this long at most.
+constexpr gint kKeyboardAskMs = 500;
 
 struct NativeControl {
   GtkApplication* application;
@@ -118,6 +127,108 @@ gdouble number_argument(FlValue* arguments, const gchar* name) {
 void tell_window(const gchar* method, FlValue* arguments) {
   fl_method_channel_invoke_method(control_state->to_window, method, arguments,
                                   nullptr, nullptr, nullptr);
+}
+
+// MARK: Keyboard layouts
+
+// A property of systemd-localed's as a string, or an empty one. It is on
+// the system bus, not the session's.
+gchar* locale_property(const gchar* name) {
+  static GDBusConnection* system = nullptr;
+  if (system == nullptr) {
+    system = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, nullptr);
+  }
+  if (system == nullptr) return g_strdup("");
+  g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
+      system, kLocale, kLocalePath, "org.freedesktop.DBus.Properties",
+      "Get", g_variant_new("(ss)", kLocale, name), G_VARIANT_TYPE("(v)"),
+      G_DBUS_CALL_FLAGS_NONE, kKeyboardAskMs, nullptr, nullptr);
+  if (reply == nullptr) return g_strdup("");
+  g_autoptr(GVariant) value = nullptr;
+  g_variant_get(reply, "(v)", &value);
+  if (!g_variant_is_of_type(value, G_VARIANT_TYPE_STRING)) return g_strdup("");
+  return g_variant_dup_string(value, nullptr);
+}
+
+// The layout Plasma has now, or -1 without Plasma on the bus.
+gint64 keyboard_group() {
+  if (control_state->bus == nullptr) return -1;
+  g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
+      control_state->bus, kKeyboard, kKeyboardPath, kKeyboardInterface,
+      "getLayout", nullptr, G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE,
+      kKeyboardAskMs, nullptr, nullptr);
+  if (reply == nullptr) return -1;
+  guint32 group = 0;
+  g_variant_get(reply, "(u)", &group);
+  return group;
+}
+
+// A key of kxkbrc's [Layout] as a string, or an empty one.
+gchar* kxkb_string(GKeyFile* file, const gchar* key) {
+  gchar* value = g_key_file_get_string(file, "Layout", key, nullptr);
+  return value != nullptr ? value : g_strdup("");
+}
+
+// The layouts Plasma's KWin gives the keyboard, as XKB names, and the one it
+// has now: Plasma's settings in kxkbrc when they name layouts (`Use`), its
+// xkb options there when they replace the system's (`ResetOldOptions`), and
+// systemd-localed's otherwise, as KWin does. Without Plasma on the bus the
+// group is -1, and the page keeps its own.
+FlValue* keyboard_layouts(gint64 group) {
+  g_autofree gchar* layout = locale_property("X11Layout");
+  g_autofree gchar* variant = locale_property("X11Variant");
+  g_autofree gchar* options = locale_property("X11Options");
+  g_autofree gchar* model = locale_property("X11Model");
+  const gchar* config = g_get_user_config_dir();
+  g_autofree gchar* path = g_build_filename(config, "kxkbrc", nullptr);
+  g_autoptr(GKeyFile) file = g_key_file_new();
+  if (g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, nullptr)) {
+    if (g_key_file_get_boolean(file, "Layout", "Use", nullptr)) {
+      g_autofree gchar* list = kxkb_string(file, "LayoutList");
+      if (*list != '\0') {
+        g_free(layout);
+        layout = g_strdup(list);
+        g_free(variant);
+        variant = kxkb_string(file, "VariantList");
+      }
+    }
+    if (g_key_file_get_boolean(file, "Layout", "ResetOldOptions", nullptr)) {
+      g_free(options);
+      options = kxkb_string(file, "Options");
+    }
+    g_autofree gchar* own_model = kxkb_string(file, "Model");
+    if (*own_model != '\0') {
+      g_free(model);
+      model = g_strdup(own_model);
+    }
+  }
+  FlValue* map = fl_value_new_map();
+  fl_value_set_string_take(map, "layout", fl_value_new_string(layout));
+  fl_value_set_string_take(map, "variant", fl_value_new_string(variant));
+  fl_value_set_string_take(map, "options", fl_value_new_string(options));
+  fl_value_set_string_take(map, "model", fl_value_new_string(model));
+  fl_value_set_string_take(map, "group", fl_value_new_int(group));
+  return map;
+}
+
+// Plasma switched the layout, or changed the list: the window hears all of
+// it again, the group the signal names.
+void keyboard_said(GDBusConnection* connection, const gchar* sender,
+                   const gchar* path, const gchar* interface,
+                   const gchar* signal, GVariant* parameters, gpointer data) {
+  gint64 group = -1;
+  if (g_strcmp0(signal, "layoutChanged") == 0 &&
+      g_variant_is_of_type(parameters, G_VARIANT_TYPE("(u)"))) {
+    guint32 value = 0;
+    g_variant_get(parameters, "(u)", &value);
+    group = value;
+  } else if (g_strcmp0(signal, "layoutListChanged") == 0) {
+    group = keyboard_group();
+  } else {
+    return;
+  }
+  g_autoptr(FlValue) layouts = keyboard_layouts(group);
+  tell_window("keyboardLayouts", layouts);
 }
 
 // MARK: Choosers
@@ -772,6 +883,9 @@ void method_called(FlMethodChannel* channel, FlMethodCall* call,
     choose(call, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
            string_argument(arguments, "startingAt"),
            bool_argument(arguments, "hidden"), nullptr, FALSE);
+  } else if (strcmp(method, "keyboardLayouts") == 0) {
+    g_autoptr(FlValue) layouts = keyboard_layouts(keyboard_group());
+    respond(call, layouts);
   } else if (strcmp(method, "chooseTodoFile") == 0) {
     choose(call, GTK_FILE_CHOOSER_ACTION_OPEN,
            string_argument(arguments, "startingAt"), FALSE, nullptr, TRUE);
@@ -927,5 +1041,9 @@ void saqlume_native_control_attach(GtkApplication* application,
   g_dbus_connection_signal_subscribe(
       control_state->bus, nullptr, kNotifications, nullptr,
       kNotificationsPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, server_said,
+      nullptr, nullptr);
+  g_dbus_connection_signal_subscribe(
+      control_state->bus, nullptr, kKeyboardInterface, nullptr,
+      kKeyboardPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, keyboard_said,
       nullptr, nullptr);
 }

@@ -6,11 +6,7 @@ import '../core/model/routine_task.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import 'routine_rule_choice.dart'
-    show
-        RoutineRuleChoice,
-        RoutineRuleKind,
-        routineMonthDay,
-        routineWeekdays;
+    show RoutineRuleChoice, RoutineRuleKind, routineMonthDay, routineWeekdays;
 
 // How the window says a periodic task's parts (task 84): its rule, its
 // next time and its last run, as its row and its tab show them.
@@ -20,11 +16,7 @@ import 'routine_rule_choice.dart'
 /// this build cannot read as it is written, and none as «on request». A rule
 /// of one run is its moment alone, as near [now] says it, with its year when
 /// another (task 393): the sign beside it says it runs once.
-String routineRuleWords(
-  AppLocalizations words,
-  String? rule, {
-  DateTime? now,
-}) {
+String routineRuleWords(AppLocalizations words, String? rule, {DateTime? now}) {
   if (rule == null || rule.isEmpty) return words.trackerRoutineOnRequest;
   final parts = rule.trim().split(RegExp(r'\s+'));
   switch (parts) {
@@ -86,6 +78,35 @@ String routineRuleLine(
   required DateTime now,
   String? awayHold,
 }) {
+  final (:rule, :tail) = routineRuleParts(
+    words,
+    task,
+    now: now,
+    awayHold: awayHold,
+  );
+  return tail == null ? rule : '$rule · $tail';
+}
+
+/// [routineRuleLine] in two: the rule's own words, and what stands after
+/// them — when its run is due, what holds it, what a run going does — or
+/// null for none. The block cuts the rule's words to keep the rest whole
+/// (task 426: the key before the rule leaves less room).
+({String rule, String? tail}) routineRuleParts(
+  AppLocalizations words,
+  RoutineTaskSummary task, {
+  required DateTime now,
+  String? awayHold,
+}) {
+  final (:rule, :rest) = _ruleLine(words, task, now: now, awayHold: awayHold);
+  return (rule: rule, tail: rest.isEmpty ? null : rest.join(' · '));
+}
+
+({String rule, List<String> rest}) _ruleLine(
+  AppLocalizations words,
+  RoutineTaskSummary task, {
+  required DateTime now,
+  String? awayHold,
+}) {
   var rule = routineRuleWords(words, task.rule, now: now);
   // A routine of one run whose moment passed with no run says so in its
   // moment's place (task 393): «след.» it has none.
@@ -97,8 +118,10 @@ String routineRuleLine(
       next.isBefore(now)) {
     rule = words.trackerRoutineDue(rule);
   }
-  if (routineRunNote(words, task) case final note?) return '$rule · $note';
-  if (task.whenAway) rule = '$rule · ${words.trackerRoutineWhenAway}';
+  if (routineRunNote(words, task) case final note?) {
+    return (rule: rule, rest: [note]);
+  }
+  final rest = [if (task.whenAway) words.trackerRoutineWhenAway];
   if (task.awaitingAway) {
     final said = keysAreLinux
         ? words.trackerRoutineHoldLinux
@@ -108,18 +131,32 @@ String routineRuleLine(
       'hot' => said('hot'),
       _ => null,
     };
-    if (hold != null) return '$rule · $hold';
+    if (hold != null) return (rule: rule, rest: [...rest, hold]);
     final due = task.due;
     // A routine of one run's due is its moment, said already.
     return due == null || task.once
-        ? rule
-        : '$rule · ${routineNextWords(words, due, now: now)}';
+        ? (rule: rule, rest: rest)
+        : (
+            rule: rule,
+            rest: [
+              ...rest,
+              routineNextWords(words, due, now: now),
+            ],
+          );
   }
-  if (task.once) return rule;
-  if (next == null || task.status != RoutineStatus.open) return rule;
+  if (task.once) return (rule: rule, rest: rest);
+  if (next == null || task.status != RoutineStatus.open) {
+    return (rule: rule, rest: rest);
+  }
   // A run going: its time has passed and its pill says it goes.
-  if (task.phase != null) return rule;
-  return '$rule · ${routineNextWords(words, next, now: now)}';
+  if (task.phase != null) return (rule: rule, rest: rest);
+  return (
+    rule: rule,
+    rest: [
+      ...rest,
+      routineNextWords(words, next, now: now),
+    ],
+  );
 }
 
 /// What the run of [task] does besides going (task 152): why it stands, or
@@ -219,8 +256,9 @@ String routineOutcomeWords(AppLocalizations words, RoutineRunLine run) =>
         final String why => routineWhyWords(words, why),
         null => run.report.isEmpty ? '?' : run.report,
       }),
-      RoutineOutcome.missed when run.why != null =>
-        words.trackerRoutineMissed(routineWhyWords(words, run.why!)),
+      RoutineOutcome.missed when run.why != null => words.trackerRoutineMissed(
+        routineWhyWords(words, run.why!),
+      ),
       // The owner pressed Stop on it (task 152).
       RoutineOutcome.nothing when run.why == 'stopped by owner' =>
         words.trackerRoutineStoppedByOwner,
@@ -232,9 +270,7 @@ String routineOutcomeWords(AppLocalizations words, RoutineRunLine run) =>
                 routineWhyWords(words, run.why!),
                 run.interrupted!,
               )
-            : words.trackerRoutineInterrupted(
-                routineWhyWords(words, run.why!),
-              ),
+            : words.trackerRoutineInterrupted(routineWhyWords(words, run.why!)),
       _ when run.report.isNotEmpty => run.report,
       final outcome => words.trackerRoutineOutcome(outcome.name),
     };

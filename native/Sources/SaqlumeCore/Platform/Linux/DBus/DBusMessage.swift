@@ -370,6 +370,8 @@ struct DBusMessage: Equatable, Sendable {
 
     /// The caller expects no reply.
     static let noReplyExpected: UInt8 = 0x1
+    /// The bus is not to start the service the call goes to (task 433).
+    static let noAutoStart: UInt8 = 0x2
     /// The largest message read: twice what Secret Service sends for a
     /// whole collection, far under the spec's 128 MiB.
     static let largest = 16 << 20

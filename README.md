@@ -667,44 +667,51 @@ before its next command.
 
 **Routines.** A routine is a task the tracker runs on a schedule, or once at a
 time you pick: a look at the mail for new issues every half hour, the models
-run at night, a check of the release tomorrow at nine. The **+** of the
-**Routines** block makes one, with when it runs, what it runs and its limit,
-each picked from what the form offers; a press on them in its tab changes them
-later. It runs every so many minutes, hours or days, the next run counted from
-the end of the last and at least 5 minutes after it; at a time of day on the
-days of the week you mark; once a month, on the day you pick, at a time of day;
-or once, on the date and at the time you pick, which is to be ahead. A month
-without that day has its run on its last day, so the 31st is the last day of
-every month. A routine of one run that found nothing is done and goes into the
-archive; one that found something, met its condition or failed stops and waits
-for you, and **New time** in its tab gives it another run. A time a run asks
-for never moves a routine of one run: it is said in the run's line, for you to
-see. A time of day is in the time zone the Mac had when the task was given one.
-With **Only when you're away from the Mac** ticked under **When**, a run that
-comes due waits until you are away (**Heavy runs**, below). It runs a command,
-typed or a file picked with **Choose file…**, an agent's session with the
-agent, login and model you pick, or a command and then a session with what the
-command found. A run longer than its limit, 2 hours unless you pick another, is
-stopped and fails; a session's time waiting for you does not count. The
-**Routines** block lists each routine with its sign, two arrows in a circle for
-one that repeats and an alarm clock for one of one run, its rule, its next run,
-its last run, **not run yet** for one of one run that has not run, and a pill:
-**RUNNING**, **RUN PAUSED**, **WAITING FOR YOU**, **AWAITING IDLE**,
+run at night, a check of the release tomorrow at nine. It has no number: its
+address is its key, `@check-mail`, small Latin letters, digits and dashes,
+which names its folder, `.tracker/routines/check-mail/`. A key written so in a
+task's feed or a conversation is a link to its tab. The **+** of the
+**Routines** block makes one, with its key, filled from the title until you
+type your own, when it runs, what it runs and its limit, each picked from what
+the form offers; a press on them in its tab changes them later. A key another
+routine has, open or closed, is taken. It runs every so many minutes, hours or
+days, the next run counted from the end of the last and at least 5 minutes
+after it; at a time of day on the days of the week you mark; once a month, on
+the day you pick, at a time of day; or once, on the date and at the time you
+pick, which is to be ahead. A month without that day has its run on its last
+day, so the 31st is the last day of every month. A routine of one run that
+found nothing is done and goes into the archive; one that found something, met
+its condition or failed stops and waits for you, and **New time** in its tab
+gives it another run. A time a run asks for never moves a routine of one run:
+it is said in the run's line, for you to see. A time of day is in the time zone
+the Mac had when the task was given one. With **Only when you're away from the
+Mac** ticked under **When**, a run that comes due waits until you are away
+(**Heavy runs**, below). It runs a command, typed or a file picked with
+**Choose file…**, an agent's session with the agent, login and model you pick,
+or a command and then a session with what the command found. A run longer than
+its limit, 2 hours unless you pick another, is stopped and fails; a session's
+time waiting for you does not count. The **Routines** block lists each routine
+with its sign, two arrows in a circle for one that repeats and an alarm clock
+for one of one run, its key and its rule on one line, the key first, its next
+run, its last run, **not run yet** for one of one run that has not run, and a
+pill: **RUNNING**, **RUN PAUSED**, **WAITING FOR YOU**, **AWAITING IDLE**,
 **PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. The routines
 whose pill says **PAUSED** stand last, under **Paused · N**, folded until you
 press it; one paused while its run goes keeps its place and the run's pill
-until the run ends. A task's tab holds the rule, what it runs, the limit and
-the next run, which a press moves once, with a reason, while no run goes; **Run
-now**, **Pause** and **Resume** for the schedule, **Pause the run** and **Go
-on** for the run itself, and **Close** as done or dropped. **Runs** above the
-conversation lists the latest runs, each with when, how long, its end and its
-report; a press opens the run's log, or the console of its session while it
-lives. A closed task in the archive keeps the same list, read only; a run whose
-log is no longer kept says **log deleted**. saqlume's helper keeps the
-schedule, so commands run while the window is closed, and a session waits until
-the window is open and the Mac has been awake for a minute: a Mac with its lid
-shut wakes for moments, too short for a session. **Run now** waits for no such
-minute. Runs missed while the Mac slept or saqlume did not run make one line,
+until the run ends. The closed ones stand under **Closed · N**, folded too. A
+task's tab holds the rule, what it runs, the limit and the next run, which a
+press moves once, with a reason, while no run goes; **Run now**, **Pause** and
+**Resume** for the schedule, **Pause the run** and **Go on** for the run
+itself, and **Close** as done or dropped. **Runs** above the conversation lists
+the latest runs, each with when, how long, its end and its report; a press
+opens the run's log, or the console of its session while it lives. A closed
+routine goes into the routines' own archive, `.tracker/routines/archive.jsonl`,
+and its tab keeps the same list, read only, with **Reopen**; a run whose log is
+no longer kept says **log deleted**. saqlume's helper keeps the schedule, so
+commands run while the window is closed, and a session waits until the window
+is open and the Mac has been awake for a minute: a Mac with its lid shut wakes
+for moments, too short for a session. **Run now** waits for no such minute.
+Runs missed while the Mac slept or saqlume did not run make one line,
 **missed**, and one run that catches up. The routine's folder holds
 `routine.md`, `runs.jsonl` with the last 500 runs and `state.json`, the task's
 memory that its runs read and write; the logs, the last 30 a task, lie in
@@ -715,20 +722,20 @@ terminal has. The helper runs it, so macOS gives it neither the local network
 nor your Documents, Desktop and Downloads folders: for those, let the task run
 an agent's session. A command a session set, or one changed in the file rather
 than in the window, does not run until **Allow** in its tab. The command gets
-`SAQLUME_ROUTINE_TASK`, the routine's number, `SAQLUME_ROUTINE_RUN`, the run's
-id, `SAQLUME_ROUTINE_STATE`, a copy of `state.json` it may rewrite with JSON of
-up to 64 KiB, and `SAQLUME_ROUTINE_RESULT`, the path of its result file. A
-nonzero exit or a signal is a failure, and zero without a result file is
-nothing new. The result file holds lines of `key: value`: `outcome: nothing`,
-`found` or `stopped`, the last when the condition is met and the runs stop;
-`report:` one line; `next:` a time and `reason:` why, to move the next run
-once. Any other key or value fails the run as `bad result`. The report is the
-file's, or else the last line the command printed.
+`SAQLUME_ROUTINE_KEY`, the routine's key, `SAQLUME_ROUTINE_RUN`, the run's id,
+`check-mail-12`, `SAQLUME_ROUTINE_STATE`, a copy of `state.json` it may rewrite
+with JSON of up to 64 KiB, and `SAQLUME_ROUTINE_RESULT`, the path of its result
+file. A nonzero exit or a signal is a failure, and zero without a result file
+is nothing new. The result file holds lines of `key: value`:
+`outcome: nothing`, `found` or `stopped`, the last when the condition is met
+and the runs stop; `report:` one line; `next:` a time and `reason:` why, to
+move the next run once. Any other key or value fails the run as `bad result`.
+The report is the file's, or else the last line the command printed.
 
 A session gets the run in its prompt, takes it with `take_task` and ends it
 with `finish_run`: nothing, found or the condition met, a one-line report, its
 full report for the log, the task's memory and, if it says so, the next run.
-Tasks it finds it adds with `add_task`, marked with the routine's number, after
+Tasks it finds it adds with `add_task`, marked with the routine's key, after
 looking among those its runs added before. A session that found nothing is
 removed once its turn is over, its row gone from the list, so empty runs do not
 pile up; once you write to it, in its prompt or its Conversation, it stays
@@ -756,11 +763,11 @@ task a script of its own: the script goes into the task's folder as `run.sh`,
 and **Allow** shows you the command and the script before it allows them. A
 script changed after waits for your **Allow** again, as a command changed
 outside the window does. A session asks for a run with `run_routine`, and a
-script or a git hook with `saqlume-run-routine <number>` in
+script or a git hook with `saqlume-run-routine <key>` in
 `~/Library/Application Support/Saqlume/bin/`, run in the project's folder. It
 says one line and exits with 0 when the run began, 1 when it was refused (no
-such routine, or it is paused, stopped or closed), 2 for anything but a number,
-3 when saqlume did not answer and 4 when a run goes on already.
+such routine, or it is paused, stopped or closed), 2 for anything but a key, 3
+when saqlume did not answer and 4 when a run goes on already.
 
 A session never changes a routine by itself: it proposes an edit with
 `propose_edit`, of the title, the text, the settings or the script, with why
@@ -787,6 +794,16 @@ script that reads the old names, and a command given before that runs
 stands beside `saqlume-run-routine`, and a session started before the update
 that asks with `run_periodic` is heard. A saqlume from before the update, run
 again, no longer shows the routines in its block: their files and history stay.
+
+**Routines apart from tasks.** Before, a routine took a number from the tasks'
+count and its folder lay among the tasks'. When the helper starts, or first
+readies a project's tracker, after the update, it moves each routine to
+`.tracker/routines/<key>/`, the key made from its folder's name, and the closed
+ones from the tasks' archive into the routines' own, in one commit of the
+tracker; the tasks its runs added name it by its key. Its tabs and drafts in
+the window go from its number to its key. A run going on goes on: its session
+ends it by the number its prompt gave. A saqlume from before the move, run
+again, sees none of the routines moved.
 
 A status bar runs along the bottom of the window. On its left stand the name
 and state of the session the centre shows, and last how full its context is

@@ -55,10 +55,10 @@ void main() {
   // вкладке задачи» (the owner, 2026-12-12, task 268).
   group('trackerItemsHere', () {
     const project = '/p';
-    final epic = trackerTabPath(project, 1);
-    final task = trackerTabPath(project, 2);
-    final other = trackerTabPath(project, 3);
-    final loose = trackerTabPath(project, 5);
+    final epic = trackerTabPath(project, TrackerNumber(1));
+    final task = trackerTabPath(project, TrackerNumber(2));
+    final other = trackerTabPath(project, TrackerNumber(3));
+    final loose = trackerTabPath(project, TrackerNumber(5));
     int? epicOf(String path) => path == task || path == other ? 1 : null;
     Set<String> here(String key, FileTabs tabs) => trackerItemsHere(
       WindowLayout(chartRows: const [], fileTabs: {key: tabs}),

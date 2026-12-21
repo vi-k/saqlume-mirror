@@ -151,3 +151,15 @@ if(EXISTS "${SAQLUME_HELPER}")
 else()
   message(STATUS "No saqlume-helper at ${SAQLUME_HELPER}: the bundle goes without it")
 endif()
+
+# The pages of the html tabs (task 410), when Qt 6 WebEngine is there to
+# build them: without it the window builds all the same, and opens html in
+# the browser, as before.
+find_package(Qt6 QUIET COMPONENTS Widgets WebEngineWidgets)
+if(Qt6WebEngineWidgets_FOUND)
+  add_subdirectory(page)
+  install(TARGETS saqlume-page RUNTIME DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+else()
+  message(STATUS "No Qt 6 WebEngine: the bundle goes without saqlume-page")
+endif()

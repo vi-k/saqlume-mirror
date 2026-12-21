@@ -36,12 +36,14 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// What a periodic task's header says; nil for any other item, which
     /// the wire leaves out.
     var routine: TrackerItemRoutine? = nil
-    /// The periodic task whose run added this task (`periodic` of its
-    /// header); nil for any other. On the wire too, left out while nil.
-    var routineOrigin: Int? = nil
-    /// A routine whose file is still `periodic.md` (task 393): the desk
-    /// renames it once the tracker can be written. Not on the wire.
-    var formerFile = false
+    /// The routine whose run added this task (`routine` of its header,
+    /// task 426); nil for any other. On the wire too, left out while nil.
+    var routineOrigin: RoutineKey? = nil
+    /// A routine's key (task 426): the item is the carrier of a routine's
+    /// feed, files and header, which `TrackerIndex.routines` holds by it,
+    /// never `items`; its `number` is 0 and means nothing. Nil for any
+    /// other item. On the wire as `key`.
+    var routineKey: RoutineKey? = nil
     /// The review the app runs of a task (`review_run`, task 390); nil
     /// for none. On the wire too, left out while nil (`ReviewRun+Wire`).
     var reviewRun: ReviewRun? = nil
@@ -152,15 +154,15 @@ struct TrackerItem: Equatable, Sendable, Codable {
         case isRelease, release, next, foundIn, waits, woke, offers, stamp, limits
         case heldBy, heldBefore, closeOrder, sessionProcess, heardProcess, advice, adviceReason
         case isRoutine, routine, routineOrigin, reviewRun
+        case routineKey = "key"
     }
 
     var kind: TrackerItemKind {
         isEpic ? .epic : isRelease ? .release : isRoutine ? .routine : .task
     }
 
-    /// The item's own file in its folder: a routine's under its name before
-    /// task 393 until the desk renames it ([formerFile]).
-    var file: String { kind == .routine && formerFile ? RoutineFormat.formerFile : kind.file }
+    /// The item's own file in its folder.
+    var file: String { kind.file }
 
     /// A task done or dropped, or a periodic task closed: what goes into the
     /// archive alone.
@@ -329,6 +331,11 @@ struct TrackerIndex: Equatable, Sendable {
     var contents: [String: [String]] = [:]
     /// What the desk found of git; the scan alone says `ok`.
     var git: TrackerGitState = .ok
+    /// The routines (task 426), apart from `items`.
+    var routines: RoutineIndex = .empty
+    /// The archive of closed routines the desk read (task 426); nil before
+    /// it is read, or when it does not read.
+    var routineArchive: RoutineArchive? = nil
     /// The archive index the desk read; nil before it is read, or when it
     /// is broken and no version of it in the history reads.
     var archive: TrackerArchive? = nil
@@ -344,6 +351,9 @@ struct TrackerIndex: Equatable, Sendable {
     func item(_ number: Int) -> TrackerItem? {
         items.first { $0.number == number }
     }
+
+    /// Live routine [key]'s item.
+    func routine(_ key: RoutineKey) -> TrackerItem? { routines.live[key] }
 
     /// The deferred tasks a session's search finds, by the archive's rule
     /// (`TrackerArchive.search`): nothing lists them all, `12` or `#12` the

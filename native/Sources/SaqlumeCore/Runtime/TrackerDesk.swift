@@ -400,14 +400,14 @@ enum TrackerChange: Equatable, Sendable {
     case agentAddTask(
         epic: Int?, title: String, body: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, by: TrackerAgent, from: String? = nil,
-        quote: String? = nil, heard: [String] = [], routine: Int? = nil)
+        quote: String? = nil, heard: [String] = [], routine: RoutineKey? = nil)
     /// `add_task` with `schedule` (task 84, the owner at its trial: «делай
     /// так, чтобы сессия могла завести задачу»): a periodic task with
     /// [settings], on the owner's words to the session that `quote` names,
     /// as a deferred task's. Its first note says who added it on what;
     /// [script], when given, is its `run.sh` (question 20 of task 84).
     case agentAddRoutine(
-        title: String, body: String?, slug: String?, settings: RoutineSettings, by: TrackerAgent,
+        key: String, title: String, body: String?, settings: RoutineSettings, by: TrackerAgent,
         quote: String?, heard: [String] = [], script: String? = nil)
     /// `set_task open` of a session on a deferred task `number` (task 187):
     /// back into the plan, as the owner's "Into the plan", on the owner's
@@ -537,54 +537,33 @@ enum TrackerChange: Equatable, Sendable {
     /// with the note `title <title> by owner` and no lead needed. Refused
     /// for a closed release and with releases off, as `newRelease`.
     case retitleRelease(number: Int, title: String, workflow: TrackerWorkflowChoice? = nil)
-    /// The owner's new periodic task (task 84), among the items outside
-    /// epics after `after`, or last.
-    case addRoutine(title: String, body: String?, settings: RoutineSettings, after: Int? = nil, slug: String? = nil)
-    /// A change of periodic task `number`: the owner's or the schedule's.
-    case routine(number: Int, change: RoutineChange)
-    /// `propose_edit` of a session (task 334): an edit of periodic task
-    /// `number` that waits for the owner (`TrackerDesk.agentProposeEdit`).
-    case agentProposeEdit(number: Int, by: TrackerAgent, proposal: RoutineEditProposal)
-    /// The owner's press on edit `edit` of periodic task `number`; `base`
-    /// is the edit's print the window showed, `scriptPrint` the print of
-    /// the script its Allow showed (`TrackerDesk.decideEdit`).
-    case decideEdit(number: Int, edit: Int, decision: RoutineEditDecision, base: String, scriptPrint: String? = nil)
+    /// The owner's new routine (task 84) under its key `key` (task 426).
+    case addRoutine(key: String, title: String, body: String?, settings: RoutineSettings)
+    /// A change of routine `key`'s feed or files (task 426): `change` is one
+    /// of `isRoutineFeed`, made out to `TrackerDesk.routineFeedNumber`, and
+    /// is done on the routine as on a task.
+    indirect case routineFeed(key: RoutineKey, change: TrackerChange)
+    /// The owner's Delete of live routine `key`: its folder goes, kept by
+    /// the history (task 426).
+    case removeRoutine(key: RoutineKey)
+    /// Closed routine `key` back from its archive, or its row gone.
+    case reopenRoutine(key: RoutineKey)
+    case forgetRoutine(key: RoutineKey)
+    /// A change of routine `key`: the owner's or the schedule's.
+    case routine(key: RoutineKey, change: RoutineChange)
+    /// `propose_edit` of a session (task 334): an edit of routine `key`
+    /// that waits for the owner (`TrackerDesk.agentProposeEdit`).
+    case agentProposeEdit(key: RoutineKey, by: TrackerAgent, proposal: RoutineEditProposal)
+    /// The owner's press on edit `edit` of routine `key`; `base` is the
+    /// edit's print the window showed, `scriptPrint` the print of the
+    /// script its Allow showed (`TrackerDesk.decideEdit`).
+    case decideEdit(key: RoutineKey, edit: Int, decision: RoutineEditDecision, base: String, scriptPrint: String? = nil)
     /// `set_edit` of a session: edit `edit` decided on the owner's words
     /// `quote`, in the feed or among `heard`, the prompts typed into its
     /// console with when (`TrackerDesk.agentSetEdit`).
     case agentSetEdit(
-        number: Int, by: TrackerAgent, edit: Int, decision: RoutineEditDecision, quote: String,
+        key: RoutineKey, by: TrackerAgent, edit: Int, decision: RoutineEditDecision, quote: String,
         heard: [TrackerHeardWords] = [])
-}
-
-extension TrackerChange {
-    /// The item of a change only a task or an epic has: a status, a stage,
-    /// a mode, a type, tags, a wait, an epic, a release, offers and
-    /// questions. A periodic task has none of them (task 84): its own
-    /// changes come by `RoutineChange`. A move among the items outside
-    /// epics is not here: a periodic task is ordered as any.
-    var taskOnly: Int? {
-        switch self {
-        case let .setStatus(number, _, _, _), let .setWaits(number, _), let .setMode(number, _, _),
-            let .setTags(number, _), let .setType(number, _), let .agentStatus(number, _, _, _, _, _, _, _, _, _, _, _, _),
-            let .agentStage(number, _, _, _, _, _, _, _, _), let .acceptStage(number, _, _, _, _, _),
-            let .stageLimit(number, _, _, _, _), let .returnToStage(number, _, _, _),
-            let .agentUndefer(number, _, _, _), let .agentOffer(number, _, _, _, _, _, _, _, _, _),
-            let .agentReview(number, _, _, _, _), let .startReview(number, _, _, _, _, _),
-            let .reviewRun(number, _, _, _, _),
-            let .decideOffer(number, _, _, _, _),
-            let .agentAsk(number, _, _, _, _), let .answerQuestion(number, _, _),
-            let .agentEndQuestion(number, _, _, _, _), let .agentEditRequest(number, _, _, _, _),
-            let .moveToRelease(number, _, _, _), let .setFoundIn(number, _, _):
-            return number
-        case let .place(number, epic, _):
-            return epic == nil ? nil : number
-        case let .agentPlace(number, epic, _, _):
-            return epic == nil ? nil : number
-        default:
-            return nil
-        }
-    }
 }
 
 /// Where `moveToRelease` puts a task.
@@ -608,12 +587,56 @@ extension TrackerChange {
         }
     }
 
+    /// The same change of a feed or of files made out to [number]; nil for
+    /// any other.
+    func madeOut(to number: Int) -> TrackerChange? {
+        switch self {
+        case let .comment(_, text, images, files, workflow):
+            .comment(number: number, text: text, images: images, files: files, workflow: workflow)
+        case let .markRead(_, entries): .markRead(number: number, entries: entries)
+        case let .deleteEntry(_, entry, at, author): .deleteEntry(number: number, entry: entry, at: at, author: author)
+        case let .deleteFile(_, name): .deleteFile(number: number, name: name)
+        case let .editEntry(_, entry, at, author, text, keep, images, files):
+            .editEntry(
+                number: number, entry: entry, at: at, author: author, text: text, keep: keep, images: images,
+                files: files)
+        case let .reply(_, text, images, entry, at, author, files, workflow):
+            .reply(
+                number: number, text: text, images: images, entry: entry, at: at, author: author, files: files,
+                workflow: workflow)
+        case let .post(_, by, text, foreign): .post(number: number, by: by, text: text, foreign: foreign)
+        case let .putFile(_, by, name, source, fromAnotherProject):
+            .putFile(number: number, by: by, name: name, source: source, fromAnotherProject: fromAnotherProject)
+        case let .edit(_, title, body): .edit(number: number, title: title, body: body)
+        default: nil
+        }
+    }
+
+    /// Whether the change is one of a feed or of files that a routine's
+    /// `routineFeed` makes: made out to `routineFeedNumber`.
+    var isRoutineFeed: Bool {
+        let number: Int
+        switch self {
+        case let .comment(one, _, _, _, _), let .markRead(one, _), let .deleteEntry(one, _, _, _),
+            let .deleteFile(one, _), let .editEntry(one, _, _, _, _, _, _, _), let .reply(one, _, _, _, _, _, _, _),
+            let .post(one, _, _, _), let .putFile(one, _, _, _, _), let .edit(one, _, _):
+            number = one
+        default: return false
+        }
+        return number == TrackerDesk.routineFeedNumber
+    }
+
     /// What the change did, as the tracker's history says it in a commit.
     var summary: String {
         switch self {
         case .create: "Tracker started"
-        case let .addRoutine(title, _, _, _, _): "Add routine: \(title)"
-        case let .routine(number, change): "#\(number) \(change.summary)"
+        case let .addRoutine(key, title, _, _): "Add routine @\(key): \(title)"
+        case let .routineFeed(key, change):
+            change.summary.replacingOccurrences(of: "#\(TrackerDesk.routineFeedNumber)", with: "@\(key)")
+        case let .removeRoutine(key): "Remove routine @\(key)"
+        case let .reopenRoutine(key): "Reopen routine @\(key)"
+        case let .forgetRoutine(key): "Forget routine @\(key)"
+        case let .routine(key, change): "@\(key) \(change.summary)"
         case let .addTask(_, title, _, _, _, _, _, _): "Add task: \(title)"
         case let .addEpic(title, _, _, _): "Add epic: \(title)"
         case let .edit(number, _, _): "Edit #\(number)"
@@ -770,46 +793,63 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case alreadyExists
     case noSuchItem(Int)
     case headerBroken(Int)
+    /// A routine's header that cannot be read (task 426): as `headerBroken`.
+    case routineHeaderBroken(RoutineKey)
     case notAnEpic(Int)
     /// A periodic task asked to be changed by a session: only the owner
     /// changes it (task 84). `tracker_routine_owner_only`.
-    case routineOwnerOnly(Int)
+    case routineOwnerOnly(RoutineKey)
     /// A session's edit of a periodic task that changes nothing (task 334).
     /// `tracker_routine_edit_empty`.
-    case routineEditEmpty(Int)
+    case routineEditEmpty(RoutineKey)
     /// An edit written over the task as it was before a change since, of
     /// periodic task [0]; [1] the edit, nil for one being proposed.
     /// `tracker_routine_edit_stale`.
-    case routineEditStale(Int, Int?)
+    case routineEditStale(RoutineKey, Int?)
     /// An accept of an edit of the runner, the command or the script with
     /// no Allow of the script that lies in the folder after it.
     /// `tracker_routine_edit_needs_allow`.
-    case routineEditNeedsAllow(Int, Int)
+    case routineEditNeedsAllow(RoutineKey, Int)
     /// A session's accept on the owner's words of an edit only their press
     /// accepts. `tracker_routine_edit_needs_press`.
-    case routineEditNeedsPress(Int, Int)
+    case routineEditNeedsPress(RoutineKey, Int)
+    /// Edit [1] of routine [0] is decided already (task 426): as
+    /// `offerDecided`. `tracker_offer_decided`.
+    case routineEditDecided(RoutineKey, Int)
+    /// Edit [1] of routine [0] is none that waits: as `stageStale`.
+    /// `tracker_stage_stale`.
+    case routineEditGone(RoutineKey, Int)
     /// No words of the owner's said after edit [1] of task [0] hold the
     /// quote. `tracker_owner_word`.
-    case editWord(Int, Int)
-    /// A periodic task asked for what only a task has: a status, a stage,
-    /// an epic, a release, a wait. `tracker_is_routine`.
-    case isRoutine(Int)
-    /// A periodic change of an item that is not a periodic task.
-    /// `tracker_not_routine`.
-    case notRoutine(Int)
+    case editWord(RoutineKey, Int)
+    /// No live routine has the key. `tracker_not_routine`.
+    case notRoutine(RoutineKey)
     /// Settings or a moment a periodic task does not take; the code says
     /// which (`routine_rule_too_often`, `routine_no_command`…).
     case badRoutine(String)
+    /// A routine's key that is no key: lowercase Latin letters and digits
+    /// in dashed words starting with a letter, 2 to 40 characters (task
+    /// 426). `tracker_routine_bad_key`.
+    case routineBadKey(String)
+    /// A key written after `@` in another sense. `tracker_routine_key_reserved`.
+    case routineKeyReserved(String)
+    /// A key a live or a closed routine has: a key is given once.
+    /// `tracker_routine_key_taken`.
+    case routineKeyTaken(RoutineKey)
+    /// A routine called by a number: routines go by key (task 426). The
+    /// key of the run the session holds, when it holds one.
+    /// `tracker_routine_by_key`.
+    case routineByKey(RoutineKey?)
     /// A periodic task closed: nothing but its archive. `tracker_routine_closed`.
-    case routineClosed(Int)
+    case routineClosed(RoutineKey)
     /// A periodic task not open asked for what only an open one does: a
     /// pause, a run once. `tracker_routine_not_open`.
-    case routineNotOpen(Int)
+    case routineNotOpen(RoutineKey)
     /// A run is going on already. `tracker_routine_running`.
-    case routineRunning(Int)
+    case routineRunning(RoutineKey)
     /// No such run is going on, or not in that phase.
     /// `tracker_routine_not_running`.
-    case routineNotRunning(Int)
+    case routineNotRunning(RoutineKey)
     /// Asked for as a task, which an epic is not: `tracker_no_such_item`, and
     /// the message says what to ask instead.
     case isAnEpic(Int)
@@ -966,6 +1006,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case gitFailed(String)
     /// The history has lost the commit the archive names for the item.
     case snapshotLost(Int)
+    /// The same of closed routine [0] (task 426).
+    case routineSnapshotLost(RoutineKey)
     /// The answer about an archived item would not fit a line of the
     /// socket, even without the rows of an epic's tasks.
     case answerTooLarge(Int)
@@ -1107,10 +1149,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .noTracker: "tracker_missing"
         case .alreadyExists: "tracker_exists"
         case .noSuchItem: "tracker_no_such_item"
-        case .headerBroken: "tracker_header_broken"
+        case .headerBroken, .routineHeaderBroken: "tracker_header_broken"
         case .notAnEpic: "tracker_not_an_epic"
         case .routineOwnerOnly: "tracker_routine_owner_only"
-        case .isRoutine: "tracker_is_routine"
         case .notRoutine: "tracker_not_routine"
         case let .badRoutine(code): code
         case .routineEditEmpty: "tracker_routine_edit_empty"
@@ -1119,6 +1160,10 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .routineEditNeedsPress: "tracker_routine_edit_needs_press"
         case .editWord: "tracker_owner_word"
         case .routineClosed: "tracker_routine_closed"
+        case .routineBadKey: "tracker_routine_bad_key"
+        case .routineKeyReserved: "tracker_routine_key_reserved"
+        case .routineKeyTaken: "tracker_routine_key_taken"
+        case .routineByKey: "tracker_routine_by_key"
         case .routineNotOpen: "tracker_routine_not_open"
         case .routineRunning: "tracker_routine_running"
         case .routineNotRunning: "tracker_routine_not_running"
@@ -1174,7 +1219,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .numberUnknown: "tracker_number_unknown"
         case .placeTaken: "tracker_place_taken"
         case .gitFailed: "tracker_git_failed"
-        case .snapshotLost: "tracker_snapshot_lost"
+        case .snapshotLost, .routineSnapshotLost: "tracker_snapshot_lost"
         case .answerTooLarge: "tracker_answer_too_large"
         case .gate, .noWayBack, .epicUnaccepted: "tracker_gate"
         case .stageSkip: "tracker_stage_skip"
@@ -1186,7 +1231,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .notAProject: "tracker_not_a_project"
         case .noTrackerThere: "tracker_missing"
         case .notYours: "tracker_not_yours"
-        case .stageStale: "tracker_stage_stale"
+        case .stageStale, .routineEditGone: "tracker_stage_stale"
         case .workflowExists: "tracker_exists"
         case .workflowIsALink: "tracker_not_a_file"
         case .workflowWriteFailed: "tracker_write_failed"
@@ -1200,7 +1245,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .releaseChanged, .releaseCompositionDiffers: "tracker_release_changed"
         case .releaseHasTasks: "tracker_release_has_tasks"
         case .offersOpen: "tracker_offers_open"
-        case .offerDecided: "tracker_offer_decided"
+        case .offerDecided, .routineEditDecided: "tracker_offer_decided"
         case .questionOpen: "tracker_question_open"
         case .questionEnded: "tracker_offer_decided"
         case .ownerWord, .ownerAnswer, .undeferWord, .offerWord: "tracker_owner_word"
@@ -1319,16 +1364,33 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .headerBroken(number):
             "The header of item \(number) cannot be read, so saqlume leaves the file alone. "
                 + "Fix the lines between the --- marks; comments still go through."
+        case let .routineHeaderBroken(key):
+            "The header of routine @\(key) cannot be read, so saqlume leaves the file alone. "
+                + "Fix the lines between the --- marks; comments still go through."
         case let .notAnEpic(number):
             "Item \(number) is a task, not an epic."
-        case let .routineOwnerOnly(number):
-            "Item \(number) is a routine: only the owner changes it. A session writes in its feed "
+        case let .routineOwnerOnly(key):
+            "Routine @\(key) is the owner's: only they change it. A session writes in its feed "
                 + "and its files; one running it takes the run with take_task and ends it with finish_run."
-        case let .isRoutine(number):
-            "Item \(number) is a routine: it has no status of a task, no stages, epic, release "
-                + "or wait. The owner pauses, resumes or closes it in its tab."
-        case let .notRoutine(number):
-            "Item \(number) is not a routine."
+        case let .notRoutine(key):
+            "No live routine is @\(key)."
+        case let .routineBadKey(text):
+            "\(text.isEmpty ? "An empty key" : "@" + text) is no routine key: lowercase Latin letters and digits "
+                + "in words joined by single dashes, starting with a letter, \(RoutineKey.shortest) to "
+                + "\(RoutineKey.longest) characters, as in check-mail."
+        case let .routineKeyReserved(text):
+            "@\(text) is written in another sense after @; give the routine another key."
+        case let .routineKeyTaken(key):
+            "Routine @\(key) is there already, live or closed: a key is given once. Give another."
+        case let .routineByKey(key?):
+            "Routines go by key, not by number: the run you hold is of @\(key); call it with "
+                + "routine: \"\(key)\"."
+        case .routineByKey(nil):
+            "This tool takes routine: \"<key>\": routines go by key, not by number. describe_tracker "
+                + "lists them under routines."
+        case .badRoutine("routine_key_needed"):
+            "A routine goes by its key: give schedule.key, 2 to 40 lowercase letters, digits and dashes, "
+                + "beginning with a letter (task 426)."
         case .badRoutine("routine_schedule_alone"):
             "A routine goes in on its own: in this project, outside the epics, open, with no type, "
                 + "tags or routine. Leave those out with schedule."
@@ -1341,32 +1403,32 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "that day it runs on the month's last one; two days of a month are two routines."
         case let .badRoutine(code):
             "The routine does not take that (\(code))."
-        case let .routineEditEmpty(number):
-            "The edit changes nothing of routine \(number): give a title, text, settings or a script "
+        case let .routineEditEmpty(key):
+            "The edit changes nothing of routine @\(key): give a title, text, settings or a script "
                 + "that differ from what it has."
-        case let .routineEditStale(number, nil):
-            "Routine \(number) changed after you read it: read it again with describe_tracker, write "
+        case let .routineEditStale(key, nil):
+            "Routine @\(key) changed after you read it: read it again with describe_tracker, write "
                 + "your edit over it as it is now and give its base."
-        case let .routineEditStale(number, edit?):
-            "Routine \(number) changed after edit \(edit) was written: it can only be rejected. "
+        case let .routineEditStale(key, edit?):
+            "Routine @\(key) changed after edit \(edit) was written: it can only be rejected. "
                 + "A session may propose it again over the task as it is now."
-        case let .routineEditNeedsAllow(number, edit):
-            "Edit \(edit) of routine \(number) changes what a run executes: it is accepted by Allow "
+        case let .routineEditNeedsAllow(key, edit):
+            "Edit \(edit) of routine @\(key) changes what a run executes: it is accepted by Allow "
                 + "in the task's tab, which shows the command and the script."
-        case let .routineEditNeedsPress(number, edit):
-            "Edit \(edit) of routine \(number) changes the runner, the command or the script: only the "
+        case let .routineEditNeedsPress(key, edit):
+            "Edit \(edit) of routine @\(key) changes the runner, the command or the script: only the "
                 + "owner's Allow in the task's tab accepts it, not their words. A rejection on their words goes."
-        case let .editWord(number, edit):
-            "The owner said no such words after edit \(edit) of routine \(number) was written: quote in "
+        case let .editWord(key, edit):
+            "The owner said no such words after edit \(edit) of routine @\(key) was written: quote in "
                 + "quote what they wrote in its feed or typed into your console since, as they wrote it."
-        case let .routineClosed(number):
-            "Routine \(number) is closed."
-        case let .routineNotOpen(number):
-            "Routine \(number) is not open: it is paused, stopped or closed."
-        case let .routineRunning(number):
-            "A run of routine \(number) is going on already."
-        case let .routineNotRunning(number):
-            "No run of routine \(number) waits for that now."
+        case let .routineClosed(key):
+            "Routine @\(key) is closed."
+        case let .routineNotOpen(key):
+            "Routine @\(key) is not open: it is paused, stopped or closed."
+        case let .routineRunning(key):
+            "A run of routine @\(key) is going on already."
+        case let .routineNotRunning(key):
+            "No run of routine @\(key) waits for that now."
         case let .badStatus(number):
             "Item \(number) is an epic: the owner sets it done or open, and a session leads it "
                 + "(working), lets it go (open), hands it over at a gate (review) or, as its lead, closes it "
@@ -1615,6 +1677,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .snapshotLost(number):
             "The tracker's history no longer has the commit that keeps item \(number), "
                 + "so it cannot be read or brought back."
+        case let .routineSnapshotLost(key):
+            "The tracker's history no longer has the commit that keeps routine @\(key), "
+                + "so it cannot be read or brought back."
         case let .answerTooLarge(number):
             "Item \(number) of the archive is too long to send in one answer: "
                 + "its text does not fit a message of the helper."
@@ -1741,6 +1806,10 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "or drop it."
         case let .offerDecided(number, offer):
             "Offer \(offer) of item \(number) is decided already: the owner's decision stands."
+        case let .routineEditDecided(key, edit):
+            "Edit \(edit) of routine @\(key) is decided already: the owner's decision stands."
+        case let .routineEditGone(key, edit):
+            "Routine @\(key) changed since it was shown: edit \(edit) no longer waits. Look at it again."
         case let .questionOpen(number, questions):
             "Item \(number) has \(questions.count == 1 ? "a question" : "questions") the owner has not answered: "
                 + (questions.count == 1 ? "question " : "questions ")
@@ -1992,6 +2061,15 @@ actor TrackerDesk {
     /// another process is not renamed (task 179).
     private var ids: [ProcessIdentity: (now: String, left: Set<String>)] = [:]
     private(set) var hooks = Hooks()
+    /// What the helper keeps of a routine by its number outside the tracker,
+    /// moved to its key by the move apart (task 426): the logs of its runs,
+    /// with a link at the old place, and the print of its command, an
+    /// awaited Allow too. Called again for a routine moved: it does nothing
+    /// then. The project's path, the number, the key.
+    let moveRoutineCache: (@Sendable (String, Int, RoutineKey) -> Void)?
+    /// The routines of a number this desk moved apart, number to key: the
+    /// snapshot tells the window (task 426). The process's memory alone.
+    var movedRoutines: [Int: RoutineKey] = [:]
     /// The last `close_order` this desk gave ([nextCloseOrder]): the closes
     /// of one change are not in the scan yet when the next is given.
     private var lastCloseOrder = 0
@@ -2046,6 +2124,12 @@ actor TrackerDesk {
     /// number of the list, which a folder laid by hand can hold (codex
     /// review 2026-12-01, finding 19).
     private(set) var lastMade: Int?
+    /// The routine a `routineFeed` change is being made on: `item` gives it
+    /// for `routineFeedNumber` meanwhile (task 426).
+    private var routineFocus: RoutineKey?
+    /// The number a change of a routine's feed is made out to, which no
+    /// item has: numbers start at 1.
+    static let routineFeedNumber = 0
     /// The last change wrote something: false when it found nothing to
     /// write (`perform`).
     private(set) var lastWrote = false
@@ -2111,10 +2195,12 @@ actor TrackerDesk {
         processUnder: @escaping @Sendable (String) -> ProcessIdentity? = { _ in nil },
         sameSession: @escaping @Sendable (String, String) -> Bool = { $0 == $1 },
         language: @escaping @Sendable () -> AppLanguage.Resolved = { .ru },
-        owing owedHandOvers: [[TrackerRekey]] = []
+        owing owedHandOvers: [[TrackerRekey]] = [],
+        moveRoutineCache: (@Sendable (String, Int, RoutineKey) -> Void)? = nil
     ) {
         self.project = project
         self.owedHandOvers = owedHandOvers
+        self.moveRoutineCache = moveRoutineCache
         self.isLive = isLive
         self.isAsleep = isAsleep
         self.isRunning = isRunning
@@ -2125,7 +2211,11 @@ actor TrackerDesk {
         self.clock = clock
         self.zone = zone
         self.currentZone = currentZone ?? { zone }
-        self.current = TrackerScan.scan(project: project)
+        var first = TrackerScan.scan(project: project)
+        // Read as every scan of the desk reads it (`plainScan`): the first
+        // rescan finds no change in it, and moves no revision (task 426).
+        if first.exists { first.routineArchive = Self.readRoutineArchive(root: root) }
+        self.current = first
         // The number found when the desk is made counts from the start: a
         // first preparation with nothing to do scans nothing.
         self.numberSeen = current.lastNumber
@@ -2180,6 +2270,7 @@ actor TrackerDesk {
         fresh.git = current.git
         fresh.archive = current.archive
         fresh.archiveWritable = current.archiveWritable
+        if fresh.exists { fresh.routineArchive = Self.readRoutineArchive(root: root) }
         return fresh
     }
 
@@ -2719,26 +2810,38 @@ actor TrackerDesk {
     /// Makes the change; false when there was nothing to write.
     private func perform(_ change: TrackerChange) throws -> Bool {
         if change != .create, !current.exists { throw TrackerRefusal.noTracker }
-        if let number = change.taskOnly, current.item(number)?.isRoutine == true {
-            throw TrackerRefusal.isRoutine(number)
-        }
         switch change {
         case .create:
             try create()
             return true
-        case let .addRoutine(title, body, settings, after, slug):
-            try addRoutine(title: title, body: body, settings: settings, after: after, slug: slug)
+        case let .addRoutine(key, title, body, settings):
+            try addRoutine(key: key, title: title, body: body, settings: settings)
             return true
-        case let .routine(number, routineChange):
-            return try performRoutine(number, routineChange)
-        case let .agentProposeEdit(number, by, proposal):
-            try agentProposeEdit(number: number, by: by, proposal: proposal)
+        case let .routineFeed(key, inner):
+            guard inner.isRoutineFeed else { throw TrackerRefusal.routineOwnerOnly(key) }
+            _ = try routineItem(key)
+            routineFocus = key
+            defer { routineFocus = nil }
+            return try perform(inner)
+        case let .removeRoutine(key):
+            try removeRoutine(key)
             return true
-        case let .decideEdit(number, edit, decision, base, scriptPrint):
-            try decideEdit(number: number, edit: edit, decision: decision, base: base, scriptPrint: scriptPrint)
+        case let .reopenRoutine(key):
+            try reopenRoutine(key)
             return true
-        case let .agentSetEdit(number, by, edit, decision, quote, heard):
-            try agentSetEdit(number: number, by: by, edit: edit, decision: decision, quote: quote, heard: heard)
+        case let .forgetRoutine(key):
+            try forgetRoutine(key)
+            return true
+        case let .routine(key, routineChange):
+            return try performRoutine(key, routineChange)
+        case let .agentProposeEdit(key, by, proposal):
+            try agentProposeEdit(key: key, by: by, proposal: proposal)
+            return true
+        case let .decideEdit(key, edit, decision, base, scriptPrint):
+            try decideEdit(key: key, edit: edit, decision: decision, base: base, scriptPrint: scriptPrint)
+            return true
+        case let .agentSetEdit(key, by, edit, decision, quote, heard):
+            try agentSetEdit(key: key, by: by, edit: edit, decision: decision, quote: quote, heard: heard)
             return true
         case let .addTask(epic, title, body, after, slug, tags, type, deferred):
             let number = try freshNumber()
@@ -2871,8 +2974,7 @@ actor TrackerDesk {
             // Only the session of a run going on adds a task for its
             // periodic task, and only open, here.
             if let routine {
-                let owner = try item(routine)
-                guard owner.isRoutine else { throw TrackerRefusal.notRoutine(routine) }
+                let owner = try routineItem(routine)
                 guard owner.routine?.run != nil, owner.session?.lowercased() == by.holder.lowercased() else {
                     throw TrackerRefusal.routineNotRunning(routine)
                 }
@@ -2898,14 +3000,14 @@ actor TrackerDesk {
                 firstNote: .added(by: by.name, from: from, said: said),
                 slug: slug, tags: tags, type: type ?? .feature, deferred: deferred || from != nil,
                 addedBy: from == nil ? nil : by.holder,
-                fields: routine.map { [("routine", String($0))] } ?? [])
+                fields: routine.map { [("routine", $0.value)] } ?? [])
             return true
-        case let .agentAddRoutine(title, body, slug, settings, by, quote, heard, script):
+        case let .agentAddRoutine(key, title, body, settings, by, quote, heard, script):
             // LaterOnlyOnOwnersWord, as a deferred task's (task 167).
             guard let said = Self.quoted(quote, in: heard + ownersWords(heardBy: by.holder, process: by.process))
             else { throw TrackerRefusal.ownerWord }
             try addRoutine(
-                title: title, body: body, settings: settings, after: nil, slug: slug,
+                key: key, title: title, body: body, settings: settings,
                 firstNote: .added(by: by.name, said: said), script: script)
             return true
         case let .agentUndefer(number, by, quote, heard):
@@ -8066,7 +8168,9 @@ actor TrackerDesk {
     nonisolated static func names(_ move: TrackerRekey, project: String) -> Bool {
         let holder = move.from
         let index = TrackerScan.scan(project: project)
-        let live = index.items.contains { item in
+        // A routine's run is held too: its session goes on under a new id
+        // (task 426, D36).
+        let live = (index.items + index.routines.sorted).contains { item in
             !item.duplicate
                 && (item.session == holder || item.heard == holder || item.heldBy == holder
                     || item.heldBefore.contains(holder)
@@ -8132,7 +8236,7 @@ actor TrackerDesk {
         func names(_ heldBy: String?, _ before: [String]) -> Bool {
             heldBy.map { renamed[$0] != nil } == true || before.contains { renamed[$0] != nil }
         }
-        for item in current.items
+        for item in current.items + current.routines.sorted
         where (mover(item.held) != nil || mover(item.heardHeld) != nil || names(item.heldBy, item.heldBefore))
             && !item.duplicate {
             guard let (file, text, doc) = try? readHeader(of: item),
@@ -8490,6 +8594,20 @@ actor TrackerDesk {
         if let archiveAfter { try rewriteArchive(archiveAfter) }
     }
 
+    /// The owner's Delete of live routine [key] (task 426): its folder goes,
+    /// the history keeps it. Not while a run goes: its command or session
+    /// writes there.
+    func removeRoutine(_ key: RoutineKey) throws {
+        let item = try routineItem(key)
+        if item.routine?.isRunning == true { throw TrackerRefusal.routineRunning(key) }
+        guard !isBusy(item.folder) else { throw TrackerRefusal.writeFailed("\(item.folder) is being written") }
+        do {
+            try FileManager.default.removeItem(atPath: absolute(item.folder))
+        } catch {
+            throw TrackerRefusal.writeFailed("could not remove \(item.folder)")
+        }
+    }
+
     /// Takes `folder` (relative to `.tracker/`, at the real path `real`)
     /// away with `removing`, and the links its old names left outside it: a
     /// name that led into it goes with it; one that led through it, by
@@ -8583,6 +8701,7 @@ actor TrackerDesk {
     /// The item a change is addressed to. A number two live folders share is
     /// refused: which one is meant is for the owner to say, not the desk.
     func item(_ number: Int) throws -> TrackerItem {
+        if number == Self.routineFeedNumber, let key = routineFocus { return try routineItem(key) }
         guard let item = current.item(number) else { throw TrackerRefusal.noSuchItem(number) }
         guard !item.duplicate else { throw TrackerRefusal.duplicate(number) }
         return item
@@ -8693,6 +8812,46 @@ actor TrackerDesk {
         let text = TrackerFormat.appending(
             entry(note: firstNote), to: TrackerFormat.render(doc))
         let file = folder + "/" + kind.file
+        do {
+            try commit(text, file: file, folder: folder)
+        } catch {
+            rmdir(path)
+            throw error
+        }
+        madeFolders.append((folder, file))
+        madeTexts[file] = Data(text.utf8)
+        return folder
+    }
+
+    /// A new routine's folder `routines/<key>` with its `routine.md`
+    /// (task 426): no number, no order and no stage mark. The folder
+    /// relative to `.tracker/`.
+    func makeRoutineFolder(
+        key: RoutineKey, title: String, body: String?, firstNote: TrackerNote, fields: [(String, String?)]
+    ) throws -> String {
+        let folder = RoutineScan.folder(of: key)
+        let base = absolute(RoutineScan.folderName)
+        var info = stat()
+        if lstat(base, &info) != 0 {
+            guard mkdir(base, 0o755) == 0 || errno == EEXIST else {
+                throw TrackerRefusal.writeFailed("could not create \(RoutineScan.folderName)")
+            }
+        } else if info.st_mode & S_IFMT != S_IFDIR {
+            throw TrackerRefusal.writeFailed("\(RoutineScan.folderName) is not a folder")
+        }
+        let path = absolute(folder)
+        guard mkdir(path, 0o755) == 0 else {
+            if errno == EEXIST { throw TrackerRefusal.routineKeyTaken(key) }
+            throw TrackerRefusal.writeFailed("could not create \(folder)")
+        }
+        var doc = TrackerDocument(
+            header: [], headerBroken: false, body: TrackerFormat.plainText(body ?? ""), entries: [])
+        doc.set("title", title)
+        doc.set("created", Self.stamp(clock(), zone: writingZone))
+        doc.set("closed", nil)
+        for (key, value) in fields { doc.set(key, value) }
+        let text = TrackerFormat.appending(entry(note: firstNote), to: TrackerFormat.render(doc))
+        let file = folder + "/" + RoutineFormat.file
         do {
             try commit(text, file: file, folder: folder)
         } catch {

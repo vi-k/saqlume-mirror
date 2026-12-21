@@ -14,6 +14,7 @@ import '../../core/model/load_pause.dart';
 import '../../core/model/routine_task.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/sign_beside.dart';
+import '../../tracker/tracker_model.dart' show TrackerRef, TrackerRoutineKey;
 import '../../tracker/tracker_row_parts.dart'
     show trackerRoutineColour, trackerRoutineSign;
 import '../compact_block.dart';
@@ -238,7 +239,8 @@ class LoadDeskBlock extends StatefulWidget {
 
   /// Opens the tab of a periodic task, by its project and number: a press
   /// on the row of its run (task 152).
-  final void Function(String project, int number)? onOpenTask;
+  /// Opens the tab of a routine whose run a row is.
+  final void Function(String project, TrackerRef routine)? onOpenTask;
 
   final void Function(String key)? onDismissProblem;
 
@@ -722,7 +724,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
                         .where(
                           (task) =>
                               task.project == routine.project &&
-                              task.number == routine.number,
+                              task.key == routine.key,
                         )
                         .firstOrNull
                         ?.once ??
@@ -950,13 +952,11 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
 
   /// The task whose run [run] is, while it is the run going on.
   RoutineTaskSummary? _taskOf(LoadRun run) => switch (run.routine) {
-    LoadRunRoutine(:final project, :final number, run: final id?) =>
+    LoadRunRoutine(:final project, :final key, run: final id?) =>
       widget.tasks
           .where(
             (task) =>
-                task.project == project &&
-                task.number == number &&
-                task.run == id,
+                task.project == project && task.key == key && task.run == id,
           )
           .firstOrNull,
     _ => null,
@@ -972,7 +972,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   /// The session's name as the window calls it: its row's, the helper's when
   /// the panel has no row, or that it is not known.
   String _name(AppLocalizations words, LoadRun run) => switch (run.routine) {
-    final routine? => '#${routine.number}',
+    final routine? => '@${routine.key}',
     null => _nameOf(words, run.session, run.sessionName),
   };
 
@@ -1000,7 +1000,10 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   /// A press on a periodic run's row opens its task's tab.
   VoidCallback? _openTask(LoadRunRoutine routine) =>
       switch (widget.onOpenTask) {
-        final open? => () => open(routine.project, routine.number),
+        final open? => () => open(
+          routine.project,
+          TrackerRoutineKey(routine.key),
+        ),
         null => null,
       };
 

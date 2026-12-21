@@ -114,11 +114,7 @@ import 'tracker_wait_dialog.dart';
 TrackerItem? trackerTabItem(TrackerBook? book, String path) {
   final tab = trackerTabOf(path);
   if (tab == null || book == null) return null;
-  return book
-      .list(tab.project)
-      ?.items
-      .where((item) => item.number == tab.number)
-      .firstOrNull;
+  return book.list(tab.project)?.itemOf(tab.ref);
 }
 
 /// The cell of a tab's heading sign (task 324): as wide as before, as high
@@ -144,7 +140,12 @@ TrackerItem? trackerTabAnyItem(TrackerBook? book, String path) {
   final tab = trackerTabOf(path);
   if (tab == null || book == null) return null;
   return trackerTabItem(book, path) ??
-      book.archived(tab.project, tab.number)?.toItem();
+      switch (tab.ref) {
+        TrackerNumber(:final value) =>
+          book.archived(tab.project, value)?.toItem(),
+        TrackerRoutineKey(:final value) =>
+          book.list(tab.project)?.closedRoutine(value)?.toItem(),
+      };
 }
 
 /// The name of the stage the item a tracker tab shows stands at, as its
@@ -174,10 +175,10 @@ String trackerTabLabel(AppLocalizations words, TrackerBook? book, String path) {
   if (tab == null) return path;
   final release = trackerTabAnyItem(book, path);
   if (release != null && release.isRelease) {
-    return '#${tab.number} ${trackerReleaseName(words, release)}';
+    return '${tab.ref.written} ${trackerReleaseName(words, release)}';
   }
-  final title = book?.titleOf(tab.project, tab.number);
-  return title == null ? '#${tab.number}' : '#${tab.number} $title';
+  final title = book?.titleOf(tab.project, tab.ref);
+  return title == null ? tab.ref.written : '${tab.ref.written} $title';
 }
 
 /// What a tracker item's tab says on the bar over the centre (task 238,
@@ -193,10 +194,12 @@ String trackerTabShortLabel(
   if (trackerNewTabOf(path) != null) return trackerTabLabel(words, book, path);
   final tab = trackerTabOf(path);
   if (tab == null) return path;
+  final number = tab.ref.number;
+  if (number == null) return tab.ref.written;
   final item = trackerTabAnyItem(book, path);
-  if (item?.isEpic ?? false) return words.fileTabEpicNumbered(tab.number);
-  if (item?.isRelease ?? false) return words.fileTabReleaseNumbered(tab.number);
-  return '#${tab.number}';
+  if (item?.isEpic ?? false) return words.fileTabEpicNumbered(number);
+  if (item?.isRelease ?? false) return words.fileTabReleaseNumbered(number);
+  return tab.ref.written;
 }
 
 /// What the pointer on a tracker item's tab says: its `#13 Title`
@@ -428,7 +431,7 @@ class _TrackerHeldStagesState extends State<TrackerHeldStages> {
     final read = ++_reads;
     final TrackerTask task;
     try {
-      task = await widget.book.task(widget.project, widget.item.number);
+      task = await widget.book.task(widget.project, widget.item.ref);
     } on Object {
       return;
     }
@@ -457,7 +460,7 @@ class _TrackerHeldStagesState extends State<TrackerHeldStages> {
       return TrackerStageHover(
         cycle: widget.cycle,
         item: widget.item,
-        read: () => widget.book.task(widget.project, widget.item.number),
+        read: () => widget.book.task(widget.project, widget.item.ref),
         fresh: _fresh(),
         onRead: (task) => setState(() => _reasons = task.skipReasons),
         reasons: _reasons,
@@ -851,7 +854,12 @@ final class TrackerTabsFollower {
         : {for (final item in before.items) item.number};
     final gone = [
       for (final path in pages())
-        if (trackerTabOf(path) case (:final project, :final number)
+        if (trackerTabOf(path)
+            case (:final project, ref: TrackerRoutineKey(:final value))
+            when project == list.project && trackerRoutineGone(list, value))
+          path
+        else if (trackerTabOf(path)
+            case (:final project, ref: TrackerNumber(value: final number))
             when project == list.project &&
                 !present.contains(number) &&
                 ((then.contains(number) &&
@@ -890,6 +898,11 @@ final class TrackerTabsFollower {
     window.removeListener(_keepDrafts);
   }
 }
+
+/// Whether routine [key] is gone for good from [list] (task 426): neither
+/// live nor in its archive, which the list carries whole.
+bool trackerRoutineGone(TrackerList list, String key) =>
+    list.exists && list.routine(key) == null && list.closedRoutine(key) == null;
 
 /// Whether item [number], which [list] has not, is gone for good: the
 /// tracker kept no archive before [list] ([hadArchive] false) nor keeps one
@@ -948,7 +961,8 @@ void followTrackerItems(
     for (final path in tabs.files) {
       for (final MapEntry(key: number, value: folder) in deepest) {
         final from = '$root$folder';
-        final own = path == trackerTabPath(after.project, number);
+        final own =
+            path == trackerTabPath(after.project, TrackerNumber(number));
         if (!own && path != from && !path.startsWith('$from/')) continue;
         final moved = now[number];
         if (!present.contains(number)) {
@@ -984,19 +998,28 @@ void closeGoneTrackerTabs(
   TrackerList list,
   TrackerArchiveRows? archive,
 ) {
-  if (!list.exists || list.archiveVersion == null) return;
+  if (!list.exists) return;
   final present = {for (final item in list.items) item.number};
   final gone = <(String, String)>[];
   for (final MapEntry(:key, value: tabs) in window.layout.fileTabs.entries) {
     for (final path in tabs.files) {
       final tab = trackerTabOf(path);
-      if (tab == null || path != trackerTabPath(list.project, tab.number)) {
+      if (tab == null ||
+          tab.project != list.project ||
+          path != trackerTabPath(list.project, tab.ref)) {
         continue;
       }
-      if (present.contains(tab.number)) continue;
-      // The list names a version: whether there was one before is moot.
-      if (trackerItemGone(list, archive, tab.number, hadArchive: true)) {
-        gone.add((key, path));
+      switch (tab.ref) {
+        case TrackerRoutineKey(:final value):
+          if (trackerRoutineGone(list, value)) gone.add((key, path));
+        case TrackerNumber(value: final number):
+          if (list.archiveVersion == null || present.contains(number)) {
+            continue;
+          }
+          // The list names a version: whether there was one before is moot.
+          if (trackerItemGone(list, archive, number, hadArchive: true)) {
+            gone.add((key, path));
+          }
       }
     }
   }
@@ -1075,7 +1098,7 @@ class TrackerTaskView extends StatefulWidget {
   const TrackerTaskView({
     super.key,
     required this.project,
-    required this.number,
+    required this.ref,
     required this.book,
     required this.links,
     this.onOpenFile,
@@ -1086,7 +1109,14 @@ class TrackerTaskView extends StatefulWidget {
   });
 
   final String project;
-  final int number;
+
+  /// What the tab shows: a task, an epic or a release by its number, a
+  /// routine by its key (task 426).
+  final TrackerRef ref;
+
+  /// The number of what it shows; 0 for a routine, which has none: the
+  /// presses that name a number are not on a routine's tab.
+  int get number => ref.number ?? 0;
 
   /// The view of an epic's tasks under its heading, as the window keeps it
   /// for each epic (`WindowLayout.trackerEpicViewOf`, task 261); a turn of
@@ -1332,7 +1362,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   }
 
   /// The path of this tab, which its draft is kept under.
-  String get _tab => trackerTabPath(widget.project, widget.number);
+  String get _tab => trackerTabPath(widget.project, widget.ref);
 
   /// Keeps what the field holds in the book as the tab's draft, whole: the
   /// comment, the entry it answers, or the entry edited beside the comment
@@ -1624,12 +1654,12 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       widget.book.addListener(_bookChanged);
     }
     _tagsShown = _shownTags();
-    if (old.project != widget.project || old.number != widget.number) {
+    if (old.project != widget.project || old.ref != widget.ref) {
       // What the task shown till now left unsent, an edit of its request
       // too, waits for it on the disk: nothing goes by itself (the owner's
       // task 209), where the request edited went (codex review of task
       // 115, finding 3).
-      old.book.saveDraft(trackerTabPath(old.project, old.number));
+      old.book.saveDraft(trackerTabPath(old.project, old.ref));
       _task = null;
       _pressedType = null;
       _where = _whereNow();
@@ -1686,9 +1716,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// Archive's, the Backlog's for one in In progress (tasks 125 and 168).
   TrackerShelf _tagShelf() {
     final list = widget.book.list(widget.project);
-    final item = list?.items
-        .where((item) => item.number == widget.number)
-        .firstOrNull;
+    final item = list?.itemOf(widget.ref);
     if (list == null || item == null) {
       if (_where != _Where.archived) return TrackerShelf.backlog;
       final row = widget.book.archive(widget.project)?.row(widget.number);
@@ -1706,11 +1734,16 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// What the run of a periodic task did when the tab last heard of it.
   Object? _runShown;
 
-  Object? _runNow() =>
-      switch (widget.book.routineLive(widget.project, widget.number)) {
-        final live? => (live.run, live.paused, live.pausable, live.lowered),
-        null => null,
-      };
+  Object? _runNow() => switch (switch (widget.ref) {
+    TrackerRoutineKey(:final value) => widget.book.routineLive(
+      widget.project,
+      value,
+    ),
+    TrackerNumber() => null,
+  }) {
+    final live? => (live.run, live.paused, live.pausable, live.lowered),
+    null => null,
+  };
 
   void _bookChanged() {
     // An offers pill pressed on a row or a card while the tab is up: drawn
@@ -1800,6 +1833,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final number = widget.number;
     final list = book.list(project);
     if (list == null || !list.exists) return _Where.live;
+    // A routine's: live or in the routines' archive, which the list holds
+    // whole (task 426).
+    if (widget.ref case TrackerRoutineKey(:final value)) {
+      if (list.routine(value) != null) return _Where.live;
+      if (list.closedRoutine(value) != null) return _Where.archived;
+      return _Where.nowhere;
+    }
     if (list.items.any((item) => item.number == number)) return _Where.live;
     if (book.archived(project, number) != null) return _Where.archived;
     final version = list.archiveVersion;
@@ -1817,8 +1857,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     try {
       final book = widget.book;
       final task = _where == _Where.archived
-          ? await book.archivedTask(widget.project, widget.number)
-          : await book.task(widget.project, widget.number);
+          ? await book.archivedTask(widget.project, widget.ref)
+          : await book.task(widget.project, widget.ref);
       if (!mounted || read != _reads) return;
       // Shown first, the tab goes where it was read when it was let go, or
       // to the bottom, the newest entry, when no place was kept; read
@@ -1990,7 +2030,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       await book.change(
         project,
         TrackerDecideEdit(
-          number: number,
+          ref: task.item.ref,
           edit: edit.number,
           decision: decision,
           base: edit.base,
@@ -2130,11 +2170,11 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   void _openMade(int task, String? project) {
     // Not a press on an item: the window goes to what the press made.
     if (widget.links.followItem case final follow?) {
-      follow(project ?? widget.project, task);
+      follow(project ?? widget.project, TrackerNumber(task));
     } else if (project == null) {
       widget.onOpenTask?.call(task);
     } else {
-      widget.links.trackerItem?.call(project, task);
+      widget.links.trackerItem?.call(project, TrackerNumber(task));
     }
   }
 
@@ -2576,10 +2616,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// row once the number is there. Null for an item shown live.
   TrackerArchiveRow? get _archivedRow => switch (_task) {
     TrackerTask(archived: true, :final row?) => row,
-    _ when _where == _Where.archived => widget.book.archived(
-      widget.project,
-      widget.number,
-    ),
+    _ when _where == _Where.archived => switch (widget.ref) {
+      TrackerNumber(:final value) => widget.book.archived(
+        widget.project,
+        value,
+      ),
+      TrackerRoutineKey(:final value) =>
+        widget.book.list(widget.project)?.closedRoutine(value)?.toRow(),
+    },
     _ => null,
   };
 
@@ -2599,7 +2643,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final went = await _change(
       release
           ? TrackerRetitleRelease(number: widget.number, title: title)
-          : TrackerEdit(number: widget.number, title: title),
+          : TrackerEdit(ref: widget.ref, title: title),
     );
     _titleSending = null;
     if (!went) return;
@@ -2945,7 +2989,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final request = replying?.entry == trackerRequestEntry;
     final went = await _change(
       TrackerComment(
-        number: widget.number,
+        ref: widget.ref,
         text: switch (_task) {
           final task? when request =>
             '${trackerRequestQuote(_requestBodyOf(task))}$text'.trimRight(),
@@ -2998,9 +3042,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       if (body == _requestOf(_editBase)) return _stopEdit();
       setState(() => _sending = true);
       final tab = _tab;
-      final went = await _change(
-        TrackerEdit(number: widget.number, body: body),
-      );
+      final went = await _change(TrackerEdit(ref: widget.ref, body: body));
       bool asSent(String words) => _requestOf(words) == body;
       if (!mounted) {
         if (went) {
@@ -3040,7 +3082,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         listEquals(files, attached);
     final went = await _change(
       TrackerEditEntry(
-        number: widget.number,
+        ref: widget.ref,
         entry: editing.entry,
         at: editing.at,
         author: editing.author,
@@ -3227,6 +3269,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 },
                 onOpenFile: widget.onOpenFile,
                 onOpenTask: widget.onOpenTask,
+                onOpenRoutine: (key) => widget.links.trackerItem?.call(
+                  widget.project,
+                  TrackerRoutineKey(key),
+                ),
                 readOnly: readOnly,
                 // The owner decides an open offer under its card (task
                 // 167).
@@ -3423,7 +3469,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (_reopening) return;
     _reopening = true;
     try {
-      await _change(TrackerReopen(number: widget.number));
+      await _change(TrackerReopen(ref: widget.ref));
     } finally {
       _reopening = false;
     }
@@ -3461,7 +3507,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       dialog: ActOf.itemDelete,
       context: context,
       builder: (context) => AppDialog(
-        title: words.trackerArchivedForgetTitle(widget.number),
+        title: words.trackerArchivedForgetTitle(widget.ref.written),
         actions: [
           TextButton(
             autofocus: true,
@@ -3497,7 +3543,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       ),
     );
     if (withTasks == null || !mounted) return;
-    await _change(TrackerForget(number: widget.number, withTasks: withTasks));
+    await _change(TrackerForget(ref: widget.ref, withTasks: withTasks));
   }
 
   /// How many tasks of the archived epic the archive's index holds: as
@@ -3718,7 +3764,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       rule: trackerItemPaint(
         context,
         widget.book,
-        trackerTabPath(widget.project, widget.number),
+        trackerTabPath(widget.project, widget.ref),
       ).colour(brightness),
     );
   }
@@ -3745,7 +3791,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final paint = trackerItemPaint(
       context,
       widget.book,
-      trackerTabPath(widget.project, item.number),
+      trackerTabPath(widget.project, item.ref),
     );
     final Widget content;
     if (item.isEpic || item.isRelease) {
@@ -3762,7 +3808,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       final over = trackerItemPaint(
         context,
         widget.book,
-        trackerTabPath(widget.project, epic.number),
+        trackerTabPath(widget.project, epic.ref),
       );
       content = HeldSection(
         sectionKey: const ValueKey('tracker-heading-epic'),
@@ -3881,7 +3927,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final own = trackerItemPaint(
       context,
       widget.book,
-      trackerTabPath(widget.project, item.number),
+      trackerTabPath(widget.project, item.ref),
     );
     final paint = epic != null && own == epic ? epic.nested : own;
     final look = TrackerBarLook.of(theme, paint, depth: depth);
@@ -3964,7 +4010,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final paint = trackerItemPaint(
       context,
       widget.book,
-      trackerTabPath(widget.project, item.number),
+      trackerTabPath(widget.project, item.ref),
     );
     final look = TrackerBarLook.of(theme, paint);
     final ground = heldPlateGround(theme, look.colour, 0);
@@ -4011,7 +4057,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                       textBaseline: TextBaseline.alphabetic,
                       children: [
                         Text(
-                          '#${item.number}',
+                          item.ref.written,
                           style: trackerPlateType(theme, 13).copyWith(
                             color: look.words,
                             fontWeight: FontWeight.w700,
@@ -4119,7 +4165,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// What periodic task [task] is at, its run as the snapshot has it.
   RoutineTaskSummary? _routineSummary(TrackerTask task) => task.routineSummary(
     widget.project,
-    live: widget.book.routineLive(widget.project, task.item.number),
+    live: switch (task.item.routineKey) {
+      final key? => widget.book.routineLive(widget.project, key),
+      null => null,
+    },
   );
 
   /// The bar of periodic task [task]: its buttons while the tab takes
@@ -4134,7 +4183,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     TrackerRoutine routine,
     TrackerBarLook look,
   ) {
-    final number = task.item.number;
+    final key = task.item.routineKey ?? '';
     final status = routine.status;
     final changes = _writable && !status.isClosed;
     final open = changes && status == RoutineStatus.open;
@@ -4157,10 +4206,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           ? null
           : routineRunNote(AppLocalizations.of(context)!, summary),
       onPauseRun: run != null && !kept && (summary?.pausable ?? false)
-          ? () => unawaited(_pauseRoutineRun(number, run, paused: true))
+          ? () => unawaited(_pauseRoutineRun(key, run, paused: true))
           : null,
       onGoOnRun: run != null && kept
-          ? () => unawaited(_pauseRoutineRun(number, run, paused: false))
+          ? () => unawaited(_pauseRoutineRun(key, run, paused: false))
           : null,
       look: look,
       commandChanged: task.commandChanged,
@@ -4169,21 +4218,21 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       onNextOnce: idle && !once ? () => unawaited(_routineNext(task)) : null,
       onOnceAt: still && once ? () => unawaited(_routineOnceAt(task)) : null,
       onRunNow: (still || awaiting) && !task.commandChanged
-          ? () => unawaited(_runRoutineNow(number))
+          ? () => unawaited(_runRoutineNow(key))
           : null,
       onPause: open
-          ? () => unawaited(_change(TrackerRoutinePause(number: number)))
+          ? () => unawaited(_change(TrackerRoutinePause(key: key)))
           : null,
       onResume:
           changes &&
               (status == RoutineStatus.paused ||
                   status == RoutineStatus.stopped && !once)
-          ? () => unawaited(_change(TrackerRoutineResume(number: number)))
+          ? () => unawaited(_change(TrackerRoutineResume(key: key)))
           : null,
       onAllow: changes ? () => unawaited(_allowRoutine(task, routine)) : null,
       onClose: changes
           ? (closed) => unawaited(
-              _change(TrackerRoutineClose(number: number, status: closed)),
+              _change(TrackerRoutineClose(key: key, status: closed)),
             )
           : null,
     );
@@ -4197,7 +4246,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (allowing == null || !mounted) return;
     await _change(
       TrackerRoutineSettings(
-        number: task.item.number,
+        key: task.item.routineKey ?? '',
         settings: settings,
         scriptPrint: allowing.print,
       ),
@@ -4236,7 +4285,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final paint = trackerItemPaint(
       context,
       widget.book,
-      trackerTabPath(widget.project, task.item.number),
+      trackerTabPath(widget.project, task.item.ref),
     );
     final look = TrackerBarLook.of(theme, paint);
     final sessions = widget.book.sessions;
@@ -4288,7 +4337,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (!mounted) return;
     await _change(
       TrackerRoutineSettings(
-        number: task.item.number,
+        key: task.item.routineKey ?? '',
         settings: settings,
         scriptPrint: allowing?.print,
       ),
@@ -4303,7 +4352,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (next == null || !mounted) return;
     await _change(
       TrackerRoutineNextOnce(
-        number: task.item.number,
+        key: task.item.routineKey ?? '',
         next: next.next,
         reason: next.reason,
       ),
@@ -4319,7 +4368,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (routine == null) return;
     final rule = await trackerAskOnceAt(context, rule: routine.rule);
     if (rule == null || !mounted) return;
-    await _change(TrackerRoutineOnceAt(number: task.item.number, rule: rule));
+    await _change(
+      TrackerRoutineOnceAt(key: task.item.routineKey ?? '', rule: rule),
+    );
   }
 
   /// The owner's Run now of periodic task [number]: a refusal is said in
@@ -4353,22 +4404,17 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
   }
 
-  Future<void> _runRoutineNow(int number) =>
-      _pressed(() => widget.book.runRoutine(widget.project, number));
+  Future<void> _runRoutineNow(String key) =>
+      _pressed(() => widget.book.runRoutine(widget.project, key));
 
-  /// The owner's pause of run [run] of periodic task [number], or its going
-  /// on: a refusal is said in the tab.
+  /// The owner's pause of run [run] of routine [key], or its going on: a
+  /// refusal is said in the tab.
   Future<void> _pauseRoutineRun(
-    int number,
+    String key,
     String run, {
     required bool paused,
   }) => _pressed(
-    () => widget.book.pauseRoutineRun(
-      widget.project,
-      number,
-      run,
-      paused: paused,
-    ),
+    () => widget.book.pauseRoutineRun(widget.project, key, run, paused: paused),
   );
 
   Future<void> _pressed(Future<void> Function() ask) async {
@@ -4694,7 +4740,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final held = trackerTabHeld(
       words,
       widget.book,
-      trackerTabPath(widget.project, number),
+      trackerTabPath(widget.project, TrackerNumber(number)),
     );
     if (held == null) return null;
     return (
@@ -4813,6 +4859,30 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     TrackerBarLook look, {
     required bool narrow,
   }) {
+    // A routine's folder is its key, its address: it shows, `@check-mail`,
+    // and takes no rename (task 426, «Вкладка»).
+    if (item.routineKey case final key?) {
+      return TrackerBarButton(
+        key: const ValueKey('tracker-task-folder-button'),
+        tip: words.trackerBarFolderShown(item.folder),
+        onTap: null,
+        children: [
+          AgentMark(AgentSign.folder, size: 12, color: look.quiet),
+          const SizedBox(width: 4),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: narrow ? 130 : 200),
+            child: Text(
+              '@$key',
+              key: const ValueKey('tracker-task-folder-name'),
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: look.value.copyWith(color: look.quiet),
+            ),
+          ),
+        ],
+      );
+    }
     // A task the tab does not change has no field of its folder: its name
     // only shows (the review of task 261, finding 2).
     final editing = _writable && _folderEditing;
@@ -5035,7 +5105,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         : trackerItemPaint(
             context,
             widget.book,
-            trackerTabPath(widget.project, epic),
+            trackerTabPath(widget.project, TrackerNumber(epic)),
           ).words(Theme.of(context).brightness);
     final Widget? epicButton;
     if (!closed && _writable && list != null) {
@@ -5832,7 +5902,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (!deletes || !mounted) return false;
     return _change(
       TrackerDeleteEntry(
-        number: widget.number,
+        ref: widget.ref,
         entry: named.entry,
         at: named.at,
         author: named.author,
@@ -5871,7 +5941,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       body: words.todoTrackerDeleteFileBodyKept,
     );
     if (!deletes || !mounted) return false;
-    return _change(TrackerDeleteFile(number: widget.number, name: name));
+    return _change(TrackerDeleteFile(ref: widget.ref, name: name));
   }
 
   /// Asks the owner, then takes picture [name] out of entry [named], which
@@ -5896,7 +5966,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (!removes || !mounted) return;
     await _change(
       TrackerEditEntry(
-        number: widget.number,
+        ref: widget.ref,
         entry: named.entry,
         at: named.at,
         author: named.author,

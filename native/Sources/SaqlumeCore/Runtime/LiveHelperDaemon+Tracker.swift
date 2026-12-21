@@ -18,6 +18,12 @@ struct TrackerState {
     /// The periodic tasks of every project (task 84), made once one is
     /// known.
     var routine: RoutineDesk?
+    /// The prints of the routines' commands, made once: the desk of
+    /// routines and the move apart of every tracker share them (task 426).
+    var routinePrints: RoutinePrints?
+    /// The routines each tracker's desk moved apart, number to key, as the
+    /// snapshot carries them (task 426).
+    var movedRoutines: [String: [Int: RoutineKey]] = [:]
     /// The reviews the app runs (task 390), made on first use.
     var review: ReviewDesk?
     /// The sessions that wait for a review of theirs, as the desk last named
@@ -319,36 +325,6 @@ extension LiveHelperDaemon {
             await Task.detached {
                 Self.visitFields(of: view, index: index, root: root, workflow: workflow, zone: zone)
             }.value) { $1 }
-        // A periodic task's rule, memory, runs and the tasks its runs added
-        // (task 84): its tab shows them over the feed.
-        if view.item.isRoutine {
-            payload.merge(
-                Self.routineFields(of: view.item, in: index, project: index.project, runs: Self.routineRunsInTab)
-            ) { $1 }
-            // Its edits for their cards, and what Allow sends back (task 334).
-            payload.merge(Self.routineEditFields(of: view)) { $1 }
-            // A command edited past the window waits for the owner's Allow
-            // (`command_changed`), as the snapshot's summary says it.
-            if let routine = view.item.routine, routine.runner != .agent, let desk = routineDesk() {
-                let script = RoutineSettings.script(project: index.project, folder: view.item.folder)
-                let print = RoutineSettings.print(runner: routine.runner, command: routine.command, script: script)
-                let matches = await desk.printMatches(project: index.project, number: number, print: print)
-                payload["command_changed"] = .bool(!matches)
-                // The task's script, for the owner to read before Allow
-                // (question 20 of task 84).
-                // Its print goes back with Allow: what the owner read is
-                // what is allowed (task 84, review round 1).
-                if let script {
-                    payload["script"] = .string(String(decoding: script, as: UTF8.self))
-                    payload["script_print"] = .string(RoutineSettings.scriptPrint(script))
-                }
-            }
-            // Where each run's log is, for the tab to open it as a file;
-            // none for a log gone.
-            if let runs = payload["runs"] {
-                payload["runs"] = routineRunsWithLogs(runs, project: index.project, number: number)
-            }
-        }
         // The log of the review the app runs of the task (task 390).
         if let run = view.item.reviewRun,
             let path = reviewLogPath(project: index.project, number: number, run: run)
@@ -367,6 +343,87 @@ extension LiveHelperDaemon {
             })
         }
         return try Self.fittingALine(type: "tracker_task", payload: payload, number: number)
+    }
+
+    /// The window's answer about live routine [key] (task 426): its feed, as
+    /// a task's, with its rule, memory, runs and the tasks its runs added
+    /// over it; it goes by no stages.
+    func trackerRoutine(
+        project: String, key: RoutineKey, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        let desk = try await trackerDesk(for: project)
+        let view = try await desk.routineTask(key)
+        let index = await desk.index()
+        var payload = try Self.taskAnswer(view).payload
+        payload.merge(
+            Self.routineFields(of: view.item, in: index, project: index.project, runs: Self.routineRunsInTab)
+        ) { $1 }
+        // Its edits for their cards, and what Allow sends back (task 334).
+        payload.merge(Self.routineEditFields(of: view)) { $1 }
+        // A command edited past the window waits for the owner's Allow
+        // (`command_changed`), as the snapshot's summary says it.
+        if let routine = view.item.routine, routine.runner != .agent, let desk = routineDesk() {
+            let script = RoutineSettings.script(project: index.project, folder: view.item.folder)
+            let print = RoutineSettings.print(runner: routine.runner, command: routine.command, script: script)
+            let matches = await desk.printMatches(project: index.project, routineKey: key, print: print)
+            payload["command_changed"] = .bool(!matches)
+            // The script, for the owner to read before Allow (question 20 of
+            // task 84). Its print goes back with Allow: what the owner read
+            // is what is allowed (task 84, review round 1).
+            if let script {
+                payload["script"] = .string(String(decoding: script, as: UTF8.self))
+                payload["script_print"] = .string(RoutineSettings.scriptPrint(script))
+            }
+        }
+        // Where each run's log is, for the tab to open it as a file; none
+        // for a log gone.
+        if let runs = payload["runs"] {
+            payload["runs"] = routineRunsWithLogs(runs, project: index.project, routine: key)
+        }
+        return try Self.fittingALine(type: "tracker_task", payload: payload, number: 0)
+    }
+
+    /// Closed routine [key] for the owner's window, read from its snapshot
+    /// in the cache (task 426): `tracker_task`'s fields with `archived`, its
+    /// `row` and its runs. A row whose commit the history lost answers `lost`
+    /// with the row alone.
+    func trackerArchivedRoutine(
+        project: String, key: RoutineKey, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        let desk = try await trackerDesk(for: project)
+        let index = await desk.listing().index
+        guard index.exists else { throw TrackerRefusal.noTracker }
+        guard let archive = index.routineArchive else { throw TrackerRefusal.archiveBroken }
+        guard let row = archive.row(key) else { throw TrackerRefusal.notRoutine(key) }
+        let folder: String
+        do {
+            folder = try await trackerSnapshots().folder(project: index.project, routine: row)
+        } catch TrackerRefusal.routineSnapshotLost {
+            return HelperRouteResponse(type: "tracker_task", payload: [
+                "archived": .bool(true), "row": Self.routineRowObject(row), "lost": .bool(true),
+            ])
+        }
+        let view = try TrackerTaskView.read(archivedRoutine: row, folder: folder)
+        var payload = try Self.taskAnswer(view).payload
+        payload["archived"] = .bool(true)
+        payload["row"] = Self.routineRowObject(row)
+        // Its runs, as its tab showed them open (task 320): its history from
+        // the snapshot, its logs while the helper keeps them.
+        payload["runs"] = routineRunsWithLogs(
+            Self.routineRuns(in: folder, shown: Self.routineRunsInTab), project: index.project, routine: key)
+        return try Self.fittingALine(type: "tracker_task", payload: payload, number: 0)
+    }
+
+    /// A row of the routines' archive as the wire spells it (task 426).
+    static func routineRowObject(_ row: RoutineArchiveRow) -> JSONValue {
+        var object: [String: JSONValue] = [
+            "key": .string(row.key.value), "title": .string(row.title), "status": .string(row.status.rawValue),
+            "created": row.created.map(JSONValue.string) ?? .null, "closed": row.closed.map(JSONValue.string) ?? .null,
+        ]
+        if row.once { object["once"] = .bool(true) }
+        return .object(object)
     }
 
     /// The window printed events into their holders' consoles: the helper
@@ -534,13 +591,6 @@ extension LiveHelperDaemon {
             }.value) { $1 }
         payload["archived"] = .bool(true)
         payload["row"] = Self.archiveRowObject(row)
-        // A closed periodic task's runs, as its tab showed them open (task
-        // 320): its history from the snapshot, its logs while the helper
-        // keeps them.
-        if row.kind == .routine {
-            payload["runs"] = routineRunsWithLogs(
-                Self.routineRuns(in: folder, shown: Self.routineRunsInTab), project: index.project, number: number)
-        }
         if row.kind == .epic {
             payload["tasks"] = .array(archive.rows.filter { $0.epic == number }.map(Self.archiveRowObject))
         }
@@ -637,8 +687,8 @@ extension LiveHelperDaemon {
         if let held = row.heldBy { object["held_by"] = .string(held) }
         if !row.heldBefore.isEmpty { object["held_before"] = .array(row.heldBefore.map(JSONValue.string)) }
         if let order = row.closeOrder { object["close_order"] = .number(Double(order)) }
-        // The periodic task whose run added it (task 84).
-        if let origin = row.routine { object["routine"] = .number(Double(origin)) }
+        // The routine whose run added it (task 84), by its key (task 426).
+        if let origin = row.routine { object["routine"] = .string(origin.value) }
         // A periodic task's rule ran once (task 393): its sign in the list.
         if row.once { object["once"] = .bool(true) }
         return .object(object)
@@ -657,7 +707,7 @@ extension LiveHelperDaemon {
     /// answer lists its own with the rest (task 76).
     func describeTracker(
         epic: Int?, task: Int?, archive: String?, release: Int? = nil, deferred: String? = nil,
-        feed: Bool = false, context: RequestContext
+        feed: Bool = false, routine: RoutineKey? = nil, routineArchive: String? = nil, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let place = try await callerFolderPlace(context)
         if place?.ofThreadServer == true { throw TrackerAgentRefusal.threadFolderUnknown }
@@ -687,6 +737,17 @@ extension LiveHelperDaemon {
             ])
         }
         if let release { return try await describeRelease(release, index: index, notes: notes) }
+        // The routines' archive, by key and title (task 426).
+        if let routineArchive {
+            guard let archive = index.routineArchive else { throw TrackerRefusal.archiveBroken }
+            let found = archive.search(routineArchive, limit: Self.trackerArchiveSearchRows)
+            return HelperRouteResponse(type: "tracker_routine_archive_search", payload: [
+                "rows": .array(found.map(Self.routineRowObject)), "notes": notes,
+            ])
+        }
+        if let routine {
+            return try await describeRoutine(routine, index: index, project: project, feed: feed, notes: notes)
+        }
         if let number = epic ?? task {
             if index.item(number) == nil, let row = index.archive?.row(number) {
                 return try await describeArchived(row, asEpic: epic != nil, index: index, notes: notes)
@@ -728,17 +789,6 @@ extension LiveHelperDaemon {
             // `tracker_task` reads an epic too; here that is the other
             // parameter's.
             guard !view.item.isEpic else { throw TrackerRefusal.isAnEpic(number) }
-            if view.item.isRoutine {
-                payload.merge(Self.routineFields(of: view.item, in: index, project: project)) { $1 }
-                // Its print, which an edit names, and its edits (task 334).
-                payload.merge(Self.routineEditFields(of: view)) { $1 }
-                // Its feed grows by a note a found: the last ones unless
-                // the whole is asked.
-                if !feed, case let .array(entries)? = payload["entries"], entries.count > Self.routineFeedShown {
-                    payload["entries"] = .array(Array(entries.suffix(Self.routineFeedShown)))
-                    payload["entries_left_out"] = .number(Double(entries.count - Self.routineFeedShown))
-                }
-            }
             return HelperRouteResponse(type: "tracker_task", payload: payload)
         }
         // The caller's own open work is marked, by whatever id it goes by:
@@ -763,9 +813,68 @@ extension LiveHelperDaemon {
             }),
             "deferred": .number(Double(listed.items.count - planned.count)),
             "notes": listed.notes.map(JSONValue.string) ?? .null,
+            // The routines apart from the tasks (task 426): the live ones,
+            // and how many the archive keeps.
+            "routines": .array(listed.routines.sorted.map(Self.routineRow)),
+            "routines_closed": .number(Double(listed.routineArchive?.rows.count ?? 0)),
         ]
         if let caller { payload["you"] = .string(caller.holder) }
         return HelperRouteResponse(type: "tracker_overview", payload: payload)
+    }
+
+    /// A live routine in `describe_tracker`'s list (task 426): its key, title,
+    /// state, next run and the session of its run.
+    static func routineRow(_ item: TrackerItem) -> JSONValue {
+        var fields: [String: JSONValue] = [
+            "key": item.routineKey.map { .string($0.value) } ?? .null,
+            "title": .string(item.title),
+            "session": item.session.map(JSONValue.string) ?? .null,
+        ]
+        if let routine = item.routine {
+            fields["status"] = .string(routine.status.rawValue)
+            fields["next"] = routine.next.map(JSONValue.string) ?? .null
+            fields["run"] = routine.run.map(JSONValue.string) ?? .null
+        }
+        return .object(fields)
+    }
+
+    /// `describe_tracker {routine}`: a live routine as a session reads it,
+    /// its feed marked read, with its rule, memory, runs and the tasks its
+    /// runs added; a closed one from its snapshot, with `archived`.
+    private func describeRoutine(
+        _ key: RoutineKey, index: TrackerIndex, project: String, feed: Bool, notes: JSONValue
+    ) async throws -> HelperRouteResponse {
+        guard index.routine(key) != nil else {
+            guard let row = index.routineArchive?.row(key) else { throw TrackerRefusal.notRoutine(key) }
+            let folder = try await trackerSnapshots().folder(project: index.project, routine: row)
+            let view = try TrackerTaskView.read(archivedRoutine: row, folder: folder)
+            var payload = try Self.taskAnswer(view).payload
+            payload["archived"] = .bool(true)
+            payload["row"] = Self.routineRowObject(row)
+            payload["notes"] = notes
+            payload["runs"] = Self.routineRuns(in: folder, shown: Self.routineRunsShown)
+            return HelperRouteResponse(type: "tracker_task", payload: payload)
+        }
+        let view = try TrackerTaskView.read(index: index, routine: key)
+        let read = await markRead(
+            project: project,
+            change: .routineFeed(
+                key: key, change: .markRead(number: TrackerDesk.routineFeedNumber, entries: view.entries.count)),
+            reread: { try await $0.routineTask(key).read })
+        var payload = try Self.taskAnswer(view).payload
+        payload["entries"] = Self.markingNew(payload["entries"], of: view)
+        if let read { payload["read"] = .number(Double(read)) }
+        payload["notes"] = notes
+        payload.merge(Self.routineFields(of: view.item, in: index, project: project)) { $1 }
+        // Its print, which an edit names, and its edits (task 334).
+        payload.merge(Self.routineEditFields(of: view)) { $1 }
+        // Its feed grows by a note a found: the last ones unless the whole
+        // is asked.
+        if !feed, case let .array(entries)? = payload["entries"], entries.count > Self.routineFeedShown {
+            payload["entries"] = .array(Array(entries.suffix(Self.routineFeedShown)))
+            payload["entries_left_out"] = .number(Double(entries.count - Self.routineFeedShown))
+        }
+        return HelperRouteResponse(type: "tracker_task", payload: payload)
     }
 
     /// The most rows a session's search of the archive answers.
@@ -925,9 +1034,16 @@ extension LiveHelperDaemon {
         switch change {
         case let .decideOffer(number, offer, decision, _, _): (number, offer, decision)
         case let .answerQuestion(number, offer, _): (number, offer, .answered)
-        case let .decideEdit(number, edit, decision, _, _): (number, edit, decision.state)
         default: nil
         }
+    }
+
+    /// Whether [change] is the owner's decision of what waits for them: an
+    /// offer, a question, or an edit of a routine (task 334, 426) — whose
+    /// note the helper gives, not the window.
+    static func isDecision(_ change: TrackerChange) -> Bool {
+        if case .decideEdit = change { return true }
+        return decided(by: change) != nil
     }
 
     /// Where offer [offer] of item [number] stands in [index]; nil when the
@@ -1035,12 +1151,21 @@ extension LiveHelperDaemon {
     /// was asked.
     /// The count the header holds after it, or nil when the write failed.
     private func markRead(project: String, number: Int, entries: Int) async -> Int? {
-        let change = TrackerChange.markRead(number: number, entries: entries)
+        await markRead(
+            project: project, change: .markRead(number: number, entries: entries),
+            reread: { try await $0.task(number).read })
+    }
+
+    /// [change], a mark of reading, made; the mark as [reread] reads it
+    /// after.
+    private func markRead(
+        project: String, change: TrackerChange, reread: (TrackerDesk) async throws -> Int
+    ) async -> Int? {
         guard let desk = try? sessionTrackerDesk(project: project),
               let (index, revision) = try? await desk.applying(change) else { return nil }
         // Nothing to tell when the window has not opened the tracker.
         await noteTrackerRevision(project: index.project, revision: revision)
-        return try? await desk.task(number).read
+        return try? await reread(desk)
     }
 
     /// The one desk of `project`, shared by the window and the sessions: one
@@ -1088,7 +1213,12 @@ extension LiveHelperDaemon {
                 LiveHelperDaemon.trackerSameSession(one, other, in: registry)
             },
             language: trackerLanguage(),
-            owing: trackerState.owedHandOvers.removeValue(forKey: project) ?? [])
+            owing: trackerState.owedHandOvers.removeValue(forKey: project) ?? [],
+            moveRoutineCache: { [prints = routinePrints(), logs = Self.routineLogs(baseDirectory: baseDirectory)]
+                project, number, key in
+                prints.move(project: project, number: number, to: key)
+                RoutineCommandRunner.moveNumbered(root: logs, project: project, number: number, key: key)
+            })
     }
 
     /// The user's language for the tracker, read anew at each call: the
@@ -1269,7 +1399,7 @@ extension LiveHelperDaemon {
             fields["is_routine"] = .bool(true)
             fields["routine_status"] = .string(routine.status.rawValue)
         }
-        if let origin = item.routineOrigin { fields["routine"] = .number(Double(origin)) }
+        if let origin = item.routineOrigin { fields["routine"] = .string(origin.value) }
         return .object(fields)
     }
 
@@ -1635,7 +1765,7 @@ extension LiveHelperDaemon {
         if case .deleteEntry = change {
             untypedDecision = true
         } else {
-            untypedDecision = Self.decided(by: change) != nil && typing == nil
+            untypedDecision = Self.isDecision(change) && typing == nil
         }
         var noted = false
         var refused: LeaseHolder?
@@ -1698,7 +1828,7 @@ extension LiveHelperDaemon {
         // A decision's note the box would not take is named to nobody: the
         // window then types it where it can (codex review of task 181,
         // round 4).
-        let decision = Self.decided(by: change) != nil
+        let decision = Self.isDecision(change)
         if elsewhere, noted || !decision, case let .session(vendor, sessionID)? = note?.holder {
             payload["recipient"] = .string("\(vendor.rawValue) \(sessionID)")
         }
@@ -1713,12 +1843,14 @@ extension LiveHelperDaemon {
         if decision, case let .session(vendor, sessionID)? = refused {
             payload["note_for"] = .string("\(vendor.rawValue) \(sessionID)")
         }
-        // The number the new task, epic, release or periodic task got, as
-        // `.last-number` has it now: «New release…» moves the task into it
-        // next, and a new one's tab becomes its tab.
+        // The number the new task, epic or release got, as `.last-number`
+        // has it now: «New release…» moves the task into it next, and a new
+        // one's tab becomes its tab. A new routine's is its key (task 426).
         switch change {
-        case .addTask, .addEpic, .newRelease, .addRoutine:
+        case .addTask, .addEpic, .newRelease:
             if let made = index.lastNumber { payload["made"] = .number(Double(made)) }
+        case let .addRoutine(key, _, _, _):
+            payload["made"] = .string(key)
         // The task the owner's "a task for later" made, and its project when
         // it is another one: the window opens its tab (task 167).
         case let .decideOffer(_, _, .task, task, other):
@@ -2476,17 +2608,17 @@ extension LiveHelperDaemon {
             return (
                 holder.holder, "Saqlume: the owner decided offer \(offer) of \(label(item)): " + what(item),
                 holder.process)
-        case let .decideEdit(number, edit, decision, _, _):
+        case let .decideEdit(key, edit, decision, _, _):
             // The session that proposed it, by the id its note names, while
-            // it lives: it may not hold the task, or anything (task 334).
-            guard let item = after.item(number) ?? before.item(number),
-                  let open = before.item(number)?.routine?.editOpen, open.number == edit,
+            // it lives: it may not hold the routine, or anything (task 334).
+            guard let item = after.routine(key) ?? before.routine(key),
+                  let open = before.routine(key)?.routine?.editOpen, open.number == edit,
                   let session = open.session, let holder = Self.trackerHolder(session), trackerLive(holder)
             else { return nil }
             return (
                 holder,
                 "Saqlume: the owner \(decision == .accept ? "accepted" : "rejected") edit \(edit) of routine "
-                    + "\(number) \"\(item.title)\".",
+                    + "@\(key) \"\(item.title)\".",
                 nil)
         case let .answerQuestion(number, offer, _):
             guard let item = after.item(number), let holder = recipient(number, in: after) else { return nil }
@@ -2657,7 +2789,13 @@ extension LiveHelperDaemon {
     /// The trackers as the snapshot carries them, by project.
     var trackerEntries: [SnapshotTracker] {
         trackerState.revisions.sorted { $0.key < $1.key }
-            .map { SnapshotTracker(project: $0.key, revision: $0.value) }
+            .map { entry in
+                let moved = trackerState.movedRoutines[entry.key] ?? [:]
+                return SnapshotTracker(
+                    project: entry.key, revision: entry.value,
+                    movedRoutines: moved.isEmpty
+                        ? nil : Dictionary(uniqueKeysWithValues: moved.map { (String($0.key), $0.value.value) }))
+            }
     }
 
     /// Keeps a desk's revision and publishes the snapshot again when it grew.
@@ -2667,6 +2805,7 @@ extension LiveHelperDaemon {
     func noteTrackerRevision(project: String, revision: Int) async {
         guard let kept = trackerState.revisions[project], revision > kept else { return }
         trackerState.revisions[project] = revision
+        if let desk = trackerState.desks[project] { trackerState.movedRoutines[project] = await desk.movedRoutines }
         if let current = shared.snapshot() {
             let snapshot = current.replacingTrackers(trackerEntries, workflowMark: trackerState.workflowMark)
             await publish(snapshot)
@@ -2730,6 +2869,15 @@ extension LiveHelperDaemon {
             // Whether the tracker can be changed: every change is a commit.
             "git": .string(index.git.rawValue),
             "archive": archiveSummary(index),
+            // The routines apart from the items (task 426): the live ones
+            // as items are, their archive whole — the window's block folds
+            // the closed ones and the new routine's key is checked on it.
+            "routines": .array(index.routines.sorted.compactMap { item in
+                guard var fields = try? itemObject(item) else { return nil }
+                if let stamp = item.stamp { fields["stamp"] = .string(stamp) }
+                return .object(fields)
+            }),
+            "routine_archive": .array((index.routineArchive?.rows ?? []).map(routineRowObject)),
         ]
         if let workflow { payload["workflow"] = workflowSummary(workflow, language: language) }
         return HelperRouteResponse(type: "tracker", payload: payload)
@@ -2841,6 +2989,31 @@ struct TrackerTaskView: Sendable {
     var doc: TrackerDocument? = nil
 
     /// The item `number` of `index` as its folder holds it now.
+    /// Live routine [key] as [index] has it (task 426).
+    static func read(index: TrackerIndex, routine key: RoutineKey) throws -> TrackerTaskView {
+        guard index.exists else { throw TrackerRefusal.noTracker }
+        guard let item = index.routine(key) else { throw TrackerRefusal.notRoutine(key) }
+        let folder = index.project + "/" + TrackerScan.folderName + "/" + item.folder
+        let (doc, files) = try contents(of: folder, file: item.file, number: 0)
+        return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
+    }
+
+    /// Closed routine [row] as its snapshot at [folder] holds it, the
+    /// status its row's; nobody holds it. A snapshot of before task 393
+    /// holds `periodic.md`.
+    static func read(archivedRoutine row: RoutineArchiveRow, folder: String) throws -> TrackerTaskView {
+        let (doc, files) = try contents(of: folder, file: RoutineFormat.file(in: folder), number: 0)
+        var routine = TrackerItemRoutine(doc)
+        if let closed = RoutineStatus(rawValue: row.status.rawValue) { routine?.status = closed }
+        var item = TrackerItem(
+            number: 0, folder: RoutineScan.folder(of: row.key), isEpic: false, isRelease: false, isRoutine: true,
+            routine: routine, epic: nil, title: row.title, status: nil, order: 0, created: row.created,
+            closed: row.closed, entries: doc.entries.count, images: files.filter(TrackerScan.isImageName).count,
+            headerBroken: doc.headerBroken, duplicate: false, session: nil, mode: doc.mode, tags: [], type: nil)
+        item.routineKey = row.key
+        return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
+    }
+
     static func read(index: TrackerIndex, number: Int) throws -> TrackerTaskView {
         guard index.exists else { throw TrackerRefusal.noTracker }
         guard let item = index.item(number) else { throw TrackerRefusal.noSuchItem(number) }
@@ -2994,6 +3167,12 @@ extension TrackerDesk {
     /// feed under which the window offers «Accept» by [workflow]
     /// (`nearAcceptances`, task 256), read in one turn of the desk: their
     /// places are of the feed the view holds.
+    /// Live routine [key] as it is on disk now (task 426).
+    func routineTask(_ key: RoutineKey) throws -> TrackerTaskView {
+        rescan()
+        return try TrackerTaskView.read(index: index(), routine: key)
+    }
+
     func windowTask(
         _ number: Int, workflow: TrackerWorkflowChoice
     ) throws -> (view: TrackerTaskView, near: [TrackerNearAcceptance]) {

@@ -391,11 +391,11 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
                         // (task 125); the holding session's Conversation
                         // first (task 238).
                         onOpen: (number) =>
-                            widget.links?.pressItem?.call(main, number),
+                            widget.links?.pressNumber(main, number),
                         onHover: widget.onHover,
                         cardFor: widget.cardFor,
                         onCardChanged: widget.onCardChanged,
-                        onOpenItem: widget.links?.trackerItem,
+                        onOpenItem: widget.links?.trackerNumber,
                         onCloseCard: widget.onCloseCard,
                       )),
           ),

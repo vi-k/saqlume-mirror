@@ -1,0 +1,3 @@
+# What `flutter test` writes here. .dart_tool/ is ignored at any depth by
+# the repository's own .gitignore, build/ only at its root.
+/build/

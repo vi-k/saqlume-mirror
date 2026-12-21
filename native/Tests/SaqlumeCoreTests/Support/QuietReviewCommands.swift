@@ -11,7 +11,7 @@ final class QuietReviewCommands: ReviewCommandPort, @unchecked Sendable {
 
     init(root: String) { self.root = root }
 
-    func folder(project: String, number: Int) -> String { root + "/project/\(number)" }
+    func folder(project: String, owner: String) -> String { root + "/project/\(owner)" }
 
     func start(_ order: RoutineCommandOrder, ended: @escaping @Sendable (RoutineCommandResult) -> Void)
         -> RoutineCommandStart?
@@ -34,7 +34,7 @@ final class QuietReviewCommands: ReviewCommandPort, @unchecked Sendable {
     }
 
     func going(_ order: RoutineRunOrder) -> RoutineRunStarted? { nil }
-    func isBusy(project: String, number: Int) -> Bool { false }
-    func remember(_ memory: RoutineRunMemory, project: String, number: Int, id: String) {}
-    func forget(project: String, number: Int, id: String) {}
+    func isBusy(project: String, owner: String) -> Bool { false }
+    func remember(_ memory: RoutineRunMemory, project: String, owner: String, id: String) {}
+    func forget(project: String, owner: String, id: String) {}
 }

@@ -33,10 +33,11 @@ ln -s "${DIR}/saqlume-helper" "${WORK}/saqlume-other"
 "${DIR}/saqlume-run" </dev/null >/dev/null 2>&1
 [ $? -eq 2 ] || fail "saqlume-run without arguments did not exit 2"
 
-# saqlume-run-routine and its name before task 393: not a number, exit 2.
+# saqlume-run-routine and its name before task 393: not a key (task 426),
+# exit 2.
 for name in saqlume-run-routine saqlume-run-periodic; do
-  "${DIR}/${name}" abc >/dev/null 2>&1
-  [ $? -eq 2 ] || fail "${name} abc did not exit 2"
+  "${DIR}/${name}" Abc_1 >/dev/null 2>&1
+  [ $? -eq 2 ] || fail "${name} Abc_1 did not exit 2"
 done
 
 # saqlume-mcp answers initialize.

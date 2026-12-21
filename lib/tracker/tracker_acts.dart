@@ -25,9 +25,9 @@ Act? trackerAct(TrackerChange change) => switch (change) {
   TrackerAddEpic() => const Act(OwnerAction.itemAdd, what: ActOf.epic),
   TrackerNewRelease() => const Act(OwnerAction.itemAdd, what: ActOf.release),
   TrackerAddRoutine() => const Act(OwnerAction.itemAdd, what: ActOf.routine),
-  TrackerEdit(:final number, :final title, :final body) => Act(
+  TrackerEdit(:final ref, :final title, :final body) => Act(
     OwnerAction.itemEdit,
-    item: number,
+    item: ref.number,
     what: switch ((title, body)) {
       (_?, null) => ActOf.title,
       (null, _?) => ActOf.request,
@@ -74,27 +74,27 @@ Act? trackerAct(TrackerChange change) => switch (change) {
     what: ActOf.foundIn,
     on: release != null,
   ),
-  TrackerEditEntry(:final number) => Act(
+  TrackerEditEntry(:final ref) => Act(
     OwnerAction.itemEdit,
-    item: number,
+    item: ref.number,
     what: ActOf.entry,
   ),
-  TrackerDeleteEntry(:final number) => Act(
+  TrackerDeleteEntry(:final ref) => Act(
     OwnerAction.itemEdit,
-    item: number,
+    item: ref.number,
     what: ActOf.entry,
     on: false,
   ),
-  TrackerDeleteFile(:final number, :final name) => Act(
+  TrackerDeleteFile(:final ref, :final name) => Act(
     OwnerAction.itemEdit,
-    item: number,
+    item: ref.number,
     what: ActOf.file,
     on: false,
     file: name,
   ),
-  TrackerComment(:final number, :final images, :final files) => Act(
+  TrackerComment(:final ref, :final images, :final files) => Act(
     OwnerAction.itemNote,
-    item: number,
+    item: ref.number,
     count: images.length + files.length,
   ),
   TrackerSetStatus(:final number, :final status) => Act(
@@ -102,9 +102,9 @@ Act? trackerAct(TrackerChange change) => switch (change) {
     item: number,
     to: status,
   ),
-  TrackerReopen(:final number) => Act(
+  TrackerReopen(:final ref) => Act(
     OwnerAction.itemStatus,
-    item: number,
+    item: ref.number,
     what: ActOf.archive,
     to: TrackerStatus.open,
   ),
@@ -136,14 +136,14 @@ Act? trackerAct(TrackerChange change) => switch (change) {
     what: ActOf.epic,
     on: epic != null,
   ),
-  TrackerRemove(:final number, :final withTasks) => Act(
+  TrackerRemove(:final ref, :final withTasks) => Act(
     OwnerAction.itemDelete,
-    item: number,
+    item: ref.number,
     on: withTasks,
   ),
-  TrackerForget(:final number, :final withTasks) => Act(
+  TrackerForget(:final ref, :final withTasks) => Act(
     OwnerAction.itemDelete,
-    item: number,
+    item: ref.number,
     what: ActOf.archive,
     on: withTasks,
   ),
@@ -158,9 +158,9 @@ Act? trackerAct(TrackerChange change) => switch (change) {
     what: ActOf.finding,
     to: decision,
   ),
-  TrackerDecideEdit(:final number, :final decision) => Act(
+  TrackerDecideEdit(:final ref, :final decision) => Act(
     OwnerAction.offerAnswer,
-    item: number,
+    item: ref.number,
     what: ActOf.edit,
     to: decision,
   ),
@@ -169,36 +169,27 @@ Act? trackerAct(TrackerChange change) => switch (change) {
     item: number,
     option: option,
   ),
-  TrackerRoutineSettings(:final number) => Act(
+  TrackerRoutineSettings() => Act(
     OwnerAction.routinePress,
-    item: number,
     what: ActOf.settings,
   ),
-  TrackerRoutineNextOnce(:final number) => Act(
+  TrackerRoutineNextOnce() => Act(
     OwnerAction.routinePress,
-    item: number,
     what: ActOf.nextOnce,
   ),
-  TrackerRoutineOnceAt(:final number) => Act(
+  TrackerRoutineOnceAt() => Act(OwnerAction.routinePress, what: ActOf.onceAt),
+  TrackerRoutinePause() => Act(
     OwnerAction.routinePress,
-    item: number,
-    what: ActOf.onceAt,
-  ),
-  TrackerRoutinePause(:final number) => Act(
-    OwnerAction.routinePress,
-    item: number,
     what: ActOf.pause,
     on: true,
   ),
-  TrackerRoutineResume(:final number) => Act(
+  TrackerRoutineResume() => Act(
     OwnerAction.routinePress,
-    item: number,
     what: ActOf.pause,
     on: false,
   ),
-  TrackerRoutineClose(:final number, :final status) => Act(
+  TrackerRoutineClose(:final status) => Act(
     OwnerAction.routinePress,
-    item: number,
     what: ActOf.close,
     to: status,
   ),

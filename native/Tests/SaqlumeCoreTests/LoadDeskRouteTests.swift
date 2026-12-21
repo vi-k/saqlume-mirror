@@ -643,7 +643,7 @@ final class LoadDeskRouteTests: XCTestCase {
                     asked.note(chain)
                     return chain.contains(Self.agent.identity)
                         ? RoutineRunOwner(
-                            project: "/p", number: 152, title: "Models", run: "152-3", by: by, whenAway: true)
+                            project: "/p", routineKey: .of("models"), title: "Models", run: "152-3", by: by, whenAway: true)
                         : nil
                 },
                 interrupt: { _ in true }))
@@ -663,7 +663,7 @@ final class LoadDeskRouteTests: XCTestCase {
         XCTAssertEqual(asked.chains.first, [Self.wrapper.identity, Self.agent.identity])
         let state = await running.daemon.loadDeskWiring.desk?.state()
         let holders = try XCTUnwrap(state).holders
-        XCTAssertEqual(holders.map(\.sessionName), ["#152 Models", "#152 Models"])
+        XCTAssertEqual(holders.map(\.sessionName), ["@models Models", "@models Models"])
         XCTAssertEqual(holders.map(\.class), [.idle, nil])
         XCTAssertEqual(holders.map(\.routine?.run), ["152-3", "152-3"])
         XCTAssertEqual(holders.map(\.session), [nil, nil])
@@ -671,7 +671,7 @@ final class LoadDeskRouteTests: XCTestCase {
         let read = try await describeLoad(caller(Self.wrapper, running), running)
         let rows = Self.objects(read.payload["holders"])
         XCTAssertEqual(rows.map { $0["class"] }, [.string("idle"), nil])
-        XCTAssertEqual(rows.first?["routine"], .object(["number": .number(152), "title": .string("Models")]))
+        XCTAssertEqual(rows.first?["routine"], .object(["key": .string("models"), "title": .string("Models")]))
         let shown = await DaemonFixture.poll { await running.daemon.shared.snapshot()?.loadDesk?.holders.count == 2 }
         XCTAssertTrue(shown)
         let published = await running.daemon.shared.snapshot()
@@ -680,7 +680,7 @@ final class LoadDeskRouteTests: XCTestCase {
         let drawn = Self.objects(desk["holders"])
         XCTAssertEqual(drawn.first?["class"], .string("idle"))
         XCTAssertEqual(drawn.first?["routine"], .object([
-            "project": .string("/p"), "number": .number(152), "title": .string("Models"), "run": .string("152-3"),
+            "project": .string("/p"), "key": .string("models"), "title": .string("Models"), "run": .string("152-3"),
             "away": .bool(true),
         ]))
         // The owner's run of the same task stops not as he comes back: the
@@ -704,7 +704,7 @@ final class LoadDeskRouteTests: XCTestCase {
                 interrupted.note([ProcessIdentity(pid: 0, startTime: 0, uid: 0)])
                 return key == RunKey(project: "/p", run: "152-3")
             }))
-        let run = LoadRoutine(project: "/p", number: 152, title: "Models", run: "152-3")
+        let run = LoadRoutine(project: "/p", key: .of("models"), title: "Models", run: "152-3")
 
         await running.daemon.giveUpPlace(LoadStopping(
             stop: .term, connection: LoadConnection(77), root: Self.wrapper.identity, by: .yield, routine: run))
@@ -935,7 +935,7 @@ final class LoadDeskRouteTests: XCTestCase {
                 owning: { [self] chain in
                     guard chain.contains(LoadDeskRouteTests.agent.identity) else { return nil }
                     return RoutineRunOwner(
-                        project: "/p", number: 152, title: "Models", run: "152-3", by: .schedule, whenAway: true,
+                        project: "/p", routineKey: .of("models"), title: "Models", run: "152-3", by: .schedule, whenAway: true,
                         word: lock.withLock { word })
                 },
                 interrupt: { _ in false },
@@ -1047,11 +1047,11 @@ final class LoadDeskRouteTests: XCTestCase {
         let window = caller(Self.window, running)
         func press(_ paused: Bool, run: String = "152-3", as context: RequestContext) async throws {
             _ = try await running.daemon.handle(
-                .routinePauseRun(project: "/p", number: 152, run: run, paused: paused), context: context)
+                .routinePauseRun(project: "/p", routine: .of("models"), run: run, paused: paused), context: context)
         }
         func answer(_ answer: AwayReturn, run: String = "152-3", as context: RequestContext) async throws {
             _ = try await running.daemon.handle(
-                .routineReturnAnswer(project: "/p", number: 152, run: run, answer: answer), context: context)
+                .routineReturnAnswer(project: "/p", routine: .of("models"), run: run, answer: answer), context: context)
         }
 
         try await press(true, as: window)

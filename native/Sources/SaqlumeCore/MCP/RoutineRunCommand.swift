@@ -1,8 +1,9 @@
 import Foundation
 
-/// `saqlume-run-routine <number>` (task 84; `saqlume-run-periodic` before
-/// task 393, a name it answers to still): a script's or a git hook's way
-/// to start a run of routine `<number>` of the project the current
+/// `saqlume-run-routine <key>` (task 84; `saqlume-run-periodic` before
+/// task 393, a name it answers to still; by key since task 426): a
+/// script's or a git hook's way to start a run of routine `<key>` of the
+/// project the current
 /// folder is in — a worktree's is its main checkout's — as a session's
 /// `run_routine` starts one, `by: trigger`.
 ///
@@ -11,7 +12,8 @@ import Foundation
 /// Linux `RoleLinks` in `~/.local/share/saqlume/bin/`), told
 /// apart by the name it was started by. The answer is one line and the exit
 /// code: 0 the run began, 1 the helper refused it, 2 the arguments are not a
-/// number, 3 no helper answered, 4 a run of the task goes on already. Any of
+/// key (`RoutineKey`), 3 no helper answered, 4 a run of the routine goes on
+/// already. Any of
 /// the owner's processes may call it: the helper's socket is open to him
 /// alone.
 public struct RoutineRunCommand: Sendable {
@@ -53,13 +55,13 @@ public struct RoutineRunCommand: Sendable {
         say: (String, Bool) -> Void,
         ask: (String, [String: JSONValue]) throws -> JSONValue
     ) -> Int32 {
-        guard arguments.count == 1, let number = Int(arguments[0].drop { $0 == "#" }), number > 0 else {
-            say("usage: \(Self.name) <number of a routine>", true)
+        guard arguments.count == 1, let key = RoutineKey(String(arguments[0].drop { $0 == "@" })) else {
+            say("usage: \(Self.name) <key of a routine>", true)
             return 2
         }
         do {
-            _ = try ask("routine_run", ["project": .string(directory), "number": .number(Double(number))])
-            say("\(Self.name): a run of #\(number) began", false)
+            _ = try ask("routine_run", ["project": .string(directory), "routine": .string(key.value)])
+            say("\(Self.name): a run of @\(key.value) began", false)
             return 0
         } catch let refusal as HelperRefusal {
             say("\(Self.name): \(refusal.message) (\(refusal.code))", true)

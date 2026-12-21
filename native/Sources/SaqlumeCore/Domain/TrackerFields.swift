@@ -63,6 +63,12 @@ enum TrackerFields {
     /// The tools whose calls carry a field of the fifth group, by field.
     static let releaseFields: [String: Set<String>] = ["release": ["move_task"], "composition": ["set_task"]]
 
+    /// The sixth group (task 426), routines by key: `routine` of the tracker's
+    /// tools as a key, `routine_archive` of `describe_tracker` and
+    /// `schedule.key` of `add_task`. A server shows them only when the
+    /// helper names them; an older helper names routines by number.
+    static let routines = ["routine_key"]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

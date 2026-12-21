@@ -1,0 +1,32 @@
+{
+  "comment": "The key of a routine, its address in place of a number (task 426). Both sides read this table: the helper checks every key it is given and derives the keys of routines that move apart from tasks; the window checks the key field of the new-routine dialog and fills it from the title. A rule changed on one side and forgotten on the other fails here rather than as a key the window offers and the helper refuses.",
+  "shortest": 2,
+  "longest": 40,
+  "reserved": ["claude", "codex", "agy", "here", "all", "everyone", "epic", "routine", "periodic", "release", "task"],
+  "valid": ["ab", "whats-new", "models-full", "check-mail-2", "a1", "sleep-check-399", "x0-y1-z2", "abcdefghijklmnopqrstuvwxyzabcdefghijklmn"],
+  "bad": ["", "a", "Abc", "abc_1", "Abc_1", "1abc", "-abc", "abc-", "ab--cd", "ab cd", "ab.cd", "проверка", "@ab", "abcdefghijklmnopqrstuvwxyzabcdefghijklmno"],
+  "stems": [
+    {"title": "Полный уровень моделей", "stem": "polnyy-uroven-modeley"},
+    {"title": "Check mail", "stem": "check-mail"},
+    {"title": "2FA check", "stem": "fa-check"},
+    {"title": "399 400", "stem": ""},
+    {"title": "!!!", "stem": ""},
+    {"title": "Что нового в Claude Code и Codex для меня и вообще", "stem": "chto-novogo-v-claude-code-i-codex-dlya"}
+  ],
+  "derive": [
+    {"slug": "whats-new", "title": "Что нового", "number": 319, "taken": [], "key": "whats-new"},
+    {"slug": "polnyy-uroven-modeley", "title": "Полный уровень моделей", "number": 349, "taken": [], "key": "polnyy-uroven-modeley"},
+    {"slug": "periodic-stub", "title": "Пробная", "number": 315, "taken": [], "key": "periodic-stub"},
+    {"slug": "399-sleep-check", "title": "Проверка", "number": 402, "taken": [], "key": "sleep-check"},
+    {"slug": "sleep-check", "title": "Проверка", "number": 404, "taken": ["sleep-check"], "key": "sleep-check-2"},
+    {"slug": "sleep-check", "title": "Проверка", "number": 405, "taken": ["sleep-check", "sleep-check-2"], "key": "sleep-check-3"},
+    {"slug": "task", "title": "Check mail", "number": 7, "taken": [], "key": "check-mail"},
+    {"slug": null, "title": "Проверка почты", "number": 8, "taken": [], "key": "proverka-pochty"},
+    {"slug": "7", "title": "!!!", "number": 9, "taken": [], "key": "routine-9"},
+    {"slug": "x", "title": "codex", "number": 10, "taken": [], "key": "routine-10"},
+    {"slug": "chto-novogo-v-claude-code-i-codex-dlya", "title": "", "number": 11, "taken": ["chto-novogo-v-claude-code-i-codex-dlya"], "key": "chto-novogo-v-claude-code-i-codex-dlya-2"},
+    {"slug": "alpha-beta-gamma-delta-epsilon-zeta-eta1", "title": "", "number": 13, "taken": ["alpha-beta-gamma-delta-epsilon-zeta-eta1"], "key": "alpha-beta-gamma-delta-epsilon-zeta-2"},
+    {"slug": "routine-9", "title": "!!!", "number": 9, "taken": ["routine-9"], "key": "routine-9-2"},
+    {"slug": "abcdefghijklmnopqrstuvwxyzabcdefghijklmn", "title": "", "number": 12, "taken": ["abcdefghijklmnopqrstuvwxyzabcdefghijklmn"], "key": "abcdefghijklmnopqrstuvwxyzabcdefghijkl-2"}
+  ]
+}

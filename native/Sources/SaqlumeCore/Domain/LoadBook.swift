@@ -146,7 +146,8 @@ struct LoadRunWord: Equatable, Sendable {
 /// A periodic task's run, as a request of its command names it.
 struct LoadRoutine: Equatable, Sendable, Codable {
     let project: String
-    let number: Int
+    /// Its routine's key (task 426).
+    let key: RoutineKey
     let title: String
     let run: String
     /// A run for while the owner is away, which stops as he comes back; a

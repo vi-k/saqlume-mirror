@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../app/action_log.dart';
 import '../core/platform/host_commands.dart';
 import '../highlight/code_tones.dart';
+import '../tracker/tracker_model.dart' show TrackerNumber, TrackerRef;
 import 'project_files.dart';
 
 /// What a Cmd-click in the console came to, for the journal.
@@ -657,7 +658,18 @@ final class ConsoleLinks {
   /// console holding it, on its epic's page, or on a page of its own. Its
   /// link `#N` in a feed or the Conversation goes so, «человек уже читает,
   /// и ему нужна сама задача» (task 238, requirements 10 and 11).
-  void Function(String project, int number)? trackerItem;
+  void Function(String project, TrackerRef item)? trackerItem;
+
+  /// [trackerItem] of a task, an epic or a release by its [number]; none
+  /// while the window is down.
+  void Function(String project, int number)? get trackerNumber =>
+      switch (trackerItem) {
+        final open? => (project, number) => open(
+          project,
+          TrackerNumber(number),
+        ),
+        null => null,
+      };
 
   /// A press on the tracker item [number] of [project]: its row in a block
   /// of the panel, its banner. Set while the window is up. Held by a session
@@ -666,12 +678,16 @@ final class ConsoleLinks {
   /// goes as [trackerItem] does (task 238, requirements 1–4). [by] is how
   /// it was pressed, for the journal of the owner's actions: nothing for
   /// a row.
-  void Function(String project, int number, {ActBy? by})? pressItem;
+  void Function(String project, TrackerRef item, {ActBy? by})? pressItem;
+
+  /// [pressItem] on a task, an epic or a release by its [number].
+  void pressNumber(String project, int number, {ActBy? by}) =>
+      pressItem?.call(project, TrackerNumber(number), by: by);
 
   /// The item's tab shown as by [trackerItem], but by the window itself: it
   /// follows an item a session took, and no press of the owner's is written
   /// down. Set while the window is up.
-  void Function(String project, int number)? followItem;
+  void Function(String project, TrackerRef item)? followItem;
 
   /// The window's tabs for a file pressed in the Explorer, set while the
   /// window is up: true when a tab took the file at [path], fleeting in the
@@ -1279,10 +1295,22 @@ bool consoleLinkInTab(String path) =>
     consoleLinkIsTabPage(path);
 
 /// Whether a tab of the window shows the page at [path] ([consoleLinkIsPage])
-/// as Safari would: in the system's `WKWebView`, which only macOS has (task
-/// 394). Elsewhere a page goes to the browser, as before.
+/// as a browser would: on macOS in the system's `WKWebView` (task 394), on
+/// Linux in saqlume-page's Qt WebEngine while [linuxPagesInTabs] (task 410).
+/// Elsewhere a page goes to the browser, as before.
 bool consoleLinkIsTabPage(String path) =>
-    defaultTargetPlatform == TargetPlatform.macOS && consoleLinkIsPage(path);
+    switch (defaultTargetPlatform) {
+      TargetPlatform.macOS => true,
+      TargetPlatform.linux => linuxPagesInTabs(),
+      _ => false,
+    } &&
+    consoleLinkIsPage(path);
+
+/// Linux: whether the window's pages may be shown in a tab, as the window
+/// knows of saqlume-page (task 410): until it said it cannot, they may, so a
+/// tab restored at start stays while the program is asked. The window sets
+/// it; a case sets its own.
+bool Function() linuxPagesInTabs = () => false;
 
 String _journalWord(ConsoleLinkKind kind) => switch (kind) {
   ConsoleLinkKind.file => 'file',

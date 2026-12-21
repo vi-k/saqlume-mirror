@@ -1923,7 +1923,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Task 2'), findsNothing);
 
-      final two = trackerTabPath(_project, 2);
+      final two = trackerTabPath(_project, TrackerNumber(2));
       // A console in the centre holds it, its tab not shown: it stays
       // folded (the design review, finding 1).
       window.showTrackerHere({two});
@@ -1949,7 +1949,7 @@ void main() {
       );
 
       // The closed one, its tab shown.
-      final four = trackerTabPath(_project, 4);
+      final four = trackerTabPath(_project, TrackerNumber(4));
       window
         ..showTrackerHere({four})
         ..showTrackerShown(four);
@@ -2357,7 +2357,7 @@ void main() {
     Finder here(int number) => find.byKey(ValueKey('tracker-here-$number'));
     expect(find.byType(HereRowGround), findsNothing);
 
-    window.showTrackerHere({trackerTabPath(_project, 5)});
+    window.showTrackerHere({trackerTabPath(_project, TrackerNumber(5))});
     await tester.pump();
     expect(find.byType(HereRowGround), findsOneWidget);
     expect(
@@ -2384,8 +2384,8 @@ void main() {
 
     // An epic's page, its task shown on it.
     window.showTrackerHere({
-      trackerTabPath(_project, 1),
-      trackerTabPath(_project, 2),
+      trackerTabPath(_project, TrackerNumber(1)),
+      trackerTabPath(_project, TrackerNumber(2)),
     });
     await tester.pump();
     expect(here(5), findsNothing);
@@ -2470,7 +2470,7 @@ void main() {
               : 'tracker-epic-head-3-epic',
         );
         final frame = _key('tracker-here-3');
-        window.showTrackerHere({trackerTabPath(_project, 3)});
+        window.showTrackerHere({trackerTabPath(_project, TrackerNumber(3))});
         await tester.pumpAndSettle();
         expect(frame, findsOneWidget, reason: 'its section, by the time');
         expect(find.byType(HereRowGround), findsNothing, reason: 'no row');
@@ -2515,7 +2515,7 @@ void main() {
       Finder here(int number) => _key('tracker-here-$number');
       expect(find.byType(HereRowGround), findsNothing);
 
-      window.showTrackerHere({trackerTabPath(_project, 6)});
+      window.showTrackerHere({trackerTabPath(_project, TrackerNumber(6))});
       await tester.pump();
       expect(find.byType(HereRowGround), findsOneWidget);
       expect(
@@ -2523,7 +2523,7 @@ void main() {
         findsOneWidget,
       );
 
-      window.showTrackerHere({trackerTabPath(_project, 3)});
+      window.showTrackerHere({trackerTabPath(_project, TrackerNumber(3))});
       await tester.pump();
       expect(find.byType(HereRowGround), findsNothing, reason: 'no row');
       final section =
@@ -3230,7 +3230,7 @@ void main() {
         final shown = await pumpRows(tester, items, side: 400);
         expect(find.text('Task 202'), findsNothing);
 
-        final tab = trackerTabPath(_project, 203);
+        final tab = trackerTabPath(_project, TrackerNumber(203));
         window
           ..showTrackerHere({tab})
           ..showTrackerShown(tab);
@@ -6829,7 +6829,7 @@ void main() {
   // рамки… и с боков, и снизу» (the owner, task 125).
   testWidgets('the frame of the row the centre is at stands on its edges, '
       'as its outline under the pointer, its sign inside', (tester) async {
-    window.showTrackerHere({trackerTabPath(_project, 3)});
+    window.showTrackerHere({trackerTabPath(_project, TrackerNumber(3))});
     await pumpRows(tester, [
       _item(1, title: 'Plain'),
       _item(3, title: 'Shiny', type: 'feature'),
@@ -7076,7 +7076,7 @@ void main() {
       final shown = await pumpRows(tester, [
         {..._item(4, title: 'Login'), 'offers': open},
       ]);
-      final tab = trackerTabPath(_project, 4);
+      final tab = trackerTabPath(_project, TrackerNumber(4));
 
       await tester.tap(_key('tracker-offers-pill-4'));
       await tester.pumpAndSettle();
@@ -7099,7 +7099,7 @@ void main() {
         {..._item(1, isEpic: true, title: 'Storage'), 'offers': open},
         _item(2, epic: 1),
       ]);
-      final tab = trackerTabPath(_project, 1);
+      final tab = trackerTabPath(_project, TrackerNumber(1));
 
       await tester.tap(_key('tracker-epic-offers-pill-1'));
       await tester.pumpAndSettle();
@@ -7134,7 +7134,7 @@ void main() {
           ],
         },
       ], workflow: _workflow);
-      final tab = trackerTabPath(_project, 4);
+      final tab = trackerTabPath(_project, TrackerNumber(4));
       await mouseOver(tester, find.text('Login'));
       await tester.tap(_key('tracker-card-stage-answer-first'));
       await tester.pumpAndSettle();
@@ -7155,7 +7155,10 @@ void main() {
       await tester.tap(_key('tracker-card-offers-pill'));
       await tester.pumpAndSettle();
       expect(rows.opened, [4]);
-      expect(rows.book.offersAsked(trackerTabPath(_project, 4)), isTrue);
+      expect(
+        rows.book.offersAsked(trackerTabPath(_project, TrackerNumber(4))),
+        isTrue,
+      );
     });
 
     // P3-3 of codex's review: a lead offers on its epic, and the epic does

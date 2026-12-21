@@ -11,7 +11,8 @@ import 'package:saqlume/panel/blocks/tracker_releases_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
-import 'package:saqlume/tracker/tracker_model.dart' show trackerTabPath;
+import 'package:saqlume/tracker/tracker_model.dart'
+    show TrackerNumber, trackerTabPath;
 import 'package:saqlume/window/window_controller.dart';
 
 import '../support/fake_helper.dart';
@@ -306,12 +307,12 @@ void main() {
       archived: [closed(3, 'v0.9', 20)],
     );
     expect(find.byType(HereRowGround), findsNothing);
-    window.showTrackerHere({trackerTabPath(project, 3)});
+    window.showTrackerHere({trackerTabPath(project, TrackerNumber(3))});
     await tester.pump();
     expect(find.byType(HereRowGround), findsOneWidget);
     expect(key('tracker-here-3'), findsOneWidget);
     // An open release's whole section wears it, as an epic's does.
-    window.showTrackerHere({trackerTabPath(project, 5)});
+    window.showTrackerHere({trackerTabPath(project, TrackerNumber(5))});
     await tester.pump();
     expect(find.byType(HereRowGround), findsNothing);
     final section =
@@ -343,7 +344,7 @@ void main() {
     );
     await tester.tap(key('tracker-archived-release-3'));
     await tester.pumpAndSettle();
-    expect(tabs, ['place ${trackerTabPath(project, 3)}']);
+    expect(tabs, ['place ${trackerTabPath(project, TrackerNumber(3))}']);
   });
 
   blockTest('plus asks a name and makes an empty release', (tester) async {

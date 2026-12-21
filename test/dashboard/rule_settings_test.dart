@@ -45,12 +45,12 @@ Map<String, Object?> _catalogueOf(List<String> ids) => {
 };
 
 /// The rules of what the helper does not watch on Linux yet (task 421): the
-/// lid's, the network's and low power mode's.
+/// lid's and low power mode's. The network's stands on both systems
+/// (task 433).
 const _notOnLinux = [
   'lid_hold_ending',
   'lid_hold_broken',
   'lid_hold_at_risk',
-  'network_gone',
   'low_power_mode',
 ];
 
@@ -435,24 +435,38 @@ void main() {
 
   testWidgets('on the Mac the alerts section shows the rules of the lid, the '
       'network and low power mode', (tester) async {
-    await openRules(tester, [..._notOnLinux, 'identical_descendants']);
+    await openRules(tester, [
+      ..._notOnLinux,
+      'network_gone',
+      'identical_descendants',
+    ]);
 
-    for (final id in [..._notOnLinux, 'identical_descendants']) {
+    for (final id in [
+      ..._notOnLinux,
+      'network_gone',
+      'identical_descendants',
+    ]) {
       expect(find.text(ruleCopy(en)[id]!.title), findsOneWidget, reason: id);
     }
   });
 
-  /// Task 421: on Linux the helper holds no lid, reads no low power mode and
-  /// no name servers yet, so their rules would never speak; the rest stand.
-  testWidgets('on Linux the alerts section shows no rule of the lid, the '
-      'network or low power mode', (tester) async {
+  /// Task 421: on Linux the helper holds no lid and reads no low power mode
+  /// yet, so their rules would never speak; the rest stand. Task 433: it reads
+  /// the name servers there, so «network gone» stands too.
+  testWidgets('on Linux the alerts section shows the network rule but no rule '
+      'of the lid or low power mode', (tester) async {
     debugKeysSystem = PlacesSystem.linux;
     addTearDown(() => debugKeysSystem = null);
-    await openRules(tester, [..._notOnLinux, 'identical_descendants']);
+    await openRules(tester, [
+      ..._notOnLinux,
+      'network_gone',
+      'identical_descendants',
+    ]);
 
     for (final id in _notOnLinux) {
       expect(find.text(ruleCopy(en)[id]!.title), findsNothing, reason: id);
     }
+    expect(find.text(ruleCopy(en)['network_gone']!.title), findsOneWidget);
     expect(find.text('Repeated processes'), findsOneWidget);
   });
 

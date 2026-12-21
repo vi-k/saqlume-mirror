@@ -493,6 +493,11 @@ struct TrackerOwed: Codable, Equatable, Sendable {
 struct SnapshotTracker: Codable, Equatable, Sendable {
     let project: String
     let revision: Int
+    /// The routines of a number this helper moved apart (task 426), each
+    /// number as text to its key: the window moves its tabs and drafts of
+    /// them to the key. Kept by this helper's process alone; left out while
+    /// empty.
+    var movedRoutines: [String: String]? = nil
 }
 
 /// One record of the lease journal as the panel draws it: on which phone,

@@ -380,6 +380,7 @@ enum ActOf {
   chooseFile,
   close,
   closeBusy,
+  closedRoutines,
   codeEditor,
   command,
   commit,

@@ -6,6 +6,7 @@ library;
 
 import '../core/model/load_pause.dart';
 import '../core/model/routine_task.dart';
+import 'routine_key.dart';
 import 'tracker_review_run.dart';
 import 'tracker_stage_visits.dart';
 
@@ -13,25 +14,122 @@ export '../core/model/routine_task.dart';
 export 'tracker_review_run.dart';
 export 'tracker_stage_visits.dart';
 
-/// The path a tab of the window's centre opens task [number] of [project]
-/// under, among the files beside a console.
-String trackerTabPath(String project, int number) => 'tracker:$project#$number';
+/// What a tracker's tab, page, link or draft names (task 426): a task,
+/// epic or release by its number, or a routine by its key.
+sealed class TrackerRef {
+  const TrackerRef();
 
-/// The task a tab's [path] names ([trackerTabPath]), or null for a file.
-({String project, int number})? trackerTabOf(String path) {
+  /// [text] as a tab writes it after its project: `#N` or `@key`; null for
+  /// anything else.
+  static TrackerRef? tryParse(String text) {
+    if (text.startsWith('#')) {
+      final digits = text.substring(1);
+      final number = int.tryParse(digits);
+      if (number == null || number < 0 || '$number' != digits) return null;
+      return TrackerNumber(number);
+    }
+    if (text.startsWith('@')) {
+      final key = text.substring(1);
+      return routineKeyProblem(key) == null ? TrackerRoutineKey(key) : null;
+    }
+    return null;
+  }
+
+  /// How a tab writes it after its project: `#N` or `@key`.
+  String get written;
+
+  /// Its number, null for a routine's key.
+  int? get number;
+
+  /// Its key, null for a number.
+  String? get key;
+}
+
+/// A task, epic or release of the tracker by its number.
+final class TrackerNumber extends TrackerRef {
+  const TrackerNumber(this.value);
+
+  final int value;
+
+  @override
+  String get written => '#$value';
+
+  @override
+  int get number => value;
+
+  @override
+  String? get key => null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TrackerNumber && other.value == value;
+
+  @override
+  int get hashCode => value.hashCode;
+
+  @override
+  String toString() => written;
+}
+
+/// A routine of the tracker by its key (task 426).
+final class TrackerRoutineKey extends TrackerRef {
+  const TrackerRoutineKey(this.value);
+
+  final String value;
+
+  @override
+  String get written => '@$value';
+
+  @override
+  int? get number => null;
+
+  @override
+  String get key => value;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TrackerRoutineKey && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(TrackerRoutineKey, value);
+
+  @override
+  String toString() => written;
+}
+
+/// [ref] as a request of the helper names it: `number`, or a routine's
+/// `routine` (task 426).
+Map<String, Object> trackerRefPayload(TrackerRef ref) => switch (ref) {
+  TrackerNumber(:final value) => {'number': value},
+  TrackerRoutineKey(:final value) => {'routine': value},
+};
+
+/// The path a tab of the window's centre opens [ref] of [project] under,
+/// among the files beside a console: `tracker:<project>#N` or
+/// `tracker:<project>@<key>`.
+String trackerTabPath(String project, TrackerRef ref) =>
+    'tracker:$project${ref.written}';
+
+/// What a tab's [path] names ([trackerTabPath]), or null for a file. Read
+/// from the end: neither a number nor a key holds `#` or `@`, so a project
+/// path holding them is read whole.
+({String project, TrackerRef ref})? trackerTabOf(String path) {
   if (!path.startsWith('tracker:')) return null;
-  final hash = path.lastIndexOf('#');
-  if (hash < 0) return null;
-  final number = int.tryParse(path.substring(hash + 1));
-  final project = path.substring('tracker:'.length, hash);
-  if (number == null || number < 0 || project.isEmpty) return null;
-  return (project: project, number: number);
+  final at = path.lastIndexOf('#') > path.lastIndexOf('@')
+      ? path.lastIndexOf('#')
+      : path.lastIndexOf('@');
+  if (at < 'tracker:'.length) return null;
+  final ref = TrackerRef.tryParse(path.substring(at));
+  final project = path.substring('tracker:'.length, at);
+  if (ref == null || project.isEmpty) return null;
+  return (project: project, ref: ref);
 }
 
 const _page = 'tracker-page:';
 
 /// The key of the tabs over the page of the item whose tab is [path]
-/// ([trackerTabPath]) in the centre: `tracker-page:<project>#<N>` (task 125).
+/// ([trackerTabPath]) in the centre: `tracker-page:<project>#<N>` (task 125),
+/// `tracker-page:<project>@<key>` for a routine (task 426).
 /// The item's own tab stands first there, as a session's console stands
 /// first beside its files.
 String trackerPageKey(String path) {
@@ -440,6 +538,7 @@ final class TrackerItem {
     this.routine,
     this.archivedOnce = false,
     this.routineOrigin,
+    this.routineKey,
     this.reviewRun,
     this.release,
     this.next = false,
@@ -499,7 +598,15 @@ final class TrackerItem {
     // None from a helper from before task 84.
     isRoutine: json['is_routine'] as bool? ?? false,
     routine: TrackerRoutine.tryFromJson(json['routine']),
-    routineOrigin: (json['routine_origin'] as num?)?.toInt(),
+    routineOrigin: switch (json['routine_origin']) {
+      final String key when routineKeyProblem(key) == null => key,
+      _ => null,
+    },
+    // A routine's key (task 426): it has no number of its own.
+    routineKey: switch (json['key']) {
+      final String key when routineKeyProblem(key) == null => key,
+      _ => null,
+    },
     // None from a helper from before task 390.
     reviewRun: TrackerReviewRun.tryFromJson(json['review_run']),
     release: (json['release'] as num?)?.toInt(),
@@ -643,8 +750,18 @@ final class TrackerItem {
   /// A periodic task's edit waiting for the owner (task 334).
   RoutineEditOpen? get editOpen => routine?.editOpen;
 
-  /// The periodic task whose run added this task.
-  final int? routineOrigin;
+  /// The routine whose run added this task, by its key (task 426).
+  final String? routineOrigin;
+
+  /// A routine's key (task 426); null for any other item.
+  final String? routineKey;
+
+  /// What the window's tabs, pages and links name it by: a routine's key,
+  /// any other item's number.
+  TrackerRef get ref => switch (routineKey) {
+    final String key => TrackerRoutineKey(key),
+    null => TrackerNumber(number),
+  };
 
   /// Whether the item is a task: not an epic, a release or a periodic
   /// task.
@@ -812,6 +929,8 @@ final class TrackerList {
     this.archivedCounts = const {},
     this.archivedReleaseCounts = const {},
     this.workflow,
+    this.routines = const [],
+    this.routineArchive = const [],
   });
 
   factory TrackerList.fromJson(Map<String, Object?> json) => TrackerList(
@@ -860,6 +979,18 @@ final class TrackerList {
       ),
       _ => null,
     },
+    routines: List.unmodifiable(
+      [
+          for (final item in (json['routines'] as List<Object?>? ?? const []))
+            if (item is Map<String, Object?>) TrackerItem.fromJson(item),
+        ].where((item) => item.routineKey != null).toList()
+        ..sort((a, b) => a.routineKey!.compareTo(b.routineKey!)),
+    ),
+    routineArchive: List.unmodifiable([
+      for (final row in (json['routine_archive'] as List<Object?>? ?? const []))
+        if (row is Map<String, Object?>)
+          ?TrackerRoutineArchiveRow.tryFromJson(row),
+    ]),
   );
 
   static Map<String, Object?> _archiveOf(Map<String, Object?> json) =>
@@ -902,17 +1033,47 @@ final class TrackerList {
   /// from a helper from before the stages.
   final TrackerWorkflowRef? workflow;
 
-  /// The periodic tasks, closed ones too until the archive takes them,
-  /// by number.
-  List<TrackerItem> routineTasks() => [
-    for (final item in items)
-      if (item.isRoutine) item,
-  ]..sort((a, b) => a.number.compareTo(b.number));
+  /// The live routines, closed ones too until their archive takes them,
+  /// by key (task 426): apart from [items], with no number.
+  final List<TrackerItem> routines;
 
-  /// The tasks periodic task [number]'s runs added.
-  List<TrackerItem> tasksOfRoutine(int number) => [
+  /// The closed routines, from their own archive, by key.
+  final List<TrackerRoutineArchiveRow> routineArchive;
+
+  /// The live routine of [key], null for none.
+  TrackerItem? routine(String key) {
+    for (final item in routines) {
+      if (item.routineKey == key) return item;
+    }
+    return null;
+  }
+
+  /// The row of closed routine [key], null for none.
+  TrackerRoutineArchiveRow? closedRoutine(String key) {
+    for (final row in routineArchive) {
+      if (row.key == key) return row;
+    }
+    return null;
+  }
+
+  /// The item [ref] names among the live ones: a numbered item, or a
+  /// routine by its key.
+  TrackerItem? itemOf(TrackerRef ref) => switch (ref) {
+    TrackerNumber(:final value) => _numberedItem(value),
+    TrackerRoutineKey(:final value) => routine(value),
+  };
+
+  TrackerItem? _numberedItem(int number) {
+    for (final item in items) {
+      if (item.number == number) return item;
+    }
+    return null;
+  }
+
+  /// The tasks routine [key]'s runs added.
+  List<TrackerItem> tasksOfRoutine(String key) => [
     for (final item in items)
-      if (item.isTask && item.routineOrigin == number) item,
+      if (item.isTask && item.routineOrigin == key) item,
   ];
 
   List<TrackerItem> epics() => [
@@ -1394,6 +1555,73 @@ final class TrackerProcess {
 }
 
 /// One row of the archive's index: a task or an epic gone into the archive,
+
+/// A closed routine as its own archive keeps it (task 426): by key, apart
+/// from the tasks' archive.
+final class TrackerRoutineArchiveRow {
+  const TrackerRoutineArchiveRow({
+    required this.key,
+    required this.title,
+    required this.status,
+    this.created,
+    this.closed,
+    this.once = false,
+  });
+
+  /// One the helper wrote, null for one this build cannot read.
+  static TrackerRoutineArchiveRow? tryFromJson(Map<String, Object?> json) {
+    if (json case {'key': final String key}
+        when routineKeyProblem(key) == null) {
+      return TrackerRoutineArchiveRow(
+        key: key,
+        title: json['title'] as String? ?? '',
+        status: switch (json['status']) {
+          'done' => TrackerStatus.done,
+          'dropped' => TrackerStatus.dropped,
+          _ => null,
+        },
+        created: json['created'] as String?,
+        closed: json['closed'] as String?,
+        once: json['once'] == true,
+      );
+    }
+    return null;
+  }
+
+  final String key;
+  final String title;
+
+  /// [TrackerStatus.done] or [TrackerStatus.dropped]; null for one this
+  /// build does not know.
+  final TrackerStatus? status;
+  final String? created;
+  final String? closed;
+
+  /// Its rule ran once (task 393).
+  final bool once;
+
+  /// The row as an item of a list, for its tab read only: no header was
+  /// read, and it has no holder.
+  TrackerItem toItem() => toRow().toItem();
+
+  /// The row as the banner of a closed item's tab reads one: number 0, its
+  /// [TrackerArchiveRow.routineKey] this key, its folder `routines/<key>`.
+  TrackerArchiveRow toRow() => TrackerArchiveRow(
+    number: 0,
+    routineKey: key,
+    isEpic: false,
+    isRoutine: true,
+    isOnce: once,
+    status: status,
+    title: title,
+    epic: null,
+    path: 'routines/$key',
+    created: created,
+    closed: closed,
+    commit: '',
+  );
+}
+
 /// as the helper reads `.tracker/archive.jsonl`.
 final class TrackerArchiveRow {
   const TrackerArchiveRow({
@@ -1409,6 +1637,7 @@ final class TrackerArchiveRow {
     this.isRelease = false,
     this.isRoutine = false,
     this.isOnce = false,
+    this.routineKey,
     this.routineOrigin,
     this.release,
     this.type,
@@ -1433,7 +1662,10 @@ final class TrackerArchiveRow {
       isRoutine: json['kind'] == 'routine',
       // Task 393: a routine of one run; none says a repeating one.
       isOnce: json['once'] == true,
-      routineOrigin: (json['routine'] as num?)?.toInt(),
+      routineOrigin: switch (json['routine']) {
+        final String key when routineKeyProblem(key) == null => key,
+        _ => null,
+      },
       release: (json['release'] as num?)?.toInt(),
       status: switch (json['status']) {
         _ when isEpic || isRelease => null,
@@ -1484,8 +1716,14 @@ final class TrackerArchiveRow {
   /// Whether it is a routine of one run (task 393).
   final bool isOnce;
 
-  /// The periodic task whose run added the task; none for the rest.
-  final int? routineOrigin;
+  /// The key of a closed routine, its row of the routines' archive
+  /// ([TrackerRoutineArchiveRow.toRow], task 426), its [number] 0; none for
+  /// a row of the tasks' archive.
+  final String? routineKey;
+
+  /// The routine whose run added the task, by its key (task 426); none for
+  /// the rest.
+  final String? routineOrigin;
 
   /// The number of the release a task was in; null for the rest.
   final int? release;
@@ -1544,6 +1782,7 @@ final class TrackerArchiveRow {
   /// folder is [path]; no feed was read, and it has no holder.
   TrackerItem toItem() => TrackerItem(
     number: number,
+    routineKey: routineKey,
     folder: path,
     isEpic: isEpic,
     isRelease: isRelease,
@@ -1652,6 +1891,9 @@ final class TrackerTask {
 
   factory TrackerTask.fromJson(Map<String, Object?> json) {
     final row = switch (json['row']) {
+      // A closed routine's, of the routines' archive (task 426).
+      final Map<String, Object?> row when row['key'] is String =>
+        TrackerRoutineArchiveRow.tryFromJson(row)?.toRow(),
       final Map<String, Object?> row => TrackerArchiveRow.fromJson(row),
       _ => null,
     };
@@ -1782,7 +2024,7 @@ final class TrackerTask {
     if (routine == null) return null;
     return RoutineTaskSummary(
       project: project,
-      number: item.number,
+      key: item.routineKey ?? '',
       title: item.title,
       status: routine.status,
       runner: routine.runner,
@@ -1891,13 +2133,14 @@ final class TrackerCreate extends TrackerChange {
 /// word of 2026-11-20 in TODO.md: «добавь удаление комментариев»).
 final class TrackerDeleteEntry extends TrackerChange {
   const TrackerDeleteEntry({
-    required this.number,
+    required this.ref,
     required this.entry,
     required this.at,
     required this.author,
   });
 
-  final int number;
+  /// The item it is of: a routine by its key (task 426).
+  final TrackerRef ref;
   final int entry;
   final String at;
   final String author;
@@ -1905,7 +2148,7 @@ final class TrackerDeleteEntry extends TrackerChange {
   @override
   Map<String, Object?> toJson() => {
     'kind': 'delete_entry',
-    'number': number,
+    ...trackerRefPayload(ref),
     'entry': entry,
     'at': at,
     'author': author,
@@ -1917,15 +2160,16 @@ final class TrackerDeleteEntry extends TrackerChange {
 /// put it: «а как удалить файл из задачи?» (the owner, 2026-11-30). The
 /// helper refuses a picture the request or a comment shows.
 final class TrackerDeleteFile extends TrackerChange {
-  const TrackerDeleteFile({required this.number, required this.name});
+  const TrackerDeleteFile({required this.ref, required this.name});
 
-  final int number;
+  /// The item it is of: a routine by its key (task 426).
+  final TrackerRef ref;
   final String name;
 
   @override
   Map<String, Object?> toJson() => {
     'kind': 'delete_file',
-    'number': number,
+    ...trackerRefPayload(ref),
     'name': name,
   };
 }
@@ -2004,16 +2248,17 @@ final class TrackerAddEpic extends TrackerChange {
 
 /// A new title or body; one left null stays as it is.
 final class TrackerEdit extends TrackerChange {
-  const TrackerEdit({required this.number, this.title, this.body});
+  const TrackerEdit({required this.ref, this.title, this.body});
 
-  final int number;
+  /// The item it is of: a routine by its key (task 426).
+  final TrackerRef ref;
   final String? title;
   final String? body;
 
   @override
   Map<String, Object?> toJson() => {
     'kind': 'edit',
-    'number': number,
+    ...trackerRefPayload(ref),
     'title': ?title,
     'body': ?body,
   };
@@ -2309,14 +2554,15 @@ final class TrackerDecideOffer extends TrackerChange {
 /// sent it.
 final class TrackerDecideEdit extends TrackerChange {
   const TrackerDecideEdit({
-    required this.number,
+    required this.ref,
     required this.edit,
     required this.decision,
     required this.base,
     this.scriptPrint,
   });
 
-  final int number;
+  /// The item it is of: a routine by its key (task 426).
+  final TrackerRef ref;
   final int edit;
   final TrackerEditDecision decision;
   final String base;
@@ -2325,7 +2571,7 @@ final class TrackerDecideEdit extends TrackerChange {
   @override
   Map<String, Object?> toJson() => {
     'kind': 'decide_edit',
-    'number': number,
+    ...trackerRefPayload(ref),
     'edit': edit,
     'decision': decision.name,
     'base': base,
@@ -2403,12 +2649,13 @@ final class TrackerSetTags extends TrackerChange {
 /// The helper does not give the number out again.
 final class TrackerRemove extends TrackerChange {
   const TrackerRemove({
-    required this.number,
+    required this.ref,
     this.withTasks = false,
     this.delivered = true,
   });
 
-  final int number;
+  /// The item it is of: a routine by its key (task 426).
+  final TrackerRef ref;
   final bool withTasks;
 
   /// See [TrackerAddTask.delivered].
@@ -2417,7 +2664,7 @@ final class TrackerRemove extends TrackerChange {
   @override
   Map<String, Object?> toJson() => {
     'kind': 'remove',
-    'number': number,
+    ...trackerRefPayload(ref),
     if (withTasks) 'with_tasks': true,
     if (!delivered) 'delivered': false,
   };
@@ -2427,9 +2674,10 @@ final class TrackerRemove extends TrackerChange {
 /// task last in its epic when that is open, else last among the loose
 /// ones; an epic alone, its tasks staying in the archive. The number stays.
 final class TrackerReopen extends TrackerChange {
-  const TrackerReopen({required this.number, this.delivered = true});
+  const TrackerReopen({required this.ref, this.delivered = true});
 
-  final int number;
+  /// The item it is of: a routine by its key (task 426).
+  final TrackerRef ref;
 
   /// See [TrackerAddTask.delivered].
   final bool delivered;
@@ -2437,7 +2685,7 @@ final class TrackerReopen extends TrackerChange {
   @override
   Map<String, Object?> toJson() => {
     'kind': 'reopen',
-    'number': number,
+    ...trackerRefPayload(ref),
     if (!delivered) 'delivered': false,
   };
 }
@@ -2447,15 +2695,16 @@ final class TrackerReopen extends TrackerChange {
 /// An archived epic's tasks' rows go with it when [withTasks]; without,
 /// they stay, in no epic.
 final class TrackerForget extends TrackerChange {
-  const TrackerForget({required this.number, this.withTasks = false});
+  const TrackerForget({required this.ref, this.withTasks = false});
 
-  final int number;
+  /// The item it is of: a routine by its key (task 426).
+  final TrackerRef ref;
   final bool withTasks;
 
   @override
   Map<String, Object?> toJson() => {
     'kind': 'forget',
-    'number': number,
+    ...trackerRefPayload(ref),
     if (withTasks) 'with_tasks': true,
   };
 }
@@ -2501,7 +2750,7 @@ final class TrackerReleaseHolder extends TrackerChange {
 /// helper copies into the folder.
 final class TrackerComment extends TrackerChange {
   const TrackerComment({
-    required this.number,
+    required this.ref,
     required this.text,
     this.images = const [],
     this.files = const [],
@@ -2509,7 +2758,8 @@ final class TrackerComment extends TrackerChange {
     this.delivered = true,
   });
 
-  final int number;
+  /// The item it is of: a routine by its key (task 426).
+  final TrackerRef ref;
   final String text;
 
   /// See [TrackerAddTask.delivered].
@@ -2530,7 +2780,7 @@ final class TrackerComment extends TrackerChange {
   @override
   Map<String, Object?> toJson() => {
     'kind': 'comment',
-    'number': number,
+    ...trackerRefPayload(ref),
     'text': text,
     if (images.isNotEmpty) 'images': images,
     if (files.isNotEmpty) 'files': files,
@@ -2563,7 +2813,7 @@ final class TrackerEntryName {
 /// «редактировать комментарий», «удалять картинки из сообщения»).
 final class TrackerEditEntry extends TrackerChange {
   const TrackerEditEntry({
-    required this.number,
+    required this.ref,
     required this.entry,
     required this.at,
     required this.author,
@@ -2573,7 +2823,8 @@ final class TrackerEditEntry extends TrackerChange {
     this.files = const [],
   });
 
-  final int number;
+  /// The item it is of: a routine by its key (task 426).
+  final TrackerRef ref;
   final int entry;
   final String at;
   final String author;
@@ -2588,7 +2839,7 @@ final class TrackerEditEntry extends TrackerChange {
   @override
   Map<String, Object?> toJson() => {
     'kind': 'edit_entry',
-    'number': number,
+    ...trackerRefPayload(ref),
     'entry': entry,
     'at': at,
     'author': author,
@@ -2773,35 +3024,34 @@ final class RoutineSettingsDraft {
 /// after task [after] of the list, or last.
 final class TrackerAddRoutine extends TrackerChange {
   const TrackerAddRoutine({
+    required this.key,
     required this.title,
     required this.settings,
     this.body,
-    this.after,
-    this.slug,
   });
 
+  /// Its key (task 426): its address and its folder's name, which never
+  /// changes.
+  final String key;
   final String title;
   final String? body;
   final RoutineSettingsDraft settings;
-  final int? after;
-  final String? slug;
 
   @override
   Map<String, Object?> toJson() => {
     'kind': 'add_routine',
+    'key': key,
     'title': title,
     'body': ?body,
     'settings': settings.toJson(),
-    'after': ?after,
-    'slug': ?slug,
   };
 }
 
-/// The owner's change of periodic task [number] (task 84).
+/// The owner's change of routine [key] (task 84, by key since task 426).
 sealed class TrackerRoutineChange extends TrackerChange {
-  const TrackerRoutineChange({required this.number});
+  const TrackerRoutineChange({required this.key});
 
-  final int number;
+  final String key;
 
   /// The action the helper reads, and what goes with it.
   String get action;
@@ -2810,7 +3060,7 @@ sealed class TrackerRoutineChange extends TrackerChange {
   @override
   Map<String, Object?> toJson() => {
     'kind': 'routine',
-    'number': number,
+    'routine': key,
     'action': action,
     ...fields,
   };
@@ -2820,7 +3070,7 @@ sealed class TrackerRoutineChange extends TrackerChange {
 /// changed outside the window.
 final class TrackerRoutineSettings extends TrackerRoutineChange {
   const TrackerRoutineSettings({
-    required super.number,
+    required super.key,
     required this.settings,
     this.scriptPrint,
   });
@@ -2844,7 +3094,7 @@ final class TrackerRoutineSettings extends TrackerRoutineChange {
 /// The next run once at [next], for [reason], instead of the rule's.
 final class TrackerRoutineNextOnce extends TrackerRoutineChange {
   const TrackerRoutineNextOnce({
-    required super.number,
+    required super.key,
     required this.next,
     this.reason,
   });
@@ -2864,7 +3114,7 @@ final class TrackerRoutineNextOnce extends TrackerRoutineChange {
 
 /// No runs till [TrackerRoutineResume].
 final class TrackerRoutinePause extends TrackerRoutineChange {
-  const TrackerRoutinePause({required super.number});
+  const TrackerRoutinePause({required super.key});
 
   @override
   String get action => 'pause';
@@ -2873,7 +3123,7 @@ final class TrackerRoutinePause extends TrackerRoutineChange {
 /// Runs again, the next by the rule: after a pause, or after the condition
 /// it waited for came.
 final class TrackerRoutineResume extends TrackerRoutineChange {
-  const TrackerRoutineResume({required super.number});
+  const TrackerRoutineResume({required super.key});
 
   @override
   String get action => 'resume';
@@ -2882,7 +3132,7 @@ final class TrackerRoutineResume extends TrackerRoutineChange {
 /// Closes it, done or dropped: a run going is stopped, and it goes into the
 /// archive.
 final class TrackerRoutineClose extends TrackerRoutineChange {
-  const TrackerRoutineClose({required super.number, required this.status})
+  const TrackerRoutineClose({required super.key, required this.status})
     : assert(status == RoutineStatus.done || status == RoutineStatus.dropped);
 
   final RoutineStatus status;
@@ -2899,7 +3149,7 @@ final class TrackerRoutineClose extends TrackerRoutineChange {
 /// Allow stays as it was.
 final class TrackerRoutineOnceAt extends TrackerRoutineChange {
   const TrackerRoutineOnceAt({
-    required super.number,
+    required super.key,
     required this.rule,
     this.zone,
   });

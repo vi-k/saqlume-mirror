@@ -566,6 +566,18 @@ and this project uses
 
 ### Changed
 
+- **A routine is named by its key, not a number.** A routine no longer takes a
+  number from the tasks' count: its address is its key, `@check-mail`, which
+  names its folder, `.tracker/routines/check-mail/`, and a closed one goes
+  into the routines' own archive. The form of a new routine fills the key from
+  the title and says at once a key that does not do or is taken; the
+  **Routines** block puts the key first on the rule's line and folds the
+  closed ones under **Closed · N**. `@check-mail` in a feed or a conversation
+  is a link to its tab, tasks its runs add name it by its key, and a command
+  gets `SAQLUME_ROUTINE_KEY` and is started by `saqlume-run-routine <key>`.
+  The helper moves a project's routines apart from its tasks in one commit of
+  the tracker as it starts; a run going on goes on, and the window moves the
+  tabs and drafts of a routine to its key.
 - **One Esc brings back everything still waiting in a Conversation.**
   Decide an offer and the next tab opens immediately. Answer a picker and
   its card disappears. Each pending decision, picker answer and prompt

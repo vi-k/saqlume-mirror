@@ -137,8 +137,8 @@ class _LoadStopDialog extends StatelessWidget {
         Text(switch (run.routine) {
           final routine? =>
             run is LoadStanding
-                ? words.loadStopTaskStays(routine.number)
-                : words.loadStopTaskStep(routine.number),
+                ? words.loadStopTaskStays(routine.key)
+                : words.loadStopTaskStep(routine.key),
           null => words.loadStopSessionStays,
         }),
       ],

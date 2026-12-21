@@ -194,11 +194,16 @@ final class RoutineFormatTests: XCTestCase {
         XCTAssertEqual(RoutineFormat.line(" a\nb \n", limit: 10), "a b")
     }
 
-    func testATaskAddedByARunNamesTheRoutineTask() {
+    func testATaskAddedByARunNamesTheRoutineByKey() {
+        // By key since task 426; a number is the move's to read.
+        XCTAssertEqual(TrackerFormat.parse("---\ntitle: A\nroutine: check-mail\n---\n").routineOrigin, .of("check-mail"))
+        XCTAssertNil(TrackerFormat.parse("---\ntitle: A\nroutine: 84\n---\n").routineOrigin)
+        XCTAssertNil(TrackerFormat.parse("---\ntitle: A\nroutine: Check_Mail\n---\n").routineOrigin)
         // `routine`, and `periodic` as a build before task 393 wrote it.
         for key in ["routine", "periodic"] {
-            XCTAssertEqual(TrackerFormat.parse("---\ntitle: A\n\(key): 84\n---\n").routineOrigin, 84, key)
-            XCTAssertNil(TrackerFormat.parse("---\ntitle: A\n\(key): 0\n---\n").routineOrigin, key)
+            XCTAssertEqual(TrackerFormat.parse("---\ntitle: A\n\(key): 84\n---\n").formerRoutineOrigin, 84, key)
+            XCTAssertNil(TrackerFormat.parse("---\ntitle: A\n\(key): 0\n---\n").formerRoutineOrigin, key)
         }
+        XCTAssertNil(TrackerFormat.parse("---\ntitle: A\nroutine: check-mail\n---\n").formerRoutineOrigin)
     }
 }

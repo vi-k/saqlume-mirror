@@ -156,11 +156,13 @@ void main() {
     expect(none.accepted, isNull);
   });
 
-  test('a periodic task is read with its header and is not a task', () {
+  test('a routine is read with its header and key and is not a task', () {
     final routine = TrackerItem.fromJson(
       _row(
-        84,
+        0,
         more: {
+          'key': 'issues',
+          'folder': 'routines/issues',
           'status': null,
           'is_routine': true,
           'routine': {
@@ -172,7 +174,7 @@ void main() {
             'command': 'tool/issues.sh',
             'agent': 'claude',
             'limit': 600,
-            'run': '84-12',
+            'run': 'issues-12',
             'phase': 'command',
             'run_started': '2026-12-14T09:00:00+05:00',
             'phase_started': '2026-12-14T09:00:00+05:00',
@@ -181,18 +183,24 @@ void main() {
         },
       ),
     );
-    final added = TrackerItem.fromJson(_row(90, more: {'routine_origin': 84}));
+    final added = TrackerItem.fromJson(
+      _row(90, more: {'routine_origin': 'issues'}),
+    );
     final list = TrackerList(
       project: '/p',
       exists: true,
       revision: 1,
-      items: [routine, added, TrackerItem.fromJson(_row(91))],
+      items: [added, TrackerItem.fromJson(_row(91))],
       aliases: const {},
       notes: null,
+      routines: [routine],
     );
 
     expect(routine.isRoutine, isTrue);
     expect(routine.isTask, isFalse);
+    expect(routine.routineKey, 'issues');
+    expect(routine.ref, const TrackerRoutineKey('issues'));
+    expect(added.routineOrigin, 'issues');
     final header = routine.routine!;
     expect(header.status, RoutineStatus.open);
     expect(header.runner, RoutineRunner.commandThenAgent);
@@ -201,13 +209,14 @@ void main() {
     expect(header.next, DateTime.utc(2026, 12, 14, 4, 30));
     expect(header.command, 'tool/issues.sh');
     expect(header.limit, 600);
-    expect(header.run, '84-12');
+    expect(header.run, 'issues-12');
     expect(header.phase, RoutinePhase.command);
     expect(header.runs, 12);
     expect(list.tasksOf(null).map((item) => item.number), [90, 91]);
     expect(list.openCount(), 2, reason: 'a periodic task counts in no list');
-    expect(list.routineTasks().map((item) => item.number), [84]);
-    expect(list.tasksOfRoutine(84).map((item) => item.number), [90]);
+    expect(list.routine('issues'), same(routine));
+    expect(list.itemOf(const TrackerRoutineKey('issues')), same(routine));
+    expect(list.tasksOfRoutine('issues').map((item) => item.number), [90]);
   });
 
   test('the release fields are read, and default when the row has none', () {

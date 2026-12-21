@@ -83,9 +83,9 @@ void main() {
 
   const night = LoadRunRoutine(
     project: '/nowhere/saqlume',
-    number: 349,
+    key: 'models-full',
     title: 'Models',
-    run: '349-7',
+    run: 'models-full-7',
     away: true,
   );
 
@@ -112,11 +112,11 @@ void main() {
 
   RoutineTaskSummary nightTask({
     bool lowered = false,
-    String run = '349-7',
+    String run = 'models-full-7',
     AwayReturn? onReturn,
   }) => RoutineTaskSummary(
     project: '/nowhere/saqlume',
-    number: 349,
+    key: 'models-full',
     title: 'Models',
     status: RoutineStatus.open,
     runner: RoutineRunner.command,
@@ -223,7 +223,7 @@ void main() {
                     tasks: tasks,
                     awayReturn: awayReturn,
                     onOpenTask: (project, number) =>
-                        pressed.add('task $project #$number'),
+                        pressed.add('task $project $number'),
                     onDismissProblem: (key) => pressed.add('dismiss $key'),
                     onHover: onHover,
                     cardFor: cardFor,
@@ -295,7 +295,7 @@ void main() {
       expect(_row(tester, 'run:w1').groupLabel, 'ждут');
       // Neither «idle» nor a place's number: its name stays whole.
       expect(_row(tester, 'run:s1').tag, isNull);
-      expect(_row(tester, 'run:s1').lead, '#349');
+      expect(_row(tester, 'run:s1').lead, '@models-full');
       for (final says in [
         'пауза · 12 мин',
         'перегрев · 3 мин',
@@ -458,7 +458,7 @@ void main() {
       await pump(
         tester,
         shown,
-        tasks: [nightTask(lowered: true, run: '349-6')],
+        tasks: [nightTask(lowered: true, run: 'models-full-6')],
       );
       expect(_row(tester, 'run:t1').tag, 'простой');
     });
@@ -1090,9 +1090,9 @@ void main() {
   group('the idle class and periodic runs (task 152)', () {
     const models = LoadRunRoutine(
       project: '/nowhere/saqlume',
-      number: 152,
+      key: 'models',
       title: 'Полный уровень моделей',
-      run: '152-19',
+      run: 'models-19',
       away: true,
     );
 
@@ -1104,7 +1104,7 @@ void main() {
           holders: [
             holder(
               session: null,
-              sessionName: '#152 Полный уровень моделей',
+              sessionName: '@models Полный уровень моделей',
               label: 'models full',
               command: const ['scripts/models_full.sh'],
               idle: true,
@@ -1117,7 +1117,7 @@ void main() {
         ),
       );
       final night = _row(tester, 'run:t1');
-      expect(night.lead, '#152');
+      expect(night.lead, '@models');
       expect(night.tag, 'простой');
       expect(night.label, startsWith('Полный уровень моделей · models full'));
       expect(night.nameMark, isA<AgentMark>());
@@ -1139,8 +1139,8 @@ void main() {
       await tester.tap(row('run:w1'));
       await tester.pump();
       expect(pressed, [
-        'task /nowhere/saqlume #152',
-        'task /nowhere/saqlume #152',
+        'task /nowhere/saqlume @models',
+        'task /nowhere/saqlume @models',
       ]);
     });
 
@@ -1172,9 +1172,9 @@ void main() {
     ) async {
       const scheduled = LoadRunRoutine(
         project: '/nowhere/saqlume',
-        number: 7,
+        key: 'tools',
         title: 'Ночная сборка',
-        run: '7-3',
+        run: 'tools-3',
       );
       await pump(
         tester,
@@ -1192,15 +1192,15 @@ void main() {
       expect(
         LoadRunRoutine.tryFromJson(const {
           'project': '/p',
-          'number': 152,
+          'key': 'models',
           'title': 'Models',
-          'run': '152-3',
+          'run': 'models-3',
           'away': true,
         })?.away,
         isTrue,
       );
       expect(
-        LoadRunRoutine.tryFromJson(const {'number': 152, 'title': 'Models'})
+        LoadRunRoutine.tryFromJson(const {'key': 'models', 'title': 'Models'})
             ?.away,
         isFalse,
       );
@@ -1255,8 +1255,8 @@ void main() {
           find.descendant(of: card, matching: find.text(text));
       expect(
         inCard(
-          'Сценарий: #152 «Полный уровень моделей», '
-          'запуск 152-19',
+          'Сценарий: @models «Полный уровень моделей», '
+          'запуск models-19',
         ),
         findsOneWidget,
       );

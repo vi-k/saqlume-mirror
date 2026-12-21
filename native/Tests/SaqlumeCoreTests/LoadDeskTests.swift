@@ -454,7 +454,7 @@ final class LoadDeskTests: XCTestCase {
     /// nobody. Its waiting request is what `waitingRuns` names.
     func testARoutineRunsStopTellsEachOfItsRequestsOnce() async {
         let desk = await readyDesk()
-        let run = LoadRoutine(project: "/p", number: 152, title: "Models", run: "152-3")
+        let run = LoadRoutine(project: "/p", key: .of("models"), title: "Models", run: "152-3")
         var mine = ask("p1")
         mine.routine = run
         mine.loadClass = .idle
@@ -491,7 +491,7 @@ final class LoadDeskTests: XCTestCase {
         LoadAsk(
             label: label, command: ["models"], cwd: "/w",
             root: ProcessIdentity(pid: pid, startTime: 1, uid: 501), loadClass: .idle,
-            routine: run.map { LoadRoutine(project: "/p", number: 1, title: "t", run: $0, away: true) },
+            routine: run.map { LoadRoutine(project: "/p", key: .of("tools"), title: "t", run: $0, away: true) },
             pauses: true, keeper: ProcessIdentity(pid: pid + 1, startTime: 1, uid: 501))
     }
 
@@ -651,7 +651,7 @@ final class LoadDeskTests: XCTestCase {
         let token = HandTokens.name(1)
         await desk.locked(token, connection: one)
         let hand = await desk.pause(token, true)
-        XCTAssertEqual(hand, .routine(LoadRoutine(project: "/p", number: 1, title: "t", run: "1-1", away: true)))
+        XCTAssertEqual(hand, .routine(LoadRoutine(project: "/p", key: .of("tools"), title: "t", run: "1-1", away: true)))
         await desk.setRun(run, LoadRunWord(reasons: [.hot], idle: true))
         await freeze(desk)
         await desk.parked(token, connection: one)

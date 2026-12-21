@@ -866,7 +866,7 @@ void main() {
           home: Material(
             child: TrackerTaskView(
               project: _project,
-              number: row['number']! as int,
+              ref: TrackerNumber(row['number']! as int),
               book: book,
               links: _links,
               onOpenTask: onOpenTask,
@@ -1005,7 +1005,7 @@ void main() {
         item: _task13(offers: const []),
         entries: longFeed().skip(1).toList(),
       );
-      final tab = trackerTabPath(_project, 13);
+      final tab = trackerTabPath(_project, TrackerNumber(13));
       helper.hold('tracker_task');
       helper.reply('tracker_change', _list([_task13()], rev: 2));
       helper.reply('tracker_task', {
@@ -1018,7 +1018,7 @@ void main() {
       await tester.runAsync(
         () => book.change(
           _project,
-          const TrackerComment(number: 13, text: 'Something'),
+          const TrackerComment(ref: TrackerNumber(13), text: 'Something'),
         ),
       );
       book.askOffers(tab);
@@ -1077,7 +1077,7 @@ void main() {
       tester,
     ) async {
       final book = await pumpTab(tester, entries: longFeed());
-      final tab = trackerTabPath(_project, 13);
+      final tab = trackerTabPath(_project, TrackerNumber(13));
       helper.hold('tracker_task');
       book.askOffers(tab);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1145,7 +1145,7 @@ void main() {
     testWidgets('a tab its offers were asked of opens at the first open '
         'offer, and the ask is spent', (tester) async {
       final book = await pumpTab(tester, entries: longFeed());
-      final tab = trackerTabPath(_project, 13);
+      final tab = trackerTabPath(_project, TrackerNumber(13));
       // The tab is up: its pill pressed on a row asks it again.
       book.askOffers(tab);
       await tester.pumpAndSettle();
@@ -1377,8 +1377,8 @@ void main() {
     ) async {
       final opened = <int>[];
       final elsewhere = <(String, int)>[];
-      _links.trackerItem = (project, number) =>
-          elsewhere.add((project, number));
+      _links.trackerItem = (project, item) =>
+          elsewhere.add((project, item.number!));
       addTearDown(() => _links.trackerItem = null);
       final book = await pumpTab(tester, onOpenTask: opened.add);
       // The answer is the list too: the other project has a key of its

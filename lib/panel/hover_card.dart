@@ -25,7 +25,8 @@ import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import 'blocks/agent_marks.dart';
 import 'blocks/agents_block.dart';
-import 'blocks/load_desk_block.dart' show loadCores, loadMemory, loadShareMemory;
+import 'blocks/load_desk_block.dart'
+    show loadCores, loadMemory, loadShareMemory;
 import 'blocks/session_sections.dart' show sessionNameColour;
 import 'blocks/vendor_mark.dart';
 import 'compact_block.dart';
@@ -2809,7 +2810,7 @@ class LoadRunHoverCard extends StatelessWidget {
           switch (run.routine) {
             final routine? => line(
               words.loadCardRoutine(
-                routine.number,
+                routine.key,
                 routine.title,
                 routine.run ?? '',
               ),

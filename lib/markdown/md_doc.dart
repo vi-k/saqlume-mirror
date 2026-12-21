@@ -90,9 +90,13 @@ final class MdNode {
 /// are equal when their [key]s are: what [target] and [at] know, as a
 /// value.
 final class MdNumberLinks {
-  const MdNumberLinks(this.target, {required this.key, this.at});
+  const MdNumberLinks(this.target, {required this.key, this.at, this.routine});
 
   final String? Function(int number) target;
+
+  /// The address of the routine written `@key`, or null for a word that
+  /// names none (task 426). None: no `@` links.
+  final String? Function(String key)? routine;
 
   /// Whether a number at this offset of the text may link: the words of
   /// the page's own, not a quote of the owner's (codex's review of task
@@ -646,6 +650,7 @@ final class _Reader {
     return MdNumberLinks(
       given.target,
       key: given.key,
+      routine: given.routine,
       at: (source) =>
           (at?.call(source) ?? true) &&
           !comments.any(

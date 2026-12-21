@@ -30,6 +30,9 @@ available:
 - `xdg-utils` (`xdg-open`, `xdg-mime`), to open links, files and code editors.
 - The KDE desktop portal (`xdg-desktop-portal-kde`), for agent screenshots.
 - KWallet, through the Secret Service, to keep the Telegram token.
+- Qt 6 WebEngine (`qt6-qtwebengine` on Fedora, `qt6-webengine` on Arch and
+  openSUSE, `libqt6webenginewidgets6` on Debian and Ubuntu), to show HTML files
+  in a tab of the window. Without it they open in your browser.
 
 saqlume has been tried on Fedora 45 KDE Plasma Desktop. It is built to run on
 any distribution with Plasma 6, but nothing else has been tried yet.
@@ -87,7 +90,6 @@ afterwards.
 - **Keeping awake.** saqlume keeps the computer from sleeping while agents
   work, through Plasma's power management; the screen still turns off. Keeping
   a closed laptop awake is not there yet.
-- **HTML pages open in your browser**, not in a tab of the window.
 - **Emulators have no Show button**: the window cannot raise another program's
   window under Wayland.
 - **The menu bar sits under the window's title**, and the right panel's tabs

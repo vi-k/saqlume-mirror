@@ -269,6 +269,12 @@ abstract interface class ConversationTasks implements Listenable {
 
   /// Opens task [number]'s tab.
   void open(int number);
+
+  /// Whether the tracker has a routine of [key], live or closed (task 426).
+  bool knowsRoutine(String key);
+
+  /// Opens the tab of the routine of [key].
+  void openRoutine(String key);
 }
 
 class _ConversationViewState extends State<ConversationView> {
@@ -770,6 +776,8 @@ class _ConversationViewState extends State<ConversationView> {
       final known? => MdNumberLinks(
         (number) =>
             tasks.titleOf(number) == null ? null : trackerTaskAddress(number),
+        routine: (key) =>
+            tasks.knowsRoutine(key) ? trackerRoutineAddress(key) : null,
         at: _numberedAt(_madeNumbered),
         key: (tasks, known, page),
       ),
@@ -2389,10 +2397,14 @@ class _ConversationViewState extends State<ConversationView> {
     findsUp: true,
     ownsAddress: widget.trackerTasks == null
         ? null
-        : (address) => trackerTaskOfAddress(address) != null,
+        : (address) =>
+              trackerTaskOfAddress(address) != null ||
+              trackerRoutineOfAddress(address) != null,
     onAddress: (address) {
       if (trackerTaskOfAddress(address) case final number?) {
         widget.trackerTasks?.open(number);
+      } else if (trackerRoutineOfAddress(address) case final key?) {
+        widget.trackerTasks?.openRoutine(key);
       }
     },
     chosen: widget.chosen,

@@ -1,1 +1,1 @@
-{"protocol_version":1,"request_id":"req-e4","type":"set_edit","payload":{"task":84,"edit":2,"decision":"accept","quote":"бери правку"}}
+{"protocol_version":1,"request_id":"req-e4","type":"set_edit","payload":{"edit":2,"decision":"accept","quote":"бери правку","routine":"mail"}}

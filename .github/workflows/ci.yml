@@ -170,6 +170,13 @@ jobs:
           flutter pub get
           flutter analyze
 
+      # The html tab's compositor (task 410); its cases run in window-linux.
+      - name: wayland_native_view fork analyze
+        working-directory: packages/wayland_native_view
+        run: |
+          flutter pub get
+          flutter analyze
+
       # A golden that reaches Linux fails by asking for the tag rather than by
       # comparing pixels (test/support/rounding_golden_comparator.dart), so
       # there is no picture to keep; what a failure here leaves is its log.
@@ -205,6 +212,32 @@ jobs:
 
       - name: Swift build and tests
         run: su builder -c "cd '${GITHUB_WORKSPACE}' && scripts/check-linux.sh"
+
+  # The window's own native code on Linux (task 410): the html tab's nested
+  # compositor, built as the window builds it and tested by its own cases.
+  window-linux:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: What the window's build needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build \
+            pkg-config libgtk-3-dev libwayland-dev libxkbcommon-dev libpixman-1-dev \
+            libepoxy-dev libegl-dev qt6-base-dev
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Window checks
+        run: scripts/check-linux-window.sh
 
   # The helper as Linux ships it (task 109): one static binary against musl,
   # then every role started on an Alpine with nothing of Swift.

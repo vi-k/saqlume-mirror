@@ -1,1 +1,1 @@
-{"protocol_version":1,"request_id":"req-pa","type":"periodic_announced","payload":{"project":"/Users/owner/dev/app","number":84,"ids":["84-216"],"through":"84-219"}}
+{"protocol_version":1,"request_id":"req-pa","type":"periodic_announced","payload":{"project":"/Users/owner/dev/app","ids":["mail-216"],"through":"mail-219","routine":"mail"}}

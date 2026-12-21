@@ -137,11 +137,11 @@ void main() {
   /// The one line of task [number] whose words [has] takes.
   RenderParagraph lineOf(
     WidgetTester tester,
-    int number,
+    String key,
     bool Function(String said) has,
   ) {
     final line = find.descendant(
-      of: find.byKey(ValueKey('tracker-periodic-$number')),
+      of: find.byKey(ValueKey('tracker-periodic-$key')),
       matching: find.byWidgetPredicate(
         (widget) => widget is RichText && has(widget.text.toPlainText()),
       ),
@@ -177,7 +177,7 @@ void main() {
               final (index, (:rule, :lowered, :by)) = entry;
               return RoutineTaskSummary(
                 project: project,
-                number: index + 1,
+                key: 'r${index + 1}',
                 title: 'The full tier of the models while away',
                 status: RoutineStatus.open,
                 runner: RoutineRunner.command,
@@ -194,7 +194,7 @@ void main() {
             final note = routineRunNote(words, task)!;
             final drawn = lineOf(
               tester,
-              task.number,
+              task.key,
               (said) => said.endsWith(note),
             );
             expect(
@@ -203,6 +203,48 @@ void main() {
               reason: drawn.text.toPlainText(),
             );
           }
+        },
+      );
+    });
+
+    // Task 426, choice B of question 8: the key is the first words of the
+    // rule's line; one of 40 characters takes the rule's words behind «…»,
+    // and what stands after them stays whole.
+    testWidgets('a key of 40 characters opens the line, and why the run '
+        'stands is whole in a 260 point panel, $language', (tester) async {
+      final now = DateTime.utc(2026, 12, 15, 9);
+      final words = lookupAppLocalizations(Locale(language));
+      const key = 'the-full-tier-of-the-models-while-away-1';
+      expect(key.length, 40);
+      await inNarrowPanel(
+        tester,
+        language,
+        now,
+        (project) => [
+          RoutineTaskSummary(
+            project: project,
+            key: key,
+            title: 'The full tier of the models while away',
+            status: RoutineStatus.open,
+            runner: RoutineRunner.command,
+            rule: 'every 10m',
+            when: 'away',
+            phase: RoutinePhase.command,
+            run: '$key-1',
+            paused: RoutinePause(by: const [LoadPauseBy.hot], since: now),
+          ),
+        ],
+        (tasks) {
+          final note = routineRunNote(words, tasks.single)!;
+          final tail = lineOf(tester, key, (said) => said.endsWith(note));
+          expect(
+            tail.didExceedMaxLines,
+            isFalse,
+            reason: tail.text.toPlainText(),
+          );
+          final head = lineOf(tester, key, (said) => said.startsWith('@'));
+          expect(head.text.toPlainText(), startsWith('@$key · '));
+          expect(head.didExceedMaxLines, isTrue, reason: 'cut by «…»');
         },
       );
     });
@@ -217,7 +259,7 @@ void main() {
         (project) => [
           RoutineTaskSummary(
             project: project,
-            number: 1,
+            key: 'mail',
             title: 'Report',
             status: RoutineStatus.open,
             runner: RoutineRunner.command,
@@ -226,22 +268,16 @@ void main() {
           ),
         ],
         (_) {
-          final drawn = lineOf(tester, 1, (said) => said.contains('31'));
-          final said = drawn.text.toPlainText();
-          // What an ellipsis after the day needs is no more than the line has.
-          final painter = TextPainter(
-            text: TextSpan(
-              text: '${said.substring(0, said.indexOf('28') + 2)}…',
-              style: drawn.text.style,
-            ),
-            textDirection: TextDirection.ltr,
-          )..layout();
+          // The day stands whole after the rule, which «…» cuts first
+          // (task 426: the key before the rule leaves it less room).
+          final day = lineOf(tester, 'mail', (said) => said.contains('28'));
           expect(
-            painter.width,
-            lessThanOrEqualTo(drawn.constraints.maxWidth),
-            reason: said,
+            day.didExceedMaxLines,
+            isFalse,
+            reason: day.text.toPlainText(),
           );
-          painter.dispose();
+          final head = lineOf(tester, 'mail', (said) => said.startsWith('@'));
+          expect(head.text.toPlainText(), startsWith('@mail · '));
         },
       );
     });

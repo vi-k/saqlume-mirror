@@ -39,7 +39,12 @@ import 'package:saqlume/markdown/md_find_bar.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/tracker/tracker_answer.dart' show TrackerAnswerTyped;
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerChange, TrackerEditDecision, TrackerOfferDecision;
+    show
+        TrackerChange,
+        TrackerEditDecision,
+        TrackerNumber,
+        TrackerOfferDecision,
+        TrackerRef;
 import 'package:saqlume/tracker/tracker_offers.dart' show TrackerOffer;
 import 'package:saqlume/tracker/tracker_questions.dart' show TrackerQuestion;
 import 'package:saqlume/tracker/tracker_session_offers.dart';
@@ -1842,7 +1847,7 @@ void main() {
       });
       SessionOffer offer(int item, String text) => SessionOffer(
         project: '/Users/owner/dev/app',
-        item: item,
+        item: TrackerNumber(item),
         itemTitle: 'Task $item',
         offer: 1,
         note: TrackerOffer(
@@ -1907,7 +1912,7 @@ void main() {
             offers: _Offers(const [
               SessionOffer(
                 project: '/app',
-                item: 330,
+                item: TrackerNumber(330),
                 itemTitle: 'Esc',
                 offer: 2,
                 kind: SessionOfferKind.question,
@@ -3919,7 +3924,7 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
       TrackerAnswerTyped(changes: this, read: () => '', keep: (_) {});
 
   @override
-  void open(String project, int item) {}
+  void open(String project, TrackerRef item) {}
 }
 
 /// A PNG of one pixel: a picture pasted.

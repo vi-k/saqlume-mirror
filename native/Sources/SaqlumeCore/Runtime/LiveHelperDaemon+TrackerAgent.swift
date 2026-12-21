@@ -25,10 +25,27 @@ extension LiveHelperDaemon {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index, routine: true)
-        let own = trackerOwnSession(of: target.number, in: place.index)
+        // A routine's feed (task 426): another session than the one of its
+        // run is marked so, as on a task.
+        if case let .routine(key) = target {
+            let session = place.index.routine(key)?.session
+            let foreign = session.map { $0.lowercased() != agent.holder.lowercased() } ?? true
+            let written = try await agentWrite(
+                .routineFeed(
+                    key: key,
+                    change: .post(number: TrackerDesk.routineFeedNumber, by: agent, text: text, foreign: foreign)),
+                number: nil, routine: key, place: place)
+            return HelperRouteResponse(type: "tracker_posted", payload: [
+                "routine": .string(key.value),
+                "folder": .string(written.folder),
+                "entries": .number(Double(written.doc.entries.count)),
+            ])
+        }
+        let number = try Self.numbered(target)
+        let own = trackerOwnSession(of: number, in: place.index)
         let foreign = own.map { !isCaller($0, agent) } ?? true
         let written = try await agentWrite(
-            .post(number: target.number, by: agent, text: text, foreign: foreign), number: target.number,
+            .post(number: number, by: agent, text: text, foreign: foreign), number: number,
             place: place
         )
         if foreign, let own {
@@ -55,7 +72,7 @@ extension LiveHelperDaemon {
         outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, composition: [Int]? = nil,
         context: RequestContext
     ) async throws -> HelperRouteResponse {
-        let number = target.number
+        let number = try Self.numbered(target)
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
@@ -170,7 +187,7 @@ extension LiveHelperDaemon {
         _ target: TrackerTarget, stage: String, skip: String?, rework: Bool = false,
         outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, context: RequestContext
     ) async throws -> HelperRouteResponse {
-        let number = target.number
+        let number = try Self.numbered(target)
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
@@ -518,7 +535,7 @@ extension LiveHelperDaemon {
     func addTask(
         epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil,
-        routine: Int? = nil, context: RequestContext
+        routine: RoutineKey? = nil, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context, project: project)
@@ -558,10 +575,11 @@ extension LiveHelperDaemon {
     /// goes into the task's folder as `run.sh`, the command running it when
     /// the session names none (question 20).
     func addRoutineTask(
-        title: String, text: String?, slug: String?, settings: RoutineSettings, script: String? = nil,
-        quote: String?, alone: Bool, context: RequestContext
+        key: String?, title: String, text: String?, slug: String?, settings: RoutineSettings,
+        script: String? = nil, quote: String?, alone: Bool, context: RequestContext
     ) async throws -> HelperRouteResponse {
-        guard alone else { throw TrackerRefusal.badRoutine("routine_schedule_alone") }
+        guard alone, slug == nil else { throw TrackerRefusal.badRoutine("routine_schedule_alone") }
+        guard let key else { throw TrackerRefusal.badRoutine("routine_key_needed") }
         var settings = settings
         if script != nil, (settings.command ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
             settings.command = RoutineFormat.scriptCommand
@@ -571,17 +589,17 @@ extension LiveHelperDaemon {
         let heard = ownersPrompts(heardBy: agent.holder, process: agent.process)
         let written = try await agentWrite(
             .agentAddRoutine(
-                title: title, body: text, slug: slug, settings: settings, by: agent, quote: quote,
+                key: key, title: title, body: text, settings: settings, by: agent, quote: quote,
                 heard: heard, script: script),
-            number: nil, place: place)
-        if settings.runner != .agent {
-            await routineDesk()?.awaitAllow(project: written.index.project, number: written.item.number)
+            number: nil, routine: RoutineKey(key), place: place)
+        let made = written.item.routineKey ?? RoutineKey(key)
+        if settings.runner != .agent, let made {
+            await routineDesk()?.awaitAllow(project: written.index.project, routineKey: made)
         }
         await noteRoutineSummary()
         return HelperRouteResponse(type: "tracker_added", payload: [
-            "number": .number(Double(written.item.number)),
+            "routine": made.map { .string($0.value) } ?? .null,
             "folder": .string(written.folder),
-            "routine": .bool(true),
             "awaits_allow": .bool(settings.runner != .agent),
         ])
     }
@@ -727,7 +745,7 @@ extension LiveHelperDaemon {
     func setRequest(
         _ target: TrackerTarget, text: String, reason: String, context: RequestContext
     ) async throws -> HelperRouteResponse {
-        let number = target.number
+        let number = try Self.numbered(target)
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
@@ -765,7 +783,7 @@ extension LiveHelperDaemon {
     ) async throws -> HelperRouteResponse {
         if let field = unfit.first { throw TrackerRefusal.offerLineUnfit(field) }
         guard let verdict, let advice else { throw TrackerRefusal.noVerdict }
-        let number = target.number
+        let number = try Self.numbered(target)
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
@@ -830,10 +848,11 @@ extension LiveHelperDaemon {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
-        let held = try await heldElsewhere(target.number, by: agent, place: place)
+        let number = try Self.numbered(target)
+        let held = try await heldElsewhere(number, by: agent, place: place)
         let written = try await agentWrite(
-            .agentAsk(number: target.number, by: agent, question: question, optional: optional, expecting: held),
-            number: target.number, place: place)
+            .agentAsk(number: number, by: agent, question: question, optional: optional, expecting: held),
+            number: number, place: place)
         return HelperRouteResponse(type: "tracker_asked", payload: [
             "number": .number(Double(written.item.number)),
             "question": .number(Double(written.doc.offers.keys.max() ?? 0)),
@@ -862,10 +881,11 @@ extension LiveHelperDaemon {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
-        let held = try await heldElsewhere(target.number, by: agent, place: place)
+        let number = try Self.numbered(target)
+        let held = try await heldElsewhere(number, by: agent, place: place)
         let written = try await agentWrite(
-            .agentEndQuestion(number: target.number, by: agent, offer: question, end: end, expecting: held),
-            number: target.number, place: place)
+            .agentEndQuestion(number: number, by: agent, offer: question, end: end, expecting: held),
+            number: number, place: place)
         return HelperRouteResponse(type: "tracker_question", payload: [
             "number": .number(Double(written.item.number)),
             "question": .number(Double(question)),
@@ -886,16 +906,17 @@ extension LiveHelperDaemon {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
-        let held = try await heldElsewhere(target.number, by: agent, place: place)
-        let key = TrackerOfferKey(project: place.index.project, number: target.number, offer: offer)
+        let number = try Self.numbered(target)
+        let held = try await heldElsewhere(number, by: agent, place: place)
+        let key = TrackerOfferKey(project: place.index.project, number: number, offer: offer)
         guard trackerState.decidingOffers.insert(key).inserted else {
-            throw TrackerRefusal.offerDecided(target.number, offer)
+            throw TrackerRefusal.offerDecided(number, offer)
         }
         defer { trackerState.decidingOffers.remove(key) }
         let written = try await agentWrite(
             .agentDecideOffer(
-                number: target.number, by: agent, offer: offer, task: added, quote: quote, expecting: held),
-            number: target.number, place: place)
+                number: number, by: agent, offer: offer, task: added, quote: quote, expecting: held),
+            number: number, place: place)
         let decision = written.doc.entries.compactMap(TrackerFormat.offerDecision(in:)).last { $0.offer == offer }
         return HelperRouteResponse(type: "tracker_offer", payload: [
             "number": .number(Double(written.item.number)),
@@ -911,19 +932,18 @@ extension LiveHelperDaemon {
     /// session of the project proposes one, holding the task or not. The
     /// answer names the edit and the one it replaced.
     func proposeEdit(
-        task number: Int, proposal: RoutineEditProposal, unfit: [String], context: RequestContext
+        routine key: RoutineKey, proposal: RoutineEditProposal, unfit: [String], context: RequestContext
     ) async throws -> HelperRouteResponse {
         if let field = unfit.first { throw TrackerRefusal.offerLineUnfit(field) }
         guard proposal.verdict != nil, proposal.recommend != nil else { throw TrackerRefusal.noVerdict }
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
-        try Self.check(.task(number), in: place.index, routine: true)
-        guard place.index.item(number)?.isRoutine == true else { throw TrackerRefusal.notRoutine(number) }
+        try Self.check(.routine(key), in: place.index, routine: true)
         let written = try await agentWrite(
-            .agentProposeEdit(number: number, by: agent, proposal: proposal), number: number, place: place)
+            .agentProposeEdit(key: key, by: agent, proposal: proposal), number: nil, routine: key, place: place)
         let edit = written.doc.openEdit ?? 0
         var payload: [String: JSONValue] = [
-            "number": .number(Double(number)), "edit": .number(Double(edit)),
+            "routine": .string(key.value), "edit": .number(Double(edit)),
         ]
         let replaced = written.doc.entries.compactMap(RoutineEdits.end(in:)).last {
             $0.end == .replaced(by: edit)
@@ -938,27 +958,22 @@ extension LiveHelperDaemon {
     /// edit (task 334). While the owner's press on the same edit is on its
     /// way it is refused as decided, as `set_offer`.
     func setEdit(
-        task number: Int, edit: Int, decision: RoutineEditDecision, quote: String, context: RequestContext
+        routine key: RoutineKey, edit: Int, decision: RoutineEditDecision, quote: String, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
-        try Self.check(.task(number), in: place.index, routine: true)
-        let key = TrackerOfferKey(project: place.index.project, number: number, offer: edit)
-        guard trackerState.decidingOffers.insert(key).inserted else {
-            throw TrackerRefusal.offerDecided(number, edit)
-        }
-        defer { trackerState.decidingOffers.remove(key) }
+        try Self.check(.routine(key), in: place.index, routine: true)
         let written = try await agentWrite(
             .agentSetEdit(
-                number: number, by: agent, edit: edit, decision: decision, quote: quote,
+                key: key, by: agent, edit: edit, decision: decision, quote: quote,
                 heard: heardPrompts(heardBy: agent.holder, process: agent.process)),
-            number: number, place: place)
+            number: nil, routine: key, place: place)
         // No runner, command or script is accepted on words: the schedule
         // alone is read again.
-        if decision == .accept { await routineDesk()?.rearm(project: place.index.project, number: number) }
+        if decision == .accept { await routineDesk()?.rearm(project: place.index.project, routineKey: key) }
         await noteRoutineSummary()
         return HelperRouteResponse(type: "tracker_edit", payload: [
-            "number": .number(Double(number)), "edit": .number(Double(edit)),
+            "routine": .string(key.value), "edit": .number(Double(edit)),
             "state": .string((written.doc.offers[edit] ?? decision.state).rawValue),
         ])
     }
@@ -976,28 +991,34 @@ extension LiveHelperDaemon {
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context, project: project)
+        // Another project's routine is none of the session's (task 426).
+        if place.from != nil, case let .routine(key) = target { throw TrackerRefusal.routineOwnerOnly(key) }
         if place.from == nil {
             try Self.check(target, in: place.index, routine: true)
         } else if (try? Self.check(target, in: place.index, routine: true)) == nil {
-            throw TrackerRefusal.notYours(target.number)
+            throw TrackerRefusal.notYours(target.number ?? 0)
         }
         var source = source
         if case let .copy(path) = source {
             guard let own = place.own else { throw TrackerRefusal.outsideProject }
             source = .copy(path: try Self.projectFile(path, in: own))
         }
+        let key: RoutineKey? = if case let .routine(key) = target { key } else { nil }
+        let put = TrackerChange.putFile(
+            number: target.number ?? TrackerDesk.routineFeedNumber, by: agent, name: name, source: source,
+            fromAnotherProject: place.from != nil)
         let written = try await agentWrite(
-            .putFile(
-                number: target.number, by: agent, name: name, source: source,
-                fromAnotherProject: place.from != nil),
-            number: target.number, place: place
-        )
+            key.map { .routineFeed(key: $0, change: put) } ?? put, number: target.number, routine: key,
+            place: place)
         // The name the file got: the last the header lists.
         let given = written.doc.agentFiles.last ?? name
-        return HelperRouteResponse(type: "tracker_file_put", payload: [
-            "number": .number(Double(written.item.number)),
-            "path": .string(written.folder + "/" + given),
-        ])
+        var payload: [String: JSONValue] = ["path": .string(written.folder + "/" + given)]
+        if let key {
+            payload["routine"] = .string(key.value)
+        } else {
+            payload["number"] = .number(Double(written.item.number))
+        }
+        return HelperRouteResponse(type: "tracker_file_put", payload: payload)
     }
 
     /// Who writes: the caller's session, as the lease names it, signed with
@@ -1130,25 +1151,38 @@ extension LiveHelperDaemon {
     /// owner's to change (task 84): a session writes in its feed and its
     /// files, [periodic], and nothing else.
     private static func check(_ target: TrackerTarget, in index: TrackerIndex, routine: Bool = false) throws {
-        guard let item = index.item(target.number) else {
-            if let row = index.archive?.row(target.number) {
+        if case let .routine(key) = target {
+            guard routine else { throw TrackerRefusal.routineOwnerOnly(key) }
+            guard index.routine(key) != nil else { throw TrackerRefusal.notRoutine(key) }
+            return
+        }
+        let number = try numbered(target)
+        guard let item = index.item(number) else {
+            if let row = index.archive?.row(number) {
                 switch (target, row.kind == .release) {
-                case (.release, true): throw TrackerRefusal.releaseClosed(target.number)
-                case (.release, false), (_, true): throw TrackerRefusal.noSuchItem(target.number)
-                default: throw TrackerRefusal.archived(target.number)
+                case (.release, true): throw TrackerRefusal.releaseClosed(number)
+                case (.release, false), (_, true): throw TrackerRefusal.noSuchItem(number)
+                default: throw TrackerRefusal.archived(number)
                 }
             }
-            throw TrackerRefusal.noSuchItem(target.number)
+            throw TrackerRefusal.noSuchItem(number)
         }
         switch target {
-        case .task, .epic: if item.isRelease { throw TrackerRefusal.noSuchItem(target.number) }
-        case .release: if !item.isRelease { throw TrackerRefusal.noSuchItem(target.number) }
+        case .task: if item.isRelease || item.isEpic { throw item.isEpic ? TrackerRefusal.isAnEpic(number) : TrackerRefusal.noSuchItem(number) }
+        case .epic:
+            if item.isRelease { throw TrackerRefusal.noSuchItem(number) }
+            if !item.isEpic { throw TrackerRefusal.notAnEpic(number) }
+        case .release: if !item.isRelease { throw TrackerRefusal.noSuchItem(number) }
+        case .routine: break
         }
-        if item.isRoutine, !routine { throw TrackerRefusal.routineOwnerOnly(target.number) }
+    }
+
+    /// The number of a task, an epic or a release; a routine is the owner's
+    /// to change but for its feed and files (task 84, 426).
+    static func numbered(_ target: TrackerTarget) throws -> Int {
         switch target {
-        case .task: if item.isEpic { throw TrackerRefusal.isAnEpic(target.number) }
-        case .epic: if !item.isEpic { throw TrackerRefusal.notAnEpic(target.number) }
-        case .release: break
+        case let .task(number), let .epic(number), let .release(number): number
+        case let .routine(key): throw TrackerRefusal.routineOwnerOnly(key)
         }
     }
 
@@ -1221,11 +1255,12 @@ extension LiveHelperDaemon {
     /// the first addressed to it, is its answer, kept as `answer` and not
     /// told.
     private func agentWrite(
-        _ change: TrackerChange, number: Int?, place: AgentTrackerPlace, answering: TrackerAgent? = nil,
-        standing: ((_ before: TrackerIndex, _ after: TrackerIndex) -> Void)? = nil
+        _ change: TrackerChange, number: Int?, routine: RoutineKey? = nil, place: AgentTrackerPlace,
+        answering: TrackerAgent? = nil, standing: ((_ before: TrackerIndex, _ after: TrackerIndex) -> Void)? = nil
     ) async throws -> TrackerAgentWrite {
         await trackerState.beforeAgentWrite?()
-        let (outcome, events, before, after) = await place.desk.attemptingForAgent(change, number: number)
+        let (outcome, events, before, after) = await place.desk.attemptingForAgent(
+            change, number: number, routine: routine)
         standing?(before, after)
         let written: TrackerAgentWrite
         do {
@@ -1541,14 +1576,16 @@ extension TrackerDesk {
     /// empty one.
     /// An item the change took into the archive is the one it took; one
     /// archived before, since the session's check, is refused as archived.
-    func applyingForAgent(_ change: TrackerChange, number: Int?) throws -> TrackerAgentWrite {
+    func applyingForAgent(_ change: TrackerChange, number: Int?, routine: RoutineKey? = nil) throws
+        -> TrackerAgentWrite
+    {
         rescan()
-        return try applyingForAgent(change, number: number, before: index())
+        return try applyingForAgent(change, number: number, routine: routine, before: index())
     }
 
     /// `applyingForAgent` on the list [before] the turn has just read.
     private func applyingForAgent(
-        _ change: TrackerChange, number: Int?, before: TrackerIndex
+        _ change: TrackerChange, number: Int?, routine: RoutineKey? = nil, before: TrackerIndex
     ) throws -> TrackerAgentWrite {
         let index: TrackerIndex
         let revision: Int
@@ -1557,7 +1594,9 @@ extension TrackerDesk {
         } catch TrackerRefusal.noSuchItem(let missing) where current.archive?.row(missing) != nil {
             throw TrackerRefusal.archived(missing)
         }
-        let live = (number ?? lastMade).flatMap { index.item($0) }
+        // A routine by its key (task 426); a new one, by the key it was made
+        // under.
+        let live = routine.map { index.routine($0) } ?? (number ?? lastMade).flatMap { index.item($0) }
         let taken = live == nil ? number.flatMap { number in lastArchived?.items.first { $0.number == number } } : nil
         guard let item = live ?? taken else { throw TrackerRefusal.noSuchItem(number ?? 0) }
         let folder = index.project + "/" + TrackerScan.folderName + "/" + item.folder
@@ -1581,7 +1620,7 @@ extension TrackerDesk {
     /// the same turn (`attempting`). A change git refused stands on the disk,
     /// and the list after has it.
     func attemptingForAgent(
-        _ change: TrackerChange, number: Int?
+        _ change: TrackerChange, number: Int?, routine: RoutineKey? = nil
     ) -> (
         outcome: Result<TrackerAgentWrite, Error>, events: [TrackerStageEvent],
         before: TrackerIndex, after: TrackerIndex
@@ -1589,7 +1628,7 @@ extension TrackerDesk {
         rescan()
         let before = index()
         do {
-            let written = try applyingForAgent(change, number: number, before: before)
+            let written = try applyingForAgent(change, number: number, routine: routine, before: before)
             return (.success(written), written.events, before, written.index)
         } catch {
             return (.failure(error), lastEvents, before, index())

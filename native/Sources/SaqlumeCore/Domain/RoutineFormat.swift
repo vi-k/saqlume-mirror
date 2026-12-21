@@ -47,7 +47,15 @@ enum RoutineFormat {
     /// The shortest and the longest limit the owner may set.
     static let limitRange = 60...(24 * 3600)
 
-    /// The count of run [id], `<number>-<count>`; nil for anything else.
+    /// The base of run [id], `<key>-<count>` (task 426) or `<number>-<count>`
+    /// of a run that began before it: what comes before the last dash; nil
+    /// for an id without a count.
+    static func runBase(_ id: String) -> String? {
+        guard runCount(id) != nil, let dash = id.lastIndex(of: "-"), dash > id.startIndex else { return nil }
+        return String(id[..<dash])
+    }
+
+    /// The count of run [id], `<key>-<count>`; nil for anything else.
     static func runCount(_ id: String) -> Int? {
         guard let dash = id.lastIndex(of: "-"), let count = Int(id[id.index(after: dash)...]), count > 0
         else { return nil }
@@ -432,9 +440,14 @@ extension TrackerDocument {
     }
     /// How many runs the task has had: the counter of their ids.
     var routineRuns: Int { nonEmpty("runs").flatMap { Int($0) }.map { max(0, $0) } ?? 0 }
-    /// A task added by a routine's run: that routine's number, under
-    /// `periodic` before task 393.
-    var routineOrigin: Int? {
+    /// A task added by a routine's run: that routine's key (task 426). A
+    /// number, as a build before wrote it, reads as none: the move of
+    /// routines apart rewrites it (`formerRoutineOrigin`).
+    var routineOrigin: RoutineKey? { nonEmpty("routine").flatMap(RoutineKey.init) }
+    /// The number of the routine whose run added the task, as a build
+    /// before task 426 wrote it: `routine`, under `periodic` before task
+    /// 393. Only the move reads it.
+    var formerRoutineOrigin: Int? {
         (nonEmpty("routine") ?? nonEmpty("periodic")).flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
     }
 }

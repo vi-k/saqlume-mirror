@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:io' show FileStat, FileSystemEntityType, Platform;
 
 import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show PipelineOwner, RenderProxyBox;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, RenderParagraph;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -318,19 +320,19 @@ class _CompactPanelState extends State<CompactPanel>
   String? _hoveredSection;
   WidgetBuilder? _sectionCard;
 
-  /// The side's blocks as they stand, each by its kind: the card open
-  /// beside a row finds its block among them.
-  final _blockBoxes = <CompactBlockKind, RenderBox>{};
+  /// The boxes the card's row stands in, the smallest — the row's own —
+  /// first, each with where the row stands in it. The side lays itself out
+  /// anew on every change of a block's size (task 427), and the card goes
+  /// with its row: «Ряд сдвинулся — карточка переезжает вместе с ним. Ряд
+  /// ушёл из виду, срезанный краем блока, — карточка закрывается». See
+  /// [_followRow].
+  List<(RenderBox, Offset)> _cardBoxes = const [];
 
-  /// The block the card's row stands in, and where its top stood, in the
-  /// overlay's coordinates. The side lays itself out anew on every change of
-  /// a block's size (task 427), and the card goes with its row: «Ряд
-  /// сдвинулся — карточка переезжает вместе с ним. Ряд ушёл из виду,
-  /// срезанный краем блока, — карточка закрывается». See [_followBlock].
-  CompactBlockKind? _cardBlock;
-  double _cardBlockTop = 0;
+  /// The words the card's row says, in the order it draws them: what tells
+  /// it from its neighbours once it is built anew ([_followRow]).
+  List<String> _cardWords = const [];
 
-  /// Whether a look at the card's block waits for the end of a frame.
+  /// Whether a look at the card's row waits for the end of a frame.
   bool _cardWatched = false;
 
   /// Which phone, as its row last saw it. Looked up again by name when the card
@@ -657,24 +659,103 @@ class _CompactPanelState extends State<CompactPanel>
       _cardTint = row.tint;
       _cardGround = row.ground;
       _cardTop = null;
-      _cardBlock = null;
+      _cardBoxes = const [];
+      _cardWords = const [];
       if (overlay is RenderBox && side is RenderBox && side.hasSize) {
         _cardRow = _inOverlay(overlay, row.row);
         _cardSide = _inOverlay(
           overlay,
           side.localToGlobal(Offset.zero) & side.size,
         );
-        for (final MapEntry(key: kind, value: box) in _blockBoxes.entries) {
-          if (!box.attached || !box.hasSize) continue;
-          final block = box.localToGlobal(Offset.zero) & box.size;
-          if (!block.contains(row.row.center)) continue;
-          _cardBlock = kind;
-          _cardBlockTop = _inOverlay(overlay, block).top;
-          break;
-        }
+        final at = _pointer;
+        _cardBoxes = _rowBoxes(
+          row.row,
+          at != null && row.row.contains(at) ? at : row.row.center,
+        );
+        _cardWords = switch (_cardBoxes) {
+          [(final own, Offset.zero), ...] => _wordsOf(own),
+          _ => const [],
+        };
       }
     });
     _watchCard();
+  }
+
+  /// The boxes under [at] that hold the whole of [row] on screen, the
+  /// smallest first — the row's own, where it is among them — each with
+  /// where the row stands in it.
+  List<(RenderBox, Offset)> _rowBoxes(Rect row, Offset at) {
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(result, at, View.of(context).viewId);
+    final whole = row.deflate(0.5);
+    final boxes = <(RenderBox, Offset, double)>[];
+    for (final entry in result.path) {
+      final box = entry.target;
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      final origin = box.localToGlobal(Offset.zero);
+      final rect = origin & box.size;
+      if (!rect.contains(whole.topLeft) || !rect.contains(whole.bottomRight)) {
+        continue;
+      }
+      boxes.add((box, row.topLeft - origin, rect.width * rect.height));
+    }
+    boxes.sort((a, b) => a.$3.compareTo(b.$3));
+    return [for (final (box, at, _) in boxes) (box, at)];
+  }
+
+  /// The words the paragraphs under [root] say, in the order they are drawn.
+  static List<String> _wordsOf(RenderObject root) {
+    final words = <String>[];
+    void visit(RenderObject next) {
+      if (next is RenderParagraph) words.add(next.text.toPlainText());
+      next.visitChildren(visit);
+    }
+
+    visit(root);
+    return words;
+  }
+
+  /// The box under [root] standing exactly on [rect], if there is one.
+  static RenderBox? _boxOn(RenderBox root, Rect rect) {
+    final left = <RenderObject>[root];
+    while (left.isNotEmpty) {
+      final next = left.removeLast();
+      if (next is RenderBox && next.hasSize && next.size == rect.size) {
+        final at = next.localToGlobal(Offset.zero);
+        if ((at - rect.topLeft).distanceSquared < 0.25) return next;
+      }
+      next.visitChildren(left.add);
+    }
+    return null;
+  }
+
+  /// The box under [root] as wide as [rect] that says [words], the nearest
+  /// to where [rect] stood, if there is one: a row built anew, wherever it
+  /// went.
+  static RenderBox? _boxSaying(RenderBox root, Rect rect, List<String> words) {
+    RenderBox? found;
+    var far = double.infinity;
+    var area = double.infinity;
+    final left = <RenderObject>[root];
+    while (left.isNotEmpty) {
+      final next = left.removeLast();
+      if (next is RenderBox &&
+          next.hasSize &&
+          (next.size.width - rect.width).abs() < 0.5 &&
+          listEquals(_wordsOf(next), words)) {
+        final at = next.localToGlobal(Offset.zero);
+        final off = (at - rect.topLeft).distanceSquared;
+        final its = next.size.width * next.size.height;
+        // The least of boxes on one place: the row's own.
+        if (off < far || (off == far && its < area)) {
+          found = next;
+          far = off;
+          area = its;
+        }
+      }
+      next.visitChildren(left.add);
+    }
+    return found;
   }
 
   void _watchCard() {
@@ -684,37 +765,83 @@ class _CompactPanelState extends State<CompactPanel>
     // frame of its own.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _cardWatched = false;
-      _followBlock();
+      _followRow();
     });
   }
 
-  /// After each frame while the card is open: its block moved, and the card
-  /// goes as far with it; its row went out of the block's sight, and the
-  /// card closes, as the card of a row that went does. A row moving within
-  /// its block — a task coming in over it — is not looked at here.
-  void _followBlock() {
+  /// After each frame while the card is open: its row moved — its block
+  /// moved, a row came in over it, its list ran back to a new end — and the
+  /// card goes as far with it; the row went out of the sight of the lists it
+  /// stands in, and the card closes, as the card of a row that went does.
+  void _followRow() {
     if (!mounted || !_showingCard) return;
-    final kind = _cardBlock;
-    if (kind == null) return;
-    final box = _blockBoxes[kind];
+    final boxes = _cardBoxes;
+    final live = boxes.indexWhere((b) => b.$1.attached && b.$1.hasSize);
+    if (live < 0) return;
     final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
-    if (box == null || !box.attached || !box.hasSize || overlay is! RenderBox) {
+    if (overlay is! RenderBox) return;
+    var (box, at) = boxes[live];
+    if (live > 0) {
+      // The row built anew — lit as the card opened on it, moved into
+      // another list, its place given to another: it is found again by what
+      // it says, nearest to where it stood, in the boxes it stood in; one
+      // that says other words now is found where it stood, as a row read by
+      // its place is (a helper too old to name a process).
+      final stood = box.localToGlobal(Offset.zero) + at & _cardRow.size;
+      final words = _cardWords;
+      final ups = [
+        for (final (up, _) in boxes.skip(live))
+          if (up.attached && up.hasSize) up,
+      ];
+      RenderBox? again;
+      var said = false;
+      if (words.isNotEmpty) {
+        for (final up in ups) {
+          again = _boxSaying(up, stood, words);
+          if (again != null) break;
+        }
+        said = again != null;
+      }
+      if (again == null) {
+        for (final up in ups) {
+          again = _boxOn(up, stood);
+          if (again != null) break;
+        }
+      }
+      if (again == null) {
+        _cardBoxes = boxes.sublist(live);
+      } else {
+        box = again;
+        at = said
+            ? Offset.zero
+            : stood.topLeft - again.localToGlobal(Offset.zero);
+        _cardBoxes = [(again, at), ...boxes.skip(live)];
+      }
+    }
+    // The row's own box tells its height as it is now: a row that lost a
+    // line is measured without it.
+    final size =
+        at == Offset.zero &&
+            (box, at) == _cardBoxes.first &&
+            (box.size.width - _cardRow.width).abs() < 0.5
+        ? box.size
+        : _cardRow.size;
+    final now = box.localToGlobal(Offset.zero) + at & size;
+    // Seen through every list it scrolls in, its block's rows the last.
+    var seen = now;
+    for (RenderObject? up = box; up != null; up = up.parent) {
+      if (up is RenderBox && up is RenderAbstractViewport && up.hasSize) {
+        seen = seen.intersect(up.localToGlobal(Offset.zero) & up.size);
+      }
+    }
+    if (seen.height <= 0 || seen.width <= 0) {
       _closeCard();
       return;
     }
-    final block = _inOverlay(
-      overlay,
-      box.localToGlobal(Offset.zero) & box.size,
-    );
-    final moved = block.top - _cardBlockTop;
-    final row = _cardRow.shift(Offset(0, moved));
-    if (row.top >= block.bottom || row.bottom <= block.top) {
-      _closeCard();
-      return;
-    }
-    if (moved != 0) {
+    final row = _inOverlay(overlay, now);
+    final moved = row.top - _cardRow.top;
+    if (row != _cardRow) {
       setState(() {
-        _cardBlockTop = block.top;
         _cardRow = row;
         if (_cardTop case final top?) _cardTop = top + moved;
       });
@@ -1482,7 +1609,7 @@ class _CompactPanelState extends State<CompactPanel>
       context,
       run: run,
       who: switch ((run.routine, row)) {
-        (final routine?, _) => '#${routine.number}',
+        (final routine?, _) => '@${routine.key}',
         (_, final row?) => panelLabel(row),
         _ => run.sessionName ?? words.loadRunUnknownSession,
       },
@@ -1516,13 +1643,10 @@ class _CompactPanelState extends State<CompactPanel>
         return BlockFit(
           key: ValueKey(('fit', kind)),
           slot: _fit(kind),
-          child: _anchored(
-            kind,
-            () => AppSelector(
-              key: ValueKey(('depends', kind)),
-              select: (controller) => Same(_dependsOn(kind, controller)),
-              builder: (context, _) => _openBlock(kind),
-            ),
+          child: AppSelector(
+            key: ValueKey(('depends', kind)),
+            select: (controller) => Same(_dependsOn(kind, controller)),
+            builder: (context, _) => _openBlock(kind),
           ),
         );
       });
@@ -1587,16 +1711,6 @@ class _CompactPanelState extends State<CompactPanel>
   /// панели агентов перенеси отдельным блоком в Здоровье».
   static bool _standsFirst(CompactBlockKind kind) =>
       kind == CompactBlockKind.agents;
-
-  /// The block of [kind] as built by [build], telling the panel where it
-  /// stands: a card open beside a row goes with the block it was opened in.
-  Widget _anchored(CompactBlockKind kind, Widget Function() build) =>
-      _BlockAnchor(
-        key: ValueKey(('anchor', kind)),
-        kind: kind,
-        boxes: _blockBoxes,
-        child: build(),
-      );
 
   /// The blocks of the side, in its height ([SideFit]), and [copy] of a
   /// block carried at its end, where it would go put down below the last.
@@ -2785,61 +2899,6 @@ bool typesInTerminal(AgentSession session, Set<String>? windowTerminals) =>
 
 /// A row the pointer came onto, as its block reported it: what it is, where it
 /// stands on screen, and the buttons it hands the card.
-/// Puts the box of a block of the side in [boxes] under [kind] for as long
-/// as it stands in the tree.
-class _BlockAnchor extends SingleChildRenderObjectWidget {
-  const _BlockAnchor({
-    super.key,
-    required this.kind,
-    required this.boxes,
-    super.child,
-  });
-
-  final CompactBlockKind kind;
-  final Map<CompactBlockKind, RenderBox> boxes;
-
-  @override
-  _RenderBlockAnchor createRenderObject(BuildContext context) =>
-      _RenderBlockAnchor(kind, boxes);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderBlockAnchor renderObject,
-  ) => renderObject.kind = kind;
-}
-
-class _RenderBlockAnchor extends RenderProxyBox {
-  _RenderBlockAnchor(this._kind, this._boxes);
-
-  final Map<CompactBlockKind, RenderBox> _boxes;
-  CompactBlockKind _kind;
-
-  set kind(CompactBlockKind value) {
-    if (value == _kind) return;
-    _forget();
-    _kind = value;
-    if (attached) _boxes[_kind] = this;
-  }
-
-  /// Leaves [_boxes] alone when another box of the kind came in first.
-  void _forget() {
-    if (identical(_boxes[_kind], this)) _boxes.remove(_kind);
-  }
-
-  @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _boxes[_kind] = this;
-  }
-
-  @override
-  void detach() {
-    _forget();
-    super.detach();
-  }
-}
-
 class _Hovered {
   const _Hovered({
     required this.row,

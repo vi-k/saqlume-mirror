@@ -101,6 +101,7 @@ import 'file_tabs_bar.dart' show FileTabsBar;
 import 'host_words.dart';
 import 'lease_grant_teller.dart';
 import 'linux_menu_bar.dart';
+import 'linux_pages.dart';
 import 'menu_model.dart';
 import 'old_versions_strip.dart';
 import 'panel_tab.dart';
@@ -510,6 +511,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // The tab of a new tracker item comes back with the draft the quit
     // wrote (task 336); one that waits for none goes, as it went before.
     widget.window.keepNewItemTabs((path) => _tracker.newDraft(path) != null);
+    // A routine the helper moved apart takes its tabs to its key (task 426).
+    _tracker.onRoutinesMoved = widget.window.renameTrackerTabs;
     widget.links.editor = _consoleEditor;
     _trackerTabs = TrackerTabsFollower(
       book: _tracker,
@@ -958,7 +961,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final (centre, item) = switch (place) {
       ConsoleStop() => (ActOf.console, null),
       TerminalStop() => (ActOf.terminal, null),
-      ItemStop(:final path) => (ActOf.item, trackerTabOf(path)?.number),
+      ItemStop(:final path) => (ActOf.item, trackerTabOf(path)?.ref.number),
       ProjectStop() => (ActOf.project, null),
       SectionStop(:final section) => (section as Enum, null),
     };
@@ -973,7 +976,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             TerminalStop(:final id) => id,
             _ => null,
           },
-      item: opened?.number ?? item,
+      item: opened?.ref.number ?? item,
       tab: path == null
           ? _tabShown(place) == null
                 ? null
@@ -1026,8 +1029,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           item: switch (to) {
             ItemStop(:final path) when to.tab == null => trackerTabOf(
               path,
-            )?.number,
-            _ => path == null ? null : trackerTabOf(path)?.number,
+            )?.ref.number,
+            _ => path == null ? null : trackerTabOf(path)?.ref.number,
           },
         ),
       );
@@ -3454,6 +3457,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         // A conflict is written too, both sides between markers.
         widget.todo.flushAll().onError((_, _) {}),
         _within(actionLog.flush()),
+        // The html tabs' pages close their profile, its cookies and storage
+        // written (task 410); nothing runs on the Mac.
+        LinuxPages.shared.quit(),
       ).wait;
       // And a prompt a shell gave back later, if the host waits for it.
       conversationPromptDrafts.saveTo(prompts);
@@ -3806,10 +3812,14 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         // requirement 11). A path of another shape is nothing.
         final item = arguments['item'];
         if (item is String) {
-          if (trackerTabOf(item) case (:final project, :final number)) {
-            widget.links.pressItem?.call(project, number, by: ActBy.banner);
+          if (trackerTabOf(item) case (:final project, :final ref)) {
+            widget.links.pressItem?.call(project, ref, by: ActBy.banner);
           }
         }
+      case 'keyboardLayouts':
+        // Plasma switched its layout or changed the list (task 410): the
+        // html tab's page types in it.
+        LinuxPages.shared.keyboardChanged(arguments);
       case 'bannerPressed':
         // A press on a banner in Plasma's centre (task 112): the runner
         // names it by the server's number. Its places are tried in the

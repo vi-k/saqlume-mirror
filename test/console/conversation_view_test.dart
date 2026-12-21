@@ -182,6 +182,41 @@ void main() {
   // его разворачивать - выводить название и оборачивать ссылкой, как это
   // делается в Jira» (the owner, 2026-11-28); «оставить ссылкой, но выводить
   // только в виде #NNN» (the owner's task 159, 2026-12-06).
+  // Task 426: a routine's key the tracker has.
+  testWidgets("a routine's key stands as a link, ⌘-click opens it", (
+    tester,
+  ) async {
+    final said = [
+      ConversationEntry(
+        kind: ConversationEntryKind.answer,
+        text: 'see @mail and @news',
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+    ];
+    final tasks = _Tasks({})..routines.add('mail');
+    await show(tester, said: said, of: ofTasks, trackerTasks: tasks);
+    final shown = tester.widget<MdGridView>(find.byType(MdGridView));
+    expect(shown.numbers?.routine?.call('mail'), 'saqlume-routine:mail');
+    expect(shown.numbers?.routine?.call('news'), isNull);
+
+    final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+    final grid = tester.getRect(find.byType(MdGridView));
+    final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+    final page = conversationPage(said, time: (_) => '');
+    final words = view.linesBetween(page.frames[0].start, null)!;
+    // On «@mail», after «see ».
+    final at = Offset(
+      grid.left + (MdFrame.lead + 6.5) * cell.width,
+      grid.top + words.top + cell.height / 2,
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tasks.openedRoutines, ['mail']);
+    expect(tasks.opened, isEmpty);
+  });
+
   testWidgets("a task's number stands as a link, the number alone, ⌘-click "
       'opens it', (tester) async {
     final said = [
@@ -7097,4 +7132,14 @@ final class _Tasks extends ChangeNotifier implements ConversationTasks {
 
   @override
   void open(int number) => opened.add(number);
+
+  /// The routines' keys it has (task 426), and those opened.
+  final routines = <String>{};
+  final openedRoutines = <String>[];
+
+  @override
+  bool knowsRoutine(String key) => routines.contains(key);
+
+  @override
+  void openRoutine(String key) => openedRoutines.add(key);
 }

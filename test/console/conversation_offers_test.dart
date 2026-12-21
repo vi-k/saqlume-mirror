@@ -58,7 +58,7 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
   final Object? session;
 
   final decided = <(SessionOfferKey, TrackerOfferDecision)>[];
-  final opened = <(String, int)>[];
+  final opened = <(String, TrackerRef)>[];
   final answered = <(SessionOfferKey, int?, String)>[];
   final accepted = <(SessionOfferKey, TrackerChange)>[];
   Completer<String?>? going;
@@ -113,7 +113,7 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
   );
 
   @override
-  void open(String project, int item) => opened.add((project, item));
+  void open(String project, TrackerRef item) => opened.add((project, item));
 }
 
 SessionOffer _offer(
@@ -126,7 +126,7 @@ SessionOffer _offer(
   bool read = true,
 }) => SessionOffer(
   project: _project,
-  item: item,
+  item: TrackerNumber(item),
   itemTitle: 'Task $item',
   offer: number,
   note: read
@@ -159,7 +159,7 @@ SessionOffer _asked(
   bool optional = false,
 }) => SessionOffer(
   project: _project,
-  item: item,
+  item: TrackerNumber(item),
   itemTitle: 'Task $item',
   offer: number,
   kind: SessionOfferKind.question,
@@ -213,7 +213,7 @@ SessionOffer _handed(
   );
   return SessionOffer(
     project: _project,
-    item: item,
+    item: TrackerNumber(item),
     itemTitle: 'Task $item',
     offer: 0,
     kind: SessionOfferKind.acceptance,
@@ -584,7 +584,7 @@ void main() {
       final from = tester.getRect(_key('conversation-offer-item'));
       await tester.tapAt(from.topLeft + Offset(4, lineHeight() / 2));
       await tester.pump();
-      expect(offers.opened, [(_project, 209)]);
+      expect(offers.opened, [(_project, const TrackerNumber(209))]);
     });
 
     testWidgets('the press recommended wears the star and its reason on '
@@ -617,7 +617,10 @@ void main() {
       await tester.tap(_key('conversation-offer-fix'));
       await tester.pump();
       expect(offers.decided, [
-        ((project: _project, item: 5, offer: 1), TrackerOfferDecision.fix),
+        (
+          (project: _project, item: TrackerNumber(5), offer: 1),
+          TrackerOfferDecision.fix,
+        ),
       ]);
     });
   });
@@ -1352,14 +1355,18 @@ void main() {
       await tester.tap(_key('tracker-question-2-2'));
       await tester.pump();
       expect(offers.answered, [
-        ((project: _project, item: 267, offer: 2), 2, 'One long list'),
+        (
+          (project: _project, item: TrackerNumber(267), offer: 2),
+          2,
+          'One long list',
+        ),
       ]);
     });
 
     // «в предложениях по нажатию Cmd-click вставлять текст ответа в поле
     // своего ответа, для редактирования» (the owner's task 345).
     group('Command-click on an answer', () {
-      const key = (project: _project, item: 267, offer: 2);
+      const key = (project: _project, item: TrackerNumber(267), offer: 2);
       EditableText editable(WidgetTester tester) =>
           tester.widget<EditableText>(field());
 
@@ -1463,7 +1470,10 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
         await tester.pump();
         expect(offers.decided, [
-          ((project: _project, item: 267, offer: 1), TrackerOfferDecision.task),
+          (
+            (project: _project, item: TrackerNumber(267), offer: 1),
+            TrackerOfferDecision.task,
+          ),
         ]);
       });
     });
@@ -1504,7 +1514,11 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump();
       expect(offers.answered, [
-        ((project: _project, item: 267, offer: 2), null, 'To decide'),
+        (
+          (project: _project, item: TrackerNumber(267), offer: 2),
+          null,
+          'To decide',
+        ),
       ]);
       expect(keysBack, 0);
     });
@@ -1524,11 +1538,19 @@ void main() {
       expect(offers.answered, isEmpty);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
-      expect(told.last.shown, (project: _project, item: 267, offer: 1));
+      expect(told.last.shown, (
+        project: _project,
+        item: TrackerNumber(267),
+        offer: 1,
+      ));
       // The keys are in the list still.
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pump();
-      expect(told.last.shown, (project: _project, item: 267, offer: 2));
+      expect(told.last.shown, (
+        project: _project,
+        item: TrackerNumber(267),
+        offer: 2,
+      ));
       expect(tester.widget<EditableText>(field()).controller.text, 'Two words');
     });
 
@@ -1892,14 +1914,14 @@ void main() {
       );
       expect(offers.accepted.first.$1, (
         project: _project,
-        item: 267,
+        item: const TrackerNumber(267),
         offer: 0,
       ));
     });
 
     testWidgets('held by a question, its presses are quiet and the line over '
         'them shows the question', (tester) async {
-      const handed = (project: _project, item: 267, offer: 0);
+      const handed = (project: _project, item: TrackerNumber(267), offer: 0);
       await show(tester, [
         _asked(267, 2),
         _handed(267, asked: const [2]),
@@ -1918,7 +1940,11 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
-      expect(told.last.shown, (project: _project, item: 267, offer: 2));
+      expect(told.last.shown, (
+        project: _project,
+        item: TrackerNumber(267),
+        offer: 2,
+      ));
       expect(find.text('How to show the list?'), findsOneWidget);
     });
   });
@@ -2042,9 +2068,9 @@ void main() {
       );
       final text = tester.getRect(
         find.byKey(
-          const ValueKey((
+          const ValueKey<(String, SessionOfferKey)>((
             'conversation-offer-text',
-            (project: _project, item: 5, offer: 2),
+            (project: _project, item: TrackerNumber(5), offer: 2),
           )),
         ),
       );
@@ -2173,7 +2199,7 @@ void main() {
   group('an edit of a periodic task', () {
     SessionOffer edit({String? command, bool stale = false}) => SessionOffer(
       project: _project,
-      item: 40,
+      item: TrackerNumber(40),
       itemTitle: 'Task 40',
       offer: 1,
       kind: SessionOfferKind.edit,
@@ -2218,7 +2244,7 @@ void main() {
       expect(_key('conversation-edit-accept'), findsNothing);
       await tester.tap(_key('conversation-edit-open'));
       await tester.pump();
-      expect(offers.opened, [(_project, 40)]);
+      expect(offers.opened, [(_project, const TrackerNumber(40))]);
       expect(offers.editsDecided, isEmpty);
     });
 

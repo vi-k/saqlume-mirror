@@ -354,6 +354,12 @@ void main() {
   test('the end of a periodic task\'s run', () {
     for (final (text, russian) in [
       ('run 84-3 found: 2 письма', 'запуск 84-3 нашёл: 2 письма'),
+      // A run's id after its routine's key since task 426.
+      ('run mail-3 found: 2 письма', 'запуск mail-3 нашёл: 2 письма'),
+      (
+        'run whats-new-12 stopped: всё пришло',
+        'запуск whats-new-12 закончил задачу, её условие выполнено: всё пришло',
+      ),
       (
         'run 84-3 stopped: всё пришло',
         'запуск 84-3 закончил задачу, её условие выполнено: всё пришло',

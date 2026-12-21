@@ -53,9 +53,10 @@ void main() {
     }
   });
 
-  /// Task 421: on Linux the helper reads neither the lid nor the name
-  /// servers yet, and a chart of them would stay a gap; the others stand.
-  testWidgets('on Linux the overview draws no lid and no network chart', (
+  /// Task 421: on Linux the helper does not read the lid yet, and a chart of
+  /// it would stay a gap; the others stand. Task 433: it reads the name
+  /// servers there, so the network chart stands too.
+  testWidgets('on Linux the overview draws the network chart but no lid', (
     tester,
   ) async {
     debugKeysSystem = PlacesSystem.linux;
@@ -63,10 +64,50 @@ void main() {
     await open(tester, snapshotJson());
 
     expect(find.byKey(const Key('lid-chart')), findsNothing);
-    expect(find.byKey(const Key('network-chart')), findsNothing);
+    expect(find.byKey(const Key('network-chart')), findsOneWidget);
     expect(find.byKey(const Key('swap-chart')), findsOneWidget);
     expect(find.byKey(const Key('thermal-chart')), findsOneWidget);
   });
+
+  /// Task 433: the network chart's explanation names what the helper reads on
+  /// the system it answers — macOS's configuration on the Mac, systemd-resolved
+  /// or /etc/resolv.conf on Linux.
+  for (final linux in [false, true]) {
+    testWidgets('the network chart explains what it reads on '
+        '${linux ? 'Linux' : 'the Mac'}', (tester) async {
+      if (linux) {
+        debugKeysSystem = PlacesSystem.linux;
+        addTearDown(() => debugKeysSystem = null);
+      }
+      await open(tester, snapshotJson());
+
+      final explain = find.descendant(
+        of: find
+            .ancestor(
+              of: find.byKey(const Key('network-chart')),
+              matching: find.byType(Card),
+            )
+            .first,
+        matching: find.byTooltip('What the chart shows'),
+      );
+      await tester.ensureVisible(explain);
+      await tester.pumpAndSettle();
+      await tester.tap(explain);
+      await tester.pumpAndSettle();
+
+      final said = find.textContaining('DNS translates names');
+      expect(said, findsOneWidget);
+      final text = tester.widget<Text>(said).data!;
+      if (linux) {
+        expect(text, contains('systemd-resolved'));
+        expect(text, contains('/etc/resolv.conf'));
+        expect(text, isNot(contains('macOS')));
+      } else {
+        expect(text, contains('macOS'));
+        expect(text, isNot(contains('systemd-resolved')));
+      }
+    });
+  }
 
   testWidgets('a Mac nothing is being done to is free to sleep', (tester) async {
     await open(tester, snapshotJson());

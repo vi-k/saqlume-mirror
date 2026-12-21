@@ -48,6 +48,8 @@ const _project = '/Users/owner/dev/app';
 Map<String, Object?> _list({
   int revision = 1,
   List<Map<String, Object?>> items = const [],
+  List<Map<String, Object?>> routines = const [],
+  List<Map<String, Object?>> routineArchive = const [],
   Map<String, Object?>? workflow,
   String? archive,
 }) => {
@@ -55,6 +57,8 @@ Map<String, Object?> _list({
   'exists': true,
   'revision': revision,
   'items': items,
+  'routines': routines,
+  'routine_archive': routineArchive,
   'aliases': <String, Object?>{},
   'notes': null,
   'workflow': ?workflow,
@@ -152,12 +156,14 @@ void main() {
   }
 
   /// The tab of [path] over [book], or [instead] in its place; the numbers
-  /// made go to [made], and a press on «close» answers into [closes]
+  /// made go to [made], the keys of routines made to [madeRoutines], and a
+  /// press on «close» answers into [closes]
   /// whether the tab may close ([trackerNewTabMayClose]).
   Widget app(
     TrackerBook book,
     String path, {
     List<int>? made,
+    List<String>? madeRoutines,
     List<bool>? closes,
     Widget? instead,
     Brightness? brightness,
@@ -185,7 +191,10 @@ void main() {
                   key: ValueKey(path),
                   book: book,
                   path: path,
-                  onMade: (number) => made?.add(number),
+                  onMade: (ref) => switch (ref) {
+                    TrackerNumber(:final value) => made?.add(value),
+                    TrackerRoutineKey(:final value) => madeRoutines?.add(value),
+                  },
                 ),
           ),
         ],
@@ -250,21 +259,27 @@ void main() {
   group('a periodic task (task 84)', () {
     /// The tab of a new periodic task, as the + of the Periodic block opens
     /// it (task 323), with [title] typed.
-    Future<({TrackerBook book, String path, List<int> made})> routineTab(
+    Future<({TrackerBook book, String path, List<String> made})> routineTab(
       WidgetTester tester, {
       String title = 'Mail',
       List<LaunchLogin> logins = const [],
       Future<String?> Function(String startingAt)? chooseFile,
+      Map<String, Object?>? list,
     }) async {
-      final book = await bookOf(tester, logins: logins, chooseFile: chooseFile);
+      final book = await bookOf(
+        tester,
+        list: list,
+        logins: logins,
+        chooseFile: chooseFile,
+      );
       final path = trackerNewTabPath(
         _project,
         book.newDraftId(),
         routine: true,
       );
-      helper.reply('tracker_change', _list(revision: 2)..['made'] = 15);
-      final made = <int>[];
-      await tester.pumpWidget(app(book, path, made: made));
+      helper.reply('tracker_change', _list(revision: 2)..['made'] = 'mail');
+      final made = <String>[];
+      await tester.pumpWidget(app(book, path, madeRoutines: made));
       await tester.pumpAndSettle();
       await tester.enterText(_key('tracker-new-title'), title);
       await tester.pumpAndSettle();
@@ -320,6 +335,7 @@ void main() {
 
         expect(lastChange(), {
           'kind': 'add_routine',
+          'key': 'mail',
           'title': 'Mail',
           'body': 'Check the mail.',
           'settings': {
@@ -330,8 +346,112 @@ void main() {
           },
         });
         expect(changes(), 1, reason: 'no release to move it into');
-        expect(made, [15]);
+        expect(made, ['mail']);
         expect(book.newDraft(path), isNull);
+      });
+    });
+
+    // Task 426, Т10: the folder's field is the routine's key.
+    group('its key', () {
+      Map<String, Object?> live(String key) => {
+        'number': 0,
+        'key': key,
+        'folder': 'routines/$key',
+        'is_epic': false,
+        'epic': null,
+        'title': 'Mail',
+        'status': null,
+        'order': 0,
+        'created': '2026-11-19T15:40:00+05:00',
+        'closed': null,
+        'entries': 0,
+        'images': 0,
+        'header_broken': false,
+        'is_routine': true,
+        'routine': {
+          'status': 'open',
+          'rule': 'every 30m',
+          'next': '2026-12-14T09:30:00+05:00',
+          'runner': 'command',
+          'command': 'tool/mail.sh',
+          'runs': 0,
+        },
+      };
+      final taken = _list(
+        routines: [live('mail')],
+        routineArchive: const [
+          {'key': 'bills', 'title': 'Bills', 'status': 'done'},
+        ],
+      );
+      String field(WidgetTester tester) => tester
+          .widget<EditableText>(
+            find.descendant(
+              of: _key('tracker-new-folder'),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .controller
+          .text;
+      bool creates(WidgetTester tester) =>
+          tester
+              .widget<TrackerActionWord>(_key('tracker-new-create'))
+              .onPressed !=
+          null;
+      String? problem(WidgetTester tester) {
+        final found = _key('tracker-new-key-problem');
+        return found.evaluate().isEmpty
+            ? null
+            : tester.widget<Text>(found).data;
+      }
+
+      testWidgets('follows the title from its first letter, and goes as '
+          'typed', (tester) async {
+        await routineTab(tester, title: '2 Check the mail');
+        expect(field(tester), 'check-the-mail');
+        expect(problem(tester), isNull);
+        expect(creates(tester), isTrue);
+        await tester.enterText(_key('tracker-new-folder'), 'post');
+        await tester.pumpAndSettle();
+        await tester.tap(_key('tracker-new-create'));
+        await tester.pumpAndSettle();
+        expect(lastChange()['key'], 'post');
+      });
+
+      for (final (title, code) in [
+        ('Mail', 'tracker_routine_key_taken'),
+        ('Bills', 'tracker_routine_key_taken'),
+        ('Task', 'tracker_routine_key_reserved'),
+      ]) {
+        testWidgets('«$title» is said at once, and Create waits', (
+          tester,
+        ) async {
+          await routineTab(tester, title: title, list: taken);
+          expect(problem(tester), words.trackerRoutineRefused(code));
+          expect(creates(tester), isFalse);
+          await tester.enterText(_key('tracker-new-folder'), 'mail-2');
+          await tester.pumpAndSettle();
+          expect(problem(tester), isNull);
+          expect(creates(tester), isTrue);
+        });
+      }
+
+      testWidgets('a title with no letter leaves the key empty, unsaid till '
+          'typed: Create waits', (tester) async {
+        await routineTab(tester, title: '7', list: taken);
+        expect(field(tester), '');
+        expect(problem(tester), isNull);
+        expect(creates(tester), isFalse);
+      });
+
+      testWidgets('one letter is no key: Create waits', (tester) async {
+        await routineTab(tester, list: taken);
+        await tester.enterText(_key('tracker-new-folder'), 'a');
+        await tester.pumpAndSettle();
+        expect(
+          problem(tester),
+          words.trackerRoutineRefused('tracker_routine_bad_key'),
+        );
+        expect(creates(tester), isFalse);
       });
     });
 

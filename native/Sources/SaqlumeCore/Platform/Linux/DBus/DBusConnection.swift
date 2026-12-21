@@ -7,9 +7,9 @@ import Musl
 import Foundation
 import SystemLibC
 
-/// A connection to the session bus (task 109): SASL `EXTERNAL`, `Hello`,
-/// calls that wait for their reply with a time limit, and signals by match
-/// rule. One reader thread takes every message off the socket; signal
+/// A connection to the session bus (task 109) or the system bus (task 433):
+/// SASL `EXTERNAL`, `Hello`, calls that wait for their reply with a time
+/// limit, and signals by match rule. One reader thread takes every message off the socket; signal
 /// handlers run on a queue of their own, so one may call the bus again.
 ///
 /// The descriptor is the object's for its whole life and is closed in
@@ -76,6 +76,24 @@ final class DBusConnection: @unchecked Sendable {
         var paths = DBusAddress.unixPaths(environment["DBUS_SESSION_BUS_ADDRESS"] ?? "")
         let runtime = environment["XDG_RUNTIME_DIR"] ?? "/run/user/\(geteuid())"
         paths.append(.path(runtime + "/bus"))
+        var lastError: Error = DBusError.noBus
+        for path in paths {
+            do {
+                return try DBusConnection(descriptor: try DBusAddress.connect(path))
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    /// The system bus: `DBUS_SYSTEM_BUS_ADDRESS`, else its well-known
+    /// socket (task 433).
+    static func system(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws -> DBusConnection {
+        var paths = DBusAddress.unixPaths(environment["DBUS_SYSTEM_BUS_ADDRESS"] ?? "")
+        paths.append(.path("/run/dbus/system_bus_socket"))
         var lastError: Error = DBusError.noBus
         for path in paths {
             do {

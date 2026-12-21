@@ -45,7 +45,35 @@ actor TrackerSnapshots {
     /// path outside the folder in the snapshot is refused, with nothing
     /// left in the cache.
     func folder(project: String, row: TrackerArchiveRow) async throws -> String {
-        let place = Self.place(cache: cache, project: project, row: row)
+        try await folder(
+            project: project,
+            Snapshot(
+                name: String(row.number), commit: row.commit, path: row.path, epic: row.kind == .epic,
+                lost: TrackerRefusal.snapshotLost(row.number)))
+    }
+
+    /// The same of a closed routine's row (task 426), its snapshot named
+    /// `@<key>-<commit>`: no number's.
+    func folder(project: String, routine row: RoutineArchiveRow) async throws -> String {
+        try await folder(
+            project: project,
+            Snapshot(
+                name: "@" + row.key.value, commit: row.commit, path: row.path, epic: false,
+                lost: TrackerRefusal.routineSnapshotLost(row.key)))
+    }
+
+    /// What a snapshot is unpacked by: its name in the cache before the
+    /// commit, the folder in the commit, and the refusal of a commit gone.
+    struct Snapshot: Sendable {
+        let name: String
+        let commit: String
+        let path: String
+        let epic: Bool
+        let lost: TrackerRefusal
+    }
+
+    private func folder(project: String, _ row: Snapshot) async throws -> String {
+        let place = Self.place(cache: cache, project: project, name: row.name, commit: row.commit)
         let folder = place + "/" + row.path
         if let unpacking = running[place] {
             try await unpacking.value
@@ -90,15 +118,17 @@ actor TrackerSnapshots {
     // MARK: Unpacking
 
     static func place(cache: String, project: String, row: TrackerArchiveRow) -> String {
-        let digest = SHA256.hash(data: Data(project.utf8)).map { String(format: "%02x", $0) }.joined()
-        return cache + "/" + digest.prefix(16) + "/\(row.number)-\(row.commit)"
+        place(cache: cache, project: project, name: String(row.number), commit: row.commit)
     }
 
-    private static func extract(project: String, row: TrackerArchiveRow, place: String) throws {
+    static func place(cache: String, project: String, name: String, commit: String) -> String {
+        let digest = SHA256.hash(data: Data(project.utf8)).map { String(format: "%02x", $0) }.joined()
+        return cache + "/" + digest.prefix(16) + "/\(name)-\(commit)"
+    }
+
+    private static func extract(project: String, row: Snapshot, place: String) throws {
         let root = project + "/" + TrackerScan.folderName
-        guard TrackerHistory.hasCommit(root, row.commit) else {
-            throw TrackerRefusal.snapshotLost(row.number)
-        }
+        guard TrackerHistory.hasCommit(root, row.commit) else { throw row.lost }
         let parent = place.parentPath
         let temp =
             parent + "/." + (place as NSString).lastPathComponent + partialMark + UUID().uuidString
@@ -111,8 +141,8 @@ actor TrackerSnapshots {
             throw TrackerRefusal.writeFailed("could not create the snapshot cache")
         }
         do {
-            try TrackerHistory.unpack(row, root: root, into: temp)
-            try seal(temp, path: row.path, epic: row.kind == .epic)
+            try TrackerHistory.unpack(commit: row.commit, path: row.path, lost: row.lost, root: root, into: temp)
+            try seal(temp, path: row.path, epic: row.epic)
             guard rename(temp, place) == 0 else {
                 // Another helper put it there first: theirs is as good.
                 guard isFolder(place) else {

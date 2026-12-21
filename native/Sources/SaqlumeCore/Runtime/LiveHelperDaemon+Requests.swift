@@ -570,6 +570,10 @@ extension LiveHelperDaemon {
             return try await trackerList(project: project, context: context)
         case let .trackerTask(project, number):
             return try await trackerTask(project: project, number: number, context: context)
+        case let .trackerRoutine(project, key):
+            return try await trackerRoutine(project: project, key: key, context: context)
+        case let .trackerArchivedRoutine(project, key):
+            return try await trackerArchivedRoutine(project: project, key: key, context: context)
         case let .trackerArchive(project, page):
             return try await trackerArchive(project: project, page: page, context: context)
         case let .trackerArchivedTask(project, number):
@@ -582,15 +586,15 @@ extension LiveHelperDaemon {
             return try await trackerEventsMissed(project: project, ids: ids, context: context)
         case let .trackerEventsWait(project, ids):
             return try await trackerEventsWait(project: project, ids: ids, context: context)
-        case let .routineRun(project, number):
-            return try await routineRun(project: project, number: number, context: context)
+        case let .routineRun(project, routine):
+            return try await routineRun(project: project, routine: routine, context: context)
         case let .reviewStop(project, number):
             return try await ownersReview(project: project, number: number, again: false, context: context)
         case let .reviewAgain(project, number):
             return try await ownersReview(project: project, number: number, again: true, context: context)
-        case let .routineAnnounced(project, number, ids, through):
+        case let .routineAnnounced(project, routine, ids, through):
             return try await routineAnnounced(
-                project: project, number: number, ids: ids, through: through, context: context)
+                project: project, routine: routine, ids: ids, through: through, context: context)
         case let .trackerNotesTake(holder):
             return try await trackerNotesTake(holder: holder, context: context)
         case let .trackerNotesDone(holder, ids):
@@ -599,10 +603,14 @@ extension LiveHelperDaemon {
             return try await trackerNotesReturn(holder: holder, ids: ids, context: context)
         case let .trackerWorkflow(project, action):
             return try await trackerWorkflowFiles(project: project, action: action, context: context)
-        case let .describeTracker(epic, task, archive, release, deferred, feed):
+        case let .describeTracker(epic, task, archive, release, deferred, feed, routine, routineArchive):
+            // A run launched before the move apart reads its routine by the
+            // number it had (task 426, «Идущий запуск»).
+            var former: RoutineKey?
+            if let task { former = try await formerRoutine(task, context: context) }
             return try await describeTracker(
-                epic: epic, task: task, archive: archive, release: release, deferred: deferred, feed: feed,
-                context: context)
+                epic: epic, task: former == nil ? task : nil, archive: archive, release: release, deferred: deferred,
+                feed: feed, routine: former ?? routine, routineArchive: routineArchive, context: context)
         case let .takeRelease(release):
             return try await takeRelease(release, context: context)
         case let .setRelease(release, edit):
@@ -620,10 +628,13 @@ extension LiveHelperDaemon {
         case let .setRequest(target, text, reason):
             return try await setRequest(target, text: text, reason: reason, context: context)
         case let .postTask(target, text):
-            return try await postTask(target, text: text, context: context)
+            return try await postTask(try await formerTarget(target, context: context), text: text, context: context)
         case let .takeTask(target, slug):
-            if case let .task(number) = target, try await isRoutineTask(number, context: context) {
-                return try await takeRoutine(number, context: context)
+            if case let .routine(key) = target { return try await takeRoutine(key, context: context) }
+            // A run launched before the move apart takes its routine by the
+            // number it had (task 426, «Идущий запуск»).
+            if case let .routine(key) = try await formerTarget(target, context: context) {
+                return try await takeRoutine(key, context: context)
             }
             return try await setTaskStatus(target, status: .working, slug: slug, context: context)
         case let .setTask(target, status, quote, waits, reason, advice, outcome, known, files, composition):
@@ -647,23 +658,26 @@ extension LiveHelperDaemon {
             // `handle` sends these past this actor; a call made here goes the
             // same way.
             return try await loadRoute(request, context: context)
-        case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote, routine, schedule, script):
+        case let .addTask(
+            epic, title, text, slug, type, tags, deferred, project, quote, routine, schedule, script, scheduleKey):
             if let schedule {
                 return try await addRoutineTask(
-                    title: title, text: text, slug: slug, settings: schedule, script: script, quote: quote,
+                    key: scheduleKey, title: title, text: text, slug: slug, settings: schedule, script: script,
+                    quote: quote,
                     alone: epic == nil && type == nil && tags.isEmpty && !deferred && project == nil
                         && routine == nil,
                     context: context)
             }
             return try await addTask(
                 epic: epic, title: title, text: text, slug: slug, type: type, tags: tags, deferred: deferred,
-                project: project, quote: quote, routine: routine, context: context)
-        case let .finishRun(task, outcome, report, details, state, next, nextReason):
+                project: project, quote: quote, routine: try await addedFor(routine, context: context),
+                context: context)
+        case let .finishRun(routine, outcome, report, details, state, next, nextReason):
             return try await finishRun(
-                task, outcome: outcome, report: report, details: details, state: state, next: next,
-                nextReason: nextReason, context: context)
-        case let .runRoutine(task):
-            return try await runRoutine(task, context: context)
+                try await routineKey(routine, context: context), outcome: outcome, report: report,
+                details: details, state: state, next: next, nextReason: nextReason, context: context)
+        case let .runRoutine(routine):
+            return try await runRoutine(routine, context: context)
         case let .offerTask(target, title, text, project, advice, verdict, finding, asked, unfit):
             return try await offerTask(
                 target, title: title, text: text, project: project, advice: advice, verdict: verdict,
@@ -675,12 +689,14 @@ extension LiveHelperDaemon {
             return try await setQuestion(target, question: number, end: end, context: context)
         case let .setOffer(target, offer, added, quote):
             return try await setOffer(target, offer: offer, added: added, quote: quote, context: context)
-        case let .proposeEdit(task, proposal, unfit):
-            return try await proposeEdit(task: task, proposal: proposal, unfit: unfit, context: context)
-        case let .setEdit(task, edit, decision, quote):
-            return try await setEdit(task: task, edit: edit, decision: decision, quote: quote, context: context)
+        case let .proposeEdit(routine, proposal, unfit):
+            return try await proposeEdit(routine: routine, proposal: proposal, unfit: unfit, context: context)
+        case let .setEdit(routine, edit, decision, quote):
+            return try await setEdit(routine: routine, edit: edit, decision: decision, quote: quote, context: context)
         case let .putFile(target, name, source, project):
-            return try await putFile(target, name: name, source: source, project: project, context: context)
+            return try await putFile(
+                try await formerTarget(target, context: context), name: name, source: source, project: project,
+                context: context)
         case let .trackerChange(project, change, delivered, typing, typingProcess):
             return try await trackerChange(
                 project: project, change: change, delivered: delivered, typing: typing,

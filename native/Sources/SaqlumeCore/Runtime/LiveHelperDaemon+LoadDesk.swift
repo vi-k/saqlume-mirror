@@ -268,11 +268,11 @@ extension LiveHelperDaemon {
             ask: LoadAsk(
                 label: place.label, command: place.command, cwd: place.cwd,
                 session: found.flatMap(Self.sessionID),
-                sessionName: routine.map { "#\($0.number) \($0.title)" } ?? found.flatMap(sessionName),
+                sessionName: routine.map { "@\($0.routineKey) \($0.title)" } ?? found.flatMap(sessionName),
                 root: root, loadClass: Self.loadClass(asked: place.loadClass, routine: routine),
                 routine: routine.map {
                     LoadRoutine(
-                        project: $0.project, number: $0.number, title: $0.title, run: $0.run, away: $0.isAway)
+                        project: $0.project, key: $0.routineKey, title: $0.title, run: $0.run, away: $0.isAway)
                 },
                 pauses: place.pauses, keeper: caller),
             since: place.since,

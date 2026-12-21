@@ -49,7 +49,7 @@ final class RunTreeStopTests: XCTestCase {
         let ended = expectation(description: "ended")
         let command = "set -m; (trap '' TERM; exec sleep 300) & echo $! > '\(note)'; wait"
         let start = try XCTUnwrap(runner.start(
-            RoutineCommandOrder(project: folder + "/project", number: 1, id: "1-1", command: command)
+            RoutineCommandOrder(project: folder + "/project", owner: .routine(.of("tools")), id: "1-1", command: command)
         ) { _ in ended.fulfill() })
         XCTAssertTrue(waitFor(5) { (try? String(contentsOfFile: note, encoding: .utf8))?.isEmpty == false })
         let child = try XCTUnwrap(pid_t(String(contentsOfFile: note, encoding: .utf8)

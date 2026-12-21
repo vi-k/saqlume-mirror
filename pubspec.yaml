@@ -56,6 +56,13 @@ dependencies:
     path: packages/xterm2
   flutter_pty2: 2.0.0
 
+  # The page of an html tab on Linux: a nested Wayland compositor in the
+  # window that draws the page's program, saqlume-page, into a texture
+  # (task 410). Saqlume's fork of 0.0.6, kept in packages/wayland_native_view
+  # with its changes in its CHANGELOG.md; only Linux builds it.
+  wayland_native_view:
+    path: packages/wayland_native_view
+
   # The journal of what went wrong, kept on the user's disk for them to send
   # with an issue: Flutter's and Dart's errors with their stacks.
   team_logger: ^0.7.1

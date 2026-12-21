@@ -70,4 +70,43 @@ void main() {
     expect(trackerTaskOfAddress('saqlume-task:012'), isNull);
     expect(trackerTaskOfAddress('https://x'), isNull);
   });
+
+  // Task 426: the routines' keys, live and closed, are known as well.
+  test('a routine\'s key the tracker has is a link to its tab', () {
+    TrackerList withRoutines(Set<String> live, Set<String> closed) =>
+        TrackerList.fromJson({
+          'project': '/p',
+          'items': const [],
+          'routines': [
+            for (final key in live)
+              {
+                'number': 0,
+                'key': key,
+                'folder': 'routines/$key',
+                'title': key,
+                'is_routine': true,
+                'routine': {'status': 'open', 'rule': 'every 30m'},
+              },
+          ],
+          'routine_archive': [
+            for (final key in closed) {'key': key, 'title': key},
+          ],
+        });
+    final known = TrackerKnownNumbers(withRoutines({'mail'}, {'bills'}), null);
+    expect(known.routines, {'mail', 'bills'});
+    final doc = MdDoc.parse('@mail, @bills, @news', numbers: known.links);
+    expect(
+      [for (final run in mdRuns(doc, 0)) ?run.target],
+      ['saqlume-routine:mail', 'saqlume-routine:bills'],
+    );
+    expect(
+      TrackerKnownNumbers(withRoutines({'mail'}, {}), null),
+      isNot(known),
+      reason: 'a key gone draws the page anew',
+    );
+    expect(trackerRoutineAddress('mail'), 'saqlume-routine:mail');
+    expect(trackerRoutineOfAddress('saqlume-routine:mail'), 'mail');
+    expect(trackerRoutineOfAddress('saqlume-routine:Mail'), isNull);
+    expect(trackerRoutineOfAddress('saqlume-task:12'), isNull);
+  });
 }

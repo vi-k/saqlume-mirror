@@ -116,13 +116,13 @@ final class RoutineDeskTests: XCTestCase {
                 return RoutineRunStarted(pid: start.pid, identity: start.identity)
             }
         }
-        func isBusy(project: String, number: Int) -> Bool {
-            kept().contains { $0.number == number && going($0) != nil }
+        func isBusy(project: String, owner: String) -> Bool {
+            kept().contains { $0.folderOwner == owner && going($0) != nil }
         }
-        func remember(_ memory: RoutineRunMemory, project: String, number: Int, id: String) {
+        func remember(_ memory: RoutineRunMemory, project: String, owner: String, id: String) {
             lock.withLock { memories[id] = memory }
         }
-        func forget(project: String, number: Int, id: String) {
+        func forget(project: String, owner: String, id: String) {
             lock.withLock {
                 forgotten.append(id)
                 folders.removeAll { $0.id == id }
@@ -185,12 +185,11 @@ final class RoutineDeskTests: XCTestCase {
 
     private func stamp(_ date: Date) -> String { RoutineFormat.stamp(date, zone: zone) }
 
-    /// Routine task 1 in a tracker, its header lines [lines] after the
-    /// title; its print saved unless [printed] is false.
-    /// [file]: its file, `periodic.md` as a build before task 393 wrote
-    /// it; [hooks], the tracker's.
+    /// Routine `@mail` in a tracker, its header lines [lines] after the
+    /// title; its print saved unless [printed] is false; [hooks], the
+    /// tracker's.
     private func makeTask(
-        _ lines: [String], printed: Bool = true, file: String = "routine.md", hooks: TrackerDesk.Hooks? = nil
+        _ lines: [String], printed: Bool = true, hooks: TrackerDesk.Hooks? = nil
     ) async throws -> RoutineDesk {
         let clock = self.clock!
         let made = TrackerDesk(project: project, clock: { clock.wall }, zone: zone)
@@ -198,15 +197,14 @@ final class RoutineDeskTests: XCTestCase {
         _ = try await made.apply(.create)
         let header = (["---", "title: Почта", "order: 4096"] + lines + ["---", "Проверить почту.", ""])
             .joined(separator: "\n")
-        try fm.createDirectory(atPath: tracker + "/1-mail", withIntermediateDirectories: true)
-        try header.write(toFile: tracker + "/1-mail/" + file, atomically: false, encoding: .utf8)
-        try "".write(toFile: tracker + "/1-mail/runs.jsonl", atomically: false, encoding: .utf8)
-        try "1\n".write(toFile: tracker + "/.last-number", atomically: false, encoding: .utf8)
+        try fm.createDirectory(atPath: tracker + "/routines/mail", withIntermediateDirectories: true)
+        try header.write(toFile: tracker + "/routines/mail/routine.md", atomically: false, encoding: .utf8)
+        try "".write(toFile: tracker + "/routines/mail/runs.jsonl", atomically: false, encoding: .utf8)
         await made.rescan()
         await made.ready()
         trackerDesk = made
         if printed {
-            prints.set(project: project, number: 1, print: RoutineSettings.print(runner: .command, command: "tool/mail.sh", script: nil))
+            prints.set(project: project, routineKey: .of("mail"), print: RoutineSettings.print(runner: .command, command: "tool/mail.sh", script: nil))
         }
         let desk = RoutineDesk(
             trackers: { _ in made }, commands: commands, window: window.port, prints: prints,
@@ -220,18 +218,18 @@ final class RoutineDeskTests: XCTestCase {
          "next: \(stamp(next))", "limit: 10m", "runs: 0"] + extra
     }
 
-    private func header(_ file: String = "routine.md") -> TrackerDocument {
-        TrackerFormat.parse((try? String(contentsOfFile: tracker + "/1-mail/" + file, encoding: .utf8)) ?? "")
+    private func header() -> TrackerDocument {
+        TrackerFormat.parse((try? String(contentsOfFile: tracker + "/routines/mail/routine.md", encoding: .utf8)) ?? "")
     }
 
     private func runs() -> [RoutineRunLine] {
-        RoutineFormat.runs(in: (try? String(contentsOfFile: tracker + "/1-mail/runs.jsonl", encoding: .utf8)) ?? "")
+        RoutineFormat.runs(in: (try? String(contentsOfFile: tracker + "/routines/mail/runs.jsonl", encoding: .utf8)) ?? "")
     }
 
     /// File [name] of the task as its closing left it: the archive takes the
     /// folder away in the commit after.
     private func archived(_ name: String) -> String {
-        let path = "1-mail/" + name
+        let path = "routines/mail/" + name
         let found = TrackerHistory.run(
             ["log", "-1", "--format=%H", "--diff-filter=AM", "--", path], root: tracker).output
         let commit = String(decoding: found, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -279,11 +277,11 @@ final class RoutineDeskTests: XCTestCase {
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
         let ticked = await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertTrue(ticked)
-        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
         XCTAssertEqual(commands.orders.first?.command, "tool/mail.sh")
         XCTAssertEqual(commands.orders.first?.project, project)
         var doc = header()
-        XCTAssertEqual(doc.routineRun?.id, "1-1")
+        XCTAssertEqual(doc.routineRun?.id, "mail-1")
         XCTAssertEqual(doc.routineRun?.by, .schedule)
         XCTAssertEqual(doc.routineRunProcess?.pid, 5001)
         XCTAssertEqual(doc.routineRuns, 1)
@@ -294,7 +292,7 @@ final class RoutineDeskTests: XCTestCase {
         XCTAssertFalse(again)
 
         let before = commits()
-        commands.end("1-1", RoutineCommandResult(outcome: .found, report: "2 письма", state: Data(#"{"n":2}"#.utf8), log: "1-1"))
+        commands.end("mail-1", RoutineCommandResult(outcome: .found, report: "2 письма", state: Data(#"{"n":2}"#.utf8), log: "mail-1"))
         await eventually { self.commits() > before }
         doc = header()
         XCTAssertNil(doc.routineRun)
@@ -302,26 +300,10 @@ final class RoutineDeskTests: XCTestCase {
         XCTAssertEqual(doc.routineNext, start.addingTimeInterval(30 + 1800))
         XCTAssertEqual(runs().map(\.outcome), [.found])
         XCTAssertEqual(runs().first?.report, "2 письма")
-        XCTAssertEqual(runs().first?.log, "1-1")
-        XCTAssertEqual(doc.entries.last?.text, "run 1-1 found: 2 письма\n")
-        XCTAssertEqual(try? String(contentsOfFile: tracker + "/1-mail/state.json", encoding: .utf8), #"{"n":2}"#)
+        XCTAssertEqual(runs().first?.log, "mail-1")
+        XCTAssertEqual(doc.entries.last?.text, "run mail-1 found: 2 письма\n")
+        XCTAssertEqual(try? String(contentsOfFile: tracker + "/routines/mail/state.json", encoding: .utf8), #"{"n":2}"#)
         XCTAssertEqual(commits(), before + 1, "the end is one commit of the tracker")
-    }
-
-    /// A routine whose file the tracker could not rename from its name
-    /// before task 393 runs under it (task 393).
-    func testADueCommandOfAFileNotRenamedRunsUnderIt() async throws {
-        let desk = try await makeTask(
-            commandTask(next: start.addingTimeInterval(-30)), file: "periodic.md",
-            hooks: TrackerDesk.Hooks(renameRoutineFile: { _, _ in false }))
-        let ticked = await desk.tick(RoutineTickFacts(windowOpen: false))
-        XCTAssertTrue(ticked)
-        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
-        XCTAssertEqual(header("periodic.md").routineRun?.id, "1-1")
-        XCTAssertFalse(fm.fileExists(atPath: tracker + "/1-mail/routine.md"))
-        commands.end("1-1", RoutineCommandResult(outcome: .found, report: "2 письма", state: nil, log: "1-1"))
-        await eventually { self.header("periodic.md").routineRun == nil }
-        XCTAssertEqual(runs().map(\.outcome), [.found])
     }
 
     /// A command of `command_then_agent` that found something leaves its
@@ -331,18 +313,18 @@ final class RoutineDeskTests: XCTestCase {
                      "agent: claude", "next: \(stamp(start.addingTimeInterval(-30)))", "limit: 10m", "runs: 0"]
         let desk = try await makeTask(lines, printed: false)
         prints.set(
-            project: project, number: 1,
+            project: project, routineKey: .of("mail"),
             print: RoutineSettings.print(runner: .commandThenAgent, command: "tool/mail.sh", script: nil))
         window.open = true
         _ = await desk.tick(RoutineTickFacts(windowOpen: true))
-        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
         let before = commits()
-        commands.end("1-1", RoutineCommandResult(
-            outcome: .found, report: "2 письма", state: Data(#"{"seen":2}"#.utf8), log: "1-1"))
+        commands.end("mail-1", RoutineCommandResult(
+            outcome: .found, report: "2 письма", state: Data(#"{"seen":2}"#.utf8), log: "mail-1"))
         await eventually { self.commits() > before }
         XCTAssertEqual(header().routineRunReport?.report, "2 письма")
         XCTAssertEqual(
-            try? String(contentsOfFile: tracker + "/1-mail/state.json", encoding: .utf8), #"{"seen":2}"#,
+            try? String(contentsOfFile: tracker + "/routines/mail/state.json", encoding: .utf8), #"{"seen":2}"#,
             "what the command saw is not found again")
     }
 
@@ -351,13 +333,13 @@ final class RoutineDeskTests: XCTestCase {
     func testACommandEndingBeforeItsRunIsWrittenEndsTheRun() async throws {
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
         commands.endAtOnce = RoutineCommandResult(
-            outcome: .found, report: "2 письма", state: Data(#"{"n":2}"#.utf8), log: "1-1")
+            outcome: .found, report: "2 письма", state: Data(#"{"n":2}"#.utf8), log: "mail-1")
         _ = await desk.tick(RoutineTickFacts(windowOpen: false))
         await runWritten()
         XCTAssertNil(header().routineRun)
         XCTAssertEqual(runs().map(\.outcome), [.found])
         XCTAssertEqual(runs().first?.report, "2 письма")
-        XCTAssertEqual(try? String(contentsOfFile: tracker + "/1-mail/state.json", encoding: .utf8), #"{"n":2}"#)
+        XCTAssertEqual(try? String(contentsOfFile: tracker + "/routines/mail/state.json", encoding: .utf8), #"{"n":2}"#)
     }
 
     /// A session that fails after its command handed the run over keeps
@@ -367,17 +349,17 @@ final class RoutineDeskTests: XCTestCase {
                      "agent: claude", "next: \(stamp(start.addingTimeInterval(-30)))", "limit: 10m", "runs: 0"]
         let desk = try await makeTask(lines, printed: false)
         prints.set(
-            project: project, number: 1,
+            project: project, routineKey: .of("mail"),
             print: RoutineSettings.print(runner: .commandThenAgent, command: "tool/mail.sh", script: nil))
         window.open = true
         window.refusal = .sessionNotStarted
         _ = await desk.tick(RoutineTickFacts(windowOpen: true))
-        commands.end("1-1", RoutineCommandResult(
-            outcome: .found, report: "2 письма", state: Data(#"{"seen":2}"#.utf8), log: "1-1"))
+        commands.end("mail-1", RoutineCommandResult(
+            outcome: .found, report: "2 письма", state: Data(#"{"seen":2}"#.utf8), log: "mail-1"))
         await runWritten()
         XCTAssertEqual(runs().map(\.outcome), [.failed])
         XCTAssertEqual(runs().first?.report, "2 письма", "what the command found is not lost")
-        XCTAssertEqual(runs().first?.log, "1-1")
+        XCTAssertEqual(runs().first?.log, "mail-1")
         XCTAssertTrue(header().entries.last?.text.contains("2 письма") == true)
     }
 
@@ -401,21 +383,21 @@ final class RoutineDeskTests: XCTestCase {
             reason: "once a month is enough", verdict: "No defect", recommend: .accept, recommendReason: "less noise",
             base: nil, title: nil, text: nil, settings: ["rule": monthly.rule, "zone": monthly.zone], script: nil)
         let saves: [(String, (TrackerDesk) async throws -> Void)] = [
-            ("settings", { _ = try await $0.apply(.routine(number: 1, change: .settings(monthly))) }),
+            ("settings", { _ = try await $0.apply(.routine(key: .of("mail"), change: .settings(monthly))) }),
             ("an edit accepted", { desk in
                 _ = try await desk.apply(.agentProposeEdit(
-                    number: 1, by: TrackerAgent(holder: "claude A", author: "session app"), proposal: edit))
+                    key: .of("mail"), by: TrackerAgent(holder: "claude A", author: "session app"), proposal: edit))
                 let base = try XCTUnwrap(RoutineEdits.edits(in: self.header()).first).base
-                _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: base))
+                _ = try await desk.apply(.decideEdit(key: .of("mail"), edit: 1, decision: .accept, base: base))
             }),
             ("back from the archive", { desk in
-                _ = try await desk.apply(.routine(number: 1, change: .settings(monthly)))
-                _ = try await desk.apply(.routine(number: 1, change: .close(.done)))
-                _ = try await desk.apply(.reopen(number: 1))
+                _ = try await desk.apply(.routine(key: .of("mail"), change: .settings(monthly)))
+                _ = try await desk.apply(.routine(key: .of("mail"), change: .close(.done)))
+                _ = try await desk.apply(.reopenRoutine(key: .of("mail")))
             }),
             ("a new task", { desk in
-                _ = try await desk.apply(.routine(number: 1, change: .pause))
-                _ = try await desk.apply(.addRoutine(title: "Bill", body: nil, settings: monthly))
+                _ = try await desk.apply(.routine(key: .of("mail"), change: .pause))
+                _ = try await desk.apply(.addRoutine(key: "bill", title: "Bill", body: nil, settings: monthly))
             }),
         ]
         var begun: [String: [String]] = [:]
@@ -425,7 +407,7 @@ final class RoutineDeskTests: XCTestCase {
             clock = Clock(wall: due.addingTimeInterval(-30), monotonic: 1000)
             let desk = try await makeTask(commandTask(next: due.addingTimeInterval(86_400)))
             prints.set(
-                project: project, number: 2,
+                project: project, routineKey: .of("bill"),
                 print: RoutineSettings.print(runner: .command, command: "tool/mail.sh", script: nil))
             try await save(trackerDesk)
             await desk.refresh(project: project)
@@ -434,7 +416,7 @@ final class RoutineDeskTests: XCTestCase {
             begun[name] = commands.orders.map(\.id)
         }
         XCTAssertEqual(begun, [
-            "settings": ["1-1"], "an edit accepted": ["1-1"], "back from the archive": ["1-1"], "a new task": ["2-1"],
+            "settings": ["mail-1"], "an edit accepted": ["mail-1"], "back from the archive": ["mail-1"], "a new task": ["bill-1"],
         ])
     }
 
@@ -447,10 +429,10 @@ final class RoutineDeskTests: XCTestCase {
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertEqual(runs().map(\.outcome), [.missed])
         XCTAssertEqual(runs().first?.why, "asleep")
-        XCTAssertEqual(runs().first?.id, "1-1")
+        XCTAssertEqual(runs().first?.id, "mail-1")
         XCTAssertEqual(header().routineRun?.by, .catchUp)
-        XCTAssertEqual(header().routineRun?.id, "1-2")
-        XCTAssertEqual(commands.orders.map(\.id), ["1-2"])
+        XCTAssertEqual(header().routineRun?.id, "mail-2")
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-2"])
     }
 
     func testAHelperStartedAfterTheDueIsAMissedRunHelperDown() async throws {
@@ -464,7 +446,7 @@ final class RoutineDeskTests: XCTestCase {
         let begun = start.addingTimeInterval(-120)
         commands.alive = [4242]
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(1800), extra: [
-            "run: 1-4 schedule \(stamp(begun)) \(stamp(begun)) command \(stamp(begun))",
+            "run: mail-4 schedule \(stamp(begun)) \(stamp(begun)) command \(stamp(begun))",
             "run_process: 4242 7 501", "runs: 4",
         ]))
         let told = RunBox<Set<ProcessIdentity>>()
@@ -479,26 +461,36 @@ final class RoutineDeskTests: XCTestCase {
 
     // MARK: - Runs of the helper before (task 357)
 
-    /// Task 1 with its run 1-4 in its command, as the helper before left it,
-    /// and the run's folder.
+    /// Routine `@mail` with its run [run] in its command, as the helper
+    /// before left it, and the run's folder: of version 1, by number, when
+    /// [former] (a helper before task 426).
     private func leftRun(
-        found: RoutineAdoption, limit: String = "10m", begun: TimeInterval = -120
+        found: RoutineAdoption, limit: String = "10m", begun: TimeInterval = -120, run: String = "mail-4",
+        former: Bool = false
     ) async throws -> (RoutineDesk, RunKey) {
         let begun = start.addingTimeInterval(begun)
-        commands.folders = [folder("1-4")]
-        commands.found = ["1-4": found]
+        commands.folders = [former ? formerFolder(run, number: 84) : folder(run)]
+        commands.found = [run: found]
         let desk = try await makeTask([
             "status: open", "rule: every 30m", "runner: command", "command: tool/mail.sh",
             "next: \(stamp(start.addingTimeInterval(1800)))", "limit: \(limit)",
-            "run: 1-4 schedule \(stamp(begun)) \(stamp(begun)) command \(stamp(begun))",
+            "run: \(run) schedule \(stamp(begun)) \(stamp(begun)) command \(stamp(begun))",
             "run_process: 4242 7 501", "runs: 4",
         ])
-        return (desk, RunKey(project: project, run: "1-4"))
+        return (desk, RunKey(project: project, run: run))
     }
 
     private func folder(_ id: String) -> RoutineRunOrder {
         RoutineRunOrder(
-            project: project, number: 1, title: "Почта", id: id, shell: "/bin/sh", command: "tool/mail.sh",
+            project: project, owner: .routine(.of("mail")), title: "Почта", id: id, shell: "/bin/sh",
+            command: "tool/mail.sh", log: "/dev/null", boot: nil)
+    }
+
+    /// A run's order as a helper before task 426 wrote it: version 1, its
+    /// routine's number.
+    private func formerFolder(_ id: String, number: Int) -> RoutineRunOrder {
+        RoutineRunOrder(
+            project: project, number: number, title: "Почта", id: id, shell: "/bin/sh", command: "tool/mail.sh",
             log: "/dev/null", boot: nil)
     }
 
@@ -521,18 +513,64 @@ final class RoutineDeskTests: XCTestCase {
         XCTAssertEqual(going, [key])
         XCTAssertEqual(commands.notes, [RoutineDesk.tookOver])
         let owner = await desk.runOwning(ancestry: [Self.left])
-        XCTAssertEqual(owner?.run, "1-4", "the wrappers inside find their run")
+        XCTAssertEqual(owner?.run, "mail-4", "the wrappers inside find their run")
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertTrue(commands.killed.isEmpty)
-        XCTAssertEqual(header().routineRun?.id, "1-4")
+        XCTAssertEqual(header().routineRun?.id, "mail-4")
         XCTAssertEqual(commands.notes.count, 1, "taken up once")
 
         let before = commits()
-        commands.end("1-4", RoutineCommandResult(outcome: .found, report: "2 письма", log: "1-4"))
+        commands.end("mail-4", RoutineCommandResult(outcome: .found, report: "2 письма", log: "mail-4"))
         await eventually { self.commits() > before }
         await eventually { !self.commands.forgotten.isEmpty }
         XCTAssertEqual(runs().map(\.outcome), [.found])
-        XCTAssertEqual(commands.forgotten, ["1-4"])
+        XCTAssertEqual(commands.forgotten, ["mail-4"])
+    }
+
+    /// A run a helper before task 426 left, its order by the routine's
+    /// number, is taken up by the run its routine's header holds (Т23), not
+    /// ended as nobody's.
+    func testARunOfAHelperBeforeRoutinesWentApartIsTakenUp() async throws {
+        let (desk, key) = try await leftRun(found: .going(Self.leftStart, memory()), run: "84-4", former: true)
+        await desk.adopt()
+        let going = await desk.goingRuns
+        XCTAssertEqual(going, [key])
+        XCTAssertTrue(commands.killed.isEmpty, "not dismissed")
+        XCTAssertEqual(commands.notes, [RoutineDesk.tookOver])
+        let before = commits()
+        commands.end("84-4", RoutineCommandResult(outcome: .nothing, report: "тихо", log: "84-4"))
+        await eventually { self.commits() > before }
+        XCTAssertEqual(runs().map(\.outcome), [.nothing])
+        XCTAssertNil(header().routineRun)
+    }
+
+    /// An order of version 1 no routine's header holds is nobody's: it is
+    /// stopped and forgotten.
+    func testARunOfAHelperBeforeThatNoRoutineHoldsIsDismissed() async throws {
+        let (desk, _) = try await leftRun(found: .going(Self.leftStart, memory()))
+        commands.folders = [formerFolder("85-2", number: 85)]
+        commands.found["85-2"] = .ended(RoutineCommandResult(outcome: .nothing, report: "", log: "85-2"), nil)
+        await desk.adopt()
+        let going = await desk.goingRuns
+        XCTAssertEqual(going, [])
+        XCTAssertEqual(commands.forgotten, ["85-2"])
+    }
+
+    /// Its tracker's routines not moved apart yet (the move failed as the
+    /// helper started): an order of version 1 no header holds waits, its
+    /// command neither stopped nor forgotten, where it is nobody's once
+    /// they moved (task 426, «Когда»).
+    func testARunOfVersion1WaitsForTheMoveApart() async throws {
+        let (desk, _) = try await leftRun(found: .going(Self.leftStart, memory()))
+        commands.folders = [formerFolder("85-2", number: 85)]
+        commands.found["85-2"] = .ended(RoutineCommandResult(outcome: .nothing, report: "", log: "85-2"), nil)
+        await desk.setAwaitingMove([project])
+        await desk.adopt()
+        XCTAssertEqual(commands.forgotten, [], "it waits for the move")
+
+        await desk.setAwaitingMove([])
+        await desk.adopt()
+        XCTAssertEqual(commands.forgotten, ["85-2"])
     }
 
     /// The limit counts what was worked under both helpers, the time between
@@ -576,7 +614,7 @@ final class RoutineDeskTests: XCTestCase {
     /// would be missed runs.
     func testARunThatEndedMeanwhileIsWrittenAsItEnded() async throws {
         let ended = start.addingTimeInterval(-3600)
-        var result = RoutineCommandResult(outcome: .found, report: "2 письма", log: "1-4")
+        var result = RoutineCommandResult(outcome: .found, report: "2 письма", log: "mail-4")
         result.at = ended
         let (desk, _) = try await leftRun(found: .ended(result, memory()), limit: "1m", begun: -7200)
         await desk.adopt()
@@ -585,25 +623,25 @@ final class RoutineDeskTests: XCTestCase {
         XCTAssertEqual(runs().first?.ended, stamp(ended))
         XCTAssertNil(header().routineRun)
         XCTAssertEqual(header().routineNext, start.addingTimeInterval(1800))
-        XCTAssertEqual(commands.forgotten, ["1-4"])
+        XCTAssertEqual(commands.forgotten, ["mail-4"])
     }
 
     /// The header has no such run: the task was closed or went on to another
     /// while no helper was there. The command goes, then its folder.
     func testARunNoHeaderHasIsStoppedAndThenForgotten() async throws {
         let (desk, _) = try await leftRun(found: .going(Self.leftStart, memory()))
-        commands.folders = [folder("1-3")]
-        commands.found = ["1-3": .going(Self.leftStart, memory())]
+        commands.folders = [folder("mail-3")]
+        commands.found = ["mail-3": .going(Self.leftStart, memory())]
         await desk.adopt()
         XCTAssertEqual(commands.killed, [4242])
         XCTAssertEqual(commands.forgotten, [])
         let going = await desk.goingRuns
         XCTAssertEqual(going, [])
-        let started = await desk.startNow(project: project, number: 1, by: .owner, windowOpen: false)
+        let started = await desk.startNow(project: project, routineKey: .of("mail"), by: .owner, windowOpen: false)
         XCTAssertFalse(started, "not beside a command still going out")
-        commands.found = ["1-3": .ended(RoutineCommandResult(outcome: .nothing, report: "", log: "1-3"), nil)]
+        commands.found = ["mail-3": .ended(RoutineCommandResult(outcome: .nothing, report: "", log: "mail-3"), nil)]
         await desk.adopt()
-        XCTAssertEqual(commands.forgotten, ["1-3"])
+        XCTAssertEqual(commands.forgotten, ["mail-3"])
         XCTAssertTrue(runs().isEmpty)
     }
 
@@ -631,23 +669,23 @@ final class RoutineDeskTests: XCTestCase {
         let (desk, _) = try await leftRun(found: .going(Self.leftStart, memory()))
         await desk.adopt()
         try fm.moveItem(atPath: tracker, toPath: project + "/away")
-        let result = RoutineCommandResult(outcome: .found, report: "2 письма", log: "1-4")
-        commands.end("1-4", result)
+        let result = RoutineCommandResult(outcome: .found, report: "2 письма", log: "mail-4")
+        commands.end("mail-4", result)
         for _ in 0..<200 where await !desk.goingRuns.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
-        commands.found = ["1-4": .ended(result, memory())]
+        commands.found = ["mail-4": .ended(result, memory())]
         await desk.adopt()
         XCTAssertEqual(commands.forgotten, [])
         try fm.moveItem(atPath: project + "/away", toPath: tracker)
         await desk.adopt()
         XCTAssertEqual(runs().map(\.outcome), [.found])
-        XCTAssertEqual(commands.forgotten, ["1-4"])
+        XCTAssertEqual(commands.forgotten, ["mail-4"])
     }
 
     /// An end the tracker refused once is still the run's: the tick that
     /// refused it does not fail the run as one whose helper went, and the
     /// next writes it (review round 1 of task 357).
     func testAnEndRefusedOnceIsWrittenAtTheNextTick() async throws {
-        let result = RoutineCommandResult(outcome: .found, report: "2 письма", log: "1-4")
+        let result = RoutineCommandResult(outcome: .found, report: "2 письма", log: "mail-4")
         _ = try await leftRun(found: .ended(result, memory()))
         let once = RefuseOnce(), made = trackerDesk!, clock = clock!
         let desk = RoutineDesk(
@@ -659,7 +697,7 @@ final class RoutineDeskTests: XCTestCase {
         clock.pass(60)
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertEqual(runs().map(\.report), ["2 письма"])
-        XCTAssertEqual(commands.forgotten, ["1-4"])
+        XCTAssertEqual(commands.forgotten, ["mail-4"])
     }
 
     private actor RefuseOnce {
@@ -680,7 +718,7 @@ final class RoutineDeskTests: XCTestCase {
         await desk.adopt()
         XCTAssertEqual(commands.killed, [4242])
         let before = commits()
-        commands.end("1-4", RoutineCommandResult(outcome: .failed, report: "", why: "signal 15", log: "1-4"))
+        commands.end("mail-4", RoutineCommandResult(outcome: .failed, report: "", why: "signal 15", log: "mail-4"))
         await eventually { self.commits() > before }
         XCTAssertNotEqual(runs().map(\.outcome), [.failed], "an interruption is no failure")
     }
@@ -689,13 +727,13 @@ final class RoutineDeskTests: XCTestCase {
     func testTheOwnersWordIsWrittenDownAtOnce() async throws {
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
         await desk.tick(RoutineTickFacts(windowOpen: false))
-        XCTAssertEqual(commands.memories["1-1"]?.by, .schedule)
-        _ = await desk.pause(RunKey(project: project, run: "1-1"), true)
-        XCTAssertEqual(commands.memories["1-1"]?.say.paused, true)
+        XCTAssertEqual(commands.memories["mail-1"]?.by, .schedule)
+        _ = await desk.pause(RunKey(project: project, run: "mail-1"), true)
+        XCTAssertEqual(commands.memories["mail-1"]?.say.paused, true)
         clock.pass(60)
         await desk.tick(RoutineTickFacts(windowOpen: false, hadPlace: { _ in true }))
-        XCTAssertEqual(commands.memories["1-1"]?.begun, true)
-        XCTAssertEqual(commands.memories["1-1"]?.workedTo, clock.monotonic)
+        XCTAssertEqual(commands.memories["mail-1"]?.begun, true)
+        XCTAssertEqual(commands.memories["mail-1"]?.workedTo, clock.monotonic)
     }
 
     /// saqlume removed: nobody is left to stop a command later.
@@ -713,9 +751,9 @@ final class RoutineDeskTests: XCTestCase {
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertEqual(commands.killed, [5001])
         XCTAssertEqual(runs().map(\.why), ["timeout"])
-        XCTAssertEqual(runs().first?.log, "1-1")
+        XCTAssertEqual(runs().first?.log, "mail-1")
         // The killed command's end, heard after, changes nothing.
-        commands.end("1-1", RoutineCommandResult(outcome: .failed, report: "", why: "signal 9", log: "1-1"))
+        commands.end("mail-1", RoutineCommandResult(outcome: .failed, report: "", why: "signal 9", log: "mail-1"))
         try? await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(runs().count, 1)
     }
@@ -732,7 +770,7 @@ final class RoutineDeskTests: XCTestCase {
         // The window shows it changed past it, until the owner allows it.
         let changed = await desk.summary
         XCTAssertEqual(changed.first?.commandChanged, true)
-        await desk.saved(project: project, number: 1, settings: RoutineSettings(rule: "every 30m", runner: .command, command: "tool/mail.sh"))
+        await desk.saved(project: project, routineKey: .of("mail"), settings: RoutineSettings(rule: "every 30m", runner: .command, command: "tool/mail.sh"))
         let allowed = await desk.summary
         XCTAssertEqual(allowed.first?.commandChanged, false)
     }
@@ -741,7 +779,7 @@ final class RoutineDeskTests: XCTestCase {
     /// time passes with no run and no failed line; once allowed, it runs.
     func testACommandASessionSetWaitsQuietlyForTheOwnersAllow() async throws {
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)), printed: false)
-        await desk.awaitAllow(project: project, number: 1)
+        await desk.awaitAllow(project: project, routineKey: .of("mail"))
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertTrue(commands.orders.isEmpty)
         XCTAssertTrue(runs().isEmpty, "no failed run for each time it waits")
@@ -750,7 +788,7 @@ final class RoutineDeskTests: XCTestCase {
         let waiting = await desk.summary
         XCTAssertEqual(waiting.first?.commandChanged, true, "its tab shows Allow")
 
-        await desk.saved(project: project, number: 1, settings: RoutineSettings(rule: "every 30m", runner: .command, command: "tool/mail.sh"))
+        await desk.saved(project: project, routineKey: .of("mail"), settings: RoutineSettings(rule: "every 30m", runner: .command, command: "tool/mail.sh"))
         clock.pass(1800)
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertEqual(commands.orders.count, 1, "allowed, it runs at its time")
@@ -765,9 +803,9 @@ final class RoutineDeskTests: XCTestCase {
              "command: tool/mail.sh", "limit: 10m", "runs: 1"]
         }
         let desk = try await makeTask(once("2026-12-13 09:00"))
-        _ = try await trackerDesk.apply(.routine(number: 1, change: .onceAt(rule: "once 2026-12-13 11:00", zone: "UTC")))
-        await desk.rearm(project: project, number: 1)
-        XCTAssertFalse(prints.awaitsAllow(project: project, number: 1))
+        _ = try await trackerDesk.apply(.routine(key: .of("mail"), change: .onceAt(rule: "once 2026-12-13 11:00", zone: "UTC")))
+        await desk.rearm(project: project, routineKey: .of("mail"))
+        XCTAssertFalse(prints.awaitsAllow(project: project, routineKey: .of("mail")))
         clock.pass(3600)
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertEqual(commands.orders.count, 1, "the allowed command runs at the new moment")
@@ -778,10 +816,10 @@ final class RoutineDeskTests: XCTestCase {
         let desk = try await makeTask(
             ["status: stopped", "rule: once 2026-12-13 09:00", "zone: UTC", "runner: command",
              "command: tool/mail.sh", "limit: 10m", "runs: 1"], printed: false)
-        await desk.awaitAllow(project: project, number: 1)
-        _ = try await trackerDesk.apply(.routine(number: 1, change: .onceAt(rule: "once 2026-12-13 11:00", zone: "UTC")))
-        await desk.rearm(project: project, number: 1)
-        XCTAssertTrue(prints.awaitsAllow(project: project, number: 1))
+        await desk.awaitAllow(project: project, routineKey: .of("mail"))
+        _ = try await trackerDesk.apply(.routine(key: .of("mail"), change: .onceAt(rule: "once 2026-12-13 11:00", zone: "UTC")))
+        await desk.rearm(project: project, routineKey: .of("mail"))
+        XCTAssertTrue(prints.awaitsAllow(project: project, routineKey: .of("mail")))
         clock.pass(3600)
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertTrue(commands.orders.isEmpty)
@@ -798,12 +836,12 @@ final class RoutineDeskTests: XCTestCase {
             ["status: open", "rule: once 2026-12-13 09:55", "zone: UTC", "runner: command",
              "command: tool/mail.sh", "next: \(stamp(start.addingTimeInterval(-300)))", "limit: 10m", "runs: 0"],
             printed: false)
-        await desk.awaitAllow(project: project, number: 1)
+        await desk.awaitAllow(project: project, routineKey: .of("mail"))
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertTrue(commands.orders.isEmpty, "it waits for the Allow")
         clock.pass(300)
         await desk.saved(
-            project: project, number: 1,
+            project: project, routineKey: .of("mail"),
             settings: RoutineSettings(rule: "once 2026-12-13 09:55", zone: "UTC", runner: .command, command: "tool/mail.sh"))
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertEqual(commands.orders.count, 1, "allowed, it runs at once")
@@ -815,19 +853,19 @@ final class RoutineDeskTests: XCTestCase {
     /// not read, keep it waiting quietly (review round 2).
     func testSettingsSavedWithTheScriptUnreadKeepItWaitingQuietly() async throws {
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)), printed: false)
-        try "echo hi\n".write(toFile: tracker + "/1-mail/run.sh", atomically: false, encoding: .utf8)
-        await desk.awaitAllow(project: project, number: 1)
+        try "echo hi\n".write(toFile: tracker + "/routines/mail/run.sh", atomically: false, encoding: .utf8)
+        await desk.awaitAllow(project: project, routineKey: .of("mail"))
         let settings = RoutineSettings(rule: "every 30m", runner: .command, command: "tool/mail.sh")
-        await desk.saved(project: project, number: 1, settings: settings)
-        XCTAssertTrue(prints.awaitsAllow(project: project, number: 1))
+        await desk.saved(project: project, routineKey: .of("mail"), settings: settings)
+        XCTAssertTrue(prints.awaitsAllow(project: project, routineKey: .of("mail")))
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertTrue(runs().isEmpty, "no failed run for each time it waits")
         XCTAssertTrue(commands.orders.isEmpty)
 
         await desk.saved(
-            project: project, number: 1, settings: settings,
+            project: project, routineKey: .of("mail"), settings: settings,
             allowing: RoutineSettings.scriptPrint(Data("echo hi\n".utf8)))
-        XCTAssertFalse(prints.awaitsAllow(project: project, number: 1), "the script read is allowed")
+        XCTAssertFalse(prints.awaitsAllow(project: project, routineKey: .of("mail")), "the script read is allowed")
     }
 
     func testAShellThatDoesNotStartFailsTheRun() async throws {
@@ -850,10 +888,10 @@ final class RoutineDeskTests: XCTestCase {
         clock.pass(60)
         await desk.tick(RoutineTickFacts(windowOpen: true))
         XCTAssertEqual(header().routineRun?.phase, .launching)
-        XCTAssertEqual(window.launches.map(\.run), ["1-1"])
+        XCTAssertEqual(window.launches.map(\.run), ["mail-1"])
         XCTAssertEqual(window.launches.first?.agent, "claude")
         XCTAssertEqual(window.launches.first?.model, "opus")
-        XCTAssertEqual(window.launches.first?.prompt, RoutineDesk.prompt(run: "1-1", number: 1))
+        XCTAssertEqual(window.launches.first?.prompt, RoutineDesk.prompt(run: "mail-1", routineKey: .of("mail")))
 
         // No session took it in two minutes.
         clock.pass(180)
@@ -870,7 +908,7 @@ final class RoutineDeskTests: XCTestCase {
             turnFailure: "authentication_failed")
         let desk = try await makeTask(handedRun(startedAgo: 30))
         var facts = RoutineTickFacts(windowOpen: true)
-        facts.started = { $0.sessionName.hasSuffix("#1·1") && $0.agent == "claude" ? session : nil }
+        facts.started = { $0.sessionName.hasSuffix("@mail·1") && $0.agent == "claude" ? session : nil }
         await desk.tick(facts)
         XCTAssertEqual(runs().map(\.why), ["login failed"])
         XCTAssertEqual(runs().map(\.session), ["claude abc"])
@@ -923,7 +961,7 @@ final class RoutineDeskTests: XCTestCase {
         await desk.settleNudges()
         XCTAssertEqual(window.said.map(\.holder), [holder])
         XCTAssertEqual(
-            window.said.first?.text, "Saqlume: " + RoutineDesk.prompt(run: "1-1", number: 1))
+            window.said.first?.text, "Saqlume: " + RoutineDesk.prompt(run: "mail-1", routineKey: .of("mail")))
         XCTAssertTrue(LiveHelperDaemon.isWindowsLine(window.said.first?.text ?? ""))
         XCTAssertTrue(runs().isEmpty)
         // They go on not going: the run ends in its time.
@@ -968,7 +1006,7 @@ final class RoutineDeskTests: XCTestCase {
         let desk = try await makeTask([
             "status: open", "rule: every 1h", "runner: agent", "agent: claude",
             "next: \(stamp(start.addingTimeInterval(36000)))", "runs: 1",
-            "run: 1-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
+            "run: mail-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
             "session: claude abc",
         ])
         let going = RoutineTickFacts(windowOpen: true) { _ in (true, true, nil) }
@@ -999,7 +1037,7 @@ final class RoutineDeskTests: XCTestCase {
         let desk = try await makeTask([
             "status: open", "rule: every 1h", "runner: agent", "agent: claude",
             "next: \(stamp(start.addingTimeInterval(36000)))", "runs: 1",
-            "run: 1-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
+            "run: mail-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
             "session: claude abc",
         ])
         let going = RoutineTickFacts(windowOpen: true) { _ in (true, true, nil) }
@@ -1016,9 +1054,9 @@ final class RoutineDeskTests: XCTestCase {
         await desk.settleNudges()
         XCTAssertEqual(window.said.map(\.text), [RoutineDesk.words(
             RoutineNudge(
-                run: "1-1", session: RoutineStartedSession(holder: "claude abc", process: nil, turnFailure: nil),
+                run: "mail-1", session: RoutineStartedSession(holder: "claude abc", process: nil, turnFailure: nil),
                 kind: .goOn),
-            number: 1)])
+            routineKey: .of("mail"))])
         await cycle(desk, 300, going)
         XCTAssertEqual(window.said.count, 1)
         XCTAssertTrue(runs().isEmpty)
@@ -1033,30 +1071,30 @@ final class RoutineDeskTests: XCTestCase {
             "next: \(stamp(start.addingTimeInterval(-30)))", "runs: 0",
         ])
         prints.set(
-            project: project, number: 1,
+            project: project, routineKey: .of("mail"),
             print: RoutineSettings.print(runner: .commandThenAgent, command: "tool/mail.sh", script: nil))
         window.open = true
         let facts = RoutineTickFacts(windowOpen: true)
         await desk.tick(facts)
-        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
         clock.sleep(600)
         await desk.commandEnded(
-            key: RunKey(project: project, run: "1-1"), number: 1,
-            result: RoutineCommandResult(outcome: .found, report: "2 письма", log: "1-1"))
+            key: RunKey(project: project, run: "mail-1"), routineKey: .of("mail"),
+            result: RoutineCommandResult(outcome: .found, report: "2 письма", log: "mail-1"))
         XCTAssertEqual(header().routineRun?.phase, .waiting)
         XCTAssertEqual(window.launches, [])
         await cycle(desk, 125, facts)
-        XCTAssertEqual(window.launches.map(\.run), ["1-1"])
+        XCTAssertEqual(window.launches.map(\.run), ["mail-1"])
         XCTAssertEqual(runs().map(\.why), [])
     }
 
-    /// Run 1-1, handed over by its command and asked of the window
+    /// Run mail-1, handed over by its command and asked of the window
     /// [startedAgo] seconds before.
     private func handedRun(startedAgo: TimeInterval) -> [String] {
         let begun = stamp(start.addingTimeInterval(-startedAgo))
         return [
             "status: open", "rule: every 1h", "runner: command_then_agent", "command: tool/mail.sh",
-            "agent: claude", "runs: 1", "run: 1-1 schedule \(begun) \(begun) launching \(begun)",
+            "agent: claude", "runs: 1", "run: mail-1 schedule \(begun) \(begun) launching \(begun)",
             "run_report: {\"report\":\"2 новых письма\"}",
         ]
     }
@@ -1100,7 +1138,7 @@ final class RoutineDeskTests: XCTestCase {
         XCTAssertEqual(window.launches.map(\.run), [], "not a minute without sleep yet")
         XCTAssertEqual(runs().map(\.why), [])
         await cycle(desk, 70, facts)
-        XCTAssertEqual(window.launches.map(\.run), ["1-2"])
+        XCTAssertEqual(window.launches.map(\.run), ["mail-2"])
         XCTAssertEqual(runs().map(\.why), ["asleep"])
         XCTAssertEqual(header().routineRun?.phase, .launching)
     }
@@ -1108,11 +1146,19 @@ final class RoutineDeskTests: XCTestCase {
     /// The session of a launch among the rows: the run's agent, its project
     /// and the name the window gave it, all three.
     func testTheSessionOfALaunchIsFoundByItsNameFolderAndAgent() {
+        // A run begun before routines went apart (task 426) keeps its
+        // number in its name; a run by key, the key.
         let launch = RoutineLaunch(
-            project: "/Users/owner/work/mail", number: 7, run: "7-3", agent: "claude", login: nil, model: nil,
-            prompt: "")
+            project: "/Users/owner/work/mail", routineKey: .of("check"), run: "7-3", agent: "claude", login: nil,
+            model: nil, prompt: "")
         // As `agent_desk_test.dart` has it of the window.
         XCTAssertEqual(launch.sessionName, "mail#7·3")
+        XCTAssertEqual(
+            RoutineLaunch(
+                project: "/Users/owner/work/mail", routineKey: .of("check"), run: "check-3", agent: "claude",
+                login: nil, model: nil, prompt: ""
+            ).sessionName,
+            "mail@check·3")
         func row(
             _ id: String, _ name: String, vendor: AgentVendor = .claude, cwd: String = "~/work/mail",
             project: String? = nil, failure: String? = nil
@@ -1147,7 +1193,7 @@ final class RoutineDeskTests: XCTestCase {
         window.open = true
         window.refusal = .folderNotTrusted
         await desk.tick(RoutineTickFacts(windowOpen: true))
-        XCTAssertEqual(window.launches.map(\.run), ["1-1"])
+        XCTAssertEqual(window.launches.map(\.run), ["mail-1"])
         XCTAssertEqual(runs().map(\.why), ["folder not trusted"])
         XCTAssertNil(header().routineRun)
         XCTAssertNotNil(header().value("next"), "the next run is armed")
@@ -1165,7 +1211,7 @@ final class RoutineDeskTests: XCTestCase {
         let desk = try await makeTask([
             "status: open", "rule: every 1h", "runner: agent", "agent: claude", "limit: 2m",
             "next: \(stamp(start.addingTimeInterval(3600)))", "runs: 1",
-            "run: 1-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
+            "run: mail-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
             "session: claude abc",
         ])
         let facts = RoutineTickFacts(windowOpen: true) { _ in (true, true, nil) }
@@ -1191,7 +1237,7 @@ final class RoutineDeskTests: XCTestCase {
         let begun = stamp(start.addingTimeInterval(-60))
         return [
             "rule: every 1h", "runner: agent", "agent: codex", "limit: 1m", "runs: 1",
-            "run: 1-1 schedule \(begun) \(begun) agent \(begun)", "session: codex abc",
+            "run: mail-1 schedule \(begun) \(begun) agent \(begun)", "session: codex abc",
         ] + extra
     }
 
@@ -1232,7 +1278,7 @@ final class RoutineDeskTests: XCTestCase {
             try? fm.removeItem(atPath: tracker)
             let desk = try await makeTask(codexRun(["status: dropped"]))
             await desk.decideNow(
-                project: project, number: 1, facts: RoutineTickFacts(windowOpen: false) { _ in (true, true, nil) })
+                project: project, routineKey: .of("mail"), facts: RoutineTickFacts(windowOpen: false) { _ in (true, true, nil) })
             XCTAssertEqual(window.ends.map(\.holder), ["codex abc"])
             let said = TrackerFormat.parse(archived("routine.md")).entries.last?.text ?? ""
             XCTAssertTrue(said.contains("closed by owner"), said)
@@ -1256,7 +1302,7 @@ final class RoutineDeskTests: XCTestCase {
 
         try fm.removeItem(atPath: tracker)
         let closed = try await makeTask(codexRun(["status: done"]))
-        await closed.decideNow(project: project, number: 1, facts: unseen)
+        await closed.decideNow(project: project, routineKey: .of("mail"), facts: unseen)
         XCTAssertEqual(RoutineFormat.runs(in: archived("runs.jsonl")).map(\.why), ["closed by owner"])
     }
 
@@ -1264,11 +1310,11 @@ final class RoutineDeskTests: XCTestCase {
         let begun = start.addingTimeInterval(-60)
         let desk = try await makeTask([
             "status: open", "rule: every 1h", "runner: agent", "agent: claude",
-            "runs: 1", "run: 1-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
+            "runs: 1", "run: mail-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
             "session: claude abc",
         ])
         let end = RoutineEnd(outcome: .nothing, report: "тихо", session: "claude abc", at: start)
-        let done = try await desk.sessionFinished(project: project, number: 1, run: "1-1", end: end, state: nil)
+        let done = try await desk.sessionFinished(project: project, routineKey: .of("mail"), run: "mail-1", end: end, state: nil)
         XCTAssertTrue(done)
         XCTAssertEqual(runs().map(\.outcome), [.nothing])
         // «Nothing»: the window ends the session once its turn is over.
@@ -1277,10 +1323,10 @@ final class RoutineDeskTests: XCTestCase {
         XCTAssertNil(header().routineRun)
         XCTAssertNil(header().session)
         do {
-            _ = try await desk.sessionFinished(project: project, number: 1, run: "1-1", end: end, state: nil)
+            _ = try await desk.sessionFinished(project: project, routineKey: .of("mail"), run: "mail-1", end: end, state: nil)
             XCTFail("a run ended twice")
         } catch let refusal as TrackerRefusal {
-            XCTAssertEqual(refusal, .routineNotRunning(1))
+            XCTAssertEqual(refusal, .routineNotRunning(.of("mail")))
         }
     }
 
@@ -1288,11 +1334,11 @@ final class RoutineDeskTests: XCTestCase {
         let begun = start.addingTimeInterval(-60)
         let desk = try await makeTask([
             "status: open", "rule: every 1h", "runner: agent", "agent: claude",
-            "runs: 1", "run: 1-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
+            "runs: 1", "run: mail-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
             "session: claude abc",
         ])
         let end = RoutineEnd(outcome: .found, report: "письмо", session: "claude abc", at: start)
-        _ = try await desk.sessionFinished(project: project, number: 1, run: "1-1", end: end, state: nil)
+        _ = try await desk.sessionFinished(project: project, routineKey: .of("mail"), run: "mail-1", end: end, state: nil)
         XCTAssertEqual(runs().map(\.outcome), [.found])
         XCTAssertTrue(window.ends.isEmpty)
     }
@@ -1302,17 +1348,17 @@ final class RoutineDeskTests: XCTestCase {
         var history = ""
         for index in 1...40 {
             let line = RoutineRunLine(
-                id: "1-\(index)", started: "s", ended: "e", by: .schedule,
+                id: "mail-\(index)", started: "s", ended: "e", by: .schedule,
                 outcome: index == 7 ? .found : .failed, report: "r\(index)", why: "exit 1")
             history = RoutineFormat.appending(line, to: history)
         }
-        try history.write(toFile: tracker + "/1-mail/runs.jsonl", atomically: false, encoding: .utf8)
+        try history.write(toFile: tracker + "/routines/mail/runs.jsonl", atomically: false, encoding: .utf8)
         await desk.refresh(project: project)
         let summary = await desk.summary
         XCTAssertEqual(summary.count, 1)
-        XCTAssertEqual(summary.first?.unannounced?.id, "1-7", "a found outranks every failure")
+        XCTAssertEqual(summary.first?.unannounced?.id, "mail-7", "a found outranks every failure")
         XCTAssertEqual(summary.first?.unannouncedOthers, 39)
-        XCTAssertEqual(summary.first?.last?.id, "1-40")
+        XCTAssertEqual(summary.first?.last?.id, "mail-40")
         let encoded = try JSONEncoder().encode(summary)
         XCTAssertLessThan(encoded.count, 1000)
         let changed = await desk.changedSummary()
@@ -1324,14 +1370,14 @@ final class RoutineDeskTests: XCTestCase {
     func testAClosedTaskStopsItsCommandAndGoesIntoTheArchive() async throws {
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
         await desk.tick(RoutineTickFacts(windowOpen: false))
-        _ = try await trackerDesk.apply(.routine(number: 1, change: .close(.done)))
+        _ = try await trackerDesk.apply(.routine(key: .of("mail"), change: .close(.done)))
         await desk.refresh(project: project)
         clock.pass(60)
         await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertEqual(commands.killed, [5001])
         let index = await trackerDesk.index()
-        XCTAssertNil(index.item(1))
-        XCTAssertEqual(index.archive?.row(1)?.status, .done)
+        XCTAssertNil(index.routine(.of("mail")))
+        XCTAssertEqual(index.routineArchive?.row(.of("mail"))?.status, .done)
         let summary = await desk.summary
         XCTAssertTrue(summary.isEmpty)
     }
@@ -1384,8 +1430,8 @@ extension RoutineDeskTests {
             awayTask(next: start.addingTimeInterval(-30)) + (onReturn.map { ["on_return: \($0)"] } ?? []))
         await desk.gate(world(here: false), facts: closed)
         await desk.tick(closed)
-        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
-        return (desk, RunKey(project: project, run: "1-1"))
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
+        return (desk, RunKey(project: project, run: "mail-1"))
     }
 
     /// The tree of the run was seen standing, or could not be stopped.
@@ -1475,7 +1521,7 @@ extension RoutineDeskTests {
         await desk.gate(world(here: false, hot: true), facts: closed)
         words = await desk.words
         XCTAssertEqual(words[key]?.reasons, [])
-        let nobody = await desk.pause(RunKey(project: project, run: "1-9"), true)
+        let nobody = await desk.pause(RunKey(project: project, run: "mail-9"), true)
         XCTAssertFalse(nobody)
     }
 
@@ -1484,7 +1530,7 @@ extension RoutineDeskTests {
     func testARunOfAnyTaskIsPausedOnlyByHand() async throws {
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
         await desk.tick(closed)
-        let key = RunKey(project: project, run: "1-1")
+        let key = RunKey(project: project, run: "mail-1")
         await desk.gate(world(here: true, battery: true, hot: true, .pause), facts: closed)
         var words = await desk.words
         XCTAssertEqual(words, [key: LoadRunWord()])
@@ -1497,7 +1543,7 @@ extension RoutineDeskTests {
     func testTheSummarySaysWhatTheRunDoes() async throws {
         let (desk, key) = try await awayRun()
         var row = await desk.summary.first
-        XCTAssertEqual(row?.run, "1-1")
+        XCTAssertEqual(row?.run, "mail-1")
         XCTAssertEqual(row?.pausable, true)
         XCTAssertNil(row?.paused)
         XCTAssertNil(row?.lowered)
@@ -1540,7 +1586,7 @@ extension RoutineDeskTests {
         XCTAssertEqual(words[key]?.reasons, [.ownerBack])
         let said = await desk.summary.first?.onReturn
         XCTAssertEqual(said, "pause")
-        let path = tracker + "/1-mail/routine.md"
+        let path = tracker + "/routines/mail/routine.md"
         try String(contentsOfFile: path, encoding: .utf8)
             .replacingOccurrences(of: "on_return: pause", with: "on_return: lower")
             .write(toFile: path, atomically: true, encoding: .utf8)
@@ -1604,13 +1650,13 @@ extension RoutineDeskTests {
         XCTAssertEqual(commands.killed, [5001])
         let standing = await desk.standing
         XCTAssertEqual(standing, [])
-        commands.end("1-1", RoutineCommandResult(outcome: .failed, report: "", why: "signal 15", log: "1-1"))
+        commands.end("mail-1", RoutineCommandResult(outcome: .failed, report: "", why: "signal 15", log: "mail-1"))
         await runWritten()
         let line = try XCTUnwrap(runs().last)
         XCTAssertEqual(line.outcome, .nothing, "the owner's stop is no failure of the command")
         XCTAssertEqual(line.why, "stopped by owner")
         XCTAssertNil(line.interrupted)
-        XCTAssertFalse(header().entries.contains { $0.text.contains("run 1-1") }, "no feed, no banner")
+        XCTAssertFalse(header().entries.contains { $0.text.contains("run mail-1") }, "no feed, no banner")
         XCTAssertNotEqual(header().routineRun?.phase, .away, "the next run waits for its time, not at once")
     }
 
@@ -1620,7 +1666,7 @@ extension RoutineDeskTests {
     func testAFailureAfterTheOwnerStoppedAStepIsTheirStop() async throws {
         let (desk, key) = try await awayRun()
         await desk.stoppedStep(key)
-        commands.end("1-1", RoutineCommandResult(outcome: .failed, report: "", why: "exit 143", log: "1-1"))
+        commands.end("mail-1", RoutineCommandResult(outcome: .failed, report: "", why: "exit 143", log: "mail-1"))
         await eventually { !self.runs().isEmpty }
         let line = try XCTUnwrap(runs().last)
         XCTAssertEqual(line.outcome, .nothing)
@@ -1630,7 +1676,7 @@ extension RoutineDeskTests {
     func testACommandThatGoesOnPastAStoppedStepSaysWhatItFound() async throws {
         let (desk, key) = try await awayRun()
         await desk.stoppedStep(key)
-        commands.end("1-1", RoutineCommandResult(outcome: .nothing, report: "all green", log: "1-1"))
+        commands.end("mail-1", RoutineCommandResult(outcome: .nothing, report: "all green", log: "mail-1"))
         await eventually { !self.runs().isEmpty }
         let line = try XCTUnwrap(runs().last)
         XCTAssertEqual(line.outcome, .nothing)
@@ -1653,23 +1699,23 @@ extension RoutineDeskTests {
         let desk = try await makeTask(awayTask(next: due))
         await desk.gate(world(here: false), facts: closed)
         await desk.tick(RoutineTickFacts(windowOpen: false))
-        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
         XCTAssertEqual(commands.orders.first?.idle, true, "a run for while away asks for the idle class")
-        let key = RunKey(project: project, run: "1-1")
+        let key = RunKey(project: project, run: "mail-1")
         await desk.interrupt(key, why: .yielded)
         await desk.gate(world(here: true), facts: closed)
         await desk.interrupt(key, why: .yielded)
         XCTAssertEqual(commands.killed, [5001], "no second stop")
-        commands.end("1-1", RoutineCommandResult(outcome: .failed, report: "", why: "signal 15", log: "1-1"))
+        commands.end("mail-1", RoutineCommandResult(outcome: .failed, report: "", why: "signal 15", log: "mail-1"))
         await eventually { !self.runs().isEmpty }
         let line = try XCTUnwrap(runs().last)
         XCTAssertEqual(line.outcome, .nothing, "not failed exit 143")
         XCTAssertEqual(line.why, "yielded")
         XCTAssertEqual(line.interrupted, 1)
-        await eventually { self.header().routineRun?.id == "1-2" }
+        await eventually { self.header().routineRun?.id == "mail-2" }
         XCTAssertEqual(header().routineRun?.phase, .away)
         XCTAssertEqual(header().routineRun?.due.timeIntervalSince1970 ?? 0, due.timeIntervalSince1970, accuracy: 1)
-        XCTAssertFalse(header().entries.contains { $0.text.contains("run 1-1") }, "no feed")
+        XCTAssertFalse(header().entries.contains { $0.text.contains("run mail-1") }, "no feed")
     }
 
     func testDueWhileTheOwnerIsHereWaitsAndTheGateOpeningStartsItAtOnce() async throws {
@@ -1683,16 +1729,16 @@ extension RoutineDeskTests {
         let onBattery = await desk.gate(world(here: true, mayHold: false), facts: closed)
         XCTAssertFalse(onBattery)
         await desk.gate(world(here: false), facts: closed)
-        XCTAssertEqual(commands.orders.map(\.id), ["1-1"], "not a minute later")
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1"], "not a minute later")
         XCTAssertEqual(header().routineRun?.phase, .command)
     }
 
     func testRunNowGoesForAWaitingRunWithoutTheIdleClass() async throws {
         let desk = try await makeTask(awayTask(next: start.addingTimeInterval(-30)))
         await desk.tick(RoutineTickFacts(windowOpen: false))
-        let started = await desk.startNow(project: project, number: 1, by: .owner, windowOpen: false)
+        let started = await desk.startNow(project: project, routineKey: .of("mail"), by: .owner, windowOpen: false)
         XCTAssertTrue(started)
-        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
         XCTAssertEqual(commands.orders.first?.idle, false)
         await desk.gate(world(here: true, hot: true, .pause), facts: closed)
         let standing = await desk.standing
@@ -1728,7 +1774,7 @@ extension RoutineDeskTests {
         let other = ProcessIdentity(pid: 77, startTime: 1, uid: 501)
         let owner = await desk.runOwning(ancestry: [other, root])
         XCTAssertEqual(owner, RoutineRunOwner(
-            project: project, number: 1, title: "Почта", run: "1-1", by: .schedule, whenAway: true,
+            project: project, routineKey: .of("mail"), title: "Почта", run: "mail-1", by: .schedule, whenAway: true,
             word: LoadRunWord(idle: true)))
         XCTAssertEqual(owner?.isAway, true)
         let none = await desk.runOwning(ancestry: [other])
@@ -1750,7 +1796,7 @@ extension RoutineDeskTests {
         await desk.tick(RoutineTickFacts(windowOpen: false))
         await done.get()??.value
         XCTAssertEqual(asked.get() ?? nil, RoutineRunOwner(
-            project: project, number: 1, title: "Почта", run: "1-1", by: .schedule, whenAway: true,
+            project: project, routineKey: .of("mail"), title: "Почта", run: "mail-1", by: .schedule, whenAway: true,
             word: LoadRunWord(idle: true)))
     }
 
@@ -1760,7 +1806,7 @@ extension RoutineDeskTests {
             status: open
             runner: command
             when: away
-            run: 1-1 schedule 2026-12-14T14:00:00+05:00 2026-12-14T14:00:40+05:00 away 2026-12-14T14:00:40+05:00
+            run: mail-1 schedule 2026-12-14T14:00:00+05:00 2026-12-14T14:00:40+05:00 away 2026-12-14T14:00:40+05:00
             ---
             """)
         let routine = TrackerItemRoutine(doc)
@@ -1768,7 +1814,7 @@ extension RoutineDeskTests {
         XCTAssertEqual(routine?.when, .away)
         XCTAssertNotNil(routine?.due)
         var going = doc
-        going.set("run", "1-1 schedule 2026-12-14T14:00:00+05:00 2026-12-14T14:00:40+05:00 command 2026-12-14T14:00:40+05:00")
+        going.set("run", "mail-1 schedule 2026-12-14T14:00:00+05:00 2026-12-14T14:00:40+05:00 command 2026-12-14T14:00:40+05:00")
         XCTAssertEqual(TrackerItemRoutine(going)?.isRunning, true)
         XCTAssertNil(TrackerItemRoutine(going)?.due)
     }

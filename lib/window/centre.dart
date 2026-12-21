@@ -307,6 +307,15 @@ class _CentrePagesState extends State<CentrePages> {
       // The page tells it at most every 300 ms while it scrolls.
       place: _pagePlaced,
     );
+    _htmlPages.engine?.addListener(_pagesAnswered);
+    // saqlume-page may have answered before the centre was built: a start
+    // without Qt WebEngine closes the tabs read back from the layout, and
+    // opens no browser the owner did not ask for.
+    if (_htmlPages.engine != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _pagesAnswered(browse: false);
+      });
+    }
     _watchTabs();
     _offersBook = widget.tracker?..addListener(_forgetDoneOffers);
     _forgetDoneOffers(building: true);
@@ -365,6 +374,7 @@ class _CentrePagesState extends State<CentrePages> {
     _ownBases?.dispose();
     _shownChanges.dispose();
     _letLinksGo(widget.links);
+    _htmlPages.engine?.removeListener(_pagesAnswered);
     _htmlPages.dispose();
     _tabs.removeListener(_tabsChanged);
     _offersBook?.removeListener(_forgetDoneOffers);
@@ -506,6 +516,27 @@ class _CentrePagesState extends State<CentrePages> {
     _unwritten[(key, path)] = (place: place, anchor: null);
     _placeTimer?.cancel();
     _placeTimer = Timer(_placeWait, _writePlaces);
+  }
+
+  /// Linux: saqlume-page cannot show the pages (task 410) — no Qt WebEngine,
+  /// or the program fell before its first page. Their tabs close, those
+  /// restored at start too, and the page the centre shows goes to the
+  /// browser, where a page went before, unless [browse] is false.
+  void _pagesAnswered({bool browse = true}) {
+    if (_htmlPages.engine?.value != false) return;
+    final centre = centreFilesKey(controller, conductor);
+    for (final MapEntry(:key, value: tabs) in {
+      ...widget.window.layout.fileTabs,
+    }.entries) {
+      for (final path in tabs.files) {
+        if (!consoleLinkIsPage(path)) continue;
+        _cameFrom.remove((key, path));
+        widget.window.closeFileTab(key, path);
+        if (browse && key == centre && tabs.shown == path) {
+          unawaited(widget.links.browseFile(path));
+        }
+      }
+    }
   }
 
   /// The html page of [path] among the tabs of [key] read at [place], its
@@ -733,9 +764,10 @@ class _CentrePagesState extends State<CentrePages> {
   /// tab there already. Otherwise, and on that Conversation, it goes as a
   /// link does ([_openItem]): the item's tab beside the Conversation, a
   /// task of an epic no one holds beside its lead's console, or a page.
-  void _pressItem(String project, int number, {ActBy? by}) {
-    act(Act(OwnerAction.itemOpen, by: by, item: number));
-    final path = trackerTabPath(project, number);
+  void _pressItem(String project, TrackerRef item, {ActBy? by}) {
+    // A routine's key is the owner's word: the journal names no routine.
+    act(Act(OwnerAction.itemOpen, by: by, item: item.number));
+    final path = trackerTabPath(project, item);
     final layout = widget.window.layout;
     final key = trackerPlaceOf(
       path,
@@ -750,7 +782,7 @@ class _CentrePagesState extends State<CentrePages> {
       _showConversation(key);
       return;
     }
-    _openItemNow(project, number);
+    _openItemNow(project, item);
   }
 
   /// Whether the centre shows the row [key] on its Conversation or on the
@@ -764,10 +796,14 @@ class _CentrePagesState extends State<CentrePages> {
 
   /// A press on a link of the item [number] of [project], which shows it at
   /// once ([_openItemNow]).
-  void _openItem(String project, int number) {
-    act(Act(OwnerAction.itemOpen, item: number));
-    _openItemNow(project, number);
+  void _openItem(String project, TrackerRef item) {
+    act(Act(OwnerAction.itemOpen, item: item.number));
+    _openItemNow(project, item);
   }
+
+  /// [_openItem] of the task, epic or release [number].
+  void _openNumber(String project, int number) =>
+      _openItem(project, TrackerNumber(number));
 
   /// A tracker item shown at once on its tab, at its one place (task 125,
   /// «Страница задачи» of
@@ -777,8 +813,8 @@ class _CentrePagesState extends State<CentrePages> {
   /// console of the session in the window that holds or leads it, on its
   /// tab, a tab closed there opened again; a task of an epic at its epic's
   /// place, its tab beside the epic's; otherwise on a page of its own.
-  void _openItemNow(String project, int number) {
-    final path = trackerTabPath(project, number);
+  void _openItemNow(String project, TrackerRef item) {
+    final path = trackerTabPath(project, item);
     final layout = widget.window.layout;
     var key = trackerPlaceOf(
       path,
@@ -1426,7 +1462,7 @@ class _CentrePagesState extends State<CentrePages> {
                                             widget.conductor.shellTerminals,
                                           )?.key ==
                                           key,
-                                      onOpenItem: _openItem,
+                                      onOpenItem: _openNumber,
                                     ),
                                   _ => null,
                                 },
@@ -1500,22 +1536,24 @@ class _CentrePagesState extends State<CentrePages> {
                                 page: TrackerTaskView(
                                   key: ValueKey(shown),
                                   project: task.project,
-                                  number: task.number,
+                                  ref: task.ref,
                                   book: tracker,
                                   links: widget.links,
                                   onOpenFile: (path) =>
                                       _openBeside(files, path),
                                   onOpenTask: (number) =>
-                                      _openItem(task.project, number),
+                                      _openNumber(task.project, number),
+                                  // A routine has no tasks to view: its
+                                  // number 0 is no epic's.
                                   epicView: widget.window.layout
                                       .trackerEpicViewOf(
                                         task.project,
-                                        task.number,
+                                        task.ref.number ?? 0,
                                       ),
                                   onEpicView: (view) =>
                                       widget.window.setTrackerEpicView(
                                         task.project,
-                                        task.number,
+                                        task.ref.number ?? 0,
                                         view,
                                       ),
                                 ),
@@ -1530,10 +1568,10 @@ class _CentrePagesState extends State<CentrePages> {
                                 path: shown,
                                 // The tab becomes the made item's, in its
                                 // place, shown or not by then.
-                                onMade: (number) => widget.window.renameFileTab(
+                                onMade: (ref) => widget.window.renameFileTab(
                                   files!,
                                   shown,
-                                  trackerTabPath(made.project, number),
+                                  trackerTabPath(made.project, ref),
                                 ),
                               ),
                               null => const SizedBox.shrink(),
@@ -1602,7 +1640,7 @@ class _CentrePagesState extends State<CentrePages> {
           book: widget.tracker,
           project: folder,
           onSend: widget.todo.shownSend,
-          onOpenItem: _openItem,
+          onOpenItem: _openNumber,
           onAdd: key == null
               ? null
               : (project, epic) => _open(
@@ -1698,7 +1736,7 @@ class _CentrePagesState extends State<CentrePages> {
         book: tracker,
         project: project,
         onSend: same ? widget.todo.shownSend : null,
-        onOpenItem: _openItem,
+        onOpenItem: _openNumber,
         onAdd: (project, epic) => _open(
           tabs,
           trackerNewTabPath(project, tracker.newDraftId(), epic: epic),
@@ -1784,17 +1822,20 @@ class _CentrePagesState extends State<CentrePages> {
         page: TrackerTaskView(
           key: ValueKey(key),
           project: item.project,
-          number: item.number,
+          ref: item.ref,
           book: tracker,
           links: widget.links,
           onOpenFile: (file) => _openBeside(key, file),
-          onOpenTask: (number) => _openItem(item.project, number),
+          onOpenTask: (number) => _openNumber(item.project, number),
           epicView: widget.window.layout.trackerEpicViewOf(
             item.project,
-            item.number,
+            item.ref.number ?? 0,
           ),
-          onEpicView: (view) =>
-              widget.window.setTrackerEpicView(item.project, item.number, view),
+          onEpicView: (view) => widget.window.setTrackerEpicView(
+            item.project,
+            item.ref.number ?? 0,
+            view,
+          ),
         ),
       );
     }
@@ -1833,7 +1874,7 @@ class _CentrePagesState extends State<CentrePages> {
                               nth: nth,
                               text: text,
                             ),
-                        onOpenTask: (number) => _openItem(
+                        onOpenTask: (number) => _openNumber(
                           tracker.list(whole)?.project ?? whole,
                           number,
                         ),
@@ -2650,7 +2691,11 @@ final class _SessionHeld implements HeldTasks {
           stages: held.stages,
           progress: held.progress,
           epic: switch ((trackerTabOf(path), held.kind)) {
-            (final tab?, HeldKind.epic) => tab,
+            (
+              (:final project, ref: TrackerNumber(:final value)),
+              HeldKind.epic,
+            ) =>
+              (project: project, number: value),
             _ => null,
           },
           within: held.within,
@@ -2674,10 +2719,12 @@ final class _SessionHeld implements HeldTasks {
           null => null,
         };
     return [
+      // A routine's files are named by its key, not by a number `#N/`.
       for (final path in paths)
         if ((trackerTabOf(path), trackerTabFiles(book, path))
-            case (final tab?, final files?) when seen.add(files.folder))
-          (number: tab.number, folder: files.folder),
+            case ((project: _, ref: TrackerNumber(:final value)), final files?)
+            when seen.add(files.folder))
+          (number: value, folder: files.folder),
       for (final task in before.letGo)
         if (folderOf(task.project, task.folder, task.row) case final folder?
             when seen.add(folder))
@@ -2717,12 +2764,13 @@ final class _SessionHeld implements HeldTasks {
   /// does; a refusal is said in the tracker's block.
   void _turn(String path, TrackerTaskType? type) {
     final tab = trackerTabOf(path);
-    if (tab == null) return;
+    final number = tab?.ref.number;
+    if (tab == null || number == null) return;
     unawaited(
       book
           .change(
             tab.project,
-            TrackerSetType(number: tab.number, type: trackerNextType(type)),
+            TrackerSetType(number: number, type: trackerNextType(type)),
             words: words,
           )
           .catchError((Object error) => book.noteRefusal(tab.project, error)),
@@ -2786,7 +2834,7 @@ final class _SessionOffers implements SessionOffers {
   final String session;
   final List<String> paths;
   final AppLocalizations words;
-  final void Function(String project, int number) onOpenItem;
+  final void Function(String project, TrackerRef item) onOpenItem;
 
   /// Asks [notes] for the feeds of those not read, or changed.
   @override
@@ -2818,11 +2866,14 @@ final class _SessionOffers implements SessionOffers {
     SessionOffer offer,
     TrackerOfferDecision decision,
   ) async {
+    // Offers stand on a task, an epic or a release: a routine has edits.
+    final number = offer.item.number;
+    if (number == null) return null;
     try {
       await book.decideOffer(
         offer.project,
         TrackerDecideOffer(
-          number: offer.item,
+          number: number,
           offer: offer.offer,
           decision: decision,
         ),
@@ -2848,7 +2899,7 @@ final class _SessionOffers implements SessionOffers {
       await book.change(
         offer.project,
         TrackerDecideEdit(
-          number: offer.item,
+          ref: offer.item,
           edit: offer.offer,
           decision: decision,
           base: edit.base,
@@ -2864,11 +2915,14 @@ final class _SessionOffers implements SessionOffers {
 
   @override
   Future<String?> answer(SessionOffer offer, int? option, String said) async {
+    // Questions stand on a task, an epic or a release, never a routine.
+    final number = offer.item.number;
+    if (number == null) return null;
     try {
       await book.answerQuestion(
         offer.project,
         TrackerAnswerQuestion(
-          number: offer.item,
+          number: number,
           offer: offer.offer,
           option: option,
           said: said,
@@ -2900,7 +2954,7 @@ final class _SessionOffers implements SessionOffers {
   );
 
   @override
-  void open(String project, int item) => onOpenItem(project, item);
+  void open(String project, TrackerRef item) => onOpenItem(project, item);
 
   @override
   void addListener(VoidCallback listener) {
@@ -2939,7 +2993,7 @@ final class _SessionTasks implements ConversationTasks {
 
   final TrackerBook book;
   final String cwd;
-  final void Function(String project, int number) onOpen;
+  final void Function(String project, TrackerRef item) onOpen;
 
   TrackerList? get _list => book.list(cwd);
 
@@ -2956,11 +3010,22 @@ final class _SessionTasks implements ConversationTasks {
 
   /// Live or archived ([TrackerBook.titleOf]).
   @override
-  String? titleOf(int number) => book.titleOf(cwd, number);
+  String? titleOf(int number) => book.titleOf(cwd, TrackerNumber(number));
 
   @override
   void open(int number) {
-    if (_list case final list?) onOpen(list.project, number);
+    if (_list case final list?) onOpen(list.project, TrackerNumber(number));
+  }
+
+  @override
+  bool knowsRoutine(String key) => switch (_list) {
+    final list? => list.routine(key) != null || list.closedRoutine(key) != null,
+    null => false,
+  };
+
+  @override
+  void openRoutine(String key) {
+    if (_list case final list?) onOpen(list.project, TrackerRoutineKey(key));
   }
 
   @override

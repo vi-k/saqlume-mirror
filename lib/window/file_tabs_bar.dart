@@ -230,7 +230,9 @@ class FileTabsBar extends StatelessWidget {
       if (trackerTabItem(tracker, path) case final item?) return item.isEpic;
       final tab = trackerTabOf(path);
       if (tab == null || tracker == null) return false;
-      return tracker.archived(tab.project, tab.number)?.isEpic ?? false;
+      final number = tab.ref.number;
+      if (number == null) return false;
+      return tracker.archived(tab.project, number)?.isEpic ?? false;
     }
 
     return {

@@ -613,7 +613,7 @@ void main() {
           home: Material(
             child: TrackerTaskView(
               project: _project,
-              number: 13,
+              ref: TrackerNumber(13),
               book: book,
               links: _links,
               pasteFolder: '/tmp/tracker-questions-paste',
@@ -672,7 +672,7 @@ void main() {
     testWidgets('the owner\'s own answer goes with Enter, and its draft '
         'with it', (tester) async {
       final book = await pumpTab(tester);
-      final tab = trackerTabPath(_project, 13);
+      final tab = trackerTabPath(_project, TrackerNumber(13));
 
       await tester.tap(field());
       await tester.pump();
@@ -754,7 +754,10 @@ void main() {
         en.trackerQuestionEndedRefused,
       );
       expect(tester.widget<EditableText>(field()).controller.text, 'To decide');
-      expect(book.answerDraft(trackerTabPath(_project, 13), 2), 'To decide');
+      expect(
+        book.answerDraft(trackerTabPath(_project, TrackerNumber(13)), 2),
+        'To decide',
+      );
     });
 
     // The owner's task 345: «по нажатию Cmd-click вставлять текст ответа в
@@ -764,7 +767,7 @@ void main() {
       tester,
     ) async {
       final book = await pumpTab(tester);
-      final tab = trackerTabPath(_project, 13);
+      final tab = trackerTabPath(_project, TrackerNumber(13));
       book.keepAnswer(tab, 2, 'my draft');
       await tester.pump();
 
@@ -793,11 +796,7 @@ void main() {
       await pumpTab(
         tester,
         size: const Size(800, 400),
-        notes: [
-          for (var i = 0; i < 12; i++) 'Before $i.',
-          _question,
-          'After.',
-        ],
+        notes: [for (var i = 0; i < 12; i++) 'Before $i.', _question, 'After.'],
       );
       // The feed's own, the first: the field's scrolls aside within it.
       final feed = tester.state<ScrollableState>(
@@ -850,7 +849,11 @@ void main() {
       tester,
     ) async {
       final book = await pumpTab(tester);
-      book.keepAnswer(trackerTabPath(_project, 13), 2, 'From the talk');
+      book.keepAnswer(
+        trackerTabPath(_project, TrackerNumber(13)),
+        2,
+        'From the talk',
+      );
       await tester.pump();
       expect(
         tester.widget<EditableText>(field()).controller.text,
@@ -862,7 +865,7 @@ void main() {
       tester,
     ) async {
       final book = await pumpTab(tester);
-      final tab = trackerTabPath(_project, 13);
+      final tab = trackerTabPath(_project, TrackerNumber(13));
       book
         ..keepAnswer(tab, 2, 'Mine')
         ..putDraft(tab, const TrackerDraft(text: 'A comment'));
@@ -878,7 +881,7 @@ void main() {
       tester,
     ) async {
       final book = await pumpTab(tester);
-      final tab = trackerTabPath(_project, 13);
+      final tab = trackerTabPath(_project, TrackerNumber(13));
       book.keepAnswer(tab, 2, 'Mine');
       helper.reply(
         'tracker_change',
@@ -889,7 +892,7 @@ void main() {
       await tester.runAsync(
         () => book.change(
           _project,
-          const TrackerComment(number: 13, text: 'Anything.'),
+          const TrackerComment(ref: TrackerNumber(13), text: 'Anything.'),
         ),
       );
       expect(book.answerDraft(tab, 2), '');
@@ -942,7 +945,7 @@ void main() {
           _question,
         ],
       );
-      final tab = trackerTabPath(_project, 13);
+      final tab = trackerTabPath(_project, TrackerNumber(13));
       book.askOffers(tab, question: 2);
       await settle(tester);
       expect(_key('tracker-question-2-1').hitTestable(), findsOneWidget);

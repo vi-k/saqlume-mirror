@@ -28,7 +28,10 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
     // A new periodic task stands where it will (task 323).
     if (made.routine) return CompactBlockKind.trackerRoutine;
     if (made.epic case final epic?) {
-      final block = trackerItemBlock(book, trackerTabPath(made.project, epic));
+      final block = trackerItemBlock(
+        book,
+        trackerTabPath(made.project, TrackerNumber(epic)),
+      );
       if (block != null) return block;
     }
     return CompactBlockKind.todo;
@@ -47,7 +50,14 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
     if (placing.atWork(item)) return CompactBlockKind.trackerWorking;
     return _blockOf(placing.shelfOf(item));
   }
-  final row = book.archived(tab.project, tab.number);
+  final number = tab.ref.number;
+  // A closed routine stands in the routines' block, folded (task 426).
+  if (number == null) {
+    return list?.closedRoutine(tab.ref.key!) == null
+        ? null
+        : CompactBlockKind.trackerRoutine;
+  }
+  final row = book.archived(tab.project, number);
   if (row == null) return null;
   if (row.isRelease) return CompactBlockKind.trackerReleases;
   return CompactBlockKind.trackerArchive;

@@ -14,7 +14,7 @@ final class RoutineBookTests: XCTestCase {
         runs: Int = 4, limit: Int = 3600
     ) -> RoutineTask {
         RoutineTask(
-            number: 84, status: status, rule: .every(seconds: 1800), next: next ?? t0,
+            key: .of("mail"), status: status, rule: .every(seconds: 1800), next: next ?? t0,
             runner: runner, limit: limit, run: run, runReport: report, runs: runs)
     }
 
@@ -32,7 +32,7 @@ final class RoutineBookTests: XCTestCase {
         started: Double = 0, phaseStarted: Double = 0
     ) -> RoutineRunState {
         RoutineRunState(
-            id: "84-5", by: by, due: at(due), started: at(started), phase: phase,
+            id: "mail-5", by: by, due: at(due), started: at(started), phase: phase,
             phaseStarted: at(phaseStarted))
     }
 
@@ -69,7 +69,7 @@ final class RoutineBookTests: XCTestCase {
     func testACommandStartsAtItsDue() {
         let begin = begun(RoutineBook.tick(task(), world(0.5)))
         XCTAssertEqual(begin?.run, RoutineRunState(
-            id: "84-5", by: .schedule, due: t0, started: at(0.5), phase: .command,
+            id: "mail-5", by: .schedule, due: t0, started: at(0.5), phase: .command,
             phaseStarted: at(0.5)))
         XCTAssertEqual(begin?.runs, 5)
         XCTAssertNil(begin?.missed)
@@ -85,7 +85,7 @@ final class RoutineBookTests: XCTestCase {
     func testACommandChangedPastTheWindowDoesNotRun() {
         let failure = failed(RoutineBook.tick(task(), world(0.5, print: false)))
         XCTAssertEqual(failure?.why, "command changed")
-        XCTAssertEqual(failure?.begin.run.id, "84-5")
+        XCTAssertEqual(failure?.begin.run.id, "mail-5")
         XCTAssertEqual(failure?.begin.runs, 5)
         XCTAssertEqual(failure?.killCommand, false)
         // An agent runs no command: the print does not stop it.
@@ -97,9 +97,9 @@ final class RoutineBookTests: XCTestCase {
     func testADueLongPastIsOneMissedLineThenOneCatchUp() {
         let begin = begun(RoutineBook.tick(task(), world(252, woke: 251.9)))
         XCTAssertEqual(begin?.missed, RoutineRunLine(
-            id: "84-5", started: "2026-12-13T03:00:00+00:00", ended: "2026-12-13T07:12:00+00:00",
+            id: "mail-5", started: "2026-12-13T03:00:00+00:00", ended: "2026-12-13T07:12:00+00:00",
             by: .schedule, outcome: .missed, report: "", why: "asleep"))
-        XCTAssertEqual(begin?.run.id, "84-6")
+        XCTAssertEqual(begin?.run.id, "mail-6")
         XCTAssertEqual(begin?.run.by, .catchUp)
         XCTAssertEqual(begin?.run.due, t0)
         XCTAssertEqual(begin?.runs, 6)
@@ -119,9 +119,9 @@ final class RoutineBookTests: XCTestCase {
         XCTAssertEqual(RoutineBook.tick(waiting, world(60, window: false)), .none)
         let begin = begun(RoutineBook.tick(waiting, world(60)))
         XCTAssertEqual(begin?.missed?.why, "window closed")
-        XCTAssertEqual(begin?.missed?.id, "84-5", "the miss takes the next number")
+        XCTAssertEqual(begin?.missed?.id, "mail-5", "the miss takes the next number")
         XCTAssertEqual(begin?.runs, 5)
-        XCTAssertEqual(begin?.run.id, "84-5", "the run keeps its own")
+        XCTAssertEqual(begin?.run.id, "mail-5", "the run keeps its own")
         XCTAssertEqual(begin?.run.by, .catchUp)
         XCTAssertEqual(begin?.run.phase, .launching)
         XCTAssertEqual(begin?.run.phaseStarted, at(60), "the limit counts from the launch")
@@ -240,7 +240,7 @@ final class RoutineBookTests: XCTestCase {
     }
 
     private func nudge(_ kind: RoutineNudge.Kind) -> RoutineStep {
-        .nudge(RoutineNudge(run: "84-5", session: session, kind: kind))
+        .nudge(RoutineNudge(run: "mail-5", session: session, kind: kind))
     }
 
     func testASessionStartsOnlyAfterAMinuteAwake() throws {
@@ -453,11 +453,11 @@ final class RoutineBookTests: XCTestCase {
     func testTheEndWritesItsLineAndTheNextByTheRule() {
         let finish = RoutineBook.finish(
             task(run: run(.command, started: 0.5)),
-            RoutineEnd(outcome: .nothing, report: "12 моделей", log: "84-5", at: at(41)),
+            RoutineEnd(outcome: .nothing, report: "12 моделей", log: "mail-5", at: at(41)),
             zone: zone)
         XCTAssertEqual(finish?.line, RoutineRunLine(
-            id: "84-5", started: "2026-12-13T03:00:30+00:00", ended: "2026-12-13T03:41:00+00:00",
-            by: .schedule, outcome: .nothing, report: "12 моделей", log: "84-5",
+            id: "mail-5", started: "2026-12-13T03:00:30+00:00", ended: "2026-12-13T03:41:00+00:00",
+            by: .schedule, outcome: .nothing, report: "12 моделей", log: "mail-5",
             next: "2026-12-13T04:11:00+00:00"))
         XCTAssertEqual(finish?.next, at(71), "an interval counts from the end")
         XCTAssertEqual(finish?.status, .open)
@@ -593,8 +593,8 @@ final class RoutineBookTests: XCTestCase {
             runs: 3
             ---
             """)
-        XCTAssertEqual(RoutineTask(doc, number: 7), RoutineTask(
-            number: 7, status: .open, rule: .every(seconds: 900), next: nil, runner: .agent, runs: 3))
-        XCTAssertNil(RoutineTask(TrackerFormat.parse("---\ntitle: A\nstatus: open\n---\n"), number: 1))
+        XCTAssertEqual(RoutineTask(doc, key: .of("check")), RoutineTask(
+            key: .of("check"), status: .open, rule: .every(seconds: 900), next: nil, runner: .agent, runs: 3))
+        XCTAssertNil(RoutineTask(TrackerFormat.parse("---\ntitle: A\nstatus: open\n---\n"), key: .of("tools")))
     }
 }

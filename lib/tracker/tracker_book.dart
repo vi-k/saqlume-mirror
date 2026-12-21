@@ -60,6 +60,37 @@ final class TrackerBook extends ChangeNotifier {
 
   final AppController _controller;
 
+  /// Moves the window's tabs of routines moved apart from the tasks, each
+  /// tab's path from its number's to its key's (task 426); set by the
+  /// window while it is up.
+  void Function(Map<String, String> tabs)? onRoutinesMoved;
+
+  /// The routines moved apart already moved here, as `<project>#<number>`.
+  final _routinesMoved = <String>{};
+
+  /// The drafts and the tabs of each routine [moved] names, by project and
+  /// number, moved to its key, once each: the helper moved its folder
+  /// (`moved_routines` of the snapshot). A project the window does not
+  /// watch moves its drafts on disk all the same.
+  void _moveRoutines(Map<String, Map<int, String>> moved) {
+    final tabs = <String, String>{};
+    for (final MapEntry(key: project, value: numbers) in moved.entries) {
+      for (final MapEntry(key: number, value: key) in numbers.entries) {
+        if (!_routinesMoved.add('$project#$number')) continue;
+        final from = TrackerNumber(number);
+        final to = TrackerRoutineKey(key);
+        final fromPath = trackerTabPath(project, from);
+        final toPath = trackerTabPath(project, to);
+        tabs[fromPath] = toPath;
+        if (_drafts.remove(fromPath) case final draft?) {
+          _drafts.putIfAbsent(toPath, () => draft);
+        }
+        _store?.move(project, from, to);
+      }
+    }
+    if (tabs.isNotEmpty) onRoutinesMoved?.call(tabs);
+  }
+
   /// The window's logins and the panel of a file, for a periodic task's
   /// settings (task 84); none in a book without a window.
   final List<LaunchLogin> Function()? _logins;
@@ -203,15 +234,18 @@ final class TrackerBook extends ChangeNotifier {
   /// false.
   TrackerArchiveRows? archive(String project) => _archives[_keyOf(project)];
 
-  /// The title of item [number] of [project]: live, as the list has it,
-  /// else as the archive's rows read have it; null when neither has it.
-  String? titleOf(String project, int number) {
+  /// The title of the item [ref] names of [project]: live, as the list has
+  /// it, else as the archive's rows read have it, a routine's as its own
+  /// archive does; null when neither has it.
+  String? titleOf(String project, TrackerRef ref) {
     final key = _keyOf(project);
-    return switch (_lists[key]) {
-          final list? => _numbered(list, number)?.title,
-          null => null,
-        } ??
-        _archives[key]?.row(number)?.title;
+    final list = _lists[key];
+    return switch (ref) {
+      TrackerNumber(:final value) =>
+        list?.itemOf(ref)?.title ?? _archives[key]?.row(value)?.title,
+      TrackerRoutineKey(:final value) =>
+        list?.routine(value)?.title ?? list?.closedRoutine(value)?.title,
+    };
   }
 
   /// Why the last page of [project]'s archive could not be read, the
@@ -286,7 +320,7 @@ final class TrackerBook extends ChangeNotifier {
       if (_disposed) return;
       final TrackerTask task;
       try {
-        task = await archivedTask(project, row.number);
+        task = await archivedTask(project, TrackerNumber(row.number));
       } on Object {
         // Asked once: a refusal stays the answer for this run.
         return;
@@ -382,7 +416,7 @@ final class TrackerBook extends ChangeNotifier {
     if (_draftsKnown.add(tab)) {
       final store = _store, task = trackerTabOf(tab);
       if (store != null && task != null && !_disposed) {
-        final kept = store.of(_keyOf(task.project), task.number);
+        final kept = store.of(_keyOf(task.project), task.ref);
         if (kept != null) _drafts[tab] = kept;
       }
     }
@@ -449,10 +483,7 @@ final class TrackerBook extends ChangeNotifier {
       if (draft.answers.isEmpty) continue;
       final at = trackerTabOf(tab);
       if (at == null || _keyOf(at.project) != key) continue;
-      final asked = {
-        for (final item in list.items)
-          if (item.number == at.number) ...item.askedQuestions,
-      };
+      final asked = {...?list.itemOf(at.ref)?.askedQuestions};
       if (draft.answers.keys.every(asked.contains)) continue;
       _putDraft(
         tab,
@@ -492,9 +523,9 @@ final class TrackerBook extends ChangeNotifier {
     final project = _keyOf(task.project);
     switch (_drafts[tab]) {
       case final draft?:
-        store.keep(project, task.number, draft);
+        store.keep(project, task.ref, draft);
       case null:
-        store.drop(project, task.number);
+        store.drop(project, task.ref);
     }
   }
 
@@ -921,19 +952,22 @@ final class TrackerBook extends ChangeNotifier {
 
   /// One task or epic as its folder holds it. Refusals are thrown as
   /// [HelperProtocolException].
-  Future<TrackerTask> task(String project, int number) async =>
-      TrackerTask.fromJson(
-        await _controller.trackerTask(_keyOf(project), number),
-      );
+  Future<TrackerTask> task(String project, TrackerRef ref) async =>
+      TrackerTask.fromJson(await _controller.trackerTask(_keyOf(project), ref));
 
   /// One archived task or epic as its snapshot holds it, with its row
   /// ([TrackerTask.archived]); a snapshot the history lost is its row
   /// alone ([TrackerTask.lost]). Refusals are thrown as
   /// [HelperProtocolException].
-  Future<TrackerTask> archivedTask(String project, int number) async =>
-      TrackerTask.fromJson(
-        await _controller.trackerArchivedTask(_keyOf(project), number),
-      );
+  Future<TrackerTask> archivedTask(String project, TrackerRef ref) async =>
+      TrackerTask.fromJson(switch (ref) {
+        TrackerNumber(:final value) => await _controller.trackerArchivedTask(
+          _keyOf(project),
+          value,
+        ),
+        TrackerRoutineKey(:final value) =>
+          await _controller.trackerArchivedRoutine(_keyOf(project), value),
+      });
 
   /// Makes [change], a [TrackerAddTask], [TrackerAddEpic] or
   /// [TrackerNewRelease], as [TrackerBook.change] does, and answers the
@@ -951,8 +985,7 @@ final class TrackerBook extends ChangeNotifier {
     assert(
       change is TrackerAddTask ||
           change is TrackerAddEpic ||
-          change is TrackerNewRelease ||
-          change is TrackerAddRoutine,
+          change is TrackerNewRelease,
       'only an added item has a number to answer',
     );
     final answer = await _change(project, change, words: words);
@@ -968,6 +1001,26 @@ final class TrackerBook extends ChangeNotifier {
       _notify();
     }
     return made;
+  }
+
+  /// Makes [change], a new routine, as [TrackerBook.change] does, and
+  /// answers the key it got (task 426): the one asked for, as the helper
+  /// says it.
+  Future<String> addRoutine(
+    String project,
+    TrackerAddRoutine change, {
+    AppLocalizations? words,
+    bool pressed = true,
+  }) async {
+    if (pressed) _tell(change);
+    final answer = await _change(project, change, words: words);
+    return switch (answer['made']) {
+      final String made when made.isNotEmpty => made,
+      _ => throw const HelperProtocolException(
+        'invalid_response',
+        'The helper did not say the key it gave.',
+      ),
+    };
   }
 
   /// Makes [change], the owner's decision on an offer, as
@@ -1008,7 +1061,11 @@ final class TrackerBook extends ChangeNotifier {
   }) async {
     if (pressed) _tell(change);
     await _change(project, change, words: words);
-    keepAnswer(trackerTabPath(project, change.number), change.offer, '');
+    keepAnswer(
+      trackerTabPath(project, TrackerNumber(change.number)),
+      change.offer,
+      '',
+    );
   }
 
   /// «New release…» of task [number]: makes release [title], then moves the
@@ -1060,43 +1117,37 @@ final class TrackerBook extends ChangeNotifier {
   /// them, is told to the window ([TrackerSessions.missed]).
   /// Starts a run of [project]'s periodic task [number] now (task 84):
   /// the helper refuses one going or a task not open.
-  /// [project]'s periodic task [number] as the screen has it
+  /// [project]'s routine [routine] as the screen has it
   /// ([AppController.routineTasks]): what its run does now, which its header
   /// does not say (task 152).
-  RoutineTaskSummary? routineLive(String project, int number) {
+  RoutineTaskSummary? routineLive(String project, String routine) {
     final key = _keyOf(project);
     return _controller.routineTasks
-        .where((task) => task.number == number && task.project == key)
+        .where((task) => task.key == routine && task.project == key)
         .firstOrNull;
   }
 
-  /// Pauses the run [run] of [project]'s periodic task [number], or lets it
-  /// go on (task 152).
+  /// Pauses the run [run] of [project]'s routine [routine], or lets it go
+  /// on (task 152). The journal names no routine: its key is the owner's
+  /// word ([Act]).
   Future<void> pauseRoutineRun(
     String project,
-    int number,
+    String routine,
     String run, {
     required bool paused,
   }) {
-    act(
-      Act(
-        OwnerAction.routinePress,
-        item: number,
-        what: ActOf.pauseRun,
-        on: paused,
-      ),
-    );
+    act(Act(OwnerAction.routinePress, what: ActOf.pauseRun, on: paused));
     return _controller.routinePauseRun(
       _keyOf(project),
-      number,
+      routine,
       run,
       paused: paused,
     );
   }
 
-  Future<void> runRoutine(String project, int number) {
-    act(Act(OwnerAction.routinePress, item: number, what: ActOf.run));
-    return _controller.routineRun(_keyOf(project), number);
+  Future<void> runRoutine(String project, String routine) {
+    act(const Act(OwnerAction.routinePress, what: ActOf.run));
+    return _controller.routineRun(_keyOf(project), routine);
   }
 
   /// The owner's Stop of the review the app runs of task [number] (task
@@ -2108,7 +2159,8 @@ final class TrackerBook extends ChangeNotifier {
   /// added to one; none for a change no session hears of, the statuses the
   /// helper says nothing of among them.
   static int? _toldAbout(TrackerChange change) => switch (change) {
-    TrackerComment(:final number) => number,
+    // A routine's comment is no session's to hear: its runs read its feed.
+    TrackerComment(:final ref) => ref.number,
     TrackerSetStatus(
       :final number,
       status: TrackerStatus.done ||
@@ -2126,12 +2178,12 @@ final class TrackerBook extends ChangeNotifier {
     // The session waits for it (task 267).
     TrackerAnswerQuestion(:final number) => number,
     TrackerLetGo(:final epic) => epic,
-    TrackerRemove(:final number) => number,
+    TrackerRemove(:final ref) => ref.number,
     TrackerAddTask(:final epic?) => epic,
     // Never typed: an archived item is in no list the window reads its
     // holder from, so the helper, which knows where it comes back, leaves
     // the note.
-    TrackerReopen(:final number) => number,
+    TrackerReopen(:final ref) => ref.number,
     _ => null,
   };
 
@@ -2222,7 +2274,7 @@ final class TrackerBook extends ChangeNotifier {
   /// [change] with the helper told the window typed nothing of it.
   static TrackerChange _undelivered(TrackerChange change) => switch (change) {
     TrackerComment() => TrackerComment(
-      number: change.number,
+      ref: change.ref,
       text: change.text,
       images: change.images,
       files: change.files,
@@ -2259,9 +2311,9 @@ final class TrackerBook extends ChangeNotifier {
       delivered: false,
     ),
     TrackerLetGo() => TrackerLetGo(epic: change.epic, delivered: false),
-    TrackerReopen() => TrackerReopen(number: change.number, delivered: false),
+    TrackerReopen() => TrackerReopen(ref: change.ref, delivered: false),
     TrackerRemove() => TrackerRemove(
-      number: change.number,
+      ref: change.ref,
       withTasks: change.withTasks,
       delivered: false,
     ),
@@ -2306,7 +2358,7 @@ final class TrackerBook extends ChangeNotifier {
       // `describe_tracker`, which marks them read for the owner and says
       // which are new (the owner's word of 2026-11-27 on a comment answered
       // with no check by it).
-      case TrackerComment(:final number):
+      case TrackerComment(ref: TrackerNumber(value: final number)):
         final told = item(number);
         if (told == null) return null;
         return words.trackerToldComment(_toldKind(told), number, told.title);
@@ -2398,7 +2450,10 @@ final class TrackerBook extends ChangeNotifier {
         if (told == null) return null;
         return words.trackerToldRelease(epic, told.title);
       // The item is gone with its feed: it is named as it was.
-      case TrackerRemove(:final number, :final withTasks):
+      case TrackerRemove(
+        ref: TrackerNumber(value: final number),
+        :final withTasks,
+      ):
         final told = _numbered(before, number);
         if (told == null) return null;
         return words.trackerToldRemoved(
@@ -2672,6 +2727,10 @@ final class TrackerBook extends ChangeNotifier {
     final moved = !listEquals(runs, _runs);
     _runs = runs;
     if (changed || marked || moved) _notify();
+    if (_controller.snapshot?.movedRoutines case final routines?
+        when routines.isNotEmpty) {
+      _moveRoutines(routines);
+    }
     if (_watched.isEmpty) return;
     final revisions = _controller.snapshot?.trackers;
     for (final key in _watched) {

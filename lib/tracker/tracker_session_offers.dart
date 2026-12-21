@@ -33,7 +33,7 @@ enum SessionOfferKind {
 
 /// An offer by where it lies: the project of the item's tab, the item's
 /// number and the offer's; 0 for the acceptance of the item's stage.
-typedef SessionOfferKey = ({String project, int item, int offer});
+typedef SessionOfferKey = ({String project, TrackerRef item, int offer});
 
 /// What waits for the owner on an item a session holds or leads, for its
 /// Conversation to list ([trackerSessionOffers]), of one [kind]: the [project] as the item's tab names
@@ -65,7 +65,9 @@ final class SessionOffer {
   final SessionOfferKind kind;
 
   final String project;
-  final int item;
+
+  /// The item it is of: a routine's edit by its key (task 426).
+  final TrackerRef item;
   final String itemTitle;
   final int offer;
   final String stamp;
@@ -140,20 +142,20 @@ List<SessionOffer> trackerSessionOffers({
   TrackerList? editsIn,
   bool Function(String session)? proposed,
 }) {
-  final seen = <(String, int)>{};
+  final seen = <(String, TrackerRef)>{};
   final offers = <SessionOffer>[];
   void take(String project, TrackerList list, TrackerItem item) {
-    if (!seen.add((list.project, item.number))) return;
+    if (!seen.add((list.project, item.ref))) return;
     for (final number in [...item.askedQuestions]..sort()) {
       offers.add(
         SessionOffer(
           project: project,
-          item: item.number,
+          item: item.ref,
           itemTitle: item.title,
           offer: number,
           kind: SessionOfferKind.question,
           stamp: item.stamp,
-          question: notes?.questionOf(project, item.number, number),
+          question: notes?.questionOf(project, item.ref, number),
           optional: item.offerState(number) == TrackerOfferState.may,
         ),
       );
@@ -162,11 +164,11 @@ List<SessionOffer> trackerSessionOffers({
       offers.add(
         SessionOffer(
           project: project,
-          item: item.number,
+          item: item.ref,
           itemTitle: item.title,
           offer: number,
           stamp: item.stamp,
-          note: notes?.of(project, item.number, number),
+          note: notes?.of(project, item.ref, number),
         ),
       );
     }
@@ -188,7 +190,7 @@ List<SessionOffer> trackerSessionOffers({
     offers.add(
       SessionOffer(
         project: project,
-        item: item.number,
+        item: item.ref,
         itemTitle: item.title,
         offer: 0,
         kind: SessionOfferKind.acceptance,
@@ -204,9 +206,7 @@ List<SessionOffer> trackerSessionOffers({
     if (tab == null) continue;
     final list = listOf(tab.project);
     if (list == null) continue;
-    final item = list.items
-        .where((item) => item.number == tab.number)
-        .firstOrNull;
+    final item = list.itemOf(tab.ref);
     if (item == null) continue;
     take(tab.project, list, item);
     if (item.isEpic) {
@@ -216,16 +216,16 @@ List<SessionOffer> trackerSessionOffers({
     }
   }
   if ((editsIn, proposed) case (final list?, final proposed?)) {
-    for (final item in list.items) {
+    for (final item in list.routines) {
       final open = item.editOpen;
       final session = open?.session;
       if (open == null || session == null || !proposed(session)) continue;
       if (item.offerState(open.number) != TrackerOfferState.edit) continue;
-      final read = notes?.editOf(list.project, item.number, open.number);
+      final read = notes?.editOf(list.project, item.ref, open.number);
       offers.add(
         SessionOffer(
           project: list.project,
-          item: item.number,
+          item: item.ref,
           itemTitle: item.title,
           offer: open.number,
           kind: SessionOfferKind.edit,
@@ -264,11 +264,11 @@ bool trackerSessionOffersKnown({
 final class TrackerOfferNotes extends ChangeNotifier {
   TrackerOfferNotes(this._read);
 
-  final Future<TrackerTask> Function(String project, int number) _read;
+  final Future<TrackerTask> Function(String project, TrackerRef ref) _read;
 
   final _kept =
       <
-        (String, int),
+        (String, TrackerRef),
         ({
           String stamp,
           Map<int, TrackerOffer> notes,
@@ -276,23 +276,23 @@ final class TrackerOfferNotes extends ChangeNotifier {
           Map<int, ({TrackerRoutineEdit edit, bool stale})> edits,
         })
       >{};
-  final _reading = <(String, int)>{};
+  final _reading = <(String, TrackerRef)>{};
   var _disposed = false;
 
   /// Offer [offer] of item [item] of [project], as its feed said it last;
   /// none before it is read, or when it does not read.
-  TrackerOffer? of(String project, int item, int offer) =>
+  TrackerOffer? of(String project, TrackerRef item, int offer) =>
       _kept[(project, item)]?.notes[offer];
 
   /// Question [question] of item [item] of [project], the same.
-  TrackerQuestion? questionOf(String project, int item, int question) =>
+  TrackerQuestion? questionOf(String project, TrackerRef item, int question) =>
       _kept[(project, item)]?.questions[question];
 
   /// Edit [edit] of periodic task [item] of [project], and whether it was
   /// stale when read (task 334), the same.
   ({TrackerRoutineEdit edit, bool stale})? editOf(
     String project,
-    int item,
+    TrackerRef item,
     int edit,
   ) => _kept[(project, item)]?.edits[edit];
 
@@ -306,7 +306,7 @@ final class TrackerOfferNotes extends ChangeNotifier {
     List<SessionOffer> offers, {
     TrackerList? Function(String project)? listOf,
   }) {
-    final items = <(String, int), String>{
+    final items = <(String, TrackerRef), String>{
       for (final offer in offers)
         if (offer.kind != SessionOfferKind.acceptance)
           (offer.project, offer.item): offer.stamp,
@@ -316,9 +316,7 @@ final class TrackerOfferNotes extends ChangeNotifier {
       if (listOf == null) return true;
       final list = listOf(item.$1);
       if (list == null) return false;
-      final listed = list.items
-          .where((each) => each.number == item.$2)
-          .firstOrNull;
+      final listed = list.itemOf(item.$2);
       return listed == null || listed.waitingOffers.isEmpty;
     });
     for (final MapEntry(key: item, value: stamp) in items.entries) {
@@ -328,7 +326,7 @@ final class TrackerOfferNotes extends ChangeNotifier {
     }
   }
 
-  Future<void> _readOne((String, int) item, String stamp) async {
+  Future<void> _readOne((String, TrackerRef) item, String stamp) async {
     Map<int, TrackerOffer>? notes;
     Map<int, TrackerQuestion>? questions;
     Map<int, ({TrackerRoutineEdit edit, bool stale})>? edits;

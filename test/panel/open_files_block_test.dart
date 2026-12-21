@@ -120,7 +120,7 @@ void main() {
   ) async {
     final readme = '$project/README.md';
     final view = '$project/lib/panel/view.dart';
-    final task = trackerTabPath(project, 22);
+    final task = trackerTabPath(project, TrackerNumber(22));
     open = (files: [view, readme, task], shown: readme, fleeting: {view});
     await pump(tester);
 
@@ -192,7 +192,7 @@ void main() {
   // on its tab; task 62's «без крестика» gave way.
   testWidgets('a task the session holds has a cross', (tester) async {
     final readme = '$project/README.md';
-    final task = trackerTabPath(project, 22);
+    final task = trackerTabPath(project, TrackerNumber(22));
     open = (files: [task, readme], shown: readme, fleeting: const {});
     await pump(tester);
 
@@ -273,9 +273,9 @@ void main() {
       await tracker.watch(project);
       await pumpEventQueue();
     });
-    final task = trackerTabPath(project, 22);
-    final live = trackerTabPath(project, 23);
-    final gone = trackerTabPath(project, 7);
+    final task = trackerTabPath(project, TrackerNumber(22));
+    final live = trackerTabPath(project, TrackerNumber(23));
+    final gone = trackerTabPath(project, TrackerNumber(7));
     open = (files: [task, live, gone], shown: task, fleeting: const {});
     await pump(tester, tracker: tracker);
     await tester.runAsync(pumpEventQueue);
@@ -312,7 +312,7 @@ void main() {
     tester,
   ) async {
     final view = '$project/lib/panel/view.dart';
-    final task = trackerTabPath(project, 22);
+    final task = trackerTabPath(project, TrackerNumber(22));
     open = (files: [view, task], shown: view, fleeting: const {});
     final pasted = <String>[];
     await pump(

@@ -20,7 +20,7 @@ final class RoutineTrackerTests: XCTestCase {
         runner: command
         command: tool/mail.sh
         next: 2026-12-13T15:30:00+05:00
-        run: 2-3 schedule 2026-12-13T15:00:00+05:00 2026-12-13T15:00:20+05:00 command 2026-12-13T15:00:20+05:00
+        run: mail-3 schedule 2026-12-13T15:00:00+05:00 2026-12-13T15:00:20+05:00 command 2026-12-13T15:00:20+05:00
         runs: 3
         ---
         Проверить почту.
@@ -54,22 +54,15 @@ final class RoutineTrackerTests: XCTestCase {
         try? text.write(toFile: path, atomically: false, encoding: .utf8)
     }
 
-    /// A tracker with task 1 and periodic task 2.
-    /// [file] its file: `periodic.md` as a build before task 393 wrote it.
-    /// [beside]: other files of its folder.
-    private func deskWithRoutine(
-        _ text: String? = nil, file: String = "routine.md", beside: [String: String] = [:],
-        hooks: TrackerDesk.Hooks? = nil
-    ) async throws -> TrackerDesk {
+    private let mail = RoutineKey.of("mail")
+
+    /// A tracker with task 1 and routine `@mail` (task 426).
+    private func deskWithRoutine(_ text: String? = nil) async throws -> TrackerDesk {
         let desk = makeDesk()
-        if let hooks { await desk.setHooks(hooks) }
         _ = try await desk.apply(.create)
         _ = try await desk.apply(.addTask(epic: nil, title: "Task", body: nil, after: nil))
-        write("2-mail/" + file, text ?? header)
-        for (name, text) in beside { write("2-mail/" + name, text) }
-        write("2-mail/runs.jsonl", "")
-        // As the desk gives a number out.
-        write(".last-number", "2\n")
+        write("routines/mail/routine.md", text ?? header)
+        write("routines/mail/runs.jsonl", "")
         await desk.rescan()
         await desk.ready()
         return desk
@@ -87,12 +80,40 @@ final class RoutineTrackerTests: XCTestCase {
         }
     }
 
+    // MARK: - The holder of a run
+
+    /// The session at work on a routine's run goes on under a new id
+    /// (`/clear`): the routine is its still, as a task it holds is, and the
+    /// run's `finish_run` under the new id finds it (task 426, step 4,
+    /// D36). Before, the hand-over read the tasks alone, and the routine
+    /// stayed with the id left.
+    func testANewIdOfTheSessionAtARunHoldsTheRoutine() async throws {
+        let desk = try await deskWithRoutine(
+            header.replacingOccurrences(of: "runs: 3\n", with: "runs: 3\nsession: claude A\n"))
+        let move = TrackerRekey(from: "claude A", to: "claude C")
+        XCTAssertTrue(TrackerDesk.names(move, project: project), "the tracker names the session")
+
+        _ = try await desk.apply(.rekeyHolder(from: "claude A", to: "claude C"))
+
+        let doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
+        XCTAssertEqual(doc.session, "claude C")
+        let item = await desk.index().routine(mail)
+        XCTAssertEqual(item?.session, "claude C")
+        XCTAssertFalse(
+            TrackerDesk.names(TrackerRekey(from: "claude B", to: "claude D"), project: project),
+            "a session holding nothing is no one's here")
+    }
+
     // MARK: - The scan
 
-    func testTheScanReadsARoutineTask() async throws {
+    func testTheScanReadsARoutineApartFromTheTasks() async throws {
         let desk = try await deskWithRoutine()
         let index = await desk.index()
-        let item = try XCTUnwrap(index.item(2))
+        let item = try XCTUnwrap(index.routine(mail))
+        XCTAssertEqual(index.items.map(\.number), [1], "no routine among the tasks")
+        XCTAssertEqual(item.routineKey, mail)
+        XCTAssertEqual(item.folder, "routines/mail")
+        XCTAssertEqual(item.number, 0, "no number")
         XCTAssertTrue(item.isRoutine)
         XCTAssertEqual(item.kind, .routine)
         XCTAssertEqual(item.file, "routine.md")
@@ -102,13 +123,26 @@ final class RoutineTrackerTests: XCTestCase {
         XCTAssertEqual(item.routine?.rule, "every 30m")
         XCTAssertEqual(item.routine?.runner, .command)
         XCTAssertEqual(item.routine?.command, "tool/mail.sh")
-        XCTAssertEqual(item.routine?.run, "2-3")
+        XCTAssertEqual(item.routine?.run, "mail-3")
         XCTAssertEqual(item.routine?.phase, .command)
         XCTAssertEqual(item.routine?.runs, 3)
         XCTAssertNil(item.stage)
         XCTAssertFalse(item.marked)
         let task = await desk.index().item(1)
         XCTAssertEqual(task?.isRoutine, false)
+    }
+
+    /// A folder of `routines/` whose name is no key, or with no
+    /// `routine.md`, is no routine; nor is a link.
+    func testOnlyAKeysFolderWithItsFileIsARoutine() async throws {
+        let desk = try await deskWithRoutine()
+        write("routines/Mail_1/routine.md", header)
+        write("routines/epic/routine.md", header)
+        write("routines/notes/runs.jsonl", "")
+        try fm.createSymbolicLink(atPath: tracker + "/routines/link", withDestinationPath: tracker + "/routines/mail")
+        await desk.rescan()
+        let index = await desk.index()
+        XCTAssertEqual(index.routines.sorted.compactMap(\.routineKey), [mail])
     }
 
     func testAFolderWithATaskFileStaysATask() async throws {
@@ -124,46 +158,41 @@ final class RoutineTrackerTests: XCTestCase {
     func testTheRoutineFactsGoOnTheWire() throws {
         let doc = TrackerFormat.parse(header)
         var item = TrackerItem(
-            number: 2, folder: "2-mail", isEpic: false, isRoutine: true,
+            number: 0, folder: "routines/mail", isEpic: false, isRoutine: true,
             routine: TrackerItemRoutine(doc), epic: nil, title: "Почта", status: nil, order: 1,
             created: nil, closed: nil, entries: 0, images: 0, headerBroken: false, duplicate: false,
             session: nil, mode: .interactive)
-        item.routineOrigin = nil
+        item.routineKey = mail
         let data = try JSONEncoder().encode(item)
         XCTAssertEqual(try JSONDecoder().decode(TrackerItem.self, from: data), item)
         let text = String(decoding: data, as: UTF8.self)
         XCTAssertTrue(text.contains("\"isRoutine\":true"))
         XCTAssertTrue(text.contains("\"runner\":\"command\""))
+        XCTAssertTrue(text.contains("\"key\":\"mail\""), text)
     }
 
     // MARK: - What a task has and a periodic task has not
 
-    func testTheChangesOfATaskRefuseARoutineTask() async throws {
+    /// Only its feed and files are a task's changes on a routine: the rest
+    /// are the owner's, through `routine`.
+    func testTheChangesOfATaskRefuseARoutine() async throws {
         let desk = try await deskWithRoutine()
         _ = try await desk.apply(.addEpic(title: "Epic", after: nil))
+        let feed = TrackerDesk.routineFeedNumber
         let changes: [TrackerChange] = [
-            .setStatus(number: 2, status: .working),
-            .setStatus(number: 2, status: .done),
-            .setMode(number: 2, mode: .auto),
-            .setTags(number: 2, tags: ["mail"]),
-            .setType(number: 2, type: .bug),
-            .place(number: 2, epic: 3, after: nil),
-            .setFoundIn(number: 2, release: nil),
+            .setStatus(number: feed, status: .working),
+            .setStatus(number: feed, status: .done),
+            .setMode(number: feed, mode: .auto),
+            .setTags(number: feed, tags: ["mail"]),
+            .setType(number: feed, type: .bug),
+            .place(number: feed, epic: 2, after: nil),
+            .setFoundIn(number: feed, release: nil),
         ]
         for change in changes {
-            let refused = await refusal { _ = try await desk.apply(change) }
-            XCTAssertEqual(refused, .isRoutine(2), "\(change)")
+            let refused = await refusal { _ = try await desk.apply(.routineFeed(key: self.mail, change: change)) }
+            XCTAssertEqual(refused, .routineOwnerOnly(mail), "\(change)")
         }
-        XCTAssertEqual(read("2-mail/routine.md"), header, "nothing was written")
-        XCTAssertTrue(fm.fileExists(atPath: tracker + "/2-mail"), "it stayed out of the epic")
-    }
-
-    func testARoutineTaskMovesAmongTheItemsOutsideEpics() async throws {
-        let desk = try await deskWithRoutine()
-        let index = try await desk.apply(.place(number: 2, epic: nil, after: nil))
-        XCTAssertEqual(index.items.first?.number, 2)
-        XCTAssertTrue(read("2-mail/routine.md")?.contains("order: ") == true)
-        XCTAssertNil(read("2-mail/task.md"))
+        XCTAssertEqual(read("routines/mail/routine.md"), header, "nothing was written")
     }
 
     func testNoTaskWaitsOnARoutineTask() async throws {
@@ -175,140 +204,17 @@ final class RoutineTrackerTests: XCTestCase {
 
     func testItsHistoryAndMemoryAreNotTheOwnersFiles() async throws {
         let desk = try await deskWithRoutine()
-        write("2-mail/state.json", "{}")
+        write("routines/mail/state.json", "{}")
         await desk.rescan()
         for name in ["routine.md", "periodic.md", "runs.jsonl", "state.json", "Periodic.md", "Routine.md"] {
-            let refused = await refusal { _ = try await desk.apply(.deleteFile(number: 2, name: name)) }
+            let refused = await refusal {
+                _ = try await desk.apply(.routineFeed(
+                    key: self.mail, change: .deleteFile(number: TrackerDesk.routineFeedNumber, name: name)))
+            }
             XCTAssertEqual(refused, .badFileName, name)
         }
-        XCTAssertNotNil(read("2-mail/runs.jsonl"))
+        XCTAssertNotNil(read("routines/mail/runs.jsonl"))
         XCTAssertEqual(TrackerDesk.freeOwnFileName("runs.jsonl") { _ in false }, "runs-2.jsonl")
-    }
-
-    // MARK: - Its file before task 393
-
-    private func subjects() -> [String] {
-        let run = TrackerHistory.run(["log", "--format=%s"], root: tracker)
-        return String(decoding: run.output, as: UTF8.self).split(separator: "\n").map(String.init)
-    }
-
-    private func headFiles(_ folder: String) -> [String] {
-        let run = TrackerHistory.run(["ls-tree", "--name-only", "HEAD", folder + "/"], root: tracker)
-        return String(decoding: run.output, as: UTF8.self).split(separator: "\n")
-            .map { String($0.split(separator: "/").last ?? "") }.sorted()
-    }
-
-    /// A routine's file as a build before task 393 wrote it is the
-    /// routine's, and the desk renames it in a commit of its own.
-    func testARoutinesFileOfTheNameBeforeIsRenamedInACommit() async throws {
-        let desk = try await deskWithRoutine(file: "periodic.md")
-        let index = await desk.index()
-        let item = try XCTUnwrap(index.item(2))
-        XCTAssertTrue(item.isRoutine)
-        XCTAssertEqual(item.file, "routine.md")
-        XCTAssertFalse(item.formerFile)
-        XCTAssertEqual(item.routine?.rule, "every 30m")
-        XCTAssertEqual(item.routine?.run, "2-3", "a run going is renamed with it")
-        XCTAssertEqual(read("2-mail/routine.md"), header)
-        XCTAssertNil(read("2-mail/periodic.md"))
-        XCTAssertEqual(headFiles("2-mail"), ["routine.md", "runs.jsonl"])
-        XCTAssertTrue(subjects().contains(TrackerDesk.routineFilesRenamed), "\(subjects())")
-        // Done once: a change after it is no rename.
-        let before = subjects().count
-        _ = try await desk.apply(.routine(number: 2, change: .pause))
-        XCTAssertEqual(subjects().count, before + 1)
-        XCTAssertEqual(subjects().filter { $0 == TrackerDesk.routineFilesRenamed }.count, 1)
-    }
-
-    /// A tracker the desk cannot write reads the old name as before.
-    func testTheScanReadsARoutinesFileOfTheNameBefore() throws {
-        write("2-mail/periodic.md", header)
-        let index = TrackerScan.scan(project: project)
-        let item = try XCTUnwrap(index.item(2))
-        XCTAssertTrue(item.isRoutine)
-        XCTAssertTrue(item.formerFile)
-        XCTAssertEqual(item.file, "periodic.md")
-        XCTAssertEqual(item.title, "Почта")
-        XCTAssertEqual(item.routine?.rule, "every 30m")
-    }
-
-    /// Both names: one routine's twice is a rename cut short, and the old
-    /// name goes; else `routine.md` is a file a session put there, and it
-    /// moves aside to the first free `routine-N.md`.
-    func testBothNamesAreARenameCutShortOrAFileBeside() async throws {
-        let made = header.replacingOccurrences(of: "order: 4096\n", with: "order: 4096\ncreated: 2026-12-01T10:00:00+05:00\n")
-        _ = try await deskWithRoutine(made, file: "periodic.md", beside: ["routine.md": made])
-        XCTAssertEqual(read("2-mail/routine.md"), made)
-        XCTAssertNil(read("2-mail/periodic.md"))
-        XCTAssertNil(read("2-mail/routine-2.md"))
-
-        try? fm.removeItem(atPath: tracker)
-        _ = try await deskWithRoutine(
-            made, file: "periodic.md",
-            beside: ["routine.md": made.replacingOccurrences(of: "title: Почта", with: "title: Другое")])
-        XCTAssertNil(read("2-mail/periodic.md"))
-        XCTAssertEqual(read("2-mail/routine.md"), made)
-        XCTAssertTrue(read("2-mail/routine-2.md")?.contains("title: Другое") == true, "another routine's: no twin")
-
-        try? fm.removeItem(atPath: tracker)
-        let desk = try await deskWithRoutine(
-            file: "periodic.md", beside: ["routine.md": "заметки\n", "routine-2.md": "старое\n"])
-        XCTAssertEqual(read("2-mail/routine.md"), header)
-        XCTAssertEqual(read("2-mail/routine-2.md"), "старое\n")
-        XCTAssertEqual(read("2-mail/routine-3.md"), "заметки\n")
-        XCTAssertNil(read("2-mail/periodic.md"))
-        XCTAssertEqual(headFiles("2-mail"), ["routine-2.md", "routine-3.md", "routine.md", "runs.jsonl"])
-        let index = await desk.index()
-        XCTAssertEqual(index.item(2)?.routine?.rule, "every 30m")
-    }
-
-    /// A rename that fails leaves the old name, read and written as the
-    /// routine's: a change goes into it, its closing archives it, and the
-    /// archived one, from a commit before the rename, reads and opens again.
-    func testARoutineWhoseFileIsNotRenamedLivesAndArchivesUnderIt() async throws {
-        let refused = TrackerDesk.Hooks(renameRoutineFile: { _, _ in false })
-        let idle = header.split(separator: "\n", omittingEmptySubsequences: false)
-            .filter { !$0.hasPrefix("run:") }.joined(separator: "\n")
-        let desk = try await deskWithRoutine(idle, file: "periodic.md", hooks: refused)
-        var index = await desk.index()
-        var item = try XCTUnwrap(index.item(2))
-        XCTAssertTrue(item.isRoutine)
-        XCTAssertEqual(item.file, "periodic.md")
-        _ = try await desk.apply(.routine(number: 2, change: .pause))
-        XCTAssertEqual(TrackerFormat.parse(read("2-mail/periodic.md") ?? "").routineStatus, .paused)
-        XCTAssertNil(read("2-mail/routine.md"))
-
-        let closed = try await desk.apply(.routine(number: 2, change: .close(.done)))
-        XCTAssertNil(closed.item(2))
-        let row = try XCTUnwrap(closed.archive?.row(2))
-        XCTAssertNotEqual(archivedText(closed, 2, "periodic.md"), "<missing>")
-        XCTAssertEqual(archivedText(closed, 2, "routine.md"), "<missing>")
-
-        // As the daemon reads an archived one: its snapshot unpacked.
-        let unpacked = project + "/unpacked"
-        try fm.createDirectory(atPath: unpacked, withIntermediateDirectories: true)
-        try archivedText(closed, 2, "periodic.md").write(
-            toFile: unpacked + "/periodic.md", atomically: false, encoding: .utf8)
-        let view = try TrackerTaskView.read(archived: row, folder: unpacked)
-        XCTAssertTrue(view.item.isRoutine)
-        XCTAssertEqual(view.item.routine?.rule, "every 30m")
-        XCTAssertEqual(view.item.routine?.status, .done)
-
-        let opened = try await desk.apply(.reopen(number: 2))
-        item = try XCTUnwrap(opened.item(2))
-        XCTAssertTrue(item.isRoutine)
-        XCTAssertEqual(item.routine?.status, .open, "its header, read under the old name, opened")
-        XCTAssertEqual(item.routine?.rule, "every 30m")
-
-        // The rename going, the next preparation does it.
-        await desk.setHooks(TrackerDesk.Hooks())
-        await desk.rescan()
-        await desk.ready()
-        index = await desk.index()
-        item = try XCTUnwrap(index.item(2))
-        XCTAssertEqual(item.file, "routine.md")
-        XCTAssertEqual(TrackerFormat.parse(read("2-mail/routine.md") ?? "").routineStatus, .open)
-        XCTAssertNil(read("2-mail/periodic.md"))
     }
 
     // MARK: - The archive
@@ -321,26 +227,34 @@ final class RoutineTrackerTests: XCTestCase {
             .filter { !$0.hasPrefix("run: ") }.joined(separator: "\n")
     }
 
-    func testAClosedRoutineTaskWithARunStaysOutOfTheArchive() async throws {
+    func testAClosedRoutineWithARunStaysOutOfTheArchive() async throws {
         let desk = try await deskWithRoutine(header.replacingOccurrences(of: "status: open", with: "status: done"))
         let index = await desk.index()
-        XCTAssertNotNil(index.item(2))
-        XCTAssertNil(index.archive?.row(2))
+        XCTAssertNotNil(index.routine(mail))
+        XCTAssertNil(index.routineArchive?.row(mail))
     }
 
-    func testAClosedRoutineTaskGoesIntoTheArchiveAsOne() async throws {
+    /// A routine closed goes into the routines' own archive, by its key,
+    /// and none of it into the tasks' (task 426).
+    func testAClosedRoutineGoesIntoItsOwnArchive() async throws {
         let desk = try await deskWithRoutine(closed("dropped"))
         let index = await desk.index()
-        XCTAssertNil(index.item(2))
-        let row = try XCTUnwrap(index.archive?.row(2))
-        XCTAssertEqual(row.kind, .routine)
+        XCTAssertNil(index.routine(mail))
+        XCTAssertFalse(fm.fileExists(atPath: tracker + "/routines/mail"))
+        let row = try XCTUnwrap(index.routineArchive?.row(mail))
         XCTAssertEqual(row.status, .dropped)
-        XCTAssertNil(row.type)
-        let line = try XCTUnwrap(read("archive.jsonl")?.split(separator: "\n").first { $0.contains("\"number\":2") })
-        XCTAssertTrue(line.contains("\"kind\":\"task\""), "a build from before reads it as a task's row")
-        XCTAssertTrue(line.contains("\"routine_task\":true"))
-        XCTAssertFalse(line.contains("periodic"), "written under the routines' names (task 393)")
-        XCTAssertEqual(TrackerArchive.parse(Data((String(line) + "\n").utf8))?.row(2)?.kind, .routine)
+        XCTAssertEqual(row.title, "Почта")
+        XCTAssertEqual(row.path, "routines/mail")
+        XCTAssertEqual(index.archive?.rows.map(\.kind), [], "the tasks' archive has none of it")
+        let line = try XCTUnwrap(read("routines/archive.jsonl"))
+        XCTAssertTrue(line.contains("\"key\":\"mail\""), line)
+        XCTAssertEqual(RoutineArchive.parse(Data(line.utf8))?.row(mail), row)
+        XCTAssertNotEqual(archivedText(index, "routine.md"), "<missing>")
+        // Its key stays taken: a new routine takes another.
+        let taken = await refusal {
+            _ = try await desk.apply(.addRoutine(key: "mail", title: "P", body: nil, settings: self.settings))
+        }
+        XCTAssertEqual(taken, .routineKeyTaken(mail))
     }
 
     /// Opened again, it counts its next run from now at once: the one it was
@@ -348,11 +262,13 @@ final class RoutineTrackerTests: XCTestCase {
     func testAnArchivedRoutineTaskOpensAgainWithItsNextFromNow() async throws {
         let desk = try await deskWithRoutine(closed("done").replacingOccurrences(
             of: "next: 2026-12-13T15:30:00+05:00", with: "next: 2026-11-01T09:00:00+05:00\nnext_reason: позже"))
-        let archived = await desk.index().archive?.row(2)
+        let archived = await desk.index().routineArchive?.row(mail)
         XCTAssertNotNil(archived)
-        let index = try await desk.apply(.reopen(number: 2))
-        let item = try XCTUnwrap(index.item(2))
+        let index = try await desk.apply(.reopenRoutine(key: mail))
+        let item = try XCTUnwrap(index.routine(mail))
         XCTAssertTrue(item.isRoutine)
+        XCTAssertEqual(item.folder, "routines/mail")
+        XCTAssertNil(index.routineArchive?.row(mail), "out of the archive")
         XCTAssertEqual(item.routine?.status, .open)
         let doc = TrackerFormat.parse(try XCTUnwrap(read(item.folder + "/routine.md")))
         XCTAssertNil(doc.routineRun)
@@ -361,23 +277,23 @@ final class RoutineTrackerTests: XCTestCase {
         XCTAssertNil(doc.routineNextReason)
     }
 
-    /// The header names the routine `routine`, and `periodic` as a build
-    /// before task 393 wrote it: the row keeps it under the new name.
-    func testATaskARunAddedKeepsItsRoutineTaskInTheArchive() async throws {
-        for key in ["routine", "periodic"] {
-            try? FileManager.default.removeItem(atPath: tracker)
-            let desk = try await deskWithRoutine()
-            write("1-task/task.md", (read("1-task/task.md") ?? "").replacingOccurrences(
-                of: "status: open\n", with: "status: done\n\(key): 2\n"))
-            await desk.rescan()
-            await desk.ready()
-            let archive = await desk.index().archive
-            let row = try XCTUnwrap(archive?.row(1), key)
-            XCTAssertEqual(row.kind, .task, key)
-            XCTAssertEqual(row.routine, 2, key)
-            XCTAssertTrue(read("archive.jsonl")?.contains("\"routine\":2") == true, key)
-            XCTAssertFalse(read("archive.jsonl")?.contains("\"periodic\"") == true, key)
-        }
+    /// A task a run added keeps its routine's key in the archive, and
+    /// back from it (task 426).
+    func testATaskARunAddedKeepsItsRoutineInTheArchive() async throws {
+        let desk = try await deskWithRoutine()
+        write("1-task/task.md", (read("1-task/task.md") ?? "").replacingOccurrences(
+            of: "status: open\n", with: "status: done\nroutine: mail\n"))
+        await desk.rescan()
+        await desk.ready()
+        let archive = await desk.index().archive
+        let row = try XCTUnwrap(archive?.row(1))
+        XCTAssertEqual(row.kind, .task)
+        XCTAssertEqual(row.routine, mail)
+        XCTAssertNil(row.formerOrigin)
+        XCTAssertTrue(read("archive.jsonl")?.contains("\"routine\":\"mail\"") == true)
+        let back = try await desk.apply(.reopen(number: 1))
+        XCTAssertEqual(back.item(1)?.routineOrigin, mail)
+        XCTAssertTrue(read("1-task/task.md")?.contains("routine: mail\n") == true)
     }
 
     func testAnArchiveRowReadsAsBefore() {
@@ -389,6 +305,8 @@ final class RoutineTrackerTests: XCTestCase {
         }
         XCTAssertEqual(row("")?.kind, .task)
         XCTAssertNil(row("")?.routine)
+        XCTAssertEqual(row(",\"routine\":\"whats-new\"")?.routine, .of("whats-new"), "by key since task 426")
+        XCTAssertNil(row(",\"routine\":\"whats-new\"")?.formerOrigin)
         // Each under its name of task 393, and as a build before wrote it.
         for (task, once, origin) in [("routine_task", "routine_once", "routine"),
                                      ("periodic_task", "periodic_once", "periodic")] {
@@ -396,8 +314,10 @@ final class RoutineTrackerTests: XCTestCase {
             XCTAssertEqual(row(",\"\(task)\":true,\"\(once)\":true")?.once, true, once)
             XCTAssertEqual(row(",\"\(task)\":true")?.once, false, once)
             XCTAssertEqual(row(",\"\(task)\":\"yes\"")?.kind, .task, task)
-            XCTAssertEqual(row(",\"\(origin)\":3")?.routine, 3, origin)
-            XCTAssertNil(row(",\"\(origin)\":\"x\"")?.routine, "a key of another shape reads as none")
+            XCTAssertEqual(row(",\"\(origin)\":3")?.formerOrigin, 3, origin)
+            XCTAssertNil(row(",\"\(origin)\":3")?.routine, origin)
+            XCTAssertNil(row(",\"\(origin)\":\"X_1\"")?.routine, "a key of another shape reads as none")
+            XCTAssertNil(row(",\"\(origin)\":\"X_1\"")?.formerOrigin)
         }
         // The kind is never written `periodic`: such a line is no row.
         XCTAssertNil(TrackerArchive.parse(Data(("{\"number\":5,\"kind\":\"periodic\",\"status\":\"done\","
@@ -407,10 +327,10 @@ final class RoutineTrackerTests: XCTestCase {
 
     // MARK: - The sessions
 
-    func testARoutineTaskHasNoStagesForASession() async throws {
+    func testARoutineHasNoStagesForASession() async throws {
         let desk = try await deskWithRoutine()
         let index = await desk.index()
-        let item = try XCTUnwrap(index.item(2))
+        let item = try XCTUnwrap(index.routine(mail))
         XCTAssertTrue(LiveHelperDaemon.stageFields(of: item, by: TrackerDesk.standardWorkflow).isEmpty)
     }
 
@@ -421,25 +341,30 @@ final class RoutineTrackerTests: XCTestCase {
     private func deskWithAdded() async throws -> TrackerDesk {
         let desk = makeDesk()
         _ = try await desk.apply(.create)
-        _ = try await desk.apply(.addRoutine(title: "Почта", body: "Проверить почту.", settings: settings))
+        _ = try await desk.apply(.addRoutine(key: "mail", title: "Почта", body: "Проверить почту.", settings: settings))
         return desk
     }
 
     private func change(_ desk: TrackerDesk, _ change: RoutineChange) async throws -> TrackerIndex {
-        try await desk.apply(.routine(number: 1, change: change))
+        try await desk.apply(.routine(key: mail, change: change))
     }
 
     private func run(_ id: String, phase: RoutinePhase = .command) -> RoutineRunState {
         RoutineRunState(id: id, by: .schedule, due: now, started: now, phase: phase, phaseStarted: now)
     }
 
-    func testTheOwnerAddsARoutineTask() async throws {
-        let desk = try await deskWithAdded()
+    func testTheOwnerAddsARoutine() async throws {
+        let desk = makeDesk()
+        _ = try await desk.apply(.create)
+        let last = read(".last-number")
+        _ = try await desk.apply(.addRoutine(key: "mail", title: "Почта", body: "Проверить почту.", settings: settings))
+        XCTAssertEqual(read(".last-number"), last, "no number given out")
         let index = await desk.index()
-        let item = try XCTUnwrap(index.item(1))
+        XCTAssertTrue(index.items.isEmpty)
+        let item = try XCTUnwrap(index.routine(mail))
         XCTAssertTrue(item.isRoutine)
-        XCTAssertEqual(item.folder, "1-pochta")
-        let text = try XCTUnwrap(read("1-pochta/routine.md"))
+        XCTAssertEqual(item.folder, "routines/mail")
+        let text = try XCTUnwrap(read("routines/mail/routine.md"))
         let doc = TrackerFormat.parse(text)
         XCTAssertEqual(doc.routineStatus, .open)
         XCTAssertEqual(doc.routineRule, .every(seconds: 1800))
@@ -450,8 +375,31 @@ final class RoutineTrackerTests: XCTestCase {
         XCTAssertEqual(doc.routineNext, now.addingTimeInterval(1800), "by the rule from now")
         XCTAssertNil(doc.value("workflow"), "no stage mark")
         XCTAssertNil(doc.value("agent"))
-        XCTAssertEqual(read("1-pochta/runs.jsonl"), "")
-        XCTAssertNil(read("1-pochta/task.md"))
+        XCTAssertEqual(read("routines/mail/runs.jsonl"), "")
+        XCTAssertNil(read("routines/mail/task.md"))
+    }
+
+    /// A key not of the grammar, a word kept for other things and one a
+    /// routine has, live or closed, are refused (task 426).
+    func testARoutinesKeyIsRefusedBadReservedOrTaken() async throws {
+        let desk = try await deskWithAdded()
+        func added(_ key: String) async -> TrackerRefusal? {
+            await refusal { _ = try await desk.apply(.addRoutine(key: key, title: "P", body: nil, settings: self.settings)) }
+        }
+        for bad in ["", "m", "Mail", "1mail", "mail-", "mail--box", "почта", String(repeating: "a", count: 41)] {
+            let refused = await added(bad)
+            XCTAssertEqual(refused, .routineBadKey(bad), bad)
+        }
+        for word in ["epic", "claude", "routine"] {
+            let refused = await added(word)
+            XCTAssertEqual(refused, .routineKeyReserved(word), word)
+        }
+        let live = await added("mail")
+        XCTAssertEqual(live, .routineKeyTaken(mail))
+        _ = try await change(desk, .close(.done))
+        let closed = await added("mail")
+        XCTAssertEqual(closed, .routineKeyTaken(mail), "a closed one's key too")
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: tracker + "/routines").sorted(), ["archive.jsonl"])
     }
 
     func testSettingsARoutineTaskDoesNotTakeAreRefused() async throws {
@@ -470,7 +418,7 @@ final class RoutineTrackerTests: XCTestCase {
             (RoutineSettings(rule: "every 1h", runner: .command, command: "x", limit: 30), "routine_limit_out_of_range"),
         ]
         for (one, code) in cases {
-            let refused = await refusal { _ = try await desk.apply(.addRoutine(title: "P", body: nil, settings: one)) }
+            let refused = await refusal { _ = try await desk.apply(.addRoutine(key: "p-\(code.count)", title: "P", body: nil, settings: one)) }
             XCTAssertEqual(refused, .badRoutine(code), code)
         }
         let left = await desk.index().items
@@ -494,7 +442,7 @@ final class RoutineTrackerTests: XCTestCase {
         func save(_ rule: String, zone: String? = nil) async throws -> TrackerDocument {
             _ = try await change(desk, .settings(
                 RoutineSettings(rule: rule, zone: zone, runner: .command, command: "tool/mail.sh", limit: 600)))
-            return TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+            return TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         }
         var doc = try await save("at 09:00 monthly 05", zone: "Asia/Almaty")
         XCTAssertEqual(doc.value("rule"), "at 09:00 monthly 5")
@@ -519,58 +467,58 @@ final class RoutineTrackerTests: XCTestCase {
     func testARunBeginsEndsAndSetsTheNext() async throws {
         let desk = try await deskWithAdded()
         _ = try await change(desk, .arm(now))
-        XCTAssertNotNil(TrackerFormat.parse(read("1-pochta/routine.md") ?? "").routineNext)
+        XCTAssertNotNil(TrackerFormat.parse(read("routines/mail/routine.md") ?? "").routineNext)
         let missed = RoutineRunLine(
-            id: "1-1", started: "a", ended: "b", by: .schedule, outcome: .missed, report: "", why: "asleep")
+            id: "mail-1", started: "a", ended: "b", by: .schedule, outcome: .missed, report: "", why: "asleep")
         let process = ProcessIdentity(pid: 4242, startTime: 7, uid: 501)
-        _ = try await change(desk, .begin(RoutineBegin(run: run("1-2"), runs: 2, missed: missed), process: process))
-        var doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
-        XCTAssertEqual(doc.routineRun?.id, "1-2")
+        _ = try await change(desk, .begin(RoutineBegin(run: run("mail-2"), runs: 2, missed: missed), process: process))
+        var doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
+        XCTAssertEqual(doc.routineRun?.id, "mail-2")
         XCTAssertEqual(doc.routineRuns, 2)
         XCTAssertEqual(doc.routineRunProcess, process)
-        XCTAssertEqual(RoutineFormat.runs(in: read("1-pochta/runs.jsonl") ?? ""), [missed])
+        XCTAssertEqual(RoutineFormat.runs(in: read("routines/mail/runs.jsonl") ?? ""), [missed])
         // Another run beside it is refused; the same run in another phase is not.
         let twice = await refusal {
-            _ = try await self.change(desk, .begin(RoutineBegin(run: self.run("1-3"), runs: 3, missed: nil), process: nil))
+            _ = try await self.change(desk, .begin(RoutineBegin(run: self.run("mail-3"), runs: 3, missed: nil), process: nil))
         }
-        XCTAssertEqual(twice, .routineRunning(1))
+        XCTAssertEqual(twice, .routineRunning(mail))
 
         let next = now.addingTimeInterval(1800)
         let line = RoutineRunLine(
-            id: "1-2", started: "s", ended: "e", by: .schedule, outcome: .found, report: "2 письма")
+            id: "mail-2", started: "s", ended: "e", by: .schedule, outcome: .found, report: "2 письма")
         let finish = RoutineFinish(
             line: line, status: .open, next: next, nextReason: nil, lapsedShift: false, noted: true)
         let wrong = await refusal {
-            _ = try await self.change(desk, .finish(run: "1-9", finish, state: nil, note: nil))
+            _ = try await self.change(desk, .finish(run: "mail-9", finish, state: nil, note: nil))
         }
-        XCTAssertEqual(wrong, .routineNotRunning(1))
-        let note = RoutineRunNote(end: .init(id: "1-2", outcome: .found, report: "2 письма"))
-        _ = try await change(desk, .finish(run: "1-2", finish, state: Data(#"{"seen":3}"#.utf8), note: note))
-        let text = try XCTUnwrap(read("1-pochta/routine.md"))
+        XCTAssertEqual(wrong, .routineNotRunning(mail))
+        let note = RoutineRunNote(end: .init(id: "mail-2", outcome: .found, report: "2 письма"))
+        _ = try await change(desk, .finish(run: "mail-2", finish, state: Data(#"{"seen":3}"#.utf8), note: note))
+        let text = try XCTUnwrap(read("routines/mail/routine.md"))
         doc = TrackerFormat.parse(text)
         XCTAssertNil(doc.routineRun)
         XCTAssertNil(doc.routineRunProcess)
         XCTAssertEqual(doc.routineNext, next)
-        XCTAssertEqual(doc.entries.last?.text, "run 1-2 found: 2 письма\n")
-        XCTAssertEqual(RoutineFormat.runs(in: read("1-pochta/runs.jsonl") ?? "").map(\.id), ["1-1", "1-2"])
-        XCTAssertEqual(read("1-pochta/state.json"), #"{"seen":3}"#)
+        XCTAssertEqual(doc.entries.last?.text, "run mail-2 found: 2 письма\n")
+        XCTAssertEqual(RoutineFormat.runs(in: read("routines/mail/runs.jsonl") ?? "").map(\.id), ["mail-1", "mail-2"])
+        XCTAssertEqual(read("routines/mail/state.json"), #"{"seen":3}"#)
     }
 
     func testASessionTakesARunHandedOverByItsCommand() async throws {
         let desk = try await deskWithAdded()
-        _ = try await change(desk, .begin(RoutineBegin(run: run("1-1"), runs: 1, missed: nil), process: nil))
+        _ = try await change(desk, .begin(RoutineBegin(run: run("mail-1"), runs: 1, missed: nil), process: nil))
         let report = RoutineCommandReport(report: "2 новых issue")
-        _ = try await change(desk, .handOver(RoutineBegin(run: run("1-1", phase: .launching), runs: 1, missed: nil), report))
-        var doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+        _ = try await change(desk, .handOver(RoutineBegin(run: run("mail-1", phase: .launching), runs: 1, missed: nil), report))
+        var doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         XCTAssertEqual(doc.routineRun?.phase, .launching)
         XCTAssertEqual(doc.routineRunReport, report)
-        XCTAssertNil(read("1-pochta/state.json"), "a hand-over with no memory writes none")
+        XCTAssertNil(read("routines/mail/state.json"), "a hand-over with no memory writes none")
         let early = await refusal {
-            _ = try await self.change(desk, .took(run: "1-2", holder: "claude a", process: nil))
+            _ = try await self.change(desk, .took(run: "mail-2", holder: "claude a", process: nil))
         }
-        XCTAssertEqual(early, .routineNotRunning(1))
-        _ = try await change(desk, .took(run: "1-1", holder: "claude a", process: nil))
-        doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+        XCTAssertEqual(early, .routineNotRunning(mail))
+        _ = try await change(desk, .took(run: "mail-1", holder: "claude a", process: nil))
+        doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         XCTAssertEqual(doc.routineRun?.phase, .agent)
         XCTAssertEqual(doc.session, "claude a")
     }
@@ -579,16 +527,16 @@ final class RoutineTrackerTests: XCTestCase {
         let desk = try await deskWithAdded()
         _ = try await change(desk, .arm(now))
         _ = try await change(desk, .pause)
-        var doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+        var doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         XCTAssertEqual(doc.routineStatus, .paused)
         XCTAssertNil(doc.routineNext)
         let paused = await refusal { _ = try await self.change(desk, .nextOnce(self.now.addingTimeInterval(3600), reason: nil)) }
-        XCTAssertEqual(paused, .routineNotOpen(1))
+        XCTAssertEqual(paused, .routineNotOpen(mail))
         _ = try await change(desk, .resume(next: now.addingTimeInterval(1800)))
         let soon = await refusal { _ = try await self.change(desk, .nextOnce(self.now.addingTimeInterval(10), reason: nil)) }
         XCTAssertEqual(soon, .badRoutine("routine_shift_out_of_range"))
         _ = try await change(desk, .nextOnce(now.addingTimeInterval(7200), reason: "после релиза"))
-        doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+        doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         XCTAssertEqual(doc.routineStatus, .open)
         XCTAssertEqual(doc.routineNext, now.addingTimeInterval(7200))
         XCTAssertEqual(doc.routineNextReason, "после релиза")
@@ -599,7 +547,7 @@ final class RoutineTrackerTests: XCTestCase {
         for reason in [nil, " "] {
             _ = try await change(desk, .nextOnce(now.addingTimeInterval(7200), reason: reason))
             XCTAssertEqual(
-                TrackerFormat.parse(read("1-pochta/routine.md") ?? "").entries.last?.text, "Next run \(stamp).\n")
+                TrackerFormat.parse(read("routines/mail/routine.md") ?? "").entries.last?.text, "Next run \(stamp).\n")
         }
     }
 
@@ -613,27 +561,27 @@ final class RoutineTrackerTests: XCTestCase {
         _ = try await change(desk, .nextOnce(once, reason: nil))
         let same = RoutineSettings(rule: "every 30m", runner: .command, command: "tool/mail.sh", limit: 1200)
         _ = try await change(desk, .settings(same))
-        var doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+        var doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         XCTAssertEqual(doc.routineNext, once, "the same rule keeps the next run set once")
         XCTAssertEqual(doc.routineLimit, 1200)
         _ = try await change(desk, .settings(RoutineSettings(rule: "every 1h", runner: .command, command: "tool/mail.sh")))
-        doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+        doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         XCTAssertEqual(doc.routineNext, now.addingTimeInterval(3600), "a new rule counts from now")
 
         // One with a reason outlives a new rule too.
         _ = try await change(desk, .nextOnce(once, reason: "после релиза"))
         _ = try await change(desk, .settings(same))
-        doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+        doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         XCTAssertEqual(doc.routineNext, once)
         XCTAssertEqual(doc.routineNextReason, "после релиза")
 
-        _ = try await change(desk, .begin(RoutineBegin(run: run("1-1"), runs: 1, missed: nil), process: nil))
+        _ = try await change(desk, .begin(RoutineBegin(run: run("mail-1"), runs: 1, missed: nil), process: nil))
         let going = await refusal { _ = try await self.change(desk, .nextOnce(once, reason: nil)) }
-        XCTAssertEqual(going, .routineRunning(1))
+        XCTAssertEqual(going, .routineRunning(mail))
         // The end of the run sets its next, a new rule or not.
-        let before = TrackerFormat.parse(read("1-pochta/routine.md") ?? "").routineNext
+        let before = TrackerFormat.parse(read("routines/mail/routine.md") ?? "").routineNext
         _ = try await change(desk, .settings(settings))
-        XCTAssertEqual(TrackerFormat.parse(read("1-pochta/routine.md") ?? "").routineNext, before)
+        XCTAssertEqual(TrackerFormat.parse(read("routines/mail/routine.md") ?? "").routineNext, before)
     }
 
     /// A paused task's new rule sets no time: Resume does.
@@ -642,10 +590,10 @@ final class RoutineTrackerTests: XCTestCase {
         _ = try await change(desk, .pause)
         _ = try await change(desk, .settings(
             RoutineSettings(rule: "every 1h", runner: .command, command: "tool/mail.sh")))
-        XCTAssertNil(TrackerFormat.parse(read("1-pochta/routine.md") ?? "").routineNext)
+        XCTAssertNil(TrackerFormat.parse(read("routines/mail/routine.md") ?? "").routineNext)
         _ = try await change(desk, .resume(next: nil))
         XCTAssertEqual(
-            TrackerFormat.parse(read("1-pochta/routine.md") ?? "").routineNext, now.addingTimeInterval(3600))
+            TrackerFormat.parse(read("routines/mail/routine.md") ?? "").routineNext, now.addingTimeInterval(3600))
     }
 
     /// A rule once a month has its next run up to 31 days on: the owner moves
@@ -657,31 +605,30 @@ final class RoutineTrackerTests: XCTestCase {
         _ = try await change(desk, .settings(RoutineSettings(
             rule: "at 09:00 monthly 15", zone: zone.identifier, runner: .command, command: "tool/mail.sh")))
         _ = try await change(desk, .nextOnce(moved, reason: nil))
-        XCTAssertEqual(TrackerFormat.parse(read("1-pochta/routine.md") ?? "").routineNext, moved)
+        XCTAssertEqual(TrackerFormat.parse(read("routines/mail/routine.md") ?? "").routineNext, moved)
     }
 
     func testClosingWaitsForTheRunThenGoesIntoTheArchive() async throws {
         let desk = try await deskWithAdded()
-        _ = try await change(desk, .begin(RoutineBegin(run: run("1-1"), runs: 1, missed: nil), process: nil))
+        _ = try await change(desk, .begin(RoutineBegin(run: run("mail-1"), runs: 1, missed: nil), process: nil))
         var index = try await change(desk, .close(.done))
-        XCTAssertNotNil(index.item(1), "the run goes on until it is stopped")
+        XCTAssertNotNil(index.routine(mail), "the run goes on until it is stopped")
         let line = RoutineRunLine(
-            id: "1-1", started: "s", ended: "e", by: .schedule, outcome: .failed, report: "",
+            id: "mail-1", started: "s", ended: "e", by: .schedule, outcome: .failed, report: "",
             why: "closed by owner")
         let finish = RoutineFinish(line: line, status: .open, next: nil, nextReason: nil, lapsedShift: false, noted: true)
-        index = try await change(desk, .finish(run: "1-1", finish, state: nil, note: nil))
-        XCTAssertNil(index.item(1))
-        let row = try XCTUnwrap(index.archive?.row(1))
-        XCTAssertEqual(row.kind, .routine)
+        index = try await change(desk, .finish(run: "mail-1", finish, state: nil, note: nil))
+        XCTAssertNil(index.routine(mail))
+        let row = try XCTUnwrap(index.routineArchive?.row(mail))
         XCTAssertEqual(row.status, .done)
-        XCTAssertTrue(archivedText(index, 1, "runs.jsonl").contains("closed by owner"))
+        XCTAssertTrue(archivedText(index, "runs.jsonl").contains("closed by owner"))
     }
 
     // MARK: - Runs for while the owner is away (task 152)
 
     private func interruptedFinish(then: RoutineBegin?) -> RoutineFinish {
         let line = RoutineRunLine(
-            id: "1-1", started: "s", ended: "e", by: .schedule, outcome: .nothing, report: "",
+            id: "mail-1", started: "s", ended: "e", by: .schedule, outcome: .nothing, report: "",
             why: "owner back", interrupted: 1)
         return RoutineFinish(
             line: line, status: .open, next: nil, nextReason: nil, lapsedShift: false, noted: false, then: then)
@@ -690,27 +637,27 @@ final class RoutineTrackerTests: XCTestCase {
     func testAWaitingRunTakesTheNextOffAndAnInterruptionOpensTheNextInTheSameCommit() async throws {
         let desk = try await deskWithAdded()
         _ = try await change(desk, .arm(now))
-        _ = try await change(desk, .begin(RoutineBegin(run: run("1-1", phase: .away), runs: 1, missed: nil), process: nil))
-        var doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+        _ = try await change(desk, .begin(RoutineBegin(run: run("mail-1", phase: .away), runs: 1, missed: nil), process: nil))
+        var doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         XCTAssertEqual(doc.routineRun?.phase, .away)
         XCTAssertNil(doc.routineNext, "the due moment lives in the run")
-        _ = try await change(desk, .begin(RoutineBegin(run: run("1-1"), runs: 1, missed: nil), process: nil))
-        let then = RoutineBegin(run: run("1-2", phase: .away), runs: 2, missed: nil)
-        _ = try await change(desk, .finish(run: "1-1", interruptedFinish(then: then), state: nil, note: nil))
-        doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+        _ = try await change(desk, .begin(RoutineBegin(run: run("mail-1"), runs: 1, missed: nil), process: nil))
+        let then = RoutineBegin(run: run("mail-2", phase: .away), runs: 2, missed: nil)
+        _ = try await change(desk, .finish(run: "mail-1", interruptedFinish(then: then), state: nil, note: nil))
+        doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         XCTAssertEqual(doc.routineRun, then.run)
         XCTAssertEqual(doc.routineRuns, 2)
         XCTAssertNil(doc.routineNext)
-        XCTAssertEqual(RoutineFormat.runs(in: read("1-pochta/runs.jsonl") ?? "").last?.interrupted, 1)
+        XCTAssertEqual(RoutineFormat.runs(in: read("routines/mail/runs.jsonl") ?? "").last?.interrupted, 1)
     }
 
     func testAPauseDuringTheStopWinsOverTheNextWait() async throws {
         let desk = try await deskWithAdded()
-        _ = try await change(desk, .begin(RoutineBegin(run: run("1-1"), runs: 1, missed: nil), process: nil))
+        _ = try await change(desk, .begin(RoutineBegin(run: run("mail-1"), runs: 1, missed: nil), process: nil))
         _ = try await change(desk, .pause)
-        let then = RoutineBegin(run: run("1-2", phase: .away), runs: 2, missed: nil)
-        _ = try await change(desk, .finish(run: "1-1", interruptedFinish(then: then), state: nil, note: nil))
-        let doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+        let then = RoutineBegin(run: run("mail-2", phase: .away), runs: 2, missed: nil)
+        _ = try await change(desk, .finish(run: "mail-1", interruptedFinish(then: then), state: nil, note: nil))
+        let doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         XCTAssertNil(doc.routineRun)
         XCTAssertEqual(doc.routineStatus, .paused)
         XCTAssertEqual(doc.routineRuns, 1)
@@ -718,70 +665,71 @@ final class RoutineTrackerTests: XCTestCase {
 
     func testAPauseOrACloseWhileWaitingWritesNoLine() async throws {
         var desk = try await deskWithAdded()
-        _ = try await change(desk, .begin(RoutineBegin(run: run("1-1", phase: .away), runs: 1, missed: nil), process: nil))
+        _ = try await change(desk, .begin(RoutineBegin(run: run("mail-1", phase: .away), runs: 1, missed: nil), process: nil))
         _ = try await change(desk, .pause)
-        var doc = TrackerFormat.parse(read("1-pochta/routine.md") ?? "")
+        var doc = TrackerFormat.parse(read("routines/mail/routine.md") ?? "")
         XCTAssertNil(doc.routineRun, "nothing ran")
         XCTAssertEqual(doc.routineStatus, .paused)
-        XCTAssertEqual(read("1-pochta/runs.jsonl"), "")
+        XCTAssertEqual(read("routines/mail/runs.jsonl"), "")
 
         try? fm.removeItem(atPath: project)
         try fm.createDirectory(atPath: project, withIntermediateDirectories: true)
         desk = try await deskWithAdded()
-        _ = try await change(desk, .begin(RoutineBegin(run: run("1-1", phase: .away), runs: 1, missed: nil), process: nil))
+        _ = try await change(desk, .begin(RoutineBegin(run: run("mail-1", phase: .away), runs: 1, missed: nil), process: nil))
         let index = try await change(desk, .close(.done))
-        XCTAssertNil(index.item(1), "into the archive at once")
-        XCTAssertFalse(archivedText(index, 1, "runs.jsonl").contains("closed by owner"))
-        XCTAssertNotEqual(archivedText(index, 1, "routine.md"), "<missing>")
-        doc = TrackerFormat.parse(archivedText(index, 1, "routine.md"))
+        XCTAssertNil(index.routine(mail), "into the archive at once")
+        XCTAssertFalse(archivedText(index, "runs.jsonl").contains("closed by owner"))
+        XCTAssertNotEqual(archivedText(index, "routine.md"), "<missing>")
+        doc = TrackerFormat.parse(archivedText(index, "routine.md"))
         XCTAssertNil(doc.routineRun)
     }
 
     func testClosingWithNoRunArchivesAtOnce() async throws {
         let desk = try await deskWithAdded()
         let index = try await change(desk, .close(.dropped))
-        XCTAssertNil(index.item(1))
-        XCTAssertEqual(index.archive?.row(1)?.status, .dropped)
+        XCTAssertNil(index.routine(mail))
+        XCTAssertEqual(index.routineArchive?.row(mail)?.status, .dropped)
     }
 
     func testTheWindowsBannersAreMarkedOnTheirLines() async throws {
         let desk = try await deskWithAdded()
-        for id in ["1-1", "1-2"] {
+        for id in ["mail-1", "mail-2"] {
             _ = try await change(desk, .begin(RoutineBegin(run: run(id), runs: 1, missed: nil), process: nil))
             let line = RoutineRunLine(id: id, started: "s", ended: "e", by: .schedule, outcome: .found, report: id)
             _ = try await change(desk, .finish(
                 run: id, RoutineFinish(line: line, status: .open, next: nil, nextReason: nil, lapsedShift: false, noted: true),
                 state: nil, note: nil))
         }
-        _ = try await change(desk, .announced(["1-2"]))
-        let lines = RoutineFormat.runs(in: read("1-pochta/runs.jsonl") ?? "")
+        _ = try await change(desk, .announced(["mail-2"]))
+        let lines = RoutineFormat.runs(in: read("routines/mail/runs.jsonl") ?? "")
         XCTAssertEqual(lines.map(\.announced), [false, true])
-        let again = try await change(desk, .announced(["1-2"]))
-        XCTAssertNotNil(again.item(1))
+        let again = try await change(desk, .announced(["mail-2"]))
+        XCTAssertNotNil(again.routine(mail))
     }
 
     func testOneBannerMarksEveryLineUpToItsLatest() async throws {
         let desk = try await deskWithAdded()
-        for (id, outcome) in [("1-1", RoutineOutcome.found), ("1-2", .failed), ("1-3", .failed)] {
+        for (id, outcome) in [("mail-1", RoutineOutcome.found), ("mail-2", .failed), ("mail-3", .failed)] {
             _ = try await change(desk, .begin(RoutineBegin(run: run(id), runs: 1, missed: nil), process: nil))
             let line = RoutineRunLine(id: id, started: "s", ended: "e", by: .schedule, outcome: outcome, report: id)
             _ = try await change(desk, .finish(
                 run: id, RoutineFinish(line: line, status: .open, next: nil, nextReason: nil, lapsedShift: false, noted: true),
                 state: nil, note: nil))
         }
-        _ = try await change(desk, .announced(["1-1"], through: "1-2"))
-        let lines = RoutineFormat.runs(in: read("1-pochta/runs.jsonl") ?? "")
-        XCTAssertEqual(lines.map(\.announced), [true, true, false], "1-3 came after the banner")
+        _ = try await change(desk, .announced(["mail-1"], through: "mail-2"))
+        let lines = RoutineFormat.runs(in: read("routines/mail/runs.jsonl") ?? "")
+        XCTAssertEqual(lines.map(\.announced), [true, true, false], "mail-3 came after the banner")
     }
 
-    func testARoutineChangeOfATaskIsRefused() async throws {
+    func testARoutineChangeOfAKeyNoRoutineHasIsRefused() async throws {
         let desk = try await deskWithRoutine()
-        let refused = await refusal { _ = try await desk.apply(.routine(number: 1, change: .pause)) }
-        XCTAssertEqual(refused, .notRoutine(1))
+        let refused = await refusal { _ = try await desk.apply(.routine(key: .of("bank"), change: .pause)) }
+        XCTAssertEqual(refused, .notRoutine(.of("bank")))
     }
 
-    private func archivedText(_ index: TrackerIndex, _ number: Int, _ file: String) -> String {
-        guard let row = index.archive?.row(number),
+    /// File [file] of `@mail` in the archive's snapshot.
+    private func archivedText(_ index: TrackerIndex, _ file: String) -> String {
+        guard let row = index.routineArchive?.row(mail),
             let data = TrackerHistory.show(tracker, revision: row.commit, path: row.path + "/" + file)
         else { return "<missing>" }
         return String(decoding: data, as: UTF8.self)

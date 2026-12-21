@@ -341,6 +341,17 @@ core_analyze() {
   (cd "${ROOT}/packages/xterm2/core" && dart analyze)
 }
 
+# The html tab's nested compositor on Linux is a fork of wayland_native_view
+# kept in packages/wayland_native_view (task 410). Its suite skips its cases
+# for Linux on the Mac; scripts/check-linux.sh runs them on Linux.
+wnv_tests() {
+  (cd "${ROOT}/packages/wayland_native_view" && flutter pub get && flutter test)
+}
+
+wnv_analyze() {
+  (cd "${ROOT}/packages/wayland_native_view" && flutter analyze)
+}
+
 CHECK_WHERE="${ROOT}"
 [[ "${CHECK_WHERE}" == "${HOME}"/* ]] && CHECK_WHERE="~${CHECK_WHERE#"${HOME}"}"
 
@@ -409,6 +420,8 @@ if ((RUN_dart)); then
   part_step dart "xterm2 fork analyze" fork_analyze
   part_step dart "xterm2_core fork tests" core_tests
   part_step dart "xterm2_core fork analyze" core_analyze
+  part_step dart "wayland_native_view fork tests" wnv_tests
+  part_step dart "wayland_native_view fork analyze" wnv_analyze
 fi
 if ((RUN_app)); then
   # Not under test/: these spawn the built helper and talk to it over a real

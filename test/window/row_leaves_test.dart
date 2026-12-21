@@ -44,9 +44,9 @@ void main() {
     addTearDown(() => room.deleteSync(recursive: true));
     project = room.resolveSymbolicLinksSync();
     Directory('$project/.tracker').createSync();
-    ten = trackerTabPath(project, 10);
-    thirteen = trackerTabPath(project, 13);
-    fourteen = trackerTabPath(project, 14);
+    ten = trackerTabPath(project, TrackerNumber(10));
+    thirteen = trackerTabPath(project, TrackerNumber(13));
+    fourteen = trackerTabPath(project, TrackerNumber(14));
   });
 
   Map<String, Object?> item(
@@ -211,7 +211,7 @@ void main() {
       ],
     );
     final links = centre(tester).links;
-    links.trackerItem!(project, 13);
+    links.trackerItem!(project, TrackerNumber(13));
     await tester.pumpAndSettle();
     opened.window.showFileTab(job, null);
     await tester.pumpAndSettle();
@@ -253,7 +253,7 @@ void main() {
   testWidgets("a lead ended while its task's tab is shown: the centre goes "
       "with it to the epic's page, the comment focused again", (tester) async {
     final (opened, book) = await openOn(tester, onConsole());
-    centre(tester).links.trackerItem!(project, 13);
+    centre(tester).links.trackerItem!(project, TrackerNumber(13));
     await tester.pumpAndSettle();
     expect(opened.window.layout.fileTabs[job]?.shown, thirteen);
     final comment = find.byKey(const ValueKey('tracker-comment'));
@@ -432,13 +432,13 @@ void main() {
     await tester.pumpAndSettle();
 
     final links = centre(tester).links;
-    links.trackerItem!(project, 13);
+    links.trackerItem!(project, TrackerNumber(13));
     await tester.pumpAndSettle();
     expect(opened.controller.centreJob, isNull);
     expect(opened.controller.centreItem, ten);
     expect(opened.window.layout.fileTabs[trackerPageKey(ten)]?.shown, thirteen);
 
-    links.pressItem!(project, 10);
+    links.pressItem!(project, TrackerNumber(10));
     await tester.pumpAndSettle();
     expect(opened.controller.centreJob, isNull);
     expect(opened.controller.centreItem, ten);
@@ -450,7 +450,7 @@ void main() {
   testWidgets("Control-Tab to a task's tab moved goes to its new place, "
       'which the list names once', (tester) async {
     final (opened, book) = await openOn(tester, onConsole());
-    centre(tester).links.trackerItem!(project, 13);
+    centre(tester).links.trackerItem!(project, TrackerNumber(13));
     await tester.pumpAndSettle();
     opened.controller.openSection(DashboardSection.overview);
     await tester.pumpAndSettle();

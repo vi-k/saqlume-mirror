@@ -165,6 +165,11 @@ final class WindowController extends ChangeNotifier {
   void setTrackerRoutinePausedShown(String project, bool shown) =>
       _change(_layout.withTrackerRoutinePausedShown(project, shown));
 
+  /// Shows [project]'s closed routines under their row «Closed · N», or
+  /// folds them ([WindowLayout.trackerRoutineClosedShown], task 426).
+  void setTrackerRoutineClosedShown(String project, bool shown) =>
+      _change(_layout.withTrackerRoutineClosedShown(project, shown));
+
   /// Whether [project]'s Releases block shows the closed releases too
   /// ([WindowLayout.trackerAllReleases]).
   void setTrackerAllReleases(String project, bool all) =>
@@ -311,6 +316,11 @@ final class WindowController extends ChangeNotifier {
   /// [WindowLayout.withTrackerTabMoved].
   void moveTrackerTab(String from, String path, String to) =>
       _change(_layout.withTrackerTabMoved(from, path, to));
+
+  /// The tracker's tabs [moves] names at their new paths: see
+  /// [WindowLayout.withTrackerTabsRenamed] (task 426).
+  void renameTrackerTabs(Map<String, String> moves) =>
+      _change(_layout.withTrackerTabsRenamed(moves));
 
   /// The tracker's tabs of the row [from] gone to their places: see
   /// [WindowLayout.withTrackerTabsLeft]; the centre at the place of the tab

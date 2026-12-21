@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph, TextSelection;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
@@ -19,7 +21,7 @@ import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show trackerNewTabOf, trackerTabPath;
+    show TrackerRoutineKey, trackerNewTabOf, trackerTabPath;
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show trackerRoutineColour;
@@ -92,6 +94,7 @@ void main() {
     WidgetTester tester,
     List<Map<String, Object?>> items, {
     List<Map<String, Object?>> archived = const [],
+    List<Map<String, Object?>> routineArchive = const [],
     bool on = true,
     bool connect = true,
   }) async {
@@ -108,6 +111,7 @@ void main() {
       'items': items,
       'aliases': <String, Object?>{},
       'notes': null,
+      'routine_archive': routineArchive,
     };
     helper
       ..reply('tracker_list', list)
@@ -180,9 +184,14 @@ void main() {
     List<RoutineTaskSummary> tasks, {
     ConsoleLinks? links,
     double width = 300,
+    List<Map<String, Object?>> routineArchive = const [],
   }) async {
     Directory('$project/.tracker').createSync();
-    final tracker = await trackerOf(tester, const []);
+    final tracker = await trackerOf(
+      tester,
+      const [],
+      routineArchive: routineArchive,
+    );
     book.showProject(project);
     await pumpBlock(
       tester,
@@ -235,7 +244,7 @@ void main() {
     bool once = false,
   }) => RoutineTaskSummary(
     project: of ?? project,
-    number: number,
+    key: 'r$number',
     title: title,
     status: status,
     runner: RoutineRunner.command,
@@ -258,7 +267,7 @@ void main() {
   Finder key(String name) => find.byKey(ValueKey(name));
 
   String? pill(WidgetTester tester, int number) {
-    final found = key('tracker-periodic-pill-$number');
+    final found = key('tracker-periodic-pill-r$number');
     if (found.evaluate().isEmpty) return null;
     return tester.widget<TrackerPill>(found).words;
   }
@@ -274,16 +283,16 @@ void main() {
       ], links: linksTo(tabs));
     });
     expect(pill(tester, 2), isNull);
-    expect(key('tracker-periodic-edits-2'), findsNothing);
+    expect(key('tracker-periodic-edits-r2'), findsNothing);
     expect(pill(tester, 3), 'WAITING FOR YOU');
     expect(
-      tester.widget<TrackerOffersPill>(key('tracker-periodic-edits-3')).count,
+      tester.widget<TrackerOffersPill>(key('tracker-periodic-edits-r3')).count,
       1,
     );
 
-    await tester.tap(key('tracker-periodic-edits-3'));
+    await tester.tap(key('tracker-periodic-edits-r3'));
     await tester.pumpAndSettle();
-    final tab = trackerTabPath(project, 3);
+    final tab = trackerTabPath(project, const TrackerRoutineKey('r3'));
     expect(tabs, ['place $tab']);
     expect(tracker.offersAsked(tab), isTrue);
   });
@@ -304,19 +313,19 @@ void main() {
     });
     expect(head(tester).title, words.trackerRoutineBlock(6));
     expect(
-      key('tracker-periodic-7'),
+      key('tracker-periodic-r7'),
       findsNothing,
       reason: 'another project\'s task is not here',
     );
     final tops = [
       for (final number in [1, 2, 4, 5, 6])
-        tester.getTopLeft(key('tracker-periodic-$number')).dy,
+        tester.getTopLeft(key('tracker-periodic-r$number')).dy,
     ];
-    expect(tops, [...tops]..sort(), reason: 'by number');
+    expect(tops, [...tops]..sort(), reason: 'by key');
     expect(pill(tester, 1), words.trackerRoutinePill('running'));
     expect(pill(tester, 2), isNull);
     // The one on pause stands under its folded row (task 325).
-    expect(key('tracker-periodic-3'), findsNothing);
+    expect(key('tracker-periodic-r3'), findsNothing);
     await tester.tap(key('tracker-periodic-paused-fold'));
     await tester.pumpAndSettle();
     expect(pill(tester, 3), words.trackerRoutinePill('paused'));
@@ -351,7 +360,7 @@ void main() {
     });
     expect(pill(tester, 152), words.trackerRoutinePill('awaitingAway'));
     expect(
-      tester.widget<TrackerPill>(key('tracker-periodic-pill-152')).outlined,
+      tester.widget<TrackerPill>(key('tracker-periodic-pill-r152')).outlined,
       isTrue,
     );
     expect(find.textContaining(words.trackerRoutineWhenAway), findsOneWidget);
@@ -388,7 +397,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(pill(tester, 349), 'RUN PAUSED');
     expect(
-      tester.widget<TrackerPill>(key('tracker-periodic-pill-349')).outlined,
+      tester.widget<TrackerPill>(key('tracker-periodic-pill-r349')).outlined,
       isTrue,
     );
     expect(find.textContaining('the Mac is hot'), findsOneWidget);
@@ -421,13 +430,12 @@ void main() {
   // has it (task 152, design «Окно», scene 5; review of task 152, finding
   // 14); any other end is quiet.
   blockTest('the line of a run that found something is red', (tester) async {
-    RoutineRunLine ended(String id, RoutineOutcome outcome) =>
-        RoutineRunLine(
-          id: id,
-          started: now.subtract(const Duration(minutes: 11)),
-          ended: now.subtract(const Duration(minutes: 10)),
-          outcome: outcome,
-        );
+    RoutineRunLine ended(String id, RoutineOutcome outcome) => RoutineRunLine(
+      id: id,
+      started: now.subtract(const Duration(minutes: 11)),
+      ended: now.subtract(const Duration(minutes: 10)),
+      outcome: outcome,
+    );
     await withClock(Clock.fixed(now), () async {
       await shown(tester, [
         routine(1, 'Found', last: ended('1-2', RoutineOutcome.found)),
@@ -437,16 +445,44 @@ void main() {
     Color? colour(int number) => tester
         .widget<Text>(
           find.descendant(
-            of: key('tracker-periodic-$number'),
-            matching: find.byKey(ValueKey('tracker-periodic-last-$number')),
+            of: key('tracker-periodic-r$number'),
+            matching: find.byKey(ValueKey('tracker-periodic-last-r$number')),
           ),
         )
         .style
         ?.color;
-    final brightness = Theme.of(tester.element(key('tracker-periodic-1')))
+    final brightness = Theme.of(tester.element(key('tracker-periodic-r1')))
         .brightness;
     expect(colour(1), markCalling(brightness));
     expect(colour(2), isNot(markCalling(brightness)));
+  });
+
+  // Task 426, on its trial: a rule cut by «…» left a gap before the tail,
+  // its box as wide as the place it was given and its words shorter.
+  blockTest('a rule cut by «…» ends where its words end, the tail right '
+      'after it', (tester) async {
+    await withClock(Clock.fixed(now), () async {
+      await shown(tester, [
+        routine(1, 'Links', rule: 'at 09:00 mon,tue,wed,thu,fri'),
+      ], width: 220);
+    });
+    final head = tester.renderObject<RenderParagraph>(
+      key('tracker-periodic-rule-r1'),
+    );
+    final words = head.text.toPlainText();
+    final boxes = head.getBoxesForSelection(
+      TextSelection(baseOffset: 0, extentOffset: words.length),
+    );
+    expect(head.didExceedMaxLines, isTrue, reason: 'cut by «…»');
+    final drawn = boxes.map((box) => box.right).reduce(math.max);
+    expect(head.size.width, closeTo(drawn, 1));
+    expect(
+      tester.getTopLeft(key('tracker-periodic-rule-tail-r1')).dx,
+      closeTo(
+        tester.getTopLeft(key('tracker-periodic-rule-r1')).dx + head.size.width,
+        0.5,
+      ),
+    );
   });
 
   blockTest('a row says its rule, next time and last run', (tester) async {
@@ -468,7 +504,12 @@ void main() {
         routine(4, 'Bill', rule: 'at 09:00 monthly 31'),
       ]);
     });
-    expect(find.textContaining('every 31st at 09:00 · next '), findsOneWidget);
+    // The rule's words, and the next time after them whole (task 426).
+    expect(find.text('@r4 · every 31st at 09:00'), findsOneWidget);
+    expect(
+      tester.widget<Text>(key('tracker-periodic-rule-tail-r4')).data,
+      startsWith(' · next '),
+    );
     expect(
       find.textContaining(words.trackerRoutineEveryMinutes(30)),
       findsOneWidget,
@@ -524,16 +565,17 @@ void main() {
   blockTest('a press opens the task\'s tab', (tester) async {
     final tabs = <String>[];
     await shown(tester, [routine(84, 'Mail')], links: linksTo(tabs));
-    await tester.tap(key('tracker-periodic-84'));
-    expect(tabs, ['place ${trackerTabPath(project, 84)}']);
+    await tester.tap(key('tracker-periodic-r84'));
+    expect(tabs, [
+      'place ${trackerTabPath(project, const TrackerRoutineKey('r84'))}',
+    ]);
   });
 
   blockTest('a repeating row wears its violet arrows in the column before '
-      'its number, and its rule\'s line no sign (tasks 324 and 393)', (
-    tester,
-  ) async {
+      'its title, no number, and its rule\'s line opens with its key and '
+      'no sign (tasks 324, 393 and 426)', (tester) async {
     await shown(tester, [routine(84, 'Mail')]);
-    final row = key('tracker-periodic-84');
+    final row = key('tracker-periodic-r84');
     final mark = find.descendant(
       of: row,
       matching: key('tracker-periodic-mark'),
@@ -548,8 +590,20 @@ void main() {
     );
     expect(
       tester.getTopLeft(mark).dx,
-      lessThan(tester.getTopLeft(find.textContaining('#84')).dx),
-      reason: 'before the number',
+      lessThan(
+        tester
+            .getTopLeft(
+              find.descendant(of: row, matching: find.textContaining('Mail')),
+            )
+            .dx,
+      ),
+      reason: 'before the title',
+    );
+    expect(find.textContaining('#84'), findsNothing, reason: 'no number');
+    expect(
+      tester.widget<Text>(key('tracker-periodic-rule-r84')).data,
+      startsWith('@r84 · '),
+      reason: 'the key is the first words of the rule\'s line (choice B)',
     );
     expect(
       find.descendant(
@@ -586,7 +640,7 @@ void main() {
         ),
       ]);
       final mark = find.descendant(
-        of: key('tracker-periodic-84'),
+        of: key('tracker-periodic-r84'),
         matching: key('tracker-periodic-mark'),
       );
       expect(tester.widget<AgentMark>(mark).sign, AgentSign.alarm);
@@ -623,6 +677,65 @@ void main() {
     expect(pill(tester, 84), 'WAITING FOR YOU');
   });
 
+  // Task 426: the routines' archive under its own fold.
+  blockTest('the closed routines stand folded under «Closed · N», each its '
+      'title and key, a press opening its tab', (tester) async {
+    final tabs = <String>[];
+    late TrackerBook tracker;
+    await withClock(Clock.fixed(now), () async {
+      tracker = await shown(
+        tester,
+        [
+          routine(1, 'Going'),
+          routine(2, 'Asleep', status: RoutineStatus.paused),
+        ],
+        links: linksTo(tabs),
+        routineArchive: const [
+          {'key': 'stub', 'title': 'Stub', 'status': 'done'},
+          {'key': 'bills', 'title': 'Bills', 'status': 'dropped', 'once': true},
+        ],
+      );
+    });
+    expect(
+      key('tracker-periodic-closed-fold'),
+      findsNothing,
+      reason: 'none before the list is read',
+    );
+    // The window keeps the shown project's list read (`SaqlumeWindow`).
+    await tester.runAsync(() => tracker.watch(project));
+    await tester.pumpAndSettle();
+    expect(find.text(words.trackerRoutineClosedFold(2)), findsOneWidget);
+    expect(key('tracker-periodic-closed-stub'), findsNothing, reason: 'folded');
+    expect(
+      tester.getTopLeft(key('tracker-periodic-closed-fold')).dy,
+      greaterThan(tester.getTopLeft(key('tracker-periodic-paused-fold')).dy),
+      reason: 'under the ones on pause',
+    );
+    await tester.tap(key('tracker-periodic-closed-fold'));
+    await tester.pumpAndSettle();
+    expect(window.layout.trackerRoutineClosedShown, {project});
+    expect(window.layout.trackerRoutinePausedShown, isEmpty);
+    expect(
+      tester.getTopLeft(key('tracker-periodic-closed-bills')).dy,
+      lessThan(tester.getTopLeft(key('tracker-periodic-closed-stub')).dy),
+      reason: 'by key',
+    );
+    expect(
+      find.descendant(
+        of: key('tracker-periodic-closed-stub'),
+        matching: find.text('@stub'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(key('tracker-periodic-closed-stub'));
+    expect(tabs, [
+      'place ${trackerTabPath(project, const TrackerRoutineKey('stub'))}',
+    ]);
+    await tester.tap(key('tracker-periodic-closed-fold'));
+    await tester.pumpAndSettle();
+    expect(key('tracker-periodic-closed-stub'), findsNothing);
+  });
+
   group('the tasks on pause (task 325)', () {
     double top(WidgetTester tester, String name) =>
         tester.getTopLeft(key(name)).dy;
@@ -644,12 +757,12 @@ void main() {
         reason: 'the title counts them all',
       );
       expect(find.text(words.trackerRoutinePausedFold(2)), findsOneWidget);
-      expect(key('tracker-periodic-1'), findsNothing);
-      expect(key('tracker-periodic-4'), findsNothing);
+      expect(key('tracker-periodic-r1'), findsNothing);
+      expect(key('tracker-periodic-r4'), findsNothing);
       final fold = top(tester, 'tracker-periodic-paused-fold');
       for (final number in [2, 3, 5]) {
         expect(
-          top(tester, 'tracker-periodic-$number'),
+          top(tester, 'tracker-periodic-r$number'),
           lessThan(fold),
           reason: 'the condition met is no pause: it calls the owner',
         );
@@ -659,14 +772,14 @@ void main() {
       await tester.tap(key('tracker-periodic-paused-fold'));
       await tester.pumpAndSettle();
       expect(window.layout.trackerRoutinePausedShown, {project});
-      final one = top(tester, 'tracker-periodic-1');
-      final four = top(tester, 'tracker-periodic-4');
+      final one = top(tester, 'tracker-periodic-r1');
+      final four = top(tester, 'tracker-periodic-r4');
       expect(one, greaterThan(fold));
-      expect(four, greaterThan(one), reason: 'by number');
+      expect(four, greaterThan(one), reason: 'by key');
 
       await tester.tap(key('tracker-periodic-paused-fold'));
       await tester.pumpAndSettle();
-      expect(key('tracker-periodic-1'), findsNothing);
+      expect(key('tracker-periodic-r1'), findsNothing);
       expect(window.layout.trackerRoutinePausedShown, isEmpty);
     });
 
@@ -689,23 +802,27 @@ void main() {
     blockTest('the one whose tab is on screen stands there folded too', (
       tester,
     ) async {
-      window.showTrackerShown(trackerTabPath(project, 4));
+      window.showTrackerShown(
+        trackerTabPath(project, const TrackerRoutineKey('r4')),
+      );
       await withClock(Clock.fixed(now), () async {
         await shown(tester, [
           routine(1, 'Asleep', status: RoutineStatus.paused),
           routine(4, 'Dozing', status: RoutineStatus.paused),
         ]);
       });
-      expect(key('tracker-periodic-1'), findsNothing);
-      expect(key('tracker-periodic-4'), findsOneWidget);
-      window.showTrackerShown(trackerTabPath('/elsewhere', 1));
+      expect(key('tracker-periodic-r1'), findsNothing);
+      expect(key('tracker-periodic-r4'), findsOneWidget);
+      window.showTrackerShown(
+        trackerTabPath('/elsewhere', const TrackerRoutineKey('r1')),
+      );
       await tester.pumpAndSettle();
       expect(
-        key('tracker-periodic-1'),
+        key('tracker-periodic-r1'),
         findsNothing,
         reason: 'another project\'s tab of that number is not this one',
       );
-      expect(key('tracker-periodic-4'), findsNothing);
+      expect(key('tracker-periodic-r4'), findsNothing);
     });
 
     blockTest('stand unfolded as the layout keeps it', (tester) async {
@@ -715,7 +832,7 @@ void main() {
           routine(1, 'Asleep', status: RoutineStatus.paused),
         ]);
       });
-      expect(key('tracker-periodic-1'), findsOneWidget);
+      expect(key('tracker-periodic-r1'), findsOneWidget);
     });
   });
 

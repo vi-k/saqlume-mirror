@@ -184,6 +184,11 @@ final class ErrorLog {
     }
   });
 
+  /// What happened to the program of the html tabs' pages on Linux (task
+  /// 410), from [notes]: kinds of events alone, no page's text or address.
+  StreamSubscription<String> followPages(Stream<String> notes) =>
+      notes.listen((note) => log.w('html pages', data: {'event': note}));
+
   /// Answers the host's «save the journal to this path»: everything written
   /// so far, every kept session in one gzipped JSON Lines file.
   void serve() {

@@ -62,7 +62,12 @@ import 'package:saqlume/shared/whole_items_row.dart';
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/todo/todo_pane.dart' show TodoProjectOffer;
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerMode, trackerNewTabPath, trackerPageKey, trackerTabPath;
+    show
+        TrackerMode,
+        TrackerNumber,
+        trackerNewTabPath,
+        trackerPageKey,
+        trackerTabPath;
 import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_push.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
@@ -476,7 +481,7 @@ void main() {
       setUp(() {
         project = room.resolveSymbolicLinksSync();
         Directory('$project/.tracker').createSync();
-        task = trackerTabPath(project, 13);
+        task = trackerTabPath(project, TrackerNumber(13));
       });
 
       Map<String, Object?> listOf(
@@ -1353,8 +1358,8 @@ void main() {
           'aliases': <String, Object?>{},
           'notes': null,
         };
-        final ten = trackerTabPath(project, 10);
-        final eleven = trackerTabPath(project, 11);
+        final ten = trackerTabPath(project, TrackerNumber(10));
+        final eleven = trackerTabPath(project, TrackerNumber(11));
         helper.reply('tracker_list', listIn(1, 10));
         final book = TodoBook(settle: Duration.zero);
         final opened = await openWindow(
@@ -1372,7 +1377,7 @@ void main() {
         final links = tester
             .widget<CentrePages>(find.byType(CentrePages))
             .links;
-        links.trackerItem!(project, 13);
+        links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
         expect(opened.window.layout.fileTabs[job]?.held, [ten]);
         expect(opened.window.layout.fileTabs[job]?.shown, task);
@@ -1418,8 +1423,8 @@ void main() {
           'aliases': <String, Object?>{},
           'notes': null,
         };
-        final ten = trackerTabPath(project, 10);
-        final eleven = trackerTabPath(project, 11);
+        final ten = trackerTabPath(project, TrackerNumber(10));
+        final eleven = trackerTabPath(project, TrackerNumber(11));
         helper.reply('tracker_list', listIn(1, 10));
         final book = TodoBook(settle: Duration.zero);
         final opened = await openWindow(
@@ -1555,7 +1560,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final task = trackerTabPath(project, 13);
+      final task = trackerTabPath(project, TrackerNumber(13));
       expect(
         opened.window.layout.fileTabs['job:aaaa0001'],
         FileTabs(files: [task], held: [task]),
@@ -9483,7 +9488,10 @@ void main() {
         );
         await tester.pump(const Duration(seconds: 1));
         await tester.pumpAndSettle();
-        final task = trackerTabPath('/Users/owner/work/panel', 42);
+        final task = trackerTabPath(
+          '/Users/owner/work/panel',
+          TrackerNumber(42),
+        );
         if (tab) {
           it.opened.window.openFileTab('thread:$thread', task);
           await tester.pumpAndSettle();

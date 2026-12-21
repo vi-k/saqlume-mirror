@@ -56,6 +56,8 @@ import 'package:saqlume/shared/dialogs/show_session_dialog.dart';
 import 'package:saqlume/shared/sign_beside.dart';
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_card.dart'
+    show TrackerReleaseCard, TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_holding.dart';
 import 'package:saqlume/window/code_editors.dart';
 import 'package:saqlume/window/edit_menu.dart';
@@ -3303,6 +3305,236 @@ void main() {
       expect(card, findsNothing);
     });
 
+    Finder alertRow(int i) => find.byKey(ValueKey('incident-row-incident-$i'));
+    Rect alertRows(WidgetTester tester) => tester.getRect(
+      find
+          .descendant(
+            of: find.byType(IncidentsBlock),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+
+    // The review of task 427, round 1, finding 1: a list scrolled to its
+    // end runs back to the new end as its block grows up, its rows standing
+    // where they stood, and a card that went by its block's top stood over
+    // the row above.
+    testWidgets('a card over a row of a list scrolled to its end stays with '
+        'the row as its block grows up', (tester) async {
+      Map<String, Object?> now(int agents) => snapshotJson(
+        settings: settingsJson(
+          compactBlocks: [
+            compactBlockJson('agents'),
+            compactBlockJson('alerts'),
+          ],
+        ),
+        agents: [
+          for (var i = 0; i < agents; i++)
+            agentSessionJson(id: 'a$i', name: 'agent $i'),
+        ],
+        incidents: [
+          for (var i = 0; i < 20; i++) incidentJson(id: 'incident-$i'),
+        ],
+      );
+      await open(tester, snapshot: now(4));
+      tester.view.physicalSize = const Size(280, 420);
+      await tester.pumpAndSettle();
+      final scroll = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byType(IncidentsBlock),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      scroll.position.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      final rows = alertRows(tester);
+      final row = [for (var i = 0; i < 20; i++) alertRow(i)].lastWhere(
+        (row) =>
+            row.evaluate().isNotEmpty &&
+            tester.getRect(row).bottom <= rows.bottom + 0.5,
+      );
+      final card = find.byType(IncidentHoverCard);
+      await ontoCard(tester, row, card);
+      final beside = tester.getTopLeft(card).dy - tester.getRect(row).top;
+      final blockTop = tester.getTopLeft(find.byType(IncidentsBlock)).dy;
+
+      helper.publish(now(1));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        tester.getTopLeft(find.byType(IncidentsBlock)).dy,
+        lessThan(blockTop),
+        reason: 'the block grew up',
+      );
+      expect(card, findsOneWidget);
+      expect(
+        tester.getTopLeft(card).dy - tester.getRect(row).top,
+        moreOrLessEquals(beside, epsilon: 0.5),
+        reason: 'the card stayed with its row',
+      );
+    });
+
+    // Round 1, finding 2: an incident coming in over the card's row moves
+    // the row down within its block, the block's top standing still.
+    testWidgets('a card over an incident goes down with it as a newer one '
+        'comes in over it', (tester) async {
+      final memory = incidentJson();
+      final swap = incidentJson(
+        id: 'incident-2',
+        ruleId: 'host.swap_pressure',
+        message: 'Swap is high.',
+      );
+      Map<String, Object?> now(List<Map<String, Object?>> incidents) =>
+          standing(
+            blocks: const ['alerts', 'agents'],
+            processes: const [],
+            incidents: incidents,
+          );
+      await open(tester, snapshot: now([memory]));
+      final row = alertRow(1);
+      final card = find.byType(IncidentHoverCard);
+      await ontoCard(tester, row, card);
+      final before = tester.getRect(row);
+      final beside = tester.getTopLeft(card).dy - before.top;
+
+      helper.publish(now([swap, memory]));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(tester.getRect(row).top, greaterThan(before.top));
+      expect(card, findsOneWidget);
+      expect(
+        tester.getTopLeft(card).dy - tester.getRect(row).top,
+        moreOrLessEquals(beside, epsilon: 0.5),
+        reason: 'the card went down with its row',
+      );
+    });
+
+    Map<String, Object?> agentsOver(int agents) => snapshotJson(
+      settings: settingsJson(
+        compactBlocks: [
+          compactBlockJson('agents'),
+          compactBlockJson('alerts'),
+          for (final kind in CompactBlockKind.values)
+            if (kind != CompactBlockKind.agents &&
+                kind != CompactBlockKind.alerts)
+              compactBlockJson(kind.name, shown: false),
+        ],
+      ),
+      agents: [
+        for (var i = 0; i < agents; i++)
+          agentSessionJson(id: 'a$i', name: 'agent $i'),
+      ],
+      incidents: [for (var i = 0; i < 20; i++) incidentJson(id: 'incident-$i')],
+    );
+
+    /// Rests the pointer on [row] at [y] until its card opens, then moves it
+    /// onto the card at the same height.
+    Future<void> ontoCardAt(WidgetTester tester, Finder card, double y) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(Offset(20, y));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(card, findsOneWidget, reason: 'the card opened');
+      await mouse.moveTo(Offset(tester.getRect(card).left + 20, y));
+      await tester.pumpAndSettle();
+      expect(card, findsOneWidget, reason: 'the pointer on the card');
+    }
+
+    // Round 1, finding 3: a card opened on a row cut more than half away
+    // found no block by the row's centre, and stood open over the row once
+    // it was out of sight.
+    testWidgets('a card opened on a row cut more than half away closes as '
+        'the row goes', (tester) async {
+      await open(tester, snapshot: agentsOver(1));
+      final block = find.byType(IncidentsBlock);
+      // A height where the last row shown has less than half of it in
+      // sight, and some.
+      Finder? cut;
+      for (var height = 400.0; height < 440 && cut == null; height++) {
+        tester.view.physicalSize = Size(280, height);
+        await tester.pumpAndSettle();
+        final rows = alertRows(tester);
+        for (var i = 0; i < 20 && cut == null; i++) {
+          final rect = tester.getRect(alertRow(i));
+          if (rows.bottom - rect.top >= 3 &&
+              rect.center.dy > tester.getRect(block).bottom) {
+            cut = alertRow(i);
+          }
+        }
+      }
+      final row = cut!;
+      final card = find.byType(IncidentHoverCard);
+      await ontoCardAt(tester, card, tester.getRect(row).top + 1.5);
+
+      helper.publish(agentsOver(2));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        tester.getRect(row).top,
+        greaterThanOrEqualTo(alertRows(tester).bottom),
+        reason: 'the row out of sight',
+      );
+      expect(card, findsNothing);
+    });
+
+    // Round 1, finding 4: a card whose row went into the room under its
+    // list was measured by the block's outer edge and stood open.
+    testWidgets('a card closes as its row goes into the room under its '
+        'list', (tester) async {
+      await open(tester, snapshot: agentsOver(1));
+      final block = find.byType(IncidentsBlock);
+      // A height where two agents more move a row shown whole into the room
+      // between the end of the list and the end of its block.
+      Finder? row;
+      for (var height = 400.0; height < 440 && row == null; height += 0.5) {
+        tester.view.physicalSize = Size(280, height);
+        helper.publish(agentsOver(1));
+        await tester.pumpAndSettle();
+        final rows = alertRows(tester);
+        final whole = [
+          for (var i = 0; i < 20; i++)
+            if (tester.getRect(alertRow(i)).bottom <= rows.bottom) i,
+        ];
+        helper.publish(agentsOver(3));
+        await tester.pumpAndSettle();
+        final list = alertRows(tester);
+        final end = tester.getRect(block).bottom;
+        for (final i in whole) {
+          final top = tester.getRect(alertRow(i)).top;
+          if (top > list.bottom + 0.2 && top < end - 0.2) row = alertRow(i);
+        }
+      }
+      expect(row, isNotNull, reason: 'a height found');
+      helper.publish(agentsOver(1));
+      await tester.pumpAndSettle();
+      final card = find.byType(IncidentHoverCard);
+      await ontoCardAt(tester, card, tester.getCenter(row!).dy);
+
+      helper.publish(agentsOver(3));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      final rows = alertRows(tester);
+      expect(tester.getRect(row).top, greaterThan(rows.bottom));
+      expect(
+        tester.getRect(row).top,
+        lessThan(tester.getRect(block).bottom),
+        reason: 'in the room under the list',
+      );
+      expect(card, findsNothing);
+    });
+
     testWidgets('a process starting while the pointer is on the processes '
         'grows them none: their rows hold still', (tester) async {
       final many = [for (var i = 0; i < 40; i++) process('proc$i', 100 + i)];
@@ -3448,7 +3680,7 @@ void main() {
       );
       Map<String, Object?> routine(int number, String status) => {
         'project': project,
-        'number': number,
+        'key': 'p$number',
         'title': 'Periodic $number',
         'status': status,
         'runner': 'command',
@@ -3644,6 +3876,360 @@ void main() {
         });
       }
     }
+
+    /// A side of the tracker's block [kind] alone over a project whose list
+    /// at each revision is [items]; [to] takes it to a revision, as the
+    /// helper's snapshot names one.
+    Future<
+      ({
+        TodoBook todo,
+        Future<void> Function(int revision) to,
+        Finder Function(String title) row,
+      })
+    >
+    trackerSide(
+      WidgetTester tester,
+      CompactBlockKind kind,
+      List<Map<String, Object?>> Function(int revision) items, {
+      double height = 420,
+    }) async {
+      final root = Directory.systemTemp.createTempSync('panel_tracker_card');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final project = root.resolveSymbolicLinksSync();
+      Directory('$project/.git').createSync();
+      Directory('$project/.tracker').createSync();
+      Map<String, Object?> listed(int revision) => {
+        'project': project,
+        'exists': true,
+        'revision': revision,
+        'archive': {
+          'version': 'v1',
+          'writable': true,
+          'epics': <String, Object?>{},
+        },
+        'workflow': {
+          'origin': 'standard',
+          'problems': <Object?>[],
+          'releases': true,
+          'cycles': {
+            'task': [
+              {'id': 'build', 'name': 'Build', 'gate': false},
+              {'id': 'review', 'name': 'Review', 'gate': false},
+            ],
+            'epic': [
+              {'id': 'plan', 'name': 'Plan', 'gate': true},
+            ],
+            'release': [
+              {'id': 'changes', 'name': 'Changes', 'gate': false},
+            ],
+          },
+        },
+        'items': items(revision),
+        'aliases': <String, Object?>{},
+        'notes': null,
+      };
+      Map<String, Object?> now(int revision) =>
+          snapshotJson(
+              settings: settingsJson(
+                compactBlocks: [
+                  compactBlockJson(kind.name),
+                  for (final other in CompactBlockKind.values)
+                    if (other != kind)
+                      compactBlockJson(other.name, shown: false),
+                ],
+              ),
+            )
+            ..['trackers'] = [
+              {'project': project, 'revision': revision},
+            ];
+      helper.reply('tracker_list', listed(1));
+      final todo = TodoBook(
+        settle: const Duration(hours: 1),
+        finder: findTodoAtOnce,
+      );
+      await open(
+        tester,
+        tracker: TrackerBook.new,
+        todo: todo,
+        snapshot: now(1),
+      );
+      tester.view.physicalSize = Size(280, height);
+      todo.showProject(project);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      Future<void> to(int revision) async {
+        helper.reply('tracker_list', listed(revision));
+        helper.publish(now(revision));
+        await tester.runAsync(pumpEventQueue);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+      }
+
+      Finder row(String title) =>
+          find.descendant(of: find.byType(SideFit), matching: find.text(title));
+      return (todo: todo, to: to, row: row);
+    }
+
+    Map<String, Object?> trackerItem(
+      int number,
+      String title, {
+      String? status = 'open',
+      bool isEpic = false,
+      bool isRelease = false,
+      int? epic,
+      int? order,
+      Map<String, Object?>? reviewRun,
+    }) => {
+      'number': number,
+      'folder': '$number-item',
+      'is_epic': isEpic,
+      if (isRelease) 'is_release': true,
+      'epic': epic,
+      'title': title,
+      'status': status,
+      'order': order ?? number * 1024,
+      'created': '2026-11-19 10:00',
+      'closed': null,
+      'entries': 0,
+      'images': 0,
+      'header_broken': false,
+      'duplicate': false,
+      'type': isEpic || isRelease ? null : 'feature',
+      if (reviewRun != null) ...{
+        'stage': 'review',
+        'entered': ['build', 'review'],
+        'review_run': reviewRun,
+      },
+    };
+
+    // Round 3 of the review of task 427, finding 1: an epic gone from between
+    // loose tasks joins their two lists into one, the task after it is built
+    // anew in the other list, and the card went on standing where the task
+    // had stood.
+    testWidgets('a card over a task goes up with it as the epic over it '
+        'goes', (tester) async {
+      final side = await trackerSide(
+        tester,
+        CompactBlockKind.todo,
+        (revision) => [
+          trackerItem(1, 'Task one'),
+          if (revision == 1) ...[
+            trackerItem(2, 'The epic', isEpic: true),
+            trackerItem(3, 'Its task', epic: 2),
+          ],
+          for (var number = 4; number < 8; number++)
+            trackerItem(number, 'Task $number'),
+        ],
+      );
+      try {
+        final card = find.byType(TrackerTaskCard);
+        await ontoCard(tester, side.row('Task 4'), card);
+        final before = tester.getRect(side.row('Task 4'));
+        final beside = tester.getTopLeft(card).dy - before.top;
+
+        await side.to(2);
+
+        expect(side.row('The epic'), findsNothing, reason: 'gone');
+        expect(tester.getRect(side.row('Task 4')).top, lessThan(before.top));
+        expect(card, findsOneWidget);
+        expect(
+          tester.getTopLeft(card).dy - tester.getRect(side.row('Task 4')).top,
+          moreOrLessEquals(beside, epsilon: 0.5),
+          reason: 'the card went up with its task',
+        );
+      } finally {
+        await closeTodoBook(tester, side.todo);
+      }
+    });
+
+    // Round 3, finding 2: a release's row was matched by its place, and the
+    // card of the second, the first closed, stood over the third.
+    testWidgets('a card over a release goes up with it as the release over '
+        'it closes', (tester) async {
+      final side = await trackerSide(
+        tester,
+        CompactBlockKind.trackerReleases,
+        (revision) => [
+          if (revision == 1)
+            trackerItem(40, 'Release A', status: null, isRelease: true),
+          trackerItem(41, 'Release B', status: null, isRelease: true),
+          trackerItem(42, 'Release C', status: null, isRelease: true),
+        ],
+      );
+      try {
+        final card = find.byType(TrackerReleaseCard);
+        await ontoCard(tester, side.row('Release B'), card);
+        final before = tester.getRect(side.row('Release B'));
+        final beside = tester.getTopLeft(card).dy - before.top;
+
+        await side.to(2);
+
+        expect(side.row('Release A'), findsNothing, reason: 'closed');
+        expect(tester.getRect(side.row('Release B')).top, lessThan(before.top));
+        expect(card, findsOneWidget);
+        expect(
+          tester.getTopLeft(card).dy -
+              tester.getRect(side.row('Release B')).top,
+          moreOrLessEquals(beside, epsilon: 0.5),
+          reason: 'the card went up with its release',
+        );
+      } finally {
+        await closeTodoBook(tester, side.todo);
+      }
+    });
+
+    // Round 3, finding 3: the row was measured by its height as the card
+    // opened, and a row cut at the top that lost its line of review, out of
+    // sight now, still had its card open.
+    testWidgets('a card over a row cut at the top closes as the row loses a '
+        'line and goes out of sight', (tester) async {
+      const run = {
+        'id': 'r1',
+        'stage': 'review',
+        'brief': 2,
+        'since': '2026-12-17T15:40:00+05:00',
+        'phase': 'reviewer',
+        'agent': {'vendor': 'codex'},
+      };
+      final side = await trackerSide(
+        tester,
+        CompactBlockKind.trackerWorking,
+        (revision) => [
+          for (var number = 1; number < 60; number++)
+            trackerItem(
+              number,
+              'Task $number',
+              status: 'working',
+              reviewRun: number == 3 && revision == 1 ? run : null,
+            ),
+        ],
+      );
+      try {
+        final line = find.byKey(const ValueKey('tracker-review-row-3'));
+        expect(line, findsOneWidget);
+        final list = find.descendant(
+          of: find.byKey(const ValueKey(CompactBlockKind.trackerWorking)),
+          matching: find.byType(Scrollable),
+        );
+        final window = tester.getRect(list.first);
+        final position = tester.state<ScrollableState>(list.first).position;
+        // Task 3 runs off the top but for its line of review, and less.
+        final bottom = tester.getRect(line).bottom;
+        position.jumpTo(position.pixels + bottom - window.top - 3);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(line).bottom, moreOrLessEquals(window.top + 3));
+        final card = find.byType(TrackerTaskCard);
+        await ontoCardAt(tester, card, window.top + 1.5);
+        expect(
+          find.descendant(of: card, matching: find.text('Task 3')),
+          findsOneWidget,
+        );
+
+        await side.to(2);
+
+        expect(line, findsNothing, reason: 'the review is over');
+        expect(card, findsNothing, reason: 'its row is out of sight');
+      } finally {
+        await closeTodoBook(tester, side.todo);
+      }
+    });
+
+    // The review of task 427, round 2: the rows of the lazy window were
+    // built by their place, and a task going from over the card's row left
+    // the card standing over the task that came up into the place.
+    testWidgets('a card over a task goes up with it as a task over it goes '
+        'from the list', (tester) async {
+      final root = Directory.systemTemp.createTempSync('panel_card_task');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final project = root.resolveSymbolicLinksSync();
+      Directory('$project/.git').createSync();
+      Directory('$project/.tracker').createSync();
+      Map<String, Object?> item(int number, String status) => {
+        'number': number,
+        'folder': '$number-task',
+        'is_epic': false,
+        'epic': null,
+        'title': 'Task $number',
+        'status': status,
+        'order': number * 1024,
+        'created': '2026-11-19 10:00',
+        'closed': null,
+        'entries': 0,
+        'images': 0,
+        'header_broken': false,
+        'duplicate': false,
+        'type': 'feature',
+      };
+      Map<String, Object?> listed(int revision) => {
+        'project': project,
+        'exists': true,
+        'revision': revision,
+        'items': [
+          for (var number = 1; number < 8; number++)
+            item(number, number == 2 && revision > 1 ? 'working' : 'open'),
+        ],
+        'aliases': <String, Object?>{},
+        'notes': null,
+      };
+      Map<String, Object?> now(int revision) =>
+          snapshotJson(
+              settings: settingsJson(
+                compactBlocks: [
+                  compactBlockJson(CompactBlockKind.todo.name),
+                  for (final kind in CompactBlockKind.values)
+                    if (kind != CompactBlockKind.todo)
+                      compactBlockJson(kind.name, shown: false),
+                ],
+              ),
+            )
+            ..['trackers'] = [
+              {'project': project, 'revision': revision},
+            ];
+      helper.reply('tracker_list', listed(1));
+      final todo = TodoBook(
+        settle: const Duration(hours: 1),
+        finder: findTodoAtOnce,
+      );
+      try {
+        await open(
+          tester,
+          tracker: TrackerBook.new,
+          todo: todo,
+          snapshot: now(1),
+        );
+        tester.view.physicalSize = const Size(280, 420);
+        todo.showProject(project);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        Finder task(int number) => find.descendant(
+          of: find.byType(SideFit),
+          matching: find.text('Task $number'),
+        );
+        final card = find.byType(TrackerTaskCard);
+        await ontoCard(tester, task(3), card);
+        final before = tester.getRect(task(3));
+        final beside = tester.getTopLeft(card).dy - before.top;
+
+        helper.reply('tracker_list', listed(2));
+        helper.publish(now(2));
+        await tester.runAsync(pumpEventQueue);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+
+        expect(task(2), findsNothing, reason: 'gone from the list');
+        expect(tester.getRect(task(3)).top, lessThan(before.top));
+        expect(card, findsOneWidget);
+        expect(
+          tester.getTopLeft(card).dy - tester.getRect(task(3)).top,
+          moreOrLessEquals(beside, epsilon: 0.5),
+          reason: 'the card went up with its task',
+        );
+      } finally {
+        await closeTodoBook(tester, todo);
+      }
+    });
 
     // The owner on the trial of task 427, 2026-12-21: «не сжимается при
     // уменьшении - нажал на "Только ждущие тебя"», and then «полная
@@ -5230,10 +5816,11 @@ void main() {
       }
     });
 
-    /// Task 421: on Linux the helper reads neither the lid nor the name
-    /// servers yet. The default layout stays as it is, and its rows draw
-    /// without those two: the second row swap alone, the third heat alone.
-    testWidgets('on Linux the default chart rows draw no lid and no network', (
+    /// Task 421: on Linux the helper does not read the lid yet. The default
+    /// layout stays as it is, and its third row draws without it, heat alone.
+    /// Task 433: the helper reads the name servers there, so the second row
+    /// draws the network beside swap.
+    testWidgets('on Linux the default chart rows draw the network but no lid', (
       tester,
     ) async {
       debugKeysSystem = PlacesSystem.linux;
@@ -5241,10 +5828,10 @@ void main() {
       await open(tester, snapshot: snapshotJson());
 
       expect(find.byKey(const ValueKey(PanelChartKind.lid)), findsNothing);
-      expect(find.byKey(const ValueKey(PanelChartKind.network)), findsNothing);
       for (final kind in [
         PanelChartKind.processor,
         PanelChartKind.memory,
+        PanelChartKind.network,
         PanelChartKind.swap,
         PanelChartKind.thermal,
       ]) {
@@ -21607,7 +22194,7 @@ void main() {
 
     /// Nothing is held since 2026-11-09, «убирай заморозку»: a newcomer
     /// takes its place by its name under the open card, and the card stays
-    /// its row's.
+    /// its row's, going down with it (task 427).
     testWidgets('the list goes on live while the pointer is on the card', (
       tester,
     ) async {
@@ -21620,6 +22207,11 @@ void main() {
       );
       final mouse = await cardOver(tester, 'mmm');
       await ontoCard(tester, mouse, 'mmm');
+      // Into the card, off the edge a row's move would take from the hand.
+      await mouse.moveTo(tester.getCenter(card));
+      await tester.pumpAndSettle();
+      final beside =
+          tester.getRect(card).top - tester.getRect(rowBox('mmm')).top;
 
       helper.publish(
         snapshotJson(
@@ -21635,6 +22227,11 @@ void main() {
       expect(_names(tester, {'aaa', 'kkk', 'mmm'}), ['aaa', 'kkk', 'mmm']);
       expect(_held, findsNothing);
       expect(cardOf('mmm'), isTrue);
+      expect(
+        tester.getRect(card).top - tester.getRect(rowBox('mmm')).top,
+        moreOrLessEquals(beside, epsilon: 0.5),
+        reason: 'beside its row',
+      );
     });
 
     testWidgets(
@@ -21966,9 +22563,10 @@ void main() {
       expect(lit(tester, 'node'), isTrue);
     });
 
-    testWidgets('pinning from the card keeps the card while its row goes up', (
-      tester,
-    ) async {
+    // The card goes with its row (task 427, «Ряд сдвинулся — карточка
+    // переезжает вместе с ним»), the pointer still on it.
+    testWidgets('pinning from the card keeps the card, which goes up with its '
+        'row', (tester) async {
       helper.reply('set_process_pin', {});
       final names = {'aaa', 'bbb', 'ccc'};
       await open(
@@ -21985,6 +22583,7 @@ void main() {
       final mouse = await cardOver(tester, 'ccc');
       final standing = tester.getRect(card);
       await ontoCard(tester, mouse, 'ccc', standing);
+      final beside = standing.top - tester.getRect(rowBox('ccc')).top;
 
       await tester.tap(inCard('row-pin-ccc'));
       await tester.pump();
@@ -22013,7 +22612,13 @@ void main() {
       expect(_names(tester, names), ['ccc', 'aaa', 'bbb']);
       expect(_heldProcesses, findsOneWidget, reason: 'still held');
       expect(card, findsOneWidget);
-      expect(tester.getRect(card).topLeft, standing.topLeft);
+      expect(tester.getRect(card).left, standing.left);
+      expect(tester.getRect(card).top, lessThan(standing.top));
+      expect(
+        tester.getRect(card).top - tester.getRect(rowBox('ccc')).top,
+        moreOrLessEquals(beside, epsilon: 0.5),
+        reason: 'beside its row',
+      );
       expect(lit(tester, 'ccc'), isTrue);
       expect(lit(tester, 'aaa'), isFalse);
       // And the pin in the card now lets go.

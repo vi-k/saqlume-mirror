@@ -27,7 +27,8 @@ final class RoutineEditTrackerTests: XCTestCase {
     }
     private let agent = TrackerAgent(holder: "claude A", author: "session app")
     private let settings = RoutineSettings(rule: "every 30m", runner: .command, command: "tool/mail.sh", limit: 600)
-    private let file = "1-pochta/routine.md"
+    private let file = "routines/mail/routine.md"
+    private let mail = RoutineKey.of("mail")
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -47,14 +48,14 @@ final class RoutineEditTrackerTests: XCTestCase {
 
     private var doc: TrackerDocument { TrackerFormat.parse(read(file) ?? "") }
 
-    /// A tracker with periodic task 1, `Почта`, run by a command, with a
+    /// A tracker with routine `@mail`, `Почта`, run by a command, with a
     /// script when [script] is given.
     private func makeDesk(script: String? = nil) async throws -> TrackerDesk {
         let clock = self.clock
         let desk = TrackerDesk(project: project, clock: { clock.now }, zone: zone)
         _ = try await desk.apply(.create)
-        _ = try await desk.apply(.addRoutine(title: "Почта", body: "Проверить почту.\n\nОтветить.", settings: settings))
-        if let script { try script.write(toFile: tracker + "/1-pochta/run.sh", atomically: true, encoding: .utf8) }
+        _ = try await desk.apply(.addRoutine(key: "mail", title: "Почта", body: "Проверить почту.\n\nОтветить.", settings: settings))
+        if let script { try script.write(toFile: tracker + "/routines/mail/run.sh", atomically: true, encoding: .utf8) }
         await desk.rescan()
         return desk
     }
@@ -70,7 +71,7 @@ final class RoutineEditTrackerTests: XCTestCase {
     }
 
     private func propose(_ desk: TrackerDesk, _ proposal: RoutineEditProposal) async throws -> TrackerIndex {
-        try await desk.apply(.agentProposeEdit(number: 1, by: agent, proposal: proposal))
+        try await desk.apply(.agentProposeEdit(key: mail, by: agent, proposal: proposal))
     }
 
     private func refusal(_ body: () async throws -> Void) async -> TrackerRefusal? {
@@ -90,7 +91,7 @@ final class RoutineEditTrackerTests: XCTestCase {
             .trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
     }
 
-    private func base(_ desk: TrackerDesk) async throws -> String { try await desk.routineBase(1) }
+    private func base(_ desk: TrackerDesk) async throws -> String { try await desk.routineBase(mail) }
 
     private func edit(_ number: Int) -> RoutineEdit? {
         RoutineEdits.edits(in: doc).first { $0.number == number }
@@ -102,7 +103,7 @@ final class RoutineEditTrackerTests: XCTestCase {
         let desk = try await makeDesk()
         let first = try await propose(desk, proposal(text: "Проверить почту.\n\nОтветить коротко."))
         XCTAssertEqual(doc.offers, [1: .edit])
-        XCTAssertEqual(first.item(1)?.offers.map { $0.map(\.state) }, [.edit], "the scan gives the edits")
+        XCTAssertEqual(first.routine(mail)?.offers.map { $0.map(\.state) }, [.edit], "the scan gives the edits")
         let written = try XCTUnwrap(edit(1))
         XCTAssertEqual(written.by, "app")
         XCTAssertEqual(written.session, "claude A")
@@ -123,9 +124,9 @@ final class RoutineEditTrackerTests: XCTestCase {
         // Review bar, Д8: the session read the task before the owner's edit.
         let desk = try await makeDesk()
         let read = try await base(desk)
-        _ = try await desk.apply(.edit(number: 1, title: nil, body: "Проверить почту и чат."))
+        _ = try await desk.apply(.routineFeed(key: mail, change: .edit(number: TrackerDesk.routineFeedNumber, title: nil, body: "Проверить почту и чат.")))
         let stale = await refusal { _ = try await self.propose(desk, self.proposal(text: "Другое.", base: read)) }
-        XCTAssertEqual(stale, .routineEditStale(1, nil))
+        XCTAssertEqual(stale, .routineEditStale(mail, nil))
         XCTAssertEqual(doc.offers, [:])
         _ = try await propose(desk, proposal(text: "Другое.", base: try await base(desk)))
         XCTAssertEqual(doc.offers, [1: .edit])
@@ -137,7 +138,7 @@ final class RoutineEditTrackerTests: XCTestCase {
             _ = try await self.propose(
                 desk, self.proposal(text: "Проверить почту.\n\nОтветить.\n", title: "Почта", settings: ["limit": "10m"]))
         }
-        XCTAssertEqual(empty, .routineEditEmpty(1))
+        XCTAssertEqual(empty, .routineEditEmpty(mail))
         let often = await refusal { _ = try await self.propose(desk, self.proposal(settings: ["rule": "every 1m"])) }
         XCTAssertEqual(often?.routeFailureCode, "routine_rule_too_often")
         let noDay = await refusal {
@@ -160,27 +161,29 @@ final class RoutineEditTrackerTests: XCTestCase {
     func testOnlyARoutineTaskTakesAnEditAndItTakesNoOffer() async throws {
         let desk = try await makeDesk()
         _ = try await desk.apply(.addTask(epic: nil, title: "Task", body: nil, after: nil))
-        let task = await refusal {
-            _ = try await desk.apply(.agentProposeEdit(number: 2, by: self.agent, proposal: self.proposal(title: "x")))
+        let none = await refusal {
+            _ = try await desk.apply(.agentProposeEdit(key: .of("bank"), by: self.agent, proposal: self.proposal(title: "x")))
         }
-        XCTAssertEqual(task, .notRoutine(2))
+        XCTAssertEqual(none, .notRoutine(.of("bank")))
         let offer = await refusal {
-            _ = try await desk.apply(.agentOffer(number: 1, by: self.agent, title: "t", text: "x", verdict: "v"))
+            _ = try await desk.apply(.routineFeed(
+                key: self.mail,
+                change: .agentOffer(number: TrackerDesk.routineFeedNumber, by: self.agent, title: "t", text: "x", verdict: "v")))
         }
-        XCTAssertEqual(offer, .isRoutine(1))
+        XCTAssertEqual(offer, .routineOwnerOnly(mail))
     }
 
     // MARK: - The owner's press
 
     func testAnAcceptedEditChangesTheTaskInOneCommit() async throws {
         let desk = try await makeDesk()
-        _ = try await desk.apply(.routine(number: 1, change: .arm(now.addingTimeInterval(600))))
+        _ = try await desk.apply(.routine(key: mail, change: .arm(now.addingTimeInterval(600))))
         _ = try await propose(
             desk,
             proposal(text: "Проверить почту.\n\nОтветить коротко.", title: "Почта и чат", settings: ["limit": "20m"]))
         let commits = commits()
         let written = try XCTUnwrap(edit(1))
-        _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: written.base))
+        _ = try await desk.apply(.decideEdit(key: mail, edit: 1, decision: .accept, base: written.base))
         XCTAssertEqual(doc.title, "Почта и чат")
         XCTAssertEqual(TrackerTextDiff.lines(of: doc.body), ["Проверить почту.", "", "Ответить коротко."])
         XCTAssertEqual(doc.routineLimit, 1200)
@@ -190,9 +193,9 @@ final class RoutineEditTrackerTests: XCTestCase {
         XCTAssertEqual(self.commits(), commits + 1)
 
         let again = await refusal {
-            _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .reject, base: written.base))
+            _ = try await desk.apply(.decideEdit(key: mail, edit: 1, decision: .reject, base: written.base))
         }
-        XCTAssertEqual(again, .offerDecided(1, 1))
+        XCTAssertEqual(again, .routineEditDecided(mail, 1))
     }
 
     /// An edit sets the condition (task 152) and takes it away; one the
@@ -205,12 +208,12 @@ final class RoutineEditTrackerTests: XCTestCase {
         _ = try await propose(desk, proposal(settings: ["when": "away"]))
         let first = try XCTUnwrap(edit(1))
         XCTAssertEqual(first.settings["when"], RoutineEditChange(was: nil, now: "away"))
-        _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: first.base))
+        _ = try await desk.apply(.decideEdit(key: mail, edit: 1, decision: .accept, base: first.base))
         XCTAssertEqual(doc.routineWhen, .away)
 
         _ = try await propose(desk, proposal(settings: ["when": nil]))
         let second = try XCTUnwrap(edit(2))
-        _ = try await desk.apply(.decideEdit(number: 1, edit: 2, decision: .accept, base: second.base))
+        _ = try await desk.apply(.decideEdit(key: mail, edit: 2, decision: .accept, base: second.base))
         XCTAssertNil(doc.routineWhen)
     }
 
@@ -223,20 +226,20 @@ final class RoutineEditTrackerTests: XCTestCase {
 
         _ = try await propose(desk, proposal(settings: ["on_return": "pause"]))
         let first = try XCTUnwrap(edit(1))
-        _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: first.base))
+        _ = try await desk.apply(.decideEdit(key: mail, edit: 1, decision: .accept, base: first.base))
         XCTAssertEqual(doc.routineOnReturn, .pause)
 
         _ = try await propose(desk, proposal(settings: ["on_return": nil]))
         let second = try XCTUnwrap(edit(2))
-        _ = try await desk.apply(.decideEdit(number: 1, edit: 2, decision: .accept, base: second.base))
+        _ = try await desk.apply(.decideEdit(key: mail, edit: 2, decision: .accept, base: second.base))
         XCTAssertNil(doc.routineOnReturn)
     }
 
     func testANewRuleCountsTheNextRunAgain() async throws {
         let desk = try await makeDesk()
-        _ = try await desk.apply(.routine(number: 1, change: .arm(now.addingTimeInterval(600))))
+        _ = try await desk.apply(.routine(key: mail, change: .arm(now.addingTimeInterval(600))))
         _ = try await propose(desk, proposal(settings: ["rule": "every 1h"]))
-        _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: try XCTUnwrap(edit(1)).base))
+        _ = try await desk.apply(.decideEdit(key: mail, edit: 1, decision: .accept, base: try XCTUnwrap(edit(1)).base))
         XCTAssertEqual(doc.routineRule, .every(seconds: 3600))
         XCTAssertEqual(doc.routineNext, now.addingTimeInterval(3600))
     }
@@ -246,25 +249,25 @@ final class RoutineEditTrackerTests: XCTestCase {
         _ = try await propose(desk, proposal(script: "echo new\n"))
         let written = try XCTUnwrap(edit(1))
         XCTAssertEqual(written.script, "edit-1.sh")
-        XCTAssertEqual(read("1-pochta/edit-1.sh"), "echo new\n")
-        XCTAssertEqual(read("1-pochta/run.sh"), "echo old\n", "nothing runs it before the owner's Allow")
+        XCTAssertEqual(read("routines/mail/edit-1.sh"), "echo new\n")
+        XCTAssertEqual(read("routines/mail/run.sh"), "echo old\n", "nothing runs it before the owner's Allow")
 
         let none = await refusal {
-            _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: written.base))
+            _ = try await desk.apply(.decideEdit(key: mail, edit: 1, decision: .accept, base: written.base))
         }
-        XCTAssertEqual(none, .routineEditNeedsAllow(1, 1))
+        XCTAssertEqual(none, .routineEditNeedsAllow(mail, 1))
         let old = RoutineSettings.scriptPrint(Data("echo old\n".utf8))
         let wrong = await refusal {
             _ = try await desk.apply(
-                .decideEdit(number: 1, edit: 1, decision: .accept, base: written.base, scriptPrint: old))
+                .decideEdit(key: mail, edit: 1, decision: .accept, base: written.base, scriptPrint: old))
         }
-        XCTAssertEqual(wrong, .routineEditNeedsAllow(1, 1), "the print of the script it replaces is no Allow")
+        XCTAssertEqual(wrong, .routineEditNeedsAllow(mail, 1), "the print of the script it replaces is no Allow")
         let shown = RoutineSettings.scriptPrint(Data("echo new\n".utf8))
-        let after = await desk.scriptPrint(after: written, folder: "1-pochta", doc: doc)
+        let after = await desk.scriptPrint(after: written, folder: "routines/mail", doc: doc)
         XCTAssertEqual(after, shown)
         _ = try await desk.apply(
-            .decideEdit(number: 1, edit: 1, decision: .accept, base: written.base, scriptPrint: shown))
-        XCTAssertEqual(read("1-pochta/run.sh"), "echo new\n")
+            .decideEdit(key: mail, edit: 1, decision: .accept, base: written.base, scriptPrint: shown))
+        XCTAssertEqual(read("routines/mail/run.sh"), "echo new\n")
         XCTAssertEqual(doc.offers, [1: .accepted])
     }
 
@@ -275,7 +278,7 @@ final class RoutineEditTrackerTests: XCTestCase {
         XCTAssertTrue(written.touchesCommand)
         let kept = RoutineSettings.scriptPrint(Data("echo old\n".utf8))
         _ = try await desk.apply(
-            .decideEdit(number: 1, edit: 1, decision: .accept, base: written.base, scriptPrint: kept))
+            .decideEdit(key: mail, edit: 1, decision: .accept, base: written.base, scriptPrint: kept))
         XCTAssertEqual(doc.routineCommand, "sh run.sh --quiet")
     }
 
@@ -284,18 +287,18 @@ final class RoutineEditTrackerTests: XCTestCase {
         _ = try await propose(desk, proposal(title: "Почта и чат"))
         let written = try XCTUnwrap(edit(1))
         _ = try await desk.apply(
-            .routine(number: 1, change: .settings(RoutineSettings(
+            .routine(key: mail, change: .settings(RoutineSettings(
                 rule: "every 30m", runner: .command, command: "tool/mail.sh", limit: 900))))
         let stale = await refusal {
-            _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: written.base))
+            _ = try await desk.apply(.decideEdit(key: mail, edit: 1, decision: .accept, base: written.base))
         }
-        XCTAssertEqual(stale, .routineEditStale(1, 1))
+        XCTAssertEqual(stale, .routineEditStale(mail, 1))
         // A script changed past the window is a change too.
-        try "echo x\n".write(toFile: tracker + "/1-pochta/run.sh", atomically: true, encoding: .utf8)
+        try "echo x\n".write(toFile: tracker + "/routines/mail/run.sh", atomically: true, encoding: .utf8)
         let changed = try await base(desk)
         XCTAssertNotEqual(changed, written.base)
 
-        _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .reject, base: written.base))
+        _ = try await desk.apply(.decideEdit(key: mail, edit: 1, decision: .reject, base: written.base))
         XCTAssertEqual(doc.offers, [1: .rejected])
         XCTAssertEqual(doc.title, "Почта")
         XCTAssertEqual(doc.entries.compactMap(RoutineEdits.end(in:)).last, RoutineEditOutcome(edit: 1, end: .owner(.reject)))
@@ -305,13 +308,13 @@ final class RoutineEditTrackerTests: XCTestCase {
         let desk = try await makeDesk()
         _ = try await propose(desk, proposal(title: "Почта и чат"))
         let shown = await refusal {
-            _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: "0000000000000000"))
+            _ = try await desk.apply(.decideEdit(key: mail, edit: 1, decision: .accept, base: "0000000000000000"))
         }
-        XCTAssertEqual(shown, .routineEditStale(1, 1))
+        XCTAssertEqual(shown, .routineEditStale(mail, 1))
         let unknown = await refusal {
-            _ = try await desk.apply(.decideEdit(number: 1, edit: 7, decision: .reject, base: "0000000000000000"))
+            _ = try await desk.apply(.decideEdit(key: mail, edit: 7, decision: .reject, base: "0000000000000000"))
         }
-        XCTAssertEqual(unknown, .stageStale(1))
+        XCTAssertEqual(unknown, .routineEditGone(mail, 7))
     }
 
     // MARK: - A close and a delete
@@ -319,8 +322,8 @@ final class RoutineEditTrackerTests: XCTestCase {
     func testClosingTheTaskLapsesTheEditWaiting() async throws {
         let desk = try await makeDesk()
         _ = try await propose(desk, proposal(title: "Почта и чат"))
-        let index = try await desk.apply(.routine(number: 1, change: .close(.dropped)))
-        let row = try XCTUnwrap(index.archive?.row(1))
+        let index = try await desk.apply(.routine(key: mail, change: .close(.dropped)))
+        let row = try XCTUnwrap(index.routineArchive?.row(mail))
         let data = try XCTUnwrap(TrackerHistory.show(tracker, revision: row.commit, path: row.path + "/routine.md"))
         let archived = TrackerFormat.parse(String(decoding: data, as: UTF8.self))
         XCTAssertEqual(archived.offers, [1: .lapsed])
@@ -331,7 +334,7 @@ final class RoutineEditTrackerTests: XCTestCase {
         let desk = try await makeDesk()
         _ = try await propose(desk, proposal(title: "Почта и чат"))
         let at = try XCTUnwrap(doc.entries.firstIndex { RoutineEdits.edit(in: $0) != nil })
-        _ = try await desk.apply(.deleteEntry(number: 1, entry: at, at: doc.entries[at].at, author: "note"))
+        _ = try await desk.apply(.routineFeed(key: mail, change: .deleteEntry(number: TrackerDesk.routineFeedNumber, entry: at, at: doc.entries[at].at, author: "note")))
         XCTAssertEqual(doc.offers, [1: .rejected])
         XCTAssertEqual(doc.entries.compactMap(RoutineEdits.end(in:)), [RoutineEditOutcome(edit: 1, end: .owner(.reject))])
     }
@@ -340,26 +343,26 @@ final class RoutineEditTrackerTests: XCTestCase {
 
     func testASessionDecidesOnTheOwnersWordsSaidAfterTheEdit() async throws {
         let desk = try await makeDesk()
-        _ = try await desk.apply(.comment(number: 1, text: "принимаю", images: []))
+        _ = try await desk.apply(.routineFeed(key: mail, change: .comment(number: TrackerDesk.routineFeedNumber, text: "принимаю", images: [])))
         now = now.addingTimeInterval(5)
         _ = try await propose(desk, proposal(title: "Почта и чат"))
         // Said before the edit: no word on it (review bar, Д9).
         let before = await refusal {
             _ = try await desk.apply(
-                .agentSetEdit(number: 1, by: self.agent, edit: 1, decision: .accept, quote: "принимаю"))
+                .agentSetEdit(key: mail, by: self.agent, edit: 1, decision: .accept, quote: "принимаю"))
         }
-        XCTAssertEqual(before, .editWord(1, 1))
+        XCTAssertEqual(before, .editWord(mail, 1))
         let typedBefore = await refusal {
             _ = try await desk.apply(
                 .agentSetEdit(
-                    number: 1, by: self.agent, edit: 1, decision: .accept, quote: "бери правку",
+                    key: mail, by: self.agent, edit: 1, decision: .accept, quote: "бери правку",
                     heard: [TrackerHeardWords(words: "бери правку", at: self.now.addingTimeInterval(-60))]))
         }
-        XCTAssertEqual(typedBefore, .editWord(1, 1))
+        XCTAssertEqual(typedBefore, .editWord(mail, 1))
         now = now.addingTimeInterval(5)
         _ = try await desk.apply(
             .agentSetEdit(
-                number: 1, by: agent, edit: 1, decision: .accept, quote: "бери правку",
+                key: mail, by: agent, edit: 1, decision: .accept, quote: "бери правку",
                 heard: [TrackerHeardWords(words: "да, бери правку", at: now)]))
         XCTAssertEqual(doc.title, "Почта и чат")
         XCTAssertEqual(doc.offers, [1: .accepted])
@@ -374,30 +377,30 @@ final class RoutineEditTrackerTests: XCTestCase {
     func testAnAnswerInATaskOfTheSessionsIsTheOwnersWordOnTheEdit() async throws {
         let desk = try await makeDesk()
         _ = try await desk.apply(.addTask(epic: nil, title: "Разбор", body: nil, after: nil))
-        _ = try await desk.apply(.agentStatus(number: 2, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
         func ask() async throws {
             _ = try await desk.apply(
                 .agentAsk(
-                    number: 2, by: agent,
+                    number: 1, by: agent,
                     question: TrackerQuestion(
                         number: 0, title: "Правка почты", text: "", by: "", options: ["Принять", "Отклонить"]),
                     optional: false))
         }
         try await ask()
-        _ = try await desk.apply(.answerQuestion(number: 2, offer: 1, answer: .option(1)))
+        _ = try await desk.apply(.answerQuestion(number: 1, offer: 1, answer: .option(1)))
         now = now.addingTimeInterval(5)
         _ = try await propose(desk, proposal(title: "Почта и чат"))
         // Answered before the edit: no word on it (review bar, Д9).
         let before = await refusal {
             _ = try await desk.apply(
-                .agentSetEdit(number: 1, by: self.agent, edit: 1, decision: .accept, quote: "Правка почты — Принять"))
+                .agentSetEdit(key: mail, by: self.agent, edit: 1, decision: .accept, quote: "Правка почты — Принять"))
         }
-        XCTAssertEqual(before, .editWord(1, 1))
+        XCTAssertEqual(before, .editWord(mail, 1))
         now = now.addingTimeInterval(5)
         try await ask()
-        _ = try await desk.apply(.answerQuestion(number: 2, offer: 2, answer: .option(1)))
+        _ = try await desk.apply(.answerQuestion(number: 1, offer: 2, answer: .option(1)))
         _ = try await desk.apply(
-            .agentSetEdit(number: 1, by: agent, edit: 1, decision: .accept, quote: "Правка почты — Принять"))
+            .agentSetEdit(key: mail, by: agent, edit: 1, decision: .accept, quote: "Правка почты — Принять"))
         XCTAssertEqual(doc.title, "Почта и чат")
         XCTAssertEqual(
             doc.entries.compactMap(RoutineEdits.end(in:)).last,
@@ -408,15 +411,15 @@ final class RoutineEditTrackerTests: XCTestCase {
         let desk = try await makeDesk()
         _ = try await propose(desk, proposal(settings: ["command": "tool/other.sh"]))
         now = now.addingTimeInterval(5)
-        _ = try await desk.apply(.comment(number: 1, text: "принимаю", images: []))
+        _ = try await desk.apply(.routineFeed(key: mail, change: .comment(number: TrackerDesk.routineFeedNumber, text: "принимаю", images: [])))
         let press = await refusal {
             _ = try await desk.apply(
-                .agentSetEdit(number: 1, by: self.agent, edit: 1, decision: .accept, quote: "принимаю"))
+                .agentSetEdit(key: mail, by: self.agent, edit: 1, decision: .accept, quote: "принимаю"))
         }
-        XCTAssertEqual(press, .routineEditNeedsPress(1, 1))
-        _ = try await desk.apply(.comment(number: 1, text: "нет, отклоняю", images: []))
+        XCTAssertEqual(press, .routineEditNeedsPress(mail, 1))
+        _ = try await desk.apply(.routineFeed(key: mail, change: .comment(number: TrackerDesk.routineFeedNumber, text: "нет, отклоняю", images: [])))
         _ = try await desk.apply(
-            .agentSetEdit(number: 1, by: agent, edit: 1, decision: .reject, quote: "нет, отклоняю"))
+            .agentSetEdit(key: mail, by: agent, edit: 1, decision: .reject, quote: "нет, отклоняю"))
         XCTAssertEqual(doc.offers, [1: .rejected])
         XCTAssertEqual(doc.routineCommand, "tool/mail.sh")
     }

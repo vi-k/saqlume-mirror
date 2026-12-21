@@ -13,7 +13,7 @@ import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show trackerNewTabOf, trackerTabPath;
+    show TrackerNumber, trackerNewTabOf, trackerTabPath;
 import 'package:saqlume/tracker/tracker_rows.dart';
 import 'package:saqlume/window/window_controller.dart';
 
@@ -357,7 +357,7 @@ void main() {
 
     await tester.tap(key('tracker-words-2'));
     await tester.pumpAndSettle();
-    expect(tabs, [trackerTabPath(project, 2)]);
+    expect(tabs, [trackerTabPath(project, TrackerNumber(2))]);
   });
 
   blockTest('the card of an epic at work adds a task to it', (tester) async {

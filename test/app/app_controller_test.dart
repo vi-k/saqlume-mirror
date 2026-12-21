@@ -40,7 +40,7 @@ import '../support/snapshot_fixtures.dart';
 /// The banner of task 7's review nobody is left to run, as its window named
 /// it (task 390).
 final _stuckReview =
-    'review:${trackerTabPath('/p', 7)}@r7@'
+    'review:${trackerTabPath('/p', TrackerNumber(7))}@r7@'
     '${DateTime.parse('2026-12-17T15:40:00+05:00').millisecondsSinceEpoch}';
 
 void main() {
@@ -726,10 +726,7 @@ void main() {
           to: (
             vendor: 'claude',
             sessionId: 'conv-a',
-            process: const TrackerProcess(
-              pid: 41,
-              startTime: 1765180800000123,
-            ),
+            process: const TrackerProcess(pid: 41, startTime: 1765180800000123),
           ),
         ),
       );
@@ -2551,7 +2548,7 @@ void main() {
   /// The owner's task 125: an item's page over the section, as a console.
   test("a tracker item's page takes the centre; anything else shown takes "
       'it off', () {
-    final item = trackerTabPath('/Users/owner/dev/app', 13);
+    final item = trackerTabPath('/Users/owner/dev/app', TrackerNumber(13));
     final controller = AppController(
       client: HelperClient(
         transport: helper,
@@ -2598,7 +2595,7 @@ void main() {
   test("a project's page takes the centre, and anything else takes it "
       'off', () {
     const folder = '~/dev/app';
-    final item = trackerTabPath('/Users/owner/dev/app', 13);
+    final item = trackerTabPath('/Users/owner/dev/app', TrackerNumber(13));
     final controller = AppController(
       client: HelperClient(
         transport: helper,
@@ -2902,7 +2899,7 @@ void main() {
     expect(controller.centreProject, '/Users/owner/work/panel');
     expect(controller.centreLaunches, isFalse);
 
-    final path = trackerTabPath('/Users/owner/work/panel', 12);
+    final path = trackerTabPath('/Users/owner/work/panel', TrackerNumber(12));
     controller.showItem(path);
     controller
       ..showLaunching()
@@ -3584,9 +3581,7 @@ void main() {
   test('the menus\' words follow the language', () async {
     await connected();
     Map<Object?, Object?> lastWords() =>
-        host.calls
-                .lastWhere((call) => call.method == 'setMenuWords')
-                .arguments
+        host.calls.lastWhere((call) => call.method == 'setMenuWords').arguments
             as Map<Object?, Object?>;
 
     helper.publish(snapshotJson(settings: settingsJson(language: 'en')));
@@ -3657,9 +3652,7 @@ void main() {
     helper.publish(snapshotJson(settings: settingsJson(language: 'en')));
     await pumpEventQueue();
     final words =
-        host.calls
-                .lastWhere((call) => call.method == 'setMenuWords')
-                .arguments
+        host.calls.lastWhere((call) => call.method == 'setMenuWords').arguments
             as Map<Object?, Object?>;
     expect(words['viewWorldShown'], isFalse);
   });
@@ -3682,9 +3675,7 @@ void main() {
     helper.publish(snapshotJson(settings: settingsJson(language: 'en')));
     await pumpEventQueue();
     final words =
-        host.calls
-                .lastWhere((call) => call.method == 'setMenuWords')
-                .arguments
+        host.calls.lastWhere((call) => call.method == 'setMenuWords').arguments
             as Map<Object?, Object?>;
     expect(words['viewWorldShown'], isTrue);
   });
@@ -3897,7 +3888,9 @@ void main() {
           // What the notification centre still holds from a window before
           // this one: it keeps banners across launches, the set of episodes
           // told about does not.
-          if (delivered != null) host.reply('deliveredNotifications', delivered);
+          if (delivered != null) {
+            host.reply('deliveredNotifications', delivered);
+          }
           if (deliveredSilent) host.hold('deliveredNotifications');
           final controller = AppController(
             client: HelperClient(
@@ -3997,10 +3990,10 @@ void main() {
       );
       time.flushMicrotasks();
       final banners = _banners(host);
-      expect([for (final banner in banners) banner['body']], [
-        'waits for you',
-        'turn broke off: usage limit',
-      ]);
+      expect(
+        [for (final banner in banners) banner['body']],
+        ['waits for you', 'turn broke off: usage limit'],
+      );
       expect(banners.first['id'], banners.last['id']);
       expect(banners.first.containsKey('quiet'), isFalse);
       expect(banners.last['quiet'], isTrue);
@@ -4048,14 +4041,17 @@ void main() {
       time.flushMicrotasks();
       final banner = _banners(host).single;
       final id = banner['id']! as String;
-      expect(id, startsWith('review:${trackerTabPath('/p', 7)}@r7@'));
+      expect(
+        id,
+        startsWith('review:${trackerTabPath('/p', TrackerNumber(7))}@r7@'),
+      );
       expect(banner['title'], '#7 Task 7');
       expect(
         banner['body'],
         'Nobody is left to run the review: codex: not logged in, '
         'claude: crashed. Press Try again in the task.',
       );
-      expect(banner['item'], trackerTabPath('/p', 7));
+      expect(banner['item'], trackerTabPath('/p', TrackerNumber(7)));
       expect(_withdrawn(host), isEmpty);
 
       controller.announceStuckReviews('/p', [
@@ -4077,7 +4073,7 @@ void main() {
       String? phase,
     }) => {
       'project': '/p',
-      'number': 84,
+      'key': 'watch',
       'title': 'Watch',
       'status': 'open',
       'runner': 'command',
@@ -4107,9 +4103,9 @@ void main() {
         'how many more, opens its tab and marks them all', (time, _) {
       helper.reply('routine_announced', const <String, Object?>{});
       final found = routine(
-        unannounced: end('84-7', 'found'),
+        unannounced: end('watch-7', 'found'),
         others: 2,
-        through: '84-9',
+        through: 'watch-9',
       );
       helper.publish(snapshotJson()..['routine_tasks'] = [found]);
       time.flushMicrotasks();
@@ -4117,16 +4113,22 @@ void main() {
       time.flushMicrotasks();
 
       final banner = _banners(host).single;
-      expect(banner['id'], 'periodic:${trackerTabPath('/p', 84)}@84-7');
-      expect(banner['title'], '#84 Watch');
+      expect(
+        banner['id'],
+        'periodic:${trackerTabPath('/p', const TrackerRoutineKey('watch'))}@watch-7',
+      );
+      expect(banner['title'], '@watch Watch');
       expect(banner['body'], '2 new issues and 2 more ends');
-      expect(banner['item'], trackerTabPath('/p', 84));
+      expect(
+        banner['item'],
+        trackerTabPath('/p', const TrackerRoutineKey('watch')),
+      );
       expect(announced(), [
         {
           'project': '/p',
-          'number': 84,
-          'ids': ['84-7'],
-          'through': '84-9',
+          'routine': 'watch',
+          'ids': ['watch-7'],
+          'through': 'watch-9',
         },
       ]);
 
@@ -4135,8 +4137,8 @@ void main() {
         snapshotJson()
           ..['routine_tasks'] = [
             routine(
-              unannounced: end('84-10', 'failed', why: 'exit 3'),
-              through: '84-10',
+              unannounced: end('watch-10', 'failed', why: 'exit 3'),
+              through: 'watch-10',
             ),
           ],
       );
@@ -4158,7 +4160,10 @@ void main() {
       time.flushMicrotasks();
       final banner = _banners(host).single;
       expect(banner['body'], startsWith('Overdue: due '));
-      expect(banner['item'], trackerTabPath('/p', 84));
+      expect(
+        banner['item'],
+        trackerTabPath('/p', const TrackerRoutineKey('watch')),
+      );
       helper.publish(snapshotJson()..['routine_tasks'] = [later]);
       time.flushMicrotasks();
       expect(_banners(host), hasLength(1));
@@ -4182,7 +4187,7 @@ void main() {
             ..['routine_tasks'] = [
               {
                 ...routine(phase: 'command'),
-                'run': '84-12',
+                'run': 'watch-12',
                 'pausable': true,
                 if (asks) 'asks': true,
               },
@@ -4195,10 +4200,16 @@ void main() {
       publish();
       publish();
       final banner = _banners(host).single;
-      expect(banner['id'], 'periodic:${trackerTabPath('/p', 84)}@back 84-12');
+      expect(
+        banner['id'],
+        'periodic:${trackerTabPath('/p', const TrackerRoutineKey('watch'))}@back watch-12',
+      );
       expect(banner['title'], "You're back, and a run is going");
-      expect(banner['body'], '#84 “Watch”. Without an answer it goes on.');
-      expect(banner['item'], trackerTabPath('/p', 84));
+      expect(banner['body'], '@watch “Watch”. Without an answer it goes on.');
+      expect(
+        banner['item'],
+        trackerTabPath('/p', const TrackerRoutineKey('watch')),
+      );
       expect(banner['buttons'], [
         {'id': 'lower', 'title': 'Lower the priority'},
         {'id': 'pause', 'title': 'Pause'},
@@ -4226,8 +4237,8 @@ void main() {
       expect(answer.type, 'routine_return_answer');
       expect(answer.payload, {
         'project': '/p',
-        'number': 84,
-        'run': '84-12',
+        'routine': 'watch',
+        'run': 'watch-12',
         'answer': 'pause',
       });
       publish();
@@ -4263,9 +4274,9 @@ void main() {
                 'stopping': false,
                 'routine': {
                   'project': '/p',
-                  'number': 84,
+                  'key': 'watch',
                   'title': 'Watch',
-                  'run': '84-12',
+                  'run': 'watch-12',
                 },
               },
             ],
@@ -4276,7 +4287,7 @@ void main() {
       time.flushMicrotasks();
       expect(
         _banners(host).last['body'],
-        '#84 “Watch”: running for 1 h 12 min. Without an answer it goes on.',
+        '@watch “Watch”: running for 1 h 12 min. Without an answer it goes on.',
       );
 
       // No banner of this kind, or no answer of ours: nothing is asked.
@@ -4302,7 +4313,7 @@ void main() {
               ..['routine_tasks'] = [
                 {
                   ...routine(phase: 'command'),
-                  'run': '84-12',
+                  'run': 'watch-12',
                   'pausable': true,
                   if (asks) 'asks': true,
                 },
@@ -4315,10 +4326,12 @@ void main() {
         expect(_banners(host), isEmpty);
         publish(asks: false);
         expect(_withdrawn(host), [
-          'periodic:${trackerTabPath('/p', 84)}@back 84-12',
+          'periodic:${trackerTabPath('/p', const TrackerRoutineKey('watch'))}@back watch-12',
         ]);
       },
-      delivered: ['periodic:${trackerTabPath('/p', 84)}@back 84-12'],
+      delivered: [
+        'periodic:${trackerTabPath('/p', const TrackerRoutineKey('watch'))}@back watch-12',
+      ],
     );
 
     // Task 112: a review nobody is left to run whose banner a window before
@@ -4413,7 +4426,7 @@ void main() {
         banner['body'],
         'The time of stage “Review” ran out: 2 h 1 min of 2 h',
       );
-      expect(banner['item'], trackerTabPath('/p', 72));
+      expect(banner['item'], trackerTabPath('/p', TrackerNumber(72)));
 
       // The owner answered: the stop is gone, and its banner with it.
       controller.announceStageStops([stopList(over: null)]);
@@ -5292,8 +5305,7 @@ void main() {
     });
 
     group('a confirmed stop counts at once', () {
-      String robot(AppController controller) =>
-          controller.statusAgents.name;
+      String robot(AppController controller) => controller.statusAgents.name;
       Map<String, Object?> working({String? jobId}) => agentSessionJson(
         id: 's1',
         state: 'working',
@@ -6422,8 +6434,7 @@ void main() {
     });
 
     group('a press on a calling row counts at once', () {
-      String robot(AppController controller) =>
-          controller.statusAgents.name;
+      String robot(AppController controller) => controller.statusAgents.name;
       Map<String, Object?> calling({
         String attention = 'unseen',
         String since = '2026-08-24T08:30:00.000Z',
@@ -7019,15 +7030,21 @@ void main() {
 
     /// A window before a restart said it; this one has nothing to repair and
     /// takes it back.
-    test('a banner about repair left from before a restart is taken back', () async {
-      host.reply('deliveredNotifications', ['hooks-need-repair']);
-      helper.reply('describe_hooks', _bridgeBehind(const [], ready: ['codex']));
+    test(
+      'a banner about repair left from before a restart is taken back',
+      () async {
+        host.reply('deliveredNotifications', ['hooks-need-repair']);
+        helper.reply(
+          'describe_hooks',
+          _bridgeBehind(const [], ready: ['codex']),
+        );
 
-      await connected();
+        await connected();
 
-      expect(_withdrawn(host), contains('hooks-need-repair'));
-      expect(_banners(host), isEmpty);
-    });
+        expect(_withdrawn(host), contains('hooks-need-repair'));
+        expect(_banners(host), isEmpty);
+      },
+    );
 
     test('hooks that need repair stand with what is open, and go', () async {
       helper.reply('describe_hooks', _bridgeBehind(['codex']));

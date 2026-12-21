@@ -65,7 +65,7 @@ extension TrackerDesk {
     }
 
     /// Routine task [number]'s print as an edit is written over it now.
-    func routineBase(_ number: Int) throws -> String {
+    func routineBase(_ number: RoutineKey) throws -> String {
         let (item, _, _, doc) = try routineDocument(number)
         return RoutineEdits.base(doc, script: routineScript(folder: item.folder))
     }
@@ -82,10 +82,10 @@ extension TrackerDesk {
     /// `propose_edit`: a session's edit of periodic task [number] waits for
     /// the owner, numbered after the task's edits; one waiting is replaced,
     /// in the same commit. Any session of the project may propose one.
-    func agentProposeEdit(number: Int, by: TrackerAgent, proposal: RoutineEditProposal) throws {
+    func agentProposeEdit(key number: RoutineKey, by: TrackerAgent, proposal: RoutineEditProposal) throws {
         guard proposal.verdict != nil, proposal.recommend != nil else { throw TrackerRefusal.noVerdict }
         let (item, file, text, doc) = try routineDocument(number)
-        guard let status = doc.routineStatus else { throw TrackerRefusal.headerBroken(number) }
+        guard let status = doc.routineStatus else { throw TrackerRefusal.routineHeaderBroken(number) }
         guard !status.isClosed else { throw TrackerRefusal.routineClosed(number) }
         let script = routineScript(folder: item.folder)
         let base = RoutineEdits.base(doc, script: script)
@@ -184,7 +184,7 @@ extension TrackerDesk {
     /// edit of the runner, the command or the script brings [scriptPrint],
     /// the print of the script the window showed in its Allow.
     func decideEdit(
-        number: Int, edit: Int, decision: RoutineEditDecision, base: String, scriptPrint: String?
+        key number: RoutineKey, edit: Int, decision: RoutineEditDecision, base: String, scriptPrint: String?
     ) throws {
         try endEdit(number: number, edit: edit, decision: decision, shown: (base, scriptPrint)) { _ in
             .owner(decision)
@@ -197,7 +197,7 @@ extension TrackerDesk {
     /// One of the runner, the command or the script only the owner's press
     /// accepts.
     func agentSetEdit(
-        number: Int, by: TrackerAgent, edit: Int, decision: RoutineEditDecision, quote: String,
+        key number: RoutineKey, by: TrackerAgent, edit: Int, decision: RoutineEditDecision, quote: String,
         heard: [TrackerHeardWords]
     ) throws {
         try endEdit(number: number, edit: edit, decision: decision, shown: nil) { found in
@@ -230,16 +230,16 @@ extension TrackerDesk {
     /// the edit too, both in one commit. [shown] is what the owner's press
     /// saw, nil for a session's on their words.
     private func endEdit(
-        number: Int, edit editNumber: Int, decision: RoutineEditDecision,
+        number: RoutineKey, edit editNumber: Int, decision: RoutineEditDecision,
         shown: (base: String, scriptPrint: String?)?, ending: (FoundEdit) throws -> RoutineEditEnd
     ) throws {
         let (item, file, text, doc) = try routineDocument(number)
-        guard let status = doc.routineStatus else { throw TrackerRefusal.headerBroken(number) }
+        guard let status = doc.routineStatus else { throw TrackerRefusal.routineHeaderBroken(number) }
         guard !status.isClosed else { throw TrackerRefusal.routineClosed(number) }
         guard let state = doc.offers[editNumber], state.isEdit || state == .lapsed else {
-            throw TrackerRefusal.stageStale(number)
+            throw TrackerRefusal.routineEditGone(number, editNumber)
         }
-        guard state == .edit else { throw TrackerRefusal.offerDecided(number, editNumber) }
+        guard state == .edit else { throw TrackerRefusal.routineEditDecided(number, editNumber) }
         guard let index = doc.entries.firstIndex(where: { RoutineEdits.edit(in: $0)?.number == editNumber }),
             let edit = RoutineEdits.edit(in: doc.entries[index])
         else { throw TrackerRefusal.routineEditStale(number, editNumber) }
@@ -274,7 +274,7 @@ extension TrackerDesk {
                 if let refusal = settings.refusal { throw TrackerRefusal.badRoutine(refusal) }
                 // A moment that passed while the edit waited is refused as
                 // it is set, and so is a new rule under a run going (task 393).
-                try checkRuleChange(settings, of: &changed, number: number)
+                try checkRuleChange(settings, of: &changed, key: number)
                 Self.apply(settings, to: &changed, status: status, now: self.now, zone: writingZone)
             }
         }
@@ -284,7 +284,7 @@ extension TrackerDesk {
         out = TrackerFormat.replacingHeader(in: out, with: changed)
         if decision == .accept, let body = edit.text?.now {
             guard let replaced = TrackerFormat.replacingBody(in: out, with: body) else {
-                throw TrackerRefusal.headerBroken(number)
+                throw TrackerRefusal.routineHeaderBroken(number)
             }
             out = replaced
         }
@@ -320,7 +320,7 @@ struct RoutineEditView: Equatable, Sendable {
 extension TrackerDesk {
     /// Routine task [number]'s print now and its edits, in the order of
     /// the feed; a state the header lacks reads from the edit's end notes.
-    func routineEdits(_ number: Int) throws -> (base: String, edits: [RoutineEditView]) {
+    func routineEdits(_ number: RoutineKey) throws -> (base: String, edits: [RoutineEditView]) {
         let (item, _, _, doc) = try routineDocument(number)
         return Self.routineEdits(doc, path: absolute(item.folder))
     }
@@ -349,7 +349,7 @@ extension TrackerDesk {
 
     /// Edit [edit] of periodic task [number] as its note says it, nil when
     /// there is none.
-    func routineEdit(_ number: Int, _ edit: Int) -> RoutineEdit? {
+    func routineEdit(_ number: RoutineKey, _ edit: Int) -> RoutineEdit? {
         guard let doc = try? routineDocument(number).doc else { return nil }
         return RoutineEdits.edits(in: doc).first { $0.number == edit }
     }

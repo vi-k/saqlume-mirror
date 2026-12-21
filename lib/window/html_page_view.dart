@@ -1,12 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:wayland_native_view/wayland_native_view.dart';
 
 import '../console/console_link.dart' show consoleLinkIsTabPage, pathExists;
 import '../console/project_files.dart' show checkoutOf;
 import '../project/folder_watcher.dart';
+import 'linux_pages.dart';
+import 'page_host.dart';
 import 'window_layout.dart' show FileTabs;
 
 /// An html file in a tab of the centre, as Safari shows it: the system's
@@ -107,7 +111,23 @@ class _HtmlPageViewState extends State<HtmlPageView> {
   }
 
   @override
-  Widget build(BuildContext context) => Focus(
+  Widget build(BuildContext context) {
+    if (defaultTargetPlatform == TargetPlatform.linux) {
+      return LinuxPageView(
+        pageKey: widget.tab ?? htmlTabKey('', widget.path),
+        arguments: HtmlPageView.arguments(
+          widget.path,
+          place: widget.place,
+          anchor: widget.anchor,
+          exists: widget.exists,
+        ),
+        onDismiss: widget.onDismiss,
+      );
+    }
+    return _macPage();
+  }
+
+  Widget _macPage() => Focus(
     focusNode: _keys,
     autofocus: true,
     onKeyEvent: _key,
@@ -123,6 +143,160 @@ class _HtmlPageViewState extends State<HtmlPageView> {
       creationParamsCodec: const StandardMessageCodec(),
     ),
   );
+}
+
+/// The page of an html tab on Linux (task 410): the texture of saqlume-page's
+/// window in its nested compositor ([LinuxPages]), shown once the program
+/// said it drew this page and a frame of it came, so that switching tabs
+/// shows no glimpse of the page before, nor a white canvas on the dark theme.
+///
+/// The keys go to the page, Esc too: the program gives back one the page did
+/// not take, and it closes a fleeting tab ([onDismiss]). The window's own
+/// stay in Flutter: its menu's keys, which the window takes before whoever
+/// holds the keys, and Control-Tab, which turns the centre. «Edit» in the menu
+/// bar goes to the page as the program's own command.
+class LinuxPageView extends StatefulWidget {
+  const LinuxPageView({
+    super.key,
+    required this.pageKey,
+    required this.arguments,
+    this.onDismiss,
+    this.pages,
+  });
+
+  /// The page's key ([htmlTabKey]).
+  final String pageKey;
+
+  /// What the program opens it with ([HtmlPageView.arguments]).
+  final Map<String, Object> arguments;
+
+  final VoidCallback? onDismiss;
+
+  /// The window's pages unless a case gives its own.
+  final LinuxPages? pages;
+
+  /// Whether [event] stays in Flutter rather than go to the page:
+  /// Control-Tab and Control-Shift-Tab, as on the Mac (`HtmlPage
+  /// .isWindowKey`).
+  static bool isWindowKey(KeyEvent event, HardwareKeyboard keys) =>
+      event.logicalKey == LogicalKeyboardKey.tab &&
+      keys.isControlPressed &&
+      !keys.isAltPressed &&
+      !keys.isMetaPressed;
+
+  @override
+  State<LinuxPageView> createState() => _LinuxPageViewState();
+}
+
+class _LinuxPageViewState extends State<LinuxPageView> {
+  LinuxPages get _pages => widget.pages ?? LinuxPages.shared;
+
+  final _keys = FocusNode(debugLabel: 'html-page');
+
+  /// The compositor the page was shown on; the texture shows while it is
+  /// the one running.
+  WaylandNativeViewController? _drawn;
+  var _shown = false;
+
+  /// The show asked last: an older answer changes nothing.
+  var _asked = 0;
+
+  /// Whether the view started the program again after it went unasked:
+  /// once, not round and round for a program that keeps falling.
+  var _again = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pages.controller.addListener(_runChanged);
+    _show();
+  }
+
+  @override
+  void dispose() {
+    _pages.controller.removeListener(_runChanged);
+    _pages.hide(widget.pageKey);
+    _keys.dispose();
+    super.dispose();
+  }
+
+  void _show() {
+    final asked = ++_asked;
+    unawaited(
+      _pages
+          .show(
+            widget.pageKey,
+            widget.arguments,
+            onEsc: () => widget.onDismiss?.call(),
+          )
+          .then((shown) {
+            if (!mounted || asked != _asked) return;
+            setState(() {
+              _shown = shown;
+              _drawn = shown ? _pages.controller.value : null;
+            });
+          }),
+    );
+  }
+
+  void _runChanged() {
+    if (!mounted) return;
+    final now = _pages.controller.value;
+    if (now == _drawn) return;
+    setState(() => _shown = false);
+    if (now == null && _drawn != null && !_again && _pages.fell) {
+      _again = true;
+      _show();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _pages.controller.value;
+    if (controller == null) {
+      return Focus(
+        focusNode: _keys,
+        autofocus: true,
+        child: const SizedBox.expand(),
+      );
+    }
+    void edit(String action) => _pages.edit(action);
+    return Actions(
+      actions: {
+        UndoTextIntent: CallbackAction<UndoTextIntent>(
+          onInvoke: (_) => edit('undo'),
+        ),
+        RedoTextIntent: CallbackAction<RedoTextIntent>(
+          onInvoke: (_) => edit('redo'),
+        ),
+        CopySelectionTextIntent: CallbackAction<CopySelectionTextIntent>(
+          onInvoke: (intent) => edit(intent.collapseSelection ? 'cut' : 'copy'),
+        ),
+        PasteTextIntent: CallbackAction<PasteTextIntent>(
+          onInvoke: (_) => edit('paste'),
+        ),
+        SelectAllTextIntent: CallbackAction<SelectAllTextIntent>(
+          onInvoke: (_) => edit('selectAll'),
+        ),
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          WaylandNativeView(
+            controller: controller,
+            focusNode: _keys,
+            autofocus: true,
+            keyFilter: (event) =>
+                !LinuxPageView.isWindowKey(event, HardwareKeyboard.instance),
+          ),
+          // Covered rather than see-through: a texture not painted gets no
+          // frame, and the frame is what the page waits for to show.
+          if (!_shown || !identical(controller, _drawn))
+            ColoredBox(color: Theme.of(context).scaffoldBackgroundColor),
+        ],
+      ),
+    );
+  }
 }
 
 /// The key of the html tab of [path] in the tabs of [row]: its page lives
@@ -144,15 +318,20 @@ String htmlTabKey(String row, String path) => '$row\n$path';
 /// load anew too: they live while their tabs are open.
 class HtmlPages {
   HtmlPages({
-    this._channel = const MethodChannel(channelName),
+    MethodChannel channel = const MethodChannel(channelName),
+    PageHost? host,
     this._watcher,
     this._exists = pathExists,
     this.settle = const Duration(milliseconds: 200),
     this.rewatch = const Duration(seconds: 1),
     this._dispatch,
-  });
+  }) : _host =
+           host ??
+           (defaultTargetPlatform == TargetPlatform.linux
+               ? LinuxPages.shared
+               : ChannelPageHost(channel));
 
-  static const channelName = 'saqlume/html-pages';
+  static const channelName = ChannelPageHost.channelName;
 
   /// The extensions of the files of a page's resources: a write into one
   /// beside the page loads it anew.
@@ -162,7 +341,16 @@ class HtmlPages {
     'woff', 'woff2', 'ttf', 'otf',
   };
 
-  final MethodChannel _channel;
+  /// The side that holds the pages: the Mac's behind the channel, Linux's
+  /// program of pages (task 410).
+  final PageHost _host;
+
+  /// Linux: whether saqlume-page can show the pages (task 410), null until
+  /// it answered; none on the Mac, whose `WKWebView` always can.
+  ValueListenable<bool?>? get engine => switch (_host) {
+    final LinuxPages pages => pages.engine,
+    _ => null,
+  };
 
   /// The window's watcher of folders, [FolderWatcher.shared] unless a case
   /// gives its own.
@@ -211,33 +399,22 @@ class HtmlPages {
     required void Function(Uri address) open,
     void Function(String row, String path, int place, String? anchor)? place,
   }) {
-    _channel.setMethodCallHandler((call) async {
-      switch (call) {
-        case MethodCall(method: 'open', arguments: final String address):
-          if (Uri.tryParse(address) case final address?) open(address);
-        case MethodCall(
-          method: 'press',
-          arguments: {'x': final num x, 'y': final num y},
-        ):
-          _pressed(Offset(x.toDouble(), y.toDouble()));
-        case MethodCall(
-          method: 'place',
-          arguments: {'key': final String key, 'place': final int at},
-        ):
-          final cut = key.indexOf('\n');
-          if (cut <= 0 || at < 0) break;
-          place?.call(
-            key.substring(0, cut),
-            key.substring(cut + 1),
-            at,
-            switch ((call.arguments as Map)['anchor']) {
-              final String anchor when anchor.length > 1 => anchor,
-              _ => null,
-            },
-          );
-      }
-      return null;
-    });
+    _host.listen((
+      open: (address) {
+        if (Uri.tryParse(address) case final address?) open(address);
+      },
+      press: _pressed,
+      place: (key, at, anchor) {
+        final cut = key.indexOf('\n');
+        if (cut <= 0 || at < 0) return;
+        place?.call(
+          key.substring(0, cut),
+          key.substring(cut + 1),
+          at,
+          anchor != null && anchor.length > 1 ? anchor : null,
+        );
+      },
+    ));
   }
 
   /// A press of a mouse button in a page at [position] in the window: Flutter
@@ -273,7 +450,7 @@ class HtmlPages {
 
   /// Stops hearing the native side and watching the folders.
   void dispose() {
-    _channel.setMethodCallHandler(null);
+    _host.stop();
     for (final watch in _watches.values) {
       unawaited(watch.cancel());
     }
@@ -297,9 +474,7 @@ class HtmlPages {
       return;
     }
     _told = open;
-    // Nothing to answer: a window without the native side (a case) has no
-    // pages to let go.
-    _channel.invokeMethod<void>('keep', open.toList()).ignore();
+    _host.keep(open.toList());
     _watch({for (final key in open) _folderOf(_pathOf(key))});
   }
 
@@ -398,7 +573,7 @@ class HtmlPages {
           key,
     ];
     if (keys.isEmpty) return;
-    _channel.invokeMethod<void>('reload', keys).ignore();
+    _host.reload(keys);
   }
 
   static String _pathOf(String key) => key.substring(key.indexOf('\n') + 1);

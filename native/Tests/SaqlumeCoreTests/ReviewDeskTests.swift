@@ -55,7 +55,7 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertTrue(first.command.contains("-m gpt-6.3"), first.command)
         XCTAssertTrue(first.command.contains("mcp_servers.saqlume.enabled=false"), first.command)
         XCTAssertEqual(first.project, project)
-        let folder = commands.folder(project: project, number: 1) + "/review-" + first.id
+        let folder = commands.folder(project: project, owner: "1") + "/review-" + first.id
         let briefFolder = try await flow.work().brief.folder
         XCTAssertEqual(
             try String(contentsOfFile: folder + "/request", encoding: .utf8),
@@ -103,7 +103,7 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertTrue(commands.started[1].command.contains("exec claude -p"), commands.started[1].command)
         XCTAssertTrue(feed().contains("reviewer codex gpt-6.3 high out: bad_report: no_id"), feed())
         // Its folder goes, and the log the bar opens says why.
-        let log = commands.folder(project: project, number: 1) + "/\(commands.started[0].id).log"
+        let log = commands.folder(project: project, owner: "1") + "/\(commands.started[0].id).log"
         XCTAssertEqual(commands.noted.map(\.log), [log])
         XCTAssertTrue(
             commands.noted[0].line.hasPrefix("codex gpt-6.3 high is out: bad_report: no_id"), commands.noted[0].line)
@@ -112,7 +112,7 @@ final class ReviewDeskTests: XCTestCase {
         try await until { commands.noted.count == 3 }
         XCTAssertEqual(
             Set(commands.noted.suffix(2).map(\.log)),
-            [commands.folder(project: project, number: 1) + "/\(commands.started[1].id).log"])
+            [commands.folder(project: project, owner: "1") + "/\(commands.started[1].id).log"])
         XCTAssertTrue(commands.noted[1].line.hasPrefix("codex gpt-6.3 high is out: bad_report"), commands.noted[1].line)
         XCTAssertEqual(commands.noted[2].line, "claude opus high is out: crashed: API Error: 500")
     }
@@ -124,7 +124,7 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertTrue(commands.started[0].command.contains("exec claude -p"), commands.started[0].command)
         XCTAssertTrue(feed().contains("reviewer codex gpt-6.3 high out: crashed: its program could not be started"), feed())
         XCTAssertEqual(
-            try fm.contentsOfDirectory(atPath: commands.folder(project: project, number: 1)),
+            try fm.contentsOfDirectory(atPath: commands.folder(project: project, owner: "1")),
             ["review-" + commands.started[0].id], "the refused one's folder goes")
     }
 
@@ -239,7 +239,7 @@ final class ReviewDeskTests: XCTestCase {
             RoutineCommandResult(outcome: .nothing, report: "", log: order.id, code: 0), nil)
         let said = Said()
         // A folder nobody's: its helper went before it was taken away.
-        let orphan = next.folder(project: project, number: 7) + "/review-gone"
+        let orphan = next.folder(project: project, owner: "7") + "/review-gone"
         try fm.createDirectory(atPath: orphan, withIntermediateDirectories: true)
         let desk = makeDesk(commands: next, said: said)
         await desk.adopt()
@@ -247,7 +247,7 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertTrue(said.texts[0].contains("is judged: no findings"), said.texts[0])
         XCTAssertEqual(next.forgotten, [order.id])
         XCTAssertFalse(fm.fileExists(atPath: orphan))
-        XCTAssertFalse(fm.fileExists(atPath: next.folder(project: project, number: 1) + "/review-" + order.id))
+        XCTAssertFalse(fm.fileExists(atPath: next.folder(project: project, owner: "1") + "/review-" + order.id))
     }
 
     // A word that did not go (a draft in the console, the window closed)
@@ -430,7 +430,7 @@ private final class Commands: ReviewCommandPort, @unchecked Sendable {
     var forgotten: [String] { lock.withLock { forgot } }
     var noted: [(line: String, log: String)] { lock.withLock { notes } }
 
-    func folder(project: String, number: Int) -> String { root + "/project/\(number)" }
+    func folder(project: String, owner: String) -> String { root + "/project/\(owner)" }
 
     func start(_ order: RoutineCommandOrder, ended: @escaping @Sendable (RoutineCommandResult) -> Void)
         -> RoutineCommandStart?
@@ -450,7 +450,7 @@ private final class Commands: ReviewCommandPort, @unchecked Sendable {
 
     /// The program's answer laid as it leaves it.
     func write(_ id: String, answer: String) {
-        fm.createFile(atPath: folder(project: "", number: 1) + "/review-" + id + "/answer", contents: Data(answer.utf8))
+        fm.createFile(atPath: folder(project: "", owner: "1") + "/review-" + id + "/answer", contents: Data(answer.utf8))
     }
 
     private let fm = FileManager.default
@@ -478,7 +478,7 @@ private final class Commands: ReviewCommandPort, @unchecked Sendable {
     }
 
     func going(_ order: RoutineRunOrder) -> RoutineRunStarted? { nil }
-    func isBusy(project: String, number: Int) -> Bool { false }
-    func remember(_ memory: RoutineRunMemory, project: String, number: Int, id: String) {}
-    func forget(project: String, number: Int, id: String) { lock.withLock { forgot.append(id) } }
+    func isBusy(project: String, owner: String) -> Bool { false }
+    func remember(_ memory: RoutineRunMemory, project: String, owner: String, id: String) {}
+    func forget(project: String, owner: String, id: String) { lock.withLock { forgot.append(id) } }
 }

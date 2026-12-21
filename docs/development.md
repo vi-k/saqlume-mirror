@@ -353,6 +353,17 @@ Plasma: `native/.build/linux-static/saqlume-helper install`. Он копируе
 (`systemd-analyze --user verify`); где systemd нет, как в контейнере CI, случай
 пропущен (`allowed-skips.txt`).
 
+Вкладку HTML на Linux показывает `saqlume-page` (`linux/page/`, задача 410):
+программа на Qt 6 WebEngine во вложенном композиторе копии
+`packages/wayland_native_view` (её правки — в `CHANGELOG.md` копии, метки
+`// Saqlume: W<N>`). CMake собирает её, если на машине сборки есть заголовки
+Qt 6 WebEngine (`qt6-qtwebengine-devel` и `qt6-qtbase-devel` в Fedora,
+`qt6-webengine-dev` и `qt6-base-dev` в Debian и Ubuntu); без них окно
+собирается без неё и шлёт страницы в браузер. Нативные случаи копии
+(`packages/wayland_native_view/test/native/`) и `page_policy_test` программы
+гоняет `scripts/check-linux-window.sh` на Linux, после отладочной сборки окна;
+в CI — задача `window-linux`.
+
 **Время шагов.** Под каждым шагом стоит строка `took …, processor …, N cores`,
 в конце итога — таблица: ожидание места, время по часам и процессор каждого
 шага, весь прогон. Время по часам растёт, когда машину делят другие прогоны,
@@ -679,11 +690,13 @@ SAQLUME_STATIC_CACHE=~/.cache/saqlume-static scripts/package_linux.sh
 
 Архив ложится в `build/Saqlume-<версия>-linux-x86_64.tar.gz`, версия —
 из `pubspec.yaml`, и номер, как на Mac, второй раз не используется. Скрипт
-отказывает, если бандл отладочный, если в нём нет статического helper, если
-окно или его библиотеки просят glibc новее 2.34, и если версии окна, helper,
-имени архива и строк версии всех четырёх README расходятся. Внутри — одна
-папка `saqlume/` без версии: новый выпуск, распакованный на то же место, стоит
-по тому же пути. Получивший читает `README.linux.md`.
+отказывает, если бандл отладочный, если в нём нет статического helper или
+`lib/saqlume-page` на Qt 6 WebEngine (собирают с его заголовками, абзац выше
+о `saqlume-page`), если окно, его библиотеки или `saqlume-page` просят glibc
+новее 2.34, и если версии окна, helper, имени архива и строк версии всех
+четырёх README расходятся. Внутри — одна папка `saqlume/` без версии: новый
+выпуск, распакованный на то же место, стоит по тому же пути. Получивший читает
+`README.linux.md`.
 
 `--bundle <бандл>` проверяет и пакует бандл, уже собранный, без сборки: так
 проверяют отказы скрипта на испорченной копии.

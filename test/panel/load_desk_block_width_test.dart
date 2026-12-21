@@ -97,9 +97,9 @@ void main() {
     ) async {
       const routine = LoadRunRoutine(
         project: '/nowhere/saqlume',
-        number: 152,
+        key: 'models',
         title: 'Полный уровень моделей и ещё длинный хвост слов',
-        run: '152-19',
+        run: 'models-19',
       );
       final idle = LoadDesk(
         held: false,
@@ -179,11 +179,11 @@ void main() {
                     tasks: const [
                       RoutineTaskSummary(
                         project: '/nowhere/saqlume',
-                        number: 152,
+                        key: 'models',
                         title: 'Полный уровень моделей',
                         status: RoutineStatus.open,
                         runner: RoutineRunner.command,
-                        run: '152-19',
+                        run: 'models-19',
                         lowered: true,
                       ),
                     ],
@@ -221,15 +221,18 @@ void main() {
           );
         }
       }
-      // The task's number is whole on every row, whatever stands after it.
-      final names = find.textContaining('#152').evaluate();
+      // The routine's key is whole on every row, whatever stands after it.
+      final names = find.textContaining('@models').evaluate();
       expect(names, hasLength(8));
       for (final element in names) {
         final paragraph = element.renderObject! as RenderParagraph;
-        final at = paragraph.text.toPlainText().indexOf('#152');
+        final at = paragraph.text.toPlainText().indexOf('@models');
         final box = paragraph
             .getBoxesForSelection(
-              TextSelection(baseOffset: at, extentOffset: at + '#152'.length),
+              TextSelection(
+                baseOffset: at,
+                extentOffset: at + '@models'.length,
+              ),
             )
             .single;
         expect(box.right, lessThanOrEqualTo(paragraph.size.width));

@@ -1578,14 +1578,13 @@ final class AppController extends ChangeNotifier {
         payload: {'project': project},
       );
 
-  /// Starts a run of [project]'s periodic task [number] now, as the
-  /// owner's Run now (task 84). Refusals reach the caller as
-  /// [HelperProtocolException]: `tracker_routine_running`,
-  /// `tracker_routine_not_open`.
-  Future<void> routineRun(String project, int number) =>
+  /// Starts a run of [project]'s routine [key] now, as the owner's Run now
+  /// (task 84). Refusals reach the caller as [HelperProtocolException]:
+  /// `tracker_routine_running`, `tracker_routine_not_open`.
+  Future<void> routineRun(String project, String key) =>
       _client.request<Map<String, Object?>>(
         type: 'routine_run',
-        payload: {'project': project, 'number': number},
+        payload: {'project': project, 'routine': key},
       );
 
   /// Stops the review the app runs of [project]'s task [number], its
@@ -1608,17 +1607,17 @@ final class AppController extends ChangeNotifier {
         payload: {'project': project, 'number': number},
       );
 
-  /// Pauses the run [run] of [project]'s periodic task [number], or lets it
-  /// go on (task 152): shown at once ([routineTasks]), answered once its
+  /// Pauses the run [run] of [project]'s routine [routine], or lets it go
+  /// on (task 152): shown at once ([routineTasks]), answered once its
   /// command stands. Refusals take the mark back and reach the caller:
   /// `cannot_pause` for a run that cannot stand, or is over.
   Future<void> routinePauseRun(
     String project,
-    int number,
+    String routine,
     String run, {
     required bool paused,
   }) async {
-    final key = _routineRunKey(project, number, run);
+    final key = _routineRunKey(project, routine, run);
     _loadPressesAnswered.remove(key)?.call();
     final asked = (paused: paused, at: _clock(), answered: false);
     _routinePausesAsked[key] = asked;
@@ -1628,7 +1627,7 @@ final class AppController extends ChangeNotifier {
         type: 'routine_pause_run',
         payload: {
           'project': project,
-          'number': number,
+          'routine': routine,
           'run': run,
           'paused': paused,
         },
@@ -1647,29 +1646,29 @@ final class AppController extends ChangeNotifier {
     _notify();
   }
 
-  /// Marks the ends [ids] of [project]'s periodic task [number] announced,
-  /// and every one up to [through]: the window showed their banner (task
-  /// 84).
+  /// Marks the ends [ids] of [project]'s routine [key] announced, and every
+  /// one up to [through]: the window showed their banner (task 84).
   Future<void> routineAnnounced(
     String project,
-    int number,
+    String key,
     List<String> ids, {
     String? through,
   }) => _client.request<Map<String, Object?>>(
     type: 'routine_announced',
     payload: {
       'project': project,
-      'number': number,
+      'routine': key,
       'ids': ids,
       'through': ?through,
     },
   );
 
-  /// One task or epic of [project]'s tracker as its folder holds it now.
-  Future<Map<String, Object?>> trackerTask(String project, int number) =>
+  /// One task, epic, release or routine of [project]'s tracker as its
+  /// folder holds it now.
+  Future<Map<String, Object?>> trackerTask(String project, TrackerRef ref) =>
       _client.request<Map<String, Object?>>(
         type: 'tracker_task',
-        payload: {'project': project, 'number': number},
+        payload: {'project': project, ...trackerRefPayload(ref)},
       );
 
   /// A page of [project]'s archive index: the rows from [cursor] (the
@@ -1702,6 +1701,16 @@ final class AppController extends ChangeNotifier {
   ) => _client.request<Map<String, Object?>>(
     type: 'tracker_archived_task',
     payload: {'project': project, 'number': number},
+  );
+
+  /// A closed routine of [project]'s tracker, as its snapshot holds it, with
+  /// its row of the routines' archive and its runs (task 426).
+  Future<Map<String, Object?>> trackerArchivedRoutine(
+    String project,
+    String key,
+  ) => _client.request<Map<String, Object?>>(
+    type: 'tracker_archived_routine',
+    payload: {'project': project, 'routine': key},
   );
 
   /// Makes one change to [project]'s tracker; answers with the list as it
@@ -3447,8 +3456,8 @@ final class AppController extends ChangeNotifier {
   final Map<String, ({bool paused, DateTime at, bool answered})>
   _routinePausesAsked = {};
 
-  static String _routineRunKey(String project, int number, String run) =>
-      '${trackerTabPath(project, number)}@$run';
+  static String _routineRunKey(String project, String routine, String run) =>
+      '${trackerTabPath(project, TrackerRoutineKey(routine))}@$run';
 
   /// What the last press of each key could not do: [loadHoldKey] or a run's
   /// token. It stands until the owner takes it away or presses the same again
@@ -3489,7 +3498,7 @@ final class AppController extends ChangeNotifier {
     final run = task.run;
     if (run == null) return task;
     final asked =
-        _routinePausesAsked[_routineRunKey(task.project, task.number, run)];
+        _routinePausesAsked[_routineRunKey(task.project, task.key, run)];
     if (asked == null || _routinePauseShown(task, paused: asked.paused)) {
       return task;
     }
@@ -3707,8 +3716,7 @@ final class AppController extends ChangeNotifier {
       final task = tasks
           .where(
             (task) => switch (task.run) {
-              final run? =>
-                _routineRunKey(task.project, task.number, run) == key,
+              final run? => _routineRunKey(task.project, task.key, run) == key,
               null => false,
             },
           )
@@ -5320,12 +5328,12 @@ final class AppController extends ChangeNotifier {
       for (final item in list.items) {
         if (item.limits?.over != null && item.waitSince != null) {
           standing.add(
-            '${trackerTabPath(list.project, item.number)}@${item.waitSince}',
+            '${trackerTabPath(list.project, item.ref)}@${item.waitSince}',
           );
         }
         if (!item.timeRanOut) continue;
         final id =
-            '${trackerTabPath(list.project, item.number)}@${item.waitSince}';
+            '${trackerTabPath(list.project, item.ref)}@${item.waitSince}';
         stopped[id] = (list, item);
       }
     }
@@ -5368,7 +5376,7 @@ final class AppController extends ChangeNotifier {
                   limit == null ? limits.worked : limit + limits.extraTime,
                 ),
               ),
-              item: trackerTabPath(list.project, item.number),
+              item: trackerTabPath(list.project, item.ref),
             )
             .catchError((Object _) {
               // The next change of the list tries again.
@@ -5392,7 +5400,7 @@ final class AppController extends ChangeNotifier {
     for (final item in items) {
       final run = item.reviewRun;
       if (run == null || !run.stuck) continue;
-      final tab = trackerTabPath(project, item.number);
+      final tab = trackerTabPath(project, item.ref);
       final id =
           '$_reviewPrefix$tab@${run.id}@${run.since.millisecondsSinceEpoch}';
       stuck.add(id);
@@ -5452,8 +5460,8 @@ final class AppController extends ChangeNotifier {
     final going = <String>{};
     final away = snapshot.presence?.away ?? false;
     for (final task in snapshot.routineTasks) {
-      final tab = trackerTabPath(task.project, task.number);
-      final title = '#${task.number} ${task.title}';
+      final tab = trackerTabPath(task.project, TrackerRoutineKey(task.key));
+      final title = '@${task.key} ${task.title}';
       void post(String id, String body, {void Function()? then}) => unawaited(
         _native
             .postNotification(id: id, title: title, body: body, item: tab)
@@ -5474,7 +5482,7 @@ final class AppController extends ChangeNotifier {
               if (others > 0) words.trackerRoutineAndOthers(others),
             ].join(' '),
             then: () => unawaited(
-              routineAnnounced(task.project, task.number, [
+              routineAnnounced(task.project, task.key, [
                 end.id,
               ], through: task.unannouncedThrough).catchError((Object _) {}),
             ),
@@ -5504,9 +5512,9 @@ final class AppController extends ChangeNotifier {
                   id: id,
                   title: words.routineAsksTitle,
                   body: since == null
-                      ? words.routineAsks(task.number, task.title)
+                      ? words.routineAsks(task.key, task.title)
                       : words.routineAsksSince(
-                          task.number,
+                          task.key,
                           task.title,
                           formatDuration(words, now.difference(since)),
                         ),
@@ -5571,7 +5579,7 @@ final class AppController extends ChangeNotifier {
         type: 'routine_return_answer',
         payload: {
           'project': tab.project,
-          'number': tab.number,
+          ...trackerRefPayload(tab.ref),
           'run': id.substring(mark + _askMark.length),
           'answer': answer.wire,
         },

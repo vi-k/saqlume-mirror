@@ -12,7 +12,8 @@ import '../launch/new_session_rules.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_search.dart' show trackerArchiveMoment;
-import '../tracker/tracker_task_view.dart' show trackerTabItem;
+import '../tracker/tracker_task_view.dart'
+    show trackerTabAnyItem, trackerTabItem;
 import 'centre.dart';
 import 'window_controller.dart';
 import 'window_layout.dart';
@@ -58,12 +59,12 @@ final class TrackerHeldTabs {
   final AppController controller;
   final ConsoleConductor consoles;
 
-  /// Shows the item [number] of [project] at its place in the centre, on its
-  /// tab, as its link `#N` does (`ConsoleLinks.trackerItem`). Not as a press
+  /// Shows the [item] of [project] at its place in the centre, on its tab,
+  /// as its link `#N` or `@key` does (`ConsoleLinks.trackerItem`). Not as a press
   /// on its row (`ConsoleLinks.pressItem`), which would show the session's
   /// Conversation first: the owner on the item would lose it (task 238,
   /// requirement 10).
-  final void Function(String project, int number)? place;
+  final void Function(String project, TrackerRef item)? place;
 
   /// The trackers this has started keeping current.
   final _watched = <String>{};
@@ -126,7 +127,7 @@ final class TrackerHeldTabs {
     // before the centre is there: once at a time (the review of task 125).
     _placing = true;
     try {
-      place?.call(item.project, item.number);
+      place?.call(item.project, item.ref);
       // A file read on the item's page went with it: still read there.
       if (shown.file case final file?
           when window.layout.fileTabs[to]?.files.contains(file) ?? false) {
@@ -155,10 +156,9 @@ final class TrackerHeldTabs {
     _epicsSeen = {
       for (final tabs in window.layout.fileTabs.values)
         for (final path in tabs.files)
-          if (trackerTabOf(path) case final tab?)
+          if (trackerTabOf(path) != null)
             if ((again || !_epicsSeen.containsKey(path)) &&
-                (trackerTabItem(book, path) != null ||
-                    book.archived(tab.project, tab.number) != null))
+                trackerTabAnyItem(book, path) != null)
               path: trackerEpicOf(book, path)
             else if (_epicsSeen.containsKey(path))
               path: _epicsSeen[path],
@@ -174,15 +174,12 @@ final class TrackerHeldTabs {
     final tab = trackerTabOf(path);
     final before = _epicsSeen[path];
     if (tab == null || before == null) return false;
-    if (trackerTabItem(book, path) == null &&
-        book.archived(tab.project, tab.number) == null) {
-      return false;
-    }
+    if (trackerTabAnyItem(book, path) == null) return false;
     if (trackerEpicOf(book, path) == before) return false;
     final tabs = window.layout.fileTabs[key];
     return tabs != null &&
         !tabs.held.contains(path) &&
-        tabs.held.contains(trackerTabPath(tab.project, before));
+        tabs.held.contains(trackerTabPath(tab.project, TrackerNumber(before)));
   }
 
   /// Whether the centre follows an item to [key] by itself: an item's page,
@@ -312,7 +309,9 @@ Set<String> trackerItemsHere(
   bool inEpicHere(String path) {
     final epic = epicOf?.call(path);
     return epic != null &&
-        here.contains(trackerTabPath(trackerTabOf(path)!.project, epic));
+        here.contains(
+          trackerTabPath(trackerTabOf(path)!.project, TrackerNumber(epic)),
+        );
   }
 
   return {
@@ -340,7 +339,7 @@ String trackerPlaceOf(
   if (_heldAt(path, layout, away) case final key?) return key;
   final tab = trackerTabOf(path)!;
   if (trackerEpicOf(book, path) case final epic?) {
-    final epicPath = trackerTabPath(tab.project, epic);
+    final epicPath = trackerTabPath(tab.project, TrackerNumber(epic));
     return _heldAt(epicPath, layout, away) ?? trackerPageKey(epicPath);
   }
   return trackerPageKey(path);
@@ -382,7 +381,7 @@ String trackerNewPlaceOf(
     null => made.epic,
   };
   if (!made.isEpic && epic != null) {
-    final epicPath = trackerTabPath(made.project, epic);
+    final epicPath = trackerTabPath(made.project, TrackerNumber(epic));
     return _heldAt(epicPath, layout, away) ?? trackerPageKey(epicPath);
   }
   return projectPageKey(formatHomePath(made.project, home: home));
@@ -425,9 +424,10 @@ int? trackerEpicOf(TrackerBook? book, String path) {
   if (trackerTabItem(book, path) case final item?) {
     return item.isEpic || item.isRelease ? null : item.epic;
   }
-  final tab = trackerTabOf(path);
-  if (tab == null || book == null) return null;
-  return switch (book.archived(tab.project, tab.number)) {
+  final number = trackerTabOf(path)?.ref.number;
+  final project = trackerTabOf(path)?.project;
+  if (number == null || project == null || book == null) return null;
+  return switch (book.archived(project, number)) {
     final row? when !row.isEpic && !row.isRelease => row.epic,
     _ => null,
   };
@@ -452,10 +452,11 @@ int? trackerEpicOf(TrackerBook? book, String path) {
   final unsure = <String>{};
   for (final list in lists) {
     read.add(list.project);
-    for (final item in list.items) {
+    // A routine's run is held too: its session keeps the routine's tab.
+    for (final item in [...list.items, ...list.routines]) {
       final holder = item.session;
       if (holder == null) continue;
-      final path = trackerTabPath(list.project, item.number);
+      final path = trackerTabPath(list.project, item.ref);
       switch (holderOf(holder)) {
         case (key: final key?):
           (byRow[key] ??= []).add((item: item, path: path));

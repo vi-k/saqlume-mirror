@@ -268,11 +268,12 @@ void main() {
     expect(find.text('Network'), findsWidgets);
   });
 
-  /// Task 421: on Linux the window draws neither chart, so the choices
-  /// offer neither; the layout keeps them, and a row that names one reads
-  /// as none, without the error of a value no item carries.
-  testWidgets('on Linux the chart choices offer no lid and no network, and '
-      'the default layout reads as none there', (tester) async {
+  /// Task 421: on Linux the window draws no lid's chart, so the choices
+  /// offer none; the layout keeps it, and a row that names it reads as none,
+  /// without the error of a value no item carries. Task 433: the network's
+  /// chart is drawn there, so it is offered and named.
+  testWidgets('on Linux the chart choices offer the network but no lid, and '
+      'the lid of the default layout reads as none there', (tester) async {
     debugKeysSystem = PlacesSystem.linux;
     addTearDown(() => debugKeysSystem = null);
     final opened = await openSettings(tester);
@@ -290,16 +291,15 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const Key('chart-choice-charts2-left')),
-        matching: find.text(words.compactChartNone),
+        matching: find.text('Network'),
       ),
       findsOneWidget,
     );
     expect(find.text('Lid and screen'), findsNothing);
-    expect(find.text('Network'), findsNothing);
     await tester.tap(dropdown);
     await tester.pumpAndSettle();
     expect(find.text('Lid and screen'), findsNothing);
-    expect(find.text('Network'), findsNothing);
+    expect(find.text('Network'), findsWidgets);
     expect(find.text('Heat'), findsWidgets);
     expect(
       chartRow(opened.window, 'charts3').charts,

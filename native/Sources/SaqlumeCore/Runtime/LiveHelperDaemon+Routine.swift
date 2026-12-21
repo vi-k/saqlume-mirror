@@ -34,6 +34,16 @@ extension LiveHelperDaemon {
             .deletingLastPathComponent + "/" + RoutineCommandRunner.rootName
     }
 
+    /// The prints of the routines' commands, made on first use.
+    func routinePrints() -> RoutinePrints {
+        if let made = trackerState.routinePrints { return made }
+        let base = baseDirectory
+        let prints = RoutinePrints(
+            url: Self.routinePrintsURL(in: base), formerURL: Self.formerRoutinePrintsURL(in: base))
+        trackerState.routinePrints = prints
+        return prints
+    }
+
     /// The desk, made on first use; none after the helper stopped.
     func routineDesk() -> RoutineDesk? {
         if let made = trackerState.routine { return made }
@@ -56,8 +66,7 @@ extension LiveHelperDaemon {
                 launch: { [weak self] order in await self?.askWindowToLaunch(order) },
                 end: { [weak self] order in await self?.endRoutineSession(order) ?? false },
                 say: { [weak self] order in await self?.askWindowToSay(order) ?? false }),
-            prints: RoutinePrints(
-                url: Self.routinePrintsURL(in: base), formerURL: Self.formerRoutinePrintsURL(in: base)),
+            prints: routinePrints(),
             clock: dependencies.clock, monotonic: dependencies.monotonicClock,
             zone: dependencies.timeZone, ready: { [weak self] in await self?.initialHookSetup?.value })
         trackerState.routine = desk
@@ -75,9 +84,43 @@ extension LiveHelperDaemon {
     /// (task 357).
     func readRoutineTasks() async {
         guard let desk = routineDesk() else { return }
-        await desk.refresh(projects: Set(trackerState.desks.keys).union(trackerState.projects))
+        let projects = Set(trackerState.desks.keys).union(trackerState.projects)
+        // Routines of a number move apart before their pointer is read and
+        // their commands taken up: the lazy preparation of a tracker would
+        // come later (task 426, «Когда»).
+        await desk.setAwaitingMove(await moveRoutinesApart(in: projects))
+        await desk.refresh(projects: projects)
         await desk.adopt()
         await noteRoutineSummary()
+    }
+
+    /// Prepares the tracker of each of [projects] that may hold a routine of
+    /// a number (`TrackerDesk.mayHoldFormerRoutines`), which moves them
+    /// apart; answers those whose move did not go.
+    func moveRoutinesApart(in projects: Set<String>) async -> Set<String> {
+        var waiting = Set<String>()
+        for project in projects.sorted() where TrackerDesk.mayHoldFormerRoutines(project: project) {
+            guard let tracker = try? sessionTrackerDesk(project: project) else {
+                waiting.insert(project)
+                continue
+            }
+            await tracker.ready()
+            trackerState.movedRoutines[project] = await tracker.movedRoutines
+            if await tracker.formerRoutinesLeft() { waiting.insert(project) }
+        }
+        return waiting
+    }
+
+    /// The move of the projects that wait for it tried again; a project done
+    /// is read and its commands taken up as at the start.
+    private func retryRoutineMove(_ desk: RoutineDesk) async {
+        let waiting = await desk.awaitingMove
+        guard !waiting.isEmpty else { return }
+        let left = await moveRoutinesApart(in: waiting)
+        guard left != waiting else { return }
+        await desk.setAwaitingMove(left)
+        for project in waiting.subtracting(left).sorted() { await desk.refresh(project: project) }
+        await desk.adopt()
     }
 
     /// The pointer of [project] read anew after its tracker changed.
@@ -96,6 +139,7 @@ extension LiveHelperDaemon {
     /// The tick of the periodic tasks, from the cycle.
     func tickRoutineTasks() async {
         guard let desk = trackerState.routine else { return }
+        await retryRoutineMove(desk)
         let facts = await routineTickFacts()
         guard await desk.tick(facts) else { return }
         await noteRoutineSummary()
@@ -201,7 +245,7 @@ extension LiveHelperDaemon {
     func askWindowToLaunch(_ order: RoutineLaunch) async -> RoutineWhy? {
         guard let appCalls = socket?.appCalls else { return nil }
         var arguments: [String: JSONValue] = [
-            "project": .string(order.project), "number": .number(Double(order.number)),
+            "project": .string(order.project), "routine": .string(order.routineKey.value),
             "run": .string(order.run), "agent": .string(order.agent), "prompt": .string(order.prompt),
         ]
         arguments["login"] = order.login.map(JSONValue.string) ?? .null
@@ -226,9 +270,14 @@ extension LiveHelperDaemon {
     func askWindowToSay(_ order: RoutineSay) async -> Bool {
         guard let appCalls = socket?.appCalls else { return false }
         var arguments: [String: JSONValue] = [
-            "project": .string(order.project), "number": .number(Double(order.number)),
-            "run": .string(order.run), "holder": .string(order.holder), "text": .string(order.text),
+            "project": .string(order.project), "run": .string(order.run), "holder": .string(order.holder),
+            "text": .string(order.text),
         ]
+        // A routine's run by its key, a review's by its task (task 426).
+        switch order.owner {
+        case let .routine(key): arguments["routine"] = .string(key.value)
+        case let .task(number): arguments["number"] = .number(Double(number))
+        }
         if let process = order.process { arguments["process"] = Self.processObject(process) }
         return (try? await appCalls.call("routine_say", arguments: arguments, timeout: Self.routineCallTimeout)) != nil
     }
@@ -271,7 +320,7 @@ extension LiveHelperDaemon {
     private func endRoutineProcess(_ order: RoutineSessionEnd) async -> Bool {
         if await routineWindowOpen(), let appCalls = socket?.appCalls {
             var arguments: [String: JSONValue] = [
-                "project": .string(order.project), "number": .number(Double(order.number)),
+                "project": .string(order.project), "routine": .string(order.routineKey.value),
                 "run": .string(order.run), "holder": .string(order.holder), "idle": .bool(order.idle),
             ]
             if let process = order.process { arguments["process"] = Self.processObject(process) }
@@ -294,18 +343,21 @@ extension LiveHelperDaemon {
     /// The owner's Run now, from the window; from any other of the owner's
     /// processes — `saqlume-run-routine` in a script or a git hook — a
     /// trigger, as a session's `run_routine` is, and only of an open task.
-    func routineRun(project: String, number: Int, context: RequestContext) async throws -> HelperRouteResponse {
+    func routineRun(project: String, routine number: RoutineKey, context: RequestContext) async throws
+        -> HelperRouteResponse
+    {
         let owner = try await passesOwnersLocks(context)
         let desk = try await trackerDesk(for: project)
         let key = await desk.index().project
-        guard let item = await desk.index().item(number) else { throw TrackerRefusal.noSuchItem(number) }
-        guard let state = item.routine else { throw TrackerRefusal.notRoutine(number) }
+        guard let item = await desk.index().routine(number), let state = item.routine else {
+            throw TrackerRefusal.notRoutine(number)
+        }
         guard let routine = routineDesk() else { throw LiveHelperDaemonError.stageUnavailable }
         await routine.refresh(project: key)
         guard !state.isRunning else { throw TrackerRefusal.routineRunning(number) }
         guard owner || state.status == .open else { throw TrackerRefusal.routineNotOpen(number) }
         guard await routine.startNow(
-            project: key, number: number, by: owner ? .owner : .trigger, windowOpen: await routineWindowOpen())
+            project: key, routineKey: number, by: owner ? .owner : .trigger, windowOpen: await routineWindowOpen())
         else { throw owner ? TrackerRefusal.routineClosed(number) : TrackerRefusal.routineNotOpen(number) }
         await noteRoutineSummary()
         return HelperRouteResponse(type: "routine_run", payload: [:])
@@ -313,11 +365,11 @@ extension LiveHelperDaemon {
 
     /// The window announced ends of a periodic task.
     func routineAnnounced(
-        project: String, number: Int, ids: [String], through: String? = nil, context: RequestContext
+        project: String, routine: RoutineKey, ids: [String], through: String? = nil, context: RequestContext
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
         let desk = try await trackerDesk(for: project)
-        _ = try await desk.apply(.routine(number: number, change: .announced(ids, through: through)))
+        _ = try await desk.apply(.routine(key: routine, change: .announced(ids, through: through)))
         return HelperRouteResponse(type: "routine_announced", payload: [:])
     }
 
@@ -326,11 +378,11 @@ extension LiveHelperDaemon {
     /// now rather than at the next tick.
     func noteRoutineOwnersChange(_ change: TrackerChange, desk: TrackerDesk, project: String) async {
         switch change {
-        case let .addRoutine(_, _, settings, _, _):
-            guard let number = await desk.lastMade else { return }
-            await routineDesk()?.saved(project: project, number: number, settings: settings)
+        case let .addRoutine(text, _, _, settings):
+            guard let key = RoutineKey(text) else { return }
+            await routineDesk()?.saved(project: project, routineKey: key, settings: settings)
         case let .routine(number, .settings(settings, allowing)):
-            await routineDesk()?.saved(project: project, number: number, settings: settings, allowing: allowing)
+            await routineDesk()?.saved(project: project, routineKey: number, settings: settings, allowing: allowing)
         case let .decideEdit(number, edit, .accept, _, allowing):
             guard let routineDesk = routineDesk() else { break }
             // The press on an edit of the runner, the command or the script
@@ -341,16 +393,16 @@ extension LiveHelperDaemon {
                let doc = try? await desk.routineDocument(number).doc, let settings = RoutineSettings(doc) {
                 // No script is none: the print the folder's lack gives.
                 let shown = settings.runner == .agent ? nil : allowing.flatMap { $0.isEmpty ? nil : $0 }
-                await routineDesk.saved(project: project, number: number, settings: settings, allowing: shown)
+                await routineDesk.saved(project: project, routineKey: number, settings: settings, allowing: shown)
             } else {
-                await routineDesk.rearm(project: project, number: number)
+                await routineDesk.rearm(project: project, routineKey: number)
             }
         case let .routine(number, .onceAt):
             // A new moment leaves the print as it was (task 393): only the
             // schedule is read again.
-            await routineDesk()?.rearm(project: project, number: number)
+            await routineDesk()?.rearm(project: project, routineKey: number)
         case let .routine(number, .close):
-            await routineDesk()?.decideNow(project: project, number: number, facts: await routineTickFacts())
+            await routineDesk()?.decideNow(project: project, routineKey: number, facts: await routineTickFacts())
         default:
             return
         }
@@ -381,33 +433,22 @@ extension LiveHelperDaemon {
         Ask the owner nothing else: the owner reads the history.
         """
 
-    /// Whether [number] is a periodic task of the caller's tracker. A
-    /// caller outside a session or a tracker is not: the task's path
-    /// refuses it as it refuses any.
-    func isRoutineTask(_ number: Int, context: RequestContext) async throws -> Bool {
-        guard (try? await trackerAgent(context)) != nil, let place = try? await agentTrackerDesk(context) else {
-            return false
-        }
-        return place.index.item(number)?.isRoutine == true
-    }
-
     /// `take_task` of a periodic task: the session takes the run the
     /// helper started for it, waiting in `launching`; nothing else.
-    func takeRoutine(_ number: Int, context: RequestContext) async throws -> HelperRouteResponse {
+    func takeRoutine(_ number: RoutineKey, context: RequestContext) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
-        guard let item = place.index.item(number), let routine = item.routine else {
-            throw TrackerRefusal.noSuchItem(number)
+        guard let item = place.index.routine(number), let routine = item.routine else {
+            throw TrackerRefusal.notRoutine(number)
         }
         guard let run = routine.run, routine.phase == .launching, item.session == nil else {
             throw TrackerRefusal.routineNotRunning(number)
         }
         _ = try await place.desk.apply(.routine(
-            number: number, change: .took(run: run, holder: agent.holder, process: agent.process)))
+            key: number, change: .took(run: run, holder: agent.holder, process: agent.process)))
         await noteRoutineChange(project: place.index.project)
         var payload: [String: JSONValue] = [
-            "number": .number(Double(number)), "run": .string(run),
-            "routine": .bool(true), "stage_text": .string(Self.routineRunRules),
+            "routine": .string(number.value), "run": .string(run), "stage_text": .string(Self.routineRunRules),
         ]
         // A run its command handed over: what the command found and its
         // log, for the session to start from.
@@ -419,7 +460,7 @@ extension LiveHelperDaemon {
             payload["command_report"] = .string(report.report)
             let path = RoutineCommandRunner(
                 root: Self.routineLogs(baseDirectory: baseDirectory), path: trackerState.terminalPath
-            ).log(project: project, number: number, id: run)
+            ).log(project: project, owner: number.value, id: run)
             if FileManager.default.fileExists(atPath: path) { payload["command_log"] = .string(path) }
         }
         return HelperRouteResponse(type: "tracker_taken", payload: payload)
@@ -427,13 +468,13 @@ extension LiveHelperDaemon {
 
     /// `finish_run`: the holder of a run ends it.
     func finishRun(
-        _ number: Int, outcome: RoutineOutcome, report: String, details: String?, state: Data?, next: Date?,
+        _ number: RoutineKey, outcome: RoutineOutcome, report: String, details: String?, state: Data?, next: Date?,
         nextReason: String?, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
-        guard let item = place.index.item(number), let routine = item.routine else {
-            throw TrackerRefusal.noSuchItem(number)
+        guard let item = place.index.routine(number), let routine = item.routine else {
+            throw TrackerRefusal.notRoutine(number)
         }
         guard let run = routine.run, routine.phase == .agent,
             item.session?.lowercased() == agent.holder.lowercased()
@@ -443,11 +484,11 @@ extension LiveHelperDaemon {
         var log: String?
         let runner = RoutineCommandRunner(
             root: Self.routineLogs(baseDirectory: baseDirectory), path: trackerState.terminalPath)
-        let path = runner.log(project: project, number: number, id: run)
+        let path = runner.log(project: project, owner: number.value, id: run)
         if let details, !details.isEmpty {
             Self.appendDetails(details, to: path)
             // A session's logs are kept as a command's are, the newest few.
-            runner.prune(project: project, number: number)
+            runner.prune(project: project, owner: number.value)
         }
         if FileManager.default.fileExists(atPath: path) { log = run }
         let end = RoutineEnd(
@@ -455,10 +496,10 @@ extension LiveHelperDaemon {
             session: agent.holder, log: log, next: next,
             nextReason: nextReason.map { RoutineFormat.line($0, limit: RoutineFormat.reasonLimit) },
             at: dependencies.clock())
-        _ = try await desk.sessionFinished(project: project, number: number, run: run, end: end, state: state)
+        _ = try await desk.sessionFinished(project: project, routineKey: number, run: run, end: end, state: state)
         await noteRoutineSummary()
         return HelperRouteResponse(type: "routine_finished", payload: [
-            "number": .number(Double(number)), "run": .string(run),
+            "routine": .string(number.value), "run": .string(run),
         ])
     }
 
@@ -479,20 +520,22 @@ extension LiveHelperDaemon {
     }
 
     /// `run_routine`: a session triggers a run of an open periodic task.
-    func runRoutine(_ number: Int, context: RequestContext) async throws -> HelperRouteResponse {
+    func runRoutine(_ number: RoutineKey, context: RequestContext) async throws -> HelperRouteResponse {
         _ = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
-        guard let item = place.index.item(number) else { throw TrackerRefusal.noSuchItem(number) }
-        guard let routine = item.routine else { throw TrackerRefusal.notRoutine(number) }
+        guard let item = place.index.routine(number), let routine = item.routine else {
+            throw TrackerRefusal.notRoutine(number)
+        }
         guard !routine.isRunning else { throw TrackerRefusal.routineRunning(number) }
         guard routine.status == .open else { throw TrackerRefusal.routineNotOpen(number) }
         guard let desk = routineDesk() else { throw LiveHelperDaemonError.stageUnavailable }
         let project = place.index.project
         await desk.refresh(project: project)
-        guard await desk.startNow(project: project, number: number, by: .trigger, windowOpen: await routineWindowOpen())
+        guard await desk.startNow(
+            project: project, routineKey: number, by: .trigger, windowOpen: await routineWindowOpen())
         else { throw TrackerRefusal.routineRunning(number) }
         await noteRoutineSummary()
-        return HelperRouteResponse(type: "routine_run", payload: ["number": .number(Double(number))])
+        return HelperRouteResponse(type: "routine_run", payload: ["routine": .string(number.value)])
     }
 }
 
@@ -527,8 +570,10 @@ extension LiveHelperDaemon {
             .flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
         fields["state"] = state ?? .null
         fields["runs"] = routineRuns(in: folder, shown: shown)
-        let open = index.items.filter { $0.routineOrigin == item.number }.map { compact($0, in: index) }
-        let archived = (index.archive?.rows ?? []).filter { $0.routine == item.number }.map(archiveRowObject)
+        let open = index.items.filter { $0.routineOrigin != nil && $0.routineOrigin == item.routineKey }
+            .map { compact($0, in: index) }
+        let archived = (index.archive?.rows ?? []).filter { $0.routine != nil && $0.routine == item.routineKey }
+            .map(archiveRowObject)
         fields["added_tasks"] = .array(open + archived)
         return fields
     }
@@ -548,13 +593,13 @@ extension LiveHelperDaemon {
     /// [runs] as a tab is told them: each with `log_path`, where its log
     /// is, for the tab to open it as a file; none for a log gone. The logs
     /// are the helper's, kept by project and number, open or closed.
-    func routineRunsWithLogs(_ runs: JSONValue, project: String, number: Int) -> JSONValue {
+    func routineRunsWithLogs(_ runs: JSONValue, project: String, routine: RoutineKey) -> JSONValue {
         guard case let .array(lines) = runs else { return runs }
         let logs = RoutineCommandRunner(
             root: Self.routineLogs(baseDirectory: baseDirectory), path: trackerState.terminalPath)
         return .array(lines.map { run in
             guard case var .object(line) = run, case let .string(id)? = line["log"] else { return run }
-            let path = logs.log(project: project, number: number, id: id)
+            let path = logs.log(project: project, owner: routine.value, id: id)
             if FileManager.default.fileExists(atPath: path) { line["log_path"] = .string(path) }
             return .object(line)
         })
@@ -642,6 +687,54 @@ extension LiveHelperDaemon {
             }
             await desk.setTreesStopped { await wiring.desk?.treesStopped($0) }
             await desk.setRunBinary(self.foundation?.hookManager.runURL.path)
+        }
+    }
+}
+
+// MARK: - A run begun before the move apart (task 426)
+
+extension LiveHelperDaemon {
+    /// The live routine whose run going began under number [number] before
+    /// the move apart, when no task has that number: a session launched then
+    /// takes it by the number its prompt named («Идущий запуск»).
+    func formerRoutine(_ number: Int, context: RequestContext) async throws -> RoutineKey? {
+        guard let place = try? await agentTrackerDesk(context), place.index.item(number) == nil else { return nil }
+        return place.index.routines.sorted.first { item in
+            item.routine?.run.flatMap(RoutineFormat.runBase) == String(number)
+        }?.routineKey
+    }
+
+    /// [target], or the routine [formerRoutine] finds for its number.
+    func formerTarget(_ target: TrackerTarget, context: RequestContext) async throws -> TrackerTarget {
+        guard case let .task(number) = target, let key = try await formerRoutine(number, context: context) else {
+            return target
+        }
+        return .routine(key)
+    }
+
+    /// The routine `add_task` names, if any (`routineKey`).
+    func addedFor(_ name: RoutineName?, context: RequestContext) async throws -> RoutineKey? {
+        guard let name else { return nil }
+        return try await routineKey(name, context: context)
+    }
+
+    /// The routine a session names: its key, or the number the routine of
+    /// the run it holds had before the move apart. Any other number is told
+    /// to go by key, with the key of the run it holds when it holds one.
+    func routineKey(_ name: RoutineName, context: RequestContext) async throws -> RoutineKey {
+        switch name {
+        case let .key(key):
+            return key
+        case let .number(number):
+            let agent = try await trackerAgent(context)
+            let place = try await agentTrackerDesk(context)
+            let held = place.index.routines.sorted.filter { $0.session?.lowercased() == agent.holder.lowercased() }
+            if let item = held.first(where: { $0.routine?.run.flatMap(RoutineFormat.runBase) == String(number) }),
+                let key = item.routineKey
+            {
+                return key
+            }
+            throw TrackerRefusal.routineByKey(held.first?.routineKey)
         }
     }
 }

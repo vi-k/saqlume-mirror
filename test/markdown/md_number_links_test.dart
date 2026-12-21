@@ -10,8 +10,10 @@ import 'package:saqlume/markdown/md_layout.dart';
 /// of task 159).
 void main() {
   const known = {3, 12};
+  const routines = {'check-mail', 'whats-new'};
   final numbers = MdNumberLinks(
     (number) => known.contains(number) ? 'task:$number' : null,
+    routine: (key) => routines.contains(key) ? 'routine:$key' : null,
     key: known,
   );
 
@@ -254,5 +256,45 @@ void main() {
       MdNumberLinks((_) => null, key: 1),
       isNot(MdNumberLinks((_) => null, key: 2)),
     );
+  });
+
+  // Task 426: a routine's key written `@check-mail`.
+  group('a routine\'s key', () {
+    test('becomes a link to its routine, in the order written', () {
+      expect(links('see @check-mail now'), [
+        '@check-mail → routine:check-mail',
+      ]);
+      expect(links('#12 and @whats-new.'), [
+        '#12 → task:12',
+        '@whats-new → routine:whats-new',
+      ]);
+      expect(links('(@check-mail), «@whats-new»'), [
+        '@check-mail → routine:check-mail',
+        '@whats-new → routine:whats-new',
+      ]);
+      expect(links('**@check-mail**'), ['@check-mail → routine:check-mail']);
+    });
+
+    test('a key the tracker has not, an @-word, mail and a path stay '
+        'words', () {
+      expect(links('ask @claude and @here'), isEmpty);
+      expect(links('write to me@check-mail.com'), isEmpty);
+      expect(links('me@check-mail'), isEmpty);
+      expect(links('~/dev/@check-mail/a'), isEmpty);
+      expect(links('@check-mail/a'), isEmpty);
+      expect(links('@check-mail.com'), isEmpty);
+      expect(links('@check-mailer'), isEmpty);
+      expect(links('@check-mail-2'), isEmpty);
+      expect(links('`@check-mail`'), isEmpty);
+      expect(links('[x](@check-mail)'), ['x → @check-mail']);
+    });
+
+    test('a page told of no routines links none', () {
+      final doc = MdDoc.parse(
+        'see @check-mail',
+        numbers: MdNumberLinks((_) => null, key: 1),
+      );
+      expect([for (final run in mdRuns(doc, 0)) run.target], [null]);
+    });
   });
 }

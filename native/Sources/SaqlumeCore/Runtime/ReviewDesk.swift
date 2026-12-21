@@ -39,8 +39,9 @@ struct ReviewPort: Sendable {
 protocol ReviewCommandPort: RoutineCommandPort {
     /// The folder of every project's runs.
     var root: String { get }
-    /// The folder of task [number]'s runs in [project].
-    func folder(project: String, number: Int) -> String
+    /// The folder of [owner]'s runs in [project]: a reviewed task's
+    /// number.
+    func folder(project: String, owner: String) -> String
 }
 
 extension RoutineCommandRunner: ReviewCommandPort {}
@@ -178,7 +179,7 @@ actor ReviewDesk {
         guard let agent = run.agent, going[key] == nil, unwritten[key] == nil, !starting.contains(key) else { return }
         starting.insert(key)
         defer { starting.remove(key) }
-        let folder = commands.folder(project: project, number: work.number) + "/" + Self.folderPrefix + run.id
+        let folder = commands.folder(project: project, owner: String(work.number)) + "/" + Self.folderPrefix + run.id
         let source: ReviewSource = work.commit.flatMap { commit in
             ProjectGit.root(of: project).map { ReviewSource.clone(repository: $0, commit: commit) }
         } ?? .folder(project)
@@ -212,7 +213,7 @@ actor ReviewDesk {
             return
         }
         var command = RoutineCommandOrder(
-            project: project, number: work.number, id: run.id, command: ReviewCommands.command(order),
+            project: project, owner: .task(work.number), id: run.id, command: ReviewCommands.command(order),
             title: "review of task \(work.number)")
         command.runBinary = port.runBinary()
         command.environment = ReviewCommands.environment(order)
@@ -379,7 +380,7 @@ actor ReviewDesk {
 
     /// The program's folders go: the runner's and its own.
     private func clean(_ program: Going) {
-        commands.forget(project: program.project, number: program.number, id: program.run.id)
+        commands.forget(project: program.project, owner: String(program.number), id: program.run.id)
         if !program.order.folder.isEmpty { try? FileManager.default.removeItem(atPath: program.order.folder) }
     }
 
@@ -423,23 +424,26 @@ actor ReviewDesk {
     /// its folders go.
     func adopt() async {
         for order in commands.kept() {
+            // A review's order names its task: by `task` since task 426, by
+            // `number` before.
+            guard let number = order.task ?? order.number else { continue }
             let key = RunKey(project: order.project, run: order.id)
-            let work = try? await trackers(order.project).reviewWork(order.number)
+            let work = try? await trackers(order.project).reviewWork(number)
             let run = work?.run
-            let folder = commands.folder(project: order.project, number: order.number) + "/" + Self.folderPrefix
+            let folder = commands.folder(project: order.project, owner: String(number)) + "/" + Self.folderPrefix
                 + order.id
             guard let run, run.id == order.id, run.goes, let agent = run.agent else {
                 if let started = commands.going(order), let identity = started.identity { commands.stop(identity) }
-                commands.forget(project: order.project, number: order.number, id: order.id)
+                commands.forget(project: order.project, owner: String(number), id: order.id)
                 try? FileManager.default.removeItem(atPath: folder)
                 continue
             }
             let program = Going(
-                project: order.project, number: order.number, run: run,
+                project: order.project, number: number, run: run,
                 order: ReviewCommandOrder(agent: agent, folder: folder, source: .folder(order.project), brief: ""),
                 identity: nil, holder: work?.holder, since: monotonic(), wall: clock())
             switch commands.adopt(order, ended: { [weak self] result in
-                Task { await self?.ended(key, number: order.number, result: result) }
+                Task { await self?.ended(key, number: number, result: result) }
             }) {
             case .going(let started, _):
                 going[key] = Going(
@@ -448,7 +452,7 @@ actor ReviewDesk {
             case .ended(let result, _):
                 await settle(program, result: result, timedOut: false)
             }
-            pointer[order.project, default: []].insert(order.number)
+            pointer[order.project, default: []].insert(number)
         }
         sweep()
     }
@@ -472,7 +476,7 @@ actor ReviewDesk {
     /// Where the programs of run [id] of task [number]'s review write: one
     /// log for its every program, kept after it as a routine's is.
     nonisolated func log(project: String, number: Int, id: String) -> String {
-        commands.folder(project: project, number: number) + "/\(id).log"
+        commands.folder(project: project, owner: String(number)) + "/\(id).log"
     }
 
     // MARK: - The owner

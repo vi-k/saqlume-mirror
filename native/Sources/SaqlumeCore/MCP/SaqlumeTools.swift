@@ -458,7 +458,21 @@ enum SaqlumeTools {
             "feed": .object([
                 "type": .string("boolean"),
                 "description": .string(
-                    "With task, a routine's whole conversation; without it, its last 10 entries."),
+                    "With routine, its whole conversation; without it, its last 10 entries."),
+            ]),
+            "routine": .object([
+                "type": .string("string"),
+                "pattern": .string("^[a-z][a-z0-9-]{1,39}$"),
+                "description": .string(
+                    "A routine's key: its rule, memory, runs, conversation and the tasks its runs added; a "
+                        + "closed one from the archive of routines."),
+            ]),
+            "routine_archive": .object([
+                "type": .string("string"),
+                "maxLength": .number(1024),
+                "description": .string(
+                    "Words of a closed routine's key or title: the rows of the archive of routines that "
+                        + "match. An empty string lists the newest."),
             ]),
         ],
         alwaysLoad: true
@@ -662,7 +676,7 @@ enum SaqlumeTools {
         "propose_edit",
         "Proposes an edit of a routine: its title, its whole text, settings or its script. Only the "
             + "owner changes a routine; the edit waits for their Accept or Reject in its feed, and a newer "
-            + "edit of the same task replaces the one waiting. Ask a fresh agent, not you, to judge it first, as "
+            + "edit of the same routine replaces the one waiting. Ask a fresh agent, not you, to judge it first, as "
             + "for offer_task: verdict and recommend are required (tracker_no_verdict). Words the owner gave "
             + "you for it go as they gave them; what the judge would add to them is an edit of its own, proposed "
             + "once the owner decided this one (the trial of task 334). Give base, the task's "
@@ -671,11 +685,7 @@ enum SaqlumeTools {
             + "accepted only by the owner's Allow in the task's tab. Any session may propose one, and a run of "
             + "the task too: end the run found then. The owner's decision comes to your console while you live.",
         properties: [
-            "task": .object([
-                "type": .string("integer"),
-                "minimum": .number(1),
-                "description": .string("The routine's number."),
-            ]),
+            "routine": routineKeyField,
             "reason": .object([
                 "type": .string("string"),
                 "minLength": .number(1),
@@ -725,7 +735,7 @@ enum SaqlumeTools {
                 "description": .string("The whole new script, run.sh, run by the command."),
             ]),
         ],
-        required: ["task", "reason", "verdict", "recommend"]
+        required: ["routine", "reason", "verdict", "recommend"]
     )
 
     /// `set_edit`: a session decides an edit of a routine on the
@@ -738,11 +748,7 @@ enum SaqlumeTools {
             + "accepts (tracker_routine_edit_needs_press); a rejection on their words goes. An edit of a task "
             + "changed since it was written can only be rejected (tracker_routine_edit_stale).",
         properties: [
-            "task": .object([
-                "type": .string("integer"),
-                "minimum": .number(1),
-                "description": .string("The routine's number."),
-            ]),
+            "routine": routineKeyField,
             "edit": .object([
                 "type": .string("integer"),
                 "minimum": .number(1),
@@ -759,7 +765,7 @@ enum SaqlumeTools {
                 "description": .string("The owner's words that decide it, copied as they wrote them."),
             ]),
         ],
-        required: ["task", "edit", "decision", "quote"]
+        required: ["routine", "edit", "decision", "quote"]
     )
 
     private static let finishRunTool = tool(
@@ -775,7 +781,7 @@ enum SaqlumeTools {
             + "are the helper's to note: there is no failed. Only the session holding the run may end "
             + "it (tracker_routine_not_running).",
         properties: [
-            "task": taskNumber,
+            "routine": routineKeyField,
             "outcome": .object([
                 "type": .string("string"), "enum": .array(["nothing", "found", "stopped"].map(JSONValue.string)),
             ]),
@@ -788,7 +794,7 @@ enum SaqlumeTools {
             ]),
             "next_reason": .object(["type": .string("string"), "maxLength": .number(1024)]),
         ],
-        required: ["task", "outcome", "report"]
+        required: ["routine", "outcome", "report"]
     )
 
     private static let runRoutineTool = tool(
@@ -797,9 +803,18 @@ enum SaqlumeTools {
             + "routine's own text asks to trigger it. A run going on is refused "
             + "(tracker_routine_running); a paused, stopped or closed task too "
             + "(tracker_routine_not_open).",
-        properties: ["task": taskNumber],
-        required: ["task"]
+        properties: ["routine": routineKeyField],
+        required: ["routine"]
     )
+
+    /// A routine's key (task 426): its address, apart from the tasks'
+    /// numbers.
+    static let routineKeyField: JSONValue = .object([
+        "type": .string("string"),
+        "pattern": .string("^[a-z][a-z0-9-]{1,39}$"),
+        "description": .string(
+            "A routine's key, as describe_tracker lists it under routines: @models-full is models-full."),
+    ])
 
     private static let releaseNumber: JSONValue = .object([
         "type": .string("integer"),
@@ -850,6 +865,7 @@ enum SaqlumeTools {
                 "description": .string("An epic's number."),
             ]),
             "release": releaseNumber,
+            "routine": routineKeyField,
             "text": .object([
                 "type": .string("string"),
                 "minLength": .number(1),
@@ -880,7 +896,7 @@ enum SaqlumeTools {
             + "wants fixed here (fix) is yours to do before you hand the task over, a question answered "
             + "carries their answer. Each carries recommend and reason when they were named, and a finding "
             + "verdict, what its judge found, when it has one.",
-        properties: ["task": taskNumber, "epic": epicNumber, "slug": slugField]
+        properties: ["task": taskNumber, "epic": epicNumber, "slug": slugField, "routine": routineKeyField]
     )
 
     private static let setTaskTool = tool(
@@ -1462,11 +1478,11 @@ enum SaqlumeTools {
                         + "with deferred: true and with project."),
             ]),
             "routine": .object([
-                "type": .string("integer"),
-                "minimum": .number(1),
+                "type": .string("string"),
+                "pattern": .string("^[a-z][a-z0-9-]{1,39}$"),
                 "description": .string(
-                    "The routine whose run you hold, when its run found this task: its runs see "
-                        + "the tasks they added, and check them before adding another."),
+                    "The key of the routine whose run you hold, when its run found this task: its runs "
+                        + "see the tasks they added, and check them before adding another."),
             ]),
             "schedule": .object([
                 "type": .string("object"),
@@ -1474,6 +1490,13 @@ enum SaqlumeTools {
                     "Makes the task a routine with these settings, on the owner's words in quote. Its "
                         + "text tells a session of a run what to do."),
                 "properties": .object([
+                    "key": .object([
+                        "type": .string("string"),
+                        "pattern": .string("^[a-z][a-z0-9-]{1,39}$"),
+                        "description": .string(
+                            "The routine's key, its address: 2 to 40 lowercase letters, digits and dashes, "
+                                + "beginning with a letter, as check-mail; not one a routine has or had."),
+                    ]),
                     "rule": .object([
                         "type": .string("string"),
                         "description": .string(
@@ -1800,6 +1823,7 @@ enum SaqlumeTools {
             + "is still a file of this project.",
         properties: [
             "task": taskNumber,
+            "routine": routineKeyField,
             "project": .object([
                 "type": .string("string"),
                 "description": .string(
@@ -2119,6 +2143,45 @@ enum SaqlumeTools {
                 case var .object(schema)? = listed["inputSchema"]
             else { return tool }
             schema["required"] = .array([.string("task"), .string("epic")])
+            listed["inputSchema"] = .object(schema)
+            return .object(listed)
+        }
+    }
+
+    /// [tools] for a helper from before task 426 (`TrackerFields.routines`),
+    /// which names a routine by its number: `task` again on the tools only of
+    /// routines and on `add_task`'s `routine`; no `routine` elsewhere, no
+    /// `routine_archive`, no `schedule.key`.
+    static func beforeRoutineKeys(_ tools: [JSONValue]) -> [JSONValue] {
+        let byNumber: Set = ["finish_run", "run_routine", "propose_edit", "set_edit"]
+        return tools.map { tool in
+            guard case var .object(listed) = tool, case let .string(name)? = listed["name"],
+                case var .object(schema)? = listed["inputSchema"],
+                case var .object(properties)? = schema["properties"], properties["routine"] != nil
+            else { return tool }
+            if byNumber.contains(name) {
+                properties["routine"] = nil
+                properties["task"] = taskNumber
+                if case let .array(required)? = schema["required"] {
+                    schema["required"] = .array(required.map { $0 == .string("routine") ? .string("task") : $0 })
+                }
+            } else if name == "add_task" {
+                properties["routine"] = .object([
+                    "type": .string("integer"), "minimum": .number(1),
+                    "description": .string("The routine whose run you hold, when its run found this task."),
+                ])
+                if case var .object(schedule)? = properties["schedule"],
+                    case var .object(fields)? = schedule["properties"]
+                {
+                    fields["key"] = nil
+                    schedule["properties"] = .object(fields)
+                    properties["schedule"] = .object(schedule)
+                }
+            } else {
+                properties["routine"] = nil
+                properties["routine_archive"] = nil
+            }
+            schema["properties"] = .object(properties)
             listed["inputSchema"] = .object(schema)
             return .object(listed)
         }

@@ -271,7 +271,7 @@ void main() {
   test("The owner's decision on an edit goes to the helper whole", () {
     expect(
       const TrackerDecideEdit(
-        number: 40,
+        ref: TrackerNumber(40),
         edit: 2,
         decision: TrackerEditDecision.accept,
         base: 'aa11',
@@ -288,7 +288,7 @@ void main() {
     );
     expect(
       const TrackerDecideEdit(
-        number: 40,
+        ref: TrackerNumber(40),
         edit: 2,
         decision: TrackerEditDecision.reject,
         base: 'aa11',

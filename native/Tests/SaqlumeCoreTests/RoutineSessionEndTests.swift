@@ -23,7 +23,7 @@ final class RoutineSessionEndTests: XCTestCase {
     }
 
     private func order(_ holder: String, idle: Bool = false) -> RoutineSessionEnd {
-        RoutineSessionEnd(project: "/p", number: 1, run: "1-1", holder: holder, process: nil, idle: idle)
+        RoutineSessionEnd(project: "/p", routineKey: .of("tools"), run: "1-1", holder: holder, process: nil, idle: idle)
     }
 
     /// What the helper says of [order] with the window open or not, and what
@@ -100,7 +100,7 @@ final class RoutineSessionEndTests: XCTestCase {
         defer { fixture.remove() }
         _ = try await running.daemon.handle(
             try World.change(project, ["kind": .string("create")]), context: World.windowCaller)
-        let folder = project + "/.tracker/1-mail"
+        let folder = project + "/.tracker/routines/mail"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let begun = RoutineFormat.stamp(World.now.addingTimeInterval(-60), zone: .current)
         try """
@@ -113,7 +113,7 @@ final class RoutineSessionEndTests: XCTestCase {
             agent: claude
             limit: 2h
             runs: 1
-            run: 1-1 schedule \(begun) \(begun) agent \(begun)
+            run: mail-1 schedule \(begun) \(begun) agent \(begun)
             session: claude \(World.claudeSession)
             ---
             Look at the mail.
@@ -150,11 +150,11 @@ final class RoutineSessionEndTests: XCTestCase {
         typealias World = TrackerSleepingHolderTests
         let project = try World.projectPath()
         defer { World.removeProject(project) }
-        let (fixture, running) = try await World.start(agentCwd: project, name: "app#1·1")
+        let (fixture, running) = try await World.start(agentCwd: project, name: "app@mail·1")
         defer { fixture.remove() }
         _ = try await running.daemon.handle(
             try World.change(project, ["kind": .string("create")]), context: World.windowCaller)
-        let folder = project + "/.tracker/1-mail"
+        let folder = project + "/.tracker/routines/mail"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let begun = RoutineFormat.stamp(World.now, zone: .current)
         try """
@@ -167,7 +167,7 @@ final class RoutineSessionEndTests: XCTestCase {
             agent: claude
             limit: 2h
             runs: 1
-            run: 1-1 schedule \(begun) \(begun) launching \(begun)
+            run: mail-1 schedule \(begun) \(begun) launching \(begun)
             ---
             Look at the mail.
 
@@ -179,7 +179,7 @@ final class RoutineSessionEndTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: history, encoding: .utf8), "", "it is on its way")
 
         let launch = RoutineLaunch(
-            project: project, number: 1, run: "1-1", agent: "claude", login: nil, model: nil, prompt: "")
+            project: project, routineKey: .of("mail"), run: "mail-1", agent: "claude", login: nil, model: nil, prompt: "")
         let found = await running.daemon.routineTickFacts().started(launch)
         XCTAssertEqual(found?.holder, "claude \(World.claudeSession)")
         XCTAssertEqual(found?.process?.pid, 4_141)

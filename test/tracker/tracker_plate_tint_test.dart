@@ -414,7 +414,11 @@ Future<void> _settle(WidgetTester tester) async {
 
 HeldTask _held(TrackerBook book, int n) {
   final words = lookupAppLocalizations(const Locale('en'));
-  final held = trackerTabHeld(words, book, trackerTabPath(_project, n))!;
+  final held = trackerTabHeld(
+    words,
+    book,
+    trackerTabPath(_project, TrackerNumber(n)),
+  )!;
   return (
     kind: held.kind,
     type: held.type,
@@ -518,7 +522,7 @@ Future<void> _tab(
                 child: TrackerTaskView(
                   key: ValueKey('tab-$number-$folder-$tags'),
                   project: _project,
-                  number: number,
+                  ref: TrackerNumber(number),
                   book: env.book,
                   links: _links,
                   pasteFolder: env.scratch,

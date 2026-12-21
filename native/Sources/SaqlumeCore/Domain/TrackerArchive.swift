@@ -78,8 +78,12 @@ struct TrackerArchiveRow: Equatable, Sendable {
     /// before the key (the first review of task 182, finding 6).
     var closeOrder: Int? = nil
     /// The routine whose run added the task (`routine` of its header, task
-    /// 84); nil for any other.
-    var routine: Int? = nil
+    /// 84): its key since task 426; nil for any other.
+    var routine: RoutineKey? = nil
+    /// That routine's number, as a build before task 426 wrote it (under
+    /// `periodic` before task 393): kept as read until the move of routines
+    /// apart writes the key instead ([routine]). Nil for any other.
+    var formerOrigin: Int? = nil
     /// A routine's row: its rule ran once (task 393). Kept as
     /// `routine_once` only when true: every row from before it is of a
     /// rule that repeats.
@@ -107,7 +111,10 @@ struct TrackerArchive: Equatable, Sendable {
 
     init(rows: [TrackerArchiveRow]) {
         self.rows = rows.sorted { $0.number < $1.number }
-        newestFirst = Self.newestFirst(self.rows)
+        // A routine's row of a number, before task 426, is no task's: no
+        // search or page of the archive of tasks finds it, and the move of
+        // routines apart takes it to their own archive.
+        newestFirst = Self.newestFirst(self.rows.filter { $0.kind != .routine })
         byNumber = Dictionary(self.rows.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
         version = Self.blobHash(Self.render(self.rows))
     }
@@ -185,8 +192,12 @@ struct TrackerArchive: Equatable, Sendable {
         if let held = object["held_by"] as? String, !held.isEmpty { row.heldBy = held }
         // Task 84's: one of another shape reads as none. Each under its name
         // before task 393 too.
-        if kind == .task, let origin = integer(object["routine"] ?? object["periodic"]), origin > 0 {
-            row.routine = origin
+        if kind == .task {
+            if let key = (object["routine"] as? String).flatMap(RoutineKey.init) {
+                row.routine = key
+            } else if let origin = integer(object["routine"] ?? object["periodic"]), origin > 0 {
+                row.formerOrigin = origin
+            }
         }
         // Task 393's: one of another shape reads as a rule that repeats.
         if kind == .routine, (object["routine_once"] ?? object["periodic_once"]) as? Bool == true { row.once = true }
@@ -304,7 +315,11 @@ struct TrackerArchive: Equatable, Sendable {
             if let held = row.heldBy { text += ",\"held_by\":\(Self.quoted(held))" }
             if !row.heldBefore.isEmpty { text += ",\"held_before\":\(Self.list(row.heldBefore))" }
             if let order = row.closeOrder { text += ",\"close_order\":\(order)" }
-            if let origin = row.routine { text += ",\"routine\":\(origin)" }
+            if let origin = row.routine {
+                text += ",\"routine\":\(Self.quoted(origin.value))"
+            } else if let origin = row.formerOrigin {
+                text += ",\"routine\":\(origin)"
+            }
             text += "}\n"
         }
         return Data(text.utf8)

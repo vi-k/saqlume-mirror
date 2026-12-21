@@ -1422,6 +1422,7 @@ final class MCPServerTests: XCTestCase {
             .string("judge_brief"),
             .string("start_review"), .string("fates"), .string("finding"),
             .string("add_release"), .string("release_moves"), .string("composition"),
+            .string("routine_key"),
         ]))
     }
 
@@ -1468,6 +1469,51 @@ final class MCPServerTests: XCTestCase {
                 ["release": .number(5), "status": .string("review"), "composition": .array([.number(1)])])))
             XCTAssertEqual(helper.asked.last?.arguments["composition"] != nil, known)
             XCTAssertEqual(helper.asked.last?.arguments["status"], .string("review"))
+        }
+    }
+
+    /// The sixth group (task 426): a helper that names routines by key
+    /// lists `routine` as a key on the routines' tools, `describe_tracker`
+    /// and `add_task`; one before it lists them as before, by the task's
+    /// number, with no `routine_archive` and no `schedule.key`.
+    func testTheRoutineKeysAreShownOnlyWhenTheHelperNamesThem() async throws {
+        guard case var .object(fields) = briefingCaller(ownCaller), case let .array(named)? = fields["tracker_fields"]
+        else { return XCTFail("no fields named") }
+        let groups = TrackerFields.judges + TrackerFields.reviews + TrackerFields.releases
+        fields["tracker_fields"] = .array(named + groups.map(JSONValue.string))
+        let before = JSONValue.object(fields)
+        fields["tracker_fields"] = .array(named + (groups + TrackerFields.routines).map(JSONValue.string))
+        for (caller, known) in [(before, false), (JSONValue.object(fields), true)] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", caller)
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let result = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+            func schema(_ name: String) throws -> [String: Any] {
+                let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name }, name)
+                return try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+            }
+            func properties(_ name: String) throws -> [String: Any] {
+                try XCTUnwrap(try schema(name)["properties"] as? [String: Any])
+            }
+            for name in ["finish_run", "run_routine", "propose_edit", "set_edit"] {
+                XCTAssertEqual(try properties(name)["routine"] != nil, known, name)
+                XCTAssertEqual(try properties(name)["task"] != nil, !known, name)
+                let required = try XCTUnwrap(try schema(name)["required"] as? [String])
+                XCTAssertEqual(required.contains("routine"), known, name)
+                XCTAssertEqual(required.contains("task"), !known, name)
+            }
+            for name in ["describe_tracker", "take_task", "post_task", "put_file"] {
+                XCTAssertEqual(try properties(name)["routine"] != nil, known, name)
+                XCTAssertNotNil(try properties(name)["task"], name)
+            }
+            XCTAssertEqual(try properties("describe_tracker")["routine_archive"] != nil, known)
+            let routine = try XCTUnwrap(try properties("add_task")["routine"] as? [String: Any])
+            XCTAssertEqual(routine["type"] as? String, known ? "string" : "integer")
+            let schedule = try XCTUnwrap(try properties("add_task")["schedule"] as? [String: Any])
+            XCTAssertEqual((schedule["properties"] as? [String: Any])?["key"] != nil, known)
         }
     }
 
@@ -2413,15 +2459,16 @@ final class RoutineRunCommandTests: XCTestCase {
             return [#"{"protocol_version":1,"request_id":"\#(id)","type":"routine_run","payload":{}}"#]
         }
 
-        let (code, lines) = run(try command("#84"), helper.url)
+        let (code, lines) = run(try command("@models-full"), helper.url)
 
         XCTAssertEqual(code, 0)
-        XCTAssertEqual(lines.map(\.0), ["saqlume-run-routine: a run of #84 began"])
+        XCTAssertEqual(lines.map(\.0), ["saqlume-run-routine: a run of @models-full began"])
         XCTAssertEqual(lines.map(\.1), [false])
         XCTAssertEqual(helper.received?["type"] as? String, "routine_run")
         let payload = helper.received?["payload"] as? [String: Any]
         XCTAssertEqual(payload?["project"] as? String, "/Users/owner/dev/app/src")
-        XCTAssertEqual(payload?["number"] as? Int, 84)
+        XCTAssertEqual(payload?["routine"] as? String, "models-full")
+        XCTAssertNil(payload?["number"])
         XCTAssertTrue((helper.received?["request_id"] as? String)?.hasPrefix("saqlume-run-routine-") == true)
     }
 
@@ -2434,7 +2481,7 @@ final class RoutineRunCommandTests: XCTestCase {
                 ]
             }
 
-            let (got, lines) = run(try command("84"), helper.url)
+            let (got, lines) = run(try command("models-full"), helper.url)
 
             XCTAssertEqual(got, exit, code)
             XCTAssertEqual(lines.map(\.0), ["saqlume-run-routine: No. (\(code))"])
@@ -2446,7 +2493,7 @@ final class RoutineRunCommandTests: XCTestCase {
         let path = FileManager.default.temporaryDirectory
             .appendingPathComponent("run-\(UUID().uuidString.prefix(8)).sock")
 
-        let (code, lines) = run(try command("84"), path)
+        let (code, lines) = run(try command("models-full"), path)
 
         XCTAssertEqual(code, 3)
         XCTAssertEqual(lines.count, 1)
@@ -2454,13 +2501,14 @@ final class RoutineRunCommandTests: XCTestCase {
         XCTAssertTrue(lines[0].0.hasPrefix("saqlume-run-routine: Saqlume did not answer"), lines[0].0)
     }
 
-    func testAnythingButOneNumberIsTwoAndAsksNothing() throws {
+    /// Anything but one key (task 426): a number, as before it, too.
+    func testAnythingButOneKeyIsTwoAndAsksNothing() throws {
         let path = URL(fileURLWithPath: "/nonexistent/helper.sock")
-        for arguments in [[], ["x"], ["0"], ["84", "85"]] {
+        for arguments in [[], ["x"], ["84"], ["#84"], ["Abc_1"], ["epic"], ["mail", "chat"]] {
             let command = try XCTUnwrap(RoutineRunCommand(arguments: ["saqlume-run-routine"] + arguments))
             let (code, lines) = run(command, path)
             XCTAssertEqual(code, 2, "\(arguments)")
-            XCTAssertEqual(lines.map(\.0), ["usage: saqlume-run-routine <number of a routine>"])
+            XCTAssertEqual(lines.map(\.0), ["usage: saqlume-run-routine <key of a routine>"])
         }
     }
 }

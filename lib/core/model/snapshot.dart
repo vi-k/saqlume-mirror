@@ -280,6 +280,7 @@ class Snapshot {
     this.deviceLeases = const {},
     this.deviceLeaseJournal = const [],
     this.trackers = const {},
+    this.movedRoutines = const {},
     this.trackerWorkflowMark = 0,
     this.liveSessions,
     this.sleepingSessions = const {},
@@ -367,6 +368,12 @@ class Snapshot {
   /// The revision of each project tracker the helper reads, by the main
   /// checkout's path. Empty from a helper that predates the tracker.
   final Map<String, int> trackers;
+
+  /// The routines of a number the helper moved apart from the tasks (task
+  /// 426), by project and number: their keys. The window moves its tabs and
+  /// drafts of them to the key. Empty from a helper that moved none since it
+  /// started, or that predates the move.
+  final Map<String, Map<int, String>> movedRoutines;
 
   /// Moves when the workflow outside every project's folder changed: the
   /// owner's own `workflow.md` or the app's language. The Settings card and
@@ -500,6 +507,23 @@ class Snapshot {
           'revision': final int revision,
         })
           project: revision,
+    }),
+    movedRoutines: Map.unmodifiable({
+      for (final item in switch (json['trackers']) {
+        final List<Object?> list => list,
+        _ => const <Object?>[],
+      })
+        if (item case {
+          'project': final String project,
+          'moved_routines': final Map<String, Object?> moved,
+        })
+          project: Map<int, String>.unmodifiable({
+            for (final MapEntry(:key, :value) in moved.entries)
+              if ((int.tryParse(key), value)
+                  case (final int number?, final String routine)
+                  when number > 0 && routine.isNotEmpty)
+                number: routine,
+          }),
     }),
     trackerWorkflowMark: switch (json['tracker_workflow_mark']) {
       final int mark => mark,

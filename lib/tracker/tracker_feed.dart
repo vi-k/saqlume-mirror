@@ -123,6 +123,7 @@ class TrackerFeed extends StatefulWidget {
     this.numbers,
     this.onOpenFile,
     this.onOpenTask,
+    this.onOpenRoutine,
     this.readOnly = false,
     this.stages,
     this.request,
@@ -228,6 +229,9 @@ class TrackerFeed extends StatefulWidget {
   final MdNumberLinks? numbers;
   final ValueChanged<String>? onOpenFile;
   final ValueChanged<int>? onOpenTask;
+
+  /// Opens the tab of the routine whose `@key` was pressed (task 426).
+  final ValueChanged<String>? onOpenRoutine;
 
   /// The blank lines under the feed's last entry, the first of them its
   /// actions': «внизу 5 пустых строк, как в Беседе» (the owner,
@@ -860,10 +864,14 @@ class TrackerFeedState extends State<TrackerFeed> {
       if (widget.task.folder.isNotEmpty)
         (number: widget.task.item.number, folder: widget.task.folder),
     ],
-    ownsAddress: (address) => trackerTaskOfAddress(address) != null,
+    ownsAddress: (address) =>
+        trackerTaskOfAddress(address) != null ||
+        trackerRoutineOfAddress(address) != null,
     onAddress: (address) {
       if (trackerTaskOfAddress(address) case final number?) {
         widget.onOpenTask?.call(number);
+      } else if (trackerRoutineOfAddress(address) case final key?) {
+        widget.onOpenRoutine?.call(key);
       }
     },
     autofocus: false,

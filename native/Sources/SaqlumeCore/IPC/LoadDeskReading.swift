@@ -129,13 +129,13 @@ enum LoadDeskReading {
         let stoppingBy: LoadStopBy?
     }
 
-    /// The periodic task a run is of, by its number and title.
+    /// The routine a run is of, by its key and title (task 426).
     private struct OfTask: Encodable {
-        let number: Int
+        let key: String
         let title: String
 
         init(_ run: LoadRoutine) {
-            number = run.number
+            key = run.key.value
             title = run.title
         }
     }

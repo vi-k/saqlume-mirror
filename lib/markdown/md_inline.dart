@@ -387,6 +387,16 @@ final _number = RegExp(
   unicode: true,
 );
 
+/// A routine's key written `@check-mail` (task 426): not inside a word, an
+/// address of mail or a path, nor before a letter, a digit, a dash or a
+/// slash; a stop after it ends a sentence. A key the tracker does not have
+/// is no link ([MdNumberLinks.routine]).
+final _routineKey = RegExp(
+  r'(?<![\p{L}\p{N}_/@.&+\-])@([a-z][a-z0-9]*(?:-[a-z0-9]+)*)'
+  r'(?![\p{L}\p{N}_@/\-]|\.[\p{L}\p{N}])',
+  unicode: true,
+);
+
 /// A mark Claude Code puts in a prompt for a picture or a paste, its number
 /// its own, no task's: `[Image #1]`, `[Pasted text #2 +12 lines]`.
 final _pastedMark = RegExp(r'\[(?:Image|Pasted text) #\d+[^\]\n]*\]');
@@ -692,20 +702,32 @@ final class _Inline {
     MdNumberLinks? numbers,
     bool Function(int source) kept,
   ) sync* {
+    final routine = numbers?.routine;
     if (numbers == null ||
         run.ink & (MdInk.link | MdInk.code | MdInk.codeBlock) != 0 ||
-        !run.text.contains('#')) {
+        !(run.text.contains('#') ||
+            routine != null && run.text.contains('@'))) {
       yield run;
       return;
     }
     final text = run.text;
     var from = 0;
-    for (final match in _number.allMatches(text)) {
+    // `#N` and `@key` (task 426), in the order they are written.
+    final matches = [
+      ..._number.allMatches(text),
+      if (routine != null) ..._routineKey.allMatches(text),
+    ]..sort((a, b) => a.start.compareTo(b.start));
+    for (final match in matches) {
       final source = run.sources[match.start];
       if (!(numbers.at?.call(source) ?? true) || kept(source)) continue;
-      // Too long for an int: no address for it.
-      final number = int.tryParse(match[1]!);
-      final target = number == null ? null : numbers.target(number);
+      final String? target;
+      if (match.pattern == _routineKey) {
+        target = routine!(match[1]!);
+      } else {
+        // Too long for an int: no address for it.
+        final number = int.tryParse(match[1]!);
+        target = number == null ? null : numbers.target(number);
+      }
       if (target == null) continue;
       if (match.start > from) {
         yield MdRun(

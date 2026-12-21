@@ -1568,12 +1568,22 @@ enum TrackerHistory {
     /// task's (task 175). A commit, or a commit without the folder, that
     /// the history does not have is `snapshotLost`.
     static func unpack(_ row: TrackerArchiveRow, root: String, into: String) throws {
+        try unpack(
+            commit: row.commit, path: row.path, lost: TrackerRefusal.snapshotLost(row.number), root: root,
+            into: into)
+    }
+
+    /// The folder [path] of commit [commit], unpacked into [into] at the
+    /// same path; [lost] when the commit or the folder is not there. A
+    /// routine's row (task 426) as a task's.
+    static func unpack(commit: String, path: String, lost: Error, root: String, into: String) throws {
         guard git() != nil else { throw TrackerRefusal.noGit }
+        let row = (commit: commit, path: path)
         let failed = TrackerRefusal.writeFailed("could not unpack the snapshot of \(row.path)")
         let top = "\(row.commit):\(row.path)"
         try queue.sync {
             let kind = runNow(["cat-file", "-t", top], root: root)
-            guard kind.status == 0 else { throw TrackerRefusal.snapshotLost(row.number) }
+            guard kind.status == 0 else { throw lost }
             guard text(kind) == "tree", isSafe(row.path) else { throw failed }
             let listed = runNow(["ls-tree", "-r", "-z", top], root: root)
             guard listed.status == 0 else { throw refusal(listed, "ls-tree") }

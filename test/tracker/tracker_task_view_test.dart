@@ -157,6 +157,7 @@ Map<String, Object?> _list({
   int revision = 1,
   Map<String, String> aliases = const {},
   List<Map<String, Object?>>? items,
+  List<Map<String, Object?>> routines = const [],
   String? archive,
   Map<String, Object?>? workflow,
 }) => {
@@ -164,6 +165,7 @@ Map<String, Object?> _list({
   'exists': true,
   'revision': revision,
   'items': items ?? [_item()],
+  'routines': routines,
   'aliases': aliases,
   'notes': null,
   'workflow': ?workflow,
@@ -355,10 +357,12 @@ void main() {
   /// lays out with its tabs.
   void Function()? duringLayout;
 
-  /// The tab of task 13 over [book], shown again after [leaveTab].
+  /// The tab of task 13, or of [ref], over [book], shown again after
+  /// [leaveTab].
   Future<void> showTab(
     WidgetTester tester,
     TrackerBook book, {
+    TrackerRef ref = const TrackerNumber(13),
     Locale locale = const Locale('en'),
     ValueChanged<String>? onOpenFile,
     ValueChanged<int>? onOpenTask,
@@ -387,7 +391,7 @@ void main() {
                 cards: cards,
                 child: TrackerTaskView(
                   project: _project,
-                  number: 13,
+                  ref: ref,
                   book: book,
                   links: links ?? _links,
                   onOpenFile: onOpenFile,
@@ -435,6 +439,7 @@ void main() {
   /// The tab of task 13, its project watched, in [locale].
   Future<({List<String> opened, TrackerBook book})> pumpTab(
     WidgetTester tester, {
+    TrackerRef ref = const TrackerNumber(13),
     Locale locale = const Locale('en'),
     Map<String, Object?>? answer,
     Map<String, Object?>? list,
@@ -471,6 +476,7 @@ void main() {
     await showTab(
       tester,
       book,
+      ref: ref,
       locale: locale,
       onOpenFile: opened.add,
       onOpenTask: onOpenTask,
@@ -799,7 +805,7 @@ void main() {
         trackerItemPaint(
           context,
           null,
-          trackerTabPath(_project, 13),
+          trackerTabPath(_project, TrackerNumber(13)),
         ).words(Theme.of(context).brightness),
       );
       // A task without a kind has the feature's sign, in the palette's sky
@@ -2568,6 +2574,47 @@ void main() {
     expect(opened, [12]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // Task 426: a routine's key the tracker has opens its routine's tab.
+  testWidgets('a ⌘-click on @mail opens its routine\'s tab', (tester) async {
+    final opened = <(String, TrackerRef)>[];
+    final links = ConsoleLinks(
+      opener: _Opener([]),
+      home: '/nonexistent-home',
+      hostNames: const {},
+      note: (_) {},
+    )..trackerItem = (project, ref) => opened.add((project, ref));
+    await pumpTab(
+      tester,
+      list: {
+        ..._list(items: [_item()]),
+        'routine_archive': [
+          {'key': 'mail', 'title': 'Mail', 'status': 'done'},
+        ],
+      },
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 16:10',
+            'author': 'session x',
+            'text': 'see @mail',
+          },
+        ],
+      ),
+      links: links,
+    );
+    expect(feedText(tester), contains('see @mail'));
+    final words = wordsOf(tester, 0);
+    final at = Offset(
+      words.left + 6.5 * consoleCell().width,
+      words.top + pitchOf(tester) / 2,
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(opened, [(_project, const TrackerRoutineKey('mail'))]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   // The owner's task 86: a session names a file `put_file` laid in the
   // task by the name alone. A bare path of the feed was read from the
   // project's folder, where the task's file is not, and looked for in the
@@ -3052,7 +3099,7 @@ void main() {
     tester,
   ) async {
     final tab = await pumpTab(tester);
-    final path = trackerTabPath(_project, 13);
+    final path = trackerTabPath(_project, TrackerNumber(13));
     await tester.enterText(_key('tracker-comment'), 'Half a comment');
     await act(tester, trackerRequestEntry, 'edit');
     await tester.enterText(_key('tracker-comment'), 'More pictures.');
@@ -3802,7 +3849,7 @@ void main() {
     await tester.runAsync(
       () => tab.book.change(
         _project,
-        const TrackerEdit(number: 13, title: 'Pictures'),
+        const TrackerEdit(ref: TrackerNumber(13), title: 'Pictures'),
       ),
     );
     expect(tab.book.problem(_project), isNull);
@@ -4578,7 +4625,7 @@ void main() {
         home: Material(
           child: TrackerTaskView(
             project: _project,
-            number: 13,
+            ref: TrackerNumber(13),
             book: book,
             links: _links,
             pasteFolder: pastes,
@@ -5070,7 +5117,7 @@ void main() {
     final window = WindowController(memory: ListMemory());
     addTearDown(window.dispose);
     const key = 'job:x';
-    final path = trackerTabPath(_project, 13);
+    final path = trackerTabPath(_project, TrackerNumber(13));
     window.openFileTab(key, path);
     final drafts = TrackerDrafts('${scratch.path}/tracker-drafts');
     final tab = await pumpTab(tester, drafts: drafts);
@@ -5177,7 +5224,7 @@ void main() {
     ]);
     window
       ..openFileTab(key, '$_project/TODO.md')
-      ..openFileTab(key, trackerTabPath(_project, 13))
+      ..openFileTab(key, trackerTabPath(_project, TrackerNumber(13)))
       ..openFileTab(key, '$_project/.tracker/13-feed/plan.md')
       ..openFileTab(key, '$_project/.tracker/1-epic/plan.md')
       ..openFileTab(key, '$_project/.tracker/1-epic/14-out/plan.md')
@@ -5201,7 +5248,7 @@ void main() {
 
   testWidgets("a tracker tab is named by its task's title", (tester) async {
     final tab = await pumpTab(tester);
-    final path = trackerTabPath(_project, 13);
+    final path = trackerTabPath(_project, TrackerNumber(13));
     final en = lookupAppLocalizations(const Locale('en'));
     expect(trackerTabLabel(en, tab.book, path), '#13 The feed with pictures');
     expect(trackerTabLabel(en, null, path), '#13');
@@ -5212,11 +5259,26 @@ void main() {
   });
 
   test('a tracker tab is told by its path', () {
-    expect(trackerTabPath(_project, 13), 'tracker:$_project#13');
+    expect(trackerTabPath(_project, TrackerNumber(13)), 'tracker:$_project#13');
     expect(trackerTabOf('tracker:$_project#13'), (
       project: _project,
-      number: 13,
+      ref: const TrackerNumber(13),
     ));
+    // A routine's tab by its key (task 426); a project path holding `@` or
+    // `#` is read whole.
+    expect(
+      trackerTabPath(_project, const TrackerRoutineKey('mail')),
+      'tracker:$_project@mail',
+    );
+    expect(trackerTabOf('tracker:$_project@mail'), (
+      project: _project,
+      ref: const TrackerRoutineKey('mail'),
+    ));
+    expect(trackerTabOf('tracker:/a@b/c#d@mail'), (
+      project: '/a@b/c#d',
+      ref: const TrackerRoutineKey('mail'),
+    ));
+    expect(trackerTabOf('tracker:$_project@Mail'), isNull);
     expect(trackerTabOf('$_project/TODO.md'), isNull);
     expect(trackerTabOf('tracker:$_project#x'), isNull);
   });
@@ -5309,7 +5371,7 @@ void main() {
       inEpic,
       epic,
       routine,
-      trackerTabPath(_project, 1),
+      trackerTabPath(_project, TrackerNumber(1)),
     ]) {
       expect(isTrackerTab(tab), isTrue, reason: tab);
     }
@@ -5333,7 +5395,7 @@ void main() {
     final window = WindowController(memory: ListMemory());
     addTearDown(window.dispose);
     const key = 'job:x';
-    final path = trackerTabPath(_project, 13);
+    final path = trackerTabPath(_project, TrackerNumber(13));
     archiveOf({
       'v1': const [],
       'v2': [_archivedRow(13, 'The feed with pictures', '13-feed')],
@@ -5357,7 +5419,7 @@ void main() {
     final window = WindowController(memory: ListMemory());
     addTearDown(window.dispose);
     const key = 'job:x';
-    final path = trackerTabPath(_project, 13);
+    final path = trackerTabPath(_project, TrackerNumber(13));
     // The index read first has no 13 either: it is of another version.
     archiveOf({'v1': const [], 'v2': const []});
     final tab = await pumpTab(tester, list: _list(archive: 'v1'));
@@ -5396,7 +5458,7 @@ void main() {
     final window = WindowController(memory: ListMemory());
     addTearDown(window.dispose);
     const key = 'job:x';
-    final path = trackerTabPath(_project, 13);
+    final path = trackerTabPath(_project, TrackerNumber(13));
     archiveOf({'v1': const []});
     final tab = await pumpTab(tester, list: _list(archive: 'v1'));
     final follower = TrackerTabsFollower(book: tab.book, window: window);
@@ -5415,7 +5477,7 @@ void main() {
     final window = WindowController(memory: ListMemory());
     addTearDown(window.dispose);
     const key = 'job:x';
-    final path = trackerTabPath(_project, 13);
+    final path = trackerTabPath(_project, TrackerNumber(13));
     final tab = await pumpTab(tester);
     final follower = TrackerTabsFollower(book: tab.book, window: window);
     addTearDown(follower.dispose);
@@ -5432,7 +5494,7 @@ void main() {
     final window = WindowController(memory: ListMemory());
     addTearDown(window.dispose);
     const key = 'job:x';
-    final path = trackerTabPath(_project, 13);
+    final path = trackerTabPath(_project, TrackerNumber(13));
     archiveOf({
       'v1': const [],
       'v2': [_archivedRow(13, 'The feed with pictures', '13-feed')],
@@ -5455,7 +5517,7 @@ void main() {
 
   testWidgets('the label of an archived tab keeps its title', (tester) async {
     final en = lookupAppLocalizations(const Locale('en'));
-    final path = trackerTabPath(_project, 13);
+    final path = trackerTabPath(_project, TrackerNumber(13));
     archiveOf({
       'v1': const [],
       'v2': [_archivedRow(13, 'The feed with pictures', '13-feed')],
@@ -6110,7 +6172,7 @@ void main() {
       });
       helper.reply('tracker_archived_task', archivedAnswer());
       final tab = await pumpTab(tester, list: _list(archive: 'v1'));
-      final path = trackerTabPath(_project, 13);
+      final path = trackerTabPath(_project, TrackerNumber(13));
       await tester.enterText(_key('tracker-comment'), 'half a thought');
       await tester.pumpAndSettle();
 
@@ -6163,7 +6225,10 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('too late'), findsOneWidget);
-      expect(tab.book.draft(trackerTabPath(_project, 13))?.text, 'too late');
+      expect(
+        tab.book.draft(trackerTabPath(_project, TrackerNumber(13)))?.text,
+        'too late',
+      );
     });
 
     // The controller's word on «ни там ни там»: the tab waits while the
@@ -6232,7 +6297,7 @@ void main() {
       });
       helper.reply('tracker_archived_task', archivedAnswer());
       final tab = await pumpTab(tester, list: _list(archive: 'v1'));
-      final path = trackerTabPath(_project, 13);
+      final path = trackerTabPath(_project, TrackerNumber(13));
       await tester.enterText(_key('tracker-comment'), 'a draft');
       await tester.pump();
       await act(tester, 0, 'edit');
@@ -6283,7 +6348,7 @@ void main() {
       expect(fieldText(tester, 'tracker-task-title'), 'The feed with pictures');
       expect(find.text('Half a title'), findsOneWidget);
       expect(
-        tab.book.draft(trackerTabPath(_project, 13))?.text,
+        tab.book.draft(trackerTabPath(_project, TrackerNumber(13)))?.text,
         'Half a title',
       );
       expect(changes(), isEmpty);
@@ -6380,7 +6445,7 @@ void main() {
       });
       helper.reply('tracker_archived_task', archivedAnswer());
       final tab = await pumpTab(tester, list: _list(archive: 'v1'));
-      final path = trackerTabPath(_project, 13);
+      final path = trackerTabPath(_project, TrackerNumber(13));
       final notes = '${scratch.path}/important.txt';
       File(notes).writeAsStringSync('unpublished attachment');
       clipboard(tester, text: 'important.txt', files: [notes]);
@@ -6542,7 +6607,10 @@ void main() {
         FocusManager.instance.primaryFocus?.debugLabel,
         isNot('tracker-task-tags'),
       );
-      expect(tab.book.draft(trackerTabPath(_project, 13))?.text, 'new tag');
+      expect(
+        tab.book.draft(trackerTabPath(_project, TrackerNumber(13)))?.text,
+        'new tag',
+      );
       expect(find.text('new tag'), findsOneWidget);
       expect(changes(), isEmpty);
     });
@@ -6568,13 +6636,26 @@ void main() {
     // открывается, если ещё на диске, иначе строка говорит об этом».
     testWidgets('a closed periodic task shows its runs as its open tab did, '
         'with no button to change it', (tester) async {
-      final log = '${scratch.path}/13-2.log';
+      final log = '${scratch.path}/mail-2.log';
       File(log).writeAsStringSync('one letter\n');
-      final (:opened, book: _) = await pumpArchived(
-        tester,
-        rowKeys: {'kind': 'routine'},
-        itemKeys: {
+      // Of the routines' archive the list holds whole (task 426).
+      final row = {
+        'key': 'mail',
+        'title': 'Mail',
+        'status': 'done',
+        'created': '2026-11-19T15:40:00+05:00',
+        'closed': '2026-11-30T14:02:11+05:00',
+      };
+      helper.reply('tracker_archived_routine', {
+        ...task(entries: const []),
+        'item': {
+          ..._item(),
+          'number': 0,
+          'key': 'mail',
+          'folder': 'routines/mail',
+          'title': 'Mail',
           'status': null,
+          'closed': '2026-11-30T14:02:11+05:00',
           'is_routine': true,
           'routine': {
             'status': 'done',
@@ -6585,29 +6666,41 @@ void main() {
             'runs': 2,
           },
         },
-        answerKeys: {
-          'runs': [
-            {
-              'id': '13-1',
-              'started': '2026-12-14T08:30:00+05:00',
-              'ended': '2026-12-14T08:31:00+05:00',
-              'by': 'schedule',
-              'outcome': 'nothing',
-              'log': '13-1',
-            },
-            {
-              'id': '13-2',
-              'started': '2026-12-14T09:00:00+05:00',
-              'ended': '2026-12-14T09:03:00+05:00',
-              'by': 'owner',
-              'outcome': 'found',
-              'report': 'one letter',
-              'log': '13-2',
-              'log_path': log,
-            },
-          ],
+        'archived': true,
+        'row': row,
+        'runs': [
+          {
+            'id': 'mail-1',
+            'started': '2026-12-14T08:30:00+05:00',
+            'ended': '2026-12-14T08:31:00+05:00',
+            'by': 'schedule',
+            'outcome': 'nothing',
+            'log': 'mail-1',
+          },
+          {
+            'id': 'mail-2',
+            'started': '2026-12-14T09:00:00+05:00',
+            'ended': '2026-12-14T09:03:00+05:00',
+            'by': 'owner',
+            'outcome': 'found',
+            'report': 'one letter',
+            'log': 'mail-2',
+            'log_path': log,
+          },
+        ],
+      });
+      final (:opened, book: _) = await pumpTab(
+        tester,
+        ref: const TrackerRoutineKey('mail'),
+        list: {
+          ..._list(items: const []),
+          'routine_archive': [row],
         },
       );
+      expect(helper.requests.last.payload, {
+        'project': _project,
+        'routine': 'mail',
+      }, reason: 'read from the routines\' archive by its key');
       expect(_key('tracker-archived-banner'), findsOneWidget);
 
       final rows = tester
@@ -6617,30 +6710,32 @@ void main() {
               matching: find.byWidgetPredicate(
                 (widget) =>
                     widget is PlainPress &&
-                    '${widget.key}'.contains('tracker-periodic-run-13-'),
+                    '${widget.key}'.contains('tracker-periodic-run-mail-'),
               ),
             ),
           )
           .map((row) => '${row.key}')
           .toList();
       expect(rows, [
-        "[<'tracker-periodic-run-13-2'>]",
-        "[<'tracker-periodic-run-13-1'>]",
+        "[<'tracker-periodic-run-mail-2'>]",
+        "[<'tracker-periodic-run-mail-1'>]",
       ]);
       expect(
         find.descendant(
-          of: _key('tracker-periodic-run-13-2'),
+          of: _key('tracker-periodic-run-mail-2'),
           matching: find.textContaining('3 min · run now · found: one letter'),
         ),
         findsOneWidget,
       );
       // The log gone says so and takes no press.
-      expect(_key('tracker-periodic-run-log-gone-13-1'), findsOneWidget);
+      expect(_key('tracker-periodic-run-log-gone-mail-1'), findsOneWidget);
       expect(
-        tester.widget<PlainPress>(_key('tracker-periodic-run-13-1')).onPressed,
+        tester
+            .widget<PlainPress>(_key('tracker-periodic-run-mail-1'))
+            .onPressed,
         isNull,
       );
-      await tester.tap(_key('tracker-periodic-run-13-2'));
+      await tester.tap(_key('tracker-periodic-run-mail-2'));
       await tester.pumpAndSettle();
       expect(opened, [log]);
 
@@ -6662,6 +6757,12 @@ void main() {
         isNull,
       );
       expect(changes(), isEmpty);
+      // «Reopen» brings it back from the routines' archive by its key
+      // (task 426); no session holds a routine to hear of it.
+      await answered(tester, () => tester.tap(_key('tracker-archived-reopen')));
+      expect(changes(), [
+        {'kind': 'reopen', 'routine': 'mail'},
+      ]);
     });
   });
 
@@ -6893,7 +6994,7 @@ void main() {
     testWidgets('a held tab says its kind, state and stage for the summary', (
       tester,
     ) async {
-      final path = trackerTabPath(_project, 13);
+      final path = trackerTabPath(_project, TrackerNumber(13));
       final en = lookupAppLocalizations(const Locale('en'));
       final ru = lookupAppLocalizations(const Locale('ru'));
       expect(trackerTabHeld(en, null, path), isNull);
@@ -6961,7 +7062,11 @@ void main() {
       expect(read.cycle, stages.cycle);
       expect(read.item, same(stages.item));
       expect(
-        trackerTabHeld(en, working.book, trackerTabPath(_project, 99)),
+        trackerTabHeld(
+          en,
+          working.book,
+          trackerTabPath(_project, TrackerNumber(99)),
+        ),
         isNull,
       );
 
@@ -7162,7 +7267,7 @@ void main() {
       final held = trackerTabHeld(
         words,
         tab.book,
-        trackerTabPath(_project, 13),
+        trackerTabPath(_project, TrackerNumber(13)),
       )!;
       final stages = held.stages!;
       final before = taskReads();
@@ -7251,7 +7356,7 @@ void main() {
       final held = trackerTabHeld(
         words,
         tab.book,
-        trackerTabPath(_project, 13),
+        trackerTabPath(_project, TrackerNumber(13)),
       )!;
       final HeldTask plate = (
         kind: held.kind,
@@ -7323,7 +7428,7 @@ void main() {
       final held = trackerTabHeld(
         words,
         tab.book,
-        trackerTabPath(_project, 13),
+        trackerTabPath(_project, TrackerNumber(13)),
       )!;
       final HeldTask plate = (
         kind: held.kind,
@@ -7397,7 +7502,7 @@ void main() {
       final stages = trackerTabHeld(
         words,
         tab.book,
-        trackerTabPath(_project, 13),
+        trackerTabPath(_project, TrackerNumber(13)),
       )!.stages!;
       final first = stages.read(
         (reasons) => pills(reasons, stages.item),
@@ -9646,11 +9751,14 @@ void main() {
   });
 
   group('a periodic task (task 84)', () {
-    /// Periodic task 13: its header with [more] over an open one run by a
+    /// Routine `@mail`: its header with [more] over an open one run by a
     /// command every 30 minutes, its next run ahead.
     Map<String, Object?> routineItem([Map<String, Object?> more = const {}]) =>
         {
           ..._item(),
+          'number': 0,
+          'key': 'mail',
+          'folder': 'routines/mail',
           'status': null,
           'is_routine': true,
           'routine': {
@@ -9677,21 +9785,21 @@ void main() {
       'item': routineItem(more),
       'runs': [
         {
-          'id': '13-1',
+          'id': 'mail-1',
           'started': '2026-12-14T08:30:00+05:00',
           'ended': '2026-12-14T08:31:00+05:00',
           'by': 'schedule',
           'outcome': 'nothing',
-          'log': '13-1',
+          'log': 'mail-1',
         },
         {
-          'id': '13-2',
+          'id': 'mail-2',
           'started': '2026-12-14T09:00:00+05:00',
           'ended': '2026-12-14T09:03:00+05:00',
           'by': 'owner',
           'outcome': 'found',
           'report': 'one letter',
-          'log': '13-2',
+          'log': 'mail-2',
           'log_path': log,
         },
       ],
@@ -9706,19 +9814,26 @@ void main() {
       bool commandChanged = false,
       String? script,
     }) {
-      final log = '${scratch.path}/13-2.log';
+      final log = '${scratch.path}/mail-2.log';
       File(log).writeAsStringSync('one letter\n');
       helper.reply('routine_run', const {});
-      return pumpTab(
+      final tab = pumpTab(
         tester,
+        ref: const TrackerRoutineKey('mail'),
         answer: routineTask(
           log,
           more: more,
           commandChanged: commandChanged,
           script: script,
         ),
-        list: _list(items: [routineItem(more)]),
+        list: _list(items: const [], routines: [routineItem(more)]),
       );
+      // A change answers with the list still holding it.
+      helper.reply(
+        'tracker_change',
+        _list(revision: 2, items: const [], routines: [routineItem(more)]),
+      );
+      return tab;
     }
 
     // Task 324: its header and the plate over a console wear its violet
@@ -9732,9 +9847,29 @@ void main() {
       expect(sign.color, trackerRoutineColour(Brightness.light));
 
       final words = lookupAppLocalizations(const Locale('en'));
-      final held = trackerTabHeld(words, book, trackerTabPath(_project, 13))!;
+      final held = trackerTabHeld(
+        words,
+        book,
+        trackerTabPath(_project, const TrackerRoutineKey('mail')),
+      )!;
       expect(held.routine, isTrue);
       expect(held.turns, isFalse, reason: 'a periodic task has no kind');
+    });
+
+    // Task 426: its folder is its key, which takes no rename.
+    testWidgets('its bar says its key, @mail, and opens no field of its '
+        'folder', (tester) async {
+      await pumpRoutine(tester);
+      expect(
+        tester.widget<Text>(_key('tracker-task-folder-name')).data,
+        '@mail',
+      );
+      expect(
+        tester
+            .widget<TrackerBarButton>(_key('tracker-task-folder-button'))
+            .onTap,
+        isNull,
+      );
     });
 
     testWidgets('its bar says its rule, command and limit, and its runs '
@@ -9774,29 +9909,29 @@ void main() {
               matching: find.byWidgetPredicate(
                 (widget) =>
                     widget is PlainPress &&
-                    '${widget.key}'.contains('tracker-periodic-run-13-'),
+                    '${widget.key}'.contains('tracker-periodic-run-mail-'),
               ),
             ),
           )
           .map((row) => '${row.key}')
           .toList();
       expect(rows, [
-        "[<'tracker-periodic-run-13-2'>]",
-        "[<'tracker-periodic-run-13-1'>]",
+        "[<'tracker-periodic-run-mail-2'>]",
+        "[<'tracker-periodic-run-mail-1'>]",
       ]);
       expect(
         find.descendant(
-          of: _key('tracker-periodic-run-13-2'),
+          of: _key('tracker-periodic-run-mail-2'),
           matching: find.textContaining('3 min · run now · found: one letter'),
         ),
         findsOneWidget,
       );
-      expect(_key('tracker-periodic-run-log-gone-13-1'), findsOneWidget);
+      expect(_key('tracker-periodic-run-log-gone-mail-1'), findsOneWidget);
       expect(find.text('log deleted'), findsOneWidget);
 
-      await tester.tap(_key('tracker-periodic-run-13-2'));
+      await tester.tap(_key('tracker-periodic-run-mail-2'));
       await tester.pumpAndSettle();
-      expect(opened, ['${scratch.path}/13-2.log']);
+      expect(opened, ['${scratch.path}/mail-2.log']);
     });
 
     testWidgets('its buttons send the owner\'s changes', (tester) async {
@@ -9808,7 +9943,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(changes().last, {
         'kind': 'routine',
-        'number': 13,
+        'routine': 'mail',
         'action': 'pause',
       });
 
@@ -9820,7 +9955,7 @@ void main() {
             if (request.type == 'routine_run') request.payload,
         ],
         [
-          {'project': _project, 'number': 13},
+          {'project': _project, 'routine': 'mail'},
         ],
       );
 
@@ -9830,7 +9965,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(changes().last, {
         'kind': 'routine',
-        'number': 13,
+        'routine': 'mail',
         'action': 'close',
         'status': 'dropped',
       });
@@ -9841,19 +9976,19 @@ void main() {
       helper.reply('routine_pause_run', const {'paused': true});
       await pumpRoutine(
         tester,
-        more: {'run': '13-3', 'phase': 'command', 'when': 'away'},
+        more: {'run': 'mail-3', 'phase': 'command', 'when': 'away'},
       );
       Map<String, Object?> live(Map<String, Object?> more) =>
           _snapshot(1)
             ..['routine_tasks'] = [
               {
                 'project': _project,
-                'number': 13,
+                'key': 'mail',
                 'title': 'Mail',
                 'status': 'open',
                 'runner': 'command',
                 'phase': 'command',
-                'run': '13-3',
+                'run': 'mail-3',
                 ...more,
               },
             ];
@@ -9880,8 +10015,8 @@ void main() {
       expect(helper.requests.last.type, 'routine_pause_run');
       expect(helper.requests.last.payload, {
         'project': _project,
-        'number': 13,
-        'run': '13-3',
+        'routine': 'mail',
+        'run': 'mail-3',
         'paused': true,
       });
 
@@ -9928,7 +10063,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(changes().last, {
         'kind': 'routine',
-        'number': 13,
+        'routine': 'mail',
         'action': 'resume',
       });
     });
@@ -9971,7 +10106,7 @@ void main() {
       ),
       (
         'running',
-        {...once, 'run': '13-3', 'phase': 'command'},
+        {...once, 'run': 'mail-3', 'phase': 'command'},
         ['tracker-periodic-pause'],
       ),
     ]) {
@@ -10059,7 +10194,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(changes().last, {
           'kind': 'routine',
-          'number': 13,
+          'routine': 'mail',
           'action': 'once_at',
           'rule': 'once 2026-12-20 16:00',
           // The Mac's moment, as the dialog judged it: no zone, the
@@ -10099,7 +10234,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(changes().last, {
         'kind': 'routine',
-        'number': 13,
+        'routine': 'mail',
         'action': 'settings',
         'settings': {
           'rule': 'every 30m',
@@ -10354,7 +10489,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(changes().last, {
         'kind': 'routine',
-        'number': 13,
+        'routine': 'mail',
         'action': 'settings',
         'settings': {
           'rule': 'every 1h',
@@ -10595,7 +10730,7 @@ void main() {
                 child: TrackerRoutineRuns(
                   runs: [
                     RoutineRunLine(
-                      id: '13-1',
+                      id: 'mail-1',
                       started: DateTime(2026, 12, 20, 14),
                       ended: DateTime(2026, 12, 20, 14, 5),
                       outcome: RoutineOutcome.found,
@@ -10675,7 +10810,7 @@ void main() {
         'the next (review round 1)', (tester) async {
       await pumpRoutine(
         tester,
-        more: const {'run': '13-3', 'phase': 'command'},
+        more: const {'run': 'mail-3', 'phase': 'command'},
       );
       expect(
         tester.widget<TrackerBarButton>(_key('tracker-periodic-next')).onTap,
@@ -10713,7 +10848,7 @@ void main() {
       helper.refuse(
         'routine_run',
         code: 'tracker_routine_running',
-        message: 'A run of routine 13 is going on already.',
+        message: 'A run of routine @mail is going on already.',
       );
       await tester.tap(_key('tracker-periodic-run-now'));
       await tester.pumpAndSettle();
@@ -10721,7 +10856,7 @@ void main() {
     });
 
     group("a session's edit (task 334)", () {
-      /// The tab of task 13 with edit 1 of [note] waiting, the helper
+      /// The tab of `@mail` with edit 1 of [note] waiting, the helper
       /// saying [facts] of it.
       Future<void> pumpEdit(
         WidgetTester tester, {
@@ -10734,7 +10869,7 @@ void main() {
             {'number': 1, 'state': 'edit'},
           ],
         };
-        final log = '${scratch.path}/13-2.log';
+        final log = '${scratch.path}/mail-2.log';
         File(log).writeAsStringSync('one letter\n');
         final item = {
           ...routineItem(),
@@ -10746,6 +10881,7 @@ void main() {
         };
         return pumpTab(
           tester,
+          ref: const TrackerRoutineKey('mail'),
           answer: {
             ...routineTask(log, script: script),
             'item': item,
@@ -10757,12 +10893,12 @@ void main() {
               {'number': 1, 'state': 'edit', ...facts},
             ],
           },
-          list: _list(items: [item]),
+          list: _list(items: const [], routines: [item]),
         ).then((_) {});
       }
 
       const schedule =
-          'edit 1 by sq-#13: the mail comes at nine\n'
+          'edit 1 by sq-@mail: the mail comes at nine\n'
           'recommend: accept: it runs when the mail is there\n'
           'verdict: the run before nine finds nothing\n'
           'base: b1\n'
@@ -10792,7 +10928,7 @@ void main() {
         expect(_key('periodic-allow-script'), findsNothing);
         expect(changes().last, {
           'kind': 'decide_edit',
-          'number': 13,
+          'routine': 'mail',
           'edit': 1,
           'decision': 'accept',
           'base': 'b1',
@@ -10805,7 +10941,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(changes().last, {
           'kind': 'decide_edit',
-          'number': 13,
+          'routine': 'mail',
           'edit': 1,
           'decision': 'reject',
           'base': 'b1',
@@ -10822,7 +10958,7 @@ void main() {
       });
 
       const command =
-          'edit 1 by sq-#13: mail through the new tool\n'
+          'edit 1 by sq-@mail: mail through the new tool\n'
           'base: b1\n'
           'set command: "tool/mail.sh" → "tool/mail2.sh"\n'
           'script: edit-1.sh\n';
@@ -10883,7 +11019,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(changes().last, {
           'kind': 'decide_edit',
-          'number': 13,
+          'routine': 'mail',
           'edit': 1,
           'decision': 'accept',
           'base': 'b1',
@@ -10899,7 +11035,7 @@ void main() {
         await pumpEdit(
           tester,
           note:
-              'edit 1 by sq-#13: run the script\n'
+              'edit 1 by sq-@mail: run the script\n'
               'base: b1\n'
               'set runner: "agent" → "command"\n'
               'set command: null → "sh run.sh"\n',
@@ -10926,7 +11062,7 @@ void main() {
         await pumpEdit(
           tester,
           note:
-              'edit 1 by sq-#13: run the new script\n'
+              'edit 1 by sq-@mail: run the new script\n'
               'base: b1\n'
               'set runner: "agent" → "command"\n'
               'set command: null → "sh run.sh"\n'
@@ -10951,7 +11087,7 @@ void main() {
       testWidgets('a decided edit says how it ended, with no presses', (
         tester,
       ) async {
-        final log = '${scratch.path}/13-2.log';
+        final log = '${scratch.path}/mail-2.log';
         File(log).writeAsStringSync('one letter\n');
         final item = {
           ...routineItem(),
@@ -10961,6 +11097,7 @@ void main() {
         };
         await pumpTab(
           tester,
+          ref: const TrackerRoutineKey('mail'),
           answer: {
             ...routineTask(log),
             'item': item,
@@ -10973,7 +11110,7 @@ void main() {
               },
             ],
           },
-          list: _list(items: [item]),
+          list: _list(items: const [], routines: [item]),
         );
         expect(_key('tracker-edit-reject-1'), findsNothing);
         expect(feedText(tester), contains('Rejected'));
@@ -11006,13 +11143,16 @@ void main() {
       final skip = roboto.existsSync() ? null : 'no Roboto in FLUTTER_ROOT';
 
       /// The middle of the ink of [sign]'s mark against the middle of the
-      /// figures of '#13' beside it, which stand from the baseline to the
-      /// capitals' height.
-      void level(WidgetTester tester, Finder sign) {
+      /// capitals' height of [written] beside it: the task's number or the
+      /// routine's key (task 426), from the baseline.
+      void level(WidgetTester tester, Finder sign, String written) {
         final mark = tester.getCenter(
           find.descendant(of: sign, matching: find.byType(AgentMark)).first,
         );
-        final number = tester.renderObject<RenderParagraph>(find.text('#13'));
+        // The heading's, over the bar, which says a routine's key too.
+        final number = tester.renderObject<RenderParagraph>(
+          find.text(written).first,
+        );
         final words = TextPainter(
           text: number.text,
           textDirection: TextDirection.ltr,
@@ -11043,6 +11183,7 @@ void main() {
             of: _key('tracker-periodic-sign'),
             matching: find.byType(SignBeside),
           ),
+          '@mail',
         );
       }, skip: skip != null);
 
@@ -11055,7 +11196,7 @@ void main() {
           answer: {...task(), 'item': debt},
           list: _list(items: [debt]),
         );
-        level(tester, _key('tracker-task-type-debt'));
+        level(tester, _key('tracker-task-type-debt'), '#13');
       }, skip: skip != null);
     });
   });

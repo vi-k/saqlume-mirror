@@ -178,7 +178,8 @@ final class RoutineRunLine {
     return null;
   }
 
-  /// `<task>-<n>`: the number of the run.
+  /// `<key>-<n>`, `<task>-<n>` for a run before task 426: the count of the
+  /// run after its routine.
   final String id;
   final DateTime started;
   final DateTime ended;
@@ -362,7 +363,7 @@ typedef RoutineEditOpen = ({int number, String? session, String reason});
 final class RoutineTaskSummary {
   const RoutineTaskSummary({
     required this.project,
-    required this.number,
+    required this.key,
     required this.title,
     required this.status,
     required this.runner,
@@ -390,8 +391,8 @@ final class RoutineTaskSummary {
 
   /// One the helper wrote, or null for an entry this build cannot read.
   static RoutineTaskSummary? tryFromJson(Object? json) {
-    if (json case {'project': final String project, 'number': final int number}
-        when project.isNotEmpty) {
+    if (json case {'project': final String project, 'key': final String key}
+        when project.isNotEmpty && key.isNotEmpty) {
       final status = RoutineStatus.fromWire(json['status']);
       final runner = RoutineRunner.fromWire(json['runner']);
       if (status == null || runner == null) return null;
@@ -401,7 +402,7 @@ final class RoutineTaskSummary {
       };
       return RoutineTaskSummary(
         project: project,
-        number: number,
+        key: key,
         title: json['title'] as String? ?? '',
         status: status,
         runner: runner,
@@ -439,7 +440,7 @@ final class RoutineTaskSummary {
   /// It with its run [paused], or going with none.
   RoutineTaskSummary withPaused(RoutinePause? paused) => RoutineTaskSummary(
     project: project,
-    number: number,
+    key: key,
     title: title,
     status: status,
     runner: runner,
@@ -466,7 +467,9 @@ final class RoutineTaskSummary {
   );
 
   final String project;
-  final int number;
+
+  /// Its key (task 426): a routine has no number.
+  final String key;
   final String title;
   final RoutineStatus status;
   final RoutineRunner runner;

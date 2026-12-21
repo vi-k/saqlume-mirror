@@ -177,30 +177,51 @@ extension RoutineChange {
 }
 
 extension TrackerDesk {
-    /// A periodic task's file and header, refused for any other item.
-    func routineDocument(_ number: Int) throws -> (item: TrackerItem, file: String, text: String, doc: TrackerDocument) {
-        let item = try item(number)
-        guard item.isRoutine else { throw TrackerRefusal.notRoutine(number) }
+    /// Live routine [key]'s item, refused when there is none.
+    func routineItem(_ key: RoutineKey) throws -> TrackerItem {
+        guard let item = current.routine(key) else { throw TrackerRefusal.notRoutine(key) }
+        return item
+    }
+
+    /// A routine's file and header, refused when there is no such live one.
+    func routineDocument(_ key: RoutineKey) throws -> (item: TrackerItem, file: String, text: String, doc: TrackerDocument) {
+        let item = try routineItem(key)
         let file = fileOf(item)
         let text = try read(file)
         let doc = TrackerFormat.parse(text)
-        guard !doc.headerBroken else { throw TrackerRefusal.headerBroken(number) }
+        guard !doc.headerBroken else { throw TrackerRefusal.routineHeaderBroken(key) }
         return (item, file, text, doc)
     }
 
-    /// The owner's new periodic task, after [after] among the items outside
-    /// epics or last; its history begins empty, or with [firstNote] of a
-    /// session's. No stage mark: it goes by no stages.
+    /// [text] as a new routine's key: one by the rules (`RoutineKey`) no
+    /// live or closed routine has (task 426).
+    func freshRoutineKey(_ text: String) throws -> RoutineKey {
+        switch RoutineKey.problem(text) {
+        case .bad: throw TrackerRefusal.routineBadKey(text)
+        case .reserved: throw TrackerRefusal.routineKeyReserved(text)
+        case nil: break
+        }
+        let key = RoutineKey(text)!
+        if current.routine(key) != nil || current.routineArchive?.row(key) != nil
+            || exists(absolute(RoutineScan.folder(of: key)))
+        {
+            throw TrackerRefusal.routineKeyTaken(key)
+        }
+        return key
+    }
+
+    /// The owner's new routine under [key], in `.tracker/routines/<key>/`;
+    /// its history begins empty, or with [firstNote] of a session's. It takes
+    /// no number and no place among the tasks (task 426), and no stage mark:
+    /// it goes by no stages.
     func addRoutine(
-        title: String, body: String?, settings: RoutineSettings, after: Int?, slug: String?,
+        key wanted: String, title: String, body: String?, settings: RoutineSettings,
         firstNote: TrackerNote? = nil, script: String? = nil
     ) throws {
+        let key = try freshRoutineKey(wanted)
         if let refusal = settings.refusal { throw TrackerRefusal.badRoutine(refusal) }
         if let refusal = settings.pastRefusal(now: now) { throw TrackerRefusal.badRoutine(refusal) }
         if let script, let refusal = settings.scriptRefusal(script) { throw TrackerRefusal.badRoutine(refusal) }
-        let number = try freshNumber()
-        let place = try placement(in: siblings(epic: nil), after: after, atEnd: true)
-        try renumber(place.renumber)
         var fields: [(String, String?)] = [("status", RoutineStatus.open.rawValue)]
         // A new file names only what its runner uses.
         fields += Self.settingFields(settings).filter { $0.1 != nil }
@@ -212,9 +233,8 @@ extension TrackerDesk {
             fields.append(("next", RoutineFormat.stamp(next, zone: writingZone)))
         }
         fields.append(("runs", "0"))
-        let folder = try makeItem(
-            number: number, title: title, body: body, parent: "", order: place.order, kind: .routine,
-            firstNote: firstNote ?? .created, slug: slug, fields: fields)
+        let folder = try makeRoutineFolder(
+            key: key, title: title, body: body, firstNote: firstNote ?? .created, fields: fields)
         try commit("", file: folder + "/" + RoutineFormat.runsFile, folder: folder)
         if let script { try commit(script, file: folder + "/" + RoutineFormat.scriptFile, folder: folder) }
     }
@@ -277,7 +297,7 @@ extension TrackerDesk {
     /// away has not begun and goes, as a pause takes it. Settings that keep
     /// the rule need nothing: the owner's Allow of a routine that has passed
     /// its moment saves.
-    func checkRuleChange(_ settings: RoutineSettings, of doc: inout TrackerDocument, number: Int) throws {
+    func checkRuleChange(_ settings: RoutineSettings, of doc: inout TrackerDocument, key number: RoutineKey) throws {
         guard Self.changesRule(settings, of: doc) else { return }
         if let refusal = settings.pastRefusal(now: now) { throw TrackerRefusal.badRoutine(refusal) }
         if let going = doc.routineRun {
@@ -302,11 +322,11 @@ extension TrackerDesk {
         doc.set("next_reason", nil)
     }
 
-    /// Makes [change] of periodic task [number]; false when nothing was to
-    /// be written.
-    func performRoutine(_ number: Int, _ change: RoutineChange) throws -> Bool {
+    /// Makes [change] of routine [key]; false when nothing was to be
+    /// written.
+    func performRoutine(_ number: RoutineKey, _ change: RoutineChange) throws -> Bool {
         var (item, file, text, doc) = try routineDocument(number)
-        guard let status = doc.routineStatus else { throw TrackerRefusal.headerBroken(number) }
+        guard let status = doc.routineStatus else { throw TrackerRefusal.routineHeaderBroken(number) }
         let zone = writingZone
         var entries: [TrackerEntry] = []
         var archive = false
@@ -315,7 +335,7 @@ extension TrackerDesk {
         case let .settings(settings, _):
             guard !status.isClosed else { throw TrackerRefusal.routineClosed(number) }
             if let refusal = settings.refusal { throw TrackerRefusal.badRoutine(refusal) }
-            try checkRuleChange(settings, of: &doc, number: number)
+            try checkRuleChange(settings, of: &doc, key: number)
             Self.apply(settings, to: &doc, status: status, now: now, zone: zone)
         case let .nextOnce(next, reason):
             guard status == .open else { throw TrackerRefusal.routineNotOpen(number) }
@@ -347,7 +367,7 @@ extension TrackerDesk {
             }
             // By the rule from now: the pause is no missed run. Counted from
             // the header as it stands, paused or stopped.
-            let resumed = next ?? RoutineTask(doc, number: number).flatMap { RoutineBook.resume($0, now: now) }
+            let resumed = next ?? RoutineTask(doc, key: number).flatMap { RoutineBook.resume($0, now: now) }
             doc.set("status", RoutineStatus.open.rawValue)
             doc.set("next", resumed.map { RoutineFormat.stamp($0, zone: zone) })
             doc.set("next_reason", nil)
@@ -425,6 +445,9 @@ extension TrackerDesk {
                 }
             }
             try appendRun(finish.line, item: item)
+            // The link the move apart left at its old place for this run's
+            // command goes with the run (task 426).
+            dropRoutineSwapLinks(ending: item.routineKey)
             let closedMeanwhile = status.isClosed
             // Paused since the end was decided (a command takes up to 30 s to
             // stop): the pause stands, with no next (task 152).
@@ -475,8 +498,8 @@ extension TrackerDesk {
         try commit(out, file: file, folder: item.folder)
         if archive {
             current = scanned()
-            item = try self.item(number)
-            lastArchived = try archiveClosed([item], workflow: nil)
+            item = try routineItem(number)
+            try archiveClosedRoutine(item)
         }
         return true
     }
@@ -489,114 +512,24 @@ extension TrackerDesk {
         try commit(RoutineFormat.appending(line, to: history), file: path, folder: item.folder)
     }
 
-    /// The history of periodic task [number], oldest first.
-    func routineRuns(_ number: Int) -> [RoutineRunLine] {
-        guard let item = current.item(number), item.isRoutine,
+    /// The history of routine [key], oldest first.
+    func routineRuns(_ key: RoutineKey) -> [RoutineRunLine] {
+        guard let item = current.routine(key),
             let history = try? read(item.folder + "/" + RoutineFormat.runsFile)
         else { return [] }
         return RoutineFormat.runs(in: history)
     }
 
-    /// The memory of periodic task [number], nil for none.
-    func routineState(_ number: Int) -> Data? {
-        guard let item = current.item(number), item.isRoutine else { return nil }
+    /// The memory of routine [key], nil for none.
+    func routineState(_ key: RoutineKey) -> Data? {
+        guard let item = current.routine(key) else { return nil }
         return FileManager.default.contents(atPath: absolute(item.folder + "/" + RoutineFormat.stateFile))
     }
 
-    /// The header of periodic task [number] as its file has it now.
-    func routineHeader(_ number: Int) -> TrackerDocument? {
-        guard let item = current.item(number), item.isRoutine, let text = try? read(fileOf(item)) else { return nil }
+    /// The header of routine [key] as its file has it now.
+    func routineHeader(_ key: RoutineKey) -> TrackerDocument? {
+        guard let item = current.routine(key), let text = try? read(fileOf(item)) else { return nil }
         let doc = TrackerFormat.parse(text)
         return doc.headerBroken ? nil : doc
-    }
-}
-
-// MARK: - Routines' files renamed (task 393)
-
-extension TrackerDesk {
-    /// The commit that renames routines' files.
-    static let routineFilesRenamed = "Rename periodic tasks to routines"
-
-    /// A live routine whose file is still `periodic.md`.
-    func hasFormerRoutineFiles() -> Bool {
-        current.items.contains { $0.isRoutine && $0.formerFile }
-    }
-
-    /// Renames each live routine's `periodic.md` to `routine.md`, in one
-    /// commit of the tracker; a run going is no matter, for it lives in the
-    /// header and not in the file's name. With `routine.md` there already,
-    /// `periodic.md` goes only when the two are the same routine's (title
-    /// and `created`): a rename cut short. Else `routine.md` is a file a
-    /// build before let a session put there, and moves aside to
-    /// `routine-2.md` (or the next free number) in the same commit. A
-    /// rename that fails is logged and leaves the folder as it was: its old
-    /// name reads as before, and the next preparation tries again. A commit
-    /// git refuses is owed, as any.
-    func renameFormerRoutineFiles() {
-        let items = current.items.filter { $0.isRoutine && $0.formerFile }
-        guard !items.isEmpty else { return }
-        var renamed = false
-        for item in items {
-            let folder = absolute(item.folder)
-            let former = folder + "/" + RoutineFormat.formerFile
-            let file = folder + "/" + RoutineFormat.file
-            if exists(file) {
-                if Self.sameRoutine(former, file) {
-                    if unlink(former) == 0 || errno == ENOENT { renamed = true } else { logRenameFailure(item) }
-                    continue
-                }
-                guard let aside = Self.freeAsideName(in: folder), renameRoutineFile(file, aside) else {
-                    logRenameFailure(item)
-                    continue
-                }
-                renamed = true
-            }
-            if renameRoutineFile(former, file) { renamed = true } else { logRenameFailure(item) }
-        }
-        guard renamed else { return }
-        do {
-            try historyCommit(Self.routineFilesRenamed)
-        } catch {
-            unsaved = unsaved ?? Self.routineFilesRenamed
-            Self.log.error(
-                "The tracker's history could not commit: \(String(describing: error), privacy: .public)")
-        }
-        current = scanned()
-    }
-
-    private func renameRoutineFile(_ from: String, _ to: String) -> Bool {
-        if let rename = hooks.renameRoutineFile { return rename(from, to) }
-        return Self.renameExclusively(from, to)
-    }
-
-    private func logRenameFailure(_ item: TrackerItem) {
-        Self.log.error(
-            "The file of routine \(item.number, privacy: .public) could not be renamed: errno \(errno, privacy: .public)")
-    }
-
-    /// Whether the two files are the header of one routine: a title and a
-    /// `created`, both the same.
-    private static func sameRoutine(_ one: String, _ other: String) -> Bool {
-        func header(_ path: String) -> TrackerDocument? {
-            var info = stat()
-            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-                let text = try? String(contentsOfFile: path, encoding: .utf8)
-            else { return nil }
-            return TrackerFormat.parse(text)
-        }
-        guard let a = header(one), let b = header(other), let title = a.title, let created = a.created else {
-            return false
-        }
-        return b.title == title && b.created == created
-    }
-
-    /// `routine-2.md`, or the first `routine-N.md` above it not in [folder].
-    private static func freeAsideName(in folder: String) -> String? {
-        for number in 2...1000 {
-            let path = folder + "/routine-\(number).md"
-            var info = stat()
-            if lstat(path, &info) != 0, errno == ENOENT { return path }
-        }
-        return nil
     }
 }

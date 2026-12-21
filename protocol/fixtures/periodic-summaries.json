@@ -1,7 +1,7 @@
 [
   {
     "project": "/Users/owner/dev/app",
-    "number": 84,
+    "key": "issues",
     "title": "Watch the issues",
     "status": "open",
     "rule": "every 30m",
@@ -10,18 +10,18 @@
     "phase": "agent",
     "runner": "command_then_agent",
     "last": {
-      "id": "84-11",
+      "id": "issues-11",
       "started": "2026-12-14T08:30:00+05:00",
       "ended": "2026-12-14T08:31:12+05:00",
       "by": "schedule",
       "outcome": "failed",
       "report": "exit 3",
       "why": "exit 3",
-      "log": "84-11",
+      "log": "issues-11",
       "announced": true
     },
     "unannounced": {
-      "id": "84-7",
+      "id": "issues-7",
       "started": "2026-12-14T06:30:00+05:00",
       "ended": "2026-12-14T06:32:00+05:00",
       "by": "catch_up",
@@ -33,14 +33,14 @@
       "announced": false
     },
     "unannounced_others": 2,
-    "unannounced_through": "84-10",
+    "unannounced_through": "issues-10",
     "session": "claude 019a1b2c",
     "command_changed": false,
     "edits_open": 1
   },
   {
     "project": "/Users/owner/dev/site",
-    "number": 3,
+    "key": "links",
     "title": "Check the links",
     "status": "paused",
     "runner": "command",
@@ -48,7 +48,7 @@
     "when": "away",
     "due": "2026-12-14T09:00:00+05:00",
     "last": {
-      "id": "3-4",
+      "id": "links-4",
       "started": "2026-12-14T08:30:00+05:00",
       "ended": "2026-12-14T08:40:00+05:00",
       "by": "schedule",
@@ -56,7 +56,7 @@
       "report": "",
       "why": "owner back",
       "interrupted": 3,
-      "log": "3-4",
+      "log": "links-4",
       "announced": false
     },
     "unannounced_others": 0,
@@ -65,7 +65,7 @@
   },
   {
     "project": "/Users/owner/dev/app",
-    "number": 152,
+    "key": "models",
     "title": "Check the models",
     "status": "open",
     "rule": "daily at 02:00",
@@ -73,7 +73,7 @@
     "phase": "command",
     "when": "away",
     "on_return": "pause",
-    "run": "152-7",
+    "run": "models-7",
     "pausable": true,
     "lowered": true,
     "paused": {
@@ -89,13 +89,13 @@
   },
   {
     "project": "/Users/owner/dev/app",
-    "number": 393,
+    "key": "release-check",
     "title": "Check the release",
     "status": "stopped",
     "rule": "once 2026-12-20 09:00",
     "runner": "agent",
     "last": {
-      "id": "393-1",
+      "id": "release-check-1",
       "started": "2026-12-20T09:00:00+05:00",
       "ended": "2026-12-20T09:04:00+05:00",
       "by": "schedule",

@@ -16,6 +16,7 @@ import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdFrame;
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../panel/blocks/agent_marks.dart';
+import 'routine_key.dart';
 import 'routine_rule_choice.dart' show RoutineRuleKind;
 import 'tracker_book.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
@@ -123,7 +124,9 @@ class TrackerNewView extends StatefulWidget {
   final String path;
 
   /// The number the new task or epic got.
-  final void Function(int number) onMade;
+  /// What the new item is named by: its number, a routine's key (task
+  /// 426).
+  final void Function(TrackerRef made) onMade;
 
   @override
   State<TrackerNewView> createState() => _TrackerNewViewState();
@@ -203,7 +206,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       }..changes.addListener(_typed);
     }
     _follows = draft?.folder == null;
-    _folder.text = draft?.folder ?? trackerSlug(_title.text);
+    _folder.text = draft?.folder ?? _stem(_title.text);
     _title.addListener(_titleChanged);
     _folder.addListener(_typed);
     _body.addListener(_typed);
@@ -238,7 +241,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   /// названия мы уже можем показывать имя папки без номера».
   void _titleChanged() {
     if (_follows) {
-      final slug = trackerSlug(_title.text);
+      final slug = _stem(_title.text);
       if (_folder.text != slug) _folder.text = slug;
     }
     _typed();
@@ -248,7 +251,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   /// emptied or is the title's. The field tells it after its listeners,
   /// [_typed] among them: the draft is kept again.
   void _folderTyped(String text) {
-    _follows = text.isEmpty || text == trackerSlug(_title.text);
+    _follows = text.isEmpty || text == _stem(_title.text);
     _typed();
   }
 
@@ -257,8 +260,38 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   void _settleFolder() {
     if (_follows) return;
     final slug = trackerSlug(_folder.text);
-    _follows = slug.isEmpty || slug == trackerSlug(_title.text);
-    _folder.text = _follows ? trackerSlug(_title.text) : slug;
+    _follows = slug.isEmpty || slug == _stem(_title.text);
+    _folder.text = _follows ? _stem(_title.text) : slug;
+  }
+
+  /// The folder's name of [title]: a routine's key starts at the first
+  /// letter (task 426, `routineKeyStem`).
+  String _stem(String title) =>
+      _made.routine ? routineKeyStem(title) : trackerSlug(title);
+
+  /// The routine's key the field holds: the title's while it follows it.
+  String get _routineKey =>
+      _follows ? routineKeyStem(_title.text) : trackerSlug(_folder.text);
+
+  /// What is wrong with the routine's key, as the helper's refusal names
+  /// it: not a key, a word saqlume keeps, or one a routine of the list has,
+  /// open or closed (task 426, Т10). The helper asks again; null for none,
+  /// and for an item that is no routine.
+  String? get _keyRefusal {
+    if (_routine == null) return null;
+    final key = _routineKey;
+    switch (routineKeyProblem(key)) {
+      case RoutineKeyProblem.bad:
+        return 'tracker_routine_bad_key';
+      case RoutineKeyProblem.reserved:
+        return 'tracker_routine_key_reserved';
+      case null:
+    }
+    final list = widget.book.list(_made.project);
+    final taken =
+        list != null &&
+        (list.routine(key) != null || list.closedRoutine(key) != null);
+    return taken ? 'tracker_routine_key_taken' : null;
   }
 
   void _folderFocusChanged() {
@@ -351,7 +384,8 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   /// Whether the item is being made, by this view or one before it.
   bool get _sending => widget.book.sendingDraftOf(widget.path);
 
-  bool get _canCreate => !_sending && _title.text.trim().isNotEmpty;
+  bool get _canCreate =>
+      !_sending && _title.text.trim().isNotEmpty && _keyRefusal == null;
 
   Future<void> _create() async {
     if (!_canCreate) return;
@@ -376,14 +410,38 @@ class _TrackerNewViewState extends State<TrackerNewView> {
         return;
       }
     }
-    final TrackerChange change = routine != null
-        ? TrackerAddRoutine(
+    if (routine != null) {
+      final key = _routineKey;
+      book.sendingDraft(path, sending: true);
+      setState(() => _refused = null);
+      final String routineKey;
+      try {
+        routineKey = await book.addRoutine(
+          made.project,
+          TrackerAddRoutine(
+            key: key,
             title: title,
             body: body,
             settings: routine.draft(),
-            slug: slug,
-          )
-        : made.isEpic
+          ),
+          words: words,
+        );
+      } on Object catch (error) {
+        book.sendingDraft(path, sending: false);
+        if (mounted) {
+          setState(() => _refused = trackerRefusalSaid(words, error));
+        } else {
+          book.noteRefusal(made.project, error);
+        }
+        return;
+      }
+      book
+        ..sendingDraft(path, sending: false)
+        ..dropNewDraft(path);
+      onMade(TrackerRoutineKey(routineKey));
+      return;
+    }
+    final TrackerChange change = made.isEpic
         ? TrackerAddEpic(title: title, body: body, slug: slug)
         : TrackerAddTask(
             epic: _epic,
@@ -394,8 +452,8 @@ class _TrackerNewViewState extends State<TrackerNewView> {
             type: _type,
             deferred: _deferred,
           );
-    final release = made.isEpic || routine != null ? null : _release;
-    final foundIn = made.isEpic || routine != null ? null : _foundIn;
+    final release = made.isEpic ? null : _release;
+    final foundIn = made.isEpic ? null : _foundIn;
     book.sendingDraft(path, sending: true);
     setState(() => _refused = null);
     final int number;
@@ -438,7 +496,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     book
       ..sendingDraft(path, sending: false)
       ..dropNewDraft(path);
-    onMade(number);
+    onMade(TrackerNumber(number));
   }
 
   /// How many lines what needs doing stands in while it holds fewer: as
@@ -483,7 +541,9 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       grid: grid,
       readOnly: sending,
       style: quiet,
-      hint: words.trackerFolderHint,
+      hint: _routine != null
+          ? words.trackerRoutineKeyHint
+          : words.trackerFolderHint,
       hintStyle: hint,
       ground: ground,
       textInputAction: TextInputAction.done,
@@ -612,8 +672,28 @@ class _TrackerNewViewState extends State<TrackerNewView> {
           ),
           Padding(
             padding: EdgeInsets.only(left: lead),
-            child: _made.isEpic || _routine != null
+            child: _made.isEpic
                 ? folder
+                : _routine != null
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      folder,
+                      // An empty key is no key yet: «Create» waits, the
+                      // field says nothing till it is typed.
+                      if (_keyRefusal case final code?
+                          when _routineKey.isNotEmpty)
+                        Text(
+                          words.trackerRoutineRefused(code),
+                          key: const ValueKey('tracker-new-key-problem'),
+                          style: grid.text.copyWith(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                          strutStyle: grid.strut,
+                        ),
+                    ],
+                  )
                 : Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

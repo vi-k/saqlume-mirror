@@ -38,4 +38,25 @@ void main() {
 
     expect(snapshot.trackers, {'/b': 2});
   });
+
+  // Task 426: the routines of a number the helper moved apart, by project.
+  test('the routines moved apart are read as a key per number', () {
+    final snapshot = Snapshot.fromJson(
+      snapshotJson()
+        ..['trackers'] = [
+          {
+            'project': '/a',
+            'revision': 4,
+            'moved_routines': {'319': 'whats-new', 'x': 'junk', '0': 'zero'},
+          },
+          {'project': '/b', 'revision': 2},
+        ],
+    );
+
+    expect(snapshot.trackers, {'/a': 4, '/b': 2});
+    expect(snapshot.movedRoutines, {
+      '/a': {319: 'whats-new'},
+    });
+    expect(Snapshot.fromJson(snapshotJson()).movedRoutines, isEmpty);
+  });
 }

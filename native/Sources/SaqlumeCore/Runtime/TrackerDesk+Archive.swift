@@ -102,7 +102,7 @@ extension TrackerDesk {
         if retryLeftAside() { current = scanned() }
         let ready = prepared && current.lastNumber != nil && exists(absolute(".git")) && archiveIsAsSeen()
         if ready, unsaved == nil, pendingSets().isEmpty, !hasTwins(), owedHandOvers.isEmpty,
-            !hasFormerRoutineFiles()
+            !hasFormerRoutines(), !hasRoutinesToArchive()
         { return }
         let first = !prepared
         // The number `HEAD` keeps, read before anything here commits: the
@@ -141,9 +141,12 @@ extension TrackerDesk {
         // A change git refused before this helper began is on the disk
         // alone; this helper's own are owed by `unsaved` already.
         if first { unsaved = unsaved ?? Self.leftUncommitted }
-        // Routines' files under their name before task 393 (task 393).
-        renameFormerRoutineFiles()
+        // Routines of a number, before task 426, move apart from the
+        // tasks, before the archiving: a closed one goes into their own
+        // archive, not the tasks'.
+        moveRoutinesApart()
         finishArchiving()
+        finishRoutineArchiving()
         try wakeOwedWaiters()
         commitUnsaved()
         // A `/clear` made while the project was not there, before anything
@@ -322,6 +325,14 @@ extension TrackerDesk {
         current.archiveWritable = true
         archiveSeen = seen
         archiveChecked = true
+    }
+
+    /// Writes the index whole, in its canonical form, with no commit of the
+    /// history: the move of routines apart commits once (task 426).
+    func writeArchiveForMove(_ archive: TrackerArchive) throws {
+        let data = archive.rendered()
+        try commit(String(decoding: data, as: UTF8.self), file: TrackerArchive.fileName, folder: "")
+        keep(archive, seen: TrackerArchive.blobHash(data))
     }
 
     /// Writes the index whole, in its canonical form, and commits it.

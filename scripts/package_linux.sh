@@ -78,11 +78,22 @@ grep -q "Advanced Micro Devices X86-64" <<<"${headers}" || die "lib/saqlume-help
 ! grep -q "INTERP" <<<"${headers}" || die "lib/saqlume-helper names an interpreter: not static"
 printf '  static x86-64\n'
 
+step "the html tabs' program is in it, on the system's Qt WebEngine"
+# saqlume-page (task 410) is built where Qt 6 WebEngine's headers are, and
+# runs where its libraries are: without them it does not start, and the
+# window sends pages to the browser. A bundle without it would never show
+# a page in a tab, however the receiver's system is.
+PAGE="${BUNDLE}/lib/saqlume-page"
+[[ -x "${PAGE}" ]] || die "no lib/saqlume-page in the bundle: install Qt 6 WebEngine's development package (docs/development.md) and build anew"
+readelf -dW "${PAGE}" 2>/dev/null | grep -q 'NEEDED.*\[libQt6WebEngineWidgets\.so\.6\]' ||
+  die "lib/saqlume-page does not ask for libQt6WebEngineWidgets.so.6"
+printf '  lib/saqlume-page on libQt6WebEngineWidgets.so.6\n'
+
 step "glibc no newer than ${GLIBC_LIMIT}"
 # What each part asks of the system's glibc: the versions it needs, from
 # its .gnu.version_r. The helper is static and asks for none.
 newest=""
-for part in "${BUNDLE}/saqlume" "${BUNDLE}"/lib/*.so; do
+for part in "${BUNDLE}/saqlume" "${BUNDLE}"/lib/*.so "${PAGE}"; do
   asked="$(readelf -VW "${part}" 2>/dev/null | grep -o 'Name: GLIBC_[0-9.]*' | sed 's/Name: GLIBC_//' | sort -V | tail -1)"
   [[ -n "${asked}" ]] || continue
   if [[ "$(printf '%s\n%s\n' "${asked}" "${GLIBC_LIMIT}" | sort -V | tail -1)" != "${GLIBC_LIMIT}" ]]; then

@@ -24,12 +24,11 @@ enum PanelChartKind {
   }
 
   /// Whether the window draws it on the system it answers: on Linux the
-  /// helper reads neither the lid nor the name servers yet (task 421). A
-  /// layout keeps a hidden chart; it is drawn as none.
+  /// helper does not read the lid yet (task 421). A layout keeps a hidden
+  /// chart; it is drawn as none.
   bool get shown => switch (this) {
     lid => lidShown,
-    network => networkShown,
-    processor || memory || swap || thermal => true,
+    processor || memory || network || swap || thermal => true,
   };
 
   /// The chart [id] names, if the window draws it here.

@@ -51,9 +51,12 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadRunNotices.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadRunWatch.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/OwnSessionOrigin.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/OwnSessions.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineArchive.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineBook.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineEdits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineFormat.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineIndex.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineKey.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineRule.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PhoneSpelling.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PickerQuestion.swift
@@ -162,6 +165,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/MachHostMetricsProvider.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/NameServiceMonitor.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/PresenceFacts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/PtyPoolGauge.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/ResolvConf.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/SystemPresenceSources.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/ThermalMonitor.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/AdbAddressRepository.swift
@@ -323,6 +327,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineCommandRunner.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineKeeper.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineRunFolder.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineScan.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PickerDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetDisplaySleepCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetSleepDisableCommand.swift
@@ -342,6 +347,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Briefs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+JudgeBriefs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Routine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+RoutineEdits.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+RoutineArchive.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+RoutineMove.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Questions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Releases.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+ReviewRuns.swift

@@ -356,8 +356,7 @@ TrackerNewDraft? _newDraftOf(Map<String, Object?> json) {
   // `periodic`: kept by a build before task 393.
   final routine = switch (json['routine'] ?? json['periodic']) {
     final Map<String, Object?> settings => (
-      runner:
-          RoutineRunner.fromWire(settings['runner']) ?? RoutineRunner.agent,
+      runner: RoutineRunner.fromWire(settings['runner']) ?? RoutineRunner.agent,
       agent: text(settings['agent']),
       rule: text(settings['rule']),
       command: text(settings['command']),
@@ -455,8 +454,27 @@ final class TrackerDrafts {
   /// The folders swept in this run: once each.
   static final _swept = <String>{};
 
-  File _file(String project, int number) =>
-      File('$directory/${_nameOf(project)}-$number.json');
+  /// `<project>-<N>.json` for a numbered item, `<project>-@<key>.json` for
+  /// a routine (task 426).
+  File _file(String project, TrackerRef ref) => File(
+    '$directory/${_nameOf(project)}-${switch (ref) {
+      TrackerNumber(:final value) => '$value',
+      TrackerRoutineKey(:final value) => '@$value',
+    }}.json',
+  );
+
+  /// What a kept draft's [json] names it by: its `number`, or a routine's
+  /// `routine` (task 426).
+  static TrackerRef? _refOf(Map<String, Object?> json) => switch (json) {
+    {'routine': final String key} => TrackerRoutineKey(key),
+    {'number': final int number} => TrackerNumber(number),
+    _ => null,
+  };
+
+  static Map<String, Object?> _refJson(TrackerRef ref) => switch (ref) {
+    TrackerNumber(:final value) => {'number': value},
+    TrackerRoutineKey(:final value) => {'routine': value},
+  };
 
   /// [project] as a file's name: its last folder, letters, digits, dots,
   /// dashes and underscores kept, at most 40 of them, and the FNV-1a hash
@@ -476,17 +494,22 @@ final class TrackerDrafts {
     return '$safe-${hash.toRadixString(16).padLeft(8, '0')}';
   }
 
-  /// Keeps [draft] as task [number]'s of [project]; an empty one drops it.
-  /// Written whole to a file beside it, then put in its place: a window
-  /// that falls meanwhile leaves the draft before.
-  void keep(String project, int number, TrackerDraft draft, {DateTime? now}) {
-    if (draft.isEmpty) return drop(project, number);
-    final file = _file(project, number);
+  /// Keeps [draft] as [ref]'s of [project]; an empty one drops it. Written
+  /// whole to a file beside it, then put in its place: a window that falls
+  /// meanwhile leaves the draft before.
+  void keep(
+    String project,
+    TrackerRef ref,
+    TrackerDraft draft, {
+    DateTime? now,
+  }) {
+    if (draft.isEmpty) return drop(project, ref);
+    final file = _file(project, ref);
     try {
       Directory(directory).createSync(recursive: true);
       final next = File('${file.path}.next');
       next.writeAsStringSync(
-        jsonEncode({'project': project, 'number': number, ...draft.toJson()}),
+        jsonEncode({'project': project, ..._refJson(ref), ...draft.toJson()}),
         flush: true,
       );
       next.renameSync(file.path);
@@ -496,15 +519,15 @@ final class TrackerDrafts {
     }
   }
 
-  /// The draft kept for task [number] of [project], or null. Read, it is
-  /// marked as of [now]: not swept for [kept] more.
-  TrackerDraft? of(String project, int number, {DateTime? now}) {
-    final file = _file(project, number);
+  /// The draft kept for [ref] of [project], or null. Read, it is marked as
+  /// of [now]: not swept for [kept] more.
+  TrackerDraft? of(String project, TrackerRef ref, {DateTime? now}) {
+    final file = _file(project, ref);
     try {
       final json = jsonDecode(file.readAsStringSync());
       if (json is! Map<String, Object?> ||
           json['project'] != project ||
-          json['number'] != number) {
+          _refOf(json) != ref) {
         return null;
       }
       final draft = TrackerDraft.fromJson(json);
@@ -522,10 +545,21 @@ final class TrackerDrafts {
     }
   }
 
-  /// Forgets task [number]'s draft of [project]: sent, or emptied.
-  void drop(String project, int number) {
+  /// The draft kept for [from] of [project] kept for [to] instead: its
+  /// routine moved apart from the tasks, its number now its key (task
+  /// 426). A draft [to] has already stays, and [from]'s goes; none for
+  /// [from] changes nothing, so a move told again does nothing more.
+  void move(String project, TrackerRef from, TrackerRef to) {
+    final draft = of(project, from);
+    if (draft == null) return;
+    if (!_file(project, to).existsSync()) keep(project, to, draft);
+    drop(project, from);
+  }
+
+  /// Forgets [ref]'s draft of [project]: sent, or emptied.
+  void drop(String project, TrackerRef ref) {
     try {
-      _file(project, number).deleteSync();
+      _file(project, ref).deleteSync();
     } on FileSystemException {
       // None was kept.
     }

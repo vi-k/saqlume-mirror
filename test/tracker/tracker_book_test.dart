@@ -380,8 +380,8 @@ void main() {
       final (controller, book) = await connected();
       final picture = '${dir.path}/paste-1.png';
       File(picture).writeAsBytesSync([1]);
-      final commented = trackerTabPath(project, 13);
-      final edited = trackerTabPath(project, 14);
+      final commented = trackerTabPath(project, TrackerNumber(13));
+      final edited = trackerTabPath(project, TrackerNumber(14));
       final draft = TrackerDraft(
         text: 'see this',
         pictures: [picture],
@@ -406,7 +406,7 @@ void main() {
       final kept = TrackerBook(controller, drafts: store);
       kept.putDraft(commented, draft);
       kept.putDraft(edited, editing);
-      kept.keepDraft(trackerTabPath(project, 15), text: '');
+      kept.keepDraft(trackerTabPath(project, TrackerNumber(15)), text: '');
 
       kept.saveDrafts();
       kept.dispose();
@@ -417,7 +417,7 @@ void main() {
       addTearDown(again.dispose);
       expect(again.draft(commented), draft);
       expect(again.draft(edited), editing);
-      expect(again.draft(trackerTabPath(project, 15)), isNull);
+      expect(again.draft(trackerTabPath(project, TrackerNumber(15))), isNull);
       // A book with no disk is the run's alone.
       expect(book.draft(commented), isNull);
     });
@@ -430,7 +430,7 @@ void main() {
       addTearDown(book.dispose);
       final picture = '${dir.path}/paste-1.png';
       File(picture).writeAsBytesSync([1]);
-      final tab = trackerTabPath(project, 13);
+      final tab = trackerTabPath(project, TrackerNumber(13));
       book.keepDraft(tab, text: 'half', pictures: [picture]);
 
       book.keepDraftsOf((_) => false);
@@ -583,13 +583,83 @@ void main() {
       expect(again.newDraft(tab)?.routine, settings);
     });
 
+    // Task 426: a routine the helper moved apart from the tasks.
+    test("a routine moved apart takes its drafts and tabs to its key, once, "
+        "a project's no tab is open in too", () async {
+      final store = TrackerDrafts('${dir.path}/tracker-drafts');
+      const other = '/Users/owner/dev/other';
+      store.keep(other, TrackerNumber(84), const TrackerDraft(text: 'there'));
+      store.keep(project, TrackerNumber(93), const TrackerDraft(text: 'kept'));
+      store.keep(
+        project,
+        TrackerRoutineKey('pochta'),
+        const TrackerDraft(text: 'its own'),
+      );
+      final (controller, _) = await connected();
+      final book = TrackerBook(controller, drafts: store);
+      addTearDown(book.dispose);
+      final moves = <Map<String, String>>[];
+      book.onRoutinesMoved = moves.add;
+      final tab = trackerTabPath(project, TrackerNumber(84));
+      book.keepDraft(tab, text: 'half');
+
+      Map<String, Object?> moved() => snapshotJson()
+        ..['trackers'] = [
+          {
+            'project': project,
+            'revision': 1,
+            'moved_routines': {'84': 'mail', '93': 'pochta'},
+          },
+          {
+            'project': other,
+            'revision': 1,
+            'moved_routines': {'84': 'news'},
+          },
+        ];
+      helper.publish(moved());
+      await pumpEventQueue();
+
+      final mail = trackerTabPath(project, const TrackerRoutineKey('mail'));
+      expect(moves, [
+        {
+          tab: mail,
+          trackerTabPath(project, TrackerNumber(93)): trackerTabPath(
+            project,
+            const TrackerRoutineKey('pochta'),
+          ),
+          trackerTabPath(other, TrackerNumber(84)): trackerTabPath(
+            other,
+            const TrackerRoutineKey('news'),
+          ),
+        },
+      ]);
+      expect(book.draft(tab), isNull);
+      expect(book.draft(mail)?.text, 'half');
+      expect(store.of(other, TrackerNumber(84)), isNull);
+      expect(store.of(other, const TrackerRoutineKey('news'))?.text, 'there');
+      expect(store.of(project, TrackerNumber(93)), isNull);
+      expect(
+        store.of(project, const TrackerRoutineKey('pochta'))?.text,
+        'its own',
+        reason: 'a draft the key has stays',
+      );
+
+      helper.publish(moved());
+      await pumpEventQueue();
+      expect(moves, hasLength(1), reason: 'a move told again moves nothing');
+    });
+
     test('the file names the project, and holds it: a draft read is its '
         'own', () {
       final store = TrackerDrafts(dir.path);
-      store.keep('/Users/me/my project', 7, const TrackerDraft(text: 'a'));
+      store.keep(
+        '/Users/me/my project',
+        TrackerNumber(7),
+        const TrackerDraft(text: 'a'),
+      );
       store.keep(
         '/Users/me/other/my project',
-        7,
+        TrackerNumber(7),
         const TrackerDraft(text: 'b'),
       );
       final names = [
@@ -599,12 +669,15 @@ void main() {
       for (final name in names) {
         expect(name, matches(RegExp(r'^my_project-[0-9a-f]{8}-7\.json$')));
       }
-      expect(store.of('/Users/me/my project', 7)?.text, 'a');
-      expect(store.of('/Users/me/other/my project', 7)?.text, 'b');
-      expect(store.of('/Users/me/my project', 8), isNull);
+      expect(store.of('/Users/me/my project', TrackerNumber(7))?.text, 'a');
+      expect(
+        store.of('/Users/me/other/my project', TrackerNumber(7))?.text,
+        'b',
+      );
+      expect(store.of('/Users/me/my project', TrackerNumber(8)), isNull);
       // A file of another form is none.
       File('${dir.path}/${names.first}').writeAsStringSync('[1]');
-      expect(store.of('/Users/me/my project', 7), isNull);
+      expect(store.of('/Users/me/my project', TrackerNumber(7)), isNull);
     });
 
     test('a draft and a pasted picture a month untouched are swept as the '
@@ -624,8 +697,12 @@ void main() {
         ..writeAsBytesSync([1]);
       // Written by a run before, read by none since.
       store
-        ..keep('/p', 1, TrackerDraft(text: 'kept', pictures: [named.path]))
-        ..keep('/p', 2, const TrackerDraft(text: 'gone'));
+        ..keep(
+          '/p',
+          TrackerNumber(1),
+          TrackerDraft(text: 'kept', pictures: [named.path]),
+        )
+        ..keep('/p', TrackerNumber(2), const TrackerDraft(text: 'gone'));
       final stale = Directory(store.directory)
           .listSync()
           .whereType<File>()
@@ -635,10 +712,15 @@ void main() {
       }
       TrackerDrafts.forgetSwept();
 
-      store.keep('/p', 3, const TrackerDraft(text: 'new'), now: now);
+      store.keep(
+        '/p',
+        TrackerNumber(3),
+        const TrackerDraft(text: 'new'),
+        now: now,
+      );
 
-      expect(store.of('/p', 1)?.text, 'kept');
-      expect(store.of('/p', 2), isNull);
+      expect(store.of('/p', TrackerNumber(1))?.text, 'kept');
+      expect(store.of('/p', TrackerNumber(2)), isNull);
       expect(named.existsSync(), isTrue);
       expect(orphan.existsSync(), isFalse);
       expect(fresh.existsSync(), isTrue);
@@ -754,7 +836,7 @@ void main() {
 
         await book.change(
           project,
-          const TrackerComment(number: 2, text: 'Refunds first.'),
+          const TrackerComment(ref: TrackerNumber(2), text: 'Refunds first.'),
           words: en,
         );
 
@@ -876,7 +958,7 @@ void main() {
 
       await book.change(
         project,
-        const TrackerComment(number: 2, text: 'Look'),
+        const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
         words: en,
       );
 
@@ -893,7 +975,7 @@ void main() {
 
       await book.change(
         project,
-        const TrackerComment(number: 2, text: '  Look at it '),
+        const TrackerComment(ref: TrackerNumber(2), text: '  Look at it '),
         words: en,
       );
 
@@ -1127,7 +1209,7 @@ void main() {
       }
       await book.change(
         project,
-        const TrackerComment(number: 3, text: 'Look'),
+        const TrackerComment(ref: TrackerNumber(3), text: 'Look'),
         words: en,
       );
       await deciding;
@@ -1342,7 +1424,7 @@ void main() {
 
         await book.change(
           project,
-          const TrackerComment(number: 2, text: 'Look'),
+          const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
           words: en,
         );
 
@@ -1360,7 +1442,7 @@ void main() {
 
       await book.change(
         project,
-        const TrackerComment(number: 2, text: 'Look'),
+        const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
         words: en,
       );
 
@@ -1380,7 +1462,7 @@ void main() {
 
       await book.change(
         project,
-        const TrackerComment(number: 2, text: 'Look'),
+        const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
         words: en,
       );
       await Future<void>.delayed(const Duration(milliseconds: 40));
@@ -1789,7 +1871,7 @@ void main() {
 
       await book.change(
         project,
-        const TrackerComment(number: 2, text: 'Look'),
+        const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
         words: en,
       );
       expect(lastChange(), containsPair('delivered', false));
@@ -1973,7 +2055,7 @@ void main() {
       await expectLater(
         book.change(
           project,
-          const TrackerComment(number: 2, text: 'Look'),
+          const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
           words: en,
         ),
         throwsA(isA<HelperProtocolException>()),
@@ -1988,7 +2070,7 @@ void main() {
 
       await book.change(
         project,
-        const TrackerComment(number: 2, text: 'Look'),
+        const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
         words: en,
       );
 
@@ -2005,7 +2087,7 @@ void main() {
 
         await book.change(
           project,
-          const TrackerComment(number: 2, text: 'Look'),
+          const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
         );
 
         expect(lastChange(), containsPair('delivered', false));
@@ -2044,7 +2126,11 @@ void main() {
         ),
       ], fakeSessions(inputs: {'claude l1': lead}));
 
-      await book.change(project, const TrackerReopen(number: 2), words: en);
+      await book.change(
+        project,
+        const TrackerReopen(ref: TrackerNumber(2)),
+        words: en,
+      );
 
       expect(lastChange(), {'kind': 'reopen', 'number': 2, 'delivered': false});
       expect(lead.sent, isEmpty);
@@ -2154,7 +2240,7 @@ void main() {
 
         await book.change(
           project,
-          const TrackerComment(number: 2, text: 'Look'),
+          const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
           words: en,
         );
 
@@ -2174,7 +2260,11 @@ void main() {
         after: [itemJson(1, title: 'Icons', isEpic: true, status: null)],
       );
 
-      await book.change(project, const TrackerRemove(number: 2), words: en);
+      await book.change(
+        project,
+        const TrackerRemove(ref: TrackerNumber(2)),
+        words: en,
+      );
 
       expect(lastChange(), {'kind': 'remove', 'number': 2});
       expect(holder.sent, [told(en.trackerToldRemoved('task', 2, 'Login'))]);
@@ -2189,7 +2279,11 @@ void main() {
         after: [],
       );
 
-      await book.change(project, const TrackerRemove(number: 2), words: en);
+      await book.change(
+        project,
+        const TrackerRemove(ref: TrackerNumber(2)),
+        words: en,
+      );
       holder.dropAll();
 
       expect(missed.single, contains('no feed keeps it'));
@@ -2214,7 +2308,7 @@ void main() {
 
         await book.change(
           project,
-          TrackerRemove(number: 1, withTasks: withTasks),
+          TrackerRemove(ref: TrackerNumber(1), withTasks: withTasks),
           words: en,
         );
 
@@ -2391,7 +2485,7 @@ void main() {
 
             await book.change(
               project,
-              const TrackerComment(number: 4, text: 'Later.'),
+              const TrackerComment(ref: TrackerNumber(4), text: 'Later.'),
               words: en,
             );
             await pumpEventQueue();
@@ -3063,12 +3157,12 @@ void main() {
 
       final first = book.change(
         project,
-        const TrackerComment(number: 2, text: 'One'),
+        const TrackerComment(ref: TrackerNumber(2), text: 'One'),
         words: en,
       );
       final second = book.change(
         project,
-        const TrackerComment(number: 2, text: 'Two'),
+        const TrackerComment(ref: TrackerNumber(2), text: 'Two'),
         words: en,
       );
       await first;
@@ -3086,7 +3180,7 @@ void main() {
 
       await book.change(
         project,
-        const TrackerComment(number: 2, text: 'Three'),
+        const TrackerComment(ref: TrackerNumber(2), text: 'Three'),
         words: en,
       );
       expect(console.sent, hasLength(2), reason: 'the first one went');
@@ -3102,7 +3196,7 @@ void main() {
 
       final going = book.change(
         project,
-        const TrackerComment(number: 2, text: 'Look'),
+        const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
         words: en,
       );
       console.askingOwner = true;
@@ -3131,7 +3225,7 @@ void main() {
 
       await book.change(
         project,
-        const TrackerComment(number: 2, text: 'Look'),
+        const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
         words: en,
       );
       expect(lastChange(), isNot(contains('delivered')));
@@ -3185,7 +3279,7 @@ void main() {
         // Busy for a moment: typed once it takes words again.
         var going = book.change(
           project,
-          const TrackerComment(number: 2, text: 'Look'),
+          const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
           words: en,
         );
         console.ready = false;
@@ -3197,7 +3291,7 @@ void main() {
         // Never again: put into its prompt, Enter left to the owner.
         going = book.change(
           project,
-          const TrackerComment(number: 2, text: 'Look'),
+          const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
           words: en,
         );
         console.ready = false;
@@ -3210,7 +3304,7 @@ void main() {
         console.ready = true;
         going = book.change(
           project,
-          const TrackerComment(number: 2, text: 'Look'),
+          const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
           words: en,
         );
         console
@@ -3233,7 +3327,7 @@ void main() {
         await book.change(
           project,
           const TrackerComment(
-            number: 2,
+            ref: TrackerNumber(2),
             text: 'Like this',
             images: ['/tmp/a.png'],
           ),
@@ -3278,7 +3372,7 @@ void main() {
 
       Future<void> comment(TrackerBook book) => book.change(
         project,
-        const TrackerComment(number: 2, text: 'Look'),
+        const TrackerComment(ref: TrackerNumber(2), text: 'Look'),
         words: en,
       );
 
@@ -3455,7 +3549,7 @@ void main() {
         });
         await book.change(
           project,
-          const TrackerComment(number: 2, text: 'And this'),
+          const TrackerComment(ref: TrackerNumber(2), text: 'And this'),
           words: en,
         );
         expect(lastChange(), isNot(contains('delivered')));
@@ -3725,7 +3819,10 @@ void main() {
     final (_, book) = await connected();
 
     await expectLater(
-      book.change(project, const TrackerEdit(number: 14, title: 'x')),
+      book.change(
+        project,
+        const TrackerEdit(ref: TrackerNumber(14), title: 'x'),
+      ),
       throwsA(
         isA<HelperProtocolException>().having(
           (error) => error.code,
@@ -3765,7 +3862,7 @@ void main() {
     });
     final (_, book) = await connected();
 
-    final task = await book.task(project, 14);
+    final task = await book.task(project, TrackerNumber(14));
 
     expect(task.item.title, 'Fix it');
     expect(task.body, 'It breaks.');
@@ -4285,9 +4382,9 @@ void main() {
       await book.watch(project);
       await pumpEventQueue();
 
-      expect(book.titleOf(project, 5), 'Live');
-      expect(book.titleOf(project, 12), 'Gone');
-      expect(book.titleOf(project, 99), isNull);
+      expect(book.titleOf(project, TrackerNumber(5)), 'Live');
+      expect(book.titleOf(project, TrackerNumber(12)), 'Gone');
+      expect(book.titleOf(project, TrackerNumber(99)), isNull);
       expect(book.archived(project, 12)!.title, 'Gone');
       expect(book.archived(project, 5), isNull);
     });
@@ -4345,7 +4442,7 @@ void main() {
       });
       final (_, book) = await connected();
 
-      final epic = await book.archivedTask(project, 8);
+      final epic = await book.archivedTask(project, TrackerNumber(8));
 
       expect(
         helper.requests
@@ -4364,7 +4461,7 @@ void main() {
         'row': rowJson(12, title: 'Gone', epic: 8),
         'lost': true,
       });
-      final lost = await book.archivedTask(project, 12);
+      final lost = await book.archivedTask(project, TrackerNumber(12));
       expect(lost.lost, isTrue);
       expect(lost.item.number, 12);
       expect(lost.item.title, 'Gone');
@@ -4545,13 +4642,13 @@ void main() {
       ),
       TrackerAddEpic(title: 'Payments', slug: 'cards'),
       TrackerEdit(
-        number: 14,
+        ref: TrackerNumber(14),
         title: 'Fix the login form on iOS',
         body: 'It forgets the email on iOS.',
       ),
       TrackerSetStatus(number: 14, status: TrackerStatus.review),
       TrackerComment(
-        number: 14,
+        ref: TrackerNumber(14),
         text: 'Still there after the update.',
         images: ['/private/var/folders/xy/T/saqlume-paste-1.png'],
         files: ['/Users/owner/Desktop/notes.md'],
@@ -4574,14 +4671,14 @@ void main() {
         tasks: [TrackerImportTask(title: 'Update the README')],
       ),
       TrackerDeleteEntry(
-        number: 14,
+        ref: TrackerNumber(14),
         entry: 2,
         at: '2026-11-20 12:30',
         author: 'owner',
       ),
-      TrackerDeleteFile(number: 14, name: 'plan.md'),
+      TrackerDeleteFile(ref: TrackerNumber(14), name: 'plan.md'),
       TrackerComment(
-        number: 14,
+        ref: TrackerNumber(14),
         text: 'Yes, that one.',
         reply: TrackerEntryName(
           entry: 1,
@@ -4590,7 +4687,7 @@ void main() {
         ),
       ),
       TrackerEditEntry(
-        number: 14,
+        ref: TrackerNumber(14),
         entry: 2,
         at: '2026-11-20 12:30',
         author: 'owner',
@@ -4599,8 +4696,8 @@ void main() {
         images: ['/Users/owner/Desktop/shot.png'],
         files: ['/Users/owner/Desktop/log.txt'],
       ),
-      TrackerRemove(number: 14),
-      TrackerRemove(number: 3, withTasks: true),
+      TrackerRemove(ref: TrackerNumber(14)),
+      TrackerRemove(ref: TrackerNumber(3), withTasks: true),
       TrackerSetTags(number: 14, tags: ['ui', 'login']),
       TrackerSetType(number: 14, type: TrackerTaskType.bug),
       TrackerSetStatus(number: 14, status: TrackerStatus.deferred),
@@ -4611,13 +4708,13 @@ void main() {
         type: TrackerTaskType.debt,
         deferred: true,
       ),
-      TrackerReopen(number: 12),
-      TrackerForget(number: 8, withTasks: true),
+      TrackerReopen(ref: TrackerNumber(12)),
+      TrackerForget(ref: TrackerNumber(8), withTasks: true),
       TrackerSetMode(number: 3, mode: TrackerMode.auto, delivered: false),
       TrackerLetGo(epic: 3),
       TrackerReleaseHolder(holder: 'claude 4b1f9a2c-0000'),
       TrackerComment(
-        number: 3,
+        ref: TrackerNumber(3),
         text: 'Start with the refunds.',
         delivered: false,
       ),
@@ -4660,24 +4757,51 @@ void main() {
       ),
       // A session's edit of a periodic task decided (task 334).
       TrackerDecideEdit(
-        number: 84,
+        ref: TrackerRoutineKey('mail'),
         edit: 2,
         decision: TrackerEditDecision.accept,
         base: '9f2c41d07ab3e5c6',
       ),
       TrackerDecideEdit(
-        number: 84,
+        ref: TrackerRoutineKey('mail'),
         edit: 3,
         decision: TrackerEditDecision.accept,
         base: '9f2c41d07ab3e5c6',
         scriptPrint: '5d0e8a1fc3b7',
       ),
       TrackerDecideEdit(
-        number: 84,
+        ref: TrackerRoutineKey('mail'),
         edit: 4,
         decision: TrackerEditDecision.reject,
         base: '9f2c41d07ab3e5c6',
       ),
+      // A routine's own changes by its key (task 426).
+      TrackerComment(
+        ref: TrackerRoutineKey('mail'),
+        text: 'Twice a day is enough.',
+      ),
+      TrackerEdit(
+        ref: TrackerRoutineKey('mail'),
+        title: 'Mail',
+        body: 'Check the mail.',
+      ),
+      TrackerDeleteEntry(
+        ref: TrackerRoutineKey('mail'),
+        entry: 2,
+        at: '2026-11-20 12:30',
+        author: 'owner',
+      ),
+      TrackerDeleteFile(ref: TrackerRoutineKey('mail'), name: 'plan.md'),
+      TrackerEditEntry(
+        ref: TrackerRoutineKey('mail'),
+        entry: 2,
+        at: '2026-11-20 12:30',
+        author: 'owner',
+        text: 'Fixed the typo.',
+      ),
+      TrackerRemove(ref: TrackerRoutineKey('mail')),
+      TrackerReopen(ref: TrackerRoutineKey('mail')),
+      TrackerForget(ref: TrackerRoutineKey('mail')),
       TrackerAnswerQuestion(number: 267, offer: 2, option: 1, said: 'Tabs'),
       TrackerAnswerQuestion(
         number: 267,
@@ -4687,9 +4811,10 @@ void main() {
       TrackerAcceptStage(number: 14, stage: 'design', since: 3, skip: 'plan'),
       // The line names the session the window types into, beside the
       // change (`typing`).
-      TrackerComment(number: 14, text: 'Refunds first.'),
+      TrackerComment(ref: TrackerNumber(14), text: 'Refunds first.'),
       // A periodic task's (task 84).
       TrackerAddRoutine(
+        key: 'mail',
         title: 'Почта',
         body: 'Проверить почту.',
         settings: RoutineSettingsDraft(
@@ -4700,7 +4825,7 @@ void main() {
         ),
       ),
       TrackerRoutineSettings(
-        number: 84,
+        key: 'mail',
         settings: RoutineSettingsDraft(
           rule: 'at 03:00 daily',
           zone: 'Asia/Yekaterinburg',
@@ -4710,11 +4835,11 @@ void main() {
           model: 'opus',
         ),
       ),
-      TrackerRoutinePause(number: 84),
-      TrackerRoutineResume(number: 84),
-      TrackerRoutineClose(number: 84, status: RoutineStatus.done),
+      TrackerRoutinePause(key: 'mail'),
+      TrackerRoutineResume(key: 'mail'),
+      TrackerRoutineClose(key: 'mail', status: RoutineStatus.done),
       TrackerRoutineOnceAt(
-        number: 84,
+        key: 'mail',
         rule: 'once 2026-12-20 09:00',
         zone: 'Asia/Yekaterinburg',
       ),
@@ -4723,7 +4848,7 @@ void main() {
     // The next run once is written in the Mac's zone: its line is the
     // same moment.
     final next = TrackerRoutineNextOnce(
-      number: 84,
+      key: 'mail',
       next: DateTime.parse('2026-12-14T09:00:00+05:00'),
       reason: 'after the release',
     ).toJson();
@@ -4752,7 +4877,7 @@ void main() {
       reason: 'epic is always sent',
     );
     expect(
-      const TrackerForget(number: 8).toJson(),
+      const TrackerForget(ref: TrackerNumber(8)).toJson(),
       isNot(contains('with_tasks')),
       reason: 'with_tasks is sent only when true',
     );
@@ -4760,11 +4885,15 @@ void main() {
 
   test('delivered is written only when false', () {
     expect(
-      const TrackerComment(number: 1, text: 'a').toJson(),
+      const TrackerComment(ref: TrackerNumber(1), text: 'a').toJson(),
       isNot(contains('delivered')),
     );
     expect(
-      const TrackerComment(number: 1, text: 'a', delivered: false).toJson(),
+      const TrackerComment(
+        ref: TrackerNumber(1),
+        text: 'a',
+        delivered: false,
+      ).toJson(),
       containsPair('delivered', false),
     );
     expect(
@@ -4796,11 +4925,10 @@ void main() {
       'epic': 3,
       'delivered': false,
     });
-    expect(const TrackerRemove(number: 3, delivered: false).toJson(), {
-      'kind': 'remove',
-      'number': 3,
-      'delivered': false,
-    });
+    expect(
+      const TrackerRemove(ref: TrackerNumber(3), delivered: false).toJson(),
+      {'kind': 'remove', 'number': 3, 'delivered': false},
+    );
   });
 
   test('an item tells its holder session and its mode', () {

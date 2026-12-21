@@ -279,7 +279,7 @@ sealed class LoadRun extends LoadDeskRow {
 final class LoadRunRoutine {
   const LoadRunRoutine({
     required this.project,
-    required this.number,
+    required this.key,
     required this.title,
     this.run,
     this.away = false,
@@ -287,10 +287,11 @@ final class LoadRunRoutine {
 
   /// None for a field this build cannot read.
   static LoadRunRoutine? tryFromJson(Object? json) => switch (json) {
-    {'number': final num number, 'title': final String title} =>
+    {'key': final String key, 'title': final String title}
+        when key.isNotEmpty =>
       LoadRunRoutine(
         project: json['project'] as String? ?? '',
-        number: number.toInt(),
+        key: key,
         title: title,
         run: json['run'] as String?,
         away: json['away'] == true,
@@ -299,10 +300,12 @@ final class LoadRunRoutine {
   };
 
   final String project;
-  final int number;
+
+  /// Its routine's key (task 426).
+  final String key;
   final String title;
 
-  /// The run's id, `152-19`.
+  /// The run's id, `models-19`; `152-19` for a run begun before task 426.
   final String? run;
 
   /// A run for while the owner is away, which stops as he comes back; a
@@ -313,13 +316,13 @@ final class LoadRunRoutine {
   bool operator ==(Object other) =>
       other is LoadRunRoutine &&
       other.project == project &&
-      other.number == number &&
+      other.key == key &&
       other.title == title &&
       other.run == run &&
       other.away == away;
 
   @override
-  int get hashCode => Object.hash(project, number, title, run, away);
+  int get hashCode => Object.hash(project, key, title, run, away);
 }
 
 /// Whether the wire's `class` is the idle one; a class this build does not

@@ -30,7 +30,7 @@ void main() {
     expect(snapshot.routineTasks, hasLength(4));
     final watch = snapshot.routineTasks.first;
     expect(watch.project, '/Users/owner/dev/app');
-    expect(watch.number, 84);
+    expect(watch.key, 'issues');
     expect(watch.title, 'Watch the issues');
     expect(watch.status, RoutineStatus.open);
     expect(watch.runner, RoutineRunner.commandThenAgent);
@@ -41,15 +41,15 @@ void main() {
     expect(watch.session, 'claude 019a1b2c');
     expect(watch.last?.outcome, RoutineOutcome.failed);
     expect(watch.last?.why, 'exit 3');
-    expect(watch.last?.log, '84-11');
+    expect(watch.last?.log, 'issues-11');
     expect(watch.last?.announced, isTrue);
-    expect(watch.unannounced?.id, '84-7');
+    expect(watch.unannounced?.id, 'issues-7');
     expect(watch.unannounced?.by, RoutineTrigger.catchUp);
     expect(watch.unannounced?.report, '2 new issues');
     expect(watch.unannounced?.next, DateTime.utc(2026, 12, 14, 2));
     expect(watch.unannounced?.nextReason, 'a release at seven');
     expect(watch.unannouncedOthers, 2);
-    expect(watch.unannouncedThrough, '84-10');
+    expect(watch.unannouncedThrough, 'issues-10');
     expect(watch.commandChanged, isFalse);
     expect(watch.editsOpen, 1);
 
@@ -78,7 +78,7 @@ void main() {
 
     // Task 152: a run the owner paused while the Mac is hot.
     final models = snapshot.routineTasks[2];
-    expect(models.run, '152-7');
+    expect(models.run, 'models-7');
     expect(models.onReturn, AwayReturn.pause);
     expect(watch.onReturn, isNull);
     expect(models.running, isTrue);
@@ -124,7 +124,7 @@ void main() {
       RoutinePause? paused,
     }) => RoutineTaskSummary(
       project: '/p',
-      number: 1,
+      key: 'mail',
       title: 'Mail',
       status: status,
       runner: RoutineRunner.agent,

@@ -45,12 +45,12 @@ final class RoutineKeeperTests: XCTestCase {
     }
 
     private func order(_ command: String, id: String = "84-1") -> RoutineCommandOrder {
-        RoutineCommandOrder(project: project, number: 84, id: id, command: command, title: "Почта")
+        RoutineCommandOrder(project: project, owner: .routine(.of("mail")), id: id, command: command, title: "Почта")
     }
 
     private func work(_ runner: RoutineCommandRunner, id: String = "84-1") -> RoutineRunFolder {
         RoutineRunFolder(
-            path: runner.folder(project: project, number: 84) + "/" + RoutineRunFolder.prefix + id)
+            path: runner.folder(project: project, owner: "mail") + "/" + RoutineRunFolder.prefix + id)
     }
 
     private func waitFor(_ seconds: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
@@ -93,7 +93,7 @@ final class RoutineKeeperTests: XCTestCase {
             by: .owner, whenAway: true, say: AwayRunSay(), plan: AwayPlan(), pausedAt: nil, saidBy: nil,
             stoodAt: nil, cannotStand: false, stopping: false, interrupting: nil, begun: true, worked: 7,
             workedTo: 100, counting: true)
-        first.remember(memory, project: project, number: 84, id: "84-1")
+        first.remember(memory, project: project, owner: "mail", id: "84-1")
 
         let second = makeRunner()
         let kept = second.kept()
@@ -101,7 +101,7 @@ final class RoutineKeeperTests: XCTestCase {
         let found = try XCTUnwrap(kept.first)
         XCTAssertEqual(found.title, "Почта")
         XCTAssertEqual(found.project, project)
-        XCTAssertTrue(second.isBusy(project: project, number: 84))
+        XCTAssertTrue(second.isBusy(project: project, owner: "mail"))
 
         let done = expectation(description: "ended")
         let box = OSAllocatedUnfairLock<RoutineCommandResult?>(initialState: nil)
@@ -119,11 +119,11 @@ final class RoutineKeeperTests: XCTestCase {
         XCTAssertEqual(result.report, "after")
         XCTAssertNotNil(result.at)
         XCTAssertEqual(text(found.log), "before\nsaqlume: a new helper took the run over\nafter\n")
-        XCTAssertFalse(second.isBusy(project: project, number: 84))
+        XCTAssertFalse(second.isBusy(project: project, owner: "mail"))
 
         // The end stays in the folder until the tracker has it.
         XCTAssertEqual(second.kept().map(\.id), ["84-1"])
-        second.forget(project: project, number: 84, id: "84-1")
+        second.forget(project: project, owner: "mail", id: "84-1")
         XCTAssertEqual(second.kept(), [])
         XCTAssertEqual(text(found.log).isEmpty, false, "the log outlives the folder")
     }
@@ -179,8 +179,8 @@ final class RoutineKeeperTests: XCTestCase {
             "/bin/sleep", ["300"], folder: "/", environment: [:], output: STDOUT_FILENO, errors: STDERR_FILENO))
         strays.append(stranger)
         work.write(RoutineRunOrder(
-            project: project, number: 84, title: "Почта", id: "84-1", shell: "/bin/sh", command: "true",
-            log: runner.log(project: project, number: 84, id: "84-1"), boot: "boot-1"))
+            project: project, owner: .routine(.of("mail")), title: "Почта", id: "84-1", shell: "/bin/sh", command: "true",
+            log: runner.log(project: project, owner: "mail", id: "84-1"), boot: "boot-1"))
         work.write(RoutineRunStarted(pid: stranger, identity: ProcessIdentity.current(stranger)))
         guard case let .ended(result, _) = runner.adopt(try XCTUnwrap(runner.kept().first), ended: { _ in }) else {
             return XCTFail("no run outlives the boot")
@@ -203,7 +203,7 @@ final class RoutineKeeperTests: XCTestCase {
         let work = work(runner)
         try FileManager.default.createDirectory(atPath: work.path, withIntermediateDirectories: true)
         var order = RoutineRunOrder(
-            project: project, number: 84, title: "", id: "84-1", shell: "/bin/sh", command: "true", log: "",
+            project: project, owner: .routine(.of("mail")), title: "", id: "84-1", shell: "/bin/sh", command: "true", log: "",
             boot: nil)
         order.version = RoutineRunOrder.version + 1
         work.write(order)
@@ -225,7 +225,7 @@ final class RoutineKeeperTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(begun), 3.9, "the end waited for what was left behind")
         XCTAssertEqual(work(runner).end?.lastLine, "done")
         XCTAssertTrue(waitFor { self.text(note) == "alive\n" }, "its output ended it")
-        XCTAssertEqual(text(runner.log(project: project, number: 84, id: "84-1")), "done\n")
+        XCTAssertEqual(text(runner.log(project: project, owner: "mail", id: "84-1")), "done\n")
     }
 
     /// One keeper per folder: a second leaves it as it is.

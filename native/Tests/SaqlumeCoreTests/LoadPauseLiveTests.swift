@@ -88,7 +88,7 @@ final class LoadPauseLiveTests: XCTestCase {
     /// The run ends while it stands — its task closed: its command hears
     /// TERM and cleans up whole, whatever settles meanwhile.
     func testAStandingRunThatIsEndedCleansUpWhole() async throws {
-        handler.label(LoadRoutine(project: "/p", number: 1, title: "t", run: "1-1", away: true))
+        handler.label(LoadRoutine(project: "/p", key: .of("tools"), title: "t", run: "1-1", away: true))
         let shell = Process()
         shell.executableURL = URL(fileURLWithPath: "/bin/bash")
         let trap = "trap 'for i in 1 2 3 4 5 6 7 8 9 10; do echo >> \(root.path)/steps-cleaned; sleep 0.1; done; exit 0' TERM"

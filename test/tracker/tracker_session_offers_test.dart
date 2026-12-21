@@ -37,16 +37,20 @@ Map<String, Object?> _item(
   ],
 };
 
-TrackerList _list(List<Map<String, Object?>> items) => TrackerList.fromJson({
+TrackerList _list(
+  List<Map<String, Object?>> items, {
+  List<Map<String, Object?>> routines = const [],
+}) => TrackerList.fromJson({
   'project': _project,
   'exists': true,
   'revision': 1,
   'items': items,
   'aliases': <String, Object?>{},
   'notes': null,
+  'routines': routines,
 });
 
-String _tab(int number) => trackerTabPath(_project, number);
+String _tab(int number) => trackerTabPath(_project, TrackerNumber(number));
 
 TrackerTask _feed(int number, List<String> notes) => TrackerTask.fromJson({
   'item': _item(number),
@@ -60,7 +64,7 @@ TrackerTask _feed(int number, List<String> notes) => TrackerTask.fromJson({
 });
 
 List<(int, int)> _numbers(List<SessionOffer> offers) => [
-  for (final offer in offers) (offer.item, offer.offer),
+  for (final offer in offers) (offer.item.number!, offer.offer),
 ];
 
 void main() {
@@ -131,7 +135,11 @@ void main() {
     expect(offers.single.itemTitle, 'Task 30');
     expect(offers.single.stamp, 's1');
     expect(offers.single.note, isNull);
-    expect(offers.single.key, (project: _project, item: 30, offer: 1));
+    expect(offers.single.key, (
+      project: _project,
+      item: TrackerNumber(30),
+      offer: 1,
+    ));
   });
 
   // Task 267: one list of all that waits for the owner.
@@ -189,7 +197,10 @@ void main() {
         [50, 51],
       );
       expect(
-        [for (final offer in offers) (offer.item, offer.offer, offer.kind)],
+        [
+          for (final offer in offers)
+            (offer.item.number, offer.offer, offer.kind),
+        ],
         [
           (50, 2, SessionOfferKind.question),
           (50, 4, SessionOfferKind.question),
@@ -213,7 +224,8 @@ void main() {
       final offers = of(list, [50]);
       expect(offers.single.kind, SessionOfferKind.acceptance);
       final reads = <int>[];
-      final notes = TrackerOfferNotes((project, number) async {
+      final notes = TrackerOfferNotes((project, ref) async {
+        final number = ref.number!;
         reads.add(number);
         return _feed(number, const []);
       });
@@ -228,7 +240,7 @@ void main() {
         handed(50, [(1, 'open'), (2, 'ask')]),
       ]);
       final notes = TrackerOfferNotes(
-        (project, number) async => _feed(number, const [
+        (project, ref) async => _feed(ref.number!, const [
           'offer 1 by saqlume: A finding\n\nIts text.',
           'question 2 by saqlume: Which?\noption: This\noption: That',
         ]),
@@ -236,9 +248,12 @@ void main() {
       addTearDown(notes.dispose);
       notes.want(of(list, [50]), listOf: (_) => list);
       await pumpEventQueue();
-      expect(notes.of(_project, 50, 1)!.title, 'A finding');
-      expect(notes.questionOf(_project, 50, 2)!.options, ['This', 'That']);
-      expect(notes.of(_project, 50, 2), isNull);
+      expect(notes.of(_project, TrackerNumber(50), 1)!.title, 'A finding');
+      expect(notes.questionOf(_project, TrackerNumber(50), 2)!.options, [
+        'This',
+        'That',
+      ]);
+      expect(notes.of(_project, TrackerNumber(50), 2), isNull);
     });
   });
 
@@ -246,7 +261,8 @@ void main() {
     test('read an item\'s feed once for its stamp, again for another; give '
         'each offer its note; tell the listeners', () async {
       final reads = <int>[];
-      final notes = TrackerOfferNotes((project, number) async {
+      final notes = TrackerOfferNotes((project, ref) async {
+        final number = ref.number!;
         reads.add(number);
         return _feed(number, [
           'offer 1 by claude app: The parser drops tabs\n'
@@ -276,7 +292,7 @@ void main() {
       notes.want([
         const SessionOffer(
           project: _project,
-          item: 30,
+          item: TrackerNumber(30),
           itemTitle: 'Task 30',
           offer: 1,
           stamp: 's2',
@@ -296,7 +312,7 @@ void main() {
       addTearDown(notes.dispose);
       SessionOffer at(String stamp) => SessionOffer(
         project: _project,
-        item: 30,
+        item: TrackerNumber(30),
         itemTitle: 'Task 30',
         offer: 1,
         stamp: stamp,
@@ -320,7 +336,8 @@ void main() {
         'again till the next stamp', () async {
       var fails = false;
       var reads = 0;
-      final notes = TrackerOfferNotes((project, number) async {
+      final notes = TrackerOfferNotes((project, ref) async {
+        final number = ref.number!;
         reads++;
         if (fails) throw StateError('gone');
         return _feed(number, ['offer 1 by claude app: Read once\n\nText.']);
@@ -328,7 +345,7 @@ void main() {
       addTearDown(notes.dispose);
       SessionOffer at(String stamp) => SessionOffer(
         project: _project,
-        item: 30,
+        item: TrackerNumber(30),
         itemTitle: 'Task 30',
         offer: 1,
         stamp: stamp,
@@ -339,7 +356,7 @@ void main() {
       notes.want([at('s2')]);
       await pumpEventQueue();
       expect(reads, 2);
-      expect(notes.of(_project, 30, 1)?.title, 'Read once');
+      expect(notes.of(_project, TrackerNumber(30), 1)?.title, 'Read once');
       notes.want([at('s2')]);
       await pumpEventQueue();
       expect(reads, 2);
@@ -347,29 +364,29 @@ void main() {
 
     test('an item no offer is of any more is forgotten', () async {
       final notes = TrackerOfferNotes(
-        (project, number) async =>
-            _feed(number, ['offer 1 by claude app: Gone\n\nText.']),
+        (project, ref) async =>
+            _feed(ref.number!, ['offer 1 by claude app: Gone\n\nText.']),
       );
       addTearDown(notes.dispose);
       notes.want([
         const SessionOffer(
           project: _project,
-          item: 30,
+          item: TrackerNumber(30),
           itemTitle: 'Task 30',
           offer: 1,
         ),
       ]);
       await pumpEventQueue();
-      expect(notes.of(_project, 30, 1), isNotNull);
+      expect(notes.of(_project, TrackerNumber(30), 1), isNotNull);
       notes.want(const []);
-      expect(notes.of(_project, 30, 1), isNull);
+      expect(notes.of(_project, TrackerNumber(30), 1), isNull);
     });
 
     test('another Conversation\'s are kept while their items have open '
         'offers; gone with the last', () async {
       final notes = TrackerOfferNotes(
-        (project, number) async =>
-            _feed(number, ['offer 1 by claude app: Kept\n\nText.']),
+        (project, ref) async =>
+            _feed(ref.number!, ['offer 1 by claude app: Kept\n\nText.']),
       );
       addTearDown(notes.dispose);
       notes.want(trackerSessionOffers(listOf: listOf, held: [_tab(30)]));
@@ -379,24 +396,27 @@ void main() {
         trackerSessionOffers(listOf: listOf, held: [_tab(9)]),
         listOf: listOf,
       );
-      expect(notes.of(_project, 30, 1)?.title, 'Kept');
+      expect(notes.of(_project, TrackerNumber(30), 1)?.title, 'Kept');
       final decided = _list([
         _item(30, offers: [(1, 'drop')]),
       ]);
       notes.want(const [], listOf: (_) => decided);
-      expect(notes.of(_project, 30, 1), isNull);
+      expect(notes.of(_project, TrackerNumber(30), 1), isNull);
     });
   });
 
   // Task 334, finding 9 of the design's review: a session that proposed an
   // edit holds no task, and finds it by the list's row, no feed read.
   group("a session's edits of periodic tasks", () {
+    // A routine by its key, apart from the items (task 426).
     Map<String, Object?> routine(
-      int number, {
+      String key, {
       String state = 'edit',
       String? session = 'claude a1',
     }) => {
-      ..._item(number, offers: [(1, state)]),
+      ..._item(0, folder: 'routines/$key', offers: [(1, state)]),
+      'key': key,
+      'title': 'Routine $key',
       'status': null,
       'is_routine': true,
       'routine': {
@@ -408,19 +428,25 @@ void main() {
 
     test('its own waiting edits are listed, held or not; another\'s, one '
         'decided and one of no session are not', () {
-      final list = _list([
-        routine(40),
-        routine(41, session: 'claude b2'),
-        routine(42, state: 'accepted'),
-        routine(43, session: null),
-      ]);
+      final list = _list(
+        const [],
+        routines: [
+          routine('mail'),
+          routine('chat', session: 'claude b2'),
+          routine('news', state: 'accepted'),
+          routine('logs', session: null),
+        ],
+      );
       final offers = trackerSessionOffers(
         listOf: (_) => list,
         held: const [],
         editsIn: list,
         proposed: (holder) => holder == 'claude a1',
       );
-      expect(_numbers(offers), [(40, 1)]);
+      expect(
+        [for (final offer in offers) (offer.item, offer.offer)],
+        [(const TrackerRoutineKey('mail'), 1)],
+      );
       final edit = offers.single;
       expect(edit.kind, SessionOfferKind.edit);
       expect(edit.reason, 'Later');
@@ -433,7 +459,7 @@ void main() {
     });
 
     test('its note and whether it is stale are read from the feed', () async {
-      final list = _list([routine(40)]);
+      final list = _list(const [], routines: [routine('mail')]);
       List<SessionOffer> offers(TrackerOfferNotes? notes) =>
           trackerSessionOffers(
             listOf: (_) => list,
@@ -443,16 +469,16 @@ void main() {
             proposed: (holder) => holder == 'claude a1',
           );
       final notes = TrackerOfferNotes(
-        (project, number) async => TrackerTask.fromJson({
-          'item': _item(number),
-          'folder': '/tmp/$number-task',
+        (project, ref) async => TrackerTask.fromJson({
+          'item': routine(ref.key!),
+          'folder': '/tmp/routines/${ref.key}',
           'body': '',
           'entries': [
             {
               'at': '2026-12-14 10:00',
               'author': 'note',
               'text':
-                  'edit 1 by sq-#40: later\nbase: b1\n'
+                  'edit 1 by sq-@mail: later\nbase: b1\n'
                   'set rule: "every 30m" → "daily 09:00"',
             },
           ],

@@ -40,6 +40,29 @@ enum TrackerScan {
         return false
     }
 
+    /// The top folders a scan before task 426 read as routines: no
+    /// `epic.md`, no release's file, no `task.md`, and `routine.md` or its
+    /// name before task 393, `periodic.md` — in the order the scan of items
+    /// tells them apart. Their numbers, ascending, with the folders relative
+    /// to `.tracker/`.
+    static func formerRoutineFolders(
+        project: String, fileManager: FileManager = .default
+    ) -> [(number: Int, folder: String)] {
+        let root = (project as NSString).appendingPathComponent(folderName)
+        var state = State()
+        var found: [(number: Int, folder: String)] = []
+        for entry in children(of: root, relative: "", fileManager: fileManager, state: &state) {
+            func has(_ name: String) -> Bool {
+                fileManager.fileExists(atPath: (entry.path as NSString).appendingPathComponent(name))
+            }
+            guard !has("epic.md"), !has(releaseFile), !has("task.md"),
+                has(RoutineFormat.file) || has(RoutineFormat.formerFile)
+            else { continue }
+            found.append((entry.name.number, entry.relative))
+        }
+        return found.sorted { $0.number != $1.number ? $0.number < $1.number : $0.folder < $1.folder }
+    }
+
     static func scan(project: String, fileManager: FileManager = .default) -> TrackerIndex {
         let root = (project as NSString).appendingPathComponent(folderName)
         var isDirectory: ObjCBool = false
@@ -70,21 +93,15 @@ enum TrackerScan {
             let isRelease = !isEpic
                 && fileManager.fileExists(
                     atPath: (entry.path as NSString).appendingPathComponent(releaseFile))
-            // After the three: a folder with `task.md` too is the task it
-            // always was.
-            // Under its file of task 393 or the one before it.
-            let routineFile = RoutineFormat.file(in: entry.path, fileManager: fileManager)
-            let isRoutine = !isEpic && !isRelease
-                && !fileManager.fileExists(atPath: (entry.path as NSString).appendingPathComponent("task.md"))
-                && fileManager.fileExists(
-                    atPath: (entry.path as NSString).appendingPathComponent(routineFile))
-            let kind: TrackerItemKind = isEpic ? .epic : isRelease ? .release : isRoutine ? .routine : .task
+            // A routine of a number, before task 426, is no item here: the
+            // desk moves it to `routines/` (`formerRoutineFolders`), and its
+            // folder's number still counts for the highest.
+            let kind: TrackerItemKind = isEpic ? .epic : isRelease ? .release : .task
             guard
                 var row = makeRow(
-                    entry, file: isRoutine ? routineFile : kind.file, isEpic: isEpic, isRelease: isRelease,
-                    isRoutine: isRoutine, epic: nil, fileManager: fileManager)
+                    entry, file: kind.file, isEpic: isEpic, isRelease: isRelease, epic: nil,
+                    fileManager: fileManager)
             else { continue }
-            if isRoutine, routineFile == RoutineFormat.formerFile { row.item.formerFile = true }
             if isEpic {
                 row.children = inner.compactMap {
                     makeRow(
@@ -110,11 +127,13 @@ enum TrackerScan {
         let items = flat.map { item in
             counts[item.number, default: 1] > 1 ? item.marked(duplicate: true) : item
         }
-        return TrackerIndex(
+        var index = TrackerIndex(
             project: project, exists: true, items: items, aliases: state.aliases,
             highestNumber: state.highest, lastNumber: lastNumber,
             notes: isRegularFile(notesPath, fileManager) ? notesPath : nil,
             contents: contents, workflowFile: fingerprint(of: root + "/workflow.md"))
+        index.routines = RoutineScan.scan(project: project, fileManager: fileManager)
+        return index
     }
 
     /// The size, modification time (nanoseconds) and inode of the file
@@ -248,10 +267,33 @@ enum TrackerScan {
     // MARK: Items
 
     private static func makeRow(
-        _ entry: Entry, file: String, isEpic: Bool, isRelease: Bool = false, isRoutine: Bool = false,
+        _ entry: Entry, file: String, isEpic: Bool, isRelease: Bool = false,
         epic: Int?, fileManager: FileManager
     ) -> Row? {
-        let filePath = (entry.path as NSString).appendingPathComponent(file)
+        makeRow(
+            path: entry.path, relative: entry.relative, number: entry.name.number,
+            fallbackTitle: slugTitle(entry.name), file: file, isEpic: isEpic, isRelease: isRelease,
+            routine: nil, epic: epic, fileManager: fileManager)
+    }
+
+    /// The item of a routine's folder `routines/<key>` (task 426): the
+    /// carrier of its feed, files and header, with no number — its `number`
+    /// is 0 and its `routineKey` the key. Nil when it has no `routine.md`.
+    static func routineItem(key: RoutineKey, root: String, fileManager: FileManager = .default) -> TrackerItem? {
+        let relative = RoutineScan.folder(of: key)
+        return makeRow(
+            path: (root as NSString).appendingPathComponent(relative), relative: relative, number: 0,
+            fallbackTitle: key.value, file: RoutineFormat.file, isEpic: false, routine: key, epic: nil,
+            fileManager: fileManager)?.item
+    }
+
+    private static func makeRow(
+        path folderPath: String, relative: String, number: Int, fallbackTitle: String, file: String,
+        isEpic: Bool, isRelease: Bool = false, routine routineKey: RoutineKey?, epic: Int?,
+        fileManager: FileManager
+    ) -> Row? {
+        let isRoutine = routineKey != nil
+        let filePath = (folderPath as NSString).appendingPathComponent(file)
         guard fileManager.fileExists(atPath: filePath) else { return nil }
         // A link is not read: its target may lie outside `.tracker/`, and the
         // title would show what is there.
@@ -259,17 +301,16 @@ enum TrackerScan {
         let isRegular = lstat(filePath, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
         let text = isRegular ? (try? String(contentsOfFile: filePath, encoding: .utf8)) ?? "" : ""
         let doc = TrackerFormat.parse(text)
-        let number = entry.name.number
-        let names = ((try? fileManager.contentsOfDirectory(atPath: entry.path)) ?? [])
-            .filter { isTaskEntry($0, in: entry.path) }.sorted()
+        let names = ((try? fileManager.contentsOfDirectory(atPath: folderPath)) ?? [])
+            .filter { isTaskEntry($0, in: folderPath) }.sorted()
         let images = names.filter(isImageName).count
         // Neither an epic, a release nor a periodic task has a task's
         // status, tags, type, release or wait.
         let other = isEpic || isRelease || isRoutine
         var item = TrackerItem(
-            number: number, folder: entry.relative, isEpic: isEpic, isRelease: isRelease, isRoutine: isRoutine,
+            number: number, folder: relative, isEpic: isEpic, isRelease: isRelease, isRoutine: isRoutine,
             routine: isRoutine ? TrackerItemRoutine(doc) : nil,
-            epic: epic, title: doc.title ?? slugTitle(entry.name),
+            epic: epic, title: doc.title ?? fallbackTitle,
             status: other ? nil : doc.status,
             order: doc.order ?? number * 1024, created: doc.created, closed: doc.closed,
             entries: doc.entries.count, images: images, headerBroken: doc.headerBroken,
@@ -285,7 +326,8 @@ enum TrackerScan {
             woke: other ? nil : doc.woke,
             // A periodic task's are its edits alone (task 334).
             offers: isRelease ? nil : TrackerItemOffer.list(doc.offers))
-        item.stamp = stamp(text: text, folder: entry.path, names: names)
+        item.stamp = stamp(text: text, folder: folderPath, names: names)
+        item.routineKey = routineKey
         if !other {
             item.limits = TrackerItemLimits(doc)
             item.resumedWait = TrackerDesk.resumedWait(doc)
@@ -412,6 +454,7 @@ extension TrackerItem {
             foundIn: foundIn, waits: waits, woke: woke, offers: offers, stamp: stamp)
         item.limits = limits
         item.routineOrigin = routineOrigin
+        item.routineKey = routineKey
         item.heldBy = heldBy
         item.heldBefore = heldBefore
         item.closeOrder = closeOrder
