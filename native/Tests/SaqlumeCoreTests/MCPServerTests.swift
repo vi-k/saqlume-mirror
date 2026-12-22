@@ -1471,6 +1471,10 @@ final class MCPServerTests: XCTestCase {
             XCTAssertEqual(properties["add"] != nil, known)
             XCTAssertEqual(properties["from"] != nil, known)
             XCTAssertEqual((move["description"] as? String)?.contains("add true"), known)
+            // add_release names add too, to the helper that takes it (review 1
+            // of 420).
+            let add = try XCTUnwrap(tools.first { $0["name"] as? String == "add_release" })
+            XCTAssertEqual((add["description"] as? String)?.contains("add: true"), known)
 
             let asked = helper.asked.count
             let added = try await resultOf(

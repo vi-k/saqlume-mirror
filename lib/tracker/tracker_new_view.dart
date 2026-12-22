@@ -179,6 +179,16 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   int? _release;
   int? _foundIn;
 
+  /// The release chosen while it is open in [list]: one closed meanwhile
+  /// is no choice any more, and the form shows the next one in its place,
+  /// whose menu takes a press (task 420, review 1, finding 5).
+  int? _openRelease(TrackerList? list) => switch (_release) {
+    final number?
+        when list?.releases().any((r) => r.number == number) ?? false =>
+      number,
+    _ => null,
+  };
+
   /// Why the last «Create» was refused, until the next.
   String? _refused;
 
@@ -485,7 +495,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
             type: _kind,
             deferred: _deferred,
           );
-    final release = made.isEpic ? null : _release;
+    final release = made.isEpic ? null : _openRelease(book.list(made.project));
     final foundIn = made.isEpic ? null : _foundIn;
     book.sendingDraft(path, sending: true);
     setState(() => _refused = null);
@@ -952,7 +962,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
             images: 0,
             headerBroken: false,
             duplicate: false,
-            release: _release,
+            release: _openRelease(list),
             foundIn: _foundIn,
           ),
           releases: releases,

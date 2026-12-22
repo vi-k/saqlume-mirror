@@ -341,7 +341,9 @@ extension TrackerDesk {
                 throw TrackerRefusal.noSuchItem(release)
             }
             if add { return before.contains(release) ? nil : before + [release] }
-            if before.contains(release), from == nil { return nil }
+            // Into its one release: nothing to do. Into one of several, the
+            // move still names the release it leaves.
+            if before == [release], from == nil { return nil }
             return replacing(try leaving(), with: release)
         case .next:
             if add {
@@ -349,7 +351,7 @@ extension TrackerDesk {
                 guard let next, !before.contains(next) else { return nil }
                 return before + [next]
             }
-            if from == nil, before.contains(where: { openRelease($0)?.next == true }) { return nil }
+            if from == nil, before.count == 1, openRelease(before[0])?.next == true { return nil }
             let out = try leaving()
             guard let next = try nextRelease(creating: true) else { return nil }
             return replacing(out, with: next)

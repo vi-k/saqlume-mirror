@@ -683,6 +683,41 @@ final class SessionConversationTests: XCTestCase {
         XCTAssertEqual(pictures(of: again, key: "codex:t"), put.names)
     }
 
+    /// Pictures read again after the helper started stand once though many
+    /// entries came after them in that second (the review of task 405,
+    /// stage review, round 1, finding 2).
+    func testCodexPicturesReadAgainStandOnceBehindManyEntries() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder)
+        book.add(.prompt, text: "ещё раз", vendor: .codex, sessionID: "T", at: Self.now + 0.1)
+        book.add(.prompt, text: "ещё раз", vendor: .codex, sessionID: "T", at: Self.now + 0.6)
+        XCTAssertEqual(codexPictures(book, 1, words: "ещё раз", at: Self.now + 0.2).place, .put)
+        for index in 0 ..< 70 {
+            book.add(.answer, text: "\(index)", vendor: .codex, sessionID: "T", at: Self.now + 0.7)
+        }
+
+        let again = SessionConversationBook(folder: folder, now: Self.now)
+        XCTAssertEqual(codexPictures(again, 1, words: "ещё раз", at: Self.now + 0.2).place, .there)
+        XCTAssertEqual(again.entries(key: "codex:t").filter { $0.kind == .pictures }.count, 1)
+    }
+
+    /// One picture sent twice in a message no prompt is of: the file this
+    /// reading made goes all the same (the review of task 405, stage review,
+    /// round 1, finding 9).
+    func testCodexPicturesOfNoPromptGoWhenSentTwice() throws {
+        let book = SessionConversationBook(folder: folder())
+        book.add(.prompt, text: "другое", vendor: .codex, sessionID: "T", at: Self.now)
+        let kept = book.keepPictures(
+            [(Self.png + Data([9]), "png"), (Self.png + Data([9]), "png")], vendor: .codex, sessionID: "T"
+        )
+        let place = book.placePictures(
+            kept.map(\.name), made: kept.filter(\.made).map(\.name), words: "не то", at: Self.now + 0.1,
+            mayPrompt: true, vendor: .codex, sessionID: "T"
+        )
+        XCTAssertEqual(place, .none)
+        XCTAssertEqual(pictures(of: book, key: "codex:t"), [])
+    }
+
     /// Words that are no prompt's put the pictures nowhere, and the files
     /// this reading made go; a message of pictures alone, which the hook
     /// wrote no prompt of, is a prompt of them, unless read late.
@@ -709,6 +744,21 @@ final class SessionConversationTests: XCTestCase {
         let long = String(repeating: "я", count: 25_000)
         book.add(.prompt, text: long, vendor: .codex, sessionID: "T", at: Self.now)
         XCTAssertEqual(codexPictures(book, 1, words: long, at: Self.now + 0.1).place, .put)
+    }
+
+    /// The hook's words cut short with the mark of a picture in them, the
+    /// file's without it: one message's still (the review of task 405,
+    /// stage review, round 1, finding 5).
+    func testCodexPicturesFindAPromptCutShortWithItsMark() throws {
+        let book = SessionConversationBook(folder: folder())
+        let long = String(repeating: "я", count: 25_000)
+        book.add(.prompt, text: "[Image #1] " + long, vendor: .codex, sessionID: "T", at: Self.now)
+        XCTAssertEqual(codexPictures(book, 1, words: long, at: Self.now + 0.1).place, .put)
+        book.add(.prompt, text: "так…", vendor: .codex, sessionID: "T", at: Self.now + 5)
+        XCTAssertEqual(
+            codexPictures(book, 2, words: "так… и ещё", at: Self.now + 5.1).place, .none,
+            "a short message ending with … is not cut"
+        )
     }
 
     /// A conversation taken from its record keeps its pictures as the book's

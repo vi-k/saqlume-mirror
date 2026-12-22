@@ -2578,6 +2578,62 @@ void main() {
       expect(book.newDraft(path), isNull);
     });
 
+    // The release chosen closes while the form is open: the form shows the
+    // next one in its place, whose menu moves, and the task made goes into
+    // none (review 1 of 420, finding 5).
+    testWidgets('a release chosen that closes meanwhile is no choice any '
+        'more', (tester) async {
+      final list = _list(
+        items: [
+          _row(20, 'release', isRelease: true, next: true),
+          _row(21, '0.7', isRelease: true),
+        ],
+        workflow: _workflow(),
+      );
+      final book = await bookOf(tester, list: list);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      final made = <int>[];
+      await tester.pumpWidget(app(book, path, made: made));
+      await tester.pumpAndSettle();
+      await pick(tester, 'tracker-new-release', 'tracker-new-release-to-21');
+      expect(find.text(words.trackerReleaseOfTask('0.7')), findsOneWidget);
+
+      final closed = _list(
+        revision: 2,
+        items: [_row(20, 'release', isRelease: true, next: true)],
+        workflow: _workflow(),
+      );
+      helper.reply('tracker_change', closed);
+      await tester.runAsync(() async {
+        await book.change(
+          _project,
+          const TrackerSetFoundIn(number: 7, release: null),
+          pressed: false,
+        );
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(words.trackerReleaseOfTaskNext), findsOneWidget);
+      await tester.tap(_key('tracker-new-release'));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-new-release-to-20'), findsOneWidget);
+      await tester.tap(_key('tracker-new-release'));
+      await tester.pumpAndSettle();
+
+      helper.reply('tracker_change', {...closed, 'revision': 3, 'made': 22});
+      await tester.enterText(_key('tracker-new-title'), 'Login');
+      await tester.pump();
+      await tester.tap(_key('tracker-new-create'));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(changeList().last, {
+        'kind': 'add_task',
+        'title': 'Login',
+        'type': 'feature',
+      });
+      expect(made, [22]);
+    });
+
     testWidgets('a move refused once the task is made is said in the '
         'tracker, and the tab becomes the task\'s', (tester) async {
       final list = _list(

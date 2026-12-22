@@ -1136,6 +1136,60 @@ void main() {
         );
       });
 
+      // An archived task names its releases under its title, every one of
+      // them, open or closed; one in none, a release and releases off name
+      // none (review 1 of 420, finding 3, the owner's answer to its
+      // question 9).
+      if (brightness == Brightness.light) {
+        testWidgets('the Archive names the releases of its tasks', (
+          tester,
+        ) async {
+          rowsView = TrackerRowsView.archive;
+          final rows = [
+            {
+              ..._archived(6),
+              'release': 8,
+              'also_in': [9],
+            },
+            {..._archived(4), 'release': 8},
+            _archived(3),
+            {
+              ..._archived(8, kind: 'release', type: null),
+              'status': 'closed',
+              'title': '0.5',
+            },
+          ];
+          await pumpRows(
+            tester,
+            [_item(9, isRelease: true, title: '0.6', status: null)],
+            archive: _archive,
+            archived: rows,
+            workflow: _releases(),
+          );
+          String said(int number) => tester
+              .widget<Text>(
+                find.descendant(
+                  of: _key('tracker-archived-releases-$number'),
+                  matching: find.byType(Text),
+                ),
+              )
+              .data!;
+          expect(said(6), words.trackerBarRelease('0.5, 0.6'));
+          expect(said(4), words.trackerBarRelease('0.5'));
+          expect(_key('tracker-archived-releases-3'), findsNothing);
+          expect(_key('tracker-archived-releases-8'), findsNothing);
+
+          await pumpRows(
+            tester,
+            const [],
+            archive: _archive,
+            archived: rows,
+            workflow: _releases(on: false),
+          );
+          expect(_key('tracker-archived-releases-6'), findsNothing);
+        });
+      }
+
       testWidgets('no colour chosen, ${brightness.name}', (tester) async {
         await pumpRows(tester, [
           _item(1, isEpic: true, title: 'Storage'),

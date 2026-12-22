@@ -1122,6 +1122,13 @@ class _ConversationViewState extends State<ConversationView> {
     final second = _pressWait?.isActive ?? false;
     _pressWait?.cancel();
     _pressWait = null;
+    // A picture's press is its own: it opens the picture, not the entry
+    // under it (the review of task 405, stage review, round 1, finding 7).
+    if (_onPicture) {
+      _onPicture = false;
+      _pressFrom = null;
+      return;
+    }
     final keys = HardwareKeyboard.instance;
     final plain =
         event.kind == PointerDeviceKind.mouse &&
@@ -2445,9 +2452,18 @@ class _ConversationViewState extends State<ConversationView> {
     );
   }
 
+  /// Whether the press going down came to a picture first: the page's own
+  /// listener, under it, hears the same press next.
+  bool _onPicture = false;
+
   /// [child], standing over the page, passing the wheel and the trackpad
   /// on to it, as the feed's pictures do.
   Widget _passing(Widget child) => Listener(
+    onPointerDown: (_) => _onPicture = true,
+    // Heard before the page's: on a page that does not listen, as the whole
+    // conversation, the mark goes with the press.
+    onPointerUp: (_) => _onPicture = false,
+    onPointerCancel: (_) => _onPicture = false,
     onPointerSignal: (event) {
       if (event is! PointerScrollEvent) return;
       GestureBinding.instance.pointerSignalResolver.register(event, (event) {

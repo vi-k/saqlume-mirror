@@ -16,7 +16,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 39
+    static let version = 40
 
     /// The standard's `workflow.md`: its first thing, the task heading with
     /// the list of types and no stages, the epic and the release.
@@ -456,10 +456,13 @@ rules say.
 Gather what goes into the release: describe_tracker gives its tasks. Make
 sure each of them is done and sum up the changes for users. If the project's
 rules split releases, by package or by date, sort the tasks yourself: add a
-missing release with add_release, move a task with move_task {task, release}.
-A task whose change ships in several packages goes into the release of each,
-never into two releases of one package; the changes of a package say its part
-of it. The owner accepts the composition that ships at the gate.
+missing release with add_release, move a task with move_task {task, release},
+and put it into one more beside its releases with
+move_task {task, release, add: true}. A task whose change ships in several
+packages goes into the release of each, never into two releases of one
+package; the changes of a package say its part of it. Before you hand the
+release over, check the releases of each of its tasks. The owner accepts the
+composition that ships at the gate.
 
 ## Version {id: version}
 Choose the version number by the project's rules and set it as the release
@@ -836,10 +839,12 @@ take_task. Сначала прочти комментарий владельца
 что каждая сделана, и сведи изменения в список для пользователей. Если
 правила проекта делят выпуски — по пакетам, по срокам, — разложи задачи сама:
 недостающий выпуск заведи add_release, задачу перенеси
-move_task {task, release}. Задачу, правка которой выходит в нескольких
-пакетах, положи в выпуск каждого из них, но не в два выпуска одного пакета;
-в изменениях пакета напиши её часть для него. Состав, который выйдет, владелец
-примет на воротах.
+move_task {task, release}, а в ещё один выпуск рядом с её выпусками положи
+move_task {task, release, add: true}. Задачу, правка которой выходит
+в нескольких пакетах, положи в выпуск каждого из них, но не в два выпуска
+одного пакета; в изменениях пакета напиши её часть для него. Перед сдачей
+проверь выпуски каждой задачи. Состав, который выйдет, владелец примет
+на воротах.
 
 ## Версия {id: version}
 Выбери номер версии по правилам проекта и поставь его заголовком выпуска

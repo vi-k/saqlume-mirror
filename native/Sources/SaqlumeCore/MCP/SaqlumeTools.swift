@@ -1443,14 +1443,27 @@ enum SaqlumeTools {
         required: ["task"]
     )
 
+    /// What `add_release` says after its first sentence's tools: the same
+    /// for a helper of any version.
+    private static let addReleaseRest = " It is not the next release, and adding it does not make you its "
+        + "lead: take_release does. Refused while releases are switched off in the workflow "
+        + "(tracker_releases_off). The answer says its number and folder."
+
+    /// The description of `add_release`, which names `add` of `move_task`
+    /// (task 420).
+    static let addReleaseDescription = "Adds a release titled title, for the tasks the project's rules put "
+        + "apart, such as a package of its own; move_task {task, release} moves tasks into it, and "
+        + "move_task {task, release, add: true} puts one there beside the releases it is in." + addReleaseRest
+
+    /// `add_release` for a helper from before task 420, which keeps a task
+    /// in one release.
+    static let addReleaseBeforeSets = "Adds a release titled title, for the tasks the project's rules put "
+        + "apart, such as a package of its own; move_task {task, release} puts tasks into it." + addReleaseRest
+
     /// `add_release`: a new release, never the next one (task 419).
     private static let addReleaseTool = tool(
         "add_release",
-        "Adds a release titled title, for the tasks the project's rules put apart, such as a "
-            + "package of its own; move_task {task, release} puts tasks into it. It is not the "
-            + "next release, and adding it does not make you its lead: take_release does. Refused "
-            + "while releases are switched off in the workflow (tracker_releases_off). The answer says "
-            + "its number and folder.",
+        addReleaseDescription,
         properties: [
             "title": .object([
                 "type": .string("string"),
@@ -2199,11 +2212,15 @@ enum SaqlumeTools {
 
     /// [tools] for a helper from before task 420 (`TrackerFields.releaseSets`),
     /// which keeps a task in one release: `move_task` without `from` and
-    /// `add`, and its description as before.
+    /// `add`, and its description and `add_release`'s as before.
     static func withoutReleaseSetFields(_ tools: [JSONValue]) -> [JSONValue] {
         without("", fields: TrackerFields.releaseSetFields, in: tools).map { tool in
-            guard case var .object(listed) = tool, listed["name"] == .string("move_task") else { return tool }
-            listed["description"] = .string(moveTaskBeforeSets)
+            guard case var .object(listed) = tool, case let .string(name)? = listed["name"] else { return tool }
+            switch name {
+            case "move_task": listed["description"] = .string(moveTaskBeforeSets)
+            case "add_release": listed["description"] = .string(addReleaseBeforeSets)
+            default: return tool
+            }
             return .object(listed)
         }
     }

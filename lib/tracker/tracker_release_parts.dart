@@ -82,6 +82,11 @@ final class TrackerTaskReleases {
       ? null
       : [for (final n in task.releases) _listName(words, n)].join(', ');
 
+  /// Releases [numbers] by name as a list of a task's releases names them,
+  /// comma between: the archive's row says them so (task 420).
+  String listNames(AppLocalizations words, List<int> numbers) =>
+      [for (final number in numbers) _listName(words, number)].join(', ');
+
   /// Whether [number] is an open release.
   bool isOpen(int number) => open.any((release) => release.number == number);
 
@@ -203,6 +208,7 @@ class TrackerTaskReleaseButtons extends StatefulWidget {
     this.releaseMenu,
     this.foundInMenu,
     this.adding = true,
+    this.foundInReadOnly = false,
   });
 
   final TrackerItem task;
@@ -220,6 +226,12 @@ class TrackerTaskReleaseButtons extends StatefulWidget {
   /// Whether «Add to release ▸» is there: not in the form of a new task,
   /// which keeps one release (task 420).
   final bool adding;
+
+  /// Whether «Found in ▾» is shown with no menu, only when it is set, while
+  /// «Release ▾» takes a press: on the tab of a done task in the archive,
+  /// whose row the helper moves between releases but whose «found in» it
+  /// does not change (task 420, review 1, finding 4).
+  final bool foundInReadOnly;
 
   @override
   State<TrackerTaskReleaseButtons> createState() =>
@@ -439,7 +451,9 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
         ],
         builder: (context, menu, _) => releaseButton(menu),
       ),
-      if (releases.closed.isNotEmpty || found != null)
+      if (widget.foundInReadOnly) ...[
+        if (found != null && bar != null) foundInButton(null),
+      ] else if (releases.closed.isNotEmpty || found != null)
         MenuAnchor(
           controller: _foundInMenu,
           style: panelMenuStyle(theme),

@@ -4057,9 +4057,61 @@ class _TrackerRowsState extends State<TrackerRows>
     );
   }
 
+  /// The open and closed releases the rows of the archive name, read once
+  /// for the list and the archive they are of, not again for every row.
+  ({
+    TrackerList list,
+    TrackerArchiveRows? archive,
+    TrackerTaskReleases releases,
+  })?
+  _releasesRead;
+
+  /// [TrackerTaskReleases.of] [list] and the project's archive.
+  TrackerTaskReleases _taskReleases(TrackerList list) {
+    final archive = _book.archive(_project);
+    if (_releasesRead case final read?
+        when identical(read.list, list) && identical(read.archive, archive)) {
+      return read.releases;
+    }
+    final releases = TrackerTaskReleases.of(list, archive);
+    _releasesRead = (list: list, archive: archive, releases: releases);
+    return releases;
+  }
+
+  /// The releases archived task [row] is in, quiet under its title:
+  /// «Release: 0.4.0, 0.5.0» (task 420, review 1, finding 3, the owner's
+  /// answer to its question 9: every archived task in a release). None in
+  /// none, or with releases off.
+  Widget? _archivedReleases(
+    BuildContext context,
+    AppLocalizations words,
+    TrackerArchiveRow row, {
+    required Color tint,
+  }) {
+    if (row.releases.isEmpty || row.isRelease) return null;
+    final list = _book.list(_project);
+    if (list == null || !(list.workflow?.releasesOn ?? false)) return null;
+    final theme = Theme.of(context);
+    return Padding(
+      key: ValueKey('tracker-archived-releases-${row.number}'),
+      padding: const EdgeInsets.only(top: 1),
+      child: Text(
+        words.trackerBarRelease(
+          _taskReleases(list).listNames(words, row.releases),
+        ),
+        style: smaller(
+          theme,
+          theme.textTheme.bodySmall,
+        )?.copyWith(color: trackerQuiet(theme, tint)),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+
   /// The row of archived task [row] (task 82): its kind's sign, its number
   /// and its title with its pill dimmed, as a closed task's row, and its
-  /// tags. It hands no card: lit under the pointer, a press opens its tab,
+  /// releases and its tags. It hands no card: lit under the pointer, a press opens its tab,
   /// where it is put back in the plan or deleted from the archive.
   /// [inEpic] as a task's ([_task]).
   Widget _archivedTask(
@@ -4113,6 +4165,7 @@ class _TrackerRowsState extends State<TrackerRows>
                     ),
                   ),
                 ),
+              ?_archivedReleases(context, words, row, tint: tint),
               ?_tags(
                 context,
                 row.number,

@@ -11,9 +11,19 @@ typedef ScrollCallback = void Function(double offset);
 class InfiniteScrollView extends StatelessWidget {
   const InfiniteScrollView({
     super.key,
+    this.axisDirection = AxisDirection.down,
+    this.controller,
+    this.physics,
     required this.onScroll,
     required this.child,
   });
+
+  // Saqlume: F24, the axis, the controller and the physics are the caller's.
+  final AxisDirection axisDirection;
+
+  final ScrollController? controller;
+
+  final ScrollPhysics? physics;
 
   final ScrollCallback onScroll;
 
@@ -22,8 +32,12 @@ class InfiniteScrollView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scrollable(
+      axisDirection: axisDirection,
+      controller: controller,
+      physics: physics,
       viewportBuilder: (context, position) {
         return _InfiniteScrollView(
+          axis: axisDirectionToAxis(axisDirection),
           position: position,
           onScroll: onScroll,
           child: child,
@@ -37,9 +51,12 @@ class _InfiniteScrollView extends SingleChildRenderObjectWidget {
   const _InfiniteScrollView({
     // super.key,
     super.child,
+    required this.axis,
     required this.position,
     required this.onScroll,
   });
+
+  final Axis axis;
 
   final ViewportOffset position;
 
@@ -48,6 +65,7 @@ class _InfiniteScrollView extends SingleChildRenderObjectWidget {
   @override
   RenderObject createRenderObject(BuildContext context) {
     return _RenderInfiniteScrollView(
+      axis: axis,
       position: position,
       onScroll: onScroll,
     );
@@ -59,6 +77,7 @@ class _InfiniteScrollView extends SingleChildRenderObjectWidget {
     _RenderInfiniteScrollView renderObject,
   ) {
     renderObject
+      ..axis = axis
       ..position = position
       ..onScroll = onScroll;
   }
@@ -67,11 +86,20 @@ class _InfiniteScrollView extends SingleChildRenderObjectWidget {
 class _RenderInfiniteScrollView extends RenderShiftedBox {
   _RenderInfiniteScrollView({
     RenderBox? child,
+    required Axis axis,
     required ViewportOffset position,
     required ScrollCallback onScroll,
-  })  : _position = position,
+  })  : _axis = axis,
+        _position = position,
         _scrollCallback = onScroll,
         super(child);
+
+  Axis _axis;
+  set axis(Axis value) {
+    if (_axis == value) return;
+    _axis = value;
+    markNeedsLayout();
+  }
 
   ViewportOffset _position;
   set position(ViewportOffset value) {
@@ -109,7 +137,12 @@ class _RenderInfiniteScrollView extends RenderShiftedBox {
   void performLayout() {
     child?.layout(constraints, parentUsesSize: true);
     size = child?.size ?? Size.zero;
-    _position.applyViewportDimension(size.height);
+    _position.applyViewportDimension(
+      switch (_axis) {
+        Axis.horizontal => size.width,
+        Axis.vertical => size.height,
+      },
+    );
     _position.applyContentDimensions(double.negativeInfinity, double.infinity);
   }
 }

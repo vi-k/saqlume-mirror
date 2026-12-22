@@ -1419,11 +1419,15 @@ final class TrackerWorkflowTests: XCTestCase {
             .en: [
                 "If the project's rules split releases", "sort the tasks yourself",
                 "add a missing release with add_release", "move a task with move_task {task, release}",
+                "put it into one more beside its releases with move_task {task, release, add: true}",
+                "Before you hand the release over, check the releases of each of its tasks",
                 "The owner accepts the composition that ships at the gate",
             ],
             .ru: [
                 "Если правила проекта делят выпуски", "разложи задачи сама",
                 "недостающий выпуск заведи add_release", "задачу перенеси move_task {task, release}",
+                "в ещё один выпуск рядом с её выпусками положи move_task {task, release, add: true}",
+                "Перед сдачей проверь выпуски каждой задачи",
                 "Состав, который выйдет, владелец примет на воротах",
             ],
         ]

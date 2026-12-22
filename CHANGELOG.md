@@ -21,6 +21,13 @@ and this project uses
   epic's, as a comment's picture does. Only its mark, `[Image #1]`, stood there
   before. It takes Claude Code 2.1.348 or later; a picture that cannot be
   copied is left out, and the words stay.
+- **A message's pictures in the Conversation.** A picture sent with a message
+  stands on the Conversation's page over its words, as in a task's feed,
+  whether it went from the window or from the agent's own console, Claude
+  Code's or codex's, and in conversations read from an agent's record too. A
+  click opens it beside the console. In a mosaic of several, a picture much
+  wider or taller than the rest loses a little of its edges, no longer half
+  of it; in a task's feed too.
 - **The tracker writes the reviewer's brief.** A session no longer writes the
   task for its reviewer: it takes the brief from the tracker with
   `review_brief`, on Design and on Review, and gives the reviewer one line that
@@ -957,6 +964,12 @@ and this project uses
 
 ### Fixed
 
+- **Two fingers sideways scroll the wide tables of Claude Code.** Claude Code
+  cuts a table or a code block wider than its window and scrolls it sideways by
+  the mouse, and the console did not pass it a trackpad's sideways gesture. It
+  does now, in the lower terminal and in terminal tabs too: the content goes
+  with the fingers and coasts, and a gesture scrolls one way, sideways or up
+  and down. A program that does not take the mouse gets nothing from it.
 - **A question Claude Code ends its turn with while its work goes on.** A
   session that asked you something at the end of its turn with a subagent or
   a shell still out stood as **waiting for input** over the work. Now its row

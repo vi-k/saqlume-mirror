@@ -134,7 +134,8 @@ enum HtmlPage {
   }
 }
 
-/// Hears a page's script tell its place ([PageWebView.placeScript]). The
+/// Hears a page's script tell its place ([PageWebView.placeScript]) and its
+/// links to other files ([PageWebView.linkScript]). The
 /// page's content controller holds it, and it holds the page weakly: the page
 /// holds its controller.
 private final class PlaceHandler: NSObject, WKScriptMessageHandler {
@@ -196,6 +197,37 @@ class PageWebView: WKWebView {
   /// The name the page's script tells its place under.
   static let placeHandler = "saqlumePlace"
 
+  /// The script that tells of a press on a link to another file, once the
+  /// press has gone through the page, for [told] to send to Dart a link
+  /// WebKit did not go to: WebKit goes to no file that is not on the disk,
+  /// `notes.md:40` among them («Not allowed to load local resource»), and
+  /// the press went nowhere — the owner on 2026-12-22, «./notes.md:40
+  /// не открылась» (task 406). The script takes nothing from WebKit: a link
+  /// a script of the page took itself, by a handler anywhere, is not told
+  /// (the owner on 2026-12-22, task 406, question 13: «Дефект, мелкий»), nor
+  /// one within the page's own file, one into a frame of the page, by its
+  /// `target` or the page's `<base target>`, a press of another button.
+  static let linkScript = """
+    addEventListener('click', (event) => {
+      if (event.button !== 0) return;
+      const link = event.target instanceof Element
+        ? event.target.closest('a[href], area[href]') : null;
+      if (!(link instanceof HTMLAnchorElement || link instanceof HTMLAreaElement)) return;
+      const target = link.target || document.querySelector('base[target]')?.target || '';
+      if ([...document.querySelectorAll('iframe, frame')].some((f) => f.name && f.name === target)) return;
+      const to = new URL(link.href);
+      if (to.protocol !== 'file:' || to.pathname === location.pathname) return;
+      setTimeout(() => {
+        if (event.defaultPrevented) return;
+        window.webkit.messageHandlers.\(placeHandler).postMessage({link: to.href});
+      });
+    });
+    """
+
+  /// Told of a link to a file not on the disk the page's script sent
+  /// ([linkScript]).
+  var linked: ((URL) -> Void)?
+
   init(_ page: HtmlPageArguments?) {
     self.page = page
     let configuration = WKWebViewConfiguration()
@@ -205,6 +237,9 @@ class PageWebView: WKWebView {
     configuration.userContentController.addUserScript(
       WKUserScript(
         source: Self.placeScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+    configuration.userContentController.addUserScript(
+      WKUserScript(
+        source: Self.linkScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     if let start = page?.place { place = (start, page?.anchor) }
     super.init(frame: .zero, configuration: configuration)
     places.page = self
@@ -270,12 +305,18 @@ class PageWebView: WKWebView {
     evaluateJavaScript("window.scrollTo(0, \(due))")
   }
 
-  /// The page's script told its place: [body] as it sends it.
+  /// The page's script told its place, or a link to another file
+  /// ([linkScript]): [body] as it sends it.
   func told(_ body: Any) {
-    guard
-      let map = body as? [String: Any],
-      let number = map["place"] as? NSNumber
-    else { return }
+    guard let map = body as? [String: Any] else { return }
+    if let link = map["link"] as? String {
+      // A file on the disk WebKit went to itself, and Dart has it already.
+      if let url = URL(string: link), url.isFileURL, !FileManager.default.fileExists(atPath: url.path) {
+        linked?(url)
+      }
+      return
+    }
+    guard let number = map["place"] as? NSNumber else { return }
     let anchor = (map["anchor"] as? String).flatMap { $0.count > 1 ? $0 : nil }
     let told = (place: max(0, number.intValue), anchor: anchor)
     if let place, place == told { return }
@@ -479,6 +520,7 @@ final class HtmlPages: NSObject, WKNavigationDelegate, WKUIDelegate {
     let made = make(page)
     made.navigationDelegate = self
     made.uiDelegate = self
+    made.linked = { [weak self] url in self?.leave?(url) }
     if let key = page?.key {
       pages[key] = made
       made.placed = { [weak self] place, anchor in self?.placed?(key, place, anchor) }

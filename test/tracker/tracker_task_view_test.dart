@@ -8642,6 +8642,9 @@ void main() {
         'release': 21,
         'add': true,
       });
+      // «Found in» the helper does not change in the archive: no menu, and
+      // none shown while it is not set (review 1 of 420, finding 4).
+      expect(_key('tracker-tab-found-in'), findsNothing);
     });
 
     testWidgets('«New release…» asks the name, makes the release, then moves '

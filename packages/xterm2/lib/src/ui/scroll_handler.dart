@@ -89,6 +89,26 @@ class _TerminalScrollGestureHandlerState
   /// Raw offset of the infinite scroll view at the last scroll callback.
   var lastScrollPixels = 0.0;
 
+  // Saqlume: F24, a trackpad's sideways scroll. The drag recognizer of the
+  // vertical scroll view is alone in the arena and takes a gesture from its
+  // first pixel. One for the other axis beside it would make both wait out
+  // the slop and lose the first line of a scroll up or down, so the pan is
+  // followed here, and [_sidewaysScroll] coasts and carries momentum by the
+  // platform's physics as the vertical view does.
+
+  final _sidewaysScroll = ScrollController(keepScrollOffset: false);
+
+  /// Offset of [_sidewaysScroll] at its last scroll callback.
+  var _lastSidewaysPixels = 0.0;
+
+  /// The axis the current trackpad gesture scrolls, null until it has moved
+  /// far enough to tell. It stays after the fingers lift, for the coasting.
+  Axis? _trackpadAxis;
+
+  VelocityTracker? _trackpadVelocity;
+  ScrollHoldController? _sidewaysHold;
+  Drag? _sidewaysDrag;
+
   @override
   void initState() {
     widget.terminal.addListener(_onTerminalUpdated);
@@ -99,6 +119,7 @@ class _TerminalScrollGestureHandlerState
   @override
   void dispose() {
     widget.terminal.removeListener(_onTerminalUpdated);
+    _sidewaysScroll.dispose();
     super.dispose();
   }
 
@@ -121,6 +142,7 @@ class _TerminalScrollGestureHandlerState
     handlesApplicationScroll = shouldHandleApplicationScroll;
     lastLineOffset = 0;
     horizontalScrollRemainder = 0;
+    _stopSideways();
     setState(() {});
   }
 
@@ -207,7 +229,7 @@ class _TerminalScrollGestureHandlerState
     position.jumpTo(target.toDouble());
   }
 
-  void _sendHorizontalScrollEvent(bool left) {
+  void _sendHorizontalScrollEvent(bool left, {required bool keys}) {
     if (!widget.terminalController.shouldSendPointerInput(
       PointerInput.scroll,
     )) {
@@ -230,7 +252,7 @@ class _TerminalScrollGestureHandlerState
       );
     }
 
-    if (handled) return;
+    if (handled || !keys) return;
     if (!widget.terminal.isUsingAltBuffer || !widget.simulateScroll) return;
 
     widget.terminal.keyInput(switch (left) {
@@ -268,6 +290,13 @@ class _TerminalScrollGestureHandlerState
     if (unit <= 0) return;
     final currentLineOffset = offset ~/ unit;
 
+    // Saqlume: F24, the vertical view follows the same gesture, and coasts
+    // after it: a gesture that went sideways sends none of that.
+    if (_trackpadAxis == Axis.horizontal) {
+      lastLineOffset = currentLineOffset;
+      return;
+    }
+
     final delta = currentLineOffset - lastLineOffset;
 
     for (var i = 0; i < delta.abs(); i++) {
@@ -292,14 +321,124 @@ class _TerminalScrollGestureHandlerState
     if (event is! PointerScrollEvent) return;
 
     final delta = event.scrollDelta;
-    if (delta.dx == 0 || delta.dx.abs() <= delta.dy.abs()) return;
+    if (delta.dx == 0 || delta.dx.abs() <= delta.dy.abs()) {
+      _trackpadAxis = null;
+      return;
+    }
 
     GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-      _onHorizontalScroll(delta.dx);
+      _onHorizontalScroll(delta.dx, keys: true);
     });
   }
 
-  void _onHorizontalScroll(double offset) {
+  void _onPanZoomStart(PointerPanZoomStartEvent event) {
+    lastPointerPosition = event.localPosition;
+    _trackpadAxis = null;
+    horizontalScrollRemainder = 0;
+    _trackpadVelocity =
+        ScrollConfiguration.of(context).velocityTrackerBuilder(context)(event)
+          ..addPosition(event.timeStamp, Offset.zero);
+    if (!_sidewaysScroll.hasClients) return;
+    final position = _sidewaysScroll.position;
+    // The view may have been built anew since, from zero.
+    _lastSidewaysPixels = position.pixels;
+    _sidewaysHold = position.hold(() => _sidewaysHold = null);
+  }
+
+  void _onPanZoomUpdate(PointerPanZoomUpdateEvent event) {
+    _trackpadVelocity?.addPosition(event.timeStamp, event.localPan);
+    switch (_trackpadAxis) {
+      case Axis.vertical:
+        return;
+      case Axis.horizontal:
+        _dragSideways(event, event.localPanDelta.dx);
+      case null:
+        final pan = event.localPan;
+        if (pan.distance < kTouchSlop) return;
+        if (pan.dx.abs() <= pan.dy.abs() || !_takesSidewaysReports) {
+          _trackpadAxis = Axis.vertical;
+          _sidewaysHold?.cancel();
+          return;
+        }
+        _trackpadAxis = Axis.horizontal;
+        if (!_sidewaysScroll.hasClients) return;
+        _sidewaysDrag = _sidewaysScroll.position.drag(
+          DragStartDetails(
+            globalPosition: event.position,
+            localPosition: event.localPosition,
+            // A drag of an unknown device would keep the pointer from the
+            // terminal while it lasts.
+            kind: PointerDeviceKind.trackpad,
+          ),
+          () => _sidewaysDrag = null,
+        );
+        _dragSideways(event, pan.dx);
+    }
+  }
+
+  /// Moves the content with the fingers. The update carries no time: with
+  /// one, the physics holds back the first pixels of a drag as its own slop,
+  /// and those are waited out here already.
+  void _dragSideways(PointerPanZoomUpdateEvent event, double dx) {
+    if (dx == 0) return;
+    _sidewaysDrag?.update(
+      DragUpdateDetails(
+        delta: Offset(dx, 0),
+        primaryDelta: dx,
+        globalPosition: event.position + event.pan,
+        localPosition: event.localPosition + event.localPan,
+        kind: PointerDeviceKind.trackpad,
+      ),
+    );
+  }
+
+  void _onPanZoomEnd(PointerPanZoomEndEvent event) {
+    final estimate = _trackpadVelocity?.getVelocityEstimate();
+    _trackpadVelocity = null;
+    _sidewaysHold?.cancel();
+    final drag = _sidewaysDrag;
+    if (drag == null) return;
+
+    // The fling of HorizontalDragGestureRecognizer.
+    final physics = _sidewaysScroll.position.physics;
+    var velocity = 0.0;
+    if (estimate != null &&
+        estimate.pixelsPerSecond.dx.abs() > physics.minFlingVelocity &&
+        estimate.offset.dx.abs() > physics.minFlingDistance) {
+      velocity = estimate.pixelsPerSecond.dx
+          .clamp(-physics.maxFlingVelocity, physics.maxFlingVelocity);
+    }
+    drag.end(
+      DragEndDetails(
+        velocity: Velocity(pixelsPerSecond: Offset(velocity, 0)),
+        primaryVelocity: velocity,
+      ),
+    );
+  }
+
+  /// Whether the program hears of a sideways scroll. One that does not keeps
+  /// the whole gesture for up and down, and gets no arrows from a slip of the
+  /// fingers: they would move its cursor.
+  bool get _takesSidewaysReports =>
+      widget.terminal.mouseMode.reportScroll &&
+      widget.terminalController.shouldSendPointerInput(PointerInput.scroll);
+
+  void _onSidewaysScroll(double offset) {
+    final delta = offset - _lastSidewaysPixels;
+    _lastSidewaysPixels = offset;
+    _onHorizontalScroll(delta, keys: false);
+  }
+
+  /// Drops the gesture's hold and drag and stops the coasting. The axis
+  /// stays: fingers still down go on with nothing, not with their whole pan
+  /// anew.
+  void _stopSideways() {
+    if (!_sidewaysScroll.hasClients) return;
+    final position = _sidewaysScroll.position;
+    position.jumpTo(position.pixels);
+  }
+
+  void _onHorizontalScroll(double offset, {required bool keys}) {
     final cellWidth = widget.getCellWidth();
     if (cellWidth <= 0) return;
 
@@ -308,7 +447,7 @@ class _TerminalScrollGestureHandlerState
     if (columns == 0) return;
 
     for (var index = 0; index < columns.abs(); index++) {
-      _sendHorizontalScrollEvent(columns < 0);
+      _sendHorizontalScrollEvent(columns < 0, keys: keys);
     }
     horizontalScrollRemainder -= columns * cellWidth;
   }
@@ -328,21 +467,30 @@ class _TerminalScrollGestureHandlerState
       child: InfiniteScrollView(
         key: ValueKey(widget.terminal),
         onScroll: _onScroll,
-        child: Listener(
-          onPointerSignal: _onPointerSignal,
-          onPointerDown: (event) {
-            lastPointerPosition = event.localPosition;
-            _adoptPointerKind(event.kind);
-          },
-          // A trackpad scrolls by pan-zoom and sends no pointer signal: without
-          // this, its reports go to wherever the last press was, or to the
-          // top-left cell in a view no one has pressed yet.
-          onPointerPanZoomStart: (event) {
-            lastPointerPosition = event.localPosition;
-          },
-          child: ScrollConfiguration(
-            behavior: scrollbackBehavior,
-            child: widget.child,
+        child: InfiniteScrollView(
+          axisDirection: AxisDirection.right,
+          controller: _sidewaysScroll,
+          // Moved by _onPanZoomUpdate alone.
+          physics: const NeverScrollableScrollPhysics(),
+          onScroll: _onSidewaysScroll,
+          child: Listener(
+            onPointerSignal: _onPointerSignal,
+            onPointerDown: (event) {
+              lastPointerPosition = event.localPosition;
+              _adoptPointerKind(event.kind);
+              // A mouse press does not stop what the trackpad left coasting.
+              if (event.kind != PointerDeviceKind.mouse) _trackpadAxis = null;
+            },
+            // A trackpad scrolls by pan-zoom and sends no pointer signal:
+            // without this, its reports go to wherever the last press was, or
+            // to the top-left cell in a view no one has pressed yet.
+            onPointerPanZoomStart: _onPanZoomStart,
+            onPointerPanZoomUpdate: _onPanZoomUpdate,
+            onPointerPanZoomEnd: _onPanZoomEnd,
+            child: ScrollConfiguration(
+              behavior: scrollbackBehavior,
+              child: widget.child,
+            ),
           ),
         ),
       ),

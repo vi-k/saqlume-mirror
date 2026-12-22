@@ -874,7 +874,11 @@ final class LoadRunClientTests: XCTestCase {
         // the holder lives on until its owner ends.
         helper.send(event: ["outcome": .string("stop"), "by": .string("owner"), "kill": .bool(false)], to: 0)
         XCTAssertTrue(helper.wait { run.lines.contains("saqlume-run: stopped by the owner") }, "\(run.lines)")
-        XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "saqlume-run: stopped by the owner\n")
+        // The line is said before it is written to the log: waited for there
+        // too (the check of task 405, red once under load).
+        XCTAssertTrue(helper.wait {
+            (try? String(contentsOf: log, encoding: .utf8)) == "saqlume-run: stopped by the owner\n"
+        }, (try? String(contentsOf: log, encoding: .utf8)) ?? "no log")
         XCTAssertFalse(run.isFinished(after: 0.3), "the holder let go while its owner lived")
 
         ownerAlive.clear()

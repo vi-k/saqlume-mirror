@@ -2002,6 +2002,9 @@ final class TrackerReleasesTests: XCTestCase {
         XCTAssertEqual(taken, .releaseAmbiguous(1, [a, b]))
         let next = await refusal { try await desk.apply(.moveToRelease(number: 1, release: .next)) }
         XCTAssertEqual(next, .releaseAmbiguous(1, [a, b]))
+        // Into one of its own releases is no exception (review 1 of 420).
+        let own = await refusal { try await desk.apply(.moveToRelease(number: 1, release: .number(b))) }
+        XCTAssertEqual(own, .releaseAmbiguous(1, [a, b]))
         let stranger = await refusal {
             try await desk.apply(.moveToRelease(number: 1, release: .number(c), from: c))
         }
@@ -2017,6 +2020,23 @@ final class TrackerReleasesTests: XCTestCase {
         // One release: as before task 420.
         index = try await desk.apply(.moveToRelease(number: 1, release: .number(a)))
         XCTAssertEqual(index.item(1)?.releases, [a])
+    }
+
+    // A task in the next release and another one, moved to the next without
+    // from, is told which ones it is in, as into any other (review 1 of 420).
+    func testAMoveIntoTheNextReleaseOfATaskInSeveralSaysWhichItLeaves() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "c")
+        var index = try await desk.apply(.newRelease(title: "A"))
+        let a = try release(index, "A")
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .next))
+        index = try await desk.apply(.moveToRelease(number: 1, release: .number(a), add: true))
+        let releases = try XCTUnwrap(index.item(1)?.releases)
+        XCTAssertEqual(releases.count, 2)
+        let before = snapshot()
+        let next = await refusal { try await desk.apply(.moveToRelease(number: 1, release: .next)) }
+        XCTAssertEqual(next, .releaseAmbiguous(1, releases))
+        XCTAssertEqual(snapshot(), before)
     }
 
     // Requirement 4: an add withdraws the acceptance of the release it went

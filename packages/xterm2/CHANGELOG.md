@@ -23,6 +23,7 @@ are written as values, and the tests take Material from `material_ui`.
 * F19: TerminalStyle.fontWeight is a FontWeight, set on a variable font's wght axis too, and boldFontWeight chooses bold's; without it bold is three steps over the text (boldWeight). Upstream's int fontWeight, bold two steps over, gives way to it.
 * F20: Box drawing and the other procedural glyphs are drawn with lines as heavy as the text's weight, down to half a point for a light face.
 * F21: A link the program underlines itself keeps one line under the hyperlink modifier instead of two.
+* F24: A trackpad's sideways gesture is reported to a program that takes the mouse as the sideways wheel (66, 67), a report a cell, and coasts after the fingers lift as the vertical one does. A gesture scrolls one axis, chosen in its first pixels. A program without mouse reports gets nothing from it, no arrow keys either. The number goes on from F23 of xterm2_core.
 
 ## [5.5.0] - 2026-11-20
 

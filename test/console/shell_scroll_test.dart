@@ -81,6 +81,31 @@ void main() {
     expect(output.toSet(), {'\x1b[<64;11;5M'});
   });
 
+  /// Task 442: the wide tables of Claude Code scroll sideways by the mouse's
+  /// reports 66 and 67, and a trackpad's gesture sent none.
+  testWidgets('a shell sends a sideways swipe a column a cell', (t) async {
+    shell.terminal.write('\x1b[?1049h\x1b[?1000h\x1b[?1006h');
+    final view = await show(t);
+    final cell = view.renderTerminal.cellSize;
+    final at = view.renderTerminal.localToGlobal(
+      Offset(cell.width * 10.5, cell.height * 4.5),
+    );
+    for (final (side, report) in [(-1, 67), (1, 66)]) {
+      output.clear();
+      final pad = TestPointer(1, PointerDeviceKind.trackpad);
+      await t.sendEventToBinding(pad.panZoomStart(at));
+      for (var i = 1; i <= 6; i++) {
+        await t.sendEventToBinding(
+          pad.panZoomUpdate(at, pan: Offset(cell.width * i * side, 0)),
+        );
+        await t.pump();
+      }
+      await t.sendEventToBinding(pad.panZoomEnd());
+      await t.pumpAndSettle();
+      expect(output, List.filled(6, '\x1b[<$report;11;5M'));
+    }
+  });
+
   testWidgets('a shell scrolls an alternate app without mouse reporting', (
     t,
   ) async {

@@ -5196,6 +5196,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               keyPrefix: 'tracker-tab',
               bar: look,
               readOnly: !_releasesWritable,
+              foundInReadOnly: !_writable,
               narrow: narrow,
             ),
           ),

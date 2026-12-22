@@ -555,6 +555,61 @@ extension HtmlPageTests {
   func testThePlaceScriptTellsTheParametersWithTheSection() {
     XCTAssertTrue(PageWebView.placeScript.contains("location.search + location.hash"))
   }
+
+  /// A link to another file the page's script sends goes to Dart, as one
+  /// WebKit was to go to: WebKit goes to no file that is not on the disk,
+  /// `notes.md:40` among them — the owner on 2026-12-22, «./notes.md:40 не
+  /// открылась». A file on the disk WebKit goes to itself, and Dart has it
+  /// so; any other address told so goes nowhere, and the page's place stays
+  /// as it was.
+  func testALinkToAFileNotOnTheDiskThePageSendsGoesToDart() throws {
+    let room = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "saqlume-page-links-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: room, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: room) }
+    let there = room.appendingPathComponent("notes.md")
+    try "x\n".write(to: there, atomically: true, encoding: .utf8)
+    let pages = HtmlPages(make: { LoadRecorder($0) })
+    var left: [URL] = []
+    pages.leave = { left.append($0) }
+    var placed = 0
+    pages.placed = { _, _, _ in placed += 1 }
+    let page = pages.page(for: try arguments("/work/a.html", key: "a"))
+    let keyless = pages.page(for: try arguments("/work/b.html", key: nil))
+
+    page.told(["link": "file:///work/notes.md:40"])
+    keyless.told(["link": "file:///work/gone.md"])
+    page.told(["link": "https://example.com/"])
+    page.told(["link": 7])
+    page.told(["link": there.absoluteString])
+
+    XCTAssertEqual(
+      left.map(\.absoluteString), ["file:///work/notes.md:40", "file:///work/gone.md"])
+    XCTAssertEqual(placed, 0)
+    XCTAssertNil(page.place)
+    let sources = page.configuration.userContentController.userScripts.map(\.source)
+    XCTAssertTrue(sources.contains(PageWebView.linkScript))
+  }
+
+  /// The script tells only of a press of the main button on a link to
+  /// another file once no script of the page took it, wherever its handler
+  /// stands (the owner on 2026-12-22, task 406, question 13), and takes
+  /// nothing from WebKit: one within the page's own file goes there by
+  /// WebKit, as a site does, and one into a frame of the page loads in the
+  /// frame (the review of task 406, round 3, finding 1).
+  func testTheLinkScriptSendsOnlyALinkToAnotherFile() {
+    let script = PageWebView.linkScript
+    for part in [
+      "setTimeout(() => {", "if (event.defaultPrevented) return;", "event.button !== 0",
+      "to.protocol !== 'file:'", "to.pathname === location.pathname",
+      "link.target || document.querySelector('base[target]')?.target",
+      "f.name && f.name === target",
+      "messageHandlers.\(PageWebView.placeHandler).postMessage({link: to.href})",
+    ] {
+      XCTAssertTrue(script.contains(part), part)
+    }
+    XCTAssertFalse(script.contains("preventDefault"), "the press is the page's and WebKit's")
+  }
 }
 
 /// A press in a page reaches Flutter: the owner on 2026-12-17, «меню

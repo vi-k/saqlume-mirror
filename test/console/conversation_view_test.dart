@@ -7129,6 +7129,41 @@ void main() {
       expect(opened, [red]);
     });
 
+    // The review of task 405, stage review, round 1, finding 7: the press
+    // of a picture went to the filtered page under it too, which opened the
+    // whole conversation.
+    testWidgets('a press of one on a filtered page opens it alone', (
+      tester,
+    ) async {
+      final red = picture('red.png', 120, 60);
+      final opened = <String>[];
+      final whole = <int>[];
+      await show(
+        tester,
+        of: sized(1),
+        said: [
+          prompt('вот', [red]),
+        ],
+        filter: HistoryFilter.prompts,
+        onWhole: whole.add,
+        onOpenFile: opened.add,
+      );
+      await tester.pump();
+      await tester.tap(image, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(seconds: 1));
+      expect(opened, [red]);
+      expect(whole, isEmpty);
+
+      // The next press of the page opens its entry.
+      final grid = tester.getRect(find.byType(MdGridView));
+      await tester.tapAt(
+        Offset(grid.center.dx, grid.bottom - 2),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(whole, hasLength(1));
+    });
+
     testWidgets('the same picture sent thrice stands thrice', (tester) async {
       // Three pastes of one picture come as one file named by its bytes.
       final red = picture('red.png', 120, 60);

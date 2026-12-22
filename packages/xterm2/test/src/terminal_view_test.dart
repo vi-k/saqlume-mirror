@@ -1107,6 +1107,204 @@ void main() {
       expect(output, ['\x1b[<67;1;1M', '\x1b[<66;1;1M']);
     });
 
+    group('sideways trackpad', () {
+      Future<(TerminalViewState, List<String>)> show(
+        WidgetTester tester,
+        String modes,
+      ) async {
+        final output = <String>[];
+        final terminal = Terminal(onOutput: output.add);
+        terminal.write(modes);
+        await tester.pumpWidget(
+          MaterialApp(home: Scaffold(body: TerminalView(terminal))),
+        );
+        return (
+          tester.state<TerminalViewState>(find.byType(TerminalView)),
+          output,
+        );
+      }
+
+      const reporting = '\x1b[?1049h\x1b[?1000h\x1b[?1006h';
+
+      /// Moves two fingers through [path], the pan of each event in cells,
+      /// over the cell of column 11 and row 5, a frame of 10 ms apart, and
+      /// rests before lifting unless [fling].
+      Future<void> swipe(
+        WidgetTester tester,
+        TerminalViewState state,
+        List<Offset> path, {
+        bool fling = false,
+      }) async {
+        final cell = state.renderTerminal.cellSize;
+        final at = state.renderTerminal.localToGlobal(
+          Offset(cell.width * 10.5, cell.height * 4.5),
+        );
+        final pad = TestPointer(1, PointerDeviceKind.trackpad);
+        var time = Duration.zero;
+        await tester.sendEventToBinding(pad.panZoomStart(at, timeStamp: time));
+        for (final pan in path) {
+          time += const Duration(milliseconds: 10);
+          await tester.sendEventToBinding(
+            pad.panZoomUpdate(
+              at,
+              pan: Offset(pan.dx * cell.width, pan.dy * cell.height),
+              timeStamp: time,
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        if (!fling) {
+          // The velocity tracker counts a rest by a stopwatch, which a test's
+          // clock does not move, so the same place is told again instead.
+          for (var i = 0; i < 25; i++) {
+            time += const Duration(milliseconds: 10);
+            await tester.sendEventToBinding(
+              pad.panZoomUpdate(
+                at,
+                pan: Offset(
+                  path.last.dx * cell.width,
+                  path.last.dy * cell.height,
+                ),
+                timeStamp: time,
+              ),
+            );
+          }
+        }
+        await tester.sendEventToBinding(pad.panZoomEnd(timeStamp: time));
+        await tester.pump();
+      }
+
+      List<Offset> steps(int count, Offset step) => [
+            for (var i = 1; i <= count; i++) step * i.toDouble(),
+          ];
+
+      testWidgets('is reported a column a cell, under the pointer', (
+        tester,
+      ) async {
+        final (state, output) = await show(tester, reporting);
+        await swipe(tester, state, steps(10, const Offset(1, 0)));
+        await tester.pumpAndSettle();
+        expect(output, List.filled(10, '\x1b[<66;11;5M'));
+
+        output.clear();
+        await swipe(tester, state, steps(10, const Offset(-1, 0)));
+        await tester.pumpAndSettle();
+        expect(output, List.filled(10, '\x1b[<67;11;5M'));
+      });
+
+      testWidgets('coasts after the fingers lift, and a new touch stops it', (
+        tester,
+      ) async {
+        final (state, output) = await show(tester, reporting);
+        await swipe(
+          tester,
+          state,
+          steps(10, const Offset(-3, 0)),
+          fling: true,
+        );
+        final lifted = output.length;
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(output.length, greaterThan(lifted));
+        expect(output.toSet(), {'\x1b[<67;11;5M'});
+
+        final pad = TestPointer(2, PointerDeviceKind.trackpad);
+        await tester.sendEventToBinding(
+          pad.panZoomStart(tester.getCenter(find.byType(TerminalView))),
+        );
+        final touched = output.length;
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.sendEventToBinding(pad.panZoomEnd());
+        await tester.pumpAndSettle();
+        expect(output.length, touched);
+      });
+
+      testWidgets('sends nothing up or down on a slanted way', (tester) async {
+        final (state, output) = await show(tester, reporting);
+        await swipe(
+          tester,
+          state,
+          steps(20, const Offset(1, 0.2)),
+          fling: true,
+        );
+        await tester.pumpAndSettle();
+        expect(output.toSet(), {'\x1b[<66;11;5M'});
+
+        // The next gesture chooses anew.
+        output.clear();
+        await swipe(tester, state, steps(5, const Offset(0, 1)));
+        await tester.pumpAndSettle();
+        expect(output, List.filled(5, '\x1b[<64;11;5M'));
+      });
+
+      testWidgets('leaves an up-and-down scroll as it was', (tester) async {
+        final (state, output) = await show(tester, reporting);
+        await swipe(tester, state, [
+          for (var i = 1; i <= 10; i++) Offset(i * 0.5, i.toDouble()),
+          // Turning sideways later does not change the axis.
+          const Offset(30, 10),
+        ]);
+        await tester.pumpAndSettle();
+        expect(output, List.filled(10, '\x1b[<64;11;5M'));
+      });
+
+      testWidgets('sends no keys to a program without mouse reports', (
+        tester,
+      ) async {
+        final (state, output) = await show(tester, '\x1b[?1049h');
+        await swipe(tester, state, steps(10, const Offset(1, 0)));
+        await tester.pumpAndSettle();
+        expect(output, isEmpty);
+
+        // Its up and down keep the keys they had, on a slanted way too.
+        await swipe(tester, state, steps(10, const Offset(5, 0.5)));
+        await tester.pumpAndSettle();
+        expect(output, List.filled(5, '\x1b[A'));
+      });
+
+      testWidgets('stops when the program leaves its screen', (tester) async {
+        final (state, output) = await show(tester, reporting);
+        await swipe(
+          tester,
+          state,
+          steps(10, const Offset(-3, 0)),
+          fling: true,
+        );
+        state.widget.terminal.write('\x1b[?1000l\x1b[?1049l');
+        output.clear();
+        await tester.pumpAndSettle();
+        expect(output, isEmpty);
+
+        state.widget.terminal.write(reporting);
+        await tester.pump();
+        await swipe(tester, state, steps(10, const Offset(1, 0)));
+        await tester.pumpAndSettle();
+        expect(output, List.filled(10, '\x1b[<66;11;5M'));
+      });
+
+      testWidgets('replays nothing when the modes blink within a frame', (
+        tester,
+      ) async {
+        final (state, output) = await show(tester, reporting);
+        await swipe(
+          tester,
+          state,
+          steps(10, const Offset(-3, 0)),
+          fling: true,
+        );
+        state.widget.terminal.write('\x1b[?1000l\x1b[?1049l');
+        state.widget.terminal.write(reporting);
+        output.clear();
+        await tester.pumpAndSettle();
+        expect(output, isEmpty);
+
+        await swipe(tester, state, steps(10, const Offset(1, 0)));
+        await tester.pumpAndSettle();
+        expect(output, List.filled(10, '\x1b[<66;11;5M'));
+      });
+    });
+
     testWidgets('simulates horizontal wheel input in alternate screens', (
       tester,
     ) async {

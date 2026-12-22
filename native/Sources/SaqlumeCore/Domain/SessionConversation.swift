@@ -357,7 +357,11 @@ final class SessionConversationBook: @unchecked Sendable {
             let place = placeOfPictures(names, words: words, at: moment, mayPrompt: mayPrompt, key: key)
             if place == .none, let folder = picturesFolder(of: key) {
                 let named = Set((kept[key]?.entries ?? []).flatMap { $0.pictures ?? [] })
-                for name in made where !named.contains(name) && coming[key]?[name].map({ $0 > 1 }) != true {
+                // Another reading coming with the name keeps it; this one's
+                // own count is the times [names] names it (the review of
+                // task 405, stage review, round 1, finding 9).
+                for name in made where !named.contains(name)
+                    && (coming[key]?[name] ?? 0) <= names.filter({ $0 == name }).count {
                     try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
                 }
             }
@@ -373,7 +377,10 @@ final class SessionConversationBook: @unchecked Sendable {
         let entries = kept[key]?.entries ?? []
         let second = floor(moment.timeIntervalSince1970)
         let near: (ConversationEntry) -> Bool = { abs(floor($0.at.timeIntervalSince1970) - second) <= 1 }
-        if entries.suffix(Self.sameSecondLook).contains(where: {
+        // Every entry of that moment is looked at, not the last few: many may
+        // have come in its second (the review of task 405, stage review,
+        // round 1, finding 2).
+        if entries.contains(where: {
             ($0.kind == .prompt || $0.kind == .pictures) && $0.pictures == names && near($0)
         }) {
             return .there
@@ -403,11 +410,27 @@ final class SessionConversationBook: @unchecked Sendable {
     /// Whether a prompt the hook wrote and words the agent's file gave are
     /// one message's: the file's words cut as the hook's are
     /// (`SessionSummary.answerText`, 20 000 characters), and both without the
-    /// marks of pictures, `[Image #1]`, and with each run of space one.
+    /// marks of pictures, `[Image #1]`, and with each run of space one. Cut
+    /// with the marks in one and without them in the other, they part at
+    /// their ends: of words cut short, the shorter begins the longer (the
+    /// review of task 405, stage review, round 1, finding 5).
     static func samePromptWords(_ prompt: String, _ words: String) -> Bool {
         let said = SessionSummary.answerText(words, keepingQuestions: true) ?? noWords
-        return promptWords(prompt) == promptWords(said)
+        guard cutShort(prompt) || cutShort(said) else {
+            return promptWords(prompt) == promptWords(said)
+        }
+        let one = promptWords(String(cutShort(prompt) ? prompt.dropLast() : prompt[...]))
+        let other = promptWords(String(cutShort(said) ? said.dropLast() : said[...]))
+        return one.count <= other.count ? other.hasPrefix(one) : one.hasPrefix(other)
     }
+
+    /// Whether `SessionSummary.answerText` cut [text] short: it ends with the
+    /// mark of a cut and is near the most; a message that only ends with
+    /// `…` is not.
+    private static func cutShort(_ text: String) -> Bool {
+        text.hasSuffix("…") && text.count > SessionSummary.longestAnswer / 2
+    }
+
 
     private static func promptWords(_ text: String) -> String {
         text.replacingOccurrences(of: #"\[Image #[0-9]+\]"#, with: " ", options: .regularExpression)
