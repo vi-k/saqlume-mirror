@@ -1607,7 +1607,19 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     final title = await trackerAskReleaseName(context);
     if (title == null || !_still(at)) return;
     try {
-      await _book.moveToNewRelease(_project, item.number, title, words: _words);
+      final list = _book.list(_project);
+      await _book.moveToNewRelease(
+        _project,
+        item.number,
+        title,
+        words: _words,
+        beside:
+            list != null &&
+            trackerNewReleaseAdds(
+              item,
+              TrackerTaskReleases.of(list, _book.archive(_project)),
+            ),
+      );
     } on Object catch (error) {
       if (mounted) {
         _sayRefused(trackerRefusalSaid(_words, error));
@@ -1958,10 +1970,10 @@ class _TrackerRowsState extends State<TrackerRows>
 
   /// The kinds of task the owner hid from the rows ([trackerFilterOf]),
   /// which they follow too.
-  late ValueListenable<Map<String, Set<TrackerTaskType?>>> _hiddenTypes =
+  late ValueListenable<Map<String, Set<TrackerTypeKey?>>> _hiddenTypes =
       _watchHiddenTypes();
 
-  ValueListenable<Map<String, Set<TrackerTaskType?>>> _watchHiddenTypes() =>
+  ValueListenable<Map<String, Set<TrackerTypeKey?>>> _watchHiddenTypes() =>
       widget.window.watch((layout) => layout.trackerHiddenTypes);
 
   /// Whether the In progress block keeps only those waiting for the owner,
@@ -3593,6 +3605,7 @@ class _TrackerRowsState extends State<TrackerRows>
               style: title,
               typed: _typed,
               type: item.type,
+              workflow: _book.list(_project)?.workflow,
               tint: tint,
               child: _taskBody(context, words, item, title, tint: tint),
             ),
@@ -4071,6 +4084,7 @@ class _TrackerRowsState extends State<TrackerRows>
           style: title,
           typed: _typed,
           type: row.type,
+          workflow: _book.list(_project)?.workflow,
           tint: tint,
           routine: row.isRoutine
               ? trackerRoutineColour(theme.brightness)

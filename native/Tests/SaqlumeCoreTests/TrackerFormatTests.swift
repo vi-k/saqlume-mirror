@@ -105,9 +105,34 @@ final class TrackerFormatTests: XCTestCase {
         XCTAssertEqual(type("type: feature\n"), .feature)
         XCTAssertEqual(type("type: bug\n"), .bug)
         XCTAssertEqual(type("type: debt\n"), .debt)
-        XCTAssertNil(type("type: idea\n"))
         XCTAssertNil(type("type:\n"))
         XCTAssertNil(type(""))
+    }
+
+    // Types in their own files (task 424): `type` is any key by the rule,
+    // lower-case letters, digits and hyphens, up to 40, not `none`; a value
+    // off the rule is no type, and stays in the header as written.
+    func testTypeReadsAnyKeyByTheRule() {
+        func type(_ header: String) -> TrackerTaskType? {
+            TrackerFormat.parse("---\ntitle: x\n\(header)---\nТело\n").taskType
+        }
+        XCTAssertEqual(type("type: post\n")?.rawValue, "post")
+        XCTAssertEqual(type("type: 2nd-try\n")?.rawValue, "2nd-try")
+        XCTAssertNil(type("type: Post!\n"))
+        XCTAssertNil(type("type: none\n"))
+        XCTAssertNil(type("type: -post\n"))
+        XCTAssertEqual(type("type: \(String(repeating: "a", count: 40))\n")?.rawValue.count, 40)
+        XCTAssertNil(type("type: \(String(repeating: "a", count: 41))\n"))
+    }
+
+    // On the wire a key is the one string it was as a case (task 424); one
+    // off the rule does not decode, as an unknown case did not.
+    func testATypeKeyCodesAsItsString() throws {
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode([TrackerTaskType.bug]), as: UTF8.self), "[\"bug\"]")
+        let post = try JSONDecoder().decode([TrackerTaskType].self, from: Data("[\"post\"]".utf8))
+        XCTAssertEqual(post.map(\.rawValue), ["post"])
+        XCTAssertThrowsError(try JSONDecoder().decode([TrackerTaskType].self, from: Data("[\"Post!\"]".utf8)))
+        XCTAssertThrowsError(try JSONDecoder().decode([TrackerTaskType].self, from: Data("[\"none\"]".utf8)))
     }
 
     func testDeferredStatusReads() {
@@ -115,11 +140,11 @@ final class TrackerFormatTests: XCTestCase {
     }
 
     func testUnknownTypeSurvivesAHeaderRewrite() {
-        let text = "---\ntitle: x\nstatus: open\ntype: idea\n---\nТело\n"
+        let text = "---\ntitle: x\nstatus: open\ntype: Idea!\n---\nТело\n"
         var doc = TrackerFormat.parse(text)
         doc.set("status", TrackerStatus.deferred.rawValue)
         let out = TrackerFormat.replacingHeader(in: text, with: doc)
-        XCTAssertEqual(out, "---\ntitle: x\nstatus: deferred\ntype: idea\n---\nТело\n")
+        XCTAssertEqual(out, "---\ntitle: x\nstatus: deferred\ntype: Idea!\n---\nТело\n")
         XCTAssertNil(TrackerFormat.parse(out).taskType)
     }
 

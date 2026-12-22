@@ -50,6 +50,17 @@ const pairs = {
   'reasonBatteryOnCharger': 'reasonBatteryOnChargerLinux',
   'uninstallMoveDataQuits': 'uninstallMoveDataQuitsLinux',
   'settingsRemovedIntegrations': 'settingsRemovedIntegrationsLinux',
+  // The lid (task 113); a release Plasma leaves awake has its own
+  // `…AwakeLinux` beside each, said only on Linux.
+  'sleepLidUnsupported': 'sleepLidUnsupportedLinux',
+  'settingsLidHoldExplanation': 'settingsLidHoldExplanationLinux',
+  'ruleLidHoldEndingWatches': 'ruleLidHoldEndingWatchesLinux',
+  'ruleLidHoldBrokenWatches': 'ruleLidHoldBrokenWatchesLinux',
+  'reasonLidHoldReleasedOnBattery': 'reasonLidHoldReleasedOnBatteryLinux',
+  'reasonLidHoldReleasedOnHeat': 'reasonLidHoldReleasedOnHeatLinux',
+  'reasonLidHoldReleasedOnTime': 'reasonLidHoldReleasedOnTimeLinux',
+  'reasonLidHoldBroken': 'reasonLidHoldBrokenLinux',
+  'machineRowLidExplanation': 'machineRowLidExplanationLinux',
   // The two that are not `<key>Linux`.
   'menuRevealInFinder': 'menuRevealInFileManager',
   'trackerRefused': 'trackerNoGitLinux',

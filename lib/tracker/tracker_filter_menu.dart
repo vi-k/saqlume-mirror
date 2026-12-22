@@ -10,6 +10,7 @@ import 'tracker_book.dart';
 import 'tracker_filter.dart';
 import 'tracker_model.dart';
 import 'tracker_row_entries.dart' show TrackerArchiveOrder;
+import 'tracker_row_parts.dart' show trackerTypeName;
 
 /// The funnel of the heading of [shelf]'s block of the tracker (tasks 82
 /// and 125): a menu of two groups of ticks, the kinds and the tags, the
@@ -90,8 +91,14 @@ class TrackerFilterMenu extends StatelessWidget {
         tags.add((tag, 0));
       }
     }
-    final kinds = <TrackerTaskType?>[
-      ...TrackerTaskType.values,
+    // A key hidden that the project no longer offers keeps its item while
+    // it is hidden, as a tag ticked that no task carries: else its tasks
+    // would not come back (task 424).
+    final offered = trackerTypeChoices(list.workflow);
+    final kinds = <TrackerTypeKey?>[
+      ...offered,
+      for (final type in filter.hiddenTypes)
+        if (type != null && !offered.contains(type)) type,
       if (filter.hiddenTypes.contains(null) ||
           trackerTypelessAmong(list, archive, shelf))
         null,
@@ -101,16 +108,16 @@ class TrackerFilterMenu extends StatelessWidget {
       menuChildren: [
         for (final type in kinds)
           item(
-            'tracker-filter-type-${type?.name ?? 'none'}',
+            'tracker-filter-type-${type?.key ?? 'none'}',
             type == null
                 ? words.trackerTypeNone
-                : words.trackerTaskType(type.name),
+                : trackerTypeName(words, list.workflow, type),
             on: !filter.hiddenTypes.contains(type),
             onPressed: acted(
               Act(
                 OwnerAction.trackerView,
                 what: ActOf.filterType,
-                to: type,
+                toType: type,
                 on: filter.hiddenTypes.contains(type),
                 place: shelf,
               ),

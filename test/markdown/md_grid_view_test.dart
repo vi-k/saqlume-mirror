@@ -25,6 +25,55 @@ import 'package:saqlume/markdown/md_layout.dart' show MdTableEdge;
 import 'md_grid_helpers.dart';
 
 void main() {
+  /// Task 406: a link's place after the file's name is the address's, and
+  /// a section names a heading.
+  group('a link to a place in a file', () {
+    test("the place is kept as written, not read as folders", () {
+      expect(mdLinkPath('b.html#x', folder: '/p/docs'), '/p/docs/b.html#x');
+      expect(
+        mdLinkPath('../b.html?u=https://x/y#z', folder: '/p/docs'),
+        '/p/b.html?u=https://x/y#z',
+      );
+      expect(
+        mdLinkPath('b.html?p=a/../c', folder: '/p/docs'),
+        '/p/docs/b.html?p=a/../c',
+      );
+      expect(mdLinkPath('./notes.md', folder: '/p/docs'), '/p/docs/notes.md');
+    });
+
+    // The review of task 406, round 1, finding 3: the stops and commas at
+    // a place's end are the link's, not a sentence's, and a console reads
+    // a path's end as a sentence's. Encoded they are the same address.
+    test("the stops and commas at a place's end stay its own", () {
+      final dots = mdLinkPath('b.html?d=..', folder: '/p/docs');
+      expect(dots, '/p/docs/b.html?d=%2E%2E');
+      expect(consoleLinkPlace(dots, '/p/docs/b.html'), '?d=%2E%2E');
+      expect(Uri.parse(dots).queryParameters['d'], '..');
+      final section = mdLinkPath('/p/notes.md#hello...,', folder: '/p/docs');
+      expect(section, '/p/notes.md#hello%2E%2E%2E%2C');
+      expect(consoleLinkPlace(section, '/p/notes.md'), '#hello%2E%2E%2E%2C');
+      expect(mdLinkPath('b.html#a.b', folder: '/p'), '/p/b.html#a.b');
+      expect(mdLinkPath('../notes.md.', folder: '/p/docs'), '/p/notes.md.');
+    });
+
+    test('a section names the first heading of its words', () {
+      final doc = MdDoc.parse(
+        '# Начало\n\ntext\n\n## Ошибки и сбои\n\nmore\n\n## Ошибки и сбои\n',
+      );
+      expect(mdHeadingNode(doc, 'начало'), isNotNull);
+      final errors = mdHeadingNode(doc, 'ошибки-и-сбои');
+      expect(errors, isNotNull);
+      expect(doc.nodes[errors!].firstLine, 4);
+      expect(
+        mdHeadingNode(doc, Uri.encodeComponent('Ошибки-и-сбои')),
+        errors,
+        reason: 'an address writes it encoded, in any case',
+      );
+      expect(mdHeadingNode(doc, 'нет'), isNull);
+      expect(mdHeadingNode(doc, '%E0%A4'), isNull, reason: 'no UTF-8');
+    });
+  });
+
   final links = ConsoleLinks(
     opener: _Opener(),
     home: '/tmp',
@@ -2258,7 +2307,7 @@ void main() {
               note: (_) {},
               beep: () {},
             )
-            ..tab = (path, {line}) {
+            ..tab = (path, {line, at}) {
               tabbed.add(path);
               return true;
             };
@@ -2563,7 +2612,7 @@ void main() {
       File('$dir/docs/notes.md').createSync(recursive: true);
       File('$dir/notes.md').createSync(recursive: true);
       final lines = <(String, int?)>[];
-      fileLinks.tab = (path, {line}) {
+      fileLinks.tab = (path, {line, at}) {
         lines.add((path, line));
         return true;
       };
@@ -2728,7 +2777,7 @@ void main() {
                 return findInProjectNow(root, tail);
               },
             )
-            ..tab = (path, {line}) {
+            ..tab = (path, {line, at}) {
               tabbed.add(path);
               return true;
             }
@@ -2797,7 +2846,7 @@ void main() {
               beep: () {},
               find: (root, tail) async => findInProjectNow(root, tail),
             )
-            ..tab = (path, {line}) {
+            ..tab = (path, {line, at}) {
               tabbed.add(path);
               return true;
             };
@@ -2864,7 +2913,7 @@ void main() {
                 return findInProjectNow(root, tail);
               },
             )
-            ..tab = (path, {line}) {
+            ..tab = (path, {line, at}) {
               tabbed.add(path);
               return true;
             };

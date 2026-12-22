@@ -85,10 +85,10 @@ class TrackerShelfBlock extends StatefulWidget {
 class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
   /// The kinds each block's filter hides, which its funnel and the count of
   /// its heading follow.
-  late ValueListenable<Map<String, Set<TrackerTaskType?>>> _hiddenTypes =
+  late ValueListenable<Map<String, Set<TrackerTypeKey?>>> _hiddenTypes =
       _watchHiddenTypes();
 
-  ValueListenable<Map<String, Set<TrackerTaskType?>>> _watchHiddenTypes() =>
+  ValueListenable<Map<String, Set<TrackerTypeKey?>>> _watchHiddenTypes() =>
       widget.window.watch((layout) => layout.trackerHiddenTypes);
 
   /// The projects whose Archive stands by number (task 136), which the
@@ -318,7 +318,11 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
         BlockAction.sign(
           key: ValueKey(_key('tracker-add')),
           sign: const AgentMark(AgentSign.plus, size: 12),
-          tooltip: words.trackerAddTask,
+          // A project that offers no type of task makes none: its tab says
+          // which file to mend in place of «Create» (task 424).
+          tooltip: trackerDefaultType(list) == null
+              ? words.trackerNewNoType
+              : words.trackerAddTask,
           act: Act(OwnerAction.itemNew, what: ActOf.task, place: _shelf),
           onPressed: openNew,
         ),

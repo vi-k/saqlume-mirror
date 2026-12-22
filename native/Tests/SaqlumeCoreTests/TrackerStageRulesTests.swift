@@ -10,7 +10,7 @@ final class TrackerStageRulesTests: XCTestCase {
     /// optional), plan (optional), build, trial (gate: entered, optional),
     /// review, verify, acceptance (gate).
     private let cycle: TrackerCycle = {
-        guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(.en)),
+        guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(.en)),
               let cycle = workflow.cycles[.task]
         else { fatalError("the standard workflow does not parse") }
         return cycle
@@ -661,7 +661,7 @@ final class TrackerStageRulesTests: XCTestCase {
     /// version (gate), verify, build, trial (optional), acceptance (gate),
     /// publish.
     private let releaseCycle: TrackerCycle = {
-        let text = TrackerWorkflowStandard.text(.en)
+        let text = TrackerWorkflowStandard.copyText(.en)
             .replacingOccurrences(of: "## Version {id: version}", with: "## Version {id: version, gate}")
         guard case let .success(workflow) = TrackerWorkflow.parse(text),
               let cycle = workflow.cycles[.release], cycle.stage("version")?.gate == true

@@ -59,8 +59,8 @@ enum ClaudeTranscriptConversation {
             case "user":
                 guard !flagged(object) else { continue }
                 reading.endTurn(closing: true)
-                guard let text = prompt(message) else { continue }
-                reading.add(.prompt, text, at: at)
+                guard let said = prompt(message) else { continue }
+                reading.add(.prompt, said.text, at: at, pictures: said.pictures)
                 reading.ways = nil
             case "assistant" where object["isApiErrorMessage"] as? Bool == true:
                 // The error that ended the turn, Claude Code's words, never
@@ -96,20 +96,37 @@ enum ClaudeTranscriptConversation {
         ["isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"].contains { object[$0] as? Bool == true }
     }
 
-    /// The owner's words of a message, and none for one that starts with a
-    /// tag of Claude Code's own (`<command-name>`, `<task-notification>`).
-    private static func prompt(_ message: [String: Any]) -> String? {
+    /// The owner's words of a message and its pictures, and none for one
+    /// that starts with a tag of Claude Code's own (`<command-name>`,
+    /// `<task-notification>`). A picture is a block `image` of base64, one a
+    /// picture in the order of their marks (2.1.351): it comes as its `data:`
+    /// address (`SessionConversationBook.borrow` keeps it), of the kind its
+    /// bytes say, and one of another kind or too large is passed over.
+    private static func prompt(_ message: [String: Any]) -> (text: String, pictures: [String])? {
         let text: String
+        var pictures: [String] = []
         if let words = message["content"] as? String {
             text = words
         } else if let blocks = message["content"] as? [[String: Any]] {
             text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
                 .joined(separator: "\n")
+            pictures = blocks.compactMap(picture)
         } else {
             return nil
         }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") else { return nil }
-        return text
+        return (text, pictures)
+    }
+
+    /// The `data:` address of a block `image` of base64 that is a picture
+    /// the window draws.
+    private static func picture(_ block: [String: Any]) -> String? {
+        guard block["type"] as? String == "image",
+              let source = block["source"] as? [String: Any], source["type"] as? String == "base64",
+              let encoded = source["data"] as? String,
+              let data = Data(base64Encoded: encoded), data.count <= PictureFile.largest,
+              let ext = PictureFile.kind(of: data) else { return nil }
+        return "data:image/\(ext);base64,\(encoded)"
     }
 
     private struct Reading {
@@ -174,9 +191,11 @@ enum ClaudeTranscriptConversation {
             if let last = texts.last, last.kind == .last, let ways { add(.suggestions, ways, at: last.at) }
         }
 
-        mutating func add(_ kind: ConversationEntryKind, _ text: String, at moment: Date) {
-            guard let text = SessionSummary.answerText(text, keepingQuestions: kind == .prompt) else { return }
-            entries.append(ConversationEntry(kind: kind, text: text, at: moment))
+        mutating func add(_ kind: ConversationEntryKind, _ text: String, at moment: Date, pictures: [String] = []) {
+            let pictured = kind == .prompt && !pictures.isEmpty
+            guard let text = SessionSummary.answerText(text, keepingQuestions: kind == .prompt)
+                ?? (pictured ? SessionConversationBook.noWords : nil) else { return }
+            entries.append(ConversationEntry(kind: kind, text: text, at: moment, pictures: pictured ? pictures : nil))
         }
 
         mutating func addUnlessSaid(_ kind: ConversationEntryKind, _ text: String, at moment: Date) {

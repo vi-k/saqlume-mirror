@@ -1,0 +1,5 @@
+# With releases off, "Add to release" still puts a task into a release beside its own (tracker_releases_off missing, task 420).
+in: Add
+property: OffFreezes
+-     /\ on /\ ~dropped[t]
++     /\ ~dropped[t]

@@ -132,7 +132,10 @@ typedef TrackerMosaic = ({
 ///   сжатия и точно без увеличения (но можно немного обрезать)». A picture
 ///   taller than its row loses up to [_crop] of its height round its middle
 ///   before it is made smaller; one past the proportions [_narrowest] and
-///   [_widest] is cut to them;
+///   [_widest] is cut toward them by as much and no more, «с сохранением
+///   примерных пропорций»: three strips 5.7 times as wide as high, cut to
+///   their middle at 2.5, were «картинки обрезаны» (the owner on the trial
+///   of task 405, 2026-12-22);
 /// - all the pictures stand at one scale, the largest that fits, so that
 ///   a set does not change shape at random as the room changes (see
 ///   [_laid]);
@@ -172,21 +175,37 @@ TrackerMosaic trackerMosaic(
     return (width: 0, height: 0, rows: const []);
   }
   // Each picture as it stands at most: its own size, past the proportions
-  // cut to them; a size not known as a square a third of the width.
+  // cut toward them by [_crop] at most; a size not known as a square a
+  // third of the width.
   final own = [
     for (final size in sizes)
       if (size == null || size.width <= 0 || size.height <= 0)
         Size.square(width / 3)
       else
         Size(
-          math.min(size.width, size.height * _widest),
-          math.min(size.height, size.width / _narrowest),
+          math.max(
+            math.min(size.width, size.height * _widest),
+            size.width * (1 - _crop),
+          ),
+          math.max(
+            math.min(size.height, size.width / _narrowest),
+            size.height * (1 - _crop),
+          ),
         ),
   ];
 
+  // How low each may stand in a taller row: [_crop] of its own height in
+  // all, less what its proportion was cut by.
+  final least = [
+    for (final (i, size) in sizes.indexed)
+      if (size == null || size.width <= 0 || size.height <= 0)
+        1 - _crop
+      else
+        size.height * (1 - _crop) / own[i].height,
+  ];
   final ways = [
     for (final breaks in _breaks(own.length, _rowLimit))
-      _laid(own, breaks, width, height, gap),
+      _laid(own, least, breaks, width, height, gap),
   ];
   final largest = ways.fold(0.0, (most, way) => math.max(most, way.scale));
   final narrow = _rowsFirstOf(ways, largest, width);
@@ -199,7 +218,7 @@ TrackerMosaic trackerMosaic(
   // the narrower.
   ({TrackerMosaic mosaic, double scale})? wide;
   for (final breaks in _breaks(own.length, _widerRowLimit)) {
-    final way = _laid(own, breaks, widest, height, gap);
+    final way = _laid(own, least, breaks, widest, height, gap);
     final best = wide;
     if (best == null ||
         way.scale > best.scale * (1 + _alike) ||
@@ -379,10 +398,11 @@ Iterable<List<int>> _breaks(int n, int limit) sync* {
 /// one row's pictures are not made smaller for another's to stand at their
 /// size (the owner's word of 2026-11-20: «4 одинаковых картинки становятся
 /// по разному … я бы ожидал какой-то стабильности»). A row is as tall as
-/// its lowest picture; a taller one loses up to [_crop] of its height and
-/// is made smaller past that. The scale comes with the mosaic.
+/// its lowest picture; a taller one loses its height down to its share in
+/// [least] and is made smaller past that. The scale comes with the mosaic.
 ({TrackerMosaic mosaic, double scale}) _laid(
   List<Size> own,
+  List<double> least,
   List<int> counts,
   double width,
   double height,
@@ -410,7 +430,7 @@ Iterable<List<int>> _breaks(int n, int limit) sync* {
             for (var i = from; i < to; i++)
               own[i].width *
                   scale *
-                  math.min(1.0, h / (own[i].height * scale * (1 - _crop))),
+                  math.min(1.0, h / (own[i].height * scale * least[i])),
           ],
           height: h,
         );
@@ -463,7 +483,7 @@ const _alike = 0.01;
 const _crop = 0.15;
 
 /// The proportions a tile keeps at most: a picture narrower or wider is
-/// cropped to them.
+/// cropped toward them, by [_crop] of its width or height at most.
 const _narrowest = 0.5;
 const _widest = 2.5;
 

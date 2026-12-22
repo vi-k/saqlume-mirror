@@ -17,13 +17,61 @@ enum TrackerStatus: String, Codable, Sendable, CaseIterable {
     case waiting
 }
 
-/// What kind of work a task is: the header's `type`. A closed set; a task
-/// with no key, or a value outside it, has no type (task 76).
-enum TrackerTaskType: String, Codable, Sendable, CaseIterable {
-    case feature
-    case bug
-    case debt
+/// What kind of work a task is: the header's `type` (task 76), a key by the
+/// rule of types in their own files (task 424,
+/// `docs/records/2026-12-19-types-in-own-files-design.md`): lower-case Latin
+/// letters, digits and hyphens, not a hyphen first, up to 40, and not
+/// `none`. The standard three are constants; any other key is a project's
+/// own type, which the build of its types knows or not. A task with no
+/// key, or a value off the rule, has no type. On the wire a key is the one
+/// string it is, and a string off the rule does not decode (the standard
+/// library's coding of a `RawRepresentable` of `String`).
+struct TrackerTypeKey: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+    let rawValue: String
+
+    init?(rawValue: String) {
+        guard Self.isKey(rawValue) else { return nil }
+        self.rawValue = rawValue
+    }
+
+    private init(standard: String) { rawValue = standard }
+
+    static let feature = TrackerTypeKey(standard: "feature")
+    static let bug = TrackerTypeKey(standard: "bug")
+    static let debt = TrackerTypeKey(standard: "debt")
+
+    /// The standard keys, in their order.
+    static let standard: [TrackerTypeKey] = [.feature, .bug, .debt]
+
+    /// The longest key.
+    static let longest = 40
+
+    var description: String { rawValue }
+
+    /// Whether [word] is a key by the rule: `^[a-z0-9][a-z0-9-]{0,39}$`, not
+    /// `none`.
+    static func isKey(_ word: String) -> Bool {
+        let scalars = Array(word.unicodeScalars)
+        guard let first = scalars.first, scalars.count <= longest, word != "none" else { return false }
+        func letterOrDigit(_ scalar: Unicode.Scalar) -> Bool {
+            ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar)
+        }
+        return letterOrDigit(first) && scalars.dropFirst().allSatisfy { letterOrDigit($0) || $0 == "-" }
+    }
+
+    /// [keys] each once, in a steady order: the standard ones first, in
+    /// theirs, then the rest by the alphabet. A file written from the keys
+    /// of the standard three reads as it did when they were all there were.
+    static func ordered<Keys: Sequence>(_ keys: Keys) -> [TrackerTypeKey] where Keys.Element == TrackerTypeKey {
+        let all = Set(keys)
+        return standard.filter(all.contains)
+            + all.subtracting(standard).sorted { $0.rawValue < $1.rawValue }
+    }
 }
+
+/// The name the code knew a task's type by before types had files of their
+/// own (task 424).
+typealias TrackerTaskType = TrackerTypeKey
 
 /// Where a session's offer to the owner stands (task 167): `open` until the
 /// owner's press, then the owner's decision, which stands: a task for later
@@ -233,8 +281,8 @@ struct TrackerDocument: Equatable, Sendable {
     var tags: [String] { TrackerFormat.tags(nonEmpty("tags") ?? "") }
 
     /// The task's type, from the header's `type`; nil when there is none or
-    /// the value is not one of the three. An unknown value stays in the
-    /// header as written.
+    /// the value is off the key rule (`TrackerTypeKey`). Such a value stays
+    /// in the header as written.
     var taskType: TrackerTaskType? { nonEmpty("type").flatMap(TrackerTaskType.init(rawValue:)) }
 
     /// The current stage's key, from the header's `stage`.
@@ -265,6 +313,33 @@ struct TrackerDocument: Equatable, Sendable {
     /// The number of the release a task is in, from the header's `release`;
     /// nil when it has none or the value is no positive number.
     var release: Int? { nonEmpty("release").flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil } }
+
+    /// Every release a task is in (task 420): `release`, then the header's
+    /// `also_in`, in the order the task went into them, each once; a value
+    /// that is no positive number is passed over, as in `waits`.
+    var releases: [Int] {
+        var seen: Set<Int> = []
+        let also = keys("also_in").compactMap { Int($0) }
+        return ((release.map { [$0] } ?? []) + also).filter { $0 > 0 && seen.insert($0).inserted }
+    }
+
+    /// The releases after the first (`releases.dropFirst()`), the header's
+    /// `also_in` as it is to be written.
+    var alsoIn: [Int] { Array(releases.dropFirst()) }
+
+    /// Puts the task into [numbers], in that order, each once: the first
+    /// in `release`, the others in `also_in`; none takes both keys away. A
+    /// task in one release is written as before task 420.
+    mutating func setReleases(_ numbers: [Int]) {
+        var seen: Set<Int> = []
+        let list = numbers.filter { $0 > 0 && seen.insert($0).inserted }
+        if let first = list.first {
+            set("release", String(first))
+        } else {
+            header.removeAll { $0.key == "release" }
+        }
+        setKeys("also_in", list.dropFirst().map(String.init))
+    }
 
     /// Whether a release is the next one: the header's `next` is `true`.
     var next: Bool { nonEmpty("next") == "true" }

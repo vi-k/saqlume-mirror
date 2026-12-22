@@ -243,10 +243,11 @@ final class TrackerStageActions {
   };
 
   /// The press of «Move the unfinished to the next»: each of [unfinished]
-  /// to the next release, in number order, made one after another.
+  /// out of this release to the next one, in number order, made one after
+  /// another; the other releases a task is in keep it (task 420).
   List<TrackerChange> get moves => [
     for (final task in unfinished)
-      TrackerMoveToRelease(number: task, release: 'next'),
+      TrackerMoveToRelease(number: task, release: 'next', from: number),
   ];
 
   /// The press of «Return ▾» to [key], with [text], the owner's words,
@@ -625,7 +626,7 @@ List<TrackerReleaseTask>? trackerReleaseComposition(
   }
   final tasks = <int, String>{
     for (final row in archived)
-      if (!row.isEpic && !row.isRelease && row.release == release)
+      if (!row.isEpic && !row.isRelease && row.releases.contains(release))
         row.number: row.title,
     for (final task in list.tasksOfRelease(release)) task.number: task.title,
   };

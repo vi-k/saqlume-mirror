@@ -2383,14 +2383,10 @@ class MdGridViewState extends State<MdGridView>
   void _scrollToAnchor(String slug) {
     final layout = _grid?.mdLayout;
     if (layout == null || !_scroll.hasClients) return;
-    for (var n = 0; n < _doc.nodes.length; n++) {
-      final node = _doc.nodes[n];
-      if (node.kind != MdNodeKind.heading) continue;
-      if (mdSlug(_doc.sourceLines[node.firstLine]) != slug) continue;
-      // Counted up to the heading first, the lines in sight moved down.
-      scrollTo(layout.firstLineOf(n) * _grid!.cellSize.height);
-      return;
-    }
+    final n = mdHeadingNode(_doc, slug);
+    if (n == null) return;
+    // Counted up to the heading first, the lines in sight moved down.
+    scrollTo(layout.firstLineOf(n) * _grid!.cellSize.height);
   }
 
   void _up(PointerEvent event) {
@@ -4354,13 +4350,21 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 String mdLinkPath(String target, {required String folder}) {
   // A file's name and its line, `notes.md:12`, has no scheme: read as the
   // links read one (the review of task 226, round 2).
-  if (target.startsWith('/') ||
-      target.startsWith('~') ||
-      consoleLinkHasScheme(target)) {
-    return target;
+  if (consoleLinkHasScheme(target)) return target;
+  if (target.startsWith('/') || target.startsWith('~')) {
+    final mark = target.indexOf(_placeMark);
+    return mark < 0
+        ? target
+        : target.substring(0, mark) + _placeOwnStops(target.substring(mark));
   }
+  // The place after the name, `?…#…`, is the address's, not a folder's:
+  // `?u=https://x` keeps its `//`, `?p=a/../b` its file (task 406, the
+  // review of its design, finding 4).
+  final mark = target.indexOf(_placeMark);
+  final place = mark < 0 ? '' : _placeOwnStops(target.substring(mark));
+  final name = mark < 0 ? target : target.substring(0, mark);
   final parts = <String>[];
-  for (final part in '$folder/$target'.split('/')) {
+  for (final part in '$folder/$name'.split('/')) {
     if (part.isEmpty || part == '.') continue;
     if (part == '..') {
       if (parts.isNotEmpty) parts.removeLast();
@@ -4368,7 +4372,47 @@ String mdLinkPath(String target, {required String folder}) {
       parts.add(part);
     }
   }
-  return '/${parts.join('/')}';
+  return '/${parts.join('/')}$place';
+}
+
+final _placeMark = RegExp('[?#]');
+
+/// [place] with the stops and commas at its end written `%2E` and `%2C`:
+/// the link's own, `?d=..`, which a console path loses as a sentence's end
+/// (the review of task 406, round 1, finding 3). Encoded, the address is
+/// the same: the page's parameters and its section read them back.
+String _placeOwnStops(String place) {
+  final stops = _placeStops.firstMatch(place);
+  if (stops == null) return place;
+  final own = place
+      .substring(stops.start)
+      .replaceAll('.', '%2E')
+      .replaceAll(',', '%2C');
+  return place.substring(0, stops.start) + own;
+}
+
+final _placeStops = RegExp(r'[.,]+$');
+
+/// The node of the first heading of [doc] whose anchor is [section], the
+/// part of a link after `#`: its words as [mdSlug] makes them, its `%XX`
+/// turned back (an address writes `#%D1%80…` for `#р…`) and any case.
+/// Null when no heading has it.
+int? mdHeadingNode(MdDoc doc, String section) {
+  String decoded;
+  try {
+    decoded = Uri.decodeComponent(section);
+  } on FormatException {
+    decoded = section;
+  } on ArgumentError {
+    decoded = section;
+  }
+  final slug = decoded.toLowerCase();
+  for (var n = 0; n < doc.nodes.length; n++) {
+    final node = doc.nodes[n];
+    if (node.kind != MdNodeKind.heading) continue;
+    if (mdSlug(doc.sourceLines[node.firstLine]) == slug) return n;
+  }
+  return null;
 }
 
 /// The grounds of one kind under a line's cells, a rect a run of cells side

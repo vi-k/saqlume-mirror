@@ -644,8 +644,18 @@ void main() {
       expect(
         [for (final move in actions.moves) move.toJson()],
         [
-          {'kind': 'move_to_release', 'number': 4, 'release': 'next'},
-          {'kind': 'move_to_release', 'number': 6, 'release': 'next'},
+          {
+            'kind': 'move_to_release',
+            'number': 4,
+            'release': 'next',
+            'from': 9,
+          },
+          {
+            'kind': 'move_to_release',
+            'number': 6,
+            'release': 'next',
+            'from': 9,
+          },
         ],
       );
       expect(actions.isEmpty, isFalse);

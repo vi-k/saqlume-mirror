@@ -26,7 +26,7 @@ import 'package:saqlume/panel/blocks/platform_mark.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart';
-import 'package:saqlume/tracker/tracker_model.dart' show TrackerTaskType;
+import 'package:saqlume/tracker/tracker_model.dart' show TrackerTypeKey;
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show trackerRoutineColour, trackerTypeColour;
 import 'package:saqlume/window/heat_sign.dart';
@@ -214,13 +214,17 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     // The kinds of task (task 101), filling their box (task 324); the
     // wrench of a row's button stays its size, tech debt is its own sign.
     AgentSign.sparkles => [
-      ('', trackerTypeColour(TrackerTaskType.feature, b), null),
+      ('', trackerTypeColour(null, TrackerTypeKey.feature, b), null),
     ],
-    AgentSign.bug => [('', trackerTypeColour(TrackerTaskType.bug, b), null)],
+    AgentSign.bug => [
+      ('', trackerTypeColour(null, TrackerTypeKey.bug, b), null),
+    ],
     // An epic, in its colour: here a blue one, of its own section (task 245).
     AgentSign.peak => [('', sectionHueColour(SectionHue.blue, b), null)],
     AgentSign.wrench => [('', grey, null)],
-    AgentSign.debt => [('', trackerTypeColour(TrackerTaskType.debt, b), null)],
+    AgentSign.debt => [
+      ('', trackerTypeColour(null, TrackerTypeKey.debt, b), null),
+    ],
   };
 }
 

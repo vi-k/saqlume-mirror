@@ -45,9 +45,14 @@ extension LiveHelperDaemon {
     /// files, as `tracker_task` reads them, the archived ones from the
     /// history of the tracker, each once a run (`TrackerState.archivedFeeds`),
     /// with the owner's words their epics' feeds said to them. Dropped tasks
-    /// and epics count too: their results and offers do.
+    /// and epics count too: their results and offers do. With [type] only
+    /// the tasks of that type count, a task with no type by the type it
+    /// goes by, and no epic: the stages, the gates and the rules are of
+    /// that type's cycle and of the project's files it is built of (task
+    /// 424). A key the project has not is refused with its types.
     func trackerAnalytics(
-        project: String, asked: TrackerAnalyticsAsked, context: RequestContext
+        project: String, asked: TrackerAnalyticsAsked, type typeAsked: TrackerTypeKey? = nil,
+        context: RequestContext
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
         let desk = try await trackerDesk(for: project)
@@ -193,12 +198,23 @@ extension LiveHelperDaemon {
         // gives them, after the archive (codex review of task 165, finding
         // 6; round 2, finding 7).
         let (current, file) = consistentWorkflow(project: index.project)
-        let cycle = current.workflow.cycles[.task]
+        if let typeAsked, current.type(typeAsked) == nil {
+            throw TrackerRefusal.badType(nil, key: typeAsked, offered: current.types.map(\.key))
+        }
+        // The cycle of a task with no type, or of the type asked, whose
+        // stages the answer names; each task's way by its type's (task 424).
+        let cycle = TrackerDesk.cycle(of: .task, type: typeAsked, in: current)
+        let way = { (type: TrackerTaskType?) in Self.analyticsWay(type: type, in: current, common: cycle) }
+        // Whether a task of [key] counts: every one, or one of the type
+        // asked, a task with no type by the type it goes by.
+        let untypedGoesBy = TrackerDesk.typeChoice(of: nil, in: current)?.key
+        let counts = { (key: TrackerTaskType?) -> Bool in typeAsked == nil || (key ?? untypedGoesBy) == typeAsked }
         let read = await Task.detached { () -> (items: [TrackerAnalyticsItem], unread: [TrackerArchiveRow]) in
             let epic = epicWords()
             var items: [TrackerAnalyticsItem] = []
             // A periodic task goes by no stages (task 84): no figures.
             for item in index.items where !item.isRelease && !item.isRoutine && !item.duplicate {
+                if item.isEpic ? typeAsked != nil : !counts(item.type) { continue }
                 guard let feed = Self.liveFeed(of: item, in: index) else { continue }
                 if item.isEpic {
                     items.append(
@@ -209,16 +225,17 @@ extension LiveHelperDaemon {
                 let entries = Self.stageFeed(
                     of: item.number, entries: Self.ownEntries(of: item.number, feed: feed),
                     words: epic(item.epic).words[item.number] ?? [], zone: zone)
-                // By the whole cycle's order: a step from a stage its type
+                // By its type's whole order: a step from a stage its type
                 // has since left out is still a step back (review of task
                 // 104).
+                let (order, gates) = way(item.type)
                 items.append(
                     TrackerAnalyticsItem(
                         number: item.number, title: item.title, type: item.type, entries: entries,
-                        order: cycle?.order))
+                        order: order, gates: gates))
             }
             var unread: [TrackerArchiveRow] = []
-            for row in epicRows {
+            for row in epicRows where typeAsked == nil {
                 guard case let .epic(_, offers)? = feeds[place(Self.archivedFeedKey(row))] else {
                     unread.append(row)
                     continue
@@ -227,33 +244,49 @@ extension LiveHelperDaemon {
             }
             for row in rows {
                 guard case let .task(entries, type)? = feeds[place(Self.archivedFeedKey(row))] else {
-                    unread.append(row)
+                    // Of the type asked, as far as its row tells.
+                    if counts(row.type) { unread.append(row) }
                     continue
                 }
+                if !counts(row.type ?? type) { continue }
                 let words = epic(row.epic)
                 guard words.read else {
                     unread.append(row)
                     continue
                 }
-                let way = Self.stageFeed(of: row.number, entries: entries, words: words.words[row.number] ?? [], zone: zone)
+                let steps = Self.stageFeed(
+                    of: row.number, entries: entries, words: words.words[row.number] ?? [], zone: zone)
                 // A row from before task 104 says no type: its snapshot's
                 // header does (task 165). Its way by the order it went by,
-                // which its row keeps (`archivedOrder`).
+                // which its row keeps (`archivedOrder`), else its type's
+                // now.
+                let now = way(row.type ?? type)
                 items.append(
                     TrackerAnalyticsItem(
-                        number: row.number, title: row.title, type: row.type ?? type, entries: way,
-                        order: Self.archivedOrder(row, cycle: cycle),
-                        gates: row.cycle.map { Set($0.filter(\.gate).map(\.id)) }))
+                        number: row.number, title: row.title, type: row.type ?? type, entries: steps,
+                        order: row.cycle?.map(\.id) ?? now.order,
+                        gates: row.cycle.map { Set($0.filter(\.gate).map(\.id)) } ?? now.gates))
             }
             return (items, unread)
         }.value
         // The rules and the returns let go, read from the project's own file
         // on every asking: it is small (task 103). Only from a file that
         // applies: one passed over gives the sessions none of its rules,
-        // and its marks hide nothing (review of task 103, finding 4).
+        // and its marks hide nothing (review of task 103, finding 4). The
+        // project's files of types that a type applying is built of take
+        // rules too (task 424), each read as it is now.
         var notes: [String: TrackerWorkflowNotes.Marks] = [:]
-        if let file, let cycle {
-            for stage in cycle.stages { notes[stage.id] = TrackerWorkflowNotes.marks(in: file, stage: stage) }
+        if let cycle {
+            let texts = Self.analyticsNoteTexts(current, workflowText: file, type: typeAsked)
+            for stage in cycle.stages {
+                var marks = TrackerWorkflowNotes.Marks()
+                for (text, kind) in texts {
+                    let more = TrackerWorkflowNotes.marks(in: text, stage: stage, kind: kind)
+                    marks.rules += more.rules.filter { rule in !marks.rules.contains { $0.key == rule.key } }
+                    marks.dismissed.formUnion(more.dismissed)
+                }
+                notes[stage.id] = marks
+            }
         }
         let rules = (cycle?.stages ?? []).flatMap { stage in
             (notes[stage.id]?.rules ?? []).compactMap { rule in
@@ -297,6 +330,36 @@ extension LiveHelperDaemon {
         let (choice, text) = trackerWorkflowSource().chooseReading(
             project: URL(fileURLWithPath: project), language: resolvedLanguage())
         return (choice, choice.origin == .project ? text : nil)
+    }
+
+    /// The texts of the project's own files of types that the types of
+    /// [choice] applying are built of, by path (task 424).
+    static func typeNoteTexts(_ choice: TrackerWorkflowChoice) -> [(String, TrackerWorkflowNotes.Kind)] {
+        typeNoteTexts(choice.types.flatMap(\.chain))
+    }
+
+    private static func typeNoteTexts(_ links: [TrackerTypeLink]) -> [(String, TrackerWorkflowNotes.Kind)] {
+        let paths = Set(links.filter { $0.origin == .project && $0.typeFile }.map(\.path))
+        return paths.sorted().compactMap { path in
+            (try? String(contentsOfFile: path, encoding: .utf8)).map { ($0, .type) }
+        }
+    }
+
+    /// The texts the analytics read the owner's rules of: the project's
+    /// `workflow.md` [workflowText] as it applies and its files of types;
+    /// of [type] alone, the project's files its chain is built of, its
+    /// `workflow.md` only when that file's task cycle is of the chain (task
+    /// 424).
+    static func analyticsNoteTexts(
+        _ choice: TrackerWorkflowChoice, workflowText: String?, type: TrackerTypeKey?
+    ) -> [(String, TrackerWorkflowNotes.Kind)] {
+        guard let type else {
+            return (workflowText.map { [($0, TrackerWorkflowNotes.Kind.workflow)] } ?? []) + typeNoteTexts(choice)
+        }
+        let chain = choice.type(type)?.chain ?? []
+        let ofWorkflow = chain.contains { $0.origin == .project && !$0.typeFile }
+        return (ofWorkflow ? workflowText.map { [($0, TrackerWorkflowNotes.Kind.workflow)] } ?? [] : [])
+            + typeNoteTexts(chain)
     }
 
     /// The most characters of a comment's words the answer carries: a rule
@@ -436,6 +499,18 @@ extension LiveHelperDaemon {
     /// order, for a row from before the order was kept.
     static func archivedOrder(_ row: TrackerArchiveRow, cycle: TrackerCycle?) -> [String]? {
         row.cycle?.map(\.id) ?? cycle?.order
+    }
+
+    /// The order and the gates a task of [type] goes by in [workflow] (task
+    /// 424): its type's whole order, and the gates of it, a stage its type
+    /// leaves out by [common]'s, the cycle of a task with no type; a type
+    /// with no cycle by [common] alone, whose gates the figures read.
+    static func analyticsWay(
+        type: TrackerTaskType?, in workflow: TrackerWorkflowChoice, common: TrackerCycle?
+    ) -> (order: [String]?, gates: Set<String>?) {
+        guard let cycle = TrackerDesk.cycle(of: .task, type: type, in: workflow) else { return (common?.order, nil) }
+        let gates = cycle.order.filter { (cycle.stage($0) ?? common?.stage($0))?.gate == true }
+        return (cycle.order, Set(gates))
     }
 
     /// The file of live [item] in [index], parsed; nil when it cannot be read.

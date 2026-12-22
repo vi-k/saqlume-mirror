@@ -104,6 +104,27 @@ final class SleepEpisodeTests: XCTestCase {
         XCTAssertEqual(afterTheHoldCameBack?.minutes, 12)
     }
 
+    /// Linux, task 113: the hold the last cycle saw was let go before the
+    /// machine slept, as the debounced release after the agents finish is,
+    /// and logind's word says so. The sleep Saqlume asked for is no break.
+    func testTheSystemsWordOnTheHoldAtSleepOutranksTheLastCycle() async throws {
+        let controller = RecordingSleepController()
+        controller.holdStoodAtLastSleep = false
+        let fixture = try DaemonFixture(sleepController: { _ in controller })
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await setHold(running, standing: true)
+        _ = await running.daemon.sleepGapSinceLastCycle()
+
+        let released = await sleepCycle(running, fixture, awakeFor: 44, asleepFor: 543)
+        controller.holdStoodAtLastSleep = true
+        let broken = await sleepCycle(running, fixture, awakeFor: 900, asleepFor: 600)
+        await running.runtime.shutdown()
+
+        XCTAssertEqual(released?.holdWasStanding, false, "a sleep after the release")
+        XCTAssertEqual(broken?.holdWasStanding, true, "the hold stood: a break")
+    }
+
     /// The hold as the rules read it. Set here rather than reached through a
     /// sampling cycle: these cases are about the gap detector, and driving the
     /// whole decision to arrive at one boolean would hide what they are testing.

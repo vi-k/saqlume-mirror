@@ -3,6 +3,10 @@
 /// new task's folder.
 library;
 
+// Characters as Swift counts them. The package comes with Flutter and is
+// reached through the widgets library, which exports it whole.
+import 'package:flutter/widgets.dart' show StringCharacters;
+
 /// The most characters a slug has.
 const trackerSlugLongest = 40;
 
@@ -40,19 +44,27 @@ const _table = {
   'э': 'e',
   'ю': 'yu',
   'я': 'ya',
+  // The two letters of the table that have a decomposed form, a letter and
+  // its mark: Swift's `Character` is the same letter either way.
+  'и\u0306': 'y',
+  'е\u0308': 'e',
 };
 
-final _kept = RegExp('[a-z0-9]');
+final _kept = RegExp(r'^[a-z0-9]$');
 
 /// Latin letters and digits stay, Cyrillic is transliterated, everything
 /// else becomes a dash; dashes collapse and the ends are trimmed. The
 /// result is at most [trackerSlugLongest] characters, cut at a word
 /// boundary (a single longer word is cut hard). A title with nothing to
-/// keep gives "".
+/// keep gives "". Read by the characters a reader sees, as Swift reads a
+/// string (task 424): a letter with a mark of its own is one, a dash, not
+/// the letter and a dash.
 String trackerSlug(String title) {
   final raw = StringBuffer();
-  for (final character in title.toLowerCase().runes) {
-    final letter = String.fromCharCode(character);
+  // Swift lowers «İ» to «i» and its dot, one character and no Latin
+  // letter; Dart to a bare «i».
+  final lower = title.replaceAll('\u0130', 'i\u0307').toLowerCase();
+  for (final letter in lower.characters) {
     if (_table[letter] case final mapped?) {
       raw.write(mapped);
     } else if (_kept.hasMatch(letter)) {

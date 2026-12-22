@@ -32,6 +32,9 @@ enum SystemIdleThreshold {
 
 /// What the session dictionary (`CGSessionCopyCurrentDictionary`) says.
 struct SessionPresence: Equatable {
+    static let lockedKey = "CGSSessionScreenIsLocked"
+    static let onConsoleKey = "kCGSSessionOnConsoleKey"
+
     let locked: Bool?
     let onConsole: Bool?
 
@@ -43,8 +46,8 @@ struct SessionPresence: Equatable {
             onConsole = nil
             return
         }
-        locked = dictionary["CGSSessionScreenIsLocked"] as? Bool ?? false
-        onConsole = dictionary["kCGSSessionOnConsoleKey"] as? Bool
+        locked = dictionary[Self.lockedKey] as? Bool ?? false
+        onConsole = dictionary[Self.onConsoleKey] as? Bool
     }
 }
 
@@ -62,6 +65,7 @@ final class MacPresenceFacts: PresenceFactsReading, @unchecked Sendable {
     private let hidIdle: @Sendable () -> Double?
     private let lidClosed: @Sendable () -> Bool?
     private let externalDisplay: @Sendable () -> Bool?
+    private let screensOff: @Sendable () -> Bool?
     private let uptime: @Sendable () -> TimeInterval
 
     private let lock = NSLock()
@@ -76,6 +80,7 @@ final class MacPresenceFacts: PresenceFactsReading, @unchecked Sendable {
         hidIdle: @escaping @Sendable () -> Double?,
         lidClosed: @escaping @Sendable () -> Bool?,
         externalDisplay: @escaping @Sendable () -> Bool?,
+        screensOff: @escaping @Sendable () -> Bool? = { nil },
         uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.pmset = pmset
@@ -84,6 +89,7 @@ final class MacPresenceFacts: PresenceFactsReading, @unchecked Sendable {
         self.hidIdle = hidIdle
         self.lidClosed = lidClosed
         self.externalDisplay = externalDisplay
+        self.screensOff = screensOff
         self.uptime = uptime
     }
 
@@ -99,7 +105,8 @@ final class MacPresenceFacts: PresenceFactsReading, @unchecked Sendable {
             lidClosed: lidClosed(),
             externalDisplay: externalDisplay(),
             idleSeconds: hidIdle(),
-            threshold: threshold
+            threshold: threshold,
+            screensOff: screensOff()
         )
     }
 

@@ -1,0 +1,5 @@
+# "Add to release" puts a task into a closed release, whose tasks the closing froze (tracker_release_closed missing, task 420).
+in: Add
+property: ClosedReleaseIsFrozen
+-        ELSE /\ Open(r) /\ r \notin release[t]
++        ELSE /\ created[r] /\ r \notin release[t]

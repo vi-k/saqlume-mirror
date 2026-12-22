@@ -282,9 +282,10 @@ String _sleepFootnote(AppLocalizations words, Snapshot snapshot) {
   // heat or a low battery it is something he can act on: the privileged grant is
   // installed by hand, once. The command itself is in the README rather than
   // here — a footnote is no place for a path.
-  // No lid on Linux yet (task 421; #113 brings it).
+  // On Linux only where the helper found a lid to hold (task 113), and
+  // logind's hold is firm by itself: no grant to speak of there.
   final lid = lidShown && snapshot.settings.lidHoldEnabled;
-  if (lid && snapshot.sleep.isHoldingLid) {
+  if (lid && !keysAreLinux && snapshot.sleep.isHoldingLid) {
     final fragile = switch (snapshot.sleep.lidHoldFirmness) {
       LidHoldFirmness.fragileNoGrant => words.sleepLidFragileNoGrant,
       LidHoldFirmness.fragileFailed => words.sleepLidFragileFailed,
@@ -296,7 +297,10 @@ String _sleepFootnote(AppLocalizations words, Snapshot snapshot) {
     final named = switch (snapshot.sleep.lidRefusal) {
       LidRefusal.thermal => words.sleepLidTooHot,
       LidRefusal.battery => words.sleepLidLowBattery,
-      LidRefusal.unsupported => words.sleepLidUnsupported,
+      LidRefusal.unsupported =>
+        keysAreLinux
+            ? words.sleepLidUnsupportedLinux
+            : words.sleepLidUnsupported,
       LidRefusal.timeLimit => words.sleepLidTimeSpent,
       LidRefusal.notEnabled || LidRefusal.noAgents || null => null,
     };

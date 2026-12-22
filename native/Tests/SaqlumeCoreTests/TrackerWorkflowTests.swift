@@ -375,7 +375,7 @@ final class TrackerWorkflowTests: XCTestCase {
         XCTAssertEqual(parsed("<!-- saqlume-workflow: 3 -->\n# Task\n## A {gate}\n").version, 3)
         XCTAssertEqual(
             TrackerWorkflowScan("\n  <!-- saqlume-workflow: extends -->  \n# Task\n").mark,
-            .extends)
+            .extends(nil))
         XCTAssertEqual(
             TrackerWorkflowScan("<!-- saqlume-workflow: 3 -->\nHi\n# Task\n").mark, .version(3))
         XCTAssertEqual(
@@ -387,6 +387,129 @@ final class TrackerWorkflowTests: XCTestCase {
         XCTAssertEqual(issue?.line, 1)
         XCTAssertEqual(
             issue?.message, "The file extends another workflow; it is read over its base.")
+    }
+
+    // Task 424: `extends feature` is the mark of a type's file over another
+    // type; a word off the key rule marks nothing and warns.
+    func testTheExtendsMarkCarriesATypesKey() {
+        XCTAssertEqual(
+            TrackerWorkflowScan("<!-- saqlume-workflow: extends feature -->\n# Bug\n").mark,
+            .extends(.feature))
+        XCTAssertEqual(
+            TrackerWorkflowScan("<!-- saqlume-workflow:   extends    post  -->\n").mark,
+            .extends(TrackerTypeKey(rawValue: "post")!))
+        let off = TrackerWorkflowScan("<!-- saqlume-workflow: extends Post! -->\n# Task\n")
+        XCTAssertNil(off.mark)
+        XCTAssertEqual(
+            off.warnings,
+            [TrackerWorkflowIssue(line: 1, message: "\"Post!\" is not a task type key; the line marks nothing.")])
+    }
+
+    // A key in the mark has a meaning in a type's own file alone: the
+    // workflow file it marks is broken.
+    func testAWorkflowFileExtendingATypeIsBroken() {
+        let text = "<!-- saqlume-workflow: extends feature -->\n# Task\n## A {gate}\n"
+        let read = TrackerWorkflowDocument.read(text)
+        XCTAssertTrue(read.extends)
+        guard case .failure(let issue) = read.document else { return XCTFail("read: \(read.document)") }
+        XCTAssertEqual(issue.line, 1)
+        XCTAssertEqual(
+            issue.message,
+            "The file extends the type feature; a type's base is named in the type's own file alone.")
+        XCTAssertEqual(broken(text)?.message, "The file extends another workflow; it is read over its base.")
+    }
+
+    // Task 424: `types` on the task cycle's heading lists the project's
+    // types in order; with it, the task cycle may have no stages, and then
+    // the file has none to read.
+    func testTheTypesOfATaskHeadingNeedNoStages() {
+        let feature = TrackerTypeKey.feature
+        let post = TrackerTypeKey(rawValue: "post")!
+        let workflow = parsed("Вступление.\n\n# Задача {types: post feature}\n\n# Эпик\n## План {id: plan, gate}\n")
+        XCTAssertEqual(workflow.offered, [post, feature])
+        XCTAssertNil(workflow.cycles[.task])
+        XCTAssertEqual(workflow.cycles[.epic]?.stages.map(\.id), ["plan"])
+        XCTAssertEqual(workflow.firstThing, "Вступление.")
+        XCTAssertEqual(workflow.warnings, [])
+
+        let alone = parsed("# Task {types: post}\n")
+        XCTAssertEqual(alone.offered, [post])
+        XCTAssertEqual(alone.cycles.count, 0)
+
+        // With stages the cycle reads as ever, and the list beside it.
+        let staged = parsed("# Task {types: bug}\n## A {gate}\n")
+        XCTAssertEqual(staged.offered, [.bug])
+        XCTAssertEqual(staged.cycles[.task]?.stages.map(\.id), ["a"])
+        XCTAssertNil(parsed(example).offered)
+    }
+
+    func testTheTypesTagWarnsOfWhatItCannotRead() {
+        let workflow = parsed("# Task {types: post Post! none post FEATURE}\n# Epic\n## A {gate}\n")
+        XCTAssertEqual(workflow.offered, [TrackerTypeKey(rawValue: "post")!, .feature])
+        XCTAssertEqual(
+            workflow.warnings.map(\.message),
+            ["\"post!\" is not a task type key; ignored.", "\"none\" is not a task type key; ignored."])
+
+        // No key the list can keep is no list.
+        let empty = parsed("# Task {types:}\n## A {gate}\n# Epic\n## B {gate}\n")
+        XCTAssertNil(empty.offered)
+        XCTAssertEqual(empty.warnings.map(\.message), ["The types tag names no task type."])
+
+        // Only a task has types.
+        let epic = parsed("# Task\n## A {gate}\n# Epic {types: post}\n## B {gate}\n")
+        XCTAssertNil(epic.offered)
+        XCTAssertEqual(epic.warnings, [TrackerWorkflowIssue(line: 3, message: "The types tag is read on the task cycle alone; ignored.")])
+    }
+
+    // Task 424: the task heading, the feature's file of its level, takes the
+    // feature's sign and colour as a type's heading does; a wrong one warns
+    // and is told from none. On an epic or a release they warn.
+    func testTheTaskHeadingTakesTheFeaturesSignAndColour() {
+        let workflow = parsed("# Задача {types: feature bug, sign: Pencil, colour: GREEN}\n## A {gate}\n# Эпик\n## B {gate}\n")
+        XCTAssertEqual(
+            workflow.taskLook,
+            TrackerTypeHeader(name: nil, sign: .set("pencil"), colour: "green", line: 1))
+        XCTAssertEqual(workflow.offered, [.feature, .bug])
+        XCTAssertEqual(workflow.warnings, [])
+
+        let icon = parsed("# Task {sign: post.svg}\n## A {gate}\n# Epic\n## B {gate}\n")
+        XCTAssertEqual(icon.taskLook, TrackerTypeHeader(name: nil, sign: .file("post.svg"), colour: nil, line: 1))
+        XCTAssertNil(parsed("# Task {types: post}\n# Epic\n## B {gate}\n").taskLook)
+
+        let wrong = parsed("# Task {sign: rocket, colour: beige}\n## A {gate}\n# Epic\n## B {gate}\n")
+        XCTAssertEqual(
+            wrong.taskLook,
+            TrackerTypeHeader(name: nil, sign: nil, colour: nil, line: 1, signInvalid: true, colourInvalid: true))
+        XCTAssertEqual(
+            wrong.warnings.map(\.message),
+            [
+                "\"rocket\" is not a sign of the set; the default sign is drawn.",
+                "\"beige\" is not a colour of the palette; the type is grey.",
+            ])
+        let path = parsed("# Task {sign: ../x.png}\n## A {gate}\n# Epic\n## B {gate}\n")
+        XCTAssertEqual(path.taskLook?.signInvalid, true)
+        XCTAssertEqual(path.warnings.count, 1)
+
+        let epic = parsed("# Task\n## A {gate}\n# Epic {sign: pencil, colour: green}\n## B {gate}\n")
+        XCTAssertNil(epic.taskLook)
+        XCTAssertEqual(
+            epic.warnings,
+            [
+                TrackerWorkflowIssue(line: 3, message: "The sign tag is read on the task cycle alone; ignored."),
+                TrackerWorkflowIssue(line: 3, message: "The colour tag is read on the task cycle alone; ignored."),
+            ])
+    }
+
+    // Without `types`, a task cycle with no stages is broken as ever, and so
+    // is one with `types` and events but no stage to hold them.
+    func testATaskCycleWithoutStagesNeedsTypes() {
+        XCTAssertEqual(broken("# Задача\n# Эпик\n## A {gate}\n")?.message, "This cycle has no stages.")
+        XCTAssertEqual(broken("# Task {types:}\n")?.message, "This cycle has no stages.")
+        XCTAssertEqual(
+            broken("# Task {types: post}\n## Вернули {on: returned}\nТекст.\n")?.message, "This cycle has no stages.")
+        // A second task heading is a second task cycle even when the first
+        // had no stages.
+        XCTAssertEqual(broken("# Task {types: post}\n# Задача\n## B {gate}\n")?.line, 2)
     }
 
     func testCycleProblemsComeInOrder() {
@@ -433,7 +556,9 @@ final class TrackerWorkflowTests: XCTestCase {
     }
 
     // Task 104: `except` names the task types a stage is not for, by space;
-    // an unknown type warns and is left out, and the case does not matter.
+    // a word off the key rule warns and is left out, and the case does not
+    // matter. A key by the rule stays (task 424): which keys a project has
+    // the build of its types says, and it warns of the rest.
     func testAStageLeavesOutTheTypesItsExceptNames() {
         let text = """
             # Task
@@ -448,13 +573,46 @@ final class TrackerWorkflowTests: XCTestCase {
         let workflow = parsed(text)
         let task = workflow.cycles[.task]!
         XCTAssertEqual(task.stage("design")?.except, [.bug, .debt])
-        XCTAssertEqual(task.stage("build")?.except, [.bug])
+        XCTAssertEqual(task.stage("build")?.except, [.bug, TrackerTaskType(rawValue: "chore")!])
         XCTAssertEqual(task.stage("look")?.except, [])
         XCTAssertEqual(task.stage("accept")?.except, [])
         // An epic and its events have no type: the mark warns and does nothing.
         XCTAssertEqual(workflow.cycles[.epic]?.stage("plan")?.except, [])
-        XCTAssertEqual(workflow.warnings.map(\.line), [3, 4, 7, 8])
-        XCTAssertEqual(workflow.warnings.first?.message, "Unknown task type \"chore\" is ignored.")
+        XCTAssertEqual(workflow.warnings.map(\.line), [4, 7, 8])
+        XCTAssertEqual(workflow.warnings.first?.message, "The except tag names no task type.")
+    }
+
+    // Task 424: `except: chore` keeps the key `chore` on the stage, and so
+    // does `### … {type: chore}` its text; a word off the key rule, `none`
+    // among them, warns and is left out.
+    func testExceptAndATypeSectionKeepAnyKeyByTheRule() {
+        let text = """
+            # Task
+            ## Build {id: build, except: chore Post! none}
+            Work.
+            ### Chore {type: chore}
+            Sweep.
+            ## Accept {id: accept, gate}
+            """
+        let workflow = parsed(text)
+        let chore = TrackerTaskType(rawValue: "chore")!
+        let build = workflow.cycles[.task]!.stage("build")!
+        XCTAssertEqual(build.except, [chore])
+        XCTAssertEqual(build.text, "Work.")
+        XCTAssertEqual(build.typeTexts, [chore: "Sweep."])
+        XCTAssertEqual(
+            workflow.warnings.filter { $0.line == 2 }.map(\.message),
+            ["\"post!\" is not a task type key; ignored.", "\"none\" is not a task type key; ignored."])
+    }
+
+    // A key beyond the standard three on the last stage's `except` reads
+    // (`testExceptOnTheLastStageIsBroken`), but a task of the key still has
+    // the last stage to close on (task 424): the build of the project's
+    // types is what refuses such a file.
+    func testAVariantKeepsTheLastStageWhateverItsExcept() throws {
+        let workflow = try TrackerWorkflow.parse("# Task\n## A {id: a, gate}\n## B {id: b, gate, except: chore}\n").get()
+        let variant = workflow.cycles[.task]!.variant(for: TrackerTaskType(rawValue: "chore")!)
+        XCTAssertEqual(variant.stages.map(\.id), ["a", "b"])
     }
 
     // Task 72: `rounds` and `limit` are a stage's limits; `none` is no limit,
@@ -581,7 +739,7 @@ final class TrackerWorkflowTests: XCTestCase {
     // two); no other stage of the standard has a limit.
     func testTheStandardReviewHasItsLimits() throws {
         for language in AppLanguage.Resolved.allCases {
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             for (kind, cycle) in workflow.cycles {
                 for stage in cycle.stages {
                     let expected =
@@ -644,7 +802,7 @@ final class TrackerWorkflowTests: XCTestCase {
         }
         for language in AppLanguage.Resolved.allCases {
             let word = try XCTUnwrap(words[language])
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             let task = try XCTUnwrap(workflow.cycles[.task])
             for stage in task.stages {
                 let says = stage.text.lowercased().contains(word.mockup)
@@ -684,7 +842,7 @@ final class TrackerWorkflowTests: XCTestCase {
     func testEveryQuestionIsJudgedButTheShow() throws {
         XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 21)
         for language in AppLanguage.Resolved.allCases {
-            let text = TrackerWorkflowStandard.text(language)
+            let text = TrackerWorkflowStandard.copyText(language)
             let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             let phrases: [String] = switch language {
             case .en: [
@@ -716,7 +874,7 @@ final class TrackerWorkflowTests: XCTestCase {
     func testADeferredTaskGoesBackOnAPlainOrderInTheConsole() throws {
         XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 26)
         for language in AppLanguage.Resolved.allCases {
-            let flat = TrackerWorkflowStandard.text(language).split(whereSeparator: \.isWhitespace)
+            let flat = TrackerWorkflowStandard.copyText(language).split(whereSeparator: \.isWhitespace)
                 .joined(separator: " ")
             let phrases: [String] = switch language {
             case .en: [
@@ -744,7 +902,7 @@ final class TrackerWorkflowTests: XCTestCase {
     func testTheJudgeSeesTheTrackersTasks() throws {
         XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 23)
         for language in AppLanguage.Resolved.allCases {
-            let text = TrackerWorkflowStandard.text(language)
+            let text = TrackerWorkflowStandard.copyText(language)
             let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             let phrases: [String] = switch language {
             case .en: [
@@ -776,7 +934,7 @@ final class TrackerWorkflowTests: XCTestCase {
                   "а не словами"),
         ]
         for language in AppLanguage.Resolved.allCases {
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             let release = try XCTUnwrap(workflow.cycles[.release])
             let acceptance = try XCTUnwrap(release.stages.first { $0.id == "acceptance" }).text
             let flat = acceptance.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -809,7 +967,7 @@ final class TrackerWorkflowTests: XCTestCase {
                   ["работа ведущей окончена", "заверши сессию по правилам проекта"]),
         ]
         for language in AppLanguage.Resolved.allCases {
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             let epic = try XCTUnwrap(workflow.cycles[.epic])
             let flat = { (text: String) in text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
             let summary = flat(try XCTUnwrap(epic.stages.first { $0.id == "summary" }).text)
@@ -819,7 +977,7 @@ final class TrackerWorkflowTests: XCTestCase {
             for said in expected.done { XCTAssertTrue(done.contains(said), "\(language): \(said) in \(done)") }
             // Only the built-in commands of the agents may be named: no
             // command or skill of one user's own (task 343).
-            XCTAssertFalse(TrackerWorkflowStandard.text(language).contains("/end"), "\(language)")
+            XCTAssertFalse(TrackerWorkflowStandard.copyText(language).contains("/end"), "\(language)")
         }
     }
 
@@ -843,7 +1001,7 @@ final class TrackerWorkflowTests: XCTestCase {
         ]
         let flat = { (text: String) in text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
         for language in AppLanguage.Resolved.allCases {
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             let expected = try XCTUnwrap(words[language])
             for kind in [TrackerCycleKind.task, .epic] {
                 let cycle = try XCTUnwrap(workflow.cycles[kind])
@@ -892,7 +1050,7 @@ final class TrackerWorkflowTests: XCTestCase {
             ], ["правка без ревью", "в несколько строк проверяет тест"]),
         ]
         for language in AppLanguage.Resolved.allCases {
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             let review = try XCTUnwrap(workflow.cycles[.task]?.stage("review")).text
             let flat = review.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             let expected = try XCTUnwrap(words[language])
@@ -929,7 +1087,7 @@ final class TrackerWorkflowTests: XCTestCase {
             ],
         ]
         for language in AppLanguage.Resolved.allCases {
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             let task = try XCTUnwrap(workflow.cycles[.task])
             let review = try XCTUnwrap(task.stages.first { $0.id == "review" }).text
             let flat = review.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -1018,7 +1176,7 @@ final class TrackerWorkflowTests: XCTestCase {
             text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
         for language in AppLanguage.Resolved.allCases {
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             let task = try XCTUnwrap(workflow.cycles[.task])
             for (stage, phrases) in try XCTUnwrap(words[language]) {
                 let text = flat(try XCTUnwrap(task.stages.first { $0.id == stage }).text)
@@ -1026,7 +1184,7 @@ final class TrackerWorkflowTests: XCTestCase {
                     XCTAssertTrue(text.contains(phrase), "\(language) \(stage): \(phrase)")
                 }
             }
-            let standard = flat(TrackerWorkflowStandard.text(language))
+            let standard = flat(TrackerWorkflowStandard.copyText(language))
             for phrase in try XCTUnwrap(projectBar[language]) {
                 XCTAssertFalse(standard.contains(phrase), "\(language): \(phrase)")
             }
@@ -1083,7 +1241,7 @@ final class TrackerWorkflowTests: XCTestCase {
             text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
         for language in AppLanguage.Resolved.allCases {
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             let task = try XCTUnwrap(workflow.cycles[.task])
             for (stage, phrases) in try XCTUnwrap(says[language]) {
                 let text = flat(try XCTUnwrap(task.stages.first { $0.id == stage }).text)
@@ -1091,7 +1249,7 @@ final class TrackerWorkflowTests: XCTestCase {
                     XCTAssertTrue(text.contains(phrase), "\(language) \(stage): \(phrase)")
                 }
             }
-            let standard = flat(TrackerWorkflowStandard.text(language))
+            let standard = flat(TrackerWorkflowStandard.copyText(language))
             for phrase in try XCTUnwrap(gone[language]) {
                 XCTAssertFalse(standard.contains(phrase), "\(language): \(phrase)")
             }
@@ -1180,7 +1338,7 @@ final class TrackerWorkflowTests: XCTestCase {
         }
         for language in AppLanguage.Resolved.allCases {
             let word = try XCTUnwrap(words[language])
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             let task = try XCTUnwrap(workflow.cycles[.task])
             func text(_ id: String) throws -> String {
                 flat(try XCTUnwrap(task.stages.first { $0.id == id }).text)
@@ -1200,7 +1358,7 @@ final class TrackerWorkflowTests: XCTestCase {
                 XCTAssertTrue(review.contains(phrase), "\(language) review: \(phrase)")
             }
             XCTAssertTrue(try text("acceptance").contains(word.acceptance), "\(language) acceptance")
-            XCTAssertFalse(flat(TrackerWorkflowStandard.text(language)).contains(word.gone), "\(language)")
+            XCTAssertFalse(flat(TrackerWorkflowStandard.copyText(language)).contains(word.gone), "\(language)")
         }
     }
 
@@ -1230,7 +1388,7 @@ final class TrackerWorkflowTests: XCTestCase {
             ],
         ]
         for language in AppLanguage.Resolved.allCases {
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             XCTAssertEqual(workflow.warnings, [], "\(language)")
             let task = try XCTUnwrap(workflow.cycles[.task])
             for (id, phrases) in try XCTUnwrap(words[language]) {
@@ -1250,7 +1408,7 @@ final class TrackerWorkflowTests: XCTestCase {
             XCTAssertEqual(review.agents, ReviewAgents.standard, "\(language)")
             XCTAssertFalse(review.text.contains("reviewer:"), "\(language)")
         }
-        XCTAssertEqual(TrackerWorkflowStandard.version, 38)
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 38)
     }
 
     // The release's changes tell its lead to sort the tasks itself when the
@@ -1270,7 +1428,7 @@ final class TrackerWorkflowTests: XCTestCase {
             ],
         ]
         for language in AppLanguage.Resolved.allCases {
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             let release = try XCTUnwrap(workflow.cycles[.release])
             let changes = try XCTUnwrap(release.stages.first { $0.id == "changes" }).text
                 .split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -1298,7 +1456,7 @@ final class TrackerWorkflowTests: XCTestCase {
             ],
         ]
         for language in AppLanguage.Resolved.allCases {
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             let task = try XCTUnwrap(workflow.cycles[.task])
             for (id, phrases) in try XCTUnwrap(words[language]) {
                 let text = try XCTUnwrap(task.stages.first { $0.id == id }).text
@@ -1356,7 +1514,7 @@ final class TrackerWorkflowTests: XCTestCase {
         XCTAssertEqual(workflow.warnings.map(\.line), [1], "only: no epic cycle")
     }
 
-    // Outside a stage of the task cycle, or with no type it knows, a type
+    // Outside a stage of the task cycle, or with no key by the rule, a type
     // section warns and its lines stay in the text they stand in.
     func testATypeSectionOutsideATaskStageStaysInTheText() {
         let text = """
@@ -1367,7 +1525,7 @@ final class TrackerWorkflowTests: XCTestCase {
             ### Loose {type: bug}
             ## Build {id: build}
             Work.
-            ### Chore {type: chore}
+            ### Chore {type: chore!}
             Sweep.
             ### Nothing {type}
             Empty.
@@ -1389,7 +1547,7 @@ final class TrackerWorkflowTests: XCTestCase {
         let build = workflow.cycles[.task]!.stage("build")!
         XCTAssertEqual(
             build.text,
-            "Work.\n### Chore {type: chore}\nSweep.\n### Nothing {type}\nEmpty.")
+            "Work.\n### Chore {type: chore!}\nSweep.\n### Nothing {type}\nEmpty.")
         // A known type with an unknown tag beside it still counts.
         XCTAssertEqual(build.typeTexts, [.bug: "Shine."])
         XCTAssertEqual(
@@ -1448,7 +1606,7 @@ final class TrackerWorkflowTests: XCTestCase {
     // Foundation keeps it: the mark on the first line is still read.
     func testAnAdditionWhoseTextKeepsAByteOrderMarkIsAnAddition() {
         let text = "\u{FEFF}" + TrackerWorkflowDocument.extendsMark + "\n"
-        XCTAssertEqual(TrackerWorkflowScan(text).mark, .extends)
+        XCTAssertEqual(TrackerWorkflowScan(text).mark, .extends(nil))
         guard case .success(.overlay) = TrackerWorkflowDocument.parse(text) else {
             return XCTFail("not an addition: \(TrackerWorkflowDocument.parse(text))")
         }

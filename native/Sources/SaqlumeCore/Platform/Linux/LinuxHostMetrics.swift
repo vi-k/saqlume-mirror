@@ -189,6 +189,23 @@ struct LinuxThermalZones: Sendable {
 struct LinuxPowerSupplies: Sendable {
     var root = "/sys/class/power_supply"
 
+    /// A battery of this machine is listed and no battery's charge could be
+    /// read (task 113): not the absence of a battery, which is no reason to
+    /// let the lid go, but a charge nobody knows.
+    func batteryUnreadable() -> Bool {
+        guard battery() == nil,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: root)
+        else { return false }
+        return names.contains { name in
+            let supply = root + "/" + name
+            func text(_ file: String) -> String? {
+                (try? String(contentsOfFile: supply + "/" + file, encoding: .utf8))?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return text("type") == "Battery" && text("scope") != "Device" && text("present") != "0"
+        }
+    }
+
     func battery() -> BatteryReading? {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: root) else { return nil }
         var percents: [(percent: Double, weight: Double)] = []

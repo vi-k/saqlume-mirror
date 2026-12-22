@@ -1138,7 +1138,7 @@ void main() {
       final rig = rigOf()
         ..folders.add('/Users/owner/work/panel/requirements.md');
       final tabs = <(String, int?)>[];
-      rig.links.tab = (path, {line}) {
+      rig.links.tab = (path, {line, at}) {
         tabs.add((path, line));
         return true;
       };
@@ -1433,7 +1433,7 @@ void main() {
     );
     await rig.pump(tester);
     final tabs = <String>[];
-    rig.links.tab = (path, {line}) {
+    rig.links.tab = (path, {line, at}) {
       tabs.add(path);
       return true;
     };

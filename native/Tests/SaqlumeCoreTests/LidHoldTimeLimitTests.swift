@@ -45,6 +45,80 @@ final class LidHoldTimeLimitTests: XCTestCase {
         XCTAssertTrue(afterOpening.holdLid, "opening the lid ends the stretch")
     }
 
+    /// Linux, task 113: a battery is there and its charge will not open.
+    /// The lid is let go as at a low charge; no battery at all holds on.
+    func testABatteryThatCannotBeReadLetsTheLidGoAndNoBatteryDoesNot() async throws {
+        let controller = RecordingSleepController()
+        let battery = FixtureBattery(reading: nil)
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .always, lidHoldEnabled: true, monitoringEnabled: true),
+            sleepController: { _ in controller },
+            clamshell: FixtureClamshell(closed: true),
+            battery: battery
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+
+        await running.daemon.runSamplingCycle()
+        let noBattery = try XCTUnwrap(controller.intents.last)
+        battery.unreadable = true
+        await running.daemon.runSamplingCycle()
+        let unreadable = try XCTUnwrap(controller.intents.last)
+        await running.runtime.shutdown()
+
+        XCTAssertTrue(noBattery.holdLid)
+        XCTAssertFalse(unreadable.holdLid)
+        XCTAssertEqual(unreadable.lidRefusal, .battery)
+    }
+
+    /// Linux, task 113: the holder's word on whether its release puts the
+    /// laptop to sleep reaches the rule that says so.
+    func testTheHoldersWordOnTheReleaseReachesTheRule() async throws {
+        let controller = RecordingSleepController()
+        controller.releaseSleeps = false
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .always, lidHoldEnabled: true, monitoringEnabled: true),
+            sleepController: { _ in controller },
+            clamshell: FixtureClamshell(closed: true)
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+
+        await running.daemon.runSamplingCycle()
+        let input = await running.daemon.lastLidHold
+        await running.runtime.shutdown()
+
+        XCTAssertEqual(input?.releaseSleeps, false)
+    }
+
+    /// Linux, task 113: the holder's word on its firmness and on whether a
+    /// shut lid nobody holds sleeps reaches the rules: a hold firm by itself
+    /// is one the charger cannot break, even refused, and the Mac's default
+    /// is a lid that sleeps.
+    func testTheHoldersWordOnFirmnessAndTheShutLidReachesTheRules() async throws {
+        let controller = RecordingSleepController()
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .always, lidHoldEnabled: true, monitoringEnabled: true),
+            sleepController: { _ in controller },
+            clamshell: FixtureClamshell(closed: true)
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+
+        await running.daemon.runSamplingCycle()
+        let mac = await running.daemon.lastLidHold
+        controller.lidHoldFirmAlone = true
+        controller.closedLidSleeps = false
+        await running.daemon.runSamplingCycle()
+        let linux = await running.daemon.lastLidHold
+        await running.runtime.shutdown()
+
+        XCTAssertEqual(mac?.holdIsFirm, false)
+        XCTAssertEqual(mac?.closedLidSleeps, true)
+        XCTAssertEqual(linux?.holdIsFirm, true)
+        XCTAssertEqual(linux?.closedLidSleeps, false)
+    }
+
     /// A hold that stands with the lid up spends nothing. The owner is sitting
     /// in front of the screen, and there is nothing there to limit.
     func testAnOpenLidSpendsNothingHoweverLongTheHoldStands() async throws {

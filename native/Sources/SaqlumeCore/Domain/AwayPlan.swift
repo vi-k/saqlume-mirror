@@ -98,8 +98,13 @@ struct AwayPlan: Codable, Equatable, Sendable {
     var asks = false
 
     /// The plan of a run the schedule began of a task with `when: away`:
-    /// [way] is the task's own word or the setting's.
-    static func away(_ way: AwayReturn, _ facts: AwayFacts, _ say: AwayRunSay) -> AwayPlan {
+    /// [way] is the task's own word or the setting's. A run that cannot be
+    /// lowered ([canLower] false: on Linux, one outside its own scope, task
+    /// 397) is paused where it would be lowered, rather than going on as if
+    /// nobody were back.
+    static func away(
+        _ way: AwayReturn, _ facts: AwayFacts, _ say: AwayRunSay, canLower: Bool = true
+    ) -> AwayPlan {
         var plan = AwayPlan()
         var heat = true
         if facts.ownerHere {
@@ -109,9 +114,9 @@ struct AwayPlan: Codable, Equatable, Sendable {
             case .ask:
                 heat = false
                 plan.asks = true
-            case .lower:
+            case .lower where canLower:
                 plan.lowered = true
-            case .pause:
+            case .lower, .pause:
                 heat = false
                 plan.reasons.insert(.ownerBack)
             }

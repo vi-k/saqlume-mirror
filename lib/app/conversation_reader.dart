@@ -61,6 +61,7 @@ class ConversationReader {
       return null;
     }
     final entries = conversationEntriesInPlace(answer);
+    final pictures = conversationPicturesInPlace(answer);
     final (run, from, dropped) = (
       answer['run'],
       _whole(answer['from']),
@@ -69,7 +70,7 @@ class ConversationReader {
     if (run is! String || from == null || dropped == null) {
       _kept.remove(key);
       return (
-        whole: List<ConversationEntry>.unmodifiable(entries.nonNulls),
+        whole: _withPictures(entries, pictures, 0),
         read: entries.length,
         more: false,
       );
@@ -77,27 +78,62 @@ class ConversationReader {
     // What is kept now: another read may have come back first.
     final kept = _kept.remove(key);
     var whole = entries;
+    var put = pictures;
     var start = from;
     if (kept != null &&
         kept.run == run &&
         from >= kept.from &&
         from <= kept.end) {
       whole = [...kept.entries.take(from - kept.from), ...entries];
+      put = [...kept.pictures.take(from - kept.from), ...pictures];
       start = kept.from;
     }
     if (dropped - start >= _letGo(whole.length - (dropped - start))) {
       whole = whole.sublist(math.min(dropped - start, whole.length));
+      put = put.sublist(math.min(dropped - start, put.length));
       start = dropped;
     }
-    _kept[key] = _Kept(run, start, List.unmodifiable(whole));
+    _kept[key] = _Kept(
+      run,
+      start,
+      List.unmodifiable(whole),
+      List.unmodifiable(put),
+    );
     while (_kept.length > most) {
       _kept.remove(_kept.keys.first);
     }
     return (
-      whole: List<ConversationEntry>.unmodifiable(whole.nonNulls),
+      whole: _withPictures(whole, put, start),
       read: entries.length,
       more: answer['more'] == true,
     );
+  }
+
+  /// The entries of [whole], which start at [start] in the whole
+  /// conversation, with the pictures of [pictures], each in the place of an
+  /// entry, put to the prompts they name (`of`): a prompt read on one page
+  /// and its pictures on the next are put together all the same (the review
+  /// of task 405, round 1, finding 5). Pictures naming no prompt kept here
+  /// show nothing.
+  static List<ConversationEntry> _withPictures(
+    List<ConversationEntry?> whole,
+    List<({int of, List<String> pictures})?> pictures,
+    int start,
+  ) {
+    final put = {
+      for (final picture in pictures.nonNulls) picture.of: picture.pictures,
+    };
+    return List.unmodifiable([
+      for (final (index, entry) in whole.indexed)
+        if (entry != null)
+          switch (put[start + index]) {
+            final pictures?
+                when entry.kind == ConversationEntryKind.prompt &&
+                    entry.pictures.isEmpty =>
+              entry.withPictures(pictures),
+            _ => entry,
+          },
+    ]);
   }
 
   /// How many entries gone past the helper's most the reader keeps before
@@ -112,7 +148,7 @@ class ConversationReader {
 }
 
 final class _Kept {
-  const _Kept(this.run, this.from, this.entries);
+  const _Kept(this.run, this.from, this.entries, this.pictures);
 
   final String run;
 
@@ -121,6 +157,10 @@ final class _Kept {
 
   /// Each in its place: null for one this build left out.
   final List<ConversationEntry?> entries;
+
+  /// The entries of pictures, each in its place as [entries] has them
+  /// (`conversationPicturesInPlace`).
+  final List<({int of, List<String> pictures})?> pictures;
 
   /// Where the reader stopped: the next entry's place.
   int get end => from + entries.length;

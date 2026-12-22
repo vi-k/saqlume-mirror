@@ -422,6 +422,7 @@ HeldTask _held(TrackerBook book, int n) {
   return (
     kind: held.kind,
     type: held.type,
+    workflow: held.workflow,
     number: held.number,
     title: held.title,
     label: held.label,
@@ -867,7 +868,8 @@ Set<int> _meaning(ThemeData theme, Map<CompactBlockKind, DrawerColour> blocks) {
       sectionHueColour(SectionHue.red, b),
       claudeColour,
       claudeTheme(b).link,
-      for (final type in TrackerTaskType.values) trackerTypeColour(type, b),
+      for (final type in TrackerTypeKey.standard)
+        trackerTypeColour(null, type, b),
       theme.colorScheme.primary,
       _paint(blocks[CompactBlockKind.trackerArchive]).colour(b),
     ])

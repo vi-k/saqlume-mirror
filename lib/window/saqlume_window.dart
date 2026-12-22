@@ -86,7 +86,7 @@ import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart'
     show isTrackerTab, trackerPageKey, trackerPageOf, trackerTabOf;
 import '../tracker/tracker_new_view.dart' show trackerNewTabClosesAtOnce;
-import '../tracker/tracker_row_parts.dart' show trackerItemSign;
+import '../tracker/tracker_row_parts.dart' show trackerItemMark;
 import '../tracker/tracker_saving.dart';
 import '../tracker/tracker_task_view.dart';
 import '../world/view/chronicle_panel.dart';
@@ -1363,13 +1363,16 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           final tab = trackerTabOf(path);
           return (
             stop: stop,
-            sign: switch (trackerItemSign(
-              trackerTabAnyItem(_tracker, path),
-              brightness,
-            )) {
-              final mark? => AgentMark(mark.sign, color: mark.colour),
-              null => AgentMark(AgentSign.checklist, color: still),
-            },
+            sign:
+                trackerItemMark(
+                  trackerTabAnyItem(_tracker, path),
+                  switch (tab) {
+                    final tab? => _tracker.list(tab.project)?.workflow,
+                    null => null,
+                  },
+                  brightness,
+                ) ??
+                AgentMark(AgentSign.checklist, color: still),
             name: trackerTabLabel(words, _tracker, path),
             colour: heldTaskWords(brightness),
             tab: tabName(stop),

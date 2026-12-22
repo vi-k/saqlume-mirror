@@ -780,16 +780,18 @@ extension HelperRouteRequest {
             return .trackerArchivedRoutine(
                 project: try projectPath(payload["project"]), key: try routineKey(payload["routine"]))
         case .trackerAnalytics:
-            // `days` (7, 30 or null for all time) or `since`, not both.
-            try requireKeys(payload, kind: kind, required: ["project"], optional: ["days", "since"])
+            // `days` (7, 30 or null for all time) or `since`, not both;
+            // `type`, a key, for one type's tasks (task 424).
+            try requireKeys(payload, kind: kind, required: ["project"], optional: ["days", "since", "type"])
             let project = try projectPath(payload["project"])
+            let type = try nullable(payload["type"], taskType)
             switch (payload["days"], payload["since"]) {
             case let (days?, nil):
                 let read = try nullable(days, itemNumber)
                 guard read == nil || read == 7 || read == 30 else { throw HelperRouteValidationError.invalidPayload }
-                return .trackerAnalytics(project: project, asked: .days(read))
+                return .trackerAnalytics(project: project, asked: .days(read), type: type)
             case let (nil, since?):
-                return .trackerAnalytics(project: project, asked: .since(try moment(since)))
+                return .trackerAnalytics(project: project, asked: .since(try moment(since)), type: type)
             default:
                 throw HelperRouteValidationError.invalidPayload
             }
@@ -838,7 +840,11 @@ extension HelperRouteRequest {
             // `stage`, `task`, `at` and `text`: a press on a stage's notes
             // (task 103); the actions checks which it takes.
             try requireKeys(
-                payload, kind: kind, required: ["action"], optional: ["project", "scope", "stage", "task", "at", "nth", "text"])
+                payload, kind: kind, required: ["action"],
+                optional: [
+                    "project", "scope", "stage", "task", "at", "nth", "text", "name", "base", "key", "sign", "colour",
+                    "icon",
+                ])
             return try trackerWorkflow(payload)
         case .describeTracker:
             try requireKeys(
@@ -972,10 +978,12 @@ extension HelperRouteRequest {
             // is out of the epics or of the releases, so a key a client lost
             // never reads as that. `after` places a task among an epic's.
             if payload["release"] != nil {
-                try requireKeys(payload, kind: kind, required: ["task", "release"])
+                try requireKeys(payload, kind: kind, required: ["task", "release"], optional: ["from", "add"])
                 let release = try integer(payload["release"])
                 guard release >= 0 else { throw HelperRouteValidationError.invalidPayload }
-                return .moveToRelease(task: try itemNumber(payload["task"]), release: release == 0 ? nil : release)
+                let (from, add) = try releaseMove(payload, target: release == 0 ? .none : .number(release))
+                return .moveToRelease(
+                    task: try itemNumber(payload["task"]), release: release == 0 ? nil : release, from: from, add: add)
             }
             try requireKeys(payload, kind: kind, required: ["task", "epic"], optional: ["after"])
             let epic = try integer(payload["epic"])
@@ -1284,6 +1292,23 @@ extension HelperRouteRequest {
     /// `/a//b` are the project `/a/b` and one desk serves them; `..` is
     /// refused rather than read, since a path that climbs is not one the
     /// window has.
+    /// `from` and `add` of a move between releases (task 420): `from`, a
+    /// release's number, the one the task leaves; `add`, a boolean, into
+    /// the target beside the releases it is in. `add` goes with no `from`
+    /// and a release to go into.
+    private static func releaseMove(
+        _ payload: [String: JSONValue], target: TrackerReleaseTarget
+    ) throws -> (from: Int?, add: Bool) {
+        let from = try payload["from"].map { try itemNumber($0) }
+        var add = false
+        if let value = payload["add"] {
+            guard case let .bool(flag) = value else { throw HelperRouteValidationError.invalidPayload }
+            add = flag
+        }
+        if add, from != nil || target == .none { throw HelperRouteValidationError.invalidPayload }
+        return (from, add)
+    }
+
     private static func projectPath(_ value: JSONValue?) throws -> String {
         let path = try string(value, maximum: 4_096)
         guard path.hasPrefix("/"), isPrintable(path) else {
@@ -1327,20 +1352,54 @@ extension HelperRouteRequest {
         case ("add_stage_note", nil): action = try stageNote(.add, payload)
         case ("drop_stage_note", nil): action = try stageNote(.drop, payload)
         case ("dismiss_return", nil): action = try stageNote(.dismiss, payload)
+        case ("new_type", nil):
+            action = .newType(
+                name: try string(payload["name"], maximum: 1_024), base: try nullable(payload["base"], taskType),
+                sign: try nullable(payload["sign"], typeSign), colour: try nullable(payload["colour"], typeColour),
+                icon: try nullable(payload["icon"], filePath))
+        case ("type_look", nil):
+            action = .typeLook(
+                key: try taskType(payload["key"]), sign: try nullable(payload["sign"], typeSign),
+                colour: try nullable(payload["colour"], typeColour), icon: try nullable(payload["icon"], filePath))
         default: throw HelperRouteValidationError.invalidPayload
         }
         if case .stageNote = action {
         } else if ["stage", "task", "at", "nth", "text"].contains(where: { payload[$0] != nil }) {
             throw HelperRouteValidationError.invalidPayload
         }
+        let typeFields: [String]
         switch action {
-        case .copyToProject, .extendProject, .forgetProject, .replaceWithStandard(.project), .stageNote:
+        case .newType: typeFields = ["name", "base", "sign", "colour", "icon"]
+        case .typeLook: typeFields = ["key", "sign", "colour", "icon"]
+        default: typeFields = []
+        }
+        if ["name", "base", "key", "sign", "colour", "icon"].contains(where: { payload[$0] != nil && !typeFields.contains($0) }) {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        switch action {
+        case .copyToProject, .extendProject, .forgetProject, .replaceWithStandard(.project), .stageNote, .newType,
+            .typeLook:
             guard project != nil else { throw HelperRouteValidationError.invalidPayload }
         case .describe, .showStandard, .showEffective, .editUser, .copyUser, .resetUser,
             .replaceWithStandard(.user):
             break
         }
         return .trackerWorkflow(project: project, action: action)
+    }
+
+    /// A sign of the set by its name (task 424), as a type's file names it.
+    private static func typeSign(_ value: JSONValue?) throws -> String {
+        guard let sign = TrackerTypeSigns.table[try string(value, maximum: 64)] else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return sign
+    }
+
+    /// A colour of the palette of sections by its name (task 424).
+    private static func typeColour(_ value: JSONValue?) throws -> String {
+        let word = try string(value, maximum: 64)
+        guard TrackerTypeColours.names.contains(word) else { throw HelperRouteValidationError.invalidPayload }
+        return word
     }
 
     /// A press on a stage's notes (task 103): the stage's key, the return's
@@ -2084,15 +2143,20 @@ extension HelperRouteRequest {
             try requireKeys(change, kind: kind, required: ["kind", "title"])
             return .newRelease(title: try trackerTitle(change["title"]))
         case "move_to_release":
-            // `release`: a release's number, "next", or null for out of any.
-            try requireKeys(change, kind: kind, required: ["kind", "number", "release"])
+            // `release`: a release's number, "next", or null for out of any;
+            // `from`, the release it leaves, and `add`, into it beside them
+            // (task 420).
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number", "release"], optional: ["from", "add"])
             let target: TrackerReleaseTarget
             switch change["release"] {
             case .string("next")?: target = .next
             case .null?: target = .none
             case let value: target = .number(try itemNumber(value))
             }
-            return .moveToRelease(number: try itemNumber(change["number"]), release: target)
+            let (from, add) = try releaseMove(change, target: target)
+            return .moveToRelease(
+                number: try itemNumber(change["number"]), release: target, from: from, add: add)
         case "set_found_in":
             try requireKeys(change, kind: kind, required: ["kind", "number", "release"])
             return .setFoundIn(
@@ -2662,7 +2726,9 @@ extension HelperRouteRequest {
         return mode
     }
 
-    /// feature, bug or debt; any other word is refused, not taken for none.
+    /// A key by the rule of keys (`TrackerTypeKey`); a word off it is
+    /// refused, not taken for none. Whether the project has the type is the
+    /// desk's to say (`badType`, task 424).
     private static func taskType(_ value: JSONValue?) throws -> TrackerTaskType {
         guard case let .string(word)? = value, let type = TrackerTaskType(rawValue: word) else {
             throw HelperRouteValidationError.invalidPayload

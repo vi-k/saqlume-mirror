@@ -283,6 +283,43 @@ void main() {
     },
   );
 
+  // Task 406: a link to a place in a page's file sends the program's page
+  // there; a page not opened yet opens there, at its top.
+  test(
+    'go sends an open page to a place, and opens one not open there',
+    () async {
+      await pages.check();
+      final shown = pages.show(a, {...args('/w/a.html'), 'place': 640});
+      await settle();
+      runs.single
+        ..say({'shown': a})
+        ..present(1);
+      await shown;
+      pages.go(a, '?lang=ru#x');
+      expect(runs.single.sent.last, {'go': a, 'at': '?lang=ru#x'});
+      pages.go(a, 'not a place');
+      expect(runs.single.sent.last, {'go': a, 'at': '?lang=ru#x'});
+
+      // A page the program has not open, its run gone: it opens where the
+      // link sent it, at its top, the place it was read at let go.
+      await pages.quit();
+      pages.go(a, '#y');
+      expect(runs, hasLength(1), reason: 'no run is asked for a page closed');
+      final again = pages.show(a, {...args('/w/a.html'), 'place': 640});
+      await settle();
+      expect(runs.last.sent.first, {
+        'open': a,
+        'path': '/w/a.html',
+        'root': '/w',
+        'anchor': '#y',
+      });
+      runs.last
+        ..say({'shown': a})
+        ..present(1);
+      await again;
+    },
+  );
+
   test(
     'a program that does not quit in time goes with its compositor',
     () async {

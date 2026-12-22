@@ -6,6 +6,7 @@
 //
 //   stdin:  {"open": key, "path", "root", "place", "anchor"}  {"show": key}
 //           {"close": key}  {"reload": [keys]}  {"edit": action}  {"quit": true}
+//           {"go": key, "at"}  (a place in the page's file, `?…#…`: task 406)
 //   stdout: {"shown": key}  {"place": key, "at", "anchor"}  {"go": address}
 //           {"esc": key}
 //
@@ -58,7 +59,8 @@ const char kPlaceScript[] = R"((() => {
   const tell = () => {
     due = null;
     console.info('saqlume-place:' + JSON.stringify(
-      {place: Math.round(window.scrollY), anchor: location.hash}));
+      {place: Math.round(window.scrollY),
+       anchor: location.search + location.hash}));
   };
   const soon = () => { if (due === null) due = setTimeout(tell, 300); };
   addEventListener('scroll', soon, {passive: true});
@@ -129,7 +131,11 @@ class Page : public QWebEnginePage {
     esc.setRunsOnSubFrames(true);
     esc.setWorldId(QWebEngineScript::ApplicationWorld);
     scripts().insert(esc);
-    connect(this, &QWebEnginePage::loadFinished, this, [this](bool) { Loaded(); });
+    connect(this, &QWebEnginePage::loadStarted, this, [this] { loading_ = true; });
+    connect(this, &QWebEnginePage::loadFinished, this, [this](bool) {
+      loading_ = false;
+      Loaded();
+    });
     connect(this, &QWebEnginePage::renderProcessTerminated, this,
             [this](RenderProcessTerminationStatus, int) {
               Note("a page's renderer ended; loading it again");
@@ -152,9 +158,37 @@ class Page : public QWebEnginePage {
   // Told of an Esc the page did not take.
   std::function<void()> on_esc;
 
+  // A link elsewhere named [at], a place in the page's file (task 406): the
+  // page goes there by its own way, as a link inside it would, a section
+  // without a load; a load after its renderer ended loads it there, at its
+  // top, before its script tells the place anew. A page still loading goes
+  // there once it has loaded: a go then, by script or by a load anew, went
+  // nowhere, the first load winning (seen on the stand, 2026-12-21).
+  void Go(const QString& at) {
+    const QUrl address = page_policy::Address(file_, at);
+    if (address == QUrl::fromLocalFile(file_)) return;
+    place_ = 0;
+    anchor_ = at;
+    due_ = -1;
+    const QJsonArray wrapped{address.toString(QUrl::FullyEncoded)};
+    const QString quoted =
+        QString::fromUtf8(QJsonDocument(wrapped).toJson(QJsonDocument::Compact));
+    // `["…"]` less its brackets: the address as a script's string.
+    const QString script = QString("location.assign(%1)").arg(quoted.mid(1, quoted.size() - 2));
+    if (loading_) {
+      go_due_ = script;
+      return;
+    }
+    runJavaScript(script);
+  }
+
   // Loads the file anew at the place it was read last: its anchor, then its
   // scroll once it has loaded.
   void Load() {
+    // Loading from here, not from loadStarted: that comes later, and a go
+    // between them ran its script on no page (seen on the stand).
+    loading_ = true;
+    go_due_.clear();
     due_ = place_ > 0 ? place_ : -1;
     setUrl(page_policy::Address(file_, anchor_));
   }
@@ -179,7 +213,7 @@ class Page : public QWebEnginePage {
     if (!told.contains("place")) return;
     const int place = qMax(0, told["place"].toInt());
     QString anchor = told["anchor"].toString();
-    if (anchor.size() < 2) anchor.clear();
+    if (!page_policy::IsPlace(anchor)) anchor.clear();
     if (place == place_ && anchor == anchor_) return;
     place_ = place;
     anchor_ = anchor;
@@ -190,6 +224,8 @@ class Page : public QWebEnginePage {
 
  private:
   void Loaded() {
+    if (!go_due_.isEmpty()) runJavaScript(go_due_);
+    go_due_.clear();
     if (due_ > 0) runJavaScript(QString("window.scrollTo(0, %1)").arg(due_));
     due_ = -1;
     if (!loaded_) {
@@ -203,6 +239,10 @@ class Page : public QWebEnginePage {
   QString anchor_;
   int due_ = -1;
   bool loaded_ = false;
+  // Between a load's start and its end, and the script of a go that came
+  // then, for its end ([Go]).
+  bool loading_ = false;
+  QString go_due_;
 };
 
 // The window's one top-level window: a page at a time. A key the shown page
@@ -256,6 +296,10 @@ class Pages {
         if (QWebEngineView* view = views_.value(key.toString())) {
           view->page()->triggerAction(QWebEnginePage::ReloadAndBypassCache);
         }
+      }
+    } else if (line.contains("go")) {
+      if (QWebEngineView* view = views_.value(line["go"].toString())) {
+        static_cast<Page*>(view->page())->Go(line["at"].toString());
       }
     } else if (line.contains("edit")) {
       Edit(line["edit"].toString());

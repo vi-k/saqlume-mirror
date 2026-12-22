@@ -23,7 +23,7 @@ final class TrackerGateStopDeskTests: XCTestCase {
     /// as the standard review has since task 269, the step goes on and
     /// begins no round (`testAnAcceptedTrialGoesOntoASpentReviewWithFindings`).
     private let workflow: TrackerWorkflowChoice = {
-        let text = TrackerWorkflowStandard.text(.en)
+        let text = TrackerWorkflowStandard.copyText(.en)
             .replacingOccurrences(of: "rounds: 3, limit: 4h, findings}", with: "rounds: 3, limit: 4h}")
         guard case let .success(parsed) = TrackerWorkflow.parse(text),
             parsed.cycles[.task]?.stage("review")?.limits.findings == false

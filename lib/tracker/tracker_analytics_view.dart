@@ -22,8 +22,11 @@ import '../l10n/app_localizations.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import 'tracker_analytics.dart';
 import 'tracker_analytics_charts.dart';
+import 'tracker_model.dart'
+    show TrackerTypeKey, TrackerWorkflowRef, trackerTypeChoices;
 import 'tracker_offers.dart' show trackerRefusalReason;
 import 'tracker_page.dart' show trackerWhen;
+import 'tracker_row_parts.dart' show trackerTypeName;
 
 /// One `tracker_analytics` request over the period [ask] names.
 typedef TrackerAnalyticsCall = Future<TrackerAnalytics> Function(
@@ -80,6 +83,7 @@ class TrackerAnalyticsView extends StatefulWidget {
     this.onOpenTask,
     this.changes,
     this.mark,
+    this.workflow,
   });
 
   final TrackerAnalyticsCall call;
@@ -90,6 +94,10 @@ class TrackerAnalyticsView extends StatefulWidget {
   /// What the numbers are counted again by: the project tracker's revision
   /// and the workflow mark.
   final Object? Function()? mark;
+
+  /// The workflow of the project: the closed tasks are counted by its types
+  /// ([trackerTypeChoices]), each by its name (task 424).
+  final TrackerWorkflowRef? workflow;
 
   @override
   State<TrackerAnalyticsView> createState() => _TrackerAnalyticsViewState();
@@ -976,6 +984,17 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
       ),
       null => '—',
     };
+    // The types the project offers, in its order, then those closed of a
+    // type it no longer offers, by key: the bars add up to all closed.
+    final workflow = widget.workflow;
+    final offered = [for (final type in trackerTypeChoices(workflow)) type.key];
+    final closedTypes = [
+      ...offered,
+      ...{
+        ...now.closed.keys,
+        ...?was?.closed.keys,
+      }.where((key) => !offered.contains(key)).toList()..sort(),
+    ];
     final times = _card(
       context,
       key: 'times',
@@ -986,17 +1005,20 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
           : words.trackerAnalyticsTimesNone,
       children: [
         _bars(context, data, [
-          for (final type in const ['feature', 'bug', 'debt'])
+          for (final key in closedTypes)
             counted(
-              'closed:$type',
-              words.trackerAnalyticsType(type),
-              (figures) => figures.closed[type],
+              'closed:$key',
+              words.trackerAnalyticsType(switch (TrackerTypeKey.fromWire(key)) {
+                final type? => trackerTypeName(words, workflow, type),
+                null => key,
+              }),
+              (figures) => figures.closed[key],
             ),
           // Closed with no type said: the bars add up to all closed.
           if (either((figures) => figures.untyped.count > 0))
             counted(
               'closed:none',
-              words.trackerAnalyticsType('none'),
+              words.trackerAnalyticsType(words.trackerTypeNoneName),
               (figures) => figures.untyped,
             ),
         ]),

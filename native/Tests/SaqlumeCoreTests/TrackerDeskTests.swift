@@ -3698,9 +3698,9 @@ final class TrackerDeskTests: XCTestCase {
 
         let refused = await refusal { try await desk.apply(.setType(number: 1, type: nil)) }
 
-        XCTAssertEqual(refused, .badType(1))
+        XCTAssertEqual(refused, .badType(1, key: nil, offered: TrackerTypeKey.standard))
         XCTAssertEqual(refused?.routeFailureCode, "tracker_bad_type")
-        XCTAssertEqual(refused?.routeFailureMessage, "Task 1 keeps a type: feature, bug or tech debt.")
+        XCTAssertEqual(refused?.routeFailureMessage, "Task 1 keeps a type: one of feature, bug, debt.")
         XCTAssertEqual(read("1-zadacha/task.md"), text)
         XCTAssertEqual(TrackerHistory.head(tracker), head)
     }
@@ -3726,5 +3726,99 @@ final class TrackerDeskTests: XCTestCase {
         let refused = await refusal { try await desk.apply(.setType(number: 1, type: .bug)) }
 
         XCTAssertEqual(refused, .isAnEpic(1))
+    }
+}
+
+// MARK: - The type of a new task (task 424)
+
+extension TrackerDeskTests {
+    private func typedChoice(_ workflow: String, _ types: [String: String]) throws -> TrackerWorkflowChoice {
+        try TrackerTypedProject.choice(in: project + "/typed", workflow: workflow, types: types)
+    }
+
+    /// The files of the tracker but its git, and its history's head.
+    private func trackerState() -> [String: String] {
+        var files: [String: String] = ["HEAD": TrackerHistory.head(tracker) ?? ""]
+        let enumerator = fm.enumerator(atPath: tracker)
+        while let path = enumerator?.nextObject() as? String {
+            guard !path.hasPrefix(".git") else { continue }
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: tracker + "/" + path, isDirectory: &isDirectory), !isDirectory.boolValue {
+                files[path] = read(path)
+            }
+        }
+        return files
+    }
+
+    /// A new task is of the first type of the list that applies, the post
+    /// here, wherever it is made; a type asked off the list is refused with
+    /// the list.
+    func testANewTaskTakesTheFirstTypeOfTheList() async throws {
+        let choice = try typedChoice(TrackerTypedProject.list("post feature"), ["post": TrackerTypedProject.postFile])
+        let desk = try await createdDesk()
+        let agent = TrackerAgent(holder: "claude A", author: "session a")
+
+        _ = try await desk.apply(.addTask(epic: nil, title: "A", body: nil, after: nil, workflow: choice))
+        _ = try await desk.apply(
+            .agentAddTask(epic: nil, title: "B", body: nil, slug: nil, by: agent, workflow: choice))
+        _ = try await desk.apply(
+            .offeredTask(title: "C", body: "Why.", note: .addedFromOffer(1, of: 9, project: "/x"), workflow: choice))
+        let index = try await desk.apply(
+            .importTodo(
+                epics: [TrackerImportEpic(title: "E", tasks: [TrackerImportTask(title: "D", body: nil)])],
+                tasks: [], workflow: choice))
+
+        XCTAssertEqual(
+            index.items.filter { !$0.isEpic }.map(\.type),
+            Array(repeating: TrackerTypedProject.post, count: 4))
+        let chore = try XCTUnwrap(TrackerTypeKey(rawValue: "chore"))
+        let refused = await refusal {
+            try await desk.apply(.addTask(epic: nil, title: "X", body: nil, after: nil, type: chore, workflow: choice))
+        }
+        XCTAssertEqual(refused, .badType(nil, key: chore, offered: [TrackerTypedProject.post, .feature]))
+        XCTAssertEqual(refused?.routeFailureMessage, "The project has no type chore to choose: its types are post, feature.")
+    }
+
+    /// No type of the list applies: every place a task is made refuses
+    /// `tracker_no_type`, saying which file to fix, before anything is
+    /// written; an epic alone is still moved in from To Do.
+    func testNoTypeThatAppliesMakesNoTask() async throws {
+        let choice = try typedChoice(TrackerTypedProject.list("post"), ["post": TrackerTypedProject.brokenPost])
+        let desk = try await createdDesk()
+        let agent = TrackerAgent(holder: "claude A", author: "session a")
+        try await addTask(desk, "Задача")
+        write("1-zadacha/task.md", read("1-zadacha/task.md").replacingOccurrences(
+            of: "status: open\n", with: "status: working\nsession: claude A\n"))
+        await desk.rescan()
+        _ = try await desk.apply(.agentOffer(number: 1, by: agent, title: "Later", text: "Not here."))
+        let before = trackerState()
+
+        for change: TrackerChange in [
+            .addTask(epic: nil, title: "A", body: nil, after: nil, workflow: choice),
+            .agentAddTask(epic: nil, title: "B", body: nil, slug: nil, by: agent, workflow: choice),
+            .offeredTask(title: "C", body: "Why.", note: .addedFromOffer(1, of: 9, project: "/x"), workflow: choice),
+            .decideOffer(number: 1, offer: 1, decision: .task, workflow: choice),
+            .importTodo(epics: [], tasks: [TrackerImportTask(title: "D", body: nil)], workflow: choice),
+            .importTodo(
+                epics: [TrackerImportEpic(title: "E", tasks: [TrackerImportTask(title: "F", body: nil)])], tasks: [],
+                workflow: choice),
+        ] {
+            let refused = await refusal { try await desk.apply(change) }
+            XCTAssertEqual(refused?.routeFailureCode, "tracker_no_type", "\(change)")
+            XCTAssertEqual(
+                refused?.routeFailureMessage.hasPrefix(
+                    "No type of the project's applies, so no task is added: post: types/post.md, line "),
+                true, refused?.routeFailureMessage ?? "")
+            XCTAssertEqual(
+                refused?.routeFailureMessage.hasSuffix(
+                    "Fix the list types of the task heading in .tracker/workflow.md or the type's file in "
+                        + ".tracker/types."),
+                true)
+            XCTAssertEqual(trackerState(), before, "\(change)")
+        }
+
+        let index = try await desk.apply(
+            .importTodo(epics: [TrackerImportEpic(title: "E", tasks: [])], tasks: [], workflow: choice))
+        XCTAssertEqual(index.items.filter(\.isEpic).map(\.title), ["E"])
     }
 }

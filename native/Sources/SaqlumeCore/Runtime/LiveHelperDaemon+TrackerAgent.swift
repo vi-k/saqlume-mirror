@@ -552,7 +552,8 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .agentAddTask(
                 epic: epic, title: title, body: text, slug: slug, type: type, tags: tags, deferred: deferred,
-                by: agent, from: place.from, quote: quote, heard: heard, routine: routine),
+                by: agent, from: place.from, quote: quote, heard: heard, routine: routine,
+                workflow: trackerWorkflow(project: place.index.project)),
             number: nil, place: place
         )
         var payload: [String: JSONValue] = [
@@ -615,7 +616,9 @@ extension LiveHelperDaemon {
         _ = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(.task(number), in: place.index)
-        let written = try await agentWrite(.setType(number: number, type: type), number: number, place: place)
+        let written = try await agentWrite(
+            .setType(number: number, type: type, workflow: trackerWorkflow(project: place.index.project)),
+            number: number, place: place)
         return HelperRouteResponse(type: "tracker_type_set", payload: [
             "number": .number(Double(written.item.number)),
             "folder": .string(written.folder),
@@ -693,7 +696,9 @@ extension LiveHelperDaemon {
     /// the feeds of both open releases name the session. Its live holder and
     /// the live leads of both releases hear of it, the caller never. The
     /// answer says where the task stands now and whether it moved.
-    func moveTaskToRelease(_ number: Int, release: Int?, context: RequestContext) async throws
+    func moveTaskToRelease(
+        _ number: Int, release: Int?, from: Int? = nil, add: Bool = false, context: RequestContext
+    ) async throws
         -> HelperRouteResponse
     {
         let agent = try await trackerAgent(context)
@@ -707,12 +712,13 @@ extension LiveHelperDaemon {
         }
         let workflow = trackerWorkflow(project: place.index.project)
         let change = TrackerChange.moveToRelease(
-            number: number, release: release.map { .number($0) } ?? .none, workflow: workflow, by: agent)
+            number: number, release: release.map { .number($0) } ?? .none, workflow: workflow, by: agent, from: from,
+            add: add)
         await trackerState.beforeAgentWrite?()
         let (before, outcome, events, after) = await place.desk.attempting(change)
         // Where the task stood and stands: its header, or its row.
-        func standing(_ index: TrackerIndex) -> Int? {
-            index.item(number).map(\.release) ?? index.archive?.row(number)?.release
+        func standing(_ index: TrackerIndex) -> [Int] {
+            index.item(number).map(\.releases) ?? index.archive?.row(number)?.releases ?? []
         }
         let from = standing(before), to = standing(after)
         let mover = Self.trackerHolder(agent.holder)
@@ -729,8 +735,10 @@ extension LiveHelperDaemon {
         await noteTrackerRevision(project: applied.index.project, revision: applied.revision)
         var payload: [String: JSONValue] = [
             "number": .number(Double(number)),
-            "release": to.map { .number(Double($0)) } ?? .null,
+            "release": to.first.map { .number(Double($0)) } ?? .null,
             "moved": .bool(from != to),
+            // Every release it is in now (task 420), beside its first.
+            "releases": .array(to.map { .number(Double($0)) }),
         ]
         if let item = applied.index.item(number) {
             payload["folder"] = .string(applied.index.project + "/" + TrackerScan.folderName + "/" + item.folder)
@@ -916,7 +924,8 @@ extension LiveHelperDaemon {
         defer { trackerState.decidingOffers.remove(key) }
         let written = try await agentWrite(
             .agentDecideOffer(
-                number: number, by: agent, offer: offer, task: added, quote: quote, expecting: held),
+                number: number, by: agent, offer: offer, task: added, quote: quote, expecting: held,
+                workflow: trackerWorkflow(project: place.index.project)),
             number: number, place: place)
         let decision = written.doc.entries.compactMap(TrackerFormat.offerDecision(in:)).last { $0.offer == offer }
         return HelperRouteResponse(type: "tracker_offer", payload: [

@@ -273,17 +273,25 @@ void main() {
       expect(laid.rows.single.widths, [200, 200]);
     });
 
-    test('a proportion past the limits is cut to them', () {
-      // A strip four times as tall as wide loses half its height; a
-      // panorama five times as wide loses half its width.
-      const own = [Size(100, 400), Size(500, 100)];
-      final laid = trackerMosaic(own, width: 600, height: 480);
-      for (final row in laid.rows) {
-        for (final (i, picture) in row.pictures.indexed) {
-          final ratio = row.widths[i] / row.height;
-          expect(ratio, greaterThanOrEqualTo(0.5 - 0.01));
-          expect(ratio, lessThanOrEqualTo(2.5 + 0.01));
-          expect(row.widths[i], lessThanOrEqualTo(own[picture].width + 0.01));
+    // «можно немного обрезать, но с сохранением примерных пропорций» (the
+    // owner, 2026-11-20), and of three strips cut to their middle on the
+    // trial of task 405: «картинки обрезаны»; «обрезать немного, в ленте
+    // и Беседе» (2026-12-22).
+    test('a proportion past the limits loses a little of it, no more', () {
+      // A strip four times as tall as wide, a panorama five times as wide,
+      // and three strips 5.7 times as wide, as the owner sent them.
+      for (final own in const [
+        [Size(100, 400), Size(500, 100)],
+        [Size(239, 42), Size(239, 42), Size(239, 42)],
+      ]) {
+        final laid = trackerMosaic(own, width: 600, height: 480);
+        for (final row in laid.rows) {
+          for (final (i, picture) in row.pictures.indexed) {
+            final ratio = row.widths[i] / row.height;
+            final its = own[picture].width / own[picture].height;
+            expect(ratio / its, inInclusiveRange(0.85 - 0.01, 1 / 0.85 + 0.01));
+            expect(row.widths[i], lessThanOrEqualTo(own[picture].width + 0.01));
+          }
         }
       }
     });

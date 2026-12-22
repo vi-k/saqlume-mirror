@@ -67,7 +67,10 @@ enum MachineChartKind {
       keysAreLinux
           ? words.machineRowThermalExplanationLinux
           : words.machineRowThermalExplanation,
-    lid => words.machineRowLidExplanation,
+    lid =>
+      keysAreLinux
+          ? words.machineRowLidExplanationLinux
+          : words.machineRowLidExplanation,
     network =>
       keysAreLinux
           ? words.machineRowNetworkExplanationLinux

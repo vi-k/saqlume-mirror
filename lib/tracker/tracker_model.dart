@@ -6,6 +6,7 @@ library;
 
 import '../core/model/load_pause.dart';
 import '../core/model/routine_task.dart';
+import '../panel/blocks/section_colours.dart' show SectionHue, sectionHueNamed;
 import 'routine_key.dart';
 import 'tracker_review_run.dart';
 import 'tracker_stage_visits.dart';
@@ -257,22 +258,49 @@ enum TrackerStatus {
   }
 }
 
-/// The kind of a task: a feature, a bug or tech debt (task 76). A task may
-/// have none.
-enum TrackerTaskType {
-  feature,
-  bug,
-  debt;
+/// The key of a task's type (task 76): the three standard ones, a feature,
+/// a bug and tech debt, or one of a project's own, whose file is
+/// `.tracker/types/<key>.md` (task 424). A task may have none.
+///
+/// A string, as the helper's `TrackerTypeKey` is: two keys are one type
+/// when their words are, and a set or a map of them needs nothing more.
+/// Made by [fromWire] alone, which holds a key to its shape.
+extension type const TrackerTypeKey._(String key) {
+  static const feature = TrackerTypeKey._('feature');
+  static const bug = TrackerTypeKey._('bug');
+  static const debt = TrackerTypeKey._('debt');
 
-  /// The type the helper named; null for none, or for one this build does
-  /// not know (`idea` written by hand).
-  static TrackerTaskType? fromWire(Object? name) {
-    for (final type in values) {
-      if (type.name == name) return type;
-    }
-    return null;
-  }
+  /// The standard types, in the order a project with no list of its own
+  /// has them.
+  static const standard = [feature, bug, debt];
+
+  /// The type the helper or a file named; null for none, or for a word of
+  /// no key's shape (`^[a-z0-9][a-z0-9-]{0,39}$`, the helper's), and for
+  /// `none`, which no type may be called: the layout keeps the tasks of no
+  /// type by it.
+  static TrackerTypeKey? fromWire(Object? name) =>
+      name is String && name != 'none' && _stageKeyShape.hasMatch(name)
+      ? TrackerTypeKey._(name)
+      : null;
 }
+
+/// The type a new task of [list]'s project is given when the owner chose
+/// none ([TrackerWorkflowRef.defaultType]): a feature till the list is read,
+/// or from a helper that says no workflow.
+TrackerTypeKey? trackerDefaultType(TrackerList? list) =>
+    switch (list?.workflow) {
+      final workflow? => workflow.defaultType,
+      null => TrackerTypeKey.feature,
+    };
+
+/// The types the window offers a task of [workflow]'s project, in its
+/// order: in «Type ▾», the filter's signs and its funnel, a press on a
+/// task's sign and the measures of the tracker. The project's list's
+/// ([TrackerWorkflowRef.offered]), none when no type of it applies; the
+/// standard ones till the list is read, or from a helper that says no
+/// workflow.
+List<TrackerTypeKey> trackerTypeChoices(TrackerWorkflowRef? workflow) =>
+    workflow?.offered ?? TrackerTypeKey.standard;
 
 /// How a session works on an epic: [interactive] waits for the owner's word
 /// on its plan, [auto] works on its own. Absent or unknown on the wire reads
@@ -500,6 +528,13 @@ final class TrackerItemLimits {
   final TrackerOverReason? over;
 }
 
+/// The releases after the first of a task's [json] (`also_in`, task 420),
+/// each once and none but positive numbers; none from a helper from before.
+List<int> _alsoIn(Map<String, Object?> json) => <int>{
+  for (final value in (json['also_in'] as List<Object?>? ?? const []))
+    if (value case final num number when number > 0) number.toInt(),
+}.toList();
+
 /// One task, epic or release of a tracker.
 final class TrackerItem {
   const TrackerItem({
@@ -541,6 +576,7 @@ final class TrackerItem {
     this.routineKey,
     this.reviewRun,
     this.release,
+    this.alsoIn = const [],
     this.next = false,
     this.foundIn,
     this.waits = const [],
@@ -577,7 +613,7 @@ final class TrackerItem {
       for (final tag in (json['tags'] as List<Object?>? ?? const []))
         if (tag is String) tag,
     ]),
-    type: TrackerTaskType.fromWire(json['type']),
+    type: TrackerTypeKey.fromWire(json['type']),
     stage: json['stage'] as String?,
     entered: _keys(json['entered']),
     skipped: _keys(json['skipped']),
@@ -610,6 +646,7 @@ final class TrackerItem {
     // None from a helper from before task 390.
     reviewRun: TrackerReviewRun.tryFromJson(json['review_run']),
     release: (json['release'] as num?)?.toInt(),
+    alsoIn: _alsoIn(json),
     next: json['next'] as bool? ?? false,
     foundIn: (json['found_in'] as num?)?.toInt(),
     waits: [
@@ -688,7 +725,7 @@ final class TrackerItem {
 
   /// The owner's kind of a task; none for an epic, a release or a task
   /// with no type.
-  final TrackerTaskType? type;
+  final TrackerTypeKey? type;
 
   /// The key of the stage of its cycle the item is on, or null before its
   /// first ([TrackerList.workflow] says the cycles).
@@ -767,8 +804,16 @@ final class TrackerItem {
   /// task.
   bool get isTask => !isEpic && !isRelease && !isRoutine;
 
-  /// The number of the release a task is in; null for the rest.
+  /// The number of the release a task is in, its first; null for the
+  /// rest.
   final int? release;
+
+  /// The other releases a task is in, in order (task 420); none for the
+  /// rest.
+  final List<int> alsoIn;
+
+  /// Every release a task is in: [release], then [alsoIn].
+  List<int> get releases => [?release, ...alsoIn];
 
   /// Whether a release is the next one.
   final bool next;
@@ -1101,7 +1146,7 @@ final class TrackerList {
   /// The tasks in release [release], in the list's order.
   List<TrackerItem> tasksOfRelease(int release) => [
     for (final item in items)
-      if (item.isTask && item.release == release) item,
+      if (item.isTask && item.releases.contains(release)) item,
   ];
 
   /// The count release [release]'s row shows, as [epicCount] does: done are
@@ -1206,7 +1251,7 @@ final class TrackerStageMark {
       optional: json['optional'] == true,
       except: Set.unmodifiable({
         for (final type in (json['except'] as List<Object?>? ?? const []))
-          ?TrackerTaskType.fromWire(type),
+          ?TrackerTypeKey.fromWire(type),
       }),
       rounds: (json['rounds'] as num?)?.toInt(),
       limit: switch (json['limit']) {
@@ -1237,17 +1282,19 @@ final class TrackerStageMark {
 
   /// The types of task this stage is not for (task 104): a task of one of
   /// them goes without it. Only a task cycle's stage has any.
-  final Set<TrackerTaskType> except;
+  final Set<TrackerTypeKey> except;
 }
 
 /// Why a workflow file was passed over: the file, by where it comes from
-/// (`project` or `user`) and its path, and the line the problem is on.
+/// (`project` or `user`) and its path, and the line the problem is on. A
+/// file of types has its [name] in the folder of its level (task 424).
 final class TrackerWorkflowProblem {
   const TrackerWorkflowProblem({
     required this.origin,
     required this.path,
     required this.line,
     required this.message,
+    this.name,
   });
 
   factory TrackerWorkflowProblem.fromJson(Map<String, Object?> json) =>
@@ -1256,24 +1303,31 @@ final class TrackerWorkflowProblem {
         path: json['path'] as String? ?? '',
         line: (json['line'] as num?)?.toInt() ?? 0,
         message: json['message'] as String? ?? '',
+        name: json['name'] as String?,
       );
 
   final String origin;
   final String path;
   final int line;
   final String message;
+
+  /// The file of types the problem is of, as `types/post.md`; null for a
+  /// workflow file.
+  final String? name;
 }
 
 /// One workflow file as `tracker_workflow` describes it: whose it is
 /// ([origin]: `project`, `user` or `standard`), where it is, whether it is
 /// there, its version, why
 /// it is passed over ([problem]) and what it is read with despite
-/// ([warnings]).
+/// ([warnings]). A file of types (task 424) has its [name] in the folder of
+/// its level; a workflow file has none.
 final class TrackerWorkflowFile {
   const TrackerWorkflowFile({
     required this.origin,
     required this.path,
     required this.exists,
+    this.name,
     this.version,
     this.problem,
     this.warnings = const [],
@@ -1282,16 +1336,19 @@ final class TrackerWorkflowFile {
   factory TrackerWorkflowFile.fromJson(Map<String, Object?> json) {
     final origin = json['origin'] as String? ?? '';
     final path = json['path'] as String? ?? '';
+    final name = json['name'] as String?;
     TrackerWorkflowProblem issue(Map<String, Object?> issue) =>
         TrackerWorkflowProblem.fromJson({
           ...issue,
           'origin': origin,
           'path': path,
+          'name': name,
         });
     return TrackerWorkflowFile(
       origin: origin,
       path: path,
       exists: json['exists'] == true,
+      name: name,
       version: (json['version'] as num?)?.toInt(),
       problem: switch (json['problem']) {
         final Map<String, Object?> problem => issue(problem),
@@ -1308,13 +1365,18 @@ final class TrackerWorkflowFile {
   final String path;
   final bool exists;
 
+  /// The file of types this is, as `types/post.md`; null for a workflow
+  /// file.
+  final String? name;
+
   final int? version;
   final TrackerWorkflowProblem? problem;
   final List<TrackerWorkflowProblem> warnings;
 }
 
 /// The workflow files as `tracker_workflow` answers after its action: the
-/// one that applies ([origin]), every file looked at in search order, whether
+/// one that applies ([origin]), every file looked at in search order, each
+/// level's files of types after its workflow file, whether
 /// the standard is newer than the copy that applies, what the applying file
 /// is laid over ([base]: `user`, `project` or `standard`; null for a full
 /// file), whose copy is the old one a newer standard is offered over
@@ -1351,10 +1413,11 @@ final class TrackerWorkflowState {
   final String? outdated;
   final String? path;
 
-  /// The file of [origin] among [files]; null when it was not looked at.
+  /// The workflow file of [origin] among [files], not a file of types;
+  /// null when it was not looked at.
   TrackerWorkflowFile? fileOf(String origin) {
     for (final file in files) {
-      if (file.origin == origin) return file;
+      if (file.origin == origin && file.name == null) return file;
     }
     return null;
   }
@@ -1386,14 +1449,19 @@ final class TrackerWorkflowRef {
     this.cycles = (task: const [], epic: const []),
     this.releaseCycle = const [],
     this.releasesOn = false,
+    this.types,
+    this.defaultType = TrackerTypeKey.feature,
   });
 
   factory TrackerWorkflowRef.fromJson(Map<String, Object?> json) {
     final cycles = json['cycles'] as Map<String, Object?>? ?? const {};
-    List<TrackerStageMark> stages(Object? value) => List.unmodifiable([
-      for (final stage in (value as List<Object?>? ?? const []))
-        if (stage is Map<String, Object?>) ?TrackerStageMark.fromJson(stage),
-    ]);
+    final types = switch (json['types']) {
+      final List<Object?> types => List<TrackerTypeInfo>.unmodifiable([
+        for (final type in types)
+          if (type is Map<String, Object?>) ?TrackerTypeInfo.fromJson(type),
+      ]),
+      _ => null,
+    };
     return TrackerWorkflowRef(
       origin: json['origin'] as String? ?? 'standard',
       problems: List.unmodifiable([
@@ -1401,17 +1469,55 @@ final class TrackerWorkflowRef {
           if (problem is Map<String, Object?>)
             TrackerWorkflowProblem.fromJson(problem),
       ]),
-      cycles: (task: stages(cycles['task']), epic: stages(cycles['epic'])),
-      releaseCycle: stages(cycles['release']),
+      cycles: (
+        task: trackerStageMarks(cycles['task']),
+        epic: trackerStageMarks(cycles['epic']),
+      ),
+      releaseCycle: trackerStageMarks(cycles['release']),
       releasesOn: json['releases'] == true,
+      types: types,
+      defaultType: types == null
+          ? TrackerTypeKey.feature
+          : TrackerTypeKey.fromWire(json['default_type']),
     );
   }
 
   final String origin;
   final List<TrackerWorkflowProblem> problems;
 
-  /// The stages of the cycle of a task and of an epic, in order.
+  /// The stages of the cycle of a task and of an epic, in order. A task's
+  /// is the cycle of the workflow's `# Задача`, the [TrackerStageMark.except]
+  /// of its stages as written: the feature's own, which a task of no type
+  /// goes by; none when the project's workflow has no stages there
+  /// (task 424).
   final ({List<TrackerStageMark> task, List<TrackerStageMark> epic}) cycles;
+
+  /// The project's types of task (task 424): its list first, in order,
+  /// then the types with a file the list does not name, each with the
+  /// cycle the helper made of it. Null from a helper from before them,
+  /// whose types are the three standard ones, each going by [cycles]'s
+  /// task without the stages its [TrackerStageMark.except] names.
+  final List<TrackerTypeInfo>? types;
+
+  /// The type a new task is given when the owner chose none: the first
+  /// [offered]. None when the project offers no type: the helper then
+  /// refuses a new task, and says which file to mend.
+  final TrackerTypeKey? defaultType;
+
+  /// The type of [key] the project has; none for a key it has not, or
+  /// from a helper from before the types.
+  TrackerTypeInfo? type(TrackerTypeKey key) =>
+      types?.where((type) => type.key == key).firstOrNull;
+
+  /// The keys a task may be given, in the list's order: each type of the
+  /// list that applies.
+  List<TrackerTypeKey> get offered => switch (types) {
+    final types? => [
+      for (final type in types)
+        if (type.offered) type.key,
+    ],
+    null => TrackerTypeKey.standard,
+  };
 
   /// The stages of a release, in order: none when the workflow has no
   /// release cycle.
@@ -1434,22 +1540,201 @@ final class TrackerWorkflowRef {
   };
 
   /// The stages [item] goes by: the cycle of its kind (a release's, an
-  /// epic's or a task's), a task's without the stages its type goes
-  /// without (task 104), as the helper's desk goes by them; null for an
-  /// item from before the stages, with neither the mark
-  /// ([TrackerItem.marked]) nor a stage, as the helper's desk tells them
-  /// (`TrackerStageRules.signed`). A task of [type], when given, in place
-  /// of its own: the kind the owner pressed, before the helper answers.
-  List<TrackerStageMark>? cycleOf(TrackerItem item, {TrackerTaskType? type}) {
+  /// epic's or a task's), as the helper's desk goes by them
+  /// (`TrackerDesk.cycle(of:type:in:)`); null for an item from before the
+  /// stages, with neither the mark ([TrackerItem.marked]) nor a stage, as
+  /// the helper's desk tells them (`TrackerStageRules.signed`). A task of
+  /// [type], when given, in place of its own: the kind the owner pressed,
+  /// before the helper answers.
+  ///
+  /// A task's is its type's cycle as the helper made it (task 424); none
+  /// for a type the project has not, or one that does not apply: such a
+  /// task stands with no stages till its type is mended. A task of no type
+  /// goes by the feature's whole cycle, [cycles]'s task, while the feature
+  /// is offered, else by the first type offered. From a helper from before
+  /// the types, by [cycles]'s task without the stages its type goes
+  /// without (task 104).
+  List<TrackerStageMark>? cycleOf(TrackerItem item, {TrackerTypeKey? type}) {
     if (!item.marked && trackerStageKey(item.stage) == null) return null;
     final kind = kindOf(item);
+    if (kind != TrackerCycleKind.task) return cycle(kind);
     type ??= item.type;
-    if (kind != TrackerCycleKind.task || type == null) return cycle(kind);
-    return List.unmodifiable([
-      for (final stage in cycles.task)
-        if (!stage.except.contains(type)) stage,
-    ]);
+    final types = this.types;
+    if (types == null) {
+      if (type == null) return cycles.task;
+      return List.unmodifiable([
+        for (final stage in cycles.task)
+          if (!stage.except.contains(type)) stage,
+      ]);
+    }
+    if (type != null) return this.type(type)?.cycle;
+    if (this.type(TrackerTypeKey.feature)?.offered ?? false) {
+      if (cycles.task.isNotEmpty) return cycles.task;
+    }
+    return types.where((type) => type.offered).firstOrNull?.cycle;
   }
+}
+
+/// The stages of a cycle as the helper lists them, each with a key.
+List<TrackerStageMark> trackerStageMarks(Object? value) => List.unmodifiable([
+  for (final stage in (value as List<Object?>? ?? const []))
+    if (stage is Map<String, Object?>) ?TrackerStageMark.fromJson(stage),
+]);
+
+/// A type of task of a project as the list says it (task 424): its [key],
+/// its [name] in the app's language, its [sign], the word of the app's set
+/// or the name of its own picture beside its file, none for the default
+/// one, the picture's file as the helper checked it ([icon]), none for
+/// none or one that did not pass, its colour ([hue]), what its top file
+/// lies over ([base]), whether a task may be given it ([offered]: the list
+/// names it and it applies), why it does not apply ([problem]) and the
+/// cycle its tasks go by, none when it does not.
+final class TrackerTypeInfo {
+  const TrackerTypeInfo({
+    required this.key,
+    required this.name,
+    this.sign,
+    this.icon,
+    this.hue = SectionHue.grey,
+    this.base,
+    this.inherited,
+    this.offered = false,
+    this.problem,
+    this.cycle,
+  });
+
+  /// Null for a key of no key's shape.
+  static TrackerTypeInfo? fromJson(Map<String, Object?> json) {
+    final key = TrackerTypeKey.fromWire(json['key']);
+    if (key == null) return null;
+    return TrackerTypeInfo(
+      key: key,
+      name: switch (json['name']) {
+        final String name when name.isNotEmpty => name,
+        _ => key.key,
+      },
+      sign: switch (json['sign']) {
+        final String sign when sign.isNotEmpty => sign,
+        _ => null,
+      },
+      icon: switch (json['icon']) {
+        final Map<String, Object?> icon => TrackerTypeIcon.fromJson(icon),
+        _ => null,
+      },
+      // A colour this build does not know is the grey, as a type with none.
+      hue: switch (json['colour']) {
+        final String colour => sectionHueNamed(colour) ?? SectionHue.grey,
+        _ => SectionHue.grey,
+      },
+      base: switch (json['base']) {
+        final String base when base.isNotEmpty => base,
+        _ => null,
+      },
+      inherited: switch (json['inherited']) {
+        final Map<String, Object?> look => TrackerTypeInherited.fromJson(look),
+        _ => null,
+      },
+      offered: json['offered'] == true,
+      problem: switch (json['problem']) {
+        final String problem when problem.isNotEmpty => problem,
+        _ => null,
+      },
+      cycle: switch (json['cycle']) {
+        final List<Object?> stages => trackerStageMarks(stages),
+        _ => null,
+      },
+    );
+  }
+
+  final TrackerTypeKey key;
+  final String name;
+  final String? sign;
+  final TrackerTypeIcon? icon;
+  final SectionHue hue;
+
+  /// What the top file of the type lies over, as the helper reads its
+  /// chain (`typeBase`): none for a full file, the key of the type an
+  /// addition `extends <key>` lies over, `below` for an addition over the
+  /// same type of the level below. A sign or colour its file leaves out is
+  /// then the base's.
+  final String? base;
+
+  /// The look the type would take were «Sign and colour…» to take the tags
+  /// off the file it changes, as the helper builds it (`typeInherited`):
+  /// an addition's base's, a full file's default, the type's own when the
+  /// project has no file of it. None for a type that does not apply, and
+  /// from a helper of before.
+  final TrackerTypeInherited? inherited;
+  final bool offered;
+  final String? problem;
+  final List<TrackerStageMark>? cycle;
+}
+
+/// [TrackerTypeInfo.inherited]: a [sign] as a heading names it, none for
+/// the default, an own [icon] that passed, and a [hue].
+final class TrackerTypeInherited {
+  const TrackerTypeInherited({
+    this.sign,
+    this.icon,
+    this.hue = SectionHue.grey,
+  });
+
+  factory TrackerTypeInherited.fromJson(Map<String, Object?> json) =>
+      TrackerTypeInherited(
+        sign: switch (json['sign']) {
+          final String sign when sign.isNotEmpty => sign,
+          _ => null,
+        },
+        icon: switch (json['icon']) {
+          final Map<String, Object?> icon => TrackerTypeIcon.fromJson(icon),
+          _ => null,
+        },
+        // A colour this build does not know is the grey, as a type's.
+        hue: switch (json['colour']) {
+          final String colour => sectionHueNamed(colour) ?? SectionHue.grey,
+          _ => SectionHue.grey,
+        },
+      );
+
+  final String? sign;
+  final TrackerTypeIcon? icon;
+  final SectionHue hue;
+}
+
+/// A type's own picture as the helper checked it: its whole [path], and
+/// its [size] and the time it was [modified], seconds since 1970, by which
+/// a picture changed in its place is drawn again.
+final class TrackerTypeIcon {
+  const TrackerTypeIcon({
+    required this.path,
+    required this.size,
+    required this.modified,
+  });
+
+  /// Null for one with no path.
+  static TrackerTypeIcon? fromJson(Map<String, Object?> json) {
+    final path = json['path'];
+    if (path is! String || path.isEmpty) return null;
+    return TrackerTypeIcon(
+      path: path,
+      size: (json['size'] as num?)?.toInt() ?? 0,
+      modified: (json['modified'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
+  final String path;
+  final int size;
+  final double modified;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TrackerTypeIcon &&
+      other.path == path &&
+      other.size == size &&
+      other.modified == modified;
+
+  @override
+  int get hashCode => Object.hash(path, size, modified);
 }
 
 /// What a stage's key looks like, as the helper's `isKey` reads it.
@@ -1640,6 +1925,7 @@ final class TrackerArchiveRow {
     this.routineKey,
     this.routineOrigin,
     this.release,
+    this.alsoIn = const [],
     this.type,
     this.tags = const [],
     this.cycle,
@@ -1667,6 +1953,7 @@ final class TrackerArchiveRow {
         _ => null,
       },
       release: (json['release'] as num?)?.toInt(),
+      alsoIn: _alsoIn(json),
       status: switch (json['status']) {
         _ when isEpic || isRelease => null,
         'done' => TrackerStatus.done,
@@ -1679,7 +1966,7 @@ final class TrackerArchiveRow {
       created: json['created'] as String?,
       closed: json['closed'] as String?,
       commit: json['commit'] as String? ?? '',
-      type: TrackerTaskType.fromWire(json['type']),
+      type: TrackerTypeKey.fromWire(json['type']),
       tags: TrackerItem._keys(json['tags']),
       cycle: switch (json['cycle']) {
         final List<Object?> stages => List.unmodifiable([
@@ -1725,8 +2012,15 @@ final class TrackerArchiveRow {
   /// the rest.
   final String? routineOrigin;
 
-  /// The number of the release a task was in; null for the rest.
+  /// The number of the release a task was in, its first; null for the
+  /// rest.
   final int? release;
+
+  /// The other releases a task was in, in order (task 420).
+  final List<int> alsoIn;
+
+  /// Every release a task was in: [release], then [alsoIn].
+  List<int> get releases => [?release, ...alsoIn];
 
   /// [TrackerStatus.done] or [TrackerStatus.dropped] for a task; null for
   /// an epic or a release, which are closed, and for a status this build
@@ -1748,7 +2042,7 @@ final class TrackerArchiveRow {
   final String commit;
 
   /// A task's kind and tags as it closed with them (task 82).
-  final TrackerTaskType? type;
+  final TrackerTypeKey? type;
   final List<String> tags;
 
   /// The stages of the cycle it went by, as the helper wrote them when it
@@ -1790,6 +2084,7 @@ final class TrackerArchiveRow {
     archivedOnce: isOnce,
     routineOrigin: routineOrigin,
     release: release,
+    alsoIn: alsoIn,
     epic: epic,
     title: title,
     status: status,
@@ -2194,7 +2489,7 @@ final class TrackerAddTask extends TrackerChange {
   final int? after;
 
   /// The new task's kind; none when null.
-  final TrackerTaskType? type;
+  final TrackerTypeKey? type;
 
   /// Whether the task is put off from the start.
   final bool deferred;
@@ -2219,7 +2514,7 @@ final class TrackerAddTask extends TrackerChange {
     'after': ?after,
     'slug': ?slug,
     if (tags.isNotEmpty) 'tags': tags,
-    'type': ?type?.name,
+    'type': ?type?.key,
     if (deferred) 'deferred': true,
     if (!delivered) 'delivered': false,
   };
@@ -2378,13 +2673,22 @@ final class TrackerNewRelease extends TrackerChange {
 }
 
 /// Puts task [number] into release [release]: its number, `'next'` for the
-/// next one, or null to take it out of its release.
+/// next one, or null to take it out of its release. [from] is the release
+/// it leaves, when it is in more than one; [add] puts it into [release]
+/// beside the ones it is in (task 420).
 final class TrackerMoveToRelease extends TrackerChange {
-  const TrackerMoveToRelease({required this.number, required this.release})
-    : assert(release == null || release == 'next' || release is int);
+  const TrackerMoveToRelease({
+    required this.number,
+    required this.release,
+    this.from,
+    this.add = false,
+  }) : assert(release == null || release == 'next' || release is int),
+       assert(!add || (release != null && from == null));
 
   final int number;
   final Object? release;
+  final int? from;
+  final bool add;
 
   @override
   Map<String, Object?> toJson() => {
@@ -2392,6 +2696,8 @@ final class TrackerMoveToRelease extends TrackerChange {
     'number': number,
     // Always sent: null says "out of its release".
     'release': release,
+    'from': ?from,
+    if (add) 'add': true,
   };
 }
 
@@ -2618,13 +2924,13 @@ final class TrackerSetType extends TrackerChange {
   const TrackerSetType({required this.number, required this.type});
 
   final int number;
-  final TrackerTaskType type;
+  final TrackerTypeKey type;
 
   @override
   Map<String, Object?> toJson() => {
     'kind': 'set_type',
     'number': number,
-    'type': type.name,
+    'type': type.key,
   };
 }
 

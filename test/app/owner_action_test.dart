@@ -7,6 +7,7 @@ import 'package:saqlume/app/action_log.dart';
 import 'package:saqlume/app/app_dialog.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/shared/app_buttons.dart';
+import 'package:saqlume/tracker/tracker_model.dart' show TrackerTypeKey;
 
 import '../support/action_log_heard.dart';
 import '../support/snapshot_fixtures.dart';
@@ -72,6 +73,39 @@ void main() {
         'option': 2,
         'count': 3,
         'on': false,
+      });
+    });
+
+    test('has the type of a task by its key, a project\'s own as well as a '
+        'standard one (task 424)', () async {
+      act(
+        Act(
+          OwnerAction.itemEdit,
+          item: 12,
+          what: ActOf.type,
+          toType: TrackerTypeKey.fromWire('post'),
+        ),
+      );
+      expect(await only(), {
+        'event': 'item_edit',
+        'what': 'type',
+        'to': 'post',
+        'item': 12,
+      });
+      act(
+        const Act(
+          OwnerAction.trackerView,
+          what: ActOf.filterType,
+          toType: TrackerTypeKey.debt,
+          on: true,
+        ),
+      );
+      await actionLog.flush();
+      expect(said.last..remove('timestamp'), {
+        'event': 'tracker_view',
+        'what': 'filter_type',
+        'to': 'debt',
+        'on': true,
       });
     });
 
@@ -198,6 +232,32 @@ void main() {
       );
       expect(kept!.keys, ['source', 'timestamp', 'event']);
       expect(kept['source'], 'actions');
+    });
+
+    // Task 424: the name of a type of a project's own is its owner's word,
+    // as a file's name is; the journal on the Mac keeps it.
+    test('a type of a project\'s own goes as custom, a standard one as it '
+        'is', () {
+      for (final (what, to, sent) in [
+        ('type', 'post', 'custom'),
+        ('filter_type', 'secret-plan', 'custom'),
+        ('type', 'bug', 'bug'),
+        ('filter_type', 'debt', 'debt'),
+        ('type', 'feature', 'feature'),
+        // Another act's word is a word of the app's own.
+        ('mode', 'auto', 'auto'),
+      ]) {
+        expect(
+          actionLine(line({'what': what, 'to': to}))?['to'],
+          sent,
+          reason: '$what $to',
+        );
+      }
+      expect(
+        wordsIn(line({'event': 'item_edit', 'what': 'type', 'to': 'post'})),
+        isEmpty,
+        reason: 'the key kept back is no word let through',
+      );
     });
 
     test('what is no action is no line', () {

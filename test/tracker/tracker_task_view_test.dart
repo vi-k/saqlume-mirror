@@ -5877,7 +5877,7 @@ void main() {
       await pumpArchived(tester, type: 'bug');
       expect(
         tipOf(tester, 'tracker-tab-type'),
-        words.trackerTypeOfTaskShown('bug'),
+        words.trackerTypeOfTaskShown(words.trackerTaskType('bug')),
       );
       expect(
         find.descendant(
@@ -6904,7 +6904,9 @@ void main() {
       expect(_key('tracker-task-type-feature'), findsOneWidget);
       expect(
         tipOf(tester, 'tracker-tab-type'),
-        words.trackerBarChoose(words.trackerTypeOfTaskShown('feature')),
+        words.trackerBarChoose(
+          words.trackerTypeOfTaskShown(words.trackerTaskType('feature')),
+        ),
       );
       expect(_key('tracker-stage-research'), findsOneWidget);
 
@@ -6914,14 +6916,18 @@ void main() {
       expect(_key('tracker-task-type-bug'), findsOneWidget);
       expect(
         tipOf(tester, 'tracker-tab-type'),
-        words.trackerBarChoose(words.trackerTypeOfTaskShown('bug')),
+        words.trackerBarChoose(
+          words.trackerTypeOfTaskShown(words.trackerTaskType('bug')),
+        ),
       );
       expect(_key('tracker-stage-research'), findsNothing);
       await chooseType(tester, 'debt');
       expect(_key('tracker-task-type-debt'), findsOneWidget);
       expect(
         tipOf(tester, 'tracker-tab-type'),
-        words.trackerBarChoose(words.trackerTypeOfTaskShown('debt')),
+        words.trackerBarChoose(
+          words.trackerTypeOfTaskShown(words.trackerTaskType('debt')),
+        ),
       );
       expect(_key('tracker-stage-research'), findsOneWidget);
       expect(changes().skip(1), [
@@ -7028,7 +7034,7 @@ void main() {
       );
       final work = trackerTabHeld(en, working.book, path)!;
       expect(work.kind, HeldKind.task);
-      expect(work.type, TrackerTaskType.bug);
+      expect(work.type, TrackerTypeKey.bug);
       expect(work.turns, isTrue);
       expect(work.number, 13);
       expect(work.title, 'The feed with pictures');
@@ -7156,7 +7162,7 @@ void main() {
         list: _list(items: [_item(headerBroken: true, type: 'debt')]),
       );
       expect(trackerTabHeld(en, broken.book, path)?.turns, isFalse);
-      expect(trackerTabHeld(en, broken.book, path)?.type, TrackerTaskType.debt);
+      expect(trackerTabHeld(en, broken.book, path)?.type, TrackerTypeKey.debt);
 
       // A task of a state this build does not know: no state, as its row
       // has no pill.
@@ -7361,6 +7367,7 @@ void main() {
       final HeldTask plate = (
         kind: held.kind,
         type: held.type,
+        workflow: held.workflow,
         number: held.number,
         title: held.title,
         label: held.label,
@@ -7433,6 +7440,7 @@ void main() {
       final HeldTask plate = (
         kind: held.kind,
         type: held.type,
+        workflow: held.workflow,
         number: held.number,
         title: held.title,
         label: held.label,
@@ -8153,10 +8161,11 @@ void main() {
       Map<String, Object?>? item,
       bool on = true,
       String body = 'What is new.',
+      Map<String, Object?> login = const {},
     }) async {
       final items = [
         item ?? release(13, '0.6'),
-        member(14, 'Login', 'working', 13),
+        {...member(14, 'Login', 'working', 13), ...login},
         member(15, 'Logout', 'done', 13, stage: 'acceptance'),
         release(16, '0.7'),
       ];
@@ -8328,6 +8337,23 @@ void main() {
       );
     });
 
+    // Task 420: a task in another release too says so beside it.
+    testWidgets('a release\'s tab names the other releases of a task', (
+      tester,
+    ) async {
+      await pumpRelease(
+        tester,
+        login: {
+          'also_in': [16],
+        },
+      );
+      expect(
+        tester.widget<Text>(_key('tracker-release-also-14')).data,
+        words.trackerReleaseAlsoIn('0.7'),
+      );
+      expect(_key('tracker-release-also-15'), findsNothing);
+    });
+
     testWidgets('a release\'s tab: its name, its tasks with their pills, '
         'each taken out or moved to another open release', (tester) async {
       await pumpRelease(tester);
@@ -8357,10 +8383,12 @@ void main() {
       );
 
       await press(tester, 'tracker-release-take-out-14');
+      // Out of this release, not of the others it is in (task 420).
       expect(changes().last, {
         'kind': 'move_to_release',
         'number': 14,
         'release': null,
+        'from': 13,
       });
 
       await press(tester, 'tracker-release-move-15');
@@ -8377,6 +8405,7 @@ void main() {
         'kind': 'move_to_release',
         'number': 15,
         'release': 16,
+        'from': 13,
       });
     });
 
@@ -8445,6 +8474,7 @@ void main() {
         'kind': 'move_to_release',
         'number': 14,
         'release': 'next',
+        'from': 13,
       });
     });
 
@@ -8466,6 +8496,151 @@ void main() {
         'kind': 'move_to_release',
         'number': 13,
         'release': 21,
+      });
+    });
+
+    // Task 420: a task goes into a second release beside its first, as a
+    // change shipped in several packages does.
+    testWidgets('«Add to release ▸» lists the open releases the task is not '
+        'in and sends add', (tester) async {
+      await pumpTask(tester, extra: {'release': 20});
+      await press(tester, 'tracker-tab-release');
+      expect(_key('tracker-tab-release-to-21'), findsOneWidget);
+      await press(tester, 'tracker-tab-release-add');
+      expect(_key('tracker-tab-release-add-20'), findsNothing);
+      await press(tester, 'tracker-tab-release-add-21');
+      expect(changes().last, {
+        'kind': 'move_to_release',
+        'number': 13,
+        'release': 21,
+        'add': true,
+      });
+    });
+
+    testWidgets('a task in two releases names both, ticks them, moves to '
+        'none and takes out of each by from', (tester) async {
+      await pumpTask(
+        tester,
+        extra: {
+          'release': 20,
+          'also_in': [21],
+        },
+      );
+      // The bar's rocket names both, its tip too.
+      expect(
+        tipOf(tester, 'tracker-tab-release'),
+        words.trackerBarChoose(
+          words.trackerBarRelease('${words.trackerReleaseNextInList}, 0.7'),
+        ),
+      );
+      expect(
+        find.descendant(
+          of: _key('tracker-tab-release'),
+          matching: find.text('${words.trackerReleaseNextInList}, 0.7'),
+        ),
+        findsOneWidget,
+      );
+      await press(tester, 'tracker-tab-release');
+      for (final release in [20, 21]) {
+        expect(_key('tracker-tab-release-to-$release'), findsNothing);
+        final ticked = tester.widget<MenuItemButton>(
+          _key('tracker-tab-release-in-$release'),
+        );
+        expect(ticked.onPressed, isNull);
+        expect(
+          find.descendant(
+            of: _key('tracker-tab-release-in-$release'),
+            matching: find.text('✓'),
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(_key('tracker-tab-release-take-out'), findsNothing);
+      // Every open release holds it: none to add it to.
+      expect(_key('tracker-tab-release-add'), findsNothing);
+      expect(find.text(words.trackerReleaseTakeOutOf('0.7')), findsOneWidget);
+      await press(tester, 'tracker-tab-release-take-out-21');
+      expect(changes().last, {
+        'kind': 'move_to_release',
+        'number': 13,
+        'release': null,
+        'from': 21,
+      });
+    });
+
+    testWidgets('«New release…» of a task in two releases puts it there '
+        'beside them', (tester) async {
+      await pumpTask(
+        tester,
+        extra: {
+          'release': 20,
+          'also_in': [21],
+        },
+      );
+      helper.replyBy('tracker_change', (payload) {
+        final change = payload['change']! as Map;
+        return {
+          ..._list(revision: 3, workflow: workflow()),
+          if (change['kind'] == 'new_release') 'made': 22,
+        };
+      });
+      await press(tester, 'tracker-tab-release');
+      await press(tester, 'tracker-tab-release-new');
+      await tester.enterText(_key('tracker-release-name-field'), '0.8');
+      await tester.tap(find.text(words.trackerNewCreate));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(changes(), [
+        {'kind': 'new_release', 'title': '0.8'},
+        {'kind': 'move_to_release', 'number': 13, 'release': 22, 'add': true},
+      ]);
+    });
+
+    testWidgets('a done task of the archive takes «Release ▾»: into an open '
+        'release beside its closed one', (tester) async {
+      archiveOf({
+        'v1': [
+          {..._archivedRow(13, 'A task', '13-task'), 'release': 8},
+          shipped(8, '0.5'),
+        ],
+      });
+      helper.reply('tracker_archived_task', {
+        ...task(),
+        'item': {
+          ..._item(),
+          'status': 'done',
+          'closed': '2026-11-30T14:02:11+05:00',
+          'release': 8,
+        },
+        'archived': true,
+        'row': {..._archivedRow(13, 'A task', '13-task'), 'release': 8},
+        'tasks': const <Object?>[],
+      });
+      final list = _list(
+        items: [
+          release(20, 'release', next: true, folder: '20-release'),
+          release(21, '0.7'),
+        ],
+        archive: 'v1',
+        workflow: workflow(),
+      );
+      await pumpTab(tester, list: list);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      helper.reply('tracker_change', {...list, 'revision': 2});
+
+      await press(tester, 'tracker-tab-release');
+      expect(_key('tracker-tab-release-in-8'), findsOneWidget);
+      expect(_key('tracker-tab-release-to-20'), findsNothing);
+      // A closed release keeps its task: none to take it out of.
+      expect(_key('tracker-tab-release-take-out-8'), findsNothing);
+      await press(tester, 'tracker-tab-release-add');
+      await press(tester, 'tracker-tab-release-add-21');
+      expect(changes().last, {
+        'kind': 'move_to_release',
+        'number': 13,
+        'release': 21,
+        'add': true,
       });
     });
 
@@ -8697,7 +8872,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tipOf(tester, 'tracker-tab-type'),
-        words.trackerBarChoose(words.trackerTypeOfTaskShown('bug')),
+        words.trackerBarChoose(
+          words.trackerTypeOfTaskShown(words.trackerTaskType('bug')),
+        ),
       );
       expect(
         find.descendant(
@@ -8744,7 +8921,7 @@ void main() {
         );
         expect(
           sign.sign,
-          trackerTypeSign(TrackerTaskType.values.byName(type)),
+          trackerTypeSign(null, TrackerTypeKey.fromWire(type)!),
           reason: type,
         );
         expect(sign.color, sectionHueColour(hue, brightness), reason: type);

@@ -31,7 +31,7 @@ final class TrackerReleasesTests: XCTestCase {
 
     /// The standard workflow with releases switched off.
     private let off: TrackerWorkflowChoice = {
-        let text = TrackerWorkflowStandard.text(.en)
+        let text = TrackerWorkflowStandard.copyText(.en)
             .replacingOccurrences(of: "{releases: accumulate}", with: "{releases: none}")
         guard case let .success(parsed) = TrackerWorkflow.parse(text), parsed.releases == .none else {
             fatalError("the workflow without releases does not parse")
@@ -183,7 +183,7 @@ final class TrackerReleasesTests: XCTestCase {
 
     /// The standard workflow with the release's "version" made a gate.
     private let gated: TrackerWorkflowChoice = {
-        let text = TrackerWorkflowStandard.text(.en)
+        let text = TrackerWorkflowStandard.copyText(.en)
             .replacingOccurrences(of: "## Version {id: version}", with: "## Version {id: version, gate}")
         guard case let .success(parsed) = TrackerWorkflow.parse(text),
             parsed.cycles[.release]?.stage("version")?.gate == true
@@ -216,8 +216,8 @@ final class TrackerReleasesTests: XCTestCase {
     /// names it, and rows of the archive.
     private func releaseComposition(_ number: Int) -> [Int] {
         let live = TrackerScan.scan(project: project).items
-            .filter { !$0.isEpic && !$0.isRelease && $0.release == number }.map(\.number)
-        let archived = rows().filter { $0.kind == .task && $0.release == number }.map(\.number)
+            .filter { !$0.isEpic && !$0.isRelease && $0.releases.contains(number) }.map(\.number)
+        let archived = rows().filter { $0.kind == .task && $0.releases.contains(number) }.map(\.number)
         return Set(live + archived).sorted()
     }
 
@@ -485,8 +485,9 @@ final class TrackerReleasesTests: XCTestCase {
 
     // ReopenLeavesAnOpenRelease: back from the archive, a task leaves an
     // open release (its acceptance goes) and keeps a closed one's number;
-    // its next done puts it into the next release, under its own number
-    // (the owner's word of 2026-11-30).
+    // its next done puts it into the next release too, under its own
+    // number (the owner's word of 2026-11-30), and it stays in the closed
+    // one (task 420).
     func testReopenLeavesAnOpenRelease() async throws {
         let desk = try await createdDesk()
         try await addTask(desk, "Задача")
@@ -517,7 +518,7 @@ final class TrackerReleasesTests: XCTestCase {
         // Closed, release 2 went into the archive on the next pass.
         XCTAssertEqual(releases(index), [3])
         XCTAssertEqual(index.archive?.row(2)?.kind, .release)
-        XCTAssertEqual(index.archive?.row(1)?.release, 3)
+        XCTAssertEqual(index.archive?.row(1)?.releases, [2, 3])
         XCTAssertTrue(index.item(3)?.next == true)
     }
 
@@ -1553,11 +1554,14 @@ final class TrackerReleasesTests: XCTestCase {
         _ = try await desk.apply(.reopen(number: 1))
         XCTAssertEqual(doc("1-a/task.md").release, 3)
         let refused = await refusal { try await desk.apply(.moveToRelease(number: 2, release: .none)) }
-        XCTAssertEqual(refused, .releaseClosed(3))
+        XCTAssertEqual(refused, .releaseShipped(2, 3))
         _ = try await desk.apply(.forget(number: 2, withTasks: false))
         index = try await desk.apply(done(1))
 
-        XCTAssertNotEqual(index.archive?.row(1)?.release, 3)
+        // Done again, it goes into the next release beside the closed one
+        // (task 420), which keeps its row and snapshot.
+        XCTAssertEqual(index.archive?.row(1)?.release, 3)
+        XCTAssertEqual(index.archive?.row(1)?.alsoIn.count, 1)
         XCTAssertEqual(index.archive?.row(3), row)
         XCTAssertEqual(composition(archived(index, 3, "release.md")), shipped)
     }
@@ -1909,5 +1913,190 @@ final class TrackerReleasesTests: XCTestCase {
         _ = try await desk.apply(review(3, composition: [2, 1]))
 
         XCTAssertEqual(notes(doc("3-release/release.md")).last, "at gate acceptance by lead\ncomposition: #1, #2")
+    }
+
+    // MARK: A task in several releases (task 420)
+
+    /// The number of the open release titled [title].
+    private func release(_ index: TrackerIndex, _ title: String) throws -> Int {
+        try XCTUnwrap(index.items.first { $0.isRelease && $0.title == title }?.number)
+    }
+
+    // Requirement 1: a done task added to a second release is in the
+    // composition of both, and each hands over with it.
+    func testATaskInTwoReleasesIsInTheCompositionOfBoth() async throws {
+        let desk = try await releaseDesk()
+        var index = try await desk.apply(.newRelease(title: "0.8"))
+        let other = try release(index, "0.8")
+        takeLead("\(other)-0-8/release.md")
+        await desk.rescan()
+
+        index = try await desk.apply(.moveToRelease(number: 1, release: .number(other), add: true))
+
+        XCTAssertEqual(index.archive?.row(1)?.releases, [3, other])
+        XCTAssertEqual(rows().first { $0.number == 1 }?.alsoIn, [other])
+        XCTAssertEqual(releaseComposition(3), [1, 2])
+        XCTAssertEqual(releaseComposition(other), [1])
+        try await walk(desk, 3)
+        try await walk(desk, other)
+        let refused = await refusal { try await desk.apply(self.review(other, composition: [])) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_release_changed")
+        _ = try await desk.apply(review(other, composition: [1]))
+        _ = try await desk.apply(review(3, composition: [1, 2]))
+
+        // The same add again writes nothing.
+        let before = snapshot()
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .number(other), add: true))
+        XCTAssertEqual(snapshot(), before)
+    }
+
+    // Requirement 2: a done task a closed release shipped goes into an open
+    // one by add alone; the closed release keeps it, its row and its
+    // snapshot as they were.
+    func testADoneTaskOfAClosedReleaseGoesIntoAnOpenOneByAddAlone() async throws {
+        let desk = try await releaseDesk()
+        try await walk(desk, 3)
+        _ = try await desk.apply(review(3))
+        _ = try await desk.apply(accept(3, "3-release/release.md", composition: [1, 2]))
+        _ = try await desk.apply(stage(3, "publish"))
+        var index = try await desk.apply(close(3))
+        let row = try XCTUnwrap(index.archive?.row(3))
+        let shipped = composition(archived(index, 3, "release.md"))
+        index = try await desk.apply(.newRelease(title: "lints 0.5"))
+        let later = try release(index, "lints 0.5")
+
+        let refused = await refusal { try await desk.apply(.moveToRelease(number: 1, release: .number(later))) }
+        XCTAssertEqual(refused, .releaseShipped(1, 3))
+        let out = await refusal { try await desk.apply(.moveToRelease(number: 1, release: .none, from: 3)) }
+        XCTAssertEqual(out, .releaseShipped(1, 3))
+
+        index = try await desk.apply(.moveToRelease(number: 1, release: .number(later), add: true))
+
+        XCTAssertEqual(index.archive?.row(1)?.releases, [3, later])
+        XCTAssertEqual(index.archive?.row(3), row)
+        XCTAssertEqual(composition(archived(index, 3, "release.md")), shipped)
+        XCTAssertEqual(releaseComposition(later), [1])
+    }
+
+    // Requirement 3: a task in several releases names the one it leaves; a
+    // move or a taking out without it is refused, nothing written. With one
+    // release, the header is written as before.
+    func testAMoveOfATaskInSeveralReleasesSaysWhichItLeaves() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "c")
+        _ = try await desk.apply(.newRelease(title: "A"))
+        _ = try await desk.apply(.newRelease(title: "B"))
+        var index = try await desk.apply(.newRelease(title: "C"))
+        let (a, b, c) = (try release(index, "A"), try release(index, "B"), try release(index, "C"))
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .number(a)))
+        index = try await desk.apply(.moveToRelease(number: 1, release: .number(b), add: true))
+        XCTAssertEqual(doc("1-c/task.md").value("release"), String(a))
+        XCTAssertEqual(doc("1-c/task.md").value("also_in"), String(b))
+        XCTAssertEqual(index.item(1)?.releases, [a, b])
+        XCTAssertEqual(notes(doc("1-c/task.md")).last, "release \(b) by owner")
+
+        let before = snapshot()
+        let moved = await refusal { try await desk.apply(.moveToRelease(number: 1, release: .number(c))) }
+        XCTAssertEqual(moved, .releaseAmbiguous(1, [a, b]))
+        let taken = await refusal { try await desk.apply(.moveToRelease(number: 1, release: .none)) }
+        XCTAssertEqual(taken, .releaseAmbiguous(1, [a, b]))
+        let next = await refusal { try await desk.apply(.moveToRelease(number: 1, release: .next)) }
+        XCTAssertEqual(next, .releaseAmbiguous(1, [a, b]))
+        let stranger = await refusal {
+            try await desk.apply(.moveToRelease(number: 1, release: .number(c), from: c))
+        }
+        XCTAssertEqual(stranger, .noSuchItem(c))
+        XCTAssertEqual(snapshot(), before)
+
+        index = try await desk.apply(.moveToRelease(number: 1, release: .number(c), from: a))
+        XCTAssertEqual(index.item(1)?.releases, [c, b])
+        index = try await desk.apply(.moveToRelease(number: 1, release: .none, from: b))
+        XCTAssertEqual(index.item(1)?.releases, [c])
+        XCTAssertNil(doc("1-c/task.md").value("also_in"))
+        XCTAssertEqual(notes(doc("1-c/task.md")).last, "out of release \(b) by owner")
+        // One release: as before task 420.
+        index = try await desk.apply(.moveToRelease(number: 1, release: .number(a)))
+        XCTAssertEqual(index.item(1)?.releases, [a])
+    }
+
+    // Requirement 4: an add withdraws the acceptance of the release it went
+    // into, not of the others the task is in.
+    func testAnAddWithdrawsTheAcceptanceOfThatReleaseAlone() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "c")
+        _ = try await desk.apply(.newRelease(title: "A"))
+        let index = try await desk.apply(.newRelease(title: "B"))
+        let (a, b) = (try release(index, "A"), try release(index, "B"))
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .number(a)))
+        acceptByHand("\(a)-a/release.md")
+        acceptByHand("\(b)-b/release.md")
+        await desk.rescan()
+
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .number(b), add: true))
+
+        XCTAssertNotNil(doc("\(a)-a/release.md").value("accepted"))
+        XCTAssertNil(doc("\(b)-b/release.md").value("accepted"))
+        XCTAssertEqual(notes(doc("\(b)-b/release.md")).last, "acceptance withdrawn: #1 moved")
+    }
+
+    // Requirement 6: a dropped task leaves every open release it is in,
+    // withdrawing each acceptance; a task back from the archive leaves its
+    // open ones and keeps its closed one.
+    func testDroppedAndReopenedLeaveEveryOpenRelease() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "c")
+        _ = try await desk.apply(.newRelease(title: "A"))
+        let index = try await desk.apply(.newRelease(title: "B"))
+        let (a, b) = (try release(index, "A"), try release(index, "B"))
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .number(a)))
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .number(b), add: true))
+        acceptByHand("\(a)-a/release.md")
+        acceptByHand("\(b)-b/release.md")
+        await desk.rescan()
+
+        var after = try await desk.apply(.setStatus(number: 1, status: .dropped, workflow: on))
+
+        XCTAssertEqual(after.archive?.row(1)?.releases, [])
+        XCTAssertNil(doc("\(a)-a/release.md").value("accepted"))
+        XCTAssertNil(doc("\(b)-b/release.md").value("accepted"))
+
+        // Done into A and B, A closed by hand, back from the archive: B goes,
+        // A stays.
+        try await addTask(desk, "d")
+        let d = try XCTUnwrap(TrackerScan.scan(project: project).items.first { $0.title == "d" }?.number)
+        _ = try await desk.apply(.moveToRelease(number: d, release: .number(a)))
+        _ = try await desk.apply(.moveToRelease(number: d, release: .number(b), add: true))
+        after = try await desk.apply(done(d))
+        XCTAssertEqual(after.archive?.row(d)?.releases, [a, b])
+        closeByHand("\(a)-a/release.md")
+        acceptByHand("\(b)-b/release.md")
+        await desk.rescan()
+        after = try await desk.apply(.reopen(number: d))
+        XCTAssertEqual(after.item(d)?.releases, [a])
+        XCTAssertNil(doc("\(b)-b/release.md").value("accepted"))
+    }
+
+    // The header's `also_in` and the index's: read in order, each once,
+    // nothing but positive numbers; one release writes as before.
+    func testTheReleasesOfAHeaderAndARow() throws {
+        var doc = TrackerFormat.parse("---\nrelease: 5\nalso_in: 7, 5, x, 0, 9, 7\n---\n")
+        XCTAssertEqual(doc.releases, [5, 7, 9])
+        XCTAssertEqual(doc.alsoIn, [7, 9])
+        doc.setReleases([9])
+        XCTAssertEqual(doc.value("release"), "9")
+        XCTAssertNil(doc.value("also_in"))
+        doc.setReleases([])
+        XCTAssertNil(doc.value("release"))
+
+        let line = #"{"number":4,"kind":"task","status":"done","title":"t","epic":null,"release":5,"also_in":[7,5,0,9],"path":"4-t","created":null,"closed":null,"commit":"0123456789012345678901234567890123456789"}"#
+        let archive = try XCTUnwrap(TrackerArchive.parse(Data((line + "\n").utf8)))
+        XCTAssertEqual(archive.row(4)?.releases, [5, 7, 9])
+        let written = String(decoding: archive.settingReleases([5, 7], of: 4).rendered(), as: UTF8.self)
+        XCTAssertTrue(written.contains(#""release":5,"path":"4-t","also_in":[7]"#), written)
+        let one = String(decoding: archive.settingReleases([5], of: 4).rendered(), as: UTF8.self)
+        XCTAssertFalse(one.contains("also_in"), one)
+        // One of another shape reads as none: the row stays, in its first.
+        let odd = line.replacingOccurrences(of: #""also_in":[7,5,0,9]"#, with: #""also_in":"7""#)
+        XCTAssertEqual(TrackerArchive.parse(Data((odd + "\n").utf8))?.row(4)?.releases, [5])
     }
 }

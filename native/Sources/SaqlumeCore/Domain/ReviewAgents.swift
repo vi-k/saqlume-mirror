@@ -171,9 +171,25 @@ extension TrackerWorkflow {
     /// the home folder to what runs there. One it names itself warns.
     func withWrites(of base: TrackerWorkflow) -> TrackerWorkflow {
         guard let cycle = cycles[.task] else { return self }
-        let owners = base.cycles[.task]?.reviewAgents.writes
-        var warnings = warnings
-        var stages = cycle.stages
+        let owned = cycle.withWrites(of: base.cycles[.task])
+        var cycles = cycles
+        cycles[.task] = owned.cycle
+        return TrackerWorkflow(
+            version: version, firstThing: firstThing, cycles: cycles, releases: releases,
+            warnings: warnings + owned.warnings, offered: offered, taskLook: taskLook)
+    }
+}
+
+extension TrackerCycle {
+    /// This cycle of a project's file with the folders the same cycle of the
+    /// owner's files below it, [base], lets a reviewer write into, and the
+    /// warnings of the ones it names itself: `TrackerWorkflow.withWrites`
+    /// for the cycle of any type (task 424), whose file may have come with
+    /// somebody else's repository as well.
+    func withWrites(of base: TrackerCycle?) -> (cycle: TrackerCycle, warnings: [TrackerWorkflowIssue]) {
+        let owners = base?.reviewAgents.writes
+        var warnings: [TrackerWorkflowIssue] = []
+        var stages = stages
         for index in stages.indices {
             if let own = stages[index].agents.writes, own != owners {
                 warnings.append(
@@ -188,9 +204,6 @@ extension TrackerWorkflow {
         {
             stages[place].agents.writes = owners
         }
-        var cycles = cycles
-        cycles[.task] = TrackerCycle(stages: stages, events: cycle.events, order: cycle.order)
-        return TrackerWorkflow(
-            version: version, firstThing: firstThing, cycles: cycles, releases: releases, warnings: warnings)
+        return (TrackerCycle(stages: stages, events: events, order: order), warnings)
     }
 }

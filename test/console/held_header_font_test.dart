@@ -86,7 +86,8 @@ HeldTask _held(
   );
   return (
     kind: kind,
-    type: kind == HeldKind.task ? TrackerTaskType.feature : null,
+    type: kind == HeldKind.task ? TrackerTypeKey.feature : null,
+    workflow: null,
     number: number,
     title: title,
     label: '#$number $title',

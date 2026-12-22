@@ -25,6 +25,14 @@ typedef HostRun = Future<ProcessResult> Function(
   List<String> arguments,
 );
 
+/// Starts a program that lives on by itself, as a browser does, in [folder]
+/// when given; throws a [ProcessException] when it cannot.
+typedef HostStart = Future<void> Function(
+  String program,
+  List<String> arguments, {
+  String? folder,
+});
+
 /// How the window opens on Linux ([LinuxHost.windowOpening]): maximized, or
 /// at [width] × [height]; [bound], the room a maximized window had, which
 /// the runner keeps the window inside once the owner takes it out of
@@ -73,6 +81,7 @@ class LinuxHost {
     required this.memory,
     LinuxProcesses? processes,
     HostRun? run,
+    HostStart? start,
     String? windowProgram,
     this.note,
     this.clipboardImage,
@@ -81,6 +90,7 @@ class LinuxHost {
     BannerServer? bannerServer,
   }) : processes = processes ?? LinuxProcesses(),
        _run = run ?? _processRun,
+       _start = start ?? _processStart,
        windowProgram = windowProgram ?? Platform.resolvedExecutable,
        banners = LinuxBanners(
          server: bannerServer ?? const RunnerBannerServer(),
@@ -108,6 +118,7 @@ class LinuxHost {
   final WindowMemoryFile memory;
   final LinuxProcesses processes;
   final HostRun _run;
+  final HostStart _start;
 
   /// The window's own program: what the helper is told to know it by.
   final String windowProgram;
@@ -145,6 +156,17 @@ class LinuxHost {
     String program,
     List<String> arguments,
   ) => Process.run(program, arguments);
+
+  static Future<void> _processStart(
+    String program,
+    List<String> arguments, {
+    String? folder,
+  }) => Process.start(
+    program,
+    arguments,
+    workingDirectory: folder,
+    mode: ProcessStartMode.detached,
+  );
 
   // MARK: Consoles
 
@@ -270,7 +292,8 @@ class LinuxHost {
       }) {
         final file = File(candidate);
         if (!file.existsSync()) continue;
-        return (path: candidate, name: _desktopName(file) ?? id);
+        final name = _desktopEntry(file)['Name'] ?? '';
+        return (path: candidate, name: name.isEmpty ? id : name);
       }
     }
     return null;
@@ -287,7 +310,10 @@ class LinuxHost {
     }
   }
 
-  static String? _desktopName(File file) {
+  /// The keys of the `[Desktop Entry]` of [file], as they are written; none
+  /// when it does not read.
+  static Map<String, String> _desktopEntry(File file) {
+    final entry = <String, String>{};
     try {
       var inEntry = false;
       for (final line in file.readAsLinesSync()) {
@@ -296,17 +322,19 @@ class LinuxHost {
           inEntry = trimmed == '[Desktop Entry]';
           continue;
         }
-        if (inEntry && trimmed.startsWith('Name=')) {
-          final name = trimmed.substring(5).trim();
-          return name.isEmpty ? null : name;
-        }
+        final equals = trimmed.indexOf('=');
+        if (!inEntry || equals <= 0 || trimmed.startsWith('#')) continue;
+        entry.putIfAbsent(
+          trimmed.substring(0, equals).trimRight(),
+          () => trimmed.substring(equals + 1).trimLeft(),
+        );
       }
     } on FileSystemException {
-      return null;
+      return const {};
     } on FormatException {
-      return null;
+      return const {};
     }
-    return null;
+    return entry;
   }
 
   /// The code editors this system has, one per scheme, in the order the
@@ -337,11 +365,143 @@ class LinuxHost {
 
   /// Opens the file at [path] in the browser — the application that answers
   /// an `https` address — whatever its type prefers, with `gio launch`.
-  Future<bool> openInBrowser(String path) async {
+  ///
+  /// At the place [at] in it, `?…#…`, its browser is started from here: both
+  /// `gio launch` and `xdg-open` make a path of a `file:` address and lose
+  /// its parameters and section (task 440). A browser that cannot be started
+  /// so opens the page at its top, as without a place.
+  Future<bool> openInBrowser(String path, {String? at}) async {
     if (!path.startsWith('/')) return false;
     final browser = await _handler('https');
     if (browser == null) return false;
+    if (at != null && await _browseAt(browser.path, path, at)) return true;
     return _ran(('gio', ['launch', browser.path, path]));
+  }
+
+  /// Whether the browser of the `.desktop` file [browser] was started on the
+  /// page at [path], at the place [at] in it.
+  Future<bool> _browseAt(String browser, String path, String at) async {
+    if (!at.startsWith('?') && !at.startsWith('#')) return false;
+    final entry = _desktopEntry(File(browser));
+    if (entry['Terminal'] == 'true') return false;
+    final Uri address;
+    try {
+      address = Uri.parse('${Uri.file(path, windows: false)}$at');
+    } on FormatException {
+      return false;
+    }
+    final command = desktopCommand(
+      entry['Exec'] ?? '',
+      '$address',
+      name: entry['Name'] ?? '',
+      file: browser,
+    );
+    if (command == null) return false;
+    // A shell started elsewhere than in `Path` starts well and finds no
+    // script of its own: nothing would open.
+    final folder = _keyFileText(entry['Path'] ?? '');
+    if (folder.isNotEmpty && !Directory(folder).existsSync()) return false;
+    try {
+      await _start(
+        command.first,
+        command.sublist(1),
+        folder: folder.isEmpty ? null : folder,
+      );
+      return true;
+    } on ProcessException {
+      return false;
+    }
+  }
+
+  /// The program and its arguments that [exec], the `Exec` of a `.desktop`
+  /// file as it is written there, runs on [address]: the freedesktop Desktop
+  /// Entry Specification, «The Exec key». Null when it takes no address,
+  /// `%u` or `%U`, or is not written right. [name] stands for `%c`, and
+  /// [file] for `%k`.
+  static List<String>? desktopCommand(
+    String exec,
+    String address, {
+    String name = '',
+    String file = '',
+  }) {
+    final words = _execWords(_keyFileText(exec));
+    if (words == null) return null;
+    var takesAddress = false;
+    final command = <String>[];
+    for (final word in words) {
+      final said = word.replaceAllMapped(_fieldCode, (match) {
+        switch (match[1]) {
+          case '%':
+            return '%';
+          case 'u' || 'U':
+            takesAddress = true;
+            return address;
+          case 'c':
+            return name;
+          case 'k':
+            return file;
+          // `%i` is an icon, `%f` and `%F` files, the rest is of old.
+          default:
+            return '';
+        }
+      });
+      // A code that stands for nothing is no argument; `""` is one.
+      if (said.isNotEmpty || word.isEmpty) command.add(said);
+    }
+    return takesAddress && command.first.isNotEmpty ? command : null;
+  }
+
+  /// What [value], a `.desktop` file's as it is written there, says.
+  static String _keyFileText(String value) => value.replaceAllMapped(
+    _keyFileEscape,
+    (match) => switch (match[1]) {
+      's' => ' ',
+      'n' => '\n',
+      't' => '\t',
+      'r' => '\r',
+      _ => r'\',
+    },
+  );
+
+  static final _keyFileEscape = RegExp(r'\\([sntr\\])');
+  static final _fieldCode = RegExp('%([%a-zA-Z])');
+
+  /// The words of a command line, its quotes let go, as a shell reads them;
+  /// null when a quote is not closed.
+  static List<String>? _execWords(String line) {
+    final words = <String>[];
+    StringBuffer? word;
+    String? quote;
+    for (var i = 0; i < line.length; i++) {
+      final char = line[i];
+      if (quote != null) {
+        if (char == quote) {
+          quote = null;
+        } else if (char == r'\' &&
+            quote == '"' &&
+            i + 1 < line.length &&
+            r'"`$\'.contains(line[i + 1])) {
+          word!.write(line[++i]);
+        } else {
+          word!.write(char);
+        }
+      } else if (char == ' ' || char == '\t' || char == '\n') {
+        if (word != null) words.add('$word');
+        word = null;
+      } else {
+        word ??= StringBuffer();
+        if (char == '"' || char == "'") {
+          quote = char;
+        } else if (char == r'\' && i + 1 < line.length) {
+          word.write(line[++i]);
+        } else {
+          word.write(char);
+        }
+      }
+    }
+    if (quote != null) return null;
+    if (word != null) words.add('$word');
+    return words;
   }
 
   /// Opens the folder [path] in the file manager, made first if it is not

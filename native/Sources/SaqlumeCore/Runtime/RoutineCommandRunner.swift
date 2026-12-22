@@ -75,8 +75,13 @@ final class RoutineCommandRunner: Sendable {
     }
 
     static func folder(in root: String, project: String, owner: String) -> String {
-        let digest = SHA256.hash(data: Data(project.utf8)).map { String(format: "%02x", $0) }.joined()
-        return root + "/" + digest.prefix(16) + "/\(owner)"
+        root + "/" + projectDigest(project) + "/\(owner)"
+    }
+
+    /// The 16 hex digits that tell [project] apart in the logs' folder, and
+    /// in a Linux run's scope (task 397).
+    static func projectDigest(_ project: String) -> String {
+        String(SHA256.hash(data: Data(project.utf8)).map { String(format: "%02x", $0) }.joined().prefix(16))
     }
 
     /// The task's folder under [formerRoot]; nil with none.

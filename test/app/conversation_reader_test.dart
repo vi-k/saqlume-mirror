@@ -214,4 +214,103 @@ void main() {
     // b went, the one read longest ago.
     expect(texts(await read.read('b')), ['0']);
   });
+
+  // Task 405: codex's pictures come in an entry of their own, read after
+  // their prompt, which names it by its place.
+  group('the pictures of a prompt', () {
+    Map<String, Object?> prompt(String text, {List<Object?>? pictures}) => {
+      'kind': 'prompt',
+      'text': text,
+      'at': '2026-12-21T10:00:00Z',
+      'pictures': ?pictures,
+    };
+    Map<String, Object?> put(int of, List<Object?> pictures) => {
+      'kind': 'pictures',
+      'text': '',
+      'at': '2026-12-21T10:00:01Z',
+      'of': of,
+      'pictures': pictures,
+    };
+    List<List<String>> pictures(List<ConversationEntry>? entries) => [
+      for (final entry in entries!) entry.pictures,
+    ];
+
+    test(
+      'a prompt keeps its own; paths that are not whole are left out',
+      () async {
+        final read = reader();
+        answers.add({
+          ...slice([], from: 0),
+          'entries': [
+            prompt('вот', pictures: ['/a/1.png', 'b.png', 7]),
+            prompt('ещё'),
+          ],
+        });
+        expect(pictures(await read.read('claude:a')), [
+          ['/a/1.png'],
+          <String>[],
+        ]);
+      },
+    );
+
+    test('are put to the prompt they name, read on the next page', () async {
+      final read = reader();
+      answers.add({
+        ...slice([], from: 0),
+        'entries': [prompt('раз'), entry(1), prompt('два')],
+      });
+      expect(pictures(await read.read('codex:a')), [
+        <String>[],
+        <String>[],
+        <String>[],
+      ]);
+      answers.add({
+        ...slice([], from: 3),
+        'entries': [
+          put(2, ['/p/2.png']),
+          put(0, ['/p/0.png']),
+          put(1, ['/p/answer.png']),
+        ],
+      });
+      final read2 = await read.read('codex:a');
+      expect(texts(read2), [
+        'раз',
+        '1',
+        'два',
+      ], reason: 'an entry of pictures is shown as none');
+      expect(pictures(read2), [
+        ['/p/0.png'],
+        <String>[],
+        ['/p/2.png'],
+      ]);
+      // Read on, they stay put.
+      answers.add(slice([5], from: 6));
+      expect(pictures(await read.read('codex:a')), [
+        ['/p/0.png'],
+        <String>[],
+        ['/p/2.png'],
+        <String>[],
+      ]);
+    });
+
+    test('naming a prompt gone past the most show nothing', () async {
+      final read = reader();
+      answers.add({
+        ...slice([], from: 100, dropped: 100),
+        'entries': [
+          prompt('раз'),
+          put(99, ['/p/x.png']),
+        ],
+      });
+      expect(pictures(await read.read('codex:a')), [<String>[]]);
+    });
+
+    test('are no part of what the entry is', () {
+      final at = DateTime.utc(2026, 12, 21);
+      const words = ConversationEntryKind.prompt;
+      final bare = ConversationEntry(kind: words, text: 'вот', at: at);
+      expect(bare.withPictures(['/p.png']), bare);
+      expect(bare.withPictures(['/p.png']).hashCode, bare.hashCode);
+    });
+  });
 }

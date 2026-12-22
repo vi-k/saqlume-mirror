@@ -7,6 +7,12 @@ import Foundation
 struct TrackerWorkflowOverlay: Equatable, Sendable {
     /// The parse-time problems only; composing adds its own to the result.
     let warnings: [TrackerWorkflowIssue]
+    /// The list of types its task heading names (`# Задача {types: …}`,
+    /// task 424), which stands over the base's; nil without one.
+    let offered: [TrackerTypeKey]?
+    /// The sign and colour its task heading names (task 424), nil without
+    /// either: the feature's when this file is the feature's of its level.
+    let taskLook: TrackerTypeHeader?
 
     fileprivate let firstThing: String
     fileprivate let releases: TrackerReleases?
@@ -116,6 +122,8 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
 
         var cycles: [TrackerCycleKind: Cycle] = [:]
         var releases: TrackerReleases?
+        var offered: [TrackerTypeKey]?
+        var taskLook: TrackerTypeHeader?
         var current: (kind: TrackerCycleKind, cycle: Cycle)?
         var skipping = false
 
@@ -133,6 +141,10 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                     return fail(heading.line, TrackerWorkflowReading.describedTwice(kind))
                 }
                 if let mode = named.releases { releases = mode }
+                if kind == .task {
+                    offered = named.offered
+                    taskLook = named.look
+                }
                 current = (kind, Cycle(line: heading.line))
                 TrackerWorkflowReading.warnTypeSectionsInCycle(heading, warn: warn)
                 continue
@@ -208,8 +220,18 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
 
         return .success(
             TrackerWorkflowOverlay(
-                warnings: warnings, firstThing: TrackerWorkflowScan.joined(scan.preamble),
+                warnings: warnings, offered: offered, taskLook: taskLook,
+                firstThing: TrackerWorkflowScan.joined(scan.preamble),
                 releases: releases, cycles: cycles))
+    }
+
+    /// This addition with [more] parse-time problems among its own, in the
+    /// order of their lines: a type's file says those of its header
+    /// (`TrackerTypeFile`, task 424).
+    func warning(_ more: [TrackerWorkflowIssue]) -> TrackerWorkflowOverlay {
+        TrackerWorkflowOverlay(
+            warnings: TrackerWorkflowIssue.byLine(warnings + more), offered: offered, taskLook: taskLook,
+            firstThing: firstThing, releases: releases, cycles: cycles)
     }
 
     // MARK: - Composing
@@ -223,39 +245,9 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         var warnings = self.warnings
         var composed: [TrackerCycleKind: TrackerCycle] = [:]
         for kind in [TrackerCycleKind.task, .epic, .release] {
-            let over = cycles[kind]
-            switch (over, base.cycles[kind]) {
-            case (nil, nil):
-                continue
-            case (nil, let existing?):
-                composed[kind] = TrackerCycle(
-                    stages: existing.stages.map { $0.moved(to: 1) }, events: existing.events)
-            case (let over?, let existing?):
-                var builder = Builder(
-                    kind: kind, line: over.line,
-                    stages: existing.stages.map { $0.moved(to: over.line) },
-                    events: existing.events)
-                if let issue = builder.applyExisting(over, warnings: &warnings) {
-                    return .failure(issue)
-                }
-                switch builder.finished() {
-                case .success(let cycle): composed[kind] = cycle
-                case .failure(let issue): return .failure(issue)
-                }
-            case (let over?, nil):
-                // Only skeleton sections left: the base has no such cycle, and
-                // the addition adds none.
-                if over.sections.allSatisfy(\.isEmpty) && over.events.allSatisfy(\.isEmpty) {
-                    continue
-                }
-                var builder = Builder(kind: kind, line: over.line, stages: [], events: [:])
-                if let issue = builder.applyWhole(over, warnings: &warnings) {
-                    return .failure(issue)
-                }
-                switch builder.finished() {
-                case .success(let cycle): composed[kind] = cycle
-                case .failure(let issue): return .failure(issue)
-                }
+            switch compose(kind, over: base.cycles[kind], warnings: &warnings) {
+            case .success(let cycle): composed[kind] = cycle
+            case .failure(let issue): return .failure(issue)
             }
         }
 
@@ -271,7 +263,74 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
             TrackerWorkflow(
                 version: base.version,
                 firstThing: Self.append(base.firstThing, firstThing),
-                cycles: composed, releases: mode, warnings: warnings))
+                cycles: composed, releases: mode, warnings: warnings,
+                offered: offered ?? base.offered, taskLook: taskLook.map { $0.over(base.taskLook) } ?? base.taskLook))
+    }
+
+    /// The task cycle of this addition laid over [base], with the
+    /// addition's warnings, or the first rule the result breaks: what a
+    /// type's file over another, or the task cycle of a workflow file over
+    /// the feature below it, gives (task 424). The other cycles are not
+    /// looked at.
+    func taskCycle(over base: TrackerCycle?)
+        -> Result<(cycle: TrackerCycle?, warnings: [TrackerWorkflowIssue]), TrackerWorkflowIssue>
+    {
+        var warnings = self.warnings
+        return compose(.task, over: base, warnings: &warnings).map { ($0, warnings) }
+    }
+
+    /// Whether the task cycle has a section of a stage or of an event, a
+    /// skeleton one too: then the task heading of a workflow file is the
+    /// feature's file of its level (task 424), and its `types` tag alone
+    /// does not make it one.
+    var hasTaskSections: Bool {
+        guard let task = cycles[.task] else { return false }
+        return !task.sections.isEmpty || !task.events.isEmpty
+    }
+
+    /// The type keys the task cycle's sections name, by `except` and by
+    /// `### … {type: …}`, each with its section's line, in the order of
+    /// lines: the build of the project's types warns of those no type of
+    /// the project has (task 424).
+    var typeKeys: [(line: Int, key: TrackerTypeKey)] {
+        (cycles[.task]?.sections ?? []).flatMap { section in
+            Set((section.except ?? []).union(section.typeTexts.keys)).sorted { $0.rawValue < $1.rawValue }
+                .map { (section.line, $0) }
+        }
+    }
+
+    /// The cycle of [kind] with the addition's sections over [existing],
+    /// nil when neither has one, or the first rule the result breaks.
+    private func compose(
+        _ kind: TrackerCycleKind, over existing: TrackerCycle?, warnings: inout [TrackerWorkflowIssue]
+    ) -> Result<TrackerCycle?, TrackerWorkflowIssue> {
+        switch (cycles[kind], existing) {
+        case (nil, nil):
+            return .success(nil)
+        case (nil, let existing?):
+            return .success(
+                TrackerCycle(stages: existing.stages.map { $0.moved(to: 1) }, events: existing.events))
+        case (let over?, let existing?):
+            var builder = Builder(
+                kind: kind, line: over.line,
+                stages: existing.stages.map { $0.moved(to: over.line) },
+                events: existing.events)
+            if let issue = builder.applyExisting(over, warnings: &warnings) {
+                return .failure(issue)
+            }
+            return builder.finished().map { $0 }
+        case (let over?, nil):
+            // Only skeleton sections left: the base has no such cycle, and
+            // the addition adds none.
+            if over.sections.allSatisfy(\.isEmpty) && over.events.allSatisfy(\.isEmpty) {
+                return .success(nil)
+            }
+            var builder = Builder(kind: kind, line: over.line, stages: [], events: [:])
+            if let issue = builder.applyWhole(over, warnings: &warnings) {
+                return .failure(issue)
+            }
+            return builder.finished().map { $0 }
+        }
     }
 
     /// Own text goes after the base's through an empty line; an empty side
@@ -534,7 +593,19 @@ enum TrackerWorkflowDocument: Equatable, Sendable {
             return (TrackerWorkflow.parse(text).map(TrackerWorkflowDocument.full), false)
         }
         let scan = TrackerWorkflowScan(text)
-        if scan.mark == .extends {
+        if case .extends(let key) = scan.mark {
+            // The base a key names is a type's (task 424): a workflow file
+            // lies over what is below it alone.
+            if let key {
+                return (
+                    .failure(
+                        TrackerWorkflowIssue(
+                            line: 1,
+                            message:
+                                "The file extends the type \(key); a type's base is named in the type's own file alone.")),
+                    true
+                )
+            }
             return (
                 TrackerWorkflowOverlay.parse(text, scan: scan).map(TrackerWorkflowDocument.overlay),
                 true

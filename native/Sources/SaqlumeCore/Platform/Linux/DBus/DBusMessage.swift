@@ -2,8 +2,9 @@
 import Foundation
 
 /// A value on the D-Bus wire (task 109): the basic types, arrays,
-/// dictionaries (arrays of entries), structures and variants. No Unix
-/// descriptors: nothing Saqlume asks of the bus passes one.
+/// dictionaries (arrays of entries), structures and variants, and Unix
+/// descriptors by their place among the message's (task 113: logind hands
+/// its inhibitor over as one).
 indirect enum DBusValue: Equatable, Sendable {
     case byte(UInt8)
     case boolean(Bool)
@@ -15,6 +16,8 @@ indirect enum DBusValue: Equatable, Sendable {
     case uint64(UInt64)
     case double(Double)
     case string(String)
+    /// The descriptor at this index of the message's `descriptors` (`h`).
+    case unixDescriptor(UInt32)
     case objectPath(String)
     case signature(String)
     case variant(DBusValue)
@@ -35,6 +38,7 @@ indirect enum DBusValue: Equatable, Sendable {
         case .uint64: "t"
         case .double: "d"
         case .string: "s"
+        case .unixDescriptor: "h"
         case .objectPath: "o"
         case .signature: "g"
         case .variant: "v"
@@ -58,6 +62,15 @@ indirect enum DBusValue: Equatable, Sendable {
         switch self {
         case let .uint32(number): number
         case let .variant(inner): inner.uint32
+        default: nil
+        }
+    }
+
+    /// The index of an `h` among the message's descriptors.
+    var descriptorIndex: UInt32? {
+        switch self {
+        case let .unixDescriptor(index): index
+        case let .variant(inner): inner.descriptorIndex
         default: nil
         }
     }
@@ -104,7 +117,7 @@ indirect enum DBusValue: Equatable, Sendable {
 }
 
 enum DBusError: Error, Equatable, Sendable, LocalizedError {
-    /// No session bus to be found: neither the address nor the runtime folder.
+    /// No bus to be found: neither the address nor the usual socket.
     case noBus
     case authenticationRefused(String)
     case disconnected
@@ -112,15 +125,18 @@ enum DBusError: Error, Equatable, Sendable, LocalizedError {
     case malformed(String)
     /// The other end answered with an error.
     case remote(name: String, message: String?)
+    /// The bus did not agree to pass descriptors, and the call answers one.
+    case noDescriptors
 
     var errorDescription: String? {
         switch self {
-        case .noBus: "There is no D-Bus session bus."
-        case let .authenticationRefused(line): "The session bus refused this process: \(line)"
-        case .disconnected: "The session bus connection closed."
-        case .timedOut: "The session bus did not answer in time."
+        case .noBus: "There is no D-Bus bus to connect to."
+        case let .authenticationRefused(line): "The D-Bus bus refused this process: \(line)"
+        case .disconnected: "The D-Bus connection closed."
+        case .timedOut: "The D-Bus bus did not answer in time."
         case let .malformed(what): "A D-Bus message could not be read: \(what)"
         case let .remote(name, message): message.map { "\(name): \($0)" } ?? name
+        case .noDescriptors: "The D-Bus bus does not pass file descriptors."
         }
     }
 }
@@ -177,6 +193,7 @@ struct DBusWriter {
         case let .uint64(number): put(number)
         case let .double(number): put(number.bitPattern)
         case let .string(text), let .objectPath(text): try putText(text)
+        case let .unixDescriptor(index): put(index)
         case let .signature(text): try putSignature(text)
         case let .variant(inner):
             try putSignature(inner.signature)
@@ -311,6 +328,7 @@ struct DBusReader {
         case UInt8(ascii: "t"): return .uint64(try integer(UInt64.self))
         case UInt8(ascii: "d"): return .double(Double(bitPattern: try integer(UInt64.self)))
         case UInt8(ascii: "s"): return .string(try text())
+        case UInt8(ascii: "h"): return .unixDescriptor(try integer(UInt32.self))
         case UInt8(ascii: "o"): return .objectPath(try text())
         case UInt8(ascii: "g"): return .signature(try signatureText())
         case UInt8(ascii: "v"):
@@ -387,6 +405,12 @@ struct DBusMessage: Equatable, Sendable {
     var destination: String?
     var sender: String?
     var body: [DBusValue] = []
+    /// The descriptors that came with the message, or go with it: the
+    /// receiver's to close.
+    var descriptors: [Int32] = []
+    /// How many descriptors the header (`UNIX_FDS`) says came with the
+    /// message; the connection gives it as many of those the socket passed.
+    var descriptorCount: UInt32 = 0
 
     static func call(
         destination: String, path: String, interface: String, member: String, body: [DBusValue] = []
@@ -412,6 +436,7 @@ struct DBusMessage: Equatable, Sendable {
         field(6, destination.map(DBusValue.string))
         field(7, sender.map(DBusValue.string))
         field(8, signature.isEmpty ? nil : .signature(signature))
+        field(9, descriptors.isEmpty ? nil : .uint32(UInt32(descriptors.count)))
 
         var writer = DBusWriter()
         try writer.write(.byte(UInt8(ascii: "l")))
@@ -469,6 +494,7 @@ struct DBusMessage: Equatable, Sendable {
             case 6: message.destination = value.string
             case 7: message.sender = value.string
             case 8: signature = value.string ?? ""
+            case 9: message.descriptorCount = value.uint32 ?? 0
             default: continue
             }
         }

@@ -57,6 +57,19 @@ void main() {
       'В выпуске ещё есть несделанные задачи. Закончи их или перенеси '
       'в другой выпуск. Подробности: #14, #15',
     );
+    // A move the window sent with no release to leave, its picture of the
+    // task stale: the releases it is in (task 420).
+    expect(
+      said(
+        ru,
+        'tracker_release_ambiguous',
+        'Task 7 is in more than one release: #3, #4. Say which one it leaves '
+            'with from, or add it to another one beside them with add: true.',
+      ),
+      'Задача стоит в нескольких выпусках, и не сказано, из какого её '
+      'вынуть. Посмотри на задачу ещё раз и выбери выпуск в её меню. '
+      'Подробности: #3, #4',
+    );
     expect(
       said(
         ru,

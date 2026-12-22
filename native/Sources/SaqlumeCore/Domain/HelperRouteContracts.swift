@@ -683,8 +683,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A closed routine, read from its snapshot (task 426).
     case trackerArchivedRoutine(project: String, key: RoutineKey)
     /// The analytics of the project's tracker over a period (task 269):
-    /// the last `days` (all time when nil), or `since` a change.
-    case trackerAnalytics(project: String, asked: TrackerAnalyticsAsked)
+    /// the last `days` (all time when nil), or `since` a change; with
+    /// `type`, of the tasks of that type alone, by its cycle (task 424).
+    case trackerAnalytics(project: String, asked: TrackerAnalyticsAsked, type: TrackerTypeKey? = nil)
     /// The window printed the events `ids` of a project's tracker into
     /// their holders' consoles, as a change's answer gave them: the helper
     /// does not tell them itself. Refused to any caller but the window.
@@ -829,7 +830,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// `move_task {task, release}`: a session moves task `task`, live or
     /// done in the archive, into open release `release`, nil for out of
     /// any (`0` on the wire) (task 419).
-    case moveToRelease(task: Int, release: Int?)
+    case moveToRelease(task: Int, release: Int?, from: Int? = nil, add: Bool = false)
     /// A session gives task or epic `target` the request `text`, for the
     /// reason `reason`, one line (task 155).
     case setRequest(TrackerTarget, text: String, reason: String)
@@ -1073,6 +1074,18 @@ enum TrackerWorkflowAction: Equatable, Sendable {
     /// or the return let go (`dismiss_return`): task 103. The project's
     /// `.tracker/workflow.md` is made as an addition when there is none.
     case stageNote(TrackerWorkflowNotes.Action, stage: String, key: TrackerWorkflowNotes.Key, text: String?)
+    /// The owner's «New type…» (task 424, step 8 of
+    /// `docs/records/2026-12-21-types-in-own-files-plan.md`): the project's
+    /// `.tracker/types/<key>.md`, its key the slug of [name], from nothing
+    /// or over the type [base], with the sign of the set [sign] or the
+    /// owner's own icon, the file at the absolute path [icon] copied in
+    /// beside it, and [colour]; the key goes last into the project's list.
+    case newType(name: String, base: TrackerTypeKey?, sign: String?, colour: String?, icon: String?)
+    /// The owner's «Sign and colour…» of the type [key]: the `sign` and
+    /// `colour` of the heading of the project's file of it, made as an
+    /// addition when there is none; nil takes a tag away. [icon] as in
+    /// `newType`.
+    case typeLook(key: TrackerTypeKey, sign: String?, colour: String?, icon: String?)
 }
 
 /// Which workflow file `replace_with_standard` writes over.

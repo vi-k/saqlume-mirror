@@ -402,6 +402,7 @@ final class DaemonFixture: @unchecked Sendable {
                 makeSleepController(events)
             },
             batteryReading: { [battery] in battery.read() },
+            batteryUnreadable: { [battery] in battery.unreadable },
             lowPowerMode: { [lowPowerMode] in lowPowerMode },
             clamshellState: clamshell,
             lidDisplayReading: { [lidDisplayState] in lidDisplayState },
@@ -860,6 +861,13 @@ final class FixtureProcessProvider: ProcessProviding, @unchecked Sendable {
 final class FixtureBattery: @unchecked Sendable {
     private let lock = NSLock()
     private var reading: BatteryReading?
+    private var cannotRead = false
+
+    /// A battery listed whose charge would not open (Linux, task 113).
+    var unreadable: Bool {
+        get { lock.withLock { cannotRead } }
+        set { lock.withLock { cannotRead = newValue } }
+    }
 
     /// - Parameter reading: `nil` is a Mac with no battery, or one whose source
     ///   would not answer.
@@ -960,6 +968,36 @@ final class FixtureClamshell: ClamshellStateReading, @unchecked Sendable {
 final class RecordingSleepController: SleepControlling, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [SleepIntent] = []
+    private var stood: Bool?
+
+    /// What the controller says of the hold at the last sleep, as logind
+    /// would on Linux (task 113); `nil`, the Mac's, by default.
+    var holdStoodAtLastSleep: Bool? {
+        get { lock.withLock { stood } }
+        set { lock.withLock { stood = newValue } }
+    }
+
+    func holdStoodAtSleep(since moment: Date) -> Bool? { holdStoodAtLastSleep }
+
+    /// What the holder says of its last release (Linux, task 113).
+    var releaseSleeps: Bool? {
+        get { lock.withLock { sleeps } }
+        set { lock.withLock { sleeps = newValue } }
+    }
+    private var sleeps: Bool?
+
+    /// The holder's word on a hold firm by itself, and on whether a shut
+    /// lid nobody holds sleeps (Linux, task 113).
+    var lidHoldFirmAlone: Bool {
+        get { lock.withLock { firmAlone } }
+        set { lock.withLock { firmAlone = newValue } }
+    }
+    private var firmAlone = false
+    var closedLidSleeps: Bool? {
+        get { lock.withLock { shutSleeps } }
+        set { lock.withLock { shutSleeps = newValue } }
+    }
+    private var shutSleeps: Bool?
 
     var intents: [SleepIntent] { lock.withLock { stored } }
 
@@ -970,7 +1008,8 @@ final class RecordingSleepController: SleepControlling, @unchecked Sendable {
             isHoldingLid: intent.holdLid,
             lidRefusal: intent.lidRefusal,
             releasePending: false,
-            lastError: nil
+            lastError: nil,
+            lidReleaseSleeps: releaseSleeps
         )
     }
 }
@@ -1432,6 +1471,11 @@ final class FixtureOwnerCommands: OwnerShellCommandReading, @unchecked Sendable 
         }
     }
 
+    /// The conversation's file of the session says [said].
+    func wrote(_ said: ConversationSaid, vendor: AgentVendor, sessionID: String) {
+        lock.withLock { waiting["\(vendor.rawValue):\(sessionID)", default: []].append(said) }
+    }
+
     func newSaid(
         vendor: AgentVendor, sessionID: String, after floor: Date?, turn: TurnMoment, atEvent: Bool
     ) -> [ConversationSaid] {
@@ -1439,7 +1483,14 @@ final class FixtureOwnerCommands: OwnerShellCommandReading, @unchecked Sendable 
             turns.append(turn)
             atEvents.append(atEvent)
             let said = waiting.removeValue(forKey: "\(vendor.rawValue):\(sessionID)") ?? []
-            return said.filter { said in floor.map { said.at > $0 } ?? true }
+            // Pictures pass the floor, said early, as the reader has them.
+            return said.compactMap { said in
+                guard let floor, said.at <= floor else { return said }
+                guard said.kind == .pictures else { return nil }
+                var early = said
+                early.early = true
+                return early
+            }
         }
     }
 }

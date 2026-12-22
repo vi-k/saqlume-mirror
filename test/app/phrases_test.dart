@@ -7,6 +7,8 @@ import 'package:saqlume/core/model/host_sample.dart';
 import 'package:saqlume/core/model/incident.dart';
 import 'package:saqlume/core/model/rule_catalogue.dart';
 import 'package:saqlume/core/model/rule_reason.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/platform_keys.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 
 /// The panel builds an incident's sentence out of the reason and the facts, the
@@ -249,6 +251,50 @@ void main() {
     expect(
       incidentSentence(ru, charger, charge, 'stored'),
       'Mac снова на зарядке, заряд 9%',
+    );
+  });
+
+  /// Task 113: on Linux the lid is the laptop's, and a release says
+  /// whether the laptop will sleep, as the helper said it.
+  test('on Linux a release says whether the laptop sleeps', () {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    final charge = [
+      RuleMeasurement(
+        subject: RuleMeasurementSubject.batteryCharge,
+        unit: RuleThresholdUnit.percentOfCharge,
+        number: 19,
+      ),
+    ];
+    String said(RuleReasonCode code, bool? sleeps, [AppLocalizations? words]) =>
+        incidentSentence(
+          words ?? ru,
+          RuleReason(code: code, sleeps: sleeps),
+          charge,
+          'stored',
+        );
+    expect(
+      said(RuleReasonCode.lidHoldReleasedOnBattery, true),
+      'Отпустил крышку: заряд 19%. Ноутбук уснёт',
+    );
+    expect(
+      said(RuleReasonCode.lidHoldReleasedOnBattery, false),
+      'Отпустил крышку: заряд 19%. Сам ноутбук не уснёт, '
+      'так велят настройки питания Plasma',
+    );
+    expect(
+      said(RuleReasonCode.lidHoldReleasedOnHeat, false, en),
+      'Let the lid go: the laptop got too hot. '
+      'It will not sleep by itself, as Plasma\'s power settings say',
+    );
+    expect(
+      said(RuleReasonCode.lidHoldReleasedOnTime, null),
+      'Отпустил крышку: время под закрытой крышкой вышло. Ноутбук уснёт',
+    );
+    debugKeysSystem = PlacesSystem.macos;
+    expect(
+      said(RuleReasonCode.lidHoldReleasedOnTime, null),
+      'Отпустил крышку: время под закрытой крышкой вышло. Mac уснёт',
     );
   });
 

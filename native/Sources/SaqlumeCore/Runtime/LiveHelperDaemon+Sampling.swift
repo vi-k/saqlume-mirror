@@ -2631,6 +2631,12 @@ extension LiveHelperDaemon {
             return nil
         }
         sleepEpisode.lastSleepEndedAt = monotonic
+        // Whether the hold stood as the machine went down, by the system's own
+        // word where it gives one (logind's `PrepareForSleep`, task 113):
+        // the previous cycle's state misses a release that came between, as
+        // the debounced one after the agents finish does, and the sleep
+        // Saqlume itself asked for then reads as a hold broken.
+        let holdWasStanding = sleepController?.holdStoodAtSleep(since: previous.wall) ?? previous.holdStanding
         // Asked at every sleep, however short, and remembered: the sleep the
         // lid causes is the first of the episode and the one too short to
         // report. `nil` from a registry that would not answer is not a claim
@@ -2641,13 +2647,13 @@ extension LiveHelperDaemon {
         }
 
         guard slept > Self.shortestSleepWorthTelling else { return nil }
-        if previous.holdStanding {
+        if holdWasStanding {
             guard !sleepEpisode.breakWasTold else { return nil }
             sleepEpisode.breakWasTold = true
         }
         return SleepGapRuleInput(
             seconds: slept,
-            holdWasStanding: previous.holdStanding,
+            holdWasStanding: holdWasStanding,
             kernelBlamedTheLid: sleepEpisode.kernelBlamedTheLid
         )
     }

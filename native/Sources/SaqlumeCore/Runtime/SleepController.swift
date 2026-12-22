@@ -17,6 +17,16 @@ struct SleepState: Codable, Equatable, Sendable {
     let lidHoldFirmness: LidHoldFirmness?
     let releasePending: Bool
     let lastError: String?
+    /// Whether this machine has a lid there is a hold for (task 113): on
+    /// Linux a lid UPower watches and Plasma's power management to act on
+    /// it. Absent where the holder does not say, as the Mac's does not; the
+    /// window then goes by the platform.
+    let lidPresent: Bool?
+    /// Whether the last release under a shut lid was to put the machine to
+    /// sleep (Linux, task 113): Plasma leaves a lid alone at an external
+    /// screen, and the release then says the machine will not sleep by
+    /// itself. Absent with none, and on the Mac.
+    let lidReleaseSleeps: Bool?
 
     init(
         isPreventingSystemSleep: Bool,
@@ -24,7 +34,9 @@ struct SleepState: Codable, Equatable, Sendable {
         lidRefusal: LidRefusal? = .notEnabled,
         lidHoldFirmness: LidHoldFirmness? = nil,
         releasePending: Bool,
-        lastError: String?
+        lastError: String?,
+        lidPresent: Bool? = nil,
+        lidReleaseSleeps: Bool? = nil
     ) {
         self.isPreventingSystemSleep = isPreventingSystemSleep
         self.isHoldingLid = isHoldingLid
@@ -32,6 +44,8 @@ struct SleepState: Codable, Equatable, Sendable {
         self.lidHoldFirmness = lidHoldFirmness
         self.releasePending = releasePending
         self.lastError = lastError
+        self.lidPresent = lidPresent
+        self.lidReleaseSleeps = lidReleaseSleeps
     }
 
     /// A Mac nothing is being done to.
@@ -67,6 +81,27 @@ enum LidHoldFirmness: String, Codable, Equatable, Sendable {
 
 protocol SleepControlling: Sendable {
     func apply(intent: SleepIntent) throws -> SleepState
+    /// Puts everything down as the helper stops: unlike a release the
+    /// decision asked for, it is no word on the lid (task 113), so a holder
+    /// that acts on a release leaves the next helper to decide.
+    func stop()
+    /// Whether the lid hold stood when the system last announced sleep
+    /// since `moment`, by the system's own word (logind's, task 113); `nil`
+    /// where nobody announces it, the Mac, or nothing was announced.
+    func holdStoodAtSleep(since moment: Date) -> Bool?
+    /// Whether the lid hold here is firm by itself, so the charger never
+    /// breaks it (`ClamshellHolding.isFirmAlone`); false on the Mac.
+    var lidHoldFirmAlone: Bool { get }
+    /// Whether a shut lid nobody holds puts this machine to sleep; `nil`
+    /// where the holder does not say, which is yes: the Mac's (task 113).
+    var closedLidSleeps: Bool? { get }
+}
+
+extension SleepControlling {
+    func stop() { _ = try? apply(intent: .none) }
+    func holdStoodAtSleep(since moment: Date) -> Bool? { nil }
+    var lidHoldFirmAlone: Bool { false }
+    var closedLidSleeps: Bool? { nil }
 }
 
 /// Which of the two assertions is meant.
@@ -110,6 +145,33 @@ protocol SleepAssertionManaging: Sendable {
 protocol ClamshellHolding: Sendable {
     func hold() throws
     func release() throws
+    /// Puts the hold down as the helper stops rather than on the decision's
+    /// word (task 113): Linux's holder puts a shut machine to sleep on a
+    /// release and must not on a stop. The same as `release` elsewhere.
+    func relinquish() throws
+    /// Whether the hold is firm by itself, with no privileged flag beside
+    /// it: logind's inhibitor counts its holders and nobody else can take it
+    /// away (task 113), where the Mac's bit is cleared by the system.
+    var isFirmAlone: Bool { get }
+    /// Whether there is a lid to hold here; `nil` where the holder does
+    /// not say (`SleepState.lidPresent`).
+    var lidPresent: Bool? { get }
+    /// Whether the last release under a shut lid put the machine to sleep
+    /// (`SleepState.lidReleaseSleeps`).
+    var releaseSleeps: Bool? { get }
+    /// `SleepControlling.holdStoodAtSleep`.
+    func holdStoodAtSleep(since moment: Date) -> Bool?
+    /// `SleepControlling.closedLidSleeps`.
+    var closedLidSleeps: Bool? { get }
+}
+
+extension ClamshellHolding {
+    func relinquish() throws { try release() }
+    var isFirmAlone: Bool { false }
+    var lidPresent: Bool? { nil }
+    var releaseSleeps: Bool? { nil }
+    func holdStoodAtSleep(since moment: Date) -> Bool? { nil }
+    var closedLidSleeps: Bool? { nil }
 }
 
 /// Whether the lid is shut.
@@ -243,7 +305,7 @@ final class SleepController: SleepControlling, @unchecked Sendable {
         // it when the holder dies, and there is no crash path that could. The
         // orderly exit is the only chance there is to put it down.
         if lidNeedsRelease {
-            try? clamshell?.release()
+            try? clamshell?.relinquish()
         }
         if lidNeedsRelease || flagNeedsLowering {
             // The flag outlives the process even harder than the bit does: it
@@ -375,7 +437,8 @@ final class SleepController: SleepControlling, @unchecked Sendable {
         // No privileged half at all: a copy of the helper, which may not touch a
         // machine-wide flag. Reported as the missing grant it amounts to; a copy
         // has no panel of its own to mislead.
-        guard let flag else { return (.fragileNoGrant, nil) }
+        // A hold firm by itself needs none (logind's, task 113).
+        guard let flag else { return (clamshell?.isFirmAlone == true ? .firm : .fragileNoGrant, nil) }
         do {
             try flag.raise()
             return (.firm, nil)
@@ -400,7 +463,25 @@ final class SleepController: SleepControlling, @unchecked Sendable {
         }
     }
 
-    private func releaseLidIfPresent(refusal: LidRefusal?) {
+    func holdStoodAtSleep(since moment: Date) -> Bool? {
+        clamshell?.holdStoodAtSleep(since: moment)
+    }
+
+    var lidHoldFirmAlone: Bool { clamshell?.isFirmAlone ?? false }
+
+    var closedLidSleeps: Bool? { clamshell?.closedLidSleeps }
+
+    /// Everything down as the helper stops: the release of `.none` at once,
+    /// with the lid relinquished rather than released (task 113).
+    func stop() {
+        lock.withLock {
+            cancelPendingRelease()
+            releaseAssertionIfPresent()
+            releaseLidIfPresent(refusal: SleepIntent.none.lidRefusal, stopping: true)
+        }
+    }
+
+    private func releaseLidIfPresent(refusal: LidRefusal?, stopping: Bool = false) {
         lidRefusal = refusal
         // The latest hold may have failed with a previous timer still running.
         // Before the first decision, also clear any hold a dead helper left.
@@ -417,7 +498,11 @@ final class SleepController: SleepControlling, @unchecked Sendable {
         hasSettledTheLid = true
         lidNeedsRelease = true
         do {
-            try clamshell?.release()
+            if stopping {
+                try clamshell?.relinquish()
+            } else {
+                try clamshell?.release()
+            }
             isHoldingLid = false
             lidNeedsRelease = false
         } catch {
@@ -494,7 +579,9 @@ final class SleepController: SleepControlling, @unchecked Sendable {
             lidRefusal: isHoldingLid ? nil : lidRefusal,
             lidHoldFirmness: isHoldingLid ? lidHoldFirmness : nil,
             releasePending: releaseCancellation != nil,
-            lastError: lastError
+            lastError: lastError,
+            lidPresent: clamshell?.lidPresent,
+            lidReleaseSleeps: clamshell?.releaseSleeps
         )
     }
 }

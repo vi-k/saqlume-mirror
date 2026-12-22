@@ -95,8 +95,12 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// acceptance of the gate is still open there (task 231, Б1, and its
     /// first review, finding 8). Nil otherwise, which the wire leaves out.
     var resumedWait: Int? = nil
-    /// The number of the release a task is in (the header's `release`).
+    /// The number of the release a task is in (the header's `release`),
+    /// its first one.
     var release: Int? = nil
+    /// The other releases the task is in (the header's `also_in`, task
+    /// 420), in order; nil for none, which the wire leaves out.
+    var alsoIn: [Int]? = nil
     /// Whether a release is the next one (the header's `next`).
     var next = false
     /// The number of the release a task was found in (the header's
@@ -151,7 +155,7 @@ struct TrackerItem: Equatable, Sendable, Codable {
         case number, folder, isEpic, epic, title, status, order, created, closed, entries
         case images, headerBroken, duplicate, session, mode, tags, type
         case stage, entered, skipped, accepted, heard, atGate, marked, waitSince, resumedWait
-        case isRelease, release, next, foundIn, waits, woke, offers, stamp, limits
+        case isRelease, release, alsoIn, next, foundIn, waits, woke, offers, stamp, limits
         case heldBy, heldBefore, closeOrder, sessionProcess, heardProcess, advice, adviceReason
         case isRoutine, routine, routineOrigin, reviewRun
         case routineKey = "key"
@@ -172,6 +176,9 @@ struct TrackerItem: Equatable, Sendable, Codable {
         if isRoutine { return routine.map { $0.status.isClosed && $0.run == nil } ?? false }
         return kind == .task && (status == .done || status == .dropped)
     }
+
+    /// Every release the task is in: `release`, then `alsoIn`.
+    var releases: [Int] { (release.map { [$0] } ?? []) + (alsoIn ?? []) }
 
     /// The numbers of the offers that wait for the owner's decision.
     var openOffers: [Int] { (offers ?? []).filter { $0.state == .open }.map(\.number) }
@@ -347,6 +354,11 @@ struct TrackerIndex: Equatable, Sendable {
     /// the wire: an edit of the file outside is a change of the index, as an
     /// edit of a task is.
     var workflowFile: [Int64]? = nil
+    /// The same of every entry of `.tracker/types/`, by its name — the files
+    /// of the project's types and their icons (task 424) — as `lstat` sees
+    /// it; nil when there is no folder. Never on the wire, as
+    /// `workflowFile`.
+    var typesFiles: [String: [Int64]]? = nil
 
     func item(_ number: Int) -> TrackerItem? {
         items.first { $0.number == number }

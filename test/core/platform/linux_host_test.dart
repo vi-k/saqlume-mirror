@@ -13,6 +13,9 @@ void main() {
   late Directory home;
   late List<List<String>> ran;
   late Map<String, ProcessResult Function(List<String>)> answers;
+  late List<List<String>> started;
+  late List<String?> folders;
+  late bool starts;
 
   ProcessResult said(String out, [int code = 0]) =>
       ProcessResult(1, code, out, '');
@@ -38,6 +41,11 @@ void main() {
         final answer = answers[program];
         return answer == null ? said('', 1) : answer(arguments);
       },
+      start: (program, arguments, {folder}) async {
+        started.add([program, ...arguments]);
+        folders.add(folder);
+        if (!starts) throw ProcessException(program, arguments);
+      },
     );
   }
 
@@ -45,6 +53,9 @@ void main() {
     home = Directory.systemTemp.createTempSync('linux-host');
     ran = [];
     answers = {};
+    started = [];
+    folders = [];
+    starts = true;
   });
   tearDown(() => home.deleteSync(recursive: true));
 
@@ -144,6 +155,147 @@ void main() {
       ]);
     },
   );
+
+  /// Task 440: `gio launch` makes a path of an address, and the place in the
+  /// page is lost, so its browser is started by its own `Exec`.
+  group('a page at a place in it', () {
+    late String browser;
+
+    void browserRuns(String keys) {
+      browser = '${home.path}/system/applications/firefox.desktop';
+      File(browser)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          '[Desktop Entry]\nName=Fire Fox\n$keys\n'
+          '[Desktop Action new]\nExec=firefox --new-window %u\n',
+        );
+      answers['xdg-mime'] = (_) => said('firefox.desktop');
+      answers['gio'] = (_) => said('');
+    }
+
+    List<String> launched(String path) => ['gio', 'launch', browser, path];
+
+    test('starts the browser on its address', () async {
+      browserRuns('Exec=firefox %u');
+
+      expect(await host().openInBrowser('/p/a.html', at: '?x=1#end'), isTrue);
+
+      expect(started, [
+        ['firefox', 'file:///p/a.html?x=1#end'],
+      ]);
+      expect(ran.last.first, 'xdg-mime', reason: 'gio is not asked too');
+    });
+
+    test('the name of its file is not taken for a place', () async {
+      browserRuns('Exec=firefox %U');
+
+      await host().openInBrowser('/p/мой #1? 5%.html', at: '#раздел');
+
+      final address = Uri.parse(started.single.last);
+      expect(
+        address.removeFragment().toFilePath(windows: false),
+        '/p/мой #1? 5%.html',
+      );
+      expect(address.hasQuery, isFalse);
+      expect(Uri.decodeComponent(address.fragment), 'раздел');
+    });
+
+    test('a place written with a bare percent opens too', () async {
+      browserRuns('Exec=firefox %u');
+
+      expect(await host().openInBrowser('/p/a.html', at: '#5%'), isTrue);
+
+      expect(started.single.last, 'file:///p/a.html#5%25');
+    });
+
+    /// The review of the task, finding 2: the shell of such an `Exec` starts
+    /// anywhere, and finds its script only in the folder `Path` names.
+    test('starts the browser in the folder its file names', () async {
+      browserRuns('Path=${home.path}\nExec=bash run.sh %u');
+      expect(await host().openInBrowser('/p/a.html', at: '#end'), isTrue);
+      expect(folders, [home.path]);
+
+      browserRuns('Path=${home.path}/gone\nExec=bash run.sh %u');
+      expect(await host().openInBrowser('/p/a.html', at: '#end'), isTrue);
+      expect(folders, hasLength(1), reason: 'a folder gone starts nothing');
+      expect(ran.last, launched('/p/a.html'));
+
+      browserRuns('Exec=firefox %u');
+      await host().openInBrowser('/p/a.html', at: '#end');
+      expect(folders.last, isNull);
+    });
+
+    test('without a place goes to gio, as before', () async {
+      browserRuns('Exec=firefox %u');
+
+      expect(await host().openInBrowser('/p/a.html'), isTrue);
+
+      expect(started, isEmpty);
+      expect(ran.last, launched('/p/a.html'));
+    });
+
+    test('opens at its top when the browser cannot be started so', () async {
+      for (final keys in [
+        'Exec=firefox %f',
+        'Exec=firefox',
+        'Exec="firefox %u',
+        'Name[ru]=Лиса',
+        'Exec=lynx %u\nTerminal=true',
+      ]) {
+        browserRuns(keys);
+        expect(await host().openInBrowser('/p/a.html', at: '#end'), isTrue);
+        expect(started, isEmpty, reason: keys);
+        expect(ran.last, launched('/p/a.html'), reason: keys);
+      }
+
+      browserRuns('Exec=firefox %u');
+      starts = false;
+      expect(await host().openInBrowser('/p/a.html', at: '#end'), isTrue);
+      expect(started, hasLength(1));
+      expect(ran.last, launched('/p/a.html'));
+    });
+
+    test('Exec is read as the Desktop Entry Specification says', () {
+      List<String>? command(String exec) => LinuxHost.desktopCommand(
+        exec,
+        'file:///a#b',
+        name: 'Fire Fox',
+        file: '/f.desktop',
+      );
+
+      expect(
+        command(
+          '/usr/bin/flatpak run --branch=stable --file-forwarding '
+          'org.mozilla.firefox @@u %u @@',
+        ),
+        [
+          '/usr/bin/flatpak',
+          'run',
+          '--branch=stable',
+          '--file-forwarding',
+          'org.mozilla.firefox',
+          '@@u',
+          'file:///a#b',
+          '@@',
+        ],
+      );
+      expect(command(r'"/opt/My \\"Web\\"/run" "" --url=%U'), [
+        '/opt/My "Web"/run',
+        '',
+        '--url=file:///a#b',
+      ]);
+      expect(command(r'run "a\\\\b \\$c" 100%% %i %c %k %u'), [
+        'run',
+        r'a\b $c',
+        '100%',
+        'Fire Fox',
+        '/f.desktop',
+        'file:///a#b',
+      ]);
+      expect(command(''), isNull);
+      expect(command('run %f'), isNull);
+    });
+  });
 
   test('no browser by default opens nothing', () async {
     answers['xdg-mime'] = (_) => said('', 4);

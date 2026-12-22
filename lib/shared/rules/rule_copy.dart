@@ -93,7 +93,9 @@ Map<String, RuleCopy> _ruleCopy(AppLocalizations words) => {
   ),
   'lid_hold_ending': RuleCopy(
     title: words.ruleLidHoldEndingTitle,
-    watches: words.ruleLidHoldEndingWatches,
+    watches: keysAreLinux
+        ? words.ruleLidHoldEndingWatchesLinux
+        : words.ruleLidHoldEndingWatches,
   ),
   'network_gone': RuleCopy(
     title: words.ruleNetworkGoneTitle,
@@ -109,7 +111,9 @@ Map<String, RuleCopy> _ruleCopy(AppLocalizations words) => {
   ),
   'lid_hold_broken': RuleCopy(
     title: words.ruleLidHoldBrokenTitle,
-    watches: words.ruleLidHoldBrokenWatches,
+    watches: keysAreLinux
+        ? words.ruleLidHoldBrokenWatchesLinux
+        : words.ruleLidHoldBrokenWatches,
   ),
   'lid_hold_at_risk': RuleCopy(
     title: words.ruleLidHoldAtRiskTitle,

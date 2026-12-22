@@ -38,6 +38,7 @@ import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/core/platform/platform_keys.dart';
+import 'package:saqlume/core/platform/system_parts.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/launch/launch_controller.dart';
 import 'package:saqlume/launch/launch_login.dart';
@@ -4499,6 +4500,27 @@ void main() {
       expect(ticked(tester, 'sleep-mode-always'), isTrue);
       expect(button('sleep-lid-hold'), findsNothing);
     });
+
+    /// Task 113: a laptop under Plasma, where the helper found a lid to
+    /// hold, has the lid in the menu.
+    testWidgets('on Linux offers the lid where the helper found one', (
+      tester,
+    ) async {
+      debugKeysSystem = PlacesSystem.linux;
+      addTearDown(() => debugKeysSystem = null);
+      addTearDown(() => lidPresentOnLinux = null);
+      await openWindow(
+        tester,
+        helper,
+        snapshot: snapshotJson(
+          settings: settingsJson(sleepMode: 'always', lidHoldEnabled: true),
+          sleep: sleepStateJson(lidPresent: true),
+        ),
+      );
+      await openMenu(tester);
+
+      expect(button('sleep-lid-hold'), findsOneWidget);
+    });
   });
 
   /// «красного робота при закрытой крышке тоже в строку», then «раздели
@@ -4609,6 +4631,32 @@ void main() {
         reason: item.name,
       );
     }
+  });
+
+  /// Task 113: with a lid the helper found, the bar has its robot again.
+  testWidgets('on Linux the status bar shows the lid the helper found', (
+    tester,
+  ) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    addTearDown(() => lidPresentOnLinux = null);
+    await openWindow(
+      tester,
+      helper,
+      layout: WindowLayout.initial.showing(
+        DashboardSection.alerts,
+        job: '975e0f1b',
+      ),
+      snapshot: snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        sleep: sleepStateJson(lidPresent: true),
+        agents: [
+          agentSessionJson(name: 'kj', vendor: 'claude', jobId: '975e0f1b'),
+        ],
+      ),
+      signsFollowView: true,
+    );
+    expect(find.byKey(const ValueKey('status-bar-lid')), findsOneWidget);
   });
 
   /// «при нажатии на helper открыть настройки с Helper» (the owner,

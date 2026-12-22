@@ -147,7 +147,10 @@ enum SaqlumeTools {
         follow the text set_stage returns on each stage. Its tasks are done. When the \
         project's rules or a stage's text split releases (by package, by date), sort them \
         yourself: add_release for a release that is missing, move_task {task, release} to \
-        move a task into another open release, or out of releases with 0. The owner accepts \
+        move a task into another open release, or out of releases with 0. A task whose change \
+        ships in several packages goes into the release of each, move_task {task, release, \
+        add: true}, never into two releases of one package; the changes of a package say its \
+        part of it; check the releases of the tasks before you hand over. The owner accepts \
         the composition at the gate. At the gate before the last stage, set_task {release, \
         status: review, composition} and wait, in auto mode too: composition is the tasks \
         you summed up, as describe_tracker {release} lists them; another set now is refused \
@@ -162,6 +165,14 @@ enum SaqlumeTools {
         a turn that answered the owner's words in your console, post_task into the release \
         a line or two of what you decided or are doing.
         """
+
+    /// `releaseLeadInstructions` for a helper from before task 420, which
+    /// keeps a task in one release.
+    static let releaseLeadInstructionsBeforeSets = releaseLeadInstructions.replacingOccurrences(
+        of: " A task whose change ships in several packages goes into the release of each, move_task "
+            + "{task, release, add: true}, never into two releases of one package; the changes of a "
+            + "package say its part of it; check the releases of the tasks before you hand over.",
+        with: "")
 
     /// What a session that is not the owner's is told: the lease, the
     /// summary and the tracker, nothing that invites it to try the owner's
@@ -391,6 +402,8 @@ enum SaqlumeTools {
             + "deferred finds them by title or by number, the larger number first, at most 50, "
             + "and an epic's answer lists its own. In the list, yours: true marks the open items "
             + "you hold or lead, and you names you; without you it could not tell who you are. "
+            + "The list's types are the project's task types (key, name, offered, sign, problem): a task "
+            + "is given one with offered: true. "
             + "Give at most one of task, epic, release, archive and deferred. Reading a task or an epic "
             + "marks the "
             + "owner's entries in its conversation read: the owner sees a check by them. An entry the "
@@ -405,7 +418,7 @@ enum SaqlumeTools {
             + "release's, its tasks with their requests and, for an open release, lead. "
             + "A task's or an epic's answer says its stages: stages (each with its state), stage, "
             + "stage_text (what the stage must end with) or, on no stage yet or one the workflow no longer "
-            + "has, first_thing, and "
+            + "has, first_thing, a task whose type has no stages here type_problem, and "
             + "workflow (whose file they come from); its offers, all that was put to the "
             + "owner on it and where each stands: findings (kind finding, with recommend and reason, and "
             + "verdict, what its judge found, when it has them) and questions (kind question, with the "
@@ -416,7 +429,7 @@ enum SaqlumeTools {
             + "your task, set_offer to make such an offer a task on the owner's words, ask_owner for a "
             + "decision you need of them (not post_task), set_question to close "
             + "such a question, add_epic for a new epic, add_release for a new release, move_task to "
-            + "move a task into an epic or out of one, or into a release or out of one, set_type for a task's kind, set_request to correct "
+            + "move a task into an epic or out of one, or into a release or out of one, set_type for a task's type, set_request to correct "
             + "the request of a task or an epic, put_file for a design, plan or report, start_review to have "
             + "Saqlume review a stage (review_brief and judge_brief where it is not among your tools), "
             + "post_review for what you do with a round's findings, and propose_edit and set_edit for an "
@@ -1288,15 +1301,16 @@ enum SaqlumeTools {
     /// `set_type`: the kind of a live task (the owner, 2026-12-04).
     private static let setTypeTool = tool(
         "set_type",
-        "Sets the kind of a live task: feature, bug or debt (tech debt). Any task not in the archive, "
+        "Sets the type of a live task, one the project offers. Any task not in the archive, "
             + "taken by a session or not; the feed says nothing of it, as when the owner sets it in "
             + "Saqlume's window. An epic, a release and a task in the archive are refused.",
         properties: [
             "task": taskNumber,
             "type": .object([
                 "type": .string("string"),
-                "enum": .array([.string("feature"), .string("bug"), .string("debt")]),
-                "description": .string("The task's kind."),
+                "description": .string(
+                    "The task's type: the key of one of types in describe_tracker's answer on the list "
+                        + "with offered: true."),
             ]),
         ],
         required: ["task", "type"]
@@ -1360,6 +1374,22 @@ enum SaqlumeTools {
     /// `move_task`: a live task into an epic, out of one or along its place
     /// (task 106); a task, live or done, into a release or out of one (task
     /// 419).
+    /// `move_task`'s description for a helper from before task 420, which
+    /// keeps a task in one release.
+    static let moveTaskBeforeSets = "Give exactly one of epic and release. With epic: moves a live task into "
+        + "epic epic, from one epic into another, or out of the epics with epic 0; last there, or right after "
+        + "task after of that place. Any task not closed, deferred or in the archive moves, taken by a session "
+        + "or not: its session and the leads of both epics hear of it, and a move into another epic "
+        + "is noted in the task's conversation. With release: moves a task into open release "
+        + "release, from one into another, or out of the releases with release 0; a done task in "
+        + "the archive moves too, an epic, a routine or a release does not, nor into "
+        + "a closed release (tracker_closed), nor while releases are switched off "
+        + "(tracker_releases_off). A move into or out of a release the owner accepted takes the "
+        + "acceptance back, one handed over waits to be handed over again; its session and the "
+        + "leads of both releases hear of it, and the feeds note it. The answer says number, "
+        + "release (null for none), moved, false when it already stood there, and folder for a "
+        + "live task."
+
     private static let moveTaskTool = tool(
         "move_task",
         "Give exactly one of epic and release. With epic: moves a live task into epic epic, from one "
@@ -1370,11 +1400,16 @@ enum SaqlumeTools {
             + "release, from one into another, or out of the releases with release 0; a done task in "
             + "the archive moves too, an epic, a routine or a release does not, nor into "
             + "a closed release (tracker_closed), nor while releases are switched off "
-            + "(tracker_releases_off). A move into or out of a release the owner accepted takes the "
+            + "(tracker_releases_off). A task may be in several releases, as a change that ships in "
+            + "several packages: add true puts it into release beside the ones it is in; from names the "
+            + "release a move or a taking out leaves, needed when it is in more than one "
+            + "(tracker_release_ambiguous, naming them). A closed release keeps its tasks: none leaves "
+            + "it, and a done task it shipped goes into an open release by add alone (tracker_closed). "
+            + "A move into or out of a release the owner accepted takes the "
             + "acceptance back, one handed over waits to be handed over again; its session and the "
-            + "leads of both releases hear of it, and the feeds note it. The answer says number, "
-            + "release (null for none), moved, false when it already stood there, and folder for a "
-            + "live task.",
+            + "leads of the releases it left and went into hear of it, and the feeds note it. The answer "
+            + "says number, release (its first, null for none), releases (every one it is in), "
+            + "moved, false when it already stood there, and folder for a live task.",
         properties: [
             "task": taskNumber,
             "epic": .object([
@@ -1392,6 +1427,17 @@ enum SaqlumeTools {
                 "type": .string("integer"),
                 "minimum": .number(0),
                 "description": .string("The open release the task goes into; 0 for out of the releases."),
+            ]),
+            "from": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string(
+                    "With release: the release the task leaves, when it is in more than one; not with add."),
+            ]),
+            "add": .object([
+                "type": .string("boolean"),
+                "description": .string(
+                    "With release, not 0: true puts the task into it beside the releases it is in, leaving none."),
             ]),
         ],
         required: ["task"]
@@ -1457,8 +1503,9 @@ enum SaqlumeTools {
             "slug": slugField,
             "type": .object([
                 "type": .string("string"),
-                "enum": .array([.string("feature"), .string("bug"), .string("debt")]),
-                "description": .string("The kind of task: a feature, a bug or tech debt; a feature when left out."),
+                "description": .string(
+                    "The task's type: the key of one of types in describe_tracker's answer on the list "
+                        + "with offered: true; the first of them when left out."),
             ]),
             "tags": .object([
                 "type": .string("array"),
@@ -2146,6 +2193,17 @@ enum SaqlumeTools {
             else { return tool }
             schema["required"] = .array([.string("task"), .string("epic")])
             listed["inputSchema"] = .object(schema)
+            return .object(listed)
+        }
+    }
+
+    /// [tools] for a helper from before task 420 (`TrackerFields.releaseSets`),
+    /// which keeps a task in one release: `move_task` without `from` and
+    /// `add`, and its description as before.
+    static func withoutReleaseSetFields(_ tools: [JSONValue]) -> [JSONValue] {
+        without("", fields: TrackerFields.releaseSetFields, in: tools).map { tool in
+            guard case var .object(listed) = tool, listed["name"] == .string("move_task") else { return tool }
+            listed["description"] = .string(moveTaskBeforeSets)
             return .object(listed)
         }
     }

@@ -98,6 +98,10 @@ final class RoutineDeskTests: XCTestCase {
         /// The runs on disk and how each is found (task 357).
         var folders: [RoutineRunOrder] = []
         var found: [String: RoutineAdoption] = [:]
+        /// Whether a run can be lowered: false is a Linux run outside its
+        /// own scope (task 397).
+        var lowers = true
+        func canLower(_ identity: ProcessIdentity) -> Bool { lock.withLock { lowers } }
         private(set) var memories: [String: RoutineRunMemory] = [:]
         private(set) var forgotten: [String] = []
 
@@ -1454,6 +1458,24 @@ extension RoutineDeskTests {
         XCTAssertEqual(commands.notes, [
             "the owner is back: going on at a lower priority", "back to the usual priority",
         ])
+    }
+
+    /// Linux, task 397: a run that cannot be lowered stands while the owner
+    /// is back, rather than going on at full speed, and goes on once they
+    /// leave.
+    func testARunThatCannotBeLoweredStandsWhileTheOwnerIsBack() async throws {
+        let (desk, key) = try await awayRun()
+        commands.lowers = false
+        await desk.gate(world(here: true), facts: closed)
+        let lowered = await desk.lowered
+        XCTAssertEqual(lowered, [])
+        var standing = await desk.standing
+        XCTAssertEqual(standing, [.init(want: .run(key), root: Self.root)])
+        let words = await desk.words
+        XCTAssertEqual(words[key]?.reasons, [.ownerBack])
+        await desk.gate(world(here: false), facts: closed)
+        standing = await desk.standing
+        XCTAssertEqual(standing, [])
     }
 
     func testHeatStandsTheRunAndItGoesOnOnceItPasses() async throws {

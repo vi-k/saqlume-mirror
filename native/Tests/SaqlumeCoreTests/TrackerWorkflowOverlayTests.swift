@@ -6,7 +6,7 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
     private let mark = TrackerWorkflowDocument.extendsMark
 
     private func standard(_ language: AppLanguage.Resolved) throws -> TrackerWorkflow {
-        try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+        try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
     }
 
     private func compose(_ body: String, over base: TrackerWorkflow) throws
@@ -338,6 +338,55 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
         XCTAssertEqual(kept.releases, ru.releases)
     }
 
+    // Task 424: the list of types of an addition's task heading lies over
+    // the base's; without one, the base's stands. The list alone changes no
+    // stage.
+    func testTheTypesOfAnAdditionLieOverTheBase() throws {
+        let post = TrackerTypeKey(rawValue: "post")!
+        let ru = try standard(.ru)
+        let listed = try TrackerWorkflowOverlay.parse(mark + "\n# Задача {types: post feature}\n").get()
+        XCTAssertEqual(listed.offered, [post, .feature])
+        let over = try listed.applied(to: ru).get()
+        XCTAssertEqual(over.offered, [post, .feature])
+        XCTAssertEqual(shape(over.cycles[.task]), shape(ru.cycles[.task]))
+
+        let base = try TrackerWorkflow.parse("# Task {types: bug debt}\n## A {id: a, gate}\n").get()
+        XCTAssertEqual(try compose("# Task\n## A {id: a}\nMore.\n", over: base).get().offered, [.bug, .debt])
+        XCTAssertEqual(try listed.applied(to: base).get().offered, [post, .feature])
+
+        // Over a base with no task cycle, the list alone adds none.
+        let bare = try TrackerWorkflow.parse("# Task {types: bug}\n# Epic\n## P {gate}\n").get()
+        let kept = try listed.applied(to: bare).get()
+        XCTAssertNil(kept.cycles[.task])
+        XCTAssertEqual(kept.offered, [post, .feature])
+
+        // Only a task has types.
+        let epic = try TrackerWorkflowOverlay.parse(mark + "\n# Epic {types: post}\n").get()
+        XCTAssertNil(epic.offered)
+        XCTAssertEqual(epic.warnings.map(\.message), ["The types tag is read on the task cycle alone; ignored."])
+    }
+
+    // Task 424: an addition's task heading takes the feature's sign and
+    // colour; composed, a tag it names stands over the base's, one it does
+    // not name is the base's, and a wrong one is no base's.
+    func testTheLookOfAnAdditionLiesOverTheBase() throws {
+        let base = try TrackerWorkflow.parse("# Task {sign: bug, colour: red}\n## A {id: a, gate}\n").get()
+        let look = try TrackerWorkflowOverlay.parse(mark + "\n# Задача {sign: pencil}\n## A {id: a}\nMore.\n").get()
+        XCTAssertEqual(look.taskLook, TrackerTypeHeader(name: nil, sign: .set("pencil"), colour: nil, line: 2))
+        let over = try look.applied(to: base).get()
+        XCTAssertEqual(over.taskLook?.sign, .set("pencil"))
+        XCTAssertEqual(over.taskLook?.colour, "red")
+
+        let wrong = try TrackerWorkflowOverlay.parse(mark + "\n# Task {colour: beige}\n").get()
+        XCTAssertEqual(wrong.warnings.map(\.message), ["\"beige\" is not a colour of the palette; the type is grey."])
+        let composed = try wrong.applied(to: base).get()
+        XCTAssertEqual(composed.taskLook?.sign, .set("bug"))
+        XCTAssertNil(composed.taskLook?.colour)
+        XCTAssertEqual(composed.taskLook?.colourInvalid, true)
+
+        XCTAssertEqual(try compose("# Task\n## A {id: a}\nMore.\n", over: base).get().taskLook, base.taskLook)
+    }
+
     /// The base without one cycle, as the owner leaves it by editing the file.
     private func standard(_ language: AppLanguage.Resolved, without kind: TrackerCycleKind)
         throws -> TrackerWorkflow
@@ -532,7 +581,7 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
         guard case .overlay = try TrackerWorkflowDocument.parse("  " + mark + "  \n# Task\n").get()
         else { return XCTFail("expected an overlay") }
         guard
-            case .full = try TrackerWorkflowDocument.parse(TrackerWorkflowStandard.text(.ru))
+            case .full = try TrackerWorkflowDocument.parse(TrackerWorkflowStandard.copyText(.ru))
                 .get()
         else { return XCTFail("expected a full file") }
         guard

@@ -65,6 +65,18 @@ final class DBusClientTests: XCTestCase {
         XCTAssertThrowsError(try deep.read(signature: String(repeating: "a", count: 100) + "y"))
     }
 
+    /// An `h` is a place among the message's descriptors, and the header
+    /// counts them (`UNIX_FDS`, task 113).
+    func testADescriptorReadsBackAsItsPlaceAndTheHeaderCountsThem() throws {
+        var message = DBusMessage(kind: .reply, replySerial: 3, body: [.unixDescriptor(1), .string("x")])
+        message.descriptors = [7, 8]
+        let decoded = try DBusMessage.decode(try message.encoded(serial: 9))
+        XCTAssertEqual(decoded.body, [.unixDescriptor(1), .string("x")])
+        XCTAssertEqual(decoded.descriptorCount, 2)
+        XCTAssertEqual(decoded.descriptors, [], "numbers on the wire are not descriptors here")
+        XCTAssertEqual(DBusValue.variant(.unixDescriptor(4)).descriptorIndex, 4)
+    }
+
     func testAnAddressGivesItsSocket() {
         XCTAssertEqual(
             DBusAddress.unixPaths("unix:path=/run/user/1000/bus,guid=abc;tcp:host=x"),
@@ -188,6 +200,92 @@ final class DBusClientTests: XCTestCase {
         XCTAssertEqual(byte, 7)
     }
 
+    // MARK: - Descriptors (task 113)
+
+    /// A pipe whose write end goes to the client: the read end hears EOF
+    /// once every copy of the write end is closed.
+    private func pipeEnds() -> (read: Int32, write: Int32) {
+        var ends: [Int32] = [-1, -1]
+        XCTAssertEqual(pipe(&ends), 0)
+        return (ends[0], ends[1])
+    }
+
+    /// Whether the read end sees the end of the pipe within a second: no
+    /// write end left open anywhere in this process.
+    private func writeEndIsGone(_ readEnd: Int32) -> Bool {
+        var ready = pollfd(fd: readEnd, events: Int16(POLLIN), revents: 0)
+        guard poll(&ready, 1, 1_000) == 1 else { return false }
+        var byte: UInt8 = 0
+        return read(readEnd, &byte, 1) == 0
+    }
+
+    func testTheDescriptorOfAReplyIsHandedToTheCaller() throws {
+        let ends = pipeEnds()
+        defer { _ = close(ends.read) }
+        let bus = StubDBus { message in
+            guard message.member == "Inhibit" else { return [] }
+            var reply = DBusMessage(kind: .reply, body: [.unixDescriptor(0)])
+            reply.descriptors = [ends.write]
+            return [reply]
+        }
+        let connection = try DBusConnection(descriptor: bus.client, uid: 1000)
+        defer { connection.close() }
+        XCTAssertTrue(bus.askedForDescriptors)
+        XCTAssertTrue(connection.passesDescriptors)
+
+        let (_, taken) = try connection.callTakingDescriptor(.call(
+            destination: "org.freedesktop.login1", path: "/org/freedesktop/login1",
+            interface: "org.freedesktop.login1.Manager", member: "Inhibit"))
+        _ = close(ends.write)
+        var byte: UInt8 = 5
+        XCTAssertEqual(write(taken, &byte, 1), 1, "the caller holds the pipe")
+        byte = 0
+        XCTAssertEqual(read(ends.read, &byte, 1), 1)
+        XCTAssertEqual(byte, 5)
+        XCTAssertNotEqual(fcntl(taken, F_GETFD) & FD_CLOEXEC, 0, "no child inherits the hold")
+        _ = close(taken)
+        XCTAssertTrue(writeEndIsGone(ends.read), "closing it lets go: nothing else holds a copy")
+    }
+
+    /// A reply read by `call`, a signal and a reply nobody waits for any
+    /// more each close what came with them: none is left holding an
+    /// inhibitor nobody knows of.
+    func testDescriptorsNobodyAskedForAreClosed() throws {
+        let ends = pipeEnds()
+        defer { _ = close(ends.read) }
+        let bus = StubDBus { message in
+            guard message.member == "Plain" else { return [] }
+            var reply = DBusMessage(kind: .reply, body: [.unixDescriptor(0)])
+            reply.descriptors = [ends.write]
+            var signal = DBusMessage(kind: .signal, path: "/", interface: "a.b", member: "S", body: [.unixDescriptor(0)])
+            signal.descriptors = [ends.write]
+            return [reply, signal]
+        }
+        let connection = try DBusConnection(descriptor: bus.client, uid: 1000)
+        defer { connection.close() }
+        let reply = try connection.call(.call(destination: "a.b", path: "/", interface: "a.b", member: "Plain"))
+        XCTAssertEqual(reply.body, [.unixDescriptor(0)])
+        XCTAssertEqual(reply.descriptors, [])
+        // Still alive after an `h` it read: the connection reads on.
+        _ = try? connection.call(.call(destination: "a.b", path: "/", interface: "a.b", member: "Wait"), timeout: 0.2)
+        _ = close(ends.write)
+        XCTAssertTrue(writeEndIsGone(ends.read))
+    }
+
+    func testABusThatPassesNoDescriptorsFailsTheCallNotTheConnection() throws {
+        let bus = StubDBus(agreesToDescriptors: false) { message in
+            [DBusMessage(kind: .reply, body: [.string(message.member ?? "")])]
+        }
+        let connection = try DBusConnection(descriptor: bus.client, uid: 1000)
+        defer { connection.close() }
+        XCTAssertFalse(connection.passesDescriptors)
+        XCTAssertThrowsError(try connection.callTakingDescriptor(.call(
+            destination: "a.b", path: "/", interface: "a.b", member: "Inhibit"))
+        ) { XCTAssertEqual($0 as? DBusError, .noDescriptors) }
+        let reply = try connection.call(.call(destination: "a.b", path: "/", interface: "a.b", member: "Ping"))
+        XCTAssertEqual(reply.body, [.string("Ping")])
+    }
+
     func testARefusedHandshakeIsSaid() throws {
         var pair: [Int32] = [-1, -1]
         XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair), 0)
@@ -217,6 +315,41 @@ final class DBusClientTests: XCTestCase {
             destination: "org.freedesktop.DBus", path: "/org/freedesktop/DBus",
             interface: "org.freedesktop.DBus", member: "GetNameOwner", body: [.string(connection.uniqueName)]))
         XCTAssertEqual(owner.body.first?.string, connection.uniqueName)
+    }
+
+    /// logind's own inhibitor, taken in "delay" mode, which needs no
+    /// right: it is listed while the descriptor is open and gone once it is
+    /// closed (task 113).
+    func testLogindHandsAnInhibitorOverTheSystemBus() throws {
+        let connection: DBusConnection
+        do {
+            connection = try DBusConnection.system()
+        } catch DBusError.noBus {
+            throw XCTSkip("no system bus: a container without D-Bus")
+        }
+        defer { connection.close() }
+        XCTAssertTrue(connection.passesDescriptors)
+        let who = "Saqlume test \(getpid())"
+        func listed() throws -> Bool {
+            let reply = try connection.call(.call(
+                destination: "org.freedesktop.login1", path: "/org/freedesktop/login1",
+                interface: "org.freedesktop.login1.Manager", member: "ListInhibitors"))
+            return (reply.body.first?.elements ?? []).contains { $0.elements?[1].string == who }
+        }
+        let taken: Int32
+        do {
+            taken = try connection.callTakingDescriptor(.call(
+                destination: "org.freedesktop.login1", path: "/org/freedesktop/login1",
+                interface: "org.freedesktop.login1.Manager", member: "Inhibit",
+                body: [.string("sleep"), .string(who), .string("a test of the bus client"), .string("delay")])).descriptor
+        } catch let DBusError.remote(name, _) where name.hasPrefix("org.freedesktop.DBus.Error.ServiceUnknown") {
+            throw XCTSkip("no logind on this system bus")
+        }
+        XCTAssertTrue(try listed())
+        _ = close(taken)
+        let gone = Date().addingTimeInterval(3)
+        while try listed(), Date() < gone { usleep(50_000) }
+        XCTAssertFalse(try listed())
     }
 }
 #endif

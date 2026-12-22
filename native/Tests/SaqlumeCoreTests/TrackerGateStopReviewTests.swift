@@ -30,7 +30,7 @@ final class TrackerGateStopReviewTests: XCTestCase {
     /// so that a step onto it past its limit stops there, as in
     /// `TrackerGateStopDeskTests` (task 269 gave the standard one findings).
     private var workflow: TrackerWorkflowChoice = {
-        let text = TrackerWorkflowStandard.text(.en)
+        let text = TrackerWorkflowStandard.copyText(.en)
             .replacingOccurrences(of: "rounds: 3, limit: 4h, findings}", with: "rounds: 3, limit: 4h}")
         guard case let .success(parsed) = TrackerWorkflow.parse(text),
             parsed.cycles[.task]?.stage("review")?.limits.findings == false

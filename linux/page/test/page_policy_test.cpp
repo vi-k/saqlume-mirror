@@ -82,6 +82,16 @@ class PagePolicyTest : public QObject {
     QCOMPARE(Address("/tmp/a.html", "#").toString(), QString("file:///tmp/a.html"));
     QCOMPARE(Address("/tmp/a.html", "").toString(), QString("file:///tmp/a.html"));
     QCOMPARE(Address("/tmp/a b.html", "").toLocalFile(), QString("/tmp/a b.html"));
+    // Task 406: the page's parameters, alone or before its section.
+    QCOMPARE(Address("/tmp/a.html", "?lang=ru").toString(), QString("file:///tmp/a.html?lang=ru"));
+    QCOMPARE(Address("/tmp/a.html", "?lang=ru#/3").toString(QUrl::FullyEncoded),
+             QString("file:///tmp/a.html?lang=ru#/3"));
+    QCOMPARE(Address("/tmp/a.html", "#%D0%B0").toString(QUrl::FullyEncoded),
+             QString("file:///tmp/a.html#%D0%B0"));
+    QCOMPARE(Address("/tmp/a.html", "?").toString(), QString("file:///tmp/a.html"));
+    QVERIFY(IsPlace("?x"));
+    QVERIFY(IsPlace("#x"));
+    QVERIFY(!IsPlace("x#y"));
   }
 };
 

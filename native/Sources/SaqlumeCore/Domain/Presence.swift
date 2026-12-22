@@ -18,6 +18,11 @@ struct PresenceFacts: Equatable, Sendable {
     /// sleep and the screen saver, whichever is set. `nil` is a system that
     /// says «never», or one that would not answer.
     let threshold: Double?
+    /// Every connected screen is turned off by the system: Linux's idle
+    /// threshold, Plasma's «Turn off screen» (task 397), where no input
+    /// time can be read. `nil` on the Mac, and with no screen or one whose
+    /// state would not read.
+    var screensOff: Bool? = nil
 }
 
 /// Why the owner is taken to be away. The order is the order of the rule.
@@ -56,6 +61,9 @@ enum Presence {
         }
         if facts.lidClosed == true, facts.externalDisplay == false {
             return PresenceVerdict(away: true, why: .lid)
+        }
+        if facts.screensOff == true {
+            return PresenceVerdict(away: true, why: .idle)
         }
         if let threshold = facts.threshold, let idle = facts.idleSeconds, idle >= threshold {
             return PresenceVerdict(away: true, why: .idle)

@@ -9,7 +9,7 @@ final class TrackerStageJourneyTests: XCTestCase {
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
 
     private let cycle: TrackerCycle = {
-        guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(.en)),
+        guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(.en)),
             let cycle = workflow.cycles[.task]
         else { fatalError("the standard workflow does not parse") }
         return cycle

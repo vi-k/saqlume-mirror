@@ -287,6 +287,83 @@ final class SleepControllerTests: XCTestCase {
         XCTAssertEqual(clamshell.releaseCount, 1)
     }
 
+    // MARK: - A hold firm by itself, and a stop that is no release (task 113)
+
+    /// logind's inhibitor counts its holders: nothing beside it makes it
+    /// firmer, and no flag is missing from it.
+    func testAHoldFirmByItselfIsFirmWithoutAFlag() throws {
+        let clamshell = FakeClamshell()
+        clamshell.firmAlone = true
+        let controller = SleepController(
+            assertions: FakeSleepAssertions(), clamshell: clamshell, clock: ManualSleepClock(), debounce: 5)
+
+        let state = try controller.apply(intent: .holdingLid)
+
+        XCTAssertTrue(state.isHoldingLid)
+        XCTAssertEqual(state.lidHoldFirmness, .firm)
+    }
+
+    func testAHoldWithoutAFlagIsFragileUnlessFirmByItself() throws {
+        let controller = SleepController(
+            assertions: FakeSleepAssertions(), clamshell: FakeClamshell(), clock: ManualSleepClock(), debounce: 5)
+
+        XCTAssertEqual(try controller.apply(intent: .holdingLid).lidHoldFirmness, .fragileNoGrant)
+    }
+
+    /// The helper stopping is no word on the lid: Linux's holder puts a
+    /// shut machine to sleep on a release, and must not on a stop.
+    func testStoppingRelinquishesTheLidRatherThanReleasingIt() throws {
+        let fixture = SleepFixture()
+        fixture.clamshell.relinquishesApart = true
+        _ = try fixture.controller.apply(intent: .holdingLid)
+
+        fixture.controller.stop()
+
+        XCTAssertEqual(fixture.clamshell.relinquishCount, 1)
+        XCTAssertEqual(fixture.clamshell.releaseCount, 0)
+        XCTAssertEqual(fixture.assertions.activeAssertionCount, 0)
+        XCTAssertFalse(try fixture.controller.apply(intent: .stopped).isHoldingLid)
+        XCTAssertEqual(fixture.clamshell.releaseCount, 0, "nothing is left to release after the stop")
+    }
+
+    /// What the holder says of the lid and of its last release reaches the
+    /// window (task 113); the Mac's holder says nothing, and nothing goes.
+    func testTheHoldersWordOnTheLidIsInTheState() throws {
+        let fixture = SleepFixture()
+        XCTAssertNil(try fixture.controller.apply(intent: .holdingLid).lidPresent)
+
+        fixture.clamshell.present = true
+        fixture.clamshell.releaseSleepsValue = false
+        let state = try fixture.controller.apply(intent: .stopped)
+        XCTAssertEqual(state.lidPresent, true)
+        XCTAssertEqual(state.lidReleaseSleeps, false)
+    }
+
+    /// The owner choosing «may sleep» is the decision's release, a real one.
+    func testTheOwnersSwitchReleasesTheLid() throws {
+        let fixture = SleepFixture()
+        fixture.clamshell.relinquishesApart = true
+        _ = try fixture.controller.apply(intent: .holdingLid)
+
+        _ = try fixture.controller.apply(intent: .stopped)
+
+        XCTAssertEqual(fixture.clamshell.releaseCount, 1)
+        XCTAssertEqual(fixture.clamshell.relinquishCount, 0)
+    }
+
+    func testDeinitRelinquishesTheLid() throws {
+        let clamshell = FakeClamshell()
+        clamshell.relinquishesApart = true
+        var controller: SleepController? = SleepController(
+            assertions: FakeSleepAssertions(), clamshell: clamshell, clock: ManualSleepClock(), debounce: 5)
+        _ = try controller?.apply(intent: .holdingLid)
+
+        controller = nil
+
+        XCTAssertEqual(clamshell.relinquishCount, 1)
+        XCTAssertEqual(clamshell.releaseCount, 0)
+    }
+
     func testFailedRenewalStillReleasesTheHoldWhenTheOwnerDisablesIt() throws {
         let f = SleepFixture()
         _ = try f.controller.apply(intent: .holdingLid)
@@ -722,8 +799,14 @@ private final class FakeClamshell: ClamshellHolding, @unchecked Sendable {
     private var holds = 0
     private var releases = 0
     private let log: SleepStepLog?
+    private var relinquishes = 0
     var holdError: Error?
     var releaseError: Error?
+    /// logind's hold: firm by itself (task 113).
+    var firmAlone = false
+    /// A holder whose stop is not its release, as Linux's; otherwise the
+    /// protocol's own: the stop is a release, as on the Mac.
+    var relinquishesApart = false
 
     init(log: SleepStepLog? = nil) {
         self.log = log
@@ -731,6 +814,17 @@ private final class FakeClamshell: ClamshellHolding, @unchecked Sendable {
 
     var holdCount: Int { lock.withLock { holds } }
     var releaseCount: Int { lock.withLock { releases } }
+    var relinquishCount: Int { lock.withLock { relinquishes } }
+    var isFirmAlone: Bool { firmAlone }
+    var present: Bool?
+    var releaseSleepsValue: Bool?
+    var lidPresent: Bool? { present }
+    var releaseSleeps: Bool? { releaseSleepsValue }
+
+    func relinquish() throws {
+        guard relinquishesApart else { return try release() }
+        lock.withLock { relinquishes += 1 }
+    }
 
     func hold() throws {
         if let holdError { throw holdError }

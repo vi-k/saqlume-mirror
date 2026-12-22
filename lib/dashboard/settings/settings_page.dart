@@ -220,13 +220,17 @@ class SettingsPage extends StatelessWidget {
             // sleeping with it shut is a Mac warming up in a bag. Unreachable
             // under «Never», because there is nothing there for it to be
             // subordinate to.
-            // No lid on Linux yet (task 421; #113 brings it).
+            // On Linux only where the helper found a lid to hold (task 113).
             if (lidShown)
               DesktopSwitchTile(
                 key: const Key('setting-lid-hold'),
                 contentPadding: EdgeInsets.zero,
                 title: Text(words.settingsLidHold),
-                subtitle: Text(words.settingsLidHoldExplanation),
+                subtitle: Text(
+                  keysAreLinux
+                      ? words.settingsLidHoldExplanationLinux
+                      : words.settingsLidHoldExplanation,
+                ),
                 value: settings.lidHoldEnabled,
                 act: (v) => Act(
                   OwnerAction.sleepChoice,

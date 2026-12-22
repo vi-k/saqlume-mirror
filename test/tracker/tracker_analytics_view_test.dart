@@ -8,7 +8,10 @@ import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_analytics.dart';
 import 'package:saqlume/tracker/tracker_analytics_view.dart';
+import 'package:saqlume/tracker/tracker_model.dart' show TrackerWorkflowRef;
 import 'package:saqlume/tracker/tracker_page.dart' show trackerWhen;
+
+import '../support/tracker_workflow_fixture.dart';
 
 // The project page's analytics of its tracker (task 269): the blocks of
 // numbers, what a press opens, the period and its asking, the rules and
@@ -267,6 +270,7 @@ Future<void> _pump(
   Listenable? changes,
   Object? Function()? mark,
   Locale locale = const Locale('en'),
+  TrackerWorkflowRef? workflow,
 }) async {
   tester.view.physicalSize = Size(width, 2400);
   tester.view.devicePixelRatio = 1;
@@ -286,6 +290,7 @@ Future<void> _pump(
               onOpenTask: opened?.add,
               changes: changes,
               mark: mark,
+              workflow: workflow,
             ),
           ),
         ),
@@ -317,6 +322,58 @@ void main() {
     expect(_key('tracker-analytics-block-reviewers'), findsNothing);
     // No words and no rules: nothing of them.
     expect(_key('tracker-analytics-notes'), findsNothing);
+  });
+
+  // Task 424: the closed tasks are counted by the project's types, each by
+  // its name, then those of a type it no longer offers, by key, so that the
+  // bars add up to all closed.
+  testWidgets("the closed tasks are counted by the project's types", (
+    tester,
+  ) async {
+    Map<String, Object?> closed(int scale) => {
+      ..._figures(scale: scale),
+      'closed': {
+        'post': _count(2 * scale, [12, 10]),
+        'idea': _count(1, [11]),
+      },
+    };
+    final helper = _Helper(
+      (_) => _full(also: {'figures': closed(1), 'previous': closed(2)}),
+    );
+    await _pump(
+      tester,
+      helper,
+      workflow: TrackerWorkflowRef.fromJson({
+        'origin': 'project',
+        'cycles': {'task': <Object?>[], 'epic': <Object?>[]},
+        'types': [
+          trackerTypeJson('post', name: 'Post'),
+          trackerTypeJson('feature', name: 'Feature'),
+          trackerTypeJson('idea', name: 'Idea', offered: false, stages: null),
+        ],
+        'default_type': 'post',
+      }),
+    );
+    String texts(String key) => [
+      for (final text in tester.widgetList<RichText>(
+        find.descendant(
+          of: _key('tracker-analytics-fig-$key'),
+          matching: find.byType(RichText),
+        ),
+      ))
+        text.text.toPlainText(),
+    ].join(' | ');
+    expect(texts('closed:post'), 'Post | 2  was 4');
+    expect(texts('closed:feature'), 'Feature | 0  was 0');
+    expect(texts('closed:idea'), 'Idea | 1  was 1');
+    for (final kind in ['bug', 'debt']) {
+      expect(_key('tracker-analytics-fig-closed:$kind'), findsNothing);
+    }
+    final bars = [
+      for (final key in ['post', 'feature', 'idea'])
+        tester.getTopLeft(_key('tracker-analytics-fig-closed:$key')).dy,
+    ];
+    expect(bars, orderedEquals([...bars]..sort()), reason: 'in their order');
   });
 
   testWidgets('the numbers stand with the period before under them, in two '
@@ -1059,7 +1116,7 @@ void main() {
     expect(find.text(_words.trackerAnalyticsGatesNone), findsNothing);
     expect(find.text(_words.trackerAnalyticsOffersNone), findsNothing);
     expect(find.text(_words.trackerAnalyticsTimesNone), findsNothing);
-    expect(texts('closed:none'), 'no type | 0  was 1');
+    expect(texts('closed:none'), 'none | 0  was 1');
 
     // The bar known from 1 Dec: of the two findings of no point, only the
     // later is the bar's silence.

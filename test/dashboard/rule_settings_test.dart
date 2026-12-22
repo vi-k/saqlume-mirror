@@ -10,6 +10,7 @@ import 'package:saqlume/core/model/rule_catalogue.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/core/platform/platform_keys.dart';
+import 'package:saqlume/core/platform/system_parts.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/shared/rules/rule_copy.dart';
 
@@ -407,7 +408,11 @@ void main() {
   });
 
   /// Opens Settings over a helper that describes [ids].
-  Future<void> openRules(WidgetTester tester, List<String> ids) async {
+  Future<void> openRules(
+    WidgetTester tester,
+    List<String> ids, {
+    Map<String, Object?>? sleep,
+  }) async {
     tester.view.physicalSize = const Size(1400, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -427,11 +432,30 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(CentreApp(controller: controller));
     await tester.pumpAndSettle();
-    helper.publish(snapshotJson());
+    helper.publish(snapshotJson(sleep: sleep));
     await tester.pumpAndSettle();
     controller.openSection(DashboardSection.settings);
     await tester.pumpAndSettle();
   }
+
+  /// Task 113: where the helper found a lid to hold, its rules stand on
+  /// Linux, in the laptop's words; the charger's break is the Mac's alone.
+  testWidgets('on Linux with a lid the alerts section shows the lid\'s rules '
+      'but the charger\'s', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    addTearDown(() => lidPresentOnLinux = null);
+    await openRules(
+      tester,
+      _notOnLinux,
+      sleep: sleepStateJson(lidPresent: true),
+    );
+
+    expect(find.text(ruleCopy(en)['lid_hold_ending']!.title), findsOneWidget);
+    expect(find.text(ruleCopy(en)['lid_hold_broken']!.title), findsOneWidget);
+    expect(find.text(ruleCopy(en)['lid_hold_at_risk']!.title), findsNothing);
+    expect(ruleCopy(en)['lid_hold_broken']!.watches, contains('logind'));
+  });
 
   testWidgets('on the Mac the alerts section shows the rules of the lid, the '
       'network and low power mode', (tester) async {

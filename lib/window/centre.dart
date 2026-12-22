@@ -234,10 +234,11 @@ class _CentrePagesState extends State<CentrePages> {
   /// window lives; none for one at its end.
   final _drawerPlaces = <String, int>{};
 
-  /// The line a link named in the file it opened, by the row's key and the
+  /// The line a link named in the file it opened, or the heading it named
+  /// by its section (`notes.md#раздел`, task 406), by the row's key and the
   /// path, until the file's view has gone there; numbered, so that the same
-  /// line asked again goes there again.
-  ({String key, String path, int line, int number})? _jump;
+  /// line asked again goes there again. One of [line] and [anchor].
+  ({String key, String path, int? line, String? anchor, int number})? _jump;
   var _jumps = 0;
 
   /// Told each time the owner asks for a tab to be shown, for the bar to
@@ -505,7 +506,8 @@ class _CentrePagesState extends State<CentrePages> {
   }
 
   void _placed(String key, String path, int place) {
-    if (_jump case (key: final at, path: final file, line: _, number: _)
+    if (_jump
+        case (key: final at, path: final file, line: _, anchor: _, number: _)
         when at == key && file == path) {
       _jump = null;
     }
@@ -533,7 +535,8 @@ class _CentrePagesState extends State<CentrePages> {
         _cameFrom.remove((key, path));
         widget.window.closeFileTab(key, path);
         if (browse && key == centre && tabs.shown == path) {
-          unawaited(widget.links.browseFile(path));
+          // Where its tab was to open it (task 440).
+          unawaited(widget.links.browseFile(path, at: tabs.anchors[path]));
         }
       }
     }
@@ -683,17 +686,48 @@ class _CentrePagesState extends State<CentrePages> {
 
   /// A markdown file or a picture Command-clicked: a tab beside the console
   /// shown, if the centre shows a row's console, at [line] when the link
-  /// names one; otherwise it goes the old way.
-  bool _openInTab(String path, {int? line}) {
+  /// names one, or at the place [at] it names after the file's name (task
+  /// 406): an html page's parameters and section, a Markdown file's heading
+  /// by its section; otherwise it goes the old way.
+  bool _openInTab(String path, {int? line, String? at}) {
     final key = centreFilesKey(controller, conductor);
     if (key == null) return false;
-    if (line != null) {
+    final page = consoleLinkIsTabPage(path);
+    final section = page || at == null ? null : _sectionOf(at);
+    if (line != null || section != null) {
       setState(
-        () => _jump = (key: key, path: path, line: line, number: ++_jumps),
+        () => _jump = (
+          key: key,
+          path: path,
+          line: line,
+          anchor: line == null ? section : null,
+          number: ++_jumps,
+        ),
       );
     }
     _open(key, path);
+    if (page && at != null && isPagePlace(at)) _pageGo(key, path, at);
     return true;
+  }
+
+  /// The section of the place [at], `#…` after its parameters, as written;
+  /// none when it has none.
+  static String? _sectionOf(String at) {
+    final mark = at.indexOf('#');
+    return mark < 0 || mark == at.length - 1 ? null : at.substring(mark + 1);
+  }
+
+  /// The html page of [path] among the tabs of [key] goes to [at], a place
+  /// in its file a link named (task 406): into the layout at once, past the
+  /// timer, so that a page made now opens there and a restart keeps it, and
+  /// a place its page told before cannot come after it; then to the page
+  /// that lives, which goes there as a link inside it would.
+  void _pageGo(String key, String path, String at) {
+    _unwritten.remove((key, path));
+    // The page, not its source or its changes: the place is to be seen.
+    widget.window.setFileLook(key, path, MdLook.text);
+    widget.window.setFilePlace(key, path, 0, anchor: at);
+    _htmlPages.go(htmlTabKey(key, path), at);
   }
 
   /// A file pressed in the Explorer, beside the console shown: in a tab
@@ -1428,6 +1462,9 @@ class _CentrePagesState extends State<CentrePages> {
                                 pickerDrafts: conductor.pickerDrafts,
                                 promptDrafts: conductor.promptDrafts,
                                 links: widget.links,
+                                onOpenFile: key == null
+                                    ? null
+                                    : (path) => _openBeside(key, path),
                                 conversationPlace: key == null
                                     ? null
                                     : _drawerPlaces[key],
@@ -1698,9 +1735,15 @@ class _CentrePagesState extends State<CentrePages> {
               _places[shown] ??
               (consoleLinkIsTabPage(shown) ? null : tabs!.places[shown]),
           jump: switch (_jump) {
-            (key: final at, path: final file, :final line, :final number)
+            (
+              key: final at,
+              path: final file,
+              :final line,
+              :final anchor,
+              :final number,
+            )
                 when at == files && file == shown =>
-              (line: line, number: number),
+              (line: line, anchor: anchor, number: number),
             _ => null,
           },
           onPlace: (place) => _placed(files!, shown, place),
@@ -1883,6 +1926,7 @@ class _CentrePagesState extends State<CentrePages> {
                           tracker.workflowMark,
                           tracker.list(whole)?.revision,
                         ),
+                        workflow: tracker.list(whole)?.workflow,
                       ),
               ),
       );
@@ -2675,6 +2719,7 @@ final class _SessionHeld implements HeldTasks {
         (
           kind: held.kind,
           type: held.type,
+          workflow: held.workflow,
           routine: held.routine,
           once: held.once,
           number: held.number,
@@ -2760,17 +2805,20 @@ final class _SessionHeld implements HeldTasks {
     return asked.isEmpty ? null : asked.wait;
   }
 
-  /// Gives the task of [path] the kind after its [type], as its card's sign
-  /// does; a refusal is said in the tracker's block.
-  void _turn(String path, TrackerTaskType? type) {
+  /// Gives the task of [path] the kind after its [type] in its project's
+  /// list, as its card's sign does; a refusal is said in the tracker's
+  /// block. Nothing for a project that offers no type.
+  void _turn(String path, TrackerTypeKey? type) {
     final tab = trackerTabOf(path);
     final number = tab?.ref.number;
     if (tab == null || number == null) return;
+    final next = trackerNextType(book.list(tab.project)?.workflow, type);
+    if (next == null) return;
     unawaited(
       book
           .change(
             tab.project,
-            TrackerSetType(number: number, type: trackerNextType(type)),
+            TrackerSetType(number: number, type: next),
             words: words,
           )
           .catchError((Object error) => book.noteRefusal(tab.project, error)),

@@ -11,7 +11,8 @@ typedef PageHostEvents = ({
   /// Mac, where Flutter never hears one.
   void Function(Offset position) press,
 
-  /// Where the page of [key] is read: its scroll in points and its anchor.
+  /// Where the page of [key] is read: its scroll in points and its place
+  /// in its address, `?…#…` (`isPagePlace`).
   void Function(String key, int at, String? anchor) place,
 });
 
@@ -29,6 +30,12 @@ abstract interface class PageHost {
 
   /// Loads the pages of [keys] anew, their files written.
   void reload(List<String> keys);
+
+  /// The page of [key] goes to [at], a place in its own file, `?…#…`
+  /// (`isPagePlace`), as a link inside it would take it there: a section
+  /// without a load, other parameters with one (task 406). A page not
+  /// made yet opens where its arguments say.
+  void go(String key, String at);
 
   /// Stops hearing the pages.
   void stop();
@@ -75,6 +82,10 @@ class ChannelPageHost implements PageHost {
   @override
   void reload(List<String> keys) =>
       _channel.invokeMethod<void>('reload', keys).ignore();
+
+  @override
+  void go(String key, String at) =>
+      _channel.invokeMethod<void>('go', {'key': key, 'at': at}).ignore();
 
   @override
   void stop() => _channel.setMethodCallHandler(null);

@@ -489,6 +489,72 @@ extension HtmlPageTests {
     XCTAssertEqual(HtmlPage.address(of: file, at: nil), file)
     XCTAssertEqual(HtmlPage.address(of: file, at: "two"), file)
   }
+
+  /// Task 406: a place is the page's parameters too, alone or before its
+  /// section, as `location.search + location.hash` gives them.
+  func testTheAddressOfAFileAtItsParameters() {
+    let file = URL(fileURLWithPath: "/work/deck.html")
+    XCTAssertEqual(
+      HtmlPage.address(of: file, at: "?lang=ru").absoluteString, "file:///work/deck.html?lang=ru")
+    XCTAssertEqual(
+      HtmlPage.address(of: file, at: "?lang=ru#/3").absoluteString,
+      "file:///work/deck.html?lang=ru#/3")
+    XCTAssertEqual(HtmlPage.address(of: file, at: "?"), file)
+  }
+}
+
+/// A link elsewhere to a place in a page's file: task 406.
+extension HtmlPageTests {
+  /// The page of the key goes there by a script, as a link inside it would,
+  /// and a load after its process ended loads it there, at its top; other
+  /// pages, and a place that is none, are left as they are.
+  func testGoSendsThePageOfTheKeyToThePlace() throws {
+    let pages = HtmlPages(make: { LoadRecorder($0) })
+    let a = try XCTUnwrap(
+      pages.page(for: try arguments("/work/a.html", key: "a", place: 340, anchor: "#two"))
+        as? LoadRecorder)
+    let b = try XCTUnwrap(pages.page(for: try arguments("/work/b.html", key: "b")) as? LoadRecorder)
+
+    XCTAssertNil(
+      HtmlPage.answer(
+        FlutterMethodCall(methodName: "go", arguments: ["key": "a", "at": "?lang=ru#x"]),
+        pages: pages))
+    _ = HtmlPage.answer(
+      FlutterMethodCall(methodName: "go", arguments: ["key": "b", "at": "nothing"]), pages: pages)
+    _ = HtmlPage.answer(
+      FlutterMethodCall(methodName: "go", arguments: ["key": "gone", "at": "#x"]), pages: pages)
+
+    XCTAssertEqual(a.scripts, [#"location.assign("file:\/\/\/work\/a.html?lang=ru#x")"#])
+    XCTAssertEqual(b.scripts, [])
+    XCTAssertEqual(a.place?.place, 0)
+    XCTAssertEqual(a.place?.anchor, "?lang=ru#x")
+    a.load()
+    a.loaded()
+    XCTAssertEqual(a.loads.last?.absoluteString, "file:///work/a.html?lang=ru#x")
+    XCTAssertEqual(a.scripts.count, 1, "no scroll to the place before")
+  }
+
+  /// A page still loading goes to the place once it has loaded, the last
+  /// place named, and not to the place it was read at.
+  func testGoWaitsForAPageStillLoading() throws {
+    let pages = HtmlPages(make: { LoadRecorder($0) })
+    let a = try XCTUnwrap(
+      pages.page(for: try arguments("/work/a.html", key: "a", place: 340)) as? LoadRecorder)
+    a.stillLoading = true
+    pages.go("a", to: "#x")
+    pages.go("a", to: "#y")
+    XCTAssertEqual(a.scripts, [])
+    a.stillLoading = false
+    a.loaded()
+    a.loaded()
+    XCTAssertEqual(a.scripts, [#"location.assign("file:\/\/\/work\/a.html#y")"#])
+    XCTAssertEqual(a.loads.count, 1)
+  }
+
+  /// The place the page's script tells carries its parameters.
+  func testThePlaceScriptTellsTheParametersWithTheSection() {
+    XCTAssertTrue(PageWebView.placeScript.contains("location.search + location.hash"))
+  }
 }
 
 /// A press in a page reaches Flutter: the owner on 2026-12-17, «меню
@@ -535,6 +601,8 @@ extension HtmlPageTests {
 private final class LoadRecorder: PageWebView {
   var loads: [URL] = []
   var scripts: [String] = []
+  var stillLoading = false
+  override var isLoading: Bool { stillLoading }
   override func loadFileURL(_ url: URL, allowingReadAccessTo readAccessURL: URL) -> WKNavigation? {
     loads.append(url)
     return nil

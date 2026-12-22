@@ -3750,7 +3750,7 @@ extension TrackerStagesTests {
         XCTAssertEqual(marks(epic(closed: "2026-12-05 15:00")), before + ["summary passed"])
         XCTAssertEqual(marks(epic(closed: nil)), before + ["summary current"])
 
-        guard case let .success(standard) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(.en)) else {
+        guard case let .success(standard) = TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(.en)) else {
             return XCTFail("the standard workflow does not parse")
         }
         let choice = TrackerWorkflowChoice(workflow: standard, origin: .standard, files: [], standardIsNewer: false)
@@ -3769,5 +3769,382 @@ extension TrackerStagesTests {
         }
         XCTAssertEqual(last(closed: "2026-12-05 15:00"), "passed")
         XCTAssertEqual(last(closed: nil), "current")
+    }
+}
+
+// MARK: - A task by its type's own file (task 424)
+
+extension TrackerStagesTests {
+    /// The choice of a project laid beside the tracker, in a folder of its
+    /// own: `TrackerTypedProject`.
+    private func typedChoice(_ workflow: String, _ types: [String: String]) throws -> TrackerWorkflowChoice {
+        try TrackerTypedProject.choice(in: project + "/typed", workflow: workflow, types: types)
+    }
+
+    private func at(_ number: Int, _ key: String, in choice: TrackerWorkflowChoice) -> TrackerChange {
+        .agentStage(number: number, by: a, stage: key, skip: nil, workflow: choice, expecting: nil)
+    }
+
+    private func status(_ number: Int, _ status: TrackerStatus, in choice: TrackerWorkflowChoice) -> TrackerChange {
+        .agentStatus(number: number, by: a, status: status, slug: nil, expecting: nil, workflow: choice)
+    }
+
+    /// A post of a project whose list is `post` goes by the stages of its own
+    /// file, and a task with no type there by the post's: the feature is not
+    /// on the list.
+    func testAPostGoesByItsOwnStages() async throws {
+        let choice = try typedChoice(TrackerTypedProject.list("post"), ["post": TrackerTypedProject.postFile])
+        let desk = try await taskDesk([
+            "title": "z", "type": "post", "status": "working", "session": a.holder,
+            "workflow": "1", "stage": "draft", "entered": "draft",
+        ])
+
+        let refused = await refusal { try await desk.apply(self.at(1, "build", in: choice)) }
+        XCTAssertEqual(refused, .noSuchStage(1, "build"))
+        _ = try await desk.apply(at(1, "out", in: choice))
+
+        XCTAssertEqual(doc("1-zadacha/task.md").stage, "out")
+        XCTAssertEqual(
+            TrackerDesk.cycle(of: .task, type: nil, in: choice)?.stages.map(\.id), ["draft", "out"])
+        XCTAssertEqual(
+            TrackerDesk.cycle(of: .task, type: TrackerTypedProject.post, in: choice)?.stages.map(\.id),
+            ["draft", "out"])
+    }
+
+    /// The post's file broken, a task of the post is taken, moved, handed
+    /// over and closed by no session, nor accepted or returned by the
+    /// owner: `tracker_type_unknown`, saying why, and nothing is written.
+    /// Letting go of it goes by no stage: its session lets it go, its stage
+    /// kept, and takes it no more. A task with no type there goes by none
+    /// either. The owner still drops it: the way out.
+    func testABrokenTypeRefusesWhatGoesByStagesAndWritesNothing() async throws {
+        let choice = try typedChoice(TrackerTypedProject.list("post"), ["post": TrackerTypedProject.brokenPost])
+        let desk = try await taskDesk([
+            "title": "z", "type": "post", "status": "working", "session": a.holder,
+            "workflow": "1", "stage": "draft", "entered": "draft",
+        ])
+        let before = snapshot()
+
+        for change in [
+            status(1, .working, in: choice), at(1, "out", in: choice), status(1, .review, in: choice),
+            status(1, .done, in: choice),
+            .acceptStage(number: 1, stage: "draft", since: 0, composition: nil, workflow: choice),
+            .returnToStage(number: 1, stage: "draft", text: nil, workflow: choice),
+        ] {
+            let refused = await refusal { try await desk.apply(change) }
+            XCTAssertEqual(refused?.routeFailureCode, "tracker_type_unknown", "\(change)")
+            let said = refused?.routeFailureMessage ?? ""
+            XCTAssertTrue(said.hasPrefix("Task 1 is of type post, and no stages go with it here: "), said)
+            XCTAssertTrue(said.contains("types/post.md, line "), said)
+            XCTAssertTrue(said.hasSuffix("Change its type with set_type, or bring the type's file back."), said)
+        }
+        XCTAssertEqual(snapshot(), before)
+
+        _ = try await desk.apply(status(1, .open, in: choice))
+        let released = doc("1-zadacha/task.md")
+        XCTAssertEqual(released.status, .open)
+        XCTAssertNil(released.session)
+        XCTAssertEqual(released.stage, "draft")
+        let retaken = await refusal { try await desk.apply(self.status(1, .working, in: choice)) }
+        XCTAssertEqual(retaken?.routeFailureCode, "tracker_type_unknown")
+
+        write("1-zadacha/task.md", item([
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1", "stage": "draft",
+            "entered": "draft",
+        ]))
+        await desk.rescan()
+        let untyped = await refusal { try await desk.apply(self.at(1, "out", in: choice)) }
+        XCTAssertEqual(untyped?.routeFailureCode, "tracker_type_unknown")
+        XCTAssertTrue(
+            untyped?.routeFailureMessage.hasPrefix(
+                "Task 1 has no type, and the project has no type that applies: post: types/post.md, line ")
+                == true,
+            untyped?.routeFailureMessage ?? "")
+
+        let index = try await desk.apply(.setStatus(number: 1, status: .dropped, workflow: choice))
+        XCTAssertEqual(index.archive?.row(1)?.cycle, [])
+    }
+
+    /// A type taken off the project's list keeps its file: a task of it
+    /// goes on by its stages (review point 4 of the plan).
+    func testATypeOffTheListGoesOn() async throws {
+        let choice = try typedChoice(TrackerTypedProject.list("feature"), ["post": TrackerTypedProject.postFile])
+        let desk = try await taskDesk([
+            "title": "z", "type": "post", "status": "working", "session": a.holder,
+            "workflow": "1", "stage": "draft", "entered": "draft",
+        ])
+
+        _ = try await desk.apply(at(1, "out", in: choice))
+        _ = try await desk.apply(status(1, .review, in: choice))
+
+        XCTAssertEqual(doc("1-zadacha/task.md").stage, "out")
+        XCTAssertEqual(doc("1-zadacha/task.md").status, .review)
+        XCTAssertEqual(choice.type(TrackerTypedProject.post)?.offered, false)
+    }
+
+    /// set_type onto the post, which the list names, writes it; onto a key
+    /// the project has not, or off its list, is refused with the list. The
+    /// type the task has already is no change, off the list too.
+    func testSetTypeTakesATypeOfTheProjectsList() async throws {
+        let posts = try typedChoice(TrackerTypedProject.list("post feature"), ["post": TrackerTypedProject.postFile])
+        let desk = try await taskDesk([
+            "title": "z", "type": "feature", "status": "working", "session": a.holder,
+            "workflow": "1", "stage": "requirements", "entered": "requirements",
+        ])
+        let chore = try XCTUnwrap(TrackerTypeKey(rawValue: "chore"))
+        let before = snapshot()
+
+        let refused = await refusal { try await desk.apply(.setType(number: 1, type: chore, workflow: posts)) }
+        let off = await refusal { try await desk.apply(.setType(number: 1, type: .bug, workflow: posts)) }
+
+        XCTAssertEqual(refused, .badType(1, key: chore, offered: [TrackerTypedProject.post, .feature]))
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_bad_type")
+        XCTAssertEqual(
+            refused?.routeFailureMessage, "The project has no type chore for task 1 to choose: its types are post, feature.")
+        XCTAssertEqual(off, .badType(1, key: .bug, offered: [TrackerTypedProject.post, .feature]))
+        XCTAssertEqual(snapshot(), before)
+
+        _ = try await desk.apply(.setType(number: 1, type: TrackerTypedProject.post, workflow: posts))
+        XCTAssertEqual(doc("1-zadacha/task.md").taskType, TrackerTypedProject.post)
+        let onlyFeature = try typedChoice(TrackerTypedProject.list("feature"), ["post": TrackerTypedProject.postFile])
+        let kept = snapshot()
+        _ = try await desk.apply(.setType(number: 1, type: TrackerTypedProject.post, workflow: onlyFeature))
+        XCTAssertEqual(snapshot(), kept)
+    }
+}
+
+// MARK: - What the window and the sessions see of the types (task 424, step 7b)
+
+extension TrackerStagesTests {
+    /// A task of [type] on [stage], before its first stage with nil.
+    private func typedItem(_ type: TrackerTypeKey?, stage: String? = nil) -> TrackerItem {
+        TrackerItem(
+            number: 1, folder: "1-a", isEpic: false, epic: nil, title: "a", status: .working, order: 1,
+            created: nil, closed: nil, entries: 0, images: 0, headerBroken: false, duplicate: false,
+            session: nil, mode: .interactive, type: type, stage: stage, entered: stage.map { [$0] } ?? [])
+    }
+
+    private func object(_ value: JSONValue?) -> [String: JSONValue]? {
+        guard case .object(let fields)? = value else { return nil }
+        return fields
+    }
+
+    private func array(_ value: JSONValue?) -> [JSONValue] {
+        guard case .array(let items)? = value else { return [] }
+        return items
+    }
+
+    /// The window's summary names the project's types in its list's order,
+    /// then the others a file gives: each with its look, whether it is in
+    /// the choice, its problem and its built cycle, a gate with the phrase
+    /// that accepts it; the default is the first of the choice. The task
+    /// cycle stays the feature's for the window of before. An icon of its
+    /// own is its path and stamp; one that does not pass keeps its name as
+    /// the heading has it, with no icon.
+    func testTheSummaryNamesTheProjectsTypesWithTheirCycles() throws {
+        let types = project + "/typed/.tracker/types"
+        try FileManager.default.createDirectory(atPath: types, withIntermediateDirectories: true)
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n"
+        try Data(svg.utf8).write(to: URL(fileURLWithPath: types + "/megaphone.svg"))
+        let post = TrackerTypedProject.postFile.replacingOccurrences(of: "sign: comment", with: "sign: megaphone.svg")
+        let gone = "# Idea {sign: gone.svg, colour: violet}\n## Out {id: out, gate}\n"
+        let choice = try typedChoice(
+            TrackerTypedProject.list("post feature idea"), ["post": post, "idea": gone])
+
+        let summary = try XCTUnwrap(object(LiveHelperDaemon.workflowSummary(choice, language: .en)))
+
+        XCTAssertEqual(summary["default_type"], .string("post"))
+        let listed = array(summary["types"]).compactMap { object($0) }
+        XCTAssertEqual(
+            listed.map { $0["key"] }, ["post", "feature", "idea", "bug", "debt"].map(JSONValue.string))
+        XCTAssertEqual(listed.map { $0["offered"] }, [true, true, true, false, false].map(JSONValue.bool))
+        let first = try XCTUnwrap(listed.first)
+        XCTAssertEqual(first["name"], .string("Post"))
+        XCTAssertEqual(first["sign"], .string("megaphone.svg"))
+        XCTAssertEqual(first["colour"], .string("orange"))
+        XCTAssertEqual(first["problem"], .null)
+        let icon = try XCTUnwrap(object(first["icon"]))
+        let path = try XCTUnwrap(choice.type(TrackerTypedProject.post)?.icon?.path)
+        XCTAssertEqual(icon["path"], .string(path))
+        XCTAssertTrue(path.hasSuffix("/.tracker/types/megaphone.svg"), path)
+        XCTAssertEqual(icon["size"], .number(Double(svg.utf8.count)))
+        let modified = try XCTUnwrap(
+            (try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)?
+                .timeIntervalSince1970)
+        guard case .number(let stamp)? = icon["modified"] else { return XCTFail("no stamp: \(icon)") }
+        XCTAssertEqual(stamp, modified, accuracy: 0.001)
+        let cycle = array(first["cycle"]).compactMap { object($0) }
+        XCTAssertEqual(cycle.map { $0["id"] }, [.string("draft"), .string("out")])
+        XCTAssertEqual(cycle.map { $0["gate"] }, [.bool(false), .bool(true)])
+        XCTAssertNil(cycle.first?["accept"])
+        let postCycle = choice.type(TrackerTypedProject.post)?.cycle
+        XCTAssertEqual(
+            cycle.last?["accept"],
+            .string(TrackerAcceptance.phrase(gate: TrackerAcceptance.Gate("out", of: postCycle), language: .en)))
+
+        let feature = listed[1]
+        XCTAssertEqual(feature["name"], .string("Feature"))
+        XCTAssertEqual(feature["sign"], .string("sparkles"))
+        XCTAssertEqual(feature["icon"], .null)
+        XCTAssertEqual(feature["colour"], .string("sky"))
+        XCTAssertEqual(
+            array(feature["cycle"]).compactMap { object($0)?["id"] },
+            (choice.type(.feature)?.cycle?.stages ?? []).map { .string($0.id) })
+        let idea = listed[2]
+        XCTAssertEqual(idea["sign"], .string("gone.svg"))
+        XCTAssertEqual(idea["icon"], .null)
+        XCTAssertEqual(idea["problem"], .null, "the type applies, its icon aside")
+        // The bug's cycle is its own: the feature's without what it leaves out.
+        let bug = listed[3]
+        XCTAssertEqual(
+            array(bug["cycle"]).compactMap { object($0)?["id"] },
+            (choice.type(.bug)?.cycle?.stages ?? []).map { .string($0.id) })
+        XCTAssertNil(array(bug["cycle"]).compactMap { object($0)?["except"] }.first)
+
+        let task = array(object(summary["cycles"])?["task"]).compactMap { object($0) }
+        XCTAssertEqual(task.map { $0["id"] }, (choice.workflow.cycles[.task]?.stages ?? []).map { .string($0.id) })
+        XCTAssertFalse(task.isEmpty)
+    }
+
+    /// Each type says what its top file lies over (step 12): nothing for a
+    /// full file, the key an addition `extends <key>` names, `below` for an
+    /// addition over the type below; the standard bug is an addition over
+    /// the feature.
+    func testTheSummaryNamesWhatEachTypeLiesOver() throws {
+        let hotfix = "<!-- saqlume-workflow: extends bug -->\n# Hotfix {colour: orange}\n"
+        let debt = "<!-- saqlume-workflow: extends -->\n# Debt {sign: pin}\n"
+        let choice = try typedChoice(
+            TrackerTypedProject.list("post hotfix feature bug debt"),
+            ["post": TrackerTypedProject.postFile, "hotfix": hotfix, "debt": debt])
+
+        let summary = try XCTUnwrap(object(LiveHelperDaemon.workflowSummary(choice, language: .en)))
+
+        let listed = array(summary["types"]).compactMap { object($0) }
+        let bases = Dictionary(
+            uniqueKeysWithValues: listed.compactMap { type -> (String, JSONValue)? in
+                guard case .string(let key)? = type["key"] else { return nil }
+                return (key, type["base"] ?? .string("absent"))
+            })
+        XCTAssertEqual(
+            bases,
+            [
+                "post": .null, "hotfix": .string("bug"), "feature": .null, "bug": .string("feature"),
+                "debt": .string("below"),
+            ])
+    }
+
+    /// Each type says what look it would take were «Sign and colour…» to
+    /// take the tags off the file it changes (step 12a): an addition, its
+    /// base's; a full file, the default sign and grey; a type of no file of
+    /// the project, its own, as the addition the action writes is of no
+    /// tag; the feature of the task heading of a full `workflow.md`, the
+    /// standard feature's.
+    func testTheSummaryNamesTheLookATypeWouldInherit() throws {
+        func inherited(_ choice: TrackerWorkflowChoice) throws -> [String: JSONValue] {
+            let summary = try XCTUnwrap(object(LiveHelperDaemon.workflowSummary(choice, language: .en)))
+            return Dictionary(
+                uniqueKeysWithValues: array(summary["types"]).compactMap { object($0) }.compactMap {
+                    type -> (String, JSONValue)? in
+                    guard case .string(let key)? = type["key"] else { return nil }
+                    return (key, type["inherited"] ?? .string("absent"))
+                })
+        }
+        func look(_ sign: String?, _ colour: String) -> JSONValue {
+            .object(["sign": sign.map(JSONValue.string) ?? .null, "icon": .null, "colour": .string(colour)])
+        }
+
+        // The standard bug with no file of the project: its own look, not
+        // the feature's it lies over.
+        let plain = try TrackerTypedProject.choice(
+            in: project + "/plain", workflow: TrackerTypedProject.list("feature bug debt"), types: [:])
+        XCTAssertEqual(
+            try inherited(plain),
+            ["feature": look("sparkles", "sky"), "bug": look("bug", "red"), "debt": look("debt", "yellow")])
+
+        let bug = "<!-- saqlume-workflow: extends -->\n# Bug {sign: pencil}\n"
+        let hotfix = "<!-- saqlume-workflow: extends bug -->\n# Hotfix {colour: orange}\n"
+        let debt = "<!-- saqlume-workflow: extends -->\n# Debt {sign: pin, colour: green}\n"
+        let typed = try TrackerTypedProject.choice(
+            in: project + "/typed", workflow: TrackerTypedProject.list("post hotfix feature bug debt"),
+            types: ["post": TrackerTypedProject.postFile, "bug": bug, "hotfix": hotfix, "debt": debt])
+        XCTAssertEqual(typed.type(.bug)?.sign, .set("pencil"))
+        XCTAssertEqual(
+            try inherited(typed),
+            [
+                "post": look(nil, "grey"), "hotfix": look("pencil", "red"), "feature": look("sparkles", "sky"),
+                "bug": look("bug", "red"), "debt": look("debt", "yellow"),
+            ])
+
+        // The feature whose file is the task heading of a full workflow.md.
+        let full = TrackerTypeChoiceFixtures.nePishuKod.replacingOccurrences(
+            of: "\n# Задача\n", with: "\n# Задача {sign: pencil}\n")
+        XCTAssertNotEqual(full, TrackerTypeChoiceFixtures.nePishuKod)
+        let tagged = try TrackerTypedProject.choice(in: project + "/full", workflow: full, types: [:])
+        XCTAssertEqual(tagged.type(.feature)?.sign, .set("pencil"))
+        XCTAssertEqual(try inherited(tagged)["feature"], look("sparkles", "sky"))
+    }
+
+    /// With no feature that applies the task cycle is null, and a type that
+    /// does not apply has no cycle and says why; with no type in the choice
+    /// there is no default.
+    func testTheSummaryOfATypeThatDoesNotApply() throws {
+        let orphan = "<!-- saqlume-workflow: extends nowhere -->\n# Feature\n"
+        let choice = try typedChoice(
+            TrackerTypedProject.list("post"), ["post": TrackerTypedProject.brokenPost, "feature": orphan])
+
+        let summary = try XCTUnwrap(object(LiveHelperDaemon.workflowSummary(choice)))
+
+        XCTAssertEqual(object(summary["cycles"])?["task"], .null)
+        XCTAssertEqual(summary["default_type"], .null)
+        let post = try XCTUnwrap(array(summary["types"]).compactMap { object($0) }.first)
+        XCTAssertEqual(post["key"], .string("post"))
+        XCTAssertEqual(post["offered"], .bool(false))
+        XCTAssertEqual(post["cycle"], .null)
+        XCTAssertEqual(post["sign"], .null)
+        guard case .string(let problem)? = post["problem"] else { return XCTFail("no problem: \(post)") }
+        XCTAssertTrue(problem.contains("types/post.md, line "), problem)
+    }
+
+    /// A session's answer on a post goes by the post's cycle, and before its
+    /// first stage reads the workflow's first thing, then the post's intro.
+    func testAPostsFirstThingEndsWithItsIntro() throws {
+        let choice = try typedChoice(
+            TrackerTypedProject.list("post feature"), ["post": TrackerTypedProject.postFile])
+        let common = choice.workflow.firstThing.trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertFalse(common.isEmpty)
+
+        let fields = LiveHelperDaemon.stageFields(of: typedItem(TrackerTypedProject.post), by: choice)
+
+        XCTAssertEqual(fields["first_thing"], .string(common + "\n\nAbout a post."))
+        XCTAssertEqual(array(fields["stages"]).compactMap { object($0)?["id"] }, [.string("draft"), .string("out")])
+        XCTAssertNil(fields["type_problem"])
+        // A feature has no intro of its own: the first thing as it was.
+        let feature = LiveHelperDaemon.stageFields(of: typedItem(.feature), by: choice)
+        XCTAssertEqual(feature["first_thing"], .string(common))
+        // On a stage the cycle no longer has, the intro still follows.
+        let moved = LiveHelperDaemon.stageFields(of: typedItem(TrackerTypedProject.post, stage: "build"), by: choice)
+        guard case .string(let pointer)? = moved["first_thing"] else { return XCTFail("no first_thing: \(moved)") }
+        XCTAssertTrue(pointer.hasPrefix("Stage build is no longer in the workflow"), pointer)
+        XCTAssertTrue(pointer.hasSuffix(common + "\n\nAbout a post."), pointer)
+    }
+
+    /// A task whose type's file is broken has no stages, and its answer
+    /// says why and what to do, the words of the refusal of its stages.
+    func testATaskOfABrokenTypeSaysWhyItHasNoStages() throws {
+        let choice = try typedChoice(
+            TrackerTypedProject.list("post feature"), ["post": TrackerTypedProject.brokenPost])
+        let item = typedItem(TrackerTypedProject.post, stage: "draft")
+
+        let fields = LiveHelperDaemon.stageFields(of: item, by: choice)
+
+        XCTAssertEqual(fields["stages"], .array([]))
+        XCTAssertEqual(
+            fields["type_problem"],
+            .string(TrackerDesk.typeUnknown(1, type: TrackerTypedProject.post, in: choice).routeFailureMessage))
+        guard case .string(let said)? = fields["type_problem"] else { return XCTFail("no type_problem") }
+        XCTAssertTrue(said.hasSuffix("Change its type with set_type, or bring the type's file back."), said)
+        // A task of a type that applies has none, nor one whose answer has no texts.
+        XCTAssertNil(LiveHelperDaemon.stageFields(of: typedItem(.feature), by: choice)["type_problem"])
+        XCTAssertNil(LiveHelperDaemon.stageFields(of: item, by: choice, texts: false)["type_problem"])
     }
 }

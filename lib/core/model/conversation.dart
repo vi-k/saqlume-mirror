@@ -242,11 +242,23 @@ final class ConversationEntry {
     required this.kind,
     required this.text,
     required this.at,
+    this.pictures = const [],
   });
 
   final ConversationEntryKind kind;
   final String text;
   final DateTime at;
+
+  /// The pictures sent with a prompt, the whole paths of the helper's copies
+  /// in the order of their marks (task 405). Not part of what the entry is
+  /// ([==]): they are put to it, and a prompt the helper put codex's
+  /// pictures to after it was read is the same prompt (`SentPrompts`, the
+  /// review of task 405, round 1, finding 6).
+  final List<String> pictures;
+
+  /// This entry with [pictures].
+  ConversationEntry withPictures(List<String> pictures) =>
+      ConversationEntry(kind: kind, text: text, at: at, pictures: pictures);
 
   /// Whether this is a prompt that is not the owner's message to the
   /// session, which the helper keeps out of the summary: its prompts are
@@ -319,12 +331,51 @@ List<ConversationEntry?> conversationEntriesInPlace(
                   ? unmarkPasted(text)
                   : text,
               at: at,
+              pictures: kind == ConversationEntryKind.prompt
+                  ? _picturePaths(entry['pictures'])
+                  : const [],
             ),
             _ => null,
           },
         _ => null,
       },
 ];
+
+/// The entries of pictures of the helper's answer, each in its place as
+/// [conversationEntriesInPlace] counts them, null for any other: the place
+/// of the prompt they are put to in the whole conversation (`of`) and their
+/// paths. Codex gives its pictures in its own file alone, which the helper
+/// reads after the prompt (task 405); [conversationEntriesInPlace] leaves
+/// such an entry out, and the reader of the conversation puts the pictures
+/// to their prompt (`ConversationReader`).
+List<({int of, List<String> pictures})?> conversationPicturesInPlace(
+  Map<String, Object?> json,
+) => [
+  if (json['entries'] case final List entries)
+    for (final entry in entries)
+      switch (entry) {
+        {'kind': 'pictures', 'of': final num of}
+            when of >= 0 && of == of.roundToDouble() =>
+          switch (_picturePaths(entry['pictures'])) {
+            final pictures when pictures.isNotEmpty => (
+              of: of.toInt(),
+              pictures: pictures,
+            ),
+            _ => null,
+          },
+        _ => null,
+      },
+];
+
+/// The whole paths of the pictures of an entry's field: strings that are
+/// absolute paths, the rest left out.
+List<String> _picturePaths(Object? field) => switch (field) {
+  final List paths => List.unmodifiable([
+    for (final path in paths)
+      if (path case final String path when path.startsWith('/')) path,
+  ]),
+  _ => const [],
+};
 
 /// [entries] with each answer to a picker under its question: «а если
 /// написать ответы на своих местах? т.е. сразу после вопроса.

@@ -41,6 +41,30 @@ struct TrackerWorkflowFile: Equatable, Sendable {
     }
 }
 
+extension TrackerWorkflowFile {
+    /// This entry with [more] warnings, those it has not already, after its
+    /// own: what the build of the project's types says of the file.
+    func warning(_ more: [TrackerWorkflowIssue]) -> TrackerWorkflowFile {
+        let new = more.filter { !warnings.contains($0) }
+        guard !new.isEmpty else { return self }
+        return TrackerWorkflowFile(
+            origin: origin, path: path, exists: exists, version: version, problem: problem,
+            warnings: warnings + new, extends: extends)
+    }
+}
+
+extension TrackerWorkflow {
+    /// This workflow with [cycle] for its task cycle, none when nil.
+    func withTaskCycle(_ cycle: TrackerCycle?) -> TrackerWorkflow {
+        guard cycles[.task] != cycle else { return self }
+        var cycles = cycles
+        cycles[.task] = cycle
+        return TrackerWorkflow(
+            version: version, firstThing: firstThing, cycles: cycles, releases: releases, warnings: warnings,
+            offered: offered, taskLook: taskLook)
+    }
+}
+
 /// The workflow that applies, where it comes from, and every place looked at in
 /// search order: the project's file (when there is a project), the user's,
 /// then the standard. `base` is what an addition that applies lies over, `nil`
@@ -48,6 +72,16 @@ struct TrackerWorkflowFile: Equatable, Sendable {
 /// when it is of an older standard than this build carries, or records no
 /// version; `standardIsNewer` says the same as `outdated != nil` and stays a
 /// parameter for the callers that build a choice by hand.
+///
+/// `types` are the project's task types (task 424,
+/// `TrackerTypeBuild`): those of its list (`offered`, as named, else the
+/// standard one) in its order, then the ones outside it that a file gives,
+/// applying or with the problem why not. The task cycle of `workflow` is the feature's, before its
+/// variant: the cycle of a task with no type. `typeFiles` are the files of
+/// types looked at, the project's and the user's, with what the build says
+/// of each. A choice built by hand without `types` has the types of the
+/// standard level under its workflow (`TrackerTypeChoice.byHand`): the
+/// standard three of its workflow's task cycle.
 struct TrackerWorkflowChoice: Equatable, Sendable {
     let workflow: TrackerWorkflow
     let origin: TrackerWorkflowOrigin
@@ -55,18 +89,40 @@ struct TrackerWorkflowChoice: Equatable, Sendable {
     let standardIsNewer: Bool
     let base: TrackerWorkflowOrigin?
     let outdated: TrackerWorkflowOrigin?
+    let types: [TrackerTypeChoice]
+    let offered: [TrackerTypeKey]
+    let typeFiles: [TrackerWorkflowFile]
 
     init(
         workflow: TrackerWorkflow, origin: TrackerWorkflowOrigin, files: [TrackerWorkflowFile],
         standardIsNewer: Bool, base: TrackerWorkflowOrigin? = nil,
-        outdated: TrackerWorkflowOrigin? = nil
+        outdated: TrackerWorkflowOrigin? = nil, types: [TrackerTypeChoice]? = nil,
+        offered: [TrackerTypeKey]? = nil, typeFiles: [TrackerWorkflowFile] = [],
+        language: AppLanguage.Resolved = .en
     ) {
-        self.workflow = workflow
         self.origin = origin
         self.files = files
         self.standardIsNewer = standardIsNewer
         self.base = base
         self.outdated = outdated
+        if let types {
+            self.workflow = workflow
+            self.types = types
+            self.offered = offered ?? workflow.offered ?? TrackerTypeKey.standard
+        } else {
+            // By hand: the workflow over the standard level, as a full file
+            // of its own; one with no task cycle takes the feature's.
+            let built = TrackerTypeChoice.byHand(workflow, origin: origin, language: language)
+            self.workflow = workflow.cycles[.task] == nil ? workflow.withTaskCycle(built.feature) : workflow
+            self.types = built.types
+            self.offered = offered ?? built.offered
+        }
+        self.typeFiles = typeFiles
+    }
+
+    /// The type of [key] as the project has it, nil for one it has not.
+    func type(_ key: TrackerTypeKey) -> TrackerTypeChoice? {
+        types.first { $0.key == key }
     }
 }
 
@@ -118,7 +174,14 @@ final class TrackerWorkflowSource: @unchecked Sendable {
     private let standardFile: URL
     private let lock = NSLock()
     private var parsed: [String: Parsed] = [:]
-    private var standards: [AppLanguage.Resolved: TrackerWorkflow] = [:]
+
+    /// A type's file as last parsed (task 424).
+    private struct TypeParsed {
+        let stamp: Stamp
+        let body: TrackerTypeSource.Body
+    }
+
+    private var typeParses: [String: TypeParsed] = [:]
 
     /// `userFile` is the user's own workflow; a copy of the standard to look at
     /// goes beside it as `workflow-standard.md`, the order as it applies as
@@ -148,6 +211,36 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         return choosing(project: project, language: language) { read($0).map { ($0.result, $0.extends) } }
     }
 
+    /// `choose` as it would be with the project's file at [path] — its
+    /// `.tracker/workflow.md` or one of its `.tracker/types/` — reading
+    /// [text], there or not: whether a change the desk is about to write
+    /// still applies (step 6 of
+    /// `docs/records/2026-12-21-types-in-own-files-plan.md`). Nothing of it
+    /// is kept.
+    func choose(
+        project: URL, language: AppLanguage.Resolved, replacing path: String, by text: String
+    ) -> TrackerWorkflowChoice {
+        choose(project: project, language: language, replacing: [path: text])
+    }
+
+    /// `choose` as it would be with each of the project's files [texts]
+    /// names by its path reading its text: the files a new type or a new
+    /// look of one writes together (step 8 of
+    /// `docs/records/2026-12-21-types-in-own-files-plan.md`).
+    func choose(
+        project: URL, language: AppLanguage.Resolved, replacing texts: [String: String]
+    ) -> TrackerWorkflowChoice {
+        lock.lock()
+        defer { lock.unlock() }
+        return choosing(project: project, language: language, replacing: texts) { candidate in
+            if let text = texts[candidate] {
+                let parsed = TrackerWorkflowDocument.read(text)
+                return (parsed.document, parsed.extends)
+            }
+            return read(candidate).map { ($0.result, $0.extends) }
+        }
+    }
+
     /// `choose`, and the text of the project's own file as this choice read
     /// it, nil when there is none or it is no text: the stages of the
     /// choice and the marks of the text are of one reading of the file
@@ -169,21 +262,24 @@ final class TrackerWorkflowSource: @unchecked Sendable {
     }
 
     private func choosing(
-        project: URL?, language: AppLanguage.Resolved,
+        project: URL?, language: AppLanguage.Resolved, replacing: [String: String] = [:],
         readProject: (String) -> (result: Document, extends: Bool)?
     ) -> TrackerWorkflowChoice {
-        let standard = standardWorkflow(language)
+        // The standard as it applies, its task cycle the feature's: what a
+        // file over it lies over.
+        let standard = TrackerWorkflowStandard.workflow(language)
 
-        let user = place(
-            .user, path: userFile.path, base: standard,
-            read: read(userFile.path).map { ($0.result, $0.extends) })
+        let userRead = read(userFile.path).map { ($0.result, $0.extends) }
+        let user = place(.user, path: userFile.path, base: standard, read: userRead)
         let userApplies = user.workflow
         var projectPlace: Placed?
+        var projectRead: (result: Document, extends: Bool)?
         if let project {
             let path = project.appendingPathComponent(".tracker")
                 .appendingPathComponent("workflow.md").path
             let base = userApplies ?? standard
-            projectPlace = place(.project, path: path, base: base, read: readProject(path))
+            projectRead = readProject(path)
+            projectPlace = place(.project, path: path, base: base, read: projectRead)
         }
 
         var files: [TrackerWorkflowFile] = []
@@ -195,6 +291,41 @@ final class TrackerWorkflowSource: @unchecked Sendable {
                 version: TrackerWorkflowStandard.version, problem: nil,
                 warnings: standard.warnings))
 
+        // The project's task types, level by level (task 424).
+        func applying(_ placed: Placed, _ read: (result: Document, extends: Bool)?) -> TrackerWorkflowDocument? {
+            guard placed.workflow != nil, case .success(let document)? = read?.result else { return nil }
+            return document
+        }
+        var levels: [TrackerTypeLevel] = []
+        if let project, let projectPlace {
+            let folder = project.appendingPathComponent(".tracker").appendingPathComponent("types").path
+            let read = readTypes(in: folder, origin: .project, replacing: replacing)
+            levels.append(
+                TrackerTypeLevel(
+                    origin: .project, workflowPath: projectPlace.file.path,
+                    workflow: applying(projectPlace, projectRead), types: read.types, strays: read.strays,
+                    listed: true))
+        }
+        let userTypes = readTypes(
+            in: userFile.deletingLastPathComponent().appendingPathComponent("types").path, origin: .user)
+        levels.append(
+            TrackerTypeLevel(
+                origin: .user, workflowPath: userFile.path, workflow: applying(user, userRead),
+                types: userTypes.types, strays: userTypes.strays, listed: true))
+        levels.append(.standard(language, workflowPath: standardFile.path))
+        let built = TrackerTypeBuild.build(levels, language: language)
+        files = files.map { $0.warning(built.workflowWarnings[$0.path] ?? []) }
+
+        func choice(
+            _ workflow: TrackerWorkflow, _ origin: TrackerWorkflowOrigin, outdated: TrackerWorkflowOrigin? = nil,
+            base: TrackerWorkflowOrigin? = nil
+        ) -> TrackerWorkflowChoice {
+            TrackerWorkflowChoice(
+                workflow: workflow.withTaskCycle(built.feature), origin: origin, files: files,
+                standardIsNewer: outdated != nil, base: base, outdated: outdated, types: built.types,
+                offered: built.offered, typeFiles: built.typeFiles, language: language)
+        }
+
         if let projectPlace, let workflow = projectPlace.workflow {
             let overlay = projectPlace.file.extends
             // An addition over a full user's file names that copy when it is old.
@@ -202,30 +333,25 @@ final class TrackerWorkflowSource: @unchecked Sendable {
                 overlay
                 ? (userApplies != nil && !user.file.extends && user.outdated ? .user : nil)
                 : (projectPlace.outdated ? .project : nil)
-            return TrackerWorkflowChoice(
-                workflow: workflow, origin: .project, files: files,
-                standardIsNewer: outdated != nil,
-                base: overlay ? (userApplies != nil ? .user : .standard) : nil,
-                outdated: outdated)
+            return choice(
+                workflow, .project, outdated: outdated,
+                base: overlay ? (userApplies != nil ? .user : .standard) : nil)
         }
         if let workflow = userApplies {
             let overlay = user.file.extends
             let outdated: TrackerWorkflowOrigin? = !overlay && user.outdated ? .user : nil
-            return TrackerWorkflowChoice(
-                workflow: workflow, origin: .user, files: files,
-                standardIsNewer: outdated != nil, base: overlay ? .standard : nil,
-                outdated: outdated)
+            return choice(workflow, .user, outdated: outdated, base: overlay ? .standard : nil)
         }
-        return TrackerWorkflowChoice(
-            workflow: standard, origin: .standard, files: files, standardIsNewer: false)
+        return choice(standard, .standard)
     }
 
     /// Writes the standard in `language` beside the user's file, over whatever
-    /// is there, so the owner can open it; returns where it went.
+    /// is there, so the owner can open it; returns where it went. It is the
+    /// standard as one file, its copy (`TrackerWorkflowStandard.copyText`).
     func materializeStandard(_ language: AppLanguage.Resolved) throws -> URL {
         try FileManager.default.createDirectory(
             at: standardFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(TrackerWorkflowStandard.text(language).utf8)
+        try Data(TrackerWorkflowStandard.copyText(language).utf8)
             .write(to: standardFile, options: .atomic)
         return standardFile
     }
@@ -234,7 +360,9 @@ final class TrackerWorkflowSource: @unchecked Sendable {
     /// beside the user's ([effectiveFile(for:)]), over whatever is there;
     /// returns where it went. It is there to be read: the note in it names
     /// the project, or says there is none, and says that editing it changes
-    /// nothing.
+    /// nothing. After the workflow comes each type of the choice, built
+    /// (`TrackerWorkflowMarkdown.typeSection`, task 424): so the file is to
+    /// read, and nothing reads it back.
     func materializeEffective(project: URL?, language: AppLanguage.Resolved) throws -> URL {
         let choice = choose(project: project, language: language)
         let effectiveFile = effectiveFile(for: project)
@@ -259,9 +387,16 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         }
         try FileManager.default.createDirectory(
             at: effectiveFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(
-            TrackerWorkflowMarkdown.render(choice.workflow, language: language, note: note).utf8
-        ).write(to: effectiveFile, options: .atomic)
+        // After the workflow, each type of the choice as it is built (task
+        // 424): the file is only read, nothing parses it.
+        let types = choice.types.map { type in
+            TrackerWorkflowMarkdown.typeSection(
+                name: type.name, key: type.key, from: type.chain.map { $0.origin == .standard ? nil : $0.path },
+                intro: type.intro, cycle: type.cycle, problem: type.problem, language: language)
+        }
+        let text = ([TrackerWorkflowMarkdown.render(choice.workflow, language: language, note: note)] + types)
+            .joined(separator: "\n")
+        try Data(text.utf8).write(to: effectiveFile, options: .atomic)
         return effectiveFile
     }
 
@@ -318,17 +453,115 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         }
     }
 
-    private func standardWorkflow(_ language: AppLanguage.Resolved) -> TrackerWorkflow {
-        if let known = standards[language] { return known }
-        switch TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)) {
-        case .success(let workflow):
-            standards[language] = workflow
-            return workflow
-        case .failure(let issue):
-            preconditionFailure(
-                "The standard workflow (\(language.rawValue)) does not parse: line \(issue.line), \(issue.message)"
-            )
+    /// The files of types in [folder], `<key>.md` each, by name. A name off
+    /// the key rule, `none.md` among them, gives no type and warns; a link
+    /// is not read, the folder's nor a file's, as a write refuses one
+    /// (`refuseALink`): what it leads to may be any file of the owner's.
+    private func readTypes(
+        in folder: String, origin: TrackerWorkflowOrigin, replacing: [String: String] = [:]
+    ) -> (types: [TrackerTypeSource], strays: [TrackerWorkflowFile]) {
+        // The files put in by their texts: read as them, not from the
+        // folder, which may not be there yet.
+        let put = replacing.filter { ($0.key as NSString).deletingLastPathComponent == folder }
+        func stray(_ path: String, _ message: String) -> TrackerWorkflowFile {
+            TrackerWorkflowFile(
+                origin: origin, path: path, exists: true, version: nil, problem: nil,
+                warnings: [TrackerWorkflowIssue(line: 1, message: message)])
         }
+        var info = stat()
+        var names: [String] = []
+        if lstat(folder, &info) == 0 {
+            if info.st_mode & S_IFMT == S_IFLNK {
+                return ([], [stray(folder, "The folder of types is a link; it is not read.")])
+            }
+            if info.st_mode & S_IFMT == S_IFDIR {
+                names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            }
+        }
+        names += put.keys.map { ($0 as NSString).lastPathComponent }
+        var types: [TrackerTypeSource] = []
+        var strays: [TrackerWorkflowFile] = []
+        for name in Set(names).sorted() where name.hasSuffix(".md") && !name.hasPrefix(".") {
+            let path = (folder as NSString).appendingPathComponent(name)
+            guard let key = TrackerTypeKey(rawValue: String(name.dropLast(3))) else {
+                strays.append(
+                    stray(
+                        path,
+                        "\(name) is not named by the rule of a type's key (a-z, 0-9 and -, not none); no type is read of it."
+                    ))
+                continue
+            }
+            if let text = put[path] {
+                let body: TrackerTypeSource.Body =
+                    switch TrackerTypeFile.parse(text, key: key) {
+                    case .success(let file): .file(file)
+                    case .failure(let issue): .broken(issue)
+                    }
+                types.append(TrackerTypeSource(key: key, origin: origin, path: path, body: body))
+                continue
+            }
+            types.append(TrackerTypeSource(key: key, origin: origin, path: path, body: readType(path, key: key)))
+        }
+        // A file gone since is no longer kept; one put in by its text keeps
+        // the parse of the file there.
+        if !put.isEmpty { return (types, strays) }
+        let kept = Set(types.map(\.path))
+        for path in typeParses.keys where (path as NSString).deletingLastPathComponent == folder && !kept.contains(path) {
+            typeParses[path] = nil
+        }
+        return (types, strays)
+    }
+
+    /// The parse of the type's file at [path], kept while its stamp stays.
+    /// It is opened without following a link, so one put in its place
+    /// between a look and the read is not read either.
+    private func readType(_ path: String, key: TrackerTypeKey) -> TrackerTypeSource.Body {
+        func broken(_ message: String) -> TrackerTypeSource.Body {
+            .broken(TrackerWorkflowIssue(line: 1, message: message))
+        }
+        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            let error = errno
+            typeParses[path] = nil
+            if error == ELOOP { return broken("The type's file is a link; it is not read.") }
+            return broken("The file cannot be read: \(String(cString: strerror(error))).")
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else {
+            return broken("The file cannot be read: \(String(cString: strerror(errno))).")
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else {
+            typeParses[path] = nil
+            return broken("The type's file is not a regular file.")
+        }
+        guard info.st_size <= TrackerWorkflow.maximumBytes else {
+            typeParses[path] = nil
+            return broken("The file is longer than \(TrackerWorkflow.maximumBytes) bytes.")
+        }
+        let stamp = Stamp(
+            size: Int64(info.st_size), seconds: info.st_mtimespec.tv_sec,
+            nanoseconds: info.st_mtimespec.tv_nsec, inode: UInt64(info.st_ino))
+        if let known = typeParses[path], known.stamp == stamp { return known.body }
+        let data: Data
+        do {
+            data = try handle.readToEnd() ?? Data()
+        } catch {
+            // Not kept: a change of its permissions leaves the stamp as it was.
+            typeParses[path] = nil
+            return broken("The file cannot be read: \(error.localizedDescription)")
+        }
+        let body: TrackerTypeSource.Body
+        if let text = String(data: data, encoding: .utf8) {
+            switch TrackerTypeFile.parse(text, key: key) {
+            case .success(let file): body = .file(file)
+            case .failure(let issue): body = .broken(issue)
+            }
+        } else {
+            body = broken("The file is not UTF-8 text.")
+        }
+        typeParses[path] = TypeParsed(stamp: stamp, body: body)
+        return body
     }
 
     /// The parse of the file at `path` and the text parsed, or `nil` when
@@ -397,7 +630,12 @@ enum TrackerWorkflowFiles {
     /// put there between the look and the write is left as it is, and the
     /// write refused with `workflowExists`.
     static func create(_ text: String, at path: String) throws {
-        let temp = try temporary(text, beside: path)
+        try create(Data(text.utf8), at: path)
+    }
+
+    /// `create` of [bytes]: a type's own icon is no text (task 424).
+    static func create(_ bytes: Data, at path: String) throws {
+        let temp = try temporary(bytes, beside: path)
         guard TrackerDesk.renameExclusively(temp, path) else {
             let error = errno
             unlink(temp)
@@ -410,10 +648,15 @@ enum TrackerWorkflowFiles {
     /// its place is refused with `workflowIsALink`: what it leads to may be
     /// any file of the owner's.
     static func replace(_ text: String, at path: String) throws {
+        try replace(Data(text.utf8), at: path)
+    }
+
+    /// `replace` of [bytes].
+    static func replace(_ bytes: Data, at path: String) throws {
         try refuseALink(at: path)
         // The file's mode is kept, as the desk keeps its files'.
         let mode = (try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions]
-        let temp = try temporary(text, beside: path, mode: mode)
+        let temp = try temporary(bytes, beside: path, mode: mode)
         // `rename(2)` puts the file in the place of whatever is there, a
         // link made meanwhile included, and never writes through one.
         guard rename(temp, path) == 0 else {
@@ -442,10 +685,18 @@ enum TrackerWorkflowFiles {
         _ text: String, at path: String, expecting was: Data,
         swap: (String, String) -> Int32 = swapPlaces
     ) throws {
+        try replace(Data(text.utf8), at: path, expecting: was, swap: swap)
+    }
+
+    /// `replace(_:at:expecting:swap:)` of [bytes].
+    static func replace(
+        _ bytes: Data, at path: String, expecting was: Data,
+        swap: (String, String) -> Int32 = swapPlaces
+    ) throws {
         try refuseALink(at: path)
         let name = (path as NSString).lastPathComponent
         let mode = (try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions]
-        let temp = try temporary(text, beside: path, mode: mode)
+        let temp = try temporary(bytes, beside: path, mode: mode)
         guard swap(temp, path) == 0 else {
             let error = errno
             unlink(temp)
@@ -463,7 +714,7 @@ enum TrackerWorkflowFiles {
             unlink(temp)
             return
         }
-        try putBack(temp, at: path, over: Data(text.utf8), swap: swap)
+        try putBack(temp, at: path, over: bytes, swap: swap)
         throw TrackerRefusal.workflowChanged
     }
 
@@ -506,7 +757,7 @@ enum TrackerWorkflowFiles {
 
     /// Whether `path` is a regular file of `bytes`: a link to such a file
     /// is not, as its place is the owner's.
-    private static func holds(_ path: String, _ bytes: Data) -> Bool {
+    static func holds(_ path: String, _ bytes: Data) -> Bool {
         var info = stat()
         guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
         return FileManager.default.contents(atPath: path) == bytes
@@ -531,16 +782,16 @@ enum TrackerWorkflowFiles {
         }
     }
 
-    /// `text` in a new file beside `path`, named as the desk names its
+    /// [bytes] in a new file beside `path`, named as the desk names its
     /// temporary files (`TrackerDesk.temporaryPath`), with `mode` when one
     /// is given; the folder is made when there is none.
-    private static func temporary(_ text: String, beside path: String, mode: Any? = nil) throws -> String {
+    private static func temporary(_ bytes: Data, beside path: String, mode: Any? = nil) throws -> String {
         let directory = path.parentPath
         let name = (path as NSString).lastPathComponent
         let temp = TrackerDesk.temporaryPath(for: path)
         do {
             try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: URL(fileURLWithPath: temp), options: .withoutOverwriting)
+            try bytes.write(to: URL(fileURLWithPath: temp), options: .withoutOverwriting)
             if let mode {
                 try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: temp)
             }

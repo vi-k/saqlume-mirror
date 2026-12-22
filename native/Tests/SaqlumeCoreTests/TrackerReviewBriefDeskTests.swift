@@ -37,7 +37,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
     }()
 
     private static let noReleases: TrackerWorkflowChoice = {
-        let text = TrackerWorkflowStandard.text(.en)
+        let text = TrackerWorkflowStandard.copyText(.en)
             .replacingOccurrences(of: "{releases: accumulate}", with: "{releases: none}")
         guard case let .success(parsed) = TrackerWorkflow.parse(text), parsed.releases == .none else {
             fatalError("the workflow without releases does not parse")

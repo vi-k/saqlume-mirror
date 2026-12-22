@@ -507,8 +507,10 @@ void main() {
     late String b;
     late WindowController window;
     late NoLinkOpener opener;
+    late List<(String, String?)> browsed;
 
     setUp(() {
+      browsed = [];
       room = Directory.systemTemp.createTempSync('saqlume-centre-tabs');
       addTearDown(() => room.deleteSync(recursive: true));
       a = '${room.path}/a.md';
@@ -535,6 +537,10 @@ void main() {
           beep: () {},
           exists: (path) => File(path).existsSync(),
           isFolder: (_) => false,
+          browse: (path, {at}) async {
+            browsed.add((path, at));
+            return false;
+          },
         ),
         bottoms: consoles.bottoms,
       );
@@ -812,13 +818,16 @@ void main() {
         expect(consoleLinkIsTabPage(page), isTrue, reason: 'not asked yet');
         window
           ..openFileTab('job:975e0f1b', a)
-          ..openFileTab('job:975e0f1b', page);
+          ..openFileTab('job:975e0f1b', page)
+          ..setFilePlace('job:975e0f1b', page, 0, anchor: '?x=1#end');
         await console(tester);
         await tester.pump();
         await tester.pump();
         expect(LinuxPages.shared.engine.value, isFalse);
         expect(consoleLinkIsTabPage(page), isFalse);
         expect(window.layout.fileTabs['job:975e0f1b']!.files, [a]);
+        // At the place its tab was to open it (task 440).
+        expect(browsed, [(page, '?x=1#end')]);
         expect(opener.asked, [Uri.file(page)]);
       },
     );
@@ -882,10 +891,16 @@ void main() {
           ),
         );
         final kept = <Set<String>>[];
+        final gone = <Object?>[];
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
           const MethodChannel(HtmlPages.channelName),
           (call) async {
-            kept.add(Set.of((call.arguments as List).cast<String>()));
+            switch (call.method) {
+              case 'keep':
+                kept.add(Set.of((call.arguments as List).cast<String>()));
+              case 'go':
+                gone.add(call.arguments);
+            }
             return null;
           },
         );
@@ -945,6 +960,12 @@ void main() {
           tester.widget<HtmlPageView>(find.byType(HtmlPageView)).path,
           third,
         );
+        // At the place the link named (task 406): a page made now opens
+        // there, from the layout.
+        expect(window.layout.fileTabs['job:975e0f1b']!.anchors, {
+          third: '#top',
+        });
+        expect((made.last! as Map)['anchor'], '#top');
 
         // Where a page is read is kept in the layout, once the scrolling
         // stops, for its page after a restart.
@@ -960,17 +981,86 @@ void main() {
           (_) {},
         );
         await tester.pump(const Duration(milliseconds: 100));
-        expect(window.layout.fileTabs['job:975e0f1b']!.places, isEmpty);
+        expect(
+          window.layout.fileTabs['job:975e0f1b']!.places,
+          isNot(contains(second)),
+        );
         await tester.pump(const Duration(milliseconds: 500));
-        expect(window.layout.fileTabs['job:975e0f1b']!.places, {second: 640});
+        expect(window.layout.fileTabs['job:975e0f1b']!.places, {
+          third: 0,
+          second: 640,
+        });
         expect(window.layout.fileTabs['job:975e0f1b']!.anchors, {
+          third: '#top',
           second: '#/3',
         });
         await cmdClick(tester, consoles, second);
         final page = tester.widget<HtmlPageView>(find.byType(HtmlPageView));
         expect((page.path, page.place, page.anchor), (second, 640, '#/3'));
+
+        // Task 406: a link to a place in a page whose tab is open sends its
+        // page there, and the place goes into the layout at once, over a
+        // place its page told just before; its tab shows the page, not its
+        // source.
+        window.setFileLook('job:975e0f1b', second, MdLook.source);
+        await tester.pump();
+        expect(window.layout.fileTabs['job:975e0f1b']!.sources, {second});
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          HtmlPages.channelName,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('place', {
+              'key': 'job:975e0f1b\n$second',
+              'place': 900,
+              'anchor': '#/5',
+            }),
+          ),
+          (_) {},
+        );
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          HtmlPages.channelName,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('open', '${Uri.file(second)}?lang=ru#x'),
+          ),
+          (_) {},
+        );
+        await tester.pump();
+        expect(gone.last, {'key': 'job:975e0f1b\n$second', 'at': '?lang=ru#x'});
+        expect(window.layout.fileTabs['job:975e0f1b']!.sources, isEmpty);
+        expect(
+          window.layout.fileTabs['job:975e0f1b']!.anchors[second],
+          ('?lang=ru#x'),
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(window.layout.fileTabs['job:975e0f1b']!.places[second], 0);
+        expect(
+          window.layout.fileTabs['job:975e0f1b']!.anchors[second],
+          '?lang=ru#x',
+          reason: 'the place told before does not come after it',
+        );
+        expect(gone, hasLength(2), reason: 'c.html#top asked its page too');
       },
     );
+
+    // Task 406: a link to a Markdown file's section opens its tab with that
+    // heading asked of its view; a line, as before.
+    testWidgets("Cmd-click on a Markdown file's section asks its heading", (
+      tester,
+    ) async {
+      final notes = '${room.path}/notes.md';
+      File(notes).writeAsStringSync('# Notes\n\n## Ошибки\n');
+      final (_, consoles) = await console(tester);
+
+      await cmdClick(tester, consoles, '$notes#ошибки');
+      var view = tester.widget<MarkdownView>(find.byType(MarkdownView));
+      expect(
+        (view.path, view.jump?.line, view.jump?.anchor),
+        (notes, null, 'ошибки'),
+      );
+
+      await cmdClick(tester, consoles, '$notes:2');
+      view = tester.widget<MarkdownView>(find.byType(MarkdownView));
+      expect((view.jump?.line, view.jump?.anchor), (2, null));
+    });
 
     // The owner on 2026-11-21: «можем текстовые файлы (txt) тоже открывать
     // у себя?», and of the kinds, «txt и log».

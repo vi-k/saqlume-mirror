@@ -1,0 +1,6 @@
+# The second done of a task returned from the archive puts it into the next release in place of the closed ones it is in, not beside them (task 420); without ClosedReleaseIsFrozen, which catches it on the same step.
+in: Done
+property: DoneGoesToARelease
+without: ClosedReleaseIsFrozen
+-        THEN Gather(t, release[t])
++        THEN Gather(t, {})

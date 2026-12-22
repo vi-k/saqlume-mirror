@@ -232,7 +232,7 @@ final class TrackerAcceptanceTests: XCTestCase {
     /// their stems, or by its key in any case (task 127, moved here with
     /// task 170): of the Russian standard workflow, and English names.
     func testAPhraseNamesAStageWhole() throws {
-        guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(.ru)),
+        guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(.ru)),
               let russian = workflow.cycles[.task]
         else { return XCTFail("the Russian standard workflow does not parse") }
         func names(_ phrase: String, _ key: String) throws -> Bool {
@@ -443,7 +443,7 @@ final class TrackerAcceptanceTests: XCTestCase {
         XCTAssertEqual(TrackerAcceptance.continuePhrase(number: 72, language: .en), "#72 continue")
         // Every gate of both standard workflows, said in both languages.
         for language in AppLanguage.Resolved.allCases {
-            guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(language))
+            guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language))
             else { return XCTFail("\(language)") }
             for (kind, cycle) in workflow.cycles {
                 for stage in cycle.stages where stage.gate {

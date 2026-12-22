@@ -7,10 +7,12 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -116,5 +118,53 @@ int saqlume_accept_cloexec(int descriptor, void *address, void *length) {
 char **saqlume_environ(void) { return environ; }
 
 int saqlume_pipe_cloexec(int descriptors[2]) { return pipe2(descriptors, O_CLOEXEC); }
+
+
+long saqlume_receive_with_descriptors(int socket, void *buffer, unsigned long length, int *descriptors, int room, int *count) {
+    // Room for 32 descriptors: one message of the bus carries one or two,
+    // and the kernel truncates (MSG_CTRUNC, closing the rest) past it.
+    union { struct cmsghdr align; char bytes[CMSG_SPACE(sizeof(int) * 32)]; } control;
+    struct iovec part = { buffer, length };
+    struct msghdr message = { 0 };
+    message.msg_iov = &part;
+    message.msg_iovlen = 1;
+    message.msg_control = control.bytes;
+    message.msg_controllen = sizeof(control.bytes);
+    *count = 0;
+    ssize_t read = recvmsg(socket, &message, MSG_CMSG_CLOEXEC);
+    if (read < 0) return -1;
+    for (struct cmsghdr *header = CMSG_FIRSTHDR(&message); header; header = CMSG_NXTHDR(&message, header)) {
+        if (header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS) continue;
+        int given = (int)((header->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+        const int *passed = (const int *)CMSG_DATA(header);
+        for (int index = 0; index < given; index++) {
+            int descriptor;
+            memcpy(&descriptor, passed + index, sizeof(int));
+            if (*count < room) descriptors[(*count)++] = descriptor;
+            else close(descriptor);
+        }
+    }
+    return (long)read;
+}
+
+long saqlume_send_with_descriptors(int socket, const void *buffer, unsigned long length, const int *descriptors, int count) {
+    union { struct cmsghdr align; char bytes[CMSG_SPACE(sizeof(int) * 32)]; } control;
+    if (count < 0 || count > 32) { errno = EINVAL; return -1; }
+    struct iovec part = { (void *)buffer, length };
+    struct msghdr message = { 0 };
+    message.msg_iov = &part;
+    message.msg_iovlen = 1;
+    if (count > 0) {
+        memset(control.bytes, 0, sizeof(control.bytes));
+        message.msg_control = control.bytes;
+        message.msg_controllen = CMSG_SPACE(sizeof(int) * count);
+        struct cmsghdr *header = CMSG_FIRSTHDR(&message);
+        header->cmsg_level = SOL_SOCKET;
+        header->cmsg_type = SCM_RIGHTS;
+        header->cmsg_len = CMSG_LEN(sizeof(int) * count);
+        memcpy(CMSG_DATA(header), descriptors, sizeof(int) * count);
+    }
+    return (long)sendmsg(socket, &message, MSG_NOSIGNAL);
+}
 
 #endif // __linux__

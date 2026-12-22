@@ -185,7 +185,7 @@ final class TrackerAnalyticsPayloadTests: XCTestCase {
     // twenty thousand combining marks, take no more than a word may.
     func testAStagesNameIsCutAsAWordIs() throws {
         let name = "Buildin" + "g" + String(repeating: "\u{301}", count: 20_000)
-        var text = TrackerWorkflowStandard.text(.en)
+        var text = TrackerWorkflowStandard.copyText(.en)
         let heading = try XCTUnwrap(text.range(of: "## Build {id: build}"))
         text.replaceSubrange(heading, with: "## \(name) {id: build}")
         let parsed = TrackerWorkflow.parse(text)

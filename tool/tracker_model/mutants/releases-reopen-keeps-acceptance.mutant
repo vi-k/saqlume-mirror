@@ -1,5 +1,5 @@
-# A task returned from the archive leaves an accepted release, and the acceptance stays.
-in: Reopen
+# A task returned from the archive, or dropped, leaves an accepted release, and the acceptance stays.
+in: LeaveOpen
 property: MoveWithdrawsAcceptance
--     /\ accepted' = IF InOpen(t)
-+     /\ accepted' = IF FALSE
+-                      IF x \in OpenOf(t) THEN "none" ELSE accepted[x]]
++                      accepted[x]]

@@ -40,6 +40,7 @@ import 'package:saqlume/tracker/tracker_row_parts.dart'
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/snapshot_fixtures.dart';
+import '../support/tracker_workflow_fixture.dart';
 
 const _project = '/Users/owner/dev/app';
 
@@ -1016,6 +1017,91 @@ void main() {
     });
   });
 
+  testWidgets("a new task is of its project's default type till another is "
+      'chosen, and its draft keeps none (task 424)', (tester) async {
+    final book = await bookOf(
+      tester,
+      list: _list(
+        workflow: {
+          ..._workflow(),
+          'types': [
+            trackerTypeJson('post', name: 'Post'),
+            trackerTypeJson('feature', name: 'Feature'),
+          ],
+          'default_type': 'post',
+        },
+      ),
+    );
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    helper.reply('tracker_change', _list(revision: 2)..['made'] = 15);
+    await tester.pumpWidget(app(book, path, made: []));
+    await tester.pumpAndSettle();
+
+    expect(_key('tracker-new-sign-post'), findsOneWidget);
+    // «Type ▾» offers the project's types alone, by their names.
+    expect(find.text(words.trackerTypeOfTask('Post')), findsOneWidget);
+    await tester.tap(_key('tracker-new-type'));
+    await tester.pumpAndSettle();
+    expect(_key('tracker-new-type-to-feature'), findsOneWidget);
+    expect(_key('tracker-new-type-to-post'), findsOneWidget);
+    for (final kind in ['bug', 'debt']) {
+      expect(_key('tracker-new-type-to-$kind'), findsNothing, reason: kind);
+    }
+    expect(
+      find.descendant(
+        of: _key('tracker-new-type-to-feature'),
+        matching: find.text('Feature'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Out today');
+    await tester.pump();
+    expect(book.newDraft(path)?.type, isNull);
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pumpAndSettle();
+    expect(lastChange(), {
+      'kind': 'add_task',
+      'title': 'Out today',
+      'type': 'post',
+    });
+  });
+
+  testWidgets('a new task of a project that offers no type is not made: '
+      'in place of «Create», which file to mend (task 424)', (tester) async {
+    final book = await bookOf(
+      tester,
+      list: _list(
+        workflow: {
+          ..._workflow(),
+          'types': [trackerTypeJson('post', offered: false, stages: null)],
+          'default_type': null,
+        },
+      ),
+    );
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    helper.reply('tracker_change', _list(revision: 2)..['made'] = 15);
+    await tester.pumpWidget(app(book, path, made: []));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Out today');
+    await tester.pump();
+    expect(_key('tracker-new-create'), findsNothing);
+    expect(
+      tester.widget<Text>(_key('tracker-new-no-type')).data,
+      words.trackerNewNoType,
+    );
+    expect(words.trackerNewNoType, contains('.tracker/workflow.md'));
+    expect(
+      lookupAppLocalizations(const Locale('ru')).trackerNewNoType,
+      contains('.tracker/types'),
+    );
+    // Return, which presses «Create», makes none either.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(changes(), 0);
+  });
+
   testWidgets('creates with title and body and becomes the task\'s tab', (
     tester,
   ) async {
@@ -1243,7 +1329,7 @@ void main() {
       body: 'Take cards.',
       folder: null,
       tags: '',
-      type: TrackerTaskType.feature,
+      type: null,
       deferred: false,
       epic: 8,
       release: null,
@@ -1720,7 +1806,7 @@ void main() {
       body: '',
       folder: 'cards',
       tags: 'ui',
-      type: TrackerTaskType.feature,
+      type: null,
       deferred: false,
       epic: null,
       release: null,
@@ -1947,7 +2033,7 @@ void main() {
       body: '',
       folder: null,
       tags: '',
-      type: TrackerTaskType.feature,
+      type: null,
       deferred: false,
       epic: null,
       release: null,
@@ -1993,7 +2079,7 @@ void main() {
       await chooseType(tester, 'bug');
       await tester.tap(_key('tracker-new-status'));
       await tester.pump();
-      expect(book.newDraft(path)?.type, TrackerTaskType.bug);
+      expect(book.newDraft(path)?.type, TrackerTypeKey.bug);
       expect(book.newDraft(path)?.deferred, isTrue);
       expect(find.text(deferred), findsOneWidget);
 
@@ -2083,7 +2169,9 @@ void main() {
       expect(
         find.descendant(
           of: _key('tracker-new-type'),
-          matching: find.text(words.trackerTypeOfTask('feature')),
+          matching: find.text(
+            words.trackerTypeOfTask(words.trackerTaskType('feature')),
+          ),
         ),
         findsOneWidget,
       );
@@ -2135,7 +2223,7 @@ void main() {
       await tester.pump();
       await tester.tap(_key('tracker-new-status'));
       await tester.pump();
-      expect(book.newDraft(path)?.type, TrackerTaskType.debt);
+      expect(book.newDraft(path)?.type, TrackerTypeKey.debt);
       // Nothing goes to the helper before «Create».
       expect(changes(), 0);
       await tester.tap(_key('tracker-new-create'));
@@ -2155,7 +2243,7 @@ void main() {
       await tester.pumpWidget(app(book, path));
       await tester.pumpAndSettle();
       await chooseType(tester, 'bug');
-      expect(book.newDraft(path)?.type, TrackerTaskType.bug);
+      expect(book.newDraft(path)?.type, TrackerTypeKey.bug);
       await chooseType(tester, 'feature');
       expect(book.newDraft(path), isNull);
       await tester.tap(_key('tracker-new-status'));
@@ -2307,7 +2395,10 @@ void main() {
       );
       await chooseType(tester, 'bug');
       expect(_key('tracker-new-sign-bug'), findsOneWidget);
-      expect(find.text(words.trackerTypeOfTask('bug')), findsOneWidget);
+      expect(
+        find.text(words.trackerTypeOfTask(words.trackerTaskType('bug'))),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a new epic has no sign and no diamond, as an epic\'s tab', (

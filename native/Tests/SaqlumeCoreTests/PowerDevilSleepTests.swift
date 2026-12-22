@@ -133,13 +133,13 @@ final class PowerDevilSleepTests: XCTestCase {
         XCTAssertEqual(buses.all.last?.messages.filter { $0.member == "AddInhibition" }.count, 1)
     }
 
-    /// No lid is read on Linux yet (task 113), and none is taken for shut:
-    /// the sleep cycle reads «unknown» as shut, and every sample said so and
-    /// silenced the battery rule. To presence the lid stays unknown.
+    /// The stand has no lid, and none is taken for shut: the sleep cycle
+    /// reads «unknown» as shut, and every sample said so and silenced the
+    /// battery rule. Presence reads the same lid (task 113).
     func testNoLidReadIsNoLidShut() {
         let clamshell = SystemServices.clamshellState()
         XCTAssertEqual(clamshell.isClosed(), false)
-        XCTAssertNil(SystemServices.presenceFacts(clamshell: clamshell).read(onWallPower: nil).lidClosed)
+        XCTAssertEqual(SystemServices.presenceFacts(clamshell: clamshell).read(onWallPower: nil).lidClosed, false)
     }
 
     /// The stand's own Plasma, when someone is logged in to it: a hold is

@@ -4,20 +4,26 @@ import Glibc
 #elseif canImport(Musl)
 import Musl
 #endif
+import CSaqlumeLinux
 import Foundation
 @testable import SaqlumeCore
 
 /// The other end: answers the handshake, then hands each message to
-/// `answer` and writes back what it returns.
+/// `answer` and writes back what it returns, with the descriptors a reply
+/// carries passed beside it (task 113). `agreesToDescriptors` is its answer
+/// to `NEGOTIATE_UNIX_FD`.
 final class StubDBus: @unchecked Sendable {
     let client: Int32
     private let server: Int32
     private let lock = NSLock()
     private var seen: [DBusMessage] = []
     private var authLine = ""
+    private var negotiated = false
+    let agreesToDescriptors: Bool
     let answer: @Sendable (DBusMessage) -> [DBusMessage]
 
-    init(answer: @escaping @Sendable (DBusMessage) -> [DBusMessage]) {
+    init(agreesToDescriptors: Bool = true, answer: @escaping @Sendable (DBusMessage) -> [DBusMessage]) {
+        self.agreesToDescriptors = agreesToDescriptors
         var pair: [Int32] = [-1, -1]
         _ = socketpair(AF_UNIX, SOCK_STREAM, 0, &pair)
         client = pair[0]
@@ -29,10 +35,18 @@ final class StubDBus: @unchecked Sendable {
 
     var messages: [DBusMessage] { lock.withLock { seen } }
     var authentication: String { lock.withLock { authLine } }
+    /// Whether the client asked to pass descriptors.
+    var askedForDescriptors: Bool { lock.withLock { negotiated } }
 
     func write(_ message: DBusMessage, serial: UInt32 = 900) {
         let bytes = (try? message.encoded(serial: serial)) ?? []
-        write(bytes)
+        guard !message.descriptors.isEmpty else { return write(bytes) }
+        _ = bytes.withUnsafeBytes { raw in
+            message.descriptors.withUnsafeBufferPointer { passed in
+                saqlume_send_with_descriptors(
+                    server, raw.baseAddress, UInt(raw.count), passed.baseAddress, Int32(passed.count))
+            }
+        }
     }
 
     func write(_ bytes: [UInt8]) {
@@ -54,6 +68,12 @@ final class StubDBus: @unchecked Sendable {
                 if authentication.isEmpty, let end = Self.find(Array("\r\n".utf8), in: buffer) {
                     lock.withLock { authLine = String(decoding: buffer[0..<end], as: UTF8.self) }
                     write(Array("OK 0123456789abcdef0123456789abcdef\r\n".utf8))
+                }
+                let negotiate = Array("NEGOTIATE_UNIX_FD\r\n".utf8)
+                if !askedForDescriptors, let at = Self.find(negotiate, in: buffer) {
+                    lock.withLock { negotiated = true }
+                    buffer.removeFirst(at + negotiate.count)
+                    write(Array((agreesToDescriptors ? "AGREE_UNIX_FD\r\n" : "ERROR not here\r\n").utf8))
                 }
                 let begin = Array("BEGIN\r\n".utf8)
                 guard let at = Self.find(begin, in: buffer) else { continue }

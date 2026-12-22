@@ -26,7 +26,7 @@ TrackerItem _task({
   String created = '2026-11-29 12:08',
   String? closed,
   TrackerMode mode = TrackerMode.interactive,
-  TrackerTaskType? type,
+  TrackerTypeKey? type,
   List<int> waits = const [],
 }) => TrackerItem(
   number: 24,
@@ -1118,7 +1118,12 @@ void main() {
       expect(
         [for (final move in pressed.moves.single) move.toJson()],
         [
-          {'kind': 'move_to_release', 'number': 7, 'release': 'next'},
+          {
+            'kind': 'move_to_release',
+            'number': 7,
+            'release': 'next',
+            'from': 9,
+          },
         ],
       );
     });
@@ -1211,6 +1216,7 @@ void main() {
 
     TrackerItem task({
       int? inRelease,
+      List<int> alsoIn = const [],
       int? foundIn,
       TrackerStatus status = TrackerStatus.working,
     }) => TrackerItem(
@@ -1228,6 +1234,7 @@ void main() {
       headerBroken: false,
       duplicate: false,
       release: inRelease,
+      alsoIn: alsoIn,
       foundIn: foundIn,
     );
 
@@ -1341,6 +1348,30 @@ void main() {
         'kind': 'move_to_release',
         'number': 24,
         'release': null,
+      });
+    });
+
+    // Task 420: in two releases, one of them closed, it names both on the
+    // card and takes it out of the open one alone.
+    testWidgets('in two releases it names both and takes it out of the open '
+        'one', (tester) async {
+      final pressed = await pumpTask(
+        tester,
+        task(inRelease: 8, alsoIn: const [21]),
+      );
+      expect(find.text(words.trackerReleaseOfTask('0.5, 0.7')), findsOneWidget);
+      await tester.tap(_key('tracker-card-release'));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-card-release-in-8'), findsOneWidget);
+      expect(_key('tracker-card-release-in-21'), findsOneWidget);
+      expect(_key('tracker-card-release-take-out-8'), findsNothing);
+      await tester.tap(_key('tracker-card-release-take-out-21'));
+      await tester.pumpAndSettle();
+      expect(pressed.changes.single.toJson(), {
+        'kind': 'move_to_release',
+        'number': 24,
+        'release': null,
+        'from': 21,
       });
     });
 
@@ -1482,7 +1513,7 @@ void main() {
     ) async {
       await pumpCard(
         tester,
-        _task(type: TrackerTaskType.bug),
+        _task(type: TrackerTypeKey.bug),
         onStatus: (_) {},
         onChange: (_) {},
       );
@@ -1499,9 +1530,9 @@ void main() {
     testWidgets('a press on the sign turns feature to bug, bug to tech debt '
         'and tech debt to feature', (tester) async {
       final changes = <TrackerChange>[];
-      for (final type in TrackerTaskType.values) {
+      for (final type in TrackerTypeKey.standard) {
         await pumpCard(tester, _task(type: type), onChange: changes.add);
-        await tester.tap(_key('tracker-card-type-${type.name}'));
+        await tester.tap(_key('tracker-card-type-${type.key}'));
       }
       expect(
         [for (final change in changes) change.toJson()],
@@ -1513,22 +1544,25 @@ void main() {
       );
     });
 
-    testWidgets("the sign's tip names this kind and the next", (tester) async {
+    // The next is said as «next type», not named (task 424).
+    testWidgets("the sign's tip names this kind and that a press turns it", (
+      tester,
+    ) async {
       await pumpCard(
         tester,
-        _task(type: TrackerTaskType.feature),
+        _task(type: TrackerTypeKey.feature),
         onChange: (_) {},
       );
-      expect(find.byTooltip('Feature — press: bug'), findsOneWidget);
+      expect(find.byTooltip('Feature — press: next type'), findsOneWidget);
       await pumpCard(
         tester,
-        _task(type: TrackerTaskType.debt),
+        _task(type: TrackerTypeKey.debt),
         onChange: (_) {},
         locale: const Locale('ru'),
       );
-      expect(find.byTooltip('Техдолг — нажми: фича'), findsOneWidget);
+      expect(find.byTooltip('Техдолг — нажми: следующий тип'), findsOneWidget);
       // Not written to: the kind's name alone, and the sign takes no press.
-      await pumpCard(tester, _task(type: TrackerTaskType.bug));
+      await pumpCard(tester, _task(type: TrackerTypeKey.bug));
       expect(find.byTooltip('Bug'), findsOneWidget);
       await tester.tap(_key('tracker-card-type-bug'));
       expect(tester.takeException(), isNull);
@@ -1550,7 +1584,7 @@ void main() {
             .opacity,
         lessThan(1),
       );
-      expect(find.byTooltip('No kind — press: feature'), findsOneWidget);
+      expect(find.byTooltip('No kind — press: first type'), findsOneWidget);
       await tester.tap(_key('tracker-card-type-none'));
       expect(
         [for (final change in changes) change.toJson()],
@@ -1641,7 +1675,7 @@ void main() {
       images: 0,
       headerBroken: false,
       duplicate: false,
-      type: TrackerTaskType.feature,
+      type: TrackerTypeKey.feature,
     );
 
     Future<List<TrackerChange>> pumpTask(

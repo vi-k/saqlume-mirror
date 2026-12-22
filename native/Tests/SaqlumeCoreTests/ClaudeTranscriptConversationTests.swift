@@ -220,4 +220,30 @@ final class ClaudeTranscriptConversationTests: XCTestCase {
         XCTAssertEqual(read.suffix(2).map(\.text), ["новое", "Ответ."])
         XCTAssertEqual(ClaudeTranscriptConversation.read(url.appendingPathExtension("gone")), [])
     }
+
+    /// A prompt's pictures, blocks `image` of base64 in the order of their
+    /// marks (2.1.351), come as `data:` addresses the book keeps; one of no
+    /// kind the window draws is passed over; a message of pictures alone is a
+    /// prompt with no words (task 405).
+    func testAPromptsPicturesComeInTheirOrder() {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1])
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 2])
+        func image(_ data: Data, as type: String = "image/png") -> [String: Any] {
+            ["type": "image", "source": ["type": "base64", "media_type": type, "data": data.base64EncodedString()]]
+        }
+        let read = ClaudeTranscriptConversation.entries(in: Data([
+            user([image(png), image(Data("<svg/>".utf8)), image(jpeg, as: "image/png"), text("[Image #1] [Image #2] вот")]),
+            assistant([text("Вижу.")]),
+            user([image(png)]),
+        ].joined(separator: "\n").utf8), cut: false)
+
+        XCTAssertEqual(read.map(\.kind), [.prompt, .answer, .prompt])
+        XCTAssertEqual(read[0].text, "[Image #1] [Image #2] вот")
+        XCTAssertEqual(read[0].pictures, [
+            "data:image/png;base64," + png.base64EncodedString(), "data:image/jpg;base64," + jpeg.base64EncodedString(),
+        ])
+        XCTAssertNil(read[1].pictures)
+        XCTAssertEqual(read[2].text, "")
+        XCTAssertEqual(read[2].pictures?.count, 1)
+    }
 }

@@ -33,6 +33,7 @@ import '../markdown/md_grid_view.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/button_shape.dart';
+import '../shared/entry_pictures.dart';
 import 'tracker_answer.dart';
 import 'tracker_book.dart' show TrackerSpot;
 import 'tracker_edits.dart';
@@ -240,15 +241,15 @@ class TrackerFeed extends StatefulWidget {
 
   /// How wide a mosaic of an entry's pictures stands at most, and how far
   /// apart its tiles: «между картинками обязательно расстояние в 1pt».
-  static const mosaicWidth = 600.0;
-  static const tileGap = 1.0;
+  static const mosaicWidth = EntryPictureLayout.mosaicWidth;
+  static const tileGap = EntryPictureLayout.tileGap;
 
   /// How high a picture or a mosaic stands at most: [mosaicHeight], and
   /// in a low feed its height less four lines (the owner's words of
   /// 2026-11-20: «вертикальная картинка не должна быть больше высоты всего
   /// пространства чата (за минусом двух строк текста)», then «верни предел
   /// в 480 точек для высоты»).
-  static const mosaicHeight = 480.0;
+  static const mosaicHeight = EntryPictureLayout.mosaicHeight;
 
   @override
   State<TrackerFeed> createState() => TrackerFeedState();
@@ -311,8 +312,12 @@ class TrackerFeedState extends State<TrackerFeed> {
   /// How high the feed stands, as last laid out.
   double _height = 0;
 
+  /// How the entries' pictures are laid out ([EntryPictures]), their
+  /// mosaics kept.
+  late final _layout = EntryPictureLayout(widget.pictures);
+
   /// How high a picture or a mosaic stands at most, in lines.
-  int _tallest = 1;
+  int get _tallest => _layout.tallest;
 
   /// The source offset the page opens at, from [TrackerFeed.spot]: taken
   /// once, as the page is first made.
@@ -324,9 +329,6 @@ class TrackerFeedState extends State<TrackerFeed> {
 
   /// The page dragged by a trackpad's pan over a picture.
   Drag? _panning;
-
-  /// The mosaics laid out, by their pictures and the room for them.
-  final _mosaics = <String, TrackerMosaic>{};
 
   @override
   void dispose() {
@@ -438,52 +440,9 @@ class TrackerFeedState extends State<TrackerFeed> {
     ).shift(box.localToGlobal(Offset.zero));
   }
 
-  TrackerMosaic _mosaicOf(List<String> paths, double room, double widest) {
-    final key =
-        '${room.toStringAsFixed(1)} ${widest.toStringAsFixed(1)} $_tallest '
-        '${_cell.height}\n${paths.join('\n')}';
-    if (_mosaics[key] case final laid?) return laid;
-    if (_mosaics.length > 200) _mosaics.clear();
-    final sizes = [for (final path in paths) widget.pictures.pointsOf(path)];
-    final laid = trackerMosaic(
-      sizes,
-      width: room,
-      widest: widest,
-      height: _tallest * _cell.height,
-      gap: TrackerFeed.tileGap,
-    );
-    // A picture whose size does not read yet is laid out again later.
-    if (!sizes.contains(null)) _mosaics[key] = laid;
-    return laid;
-  }
-
-  int _cellsAcross(double width) =>
-      math.max(1, (width / _cell.width + 1e-6).floor());
-
   /// How many lines the pictures at [paths] stand in, [columns] wide.
-  int _rowsOf(List<String> paths, int columns) {
-    final widest = columns * _cell.width;
-    final room = math.min(TrackerFeed.mosaicWidth, widest);
-    if (paths.length == 1) {
-      final points = widget.pictures.pointsOf(paths.single);
-      // One whose size does not read stands as its name, on a line.
-      if (points == null || points.isEmpty) return 1;
-      return trackerPictureCells(
-        points,
-        columns: _cellsAcross(room),
-        rows: _tallest,
-        cell: _cell,
-      ).rows;
-    }
-    final tiles = trackerMosaicOnGrid(
-      _mosaicOf(paths, room, widest),
-      cell: _cell,
-      columns: columns,
-      rows: _tallest,
-      gap: TrackerFeed.tileGap,
-    );
-    return math.max(1, tiles.down);
-  }
+  int _rowsOf(List<String> paths, int columns) =>
+      _layout.rowsOf(paths, columns);
 
   TrackerPage _pageFor(AppLocalizations words) {
     final unfolded = _unfoldedIndices;
@@ -722,11 +681,10 @@ class TrackerFeedState extends State<TrackerFeed> {
         builder: (context, box) {
           _columns = math.max(1, (box.maxWidth / _cell.width).floor());
           _height = box.maxHeight;
-          final tallest = math.min(
-            TrackerFeed.mosaicHeight,
-            math.max(box.maxHeight - 4 * _cell.height, 2 * _cell.height),
-          );
-          _tallest = math.max(1, (tallest / _cell.height + 1e-6).floor());
+          _layout
+            ..sizes = widget.pictures
+            ..cell = _cell
+            ..tallest = EntryPictureLayout.tallestIn(box.maxHeight, _cell);
           final page = _pageFor(words);
           if (!_opened) {
             _opened = true;
@@ -1181,203 +1139,80 @@ class TrackerFeedState extends State<TrackerFeed> {
   /// × under the pointer takes it out of the entry, once asked.
   Widget _pictures(BuildContext context, TrackerPageEntry entry, int columns) {
     final words = AppLocalizations.of(context)!;
-    final ratio = MediaQuery.devicePixelRatioOf(context);
-    final scheme = Theme.of(context).colorScheme;
     final style = ConsoleFont.of(
       context,
     ).toTextStyle(color: consoleTheme(Theme.of(context).brightness).foreground);
     final folder = widget.task.folder;
-    final paths = [for (final name in entry.pictures) '$folder/$name'];
-    final widest = columns * _cell.width;
-    final room = math.min(TrackerFeed.mosaicWidth, widest);
-
-    Widget pressed(Widget picture, int at) {
-      final name = entry.pictures[at];
-      final opened = MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          onTap: () => widget.onOpenFile?.call(paths[at]),
-          child: picture,
-        ),
-      );
-      // An archived item's pictures take nothing, a duplicate's or a broken
-      // header's neither.
-      if (!entry.canDelete) return opened;
-      return _UnderPointer(
-        picture: opened,
-        over: Tooltip(
-          // A note's picture is a file a session put: its × deletes it.
-          message: entry.note
-              ? words.todoTrackerDeleteFile
-              : words.todoTrackerRemoveImage,
-          child: PlainPress(
-            key: ValueKey('tracker-image-remove-${entry.index}-$name'),
-            act: null,
-            onPressed: () =>
-                widget.onRemovePicture(_nameOf(entry), name, entry.pictures),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.45),
-                borderRadius: smallButtonCorners,
-              ),
-              child: const Padding(
-                padding: EdgeInsets.all(5),
-                child: AgentMark(AgentSign.cross, size: 8, color: Colors.white),
+    // An archived item's pictures take nothing, a duplicate's or a broken
+    // header's neither.
+    final removes = entry.canDelete;
+    String tip() =>
+        entry.note ? words.todoTrackerDeleteFile : words.todoTrackerRemoveImage;
+    void remove(int at) => widget.onRemovePicture(
+      _nameOf(entry),
+      entry.pictures[at],
+      entry.pictures,
+    );
+    return EntryPictures(
+      paths: [for (final name in entry.pictures) '$folder/$name'],
+      names: entry.pictures,
+      columns: columns,
+      layout: _layout,
+      keys: 'tracker',
+      id: entry.index,
+      onOpen: widget.onOpenFile,
+      pressed: !removes
+          ? null
+          : (opened, at) => _UnderPointer(
+              picture: opened,
+              over: Tooltip(
+                // A note's picture is a file a session put: its × deletes it.
+                message: tip(),
+                child: PlainPress(
+                  key: ValueKey(
+                    'tracker-image-remove-${entry.index}-${entry.pictures[at]}',
+                  ),
+                  act: null,
+                  onPressed: () => remove(at),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      borderRadius: smallButtonCorners,
+                    ),
+                    child: const Padding(
+                      padding: EdgeInsets.all(5),
+                      child: AgentMark(
+                        AgentSign.cross,
+                        size: 8,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-      );
-    }
-
-    Widget missing(String name, Size? size) => SizedBox.fromSize(
-      size: size,
-      child: ColoredBox(
-        color: size == null
-            ? Colors.transparent
-            : scheme.surfaceContainerHighest,
-        child: Text(name, style: style, maxLines: 1),
-      ),
-    );
-
-    if (paths.length == 1) {
-      final path = paths.single;
-      final name = entry.pictures.single;
-      final points = widget.pictures.pointsOf(path);
       // Its size does not read: its name stands in its place, and its ×
       // after the name, as the heading has it, not over it («крестик ...
       // очень плохо расположен», the owner, 2026-12-01, task 43).
-      if (points == null || points.isEmpty) {
-        final opened = MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            onTap: () => widget.onOpenFile?.call(path),
-            child: missing(name, null),
-          ),
-        );
-        if (!entry.canDelete) return opened;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(child: opened),
-            Tooltip(
-              message: entry.note
-                  ? words.todoTrackerDeleteFile
-                  : words.todoTrackerRemoveImage,
-              child: PlainPress(
-                key: ValueKey('tracker-image-remove-${entry.index}-$name'),
-                act: null,
-                onPressed: () => widget.onRemovePicture(
-                  _nameOf(entry),
-                  name,
-                  entry.pictures,
+      named: !removes
+          ? null
+          : (opened, at) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: opened),
+                Tooltip(
+                  message: tip(),
+                  child: PlainPress(
+                    key: ValueKey(
+                      'tracker-image-remove-${entry.index}-${entry.pictures[at]}',
+                    ),
+                    act: null,
+                    onPressed: () => remove(at),
+                    child: Text(' ×', style: style),
+                  ),
                 ),
-                child: Text(' ×', style: style),
-              ),
+              ],
             ),
-          ],
-        );
-      }
-      final cells = trackerPictureCells(
-        points,
-        columns: _cellsAcross(room),
-        rows: _tallest,
-        cell: _cell,
-      );
-      final size = Size(cells.columns * _cell.width, cells.rows * _cell.height);
-      final at = widget.pictures.decodeAt(path, size, ratio, cover: true);
-      return pressed(
-        Image.file(
-          File(path),
-          key: ValueKey('tracker-image-${entry.index}-$name'),
-          scale: at == null
-              ? widget.pictures.scaleOf(path)
-              : at.width / size.width,
-          width: size.width,
-          height: size.height,
-          cacheWidth: at?.width,
-          cacheHeight: at?.height,
-          // Filling its cells: their rounding stretches it by less than half
-          // a cell either way.
-          fit: BoxFit.fill,
-          errorBuilder: (context, error, stack) => missing(name, size),
-        ),
-        0,
-      );
-    }
-
-    final tiles = trackerMosaicOnGrid(
-      _mosaicOf(paths, room, widest),
-      cell: _cell,
-      columns: columns,
-      rows: _tallest,
-      gap: TrackerFeed.tileGap,
-    );
-    final last = tiles.rows.length - 1;
-    return SizedBox(
-      key: ValueKey('tracker-mosaic-${entry.index}'),
-      width: tiles.across * _cell.width,
-      height: tiles.down * _cell.height,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final (row, laid) in tiles.rows.indexed)
-            Padding(
-              padding: EdgeInsets.only(left: laid.indent * _cell.width),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final (i, picture) in laid.pictures.indexed)
-                    () {
-                      final box = Size(
-                        laid.across[i] * _cell.width,
-                        laid.down * _cell.height,
-                      );
-                      final width =
-                          box.width -
-                          (i < laid.pictures.length - 1
-                              ? TrackerFeed.tileGap
-                              : 0);
-                      final height =
-                          box.height - (row < last ? TrackerFeed.tileGap : 0);
-                      final path = paths[picture];
-                      final name = entry.pictures[picture];
-                      final at = widget.pictures.decodeAt(
-                        path,
-                        Size(width, height),
-                        ratio,
-                        cover: true,
-                      );
-                      return SizedBox.fromSize(
-                        key: ValueKey('tracker-tile-${entry.index}-$name'),
-                        size: box,
-                        child: Align(
-                          alignment: Alignment.topLeft,
-                          child: pressed(
-                            Image.file(
-                              File(path),
-                              key: ValueKey(
-                                'tracker-image-${entry.index}-$name',
-                              ),
-                              width: width,
-                              height: height,
-                              cacheWidth: at?.width,
-                              cacheHeight: at?.height,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stack) =>
-                                  missing(name, Size(width, height)),
-                            ),
-                            picture,
-                          ),
-                        ),
-                      );
-                    }(),
-                ],
-              ),
-            ),
-        ],
-      ),
     );
   }
 

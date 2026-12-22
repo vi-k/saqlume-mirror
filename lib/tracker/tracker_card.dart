@@ -269,6 +269,7 @@ class TrackerTaskCard extends StatelessWidget {
             _buttons(
               TrackerTypeSign(
                 type: item.type,
+                workflow: workflow,
                 keyPrefix: 'tracker-card-type',
                 cell: Size(
                   trackerTypeColumn,

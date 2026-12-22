@@ -1,6 +1,6 @@
-# The second done of a task returned from the archive takes it out of the composition of the closed release it leaves for the next one.
+# The second done of a task returned from the archive takes it out of the composition of the closed releases it is in.
 in: Done
 property: ClosedReleaseIsFrozen
 -     /\ UNCHANGED <<snapshot, handed>>
-+     /\ snapshot' = IF release[t] = None THEN snapshot ELSE [snapshot EXCEPT ![release[t]] = @ \ {t}]
++     /\ snapshot' = [x \in Releases |-> IF x \in release[t] /\ closed[x] THEN snapshot[x] \ {t} ELSE snapshot[x]]
 +     /\ UNCHANGED handed

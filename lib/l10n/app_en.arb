@@ -1322,6 +1322,7 @@
   "sleepLidTooHot": "Lid let go: too hot",
   "sleepLidLowBattery": "Lid let go: battery low",
   "sleepLidUnsupported": "This Mac refuses a lid hold",
+  "sleepLidUnsupportedLinux": "This computer refuses a lid hold",
   "sleepLidTimeSpent": "Lid let go: time is up",
   "sleepLidFragileNoGrant": "Fragile: no grant",
   "sleepLidFragileFailed": "Fragile: command failed",
@@ -1674,6 +1675,7 @@
   "settingsSleepNever": "Sleep allowed",
   "settingsLidHold": "Hold a closed lid too",
   "settingsLidHoldExplanation": "Off unless you ask for it. A Mac held awake with its lid shut warms up in a bag and drains the battery, so saqlume lets the lid go on its own when the Mac gets hot, when the charge falls below 20%, or when the time below runs out.",
+  "settingsLidHoldExplanationLinux": "Off unless you ask for it. A laptop held awake with its lid shut warms up in a bag and drains the battery, so saqlume lets the lid go on its own when the laptop gets hot, when the charge falls below 20%, or when the time below runs out, and puts the laptop to sleep as Plasma's power settings for a closed lid say. While the lid is held, the laptop will not sleep from the sleep key or from the menu.",
   "settingsLidHoldLimit": "Let the lid go after",
   "settingsLidHoldLimitNever": "No limit",
   "settingsMonitoringTitle": "Monitoring",
@@ -2553,9 +2555,9 @@
   "@trackerRoutineSign": {
     "description": "The tip of a routine's alarm clock, the sign it wears where a task wears the sign of its kind: on the panel's row, the plate over a console."
   },
-  "trackerTaskType": "{type, select, feature{Feature} bug{Bug} debt{Tech debt} other{?}}",
+  "trackerTaskType": "{type, select, feature{Feature} bug{Bug} debt{Tech debt} other{{type}}}",
   "@trackerTaskType": {
-    "description": "The name of a tracker task's kind, as the tip of a sign that takes no press, the items of a task's «Type ▾» and the panel's filter say it. The keys are the kinds the task file keeps: a feature, a bug, tech debt.",
+    "description": "The name of a standard type of tracker task while its project's list of types is not at hand (a list not read yet, or a helper from before the types, task 424); a type of the project's own names itself, in the app's language, and another key is said as it is. The keys are the standard types: a feature, a bug, tech debt.",
     "placeholders": {
       "type": {
         "type": "String"
@@ -3301,18 +3303,39 @@
       "title": {"type": "String"}
     }
   },
-  "trackerTypeTip": "{type, select, feature{Feature — press: bug} bug{Bug — press: tech debt} debt{Tech debt — press: feature} none{No kind — press: feature} other{?}}",
+  "trackerTypeTip": "{name} — press: next type",
   "@trackerTypeTip": {
-    "description": "The tip of the sign of a tracker task's kind before its title, in its card and its tab (task 82): the kind it has and the kind a press turns it to — feature, bug, tech debt and round again; none is a task from before the kinds, which a press makes a feature.",
+    "description": "The tip of the sign of a tracker task's type before its title, in its card, its tab and over the Conversation (task 82): the type it has, by its name in the project, and that a press turns it to the next type of the project's list (task 424).",
     "placeholders": {
-      "type": {
+      "name": {
         "type": "String"
       }
     }
   },
+  "trackerTypeTipNone": "No kind — press: first type",
+  "@trackerTypeTipNone": {
+    "description": "The tip of the dim sign of a tracker task of no type where a press gives it one: the first type of its project's list (task 424)."
+  },
+  "trackerTypeNoneName": "none",
+  "@trackerTypeNoneName": {
+    "description": "The word for no type in «Type: … ▾» of a task and a bar of the measures of the closed tasks of no type (task 424)."
+  },
+  "trackerNewNoType": "No type of task applies, so no task is added: fix the list types of the task heading in .tracker/workflow.md or the type's file in .tracker/types.",
+  "@trackerNewNoType": {
+    "description": "In place of «Create» on a new task's tab when its project offers no type of task (task 424): which files to mend. «types» and the paths are as the files write them."
+  },
   "trackerTypeNone": "No kind",
   "@trackerTypeNone": {
     "description": "The tip of the dim kind sign of a tracker task from before the kinds where the sign takes no press (read only): it has no kind."
+  },
+  "trackerTypeMissing": "{key}: no such type",
+  "@trackerTypeMissing": {
+    "description": "The tip of the warning sign a tracker task wears where its kind's sign stands when its project has no type of its key (task 424): a type gone from the project's list and files, or an archived task's key the project no longer knows. The key is the word of the task's file, as it is.",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
   },
   "trackerPutInPlan": "Into the plan",
   "@trackerPutInPlan": {
@@ -3325,20 +3348,20 @@
       "status": {"type": "String"}
     }
   },
-  "trackerTypeHide": "{type, select, feature{Hide features} bug{Hide bugs} debt{Hide tech debt} other{?}}",
+  "trackerTypeHide": "Hide: {name}",
   "@trackerTypeHide": {
-    "description": "Tooltip of a sign of a kind of task in the heading of the tracker block, while the tasks of that kind are shown: a press hides them from the panel. The keys are the kinds: a feature, a bug, tech debt.",
+    "description": "Tooltip of a sign of a type of task over the deferred tasks, while the tasks of that type are shown: a press hides them. The name is the type's in the project (task 424).",
     "placeholders": {
-      "type": {
+      "name": {
         "type": "String"
       }
     }
   },
-  "trackerTypeShow": "{type, select, feature{Show features} bug{Show bugs} debt{Show tech debt} other{?}}",
+  "trackerTypeShow": "Show: {name}",
   "@trackerTypeShow": {
-    "description": "Tooltip of a sign of a kind of task in the heading of the tracker block, while the tasks of that kind are hidden: a press shows them in the panel again.",
+    "description": "Tooltip of a sign of a type of task over the deferred tasks, while the tasks of that type are hidden: a press shows them again. The name is the type's in the project (task 424).",
     "placeholders": {
-      "type": {
+      "name": {
         "type": "String"
       }
     }
@@ -4278,8 +4301,28 @@
       }
     }
   },
+  "reasonLidHoldReleasedOnBatteryLinux": "Let the lid go: battery down to {charge}. The laptop will sleep",
+  "@reasonLidHoldReleasedOnBatteryLinux": {
+    "placeholders": {
+      "charge": {
+        "type": "String"
+      }
+    }
+  },
+  "reasonLidHoldReleasedOnBatteryAwakeLinux": "Let the lid go: battery down to {charge}. The laptop will not sleep by itself, as Plasma's power settings say",
+  "@reasonLidHoldReleasedOnBatteryAwakeLinux": {
+    "placeholders": {
+      "charge": {
+        "type": "String"
+      }
+    }
+  },
   "reasonLidHoldReleasedOnHeat": "Let the lid go: the Mac got too hot. It will sleep",
+  "reasonLidHoldReleasedOnHeatLinux": "Let the lid go: the laptop got too hot. It will sleep",
+  "reasonLidHoldReleasedOnHeatAwakeLinux": "Let the lid go: the laptop got too hot. It will not sleep by itself, as Plasma's power settings say",
   "reasonLidHoldReleasedOnTime": "Let the lid go: the shut-lid budget is spent. The Mac will sleep",
+  "reasonLidHoldReleasedOnTimeLinux": "Let the lid go: the shut-lid budget is spent. The laptop will sleep",
+  "reasonLidHoldReleasedOnTimeAwakeLinux": "Let the lid go: the shut-lid budget is spent. The laptop will not sleep by itself, as Plasma's power settings say",
   "reasonLidHoldSteady": "The lid hold is steady again",
   "reasonNetworkGone": "No name service: the agents cannot reach anything by name",
   "reasonNetworkGoneWithLidClosed": "No name service: the lid is shut, and the Wi-Fi aerials are in it",
@@ -4309,9 +4352,11 @@
   },
   "ruleLidHoldEndingTitle": "Lid hold ending",
   "ruleLidHoldEndingWatches": "What is keeping the lid shut: the charge and what is left of the time you allowed. Warns while there is still time to act, and says so when the hold has ended and the Mac is about to sleep.",
+  "ruleLidHoldEndingWatchesLinux": "What is keeping the lid shut: the charge and what is left of the time you allowed. Warns while there is still time to act, and says so when the hold has ended and whether the laptop will sleep, as Plasma's power settings say.",
   "ruleNetworkGoneTitle": "Network gone",
   "ruleLidHoldBrokenTitle": "Lid hold broke",
   "ruleLidHoldBrokenWatches": "Whether the Mac slept while the shut-lid hold was standing. The hold is one machine-wide kernel flag with no owner: saqlume renews it once a second, and it can be cleared in between by anything at all. Nothing can close that gap, so this says the harm happened — how long the Mac slept, and whether the kernel blamed the lid. It speaks once, at the moment it notices; the hold is back before the message lands.",
+  "ruleLidHoldBrokenWatchesLinux": "Whether the laptop slept while the shut-lid hold was standing. The hold is logind's block on sleep, and a program with administrator rights can still put the laptop to sleep past it. This says the harm happened: how long the laptop slept. It speaks once, at the moment it notices.",
   "ruleLidHoldAtRiskTitle": "Lid hold at risk",
   "ruleLidHoldAtRiskWatches": "Whether the charger has gone in while the lid is shut. macOS then spends about seventy seconds on a chime it cannot show, and when that time is up it clears the kernel flag saqlume holds the lid with — the Mac sleeps in the same millisecond, and nothing can stop it. The seventy seconds are enough to open the lid, so this warns once, the moment the charger goes in. Pulling the charger out is safe.",
   "reasonLidHoldAtRiskFromCharger": "The charger went in with the lid shut — about a minute from now macOS may put the Mac to sleep. Open the lid to keep the agents running",
@@ -4338,6 +4383,14 @@
   },
   "reasonLidHoldBroken": "The Mac slept for {value} while the lid hold was standing",
   "@reasonLidHoldBroken": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "reasonLidHoldBrokenLinux": "The laptop slept for {value} while the lid hold was standing",
+  "@reasonLidHoldBrokenLinux": {
     "placeholders": {
       "value": {
         "type": "String"
@@ -4492,6 +4545,7 @@
     "description": "Linux: machineRowThermalExplanation by the kernel's thermal zones and their trip points: passive is fair, hot is serious, critical is critical (task 421)."
   },
   "machineRowLidExplanation": "The upper line shows the physical laptop lid: lower means closed, higher means open. The lower line shows the built-in screen: lower means off, higher means on. External monitors are not included. A desktop without a built-in laptop screen has no screen reading here.\n\nBoth lines are green except when the lid is closed and the built-in screen is on; then both turn red. Screen state is reported by macOS, independently of system sleep or sleep prevention.\n\nReadings are taken about every 5 seconds. Shorter changes can be missed. Each chart interval shows an observed pair: a closed lid with the screen on takes priority, then a closed lid with the screen off. This avoids combining states from different moments into a false alarm. Old history and unavailable screen readings leave a gap in the screen line.",
+  "machineRowLidExplanationLinux": "The upper line shows the physical laptop lid: lower means closed, higher means open. The lower line shows the built-in screen: lower means off, higher means on. External monitors are not included. A desktop without a built-in laptop screen has no screen reading here.\n\nBoth lines are green except when the lid is closed and the built-in screen is on; then both turn red. saqlume reads screen state from the system, independently of system sleep or sleep prevention.\n\nReadings are taken about every 5 seconds. Shorter changes can be missed. Each chart interval shows an observed pair: a closed lid with the screen on takes priority, then a closed lid with the screen off. This avoids combining states from different moments into a false alarm. Old history and unavailable screen readings leave a gap in the screen line.",
   "machineRowNetworkExplanation": "DNS translates names such as website addresses into network addresses. This chart reads whether macOS has DNS servers in its current system network configuration. It works with both Wi-Fi and wired connections and sends no test requests.\n\n0, red: no DNS servers are configured. 1, green: DNS servers are configured. Green does not guarantee that a server responds, that a website opens, or that an agent can reach its service. The chart measures neither connection speed nor signal strength.\n\nAny observed absence within a time interval lowers that interval to 0. A gap means the state was unknown or not recorded, including history from before network recording was added.",
   "machineRowNetworkExplanationLinux": "DNS translates names such as website addresses into network addresses. This chart reads whether the system has DNS servers in its network configuration: those of systemd-resolved, or of /etc/resolv.conf without it. It works with both Wi-Fi and wired connections and sends no test requests.\n\n0, red: no DNS servers are configured. 1, green: DNS servers are configured. Green does not guarantee that a server responds, that a website opens, or that an agent can reach its service. The chart measures neither connection speed nor signal strength.\n\nAny observed absence within a time interval lowers that interval to 0. A gap means the state was unknown or not recorded, including history from before network recording was added.",
   "@machineRowNetworkExplanationLinux": {
@@ -8638,19 +8692,120 @@
       "mode": {"type": "String"}
     }
   },
-  "trackerTypeOfTask": "Type: {type, select, feature{feature} bug{bug} debt{tech debt} other{none}} ▾",
+  "trackerTypeOfTask": "Type: {name} ▾",
   "@trackerTypeOfTask": {
-    "description": "The button of a task's tab, and of a new task's, that names its kind: a press opens the menu of the three kinds, each with its sign, which sets it. The keys are the kinds the task file keeps; other is a task of none.",
+    "description": "The button of a task's tab, and of a new task's, that names its type: a press opens the menu of the types its project offers, each with its sign, which sets it. The name is the type's in the project (task 424), trackerTypeNoneName for a task of none.",
     "placeholders": {
-      "type": {"type": "String"}
+      "name": {
+        "type": "String"
+      }
     }
   },
-  "trackerTypeOfTaskShown": "Type: {type, select, feature{feature} bug{bug} debt{tech debt} other{none}}",
+  "trackerTypeOfTaskShown": "Type: {name}",
   "@trackerTypeOfTaskShown": {
-    "description": "A task's kind in its tab where it cannot be changed: an archived task's, or while the tab takes nothing. As trackerTypeOfTask, without ▾.",
+    "description": "A task's type in its tab where it cannot be changed: an archived task's, or while the tab takes nothing. As trackerTypeOfTask, without ▾.",
     "placeholders": {
-      "type": {"type": "String"}
+      "name": {
+        "type": "String"
+      }
     }
+  },
+  "trackerTypeNewMenu": "New type…",
+  "@trackerTypeNewMenu": {
+    "description": "Item of the tracker block's ⋯ (task 424): opens the dialog that makes a type of task of the project, its file in .tracker/types."
+  },
+  "trackerTypeLookMenu": "Sign and colour…",
+  "@trackerTypeLookMenu": {
+    "description": "Last item of the menu of a task's «Type ▾» (task 424): opens the dialog that changes the sign and colour of the task's type in this project."
+  },
+  "trackerTypeNewTitle": "New type",
+  "@trackerTypeNewTitle": {
+    "description": "Title of the dialog that makes a type of task of the project (task 424)."
+  },
+  "trackerTypeLookTitle": "Sign and colour: {name}",
+  "@trackerTypeLookTitle": {
+    "description": "Title of the dialog that changes the sign and colour of a type of task (task 424). The name is the type's in the project.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerTypeNameHint": "Name",
+  "@trackerTypeNameHint": {
+    "description": "The field of a new type's name, as its tasks will be called."
+  },
+  "trackerTypeKeyLine": "Key: {key}. It is made of the name and cannot be changed later.",
+  "@trackerTypeKeyLine": {
+    "description": "Under a new type's name: the key the type and its file get, made of the name by the helper's rule, shown before it is written.",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerTypeBadName": "The name does not do: it needs a Latin or Cyrillic letter or a digit, up to 60 characters, one line, with no braces and no <!-- or -->.",
+  "@trackerTypeBadName": {
+    "description": "Under a new type's name that gives no key the helper takes, or that the helper would refuse; the button that makes the type is off."
+  },
+  "trackerTypeTaken": "The project has a type {key} already. Give the new one another name.",
+  "@trackerTypeTaken": {
+    "description": "Under a new type's name whose key the project has a type of; the button that makes the type is off.",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerTypeBaseNone": "From scratch",
+  "@trackerTypeBaseNone": {
+    "description": "The choice of a new type made from scratch: one stage, a gate, that can be edited after."
+  },
+  "trackerTypeBaseOf": "Base: {name} ▾",
+  "@trackerTypeBaseOf": {
+    "description": "The button of the dialog of a new type that names its base; a press opens the menu of the bases.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerTypeSign": "Sign",
+  "@trackerTypeSign": {
+    "description": "Label of the grid of signs of a type."
+  },
+  "trackerTypeColour": "Colour",
+  "@trackerTypeColour": {
+    "description": "Label of the colours of a type."
+  },
+  "trackerTypeAsBase": "As the base's",
+  "@trackerTypeAsBase": {
+    "description": "The choice of a sign or a colour a type's file leaves out: its base's then."
+  },
+  "trackerTypeDefaultSign": "The default sign, a circle",
+  "@trackerTypeDefaultSign": {
+    "description": "The choice of no sign in a full type's file: the circle in the type's colour."
+  },
+  "trackerTypeOwnIcon": "Own icon…",
+  "@trackerTypeOwnIcon": {
+    "description": "The button that picks an SVG or PNG file to be a type's sign: the helper copies it beside the type's file."
+  },
+  "trackerTypeOwnIconTip": "Own icon: {name}",
+  "@trackerTypeOwnIconTip": {
+    "description": "Tip of the cell of a type's own icon. The name is the file's.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerTypeCreate": "Create",
+  "@trackerTypeCreate": {
+    "description": "The button that makes a new type."
+  },
+  "trackerTypeSave": "Save",
+  "@trackerTypeSave": {
+    "description": "The button that saves a type's sign and colour."
   },
   "trackerEpicOutside": "Outside epics",
   "@trackerEpicOutside": {
@@ -8674,6 +8829,28 @@
   "trackerReleaseTakeOut": "Take out of the release",
   "@trackerReleaseTakeOut": {
     "description": "Item of the «Release ▾» menu of a tracker task, and the word beside each task in a release's tab: the task leaves its release."
+  },
+  "trackerReleaseTakeOutOf": "Take out of {name}",
+  "@trackerReleaseTakeOutOf": {
+    "description": "Item of the «Release ▾» menu of a tracker task in more than one release, one for each open one: the task leaves that release and stays in the others. name is the release's name, a version or a word.",
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "trackerReleaseAddTo": "Add to release",
+  "@trackerReleaseAddTo": {
+    "description": "Item of the «Release ▾» menu of a tracker task that opens a submenu of the open releases it is not in: the task goes into the one chosen and stays in its own, as a change shipped in several packages does."
+  },
+  "trackerReleaseNextInList": "next",
+  "@trackerReleaseNextInList": {
+    "description": "The next release among the releases of a tracker task in more than one, after «Release:» and comma between them: «Release: 0.5.1, next ▾»."
+  },
+  "trackerReleaseAlsoIn": "also in {names}",
+  "@trackerReleaseAlsoIn": {
+    "description": "Beside a task in a tracker release's tab, when the task is in other releases too. names are those releases, comma between.",
+    "placeholders": {
+      "names": {"type": "String"}
+    }
   },
   "trackerReleaseMoveTo": "To release ▾",
   "@trackerReleaseMoveTo": {
@@ -9404,7 +9581,7 @@
     "description": "The words of the dialog of open offers over their list: the owner decides each with its buttons, and the task or epic then closes, unless he chose “Fix it here” for one: then the task stays open for its holder to fix it.",
     "context": "tracker"
   },
-  "trackerRefused": "{code, select, tracker_missing{The project has no .tracker folder. Put it back or start the tracker anew.} tracker_exists{The project has a tracker already: its .tracker folder is there. No second one is needed.} tracker_no_such_item{The tracker has no such number any more: the task, epic or release may have been deleted. Look at the list again.} tracker_header_broken{The header of the task's file does not read, so saqlume leaves the file alone. Fix the lines between the --- marks at its top; comments go through as it is.} tracker_not_an_epic{This is not an epic. Choose an epic.} tracker_bad_status{That status does not go here. Put a deferred task back in the plan or close it, lift the wait of a waiting one, close an epic or open it again.} tracker_bad_type{A task keeps a type: feature, bug or tech debt.} tracker_busy{saqlume is writing into this task's folder now. Try again in a few seconds.} tracker_duplicate{Two folders in .tracker carry the same number, and saqlume does not choose between them. Give one of them a free number by hand and try again.} tracker_not_an_image{Only png, jpg, jpeg, gif, heic and tiff pictures go into a comment.} tracker_image_too_large{The picture is larger than 20 MB. Make it smaller and paste it again.} tracker_write_failed{Nothing could be written to the disk. Check that the folder can be written to and that the disk has room, and try again.} tracker_no_git{git is not installed, and the tracker keeps its history in it. Install the Xcode Command Line Tools (xcode-select --install) or git from Homebrew.} tracker_entry_changed{The feed has changed meanwhile, and the entry is not where it was. Look at the feed again and repeat.} tracker_file_shown{This file is a picture of the request or of a comment. Take it out of there first.} tracker_not_a_file{The file is not there, or it is a folder or a link. A regular file goes into a task.} tracker_file_too_large{The file is too large: the limit is 20 MB, and 1 MB for a text.} tracker_bad_file_name{That file name does not do: up to 100 Latin letters, digits, dots, dashes and underscores, a letter or a digit first. The names task.md, epic.md, release.md, notes.md and img-… are taken. Rename the file and try again.} tracker_closed{The task, epic or release is closed already. Reopen a closed task or epic first, and choose another release in the place of a closed one.} tracker_bad_wait{The task cannot wait on that. Name tasks of this tracker that are not closed, other than the task itself.} tracker_wait_cycle{That task waits on this one already, directly or through others, and neither would ever open. Name another.} tracker_archived{The task is closed and kept in the archive. Reopen it, then change it.} tracker_epic_not_finished{The epic still has tasks that are not closed. Close or drop them first.} tracker_in_project_git{The .tracker folder is in the project's own git, so the tracker cannot keep its history. Take it out of the project's git (git rm -r --cached .tracker) and try again.} tracker_archive_broken{The tracker's archive, the file archive.jsonl, does not read, and its history has no whole copy. Until it is fixed no task can be closed, reopened or deleted.} tracker_number_unknown{The next free number is not known: the file .tracker/.last-number is missing or broken. Write the highest number in use into it and try again.} tracker_place_taken{The task's folder has nowhere to go back to: something is in its place in .tracker. Move that away and try again.} tracker_git_failed{git did not write the tracker's history. Try again; if it fails again, see to git in the .tracker folder.} tracker_snapshot_lost{The tracker's history no longer has a copy of this task: it can be neither read nor brought back.} tracker_answer_too_large{The archived task is too long for the window to show. Its files are still in the history of the .tracker folder.} tracker_stage_stale{Things have changed since, and the press did not go through. Look again and repeat it if you still need to.} tracker_no_such_stage{The workflow has no such stage any more. Look at the task again.} tracker_not_a_project{This is not a project's folder. Choose one, not the home folder or the root of the disk.} tracker_workflow_broken{The project's workflow file does not apply. Fix it first.} tracker_workflow_changed{The workflow file has changed. Look at it again and repeat.} tracker_stage_notes_full{The stage has as many rules as it can. Remove or merge old ones.} tracker_bad_note{A rule is one short line with no <!-- or -->.} tracker_releases_off{Releases are off in this workflow. Switch them on there first.} tracker_release_unfinished{The release still has tasks that are not done. Finish them or move them to another release.} tracker_release_has_tasks{The release has tasks, and only an empty one can be deleted. Take them out or move them to another release first.} tracker_offer_decided{This finding is decided already: the decision is in the feed.} tracker_not_routine{This is not a routine.} owner_only{The helper did not know this window, and the change did not go through. Restart saqlume and try again.} invalid_response{The window could not read the helper's answer. Restart saqlume: the window and the helper may be of different versions.} other{The helper did not take this change. Look at the task again and repeat.}}",
+  "trackerRefused": "{code, select, tracker_missing{The project has no .tracker folder. Put it back or start the tracker anew.} tracker_exists{The project has a tracker already: its .tracker folder is there. No second one is needed.} tracker_no_such_item{The tracker has no such number any more: the task, epic or release may have been deleted. Look at the list again.} tracker_header_broken{The header of the task's file does not read, so saqlume leaves the file alone. Fix the lines between the --- marks at its top; comments go through as it is.} tracker_not_an_epic{This is not an epic. Choose an epic.} tracker_bad_status{That status does not go here. Put a deferred task back in the plan or close it, lift the wait of a waiting one, close an epic or open it again.} tracker_bad_type{A task keeps a type, one of the project's list.} tracker_type_unknown{The task's type goes by no stages here: the project has no such type, or its file does not apply. Change the type or bring the type's file back.} tracker_type_exists{The project has this type already: a type's key is made of its name. Give the new type another name.} tracker_bad_type_name{That name does not do for a type: its key is made of Latin letters, Cyrillic, digits and dashes, up to 40 characters, and not none. Change the name.} tracker_bad_icon{The icon file does not do, and nothing was copied: pick an SVG, or a PNG with transparency, of up to 256 KB.} tracker_no_type{No type of the project's applies, so no task can be added. Fix the list types in .tracker/workflow.md or the type's file in .tracker/types.} tracker_busy{saqlume is writing into this task's folder now. Try again in a few seconds.} tracker_duplicate{Two folders in .tracker carry the same number, and saqlume does not choose between them. Give one of them a free number by hand and try again.} tracker_not_an_image{Only png, jpg, jpeg, gif, heic and tiff pictures go into a comment.} tracker_image_too_large{The picture is larger than 20 MB. Make it smaller and paste it again.} tracker_write_failed{Nothing could be written to the disk. Check that the folder can be written to and that the disk has room, and try again.} tracker_no_git{git is not installed, and the tracker keeps its history in it. Install the Xcode Command Line Tools (xcode-select --install) or git from Homebrew.} tracker_entry_changed{The feed has changed meanwhile, and the entry is not where it was. Look at the feed again and repeat.} tracker_file_shown{This file is a picture of the request or of a comment. Take it out of there first.} tracker_not_a_file{The file is not there, or it is a folder or a link. A regular file goes into a task.} tracker_file_too_large{The file is too large: the limit is 20 MB, and 1 MB for a text.} tracker_bad_file_name{That file name does not do: up to 100 Latin letters, digits, dots, dashes and underscores, a letter or a digit first. The names task.md, epic.md, release.md, notes.md and img-… are taken. Rename the file and try again.} tracker_closed{The task, epic or release is closed already. Reopen a closed task or epic first, and choose another release in the place of a closed one.} tracker_bad_wait{The task cannot wait on that. Name tasks of this tracker that are not closed, other than the task itself.} tracker_wait_cycle{That task waits on this one already, directly or through others, and neither would ever open. Name another.} tracker_archived{The task is closed and kept in the archive. Reopen it, then change it.} tracker_epic_not_finished{The epic still has tasks that are not closed. Close or drop them first.} tracker_in_project_git{The .tracker folder is in the project's own git, so the tracker cannot keep its history. Take it out of the project's git (git rm -r --cached .tracker) and try again.} tracker_archive_broken{The tracker's archive, the file archive.jsonl, does not read, and its history has no whole copy. Until it is fixed no task can be closed, reopened or deleted.} tracker_number_unknown{The next free number is not known: the file .tracker/.last-number is missing or broken. Write the highest number in use into it and try again.} tracker_place_taken{The task's folder has nowhere to go back to: something is in its place in .tracker. Move that away and try again.} tracker_git_failed{git did not write the tracker's history. Try again; if it fails again, see to git in the .tracker folder.} tracker_snapshot_lost{The tracker's history no longer has a copy of this task: it can be neither read nor brought back.} tracker_answer_too_large{The archived task is too long for the window to show. Its files are still in the history of the .tracker folder.} tracker_stage_stale{Things have changed since, and the press did not go through. Look again and repeat it if you still need to.} tracker_no_such_stage{The workflow has no such stage any more. Look at the task again.} tracker_not_a_project{This is not a project's folder. Choose one, not the home folder or the root of the disk.} tracker_workflow_broken{The project's workflow file does not apply. Fix it first.} tracker_workflow_changed{The workflow file has changed. Look at it again and repeat.} tracker_stage_notes_full{The stage has as many rules as it can. Remove or merge old ones.} tracker_bad_note{A rule is one short line with no <!-- or -->.} tracker_releases_off{Releases are off in this workflow. Switch them on there first.} tracker_release_ambiguous{The task is in more than one release, and which one it leaves was not said. Look at the task again and choose the release in its menu.} tracker_release_unfinished{The release still has tasks that are not done. Finish them or move them to another release.} tracker_release_has_tasks{The release has tasks, and only an empty one can be deleted. Take them out or move them to another release first.} tracker_offer_decided{This finding is decided already: the decision is in the feed.} tracker_not_routine{This is not a routine.} owner_only{The helper did not know this window, and the change did not go through. Restart saqlume and try again.} invalid_response{The window could not read the helper's answer. Restart saqlume: the window and the helper may be of different versions.} other{The helper did not take this change. Look at the task again and repeat.}}",
   "@trackerRefused": {
     "description": "What the window says when the helper refused a change of the tracker the owner pressed: what did not come out and what to do (task 361). {code} is the refusal's code; those only a session gets are not here.",
     "placeholders": {
@@ -10751,6 +10928,14 @@
       "origin": {"type": "String"}
     }
   },
+  "trackerWorkflowTypeFile": "{origin, select, project{The project's {name}} user{Your {name}} other{{name}}}",
+  "@trackerWorkflowTypeFile": {
+    "description": "Name of a file of task types in the line saying why it is not used or what it is read with despite: {origin} is whose it is, {name} the file in its folder, as types/post.md.",
+    "placeholders": {
+      "origin": {"type": "String"},
+      "name": {"type": "String"}
+    }
+  },
   "trackerWorkflowProblem": "{file} is not used. Line {line}: {message}",
   "@trackerWorkflowProblem": {
     "description": "Line of the tracker workflow card and dialog for a workflow file that is passed over: {file} names it, {line} is the line of the problem, {message} the helper's own words about it.",
@@ -11485,11 +11670,11 @@
   "@trackerAnalyticsTimesHint": {
     "description": "Under the heading of the block Times."
   },
-  "trackerAnalyticsType": "{type, select, feature{features} bug{bugs} debt{tech debt} other{no type}}",
+  "trackerAnalyticsType": "{name}",
   "@trackerAnalyticsType": {
-    "description": "A bar of the closed tasks of a type.",
+    "description": "A bar of the closed tasks of a type: the type's name in the project (task 424), trackerTypeNoneName for those of none.",
     "placeholders": {
-      "type": {
+      "name": {
         "type": "String"
       }
     }

@@ -12,7 +12,8 @@ final class PresenceTests: XCTestCase {
         lidClosed: Bool? = false,
         externalDisplay: Bool? = false,
         idleSeconds: Double? = 0,
-        threshold: Double? = 1800
+        threshold: Double? = 1800,
+        screensOff: Bool? = nil
     ) -> PresenceFacts {
         PresenceFacts(
             locked: locked,
@@ -20,8 +21,23 @@ final class PresenceTests: XCTestCase {
             lidClosed: lidClosed,
             externalDisplay: externalDisplay,
             idleSeconds: idleSeconds,
-            threshold: threshold
+            threshold: threshold,
+            screensOff: screensOff
         )
+    }
+
+    /// Linux (task 397): Plasma turning every screen off is its own idle
+    /// threshold reached, with no input time to read; screens on, or not
+    /// read, keep the owner here. The rules before it come first.
+    func testEveryScreenTurnedOffIsTheOwnerIdle() {
+        let linux = { (screensOff: Bool?) in
+            self.facts(idleSeconds: nil, threshold: nil, screensOff: screensOff)
+        }
+        XCTAssertEqual(Presence.decide(linux(true)), PresenceVerdict(away: true, why: .idle))
+        XCTAssertFalse(Presence.decide(linux(false)).away)
+        XCTAssertFalse(Presence.decide(linux(nil)).away)
+        XCTAssertEqual(Presence.decide(facts(locked: true, screensOff: true)).why, .locked)
+        XCTAssertEqual(Presence.decide(facts(lidClosed: true, screensOff: true)).why, .lid)
     }
 
     func testAnOwnerAtAnOpenUnlockedMacIsHere() {

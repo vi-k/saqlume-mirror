@@ -415,11 +415,14 @@ enum TrackerStageRules {
 }
 
 extension TrackerWorkflowChoice {
-    /// The standard workflow in [language], as if no file were found.
+    /// The standard workflow in [language], as if no file were found: the
+    /// build of the standard level alone (task 424), its task cycle the
+    /// feature's.
     static func standard(_ language: AppLanguage.Resolved) -> TrackerWorkflowChoice {
-        guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(language))
-        else { preconditionFailure("the standard workflow does not parse") }
+        let level = TrackerTypeLevel.standard(language, workflowPath: "workflow-standard.md")
+        let built = TrackerTypeBuild.build([level], language: language)
         return TrackerWorkflowChoice(
-            workflow: workflow, origin: .standard, files: [], standardIsNewer: false)
+            workflow: TrackerWorkflowStandard.workflow(language), origin: .standard, files: [], standardIsNewer: false,
+            types: built.types, offered: built.offered, language: language)
     }
 }

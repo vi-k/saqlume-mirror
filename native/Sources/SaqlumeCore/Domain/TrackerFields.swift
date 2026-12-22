@@ -63,6 +63,15 @@ enum TrackerFields {
     /// The tools whose calls carry a field of the fifth group, by field.
     static let releaseFields: [String: Set<String>] = ["release": ["move_task"], "composition": ["set_task"]]
 
+    /// The seventh group (task 420), a task in several releases: `from` and
+    /// `add` of `move_task`. A server shows them only when the helper names
+    /// them, and refuses a call that carries them when it does not: an older
+    /// helper's move would take the task out of its first release.
+    static let releaseSets = ["release_sets"]
+
+    /// The tools whose calls carry a field of the seventh group, by field.
+    static let releaseSetFields: [String: Set<String>] = ["from": ["move_task"], "add": ["move_task"]]
+
     /// The sixth group (task 426), routines by key: `routine` of the tracker's
     /// tools as a key, `routine_archive` of `describe_tracker` and
     /// `schedule.key` of `add_task`. A server shows them only when the

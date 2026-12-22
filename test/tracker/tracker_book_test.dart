@@ -18,6 +18,7 @@ import 'package:saqlume/window/window_tracker_sessions.dart';
 import '../support/fake_helper.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/tracker_sessions_fakes.dart';
+import '../support/tracker_workflow_fixture.dart';
 
 Map<String, Object?> itemJson(
   int number, {
@@ -480,7 +481,7 @@ void main() {
           body: 'Пусть платят\nкартой',
           folder: 'pay',
           tags: 'money, ui',
-          type: TrackerTaskType.bug,
+          type: TrackerTypeKey.bug,
           deferred: true,
           epic: null,
           release: 3,
@@ -500,7 +501,7 @@ void main() {
         body: 'Пусть платят\nкартой',
         folder: 'pay',
         tags: 'money, ui',
-        type: TrackerTaskType.bug,
+        type: TrackerTypeKey.bug,
         deferred: true,
         epic: null,
         release: 3,
@@ -540,6 +541,46 @@ void main() {
         ..saveDrafts();
       expect(TrackerBook(controller, drafts: store).newDraft(routine), isNull);
       expect(Directory('${dir.path}/tracker-drafts').listSync(), isEmpty);
+    });
+
+    test("a new task's draft of its project's default type, or of none "
+        'chosen, is none; of another type it is kept (task 424)', () async {
+      final post = TrackerTypeKey.fromWire('post')!;
+      helper.reply('tracker_list', {
+        ...listJson(project),
+        'workflow': {
+          'origin': 'project',
+          'cycles': {'task': null, 'epic': <Object?>[]},
+          'types': [trackerTypeJson('post'), trackerTypeJson('feature')],
+          'default_type': 'post',
+        },
+      });
+      final (_, book) = await connected();
+      final before = trackerNewTabPath(project, book.newDraftId());
+      // Till the list is read, the default is a feature, as before.
+      book.keepNewDraft(before, title: '', body: '', type: post);
+      expect(book.newDraft(before)?.type, post);
+      book.keepNewDraft(
+        before,
+        title: '',
+        body: '',
+        type: TrackerTypeKey.feature,
+      );
+      expect(book.newDraft(before), isNull);
+
+      await book.watch(project);
+      final path = trackerNewTabPath(project, book.newDraftId());
+      book.keepNewDraft(path, title: '', body: '', type: post);
+      expect(book.newDraft(path), isNull);
+      book.keepNewDraft(path, title: '', body: '');
+      expect(book.newDraft(path), isNull);
+      book.keepNewDraft(
+        path,
+        title: '',
+        body: '',
+        type: TrackerTypeKey.feature,
+      );
+      expect(book.newDraft(path)?.type, TrackerTypeKey.feature);
     });
 
     test("a routine's draft a build before task 393 kept, under its tab of "
@@ -3057,7 +3098,7 @@ void main() {
           epic: 1,
           title: 'Tray',
           tags: ['ui'],
-          type: TrackerTaskType.bug,
+          type: TrackerTypeKey.bug,
           deferred: true,
         ),
         words: en,
@@ -4721,13 +4762,13 @@ void main() {
       TrackerRemove(ref: TrackerNumber(14)),
       TrackerRemove(ref: TrackerNumber(3), withTasks: true),
       TrackerSetTags(number: 14, tags: ['ui', 'login']),
-      TrackerSetType(number: 14, type: TrackerTaskType.bug),
+      TrackerSetType(number: 14, type: TrackerTypeKey.bug),
       TrackerSetStatus(number: 14, status: TrackerStatus.deferred),
       TrackerAddTask(
         epic: 3,
         title: 'Tidy the parser',
         tags: ['parser'],
-        type: TrackerTaskType.debt,
+        type: TrackerTypeKey.debt,
         deferred: true,
       ),
       TrackerReopen(ref: TrackerNumber(12)),
@@ -4751,6 +4792,10 @@ void main() {
       TrackerMoveToRelease(number: 14, release: 5),
       TrackerMoveToRelease(number: 14, release: 'next'),
       TrackerMoveToRelease(number: 14, release: null),
+      // Beside its releases, and out of one of them (task 420).
+      TrackerMoveToRelease(number: 14, release: 7, add: true),
+      TrackerMoveToRelease(number: 14, release: 'next', from: 5),
+      TrackerMoveToRelease(number: 14, release: null, from: 5),
       TrackerSetFoundIn(number: 14, release: 5),
       TrackerSetFoundIn(number: 14, release: null),
       TrackerAcceptStage(

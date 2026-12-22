@@ -16,7 +16,7 @@ import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerNumber, TrackerTaskType, trackerPageKey, trackerTabPath;
+    show TrackerNumber, TrackerTypeKey, trackerPageKey, trackerTabPath;
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/tab_rail.dart';
 import 'package:saqlume/window/window_layout.dart';
@@ -814,16 +814,16 @@ void main() {
 
     test('the kinds each tracker hides are kept by project (task 76)', () {
       final hidden = layout()
-          .withTrackerTypeHidden('/dev/a', TrackerTaskType.debt, hidden: true)
-          .withTrackerTypeHidden('/dev/a', TrackerTaskType.bug, hidden: true)
+          .withTrackerTypeHidden('/dev/a', TrackerTypeKey.debt, hidden: true)
+          .withTrackerTypeHidden('/dev/a', TrackerTypeKey.bug, hidden: true)
           .withTrackerTypeHidden(
             '/dev/b',
-            TrackerTaskType.feature,
+            TrackerTypeKey.feature,
             hidden: true,
           );
       expect(hidden.trackerHiddenTypes, {
-        '/dev/a': {TrackerTaskType.bug, TrackerTaskType.debt},
-        '/dev/b': {TrackerTaskType.feature},
+        '/dev/a': {TrackerTypeKey.bug, TrackerTypeKey.debt},
+        '/dev/b': {TrackerTypeKey.feature},
       });
       expect(hidden.toJson()['tracker_hidden_types'], {
         '/dev/a': ['bug', 'debt'],
@@ -835,7 +835,7 @@ void main() {
         identical(
           hidden.withTrackerTypeHidden(
             '/dev/a',
-            TrackerTaskType.bug,
+            TrackerTypeKey.bug,
             hidden: true,
           ),
           hidden,
@@ -845,27 +845,75 @@ void main() {
       final shown = read
           .withTrackerTypeHidden(
             '/dev/b',
-            TrackerTaskType.feature,
+            TrackerTypeKey.feature,
             hidden: false,
           )
-          .withTrackerTypeHidden('/dev/a', TrackerTaskType.debt, hidden: false);
+          .withTrackerTypeHidden('/dev/a', TrackerTypeKey.debt, hidden: false);
       expect(shown.trackerHiddenTypes, {
-        '/dev/a': {TrackerTaskType.bug},
+        '/dev/a': {TrackerTypeKey.bug},
       });
       expect(layout().toJson(), isNot(contains('tracker_hidden_types')));
-      // A kind this build does not know is not read.
+      // A kind of no key's shape is not read.
       final odd = WindowLayout.decode(
         jsonEncode({
           'left': [],
           'tracker_hidden_types': {
-            '/dev/a': ['idea', 'bug', 4],
+            '/dev/a': ['Idea!', 'bug', 4],
             '/dev/b': 'no',
-            '/dev/c': ['idea'],
+            '/dev/c': ['Idea!'],
           },
         }),
       )!;
       expect(odd.trackerHiddenTypes, {
-        '/dev/a': {TrackerTaskType.bug},
+        '/dev/a': {TrackerTypeKey.bug},
+      });
+    });
+
+    test("a hidden type of a project's own outlives its write and its read, "
+        'whether the project has it now or not (task 424)', () {
+      final post = TrackerTypeKey.fromWire('post')!;
+      final shot = TrackerTypeKey.fromWire('shot')!;
+      final hidden = layout()
+          .withTrackerTypeHidden('/dev/a', shot, hidden: true)
+          .withTrackerTypeHidden('/dev/a', null, hidden: true)
+          .withTrackerTypeHidden('/dev/a', post, hidden: true)
+          .withTrackerTypeHidden('/dev/a', TrackerTypeKey.debt, hidden: true)
+          .withTrackerTypeHidden(
+            '/dev/a',
+            TrackerTypeKey.feature,
+            hidden: true,
+          );
+      // The standard ones in their order, a project's own by their keys.
+      expect(hidden.toJson()['tracker_hidden_types'], {
+        '/dev/a': ['feature', 'debt', 'post', 'shot', 'none'],
+      });
+      final read = WindowLayout.decode(hidden.encode())!;
+      expect(read.trackerHiddenTypes, {
+        '/dev/a': {
+          TrackerTypeKey.feature,
+          TrackerTypeKey.debt,
+          post,
+          shot,
+          null,
+        },
+      });
+      expect(
+        read
+            .withTrackerTypeHidden('/dev/a', post, hidden: false)
+            .trackerHiddenTypes['/dev/a'],
+        {TrackerTypeKey.feature, TrackerTypeKey.debt, shot, null},
+      );
+      final odd = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'tracker_hidden_types': {
+            '/dev/a': ['post', 'Post!', 'none'],
+            '/dev/b': ['Post!'],
+          },
+        }),
+      )!;
+      expect(odd.trackerHiddenTypes, {
+        '/dev/a': {post, null},
       });
     });
 
@@ -873,11 +921,11 @@ void main() {
       final deferred = TrackerShelf.deferred.keyOf('/dev/a');
       final chosen = layout()
           .withTrackerTypeHidden('/dev/a', null, hidden: true)
-          .withTrackerTypeHidden('/dev/a', TrackerTaskType.bug, hidden: true)
-          .withTrackerTypeHidden(deferred, TrackerTaskType.debt, hidden: true);
+          .withTrackerTypeHidden('/dev/a', TrackerTypeKey.bug, hidden: true)
+          .withTrackerTypeHidden(deferred, TrackerTypeKey.debt, hidden: true);
       expect(chosen.trackerHiddenTypes, {
-        '/dev/a': {TrackerTaskType.bug, null},
-        '/dev/a@deferred': {TrackerTaskType.debt},
+        '/dev/a': {TrackerTypeKey.bug, null},
+        '/dev/a@deferred': {TrackerTypeKey.debt},
       });
       expect(chosen.toJson()['tracker_hidden_types'], {
         '/dev/a': ['bug', 'none'],
@@ -887,7 +935,7 @@ void main() {
       expect(read.trackerHiddenTypes, chosen.trackerHiddenTypes);
       // The cross of one block clears that block only.
       expect(read.withTrackerFilterUsual(deferred).trackerHiddenTypes, {
-        '/dev/a': {TrackerTaskType.bug, null},
+        '/dev/a': {TrackerTypeKey.bug, null},
       });
     });
 
@@ -905,7 +953,7 @@ void main() {
         }),
       )!;
       expect(read.trackerHiddenTypes, {
-        '/dev/a': {TrackerTaskType.bug, TrackerTaskType.debt},
+        '/dev/a': {TrackerTypeKey.bug, TrackerTypeKey.debt},
       });
       expect(read.toJson(), isNot(contains('tracker_shown_statuses')));
     });
@@ -3862,6 +3910,33 @@ void main() {
         jsonEncode(opened.withFilePlace(job, page, 0).toJson()),
         isNot(contains('anchors')),
       );
+    });
+
+    // Task 406: the place is the page's parameters too, `?…#…`, as a link
+    // to it names them; read back after a restart (the review of its
+    // design, finding 1).
+    test("a page's parameters live with its section across a restart", () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const page = '/p/deck.html';
+      final base = WindowLayout.initial.withFileOpened(job, page);
+      for (final place in ['?lang=ru', '?lang=ru#/3', '#/3', '?a=1&b=2']) {
+        final opened = base.withFilePlace(job, page, 0, anchor: place);
+        expect(opened.fileTabs[job]!.anchors, {page: place}, reason: place);
+        final read = WindowLayout.decode(opened.encode())!;
+        expect(read.fileTabs[job]!.anchors, {page: place}, reason: place);
+      }
+      for (final none in ['?', '#', 'lang=ru']) {
+        expect(
+          base.withFilePlace(job, page, 0, anchor: none).fileTabs[job]!.anchors,
+          isEmpty,
+          reason: none,
+        );
+      }
+      expect(isPagePlace('?x'), isTrue);
+      expect(isPagePlace('#x'), isTrue);
+      expect(isPagePlace('?'), isFalse);
+      expect(isPagePlace('x#y'), isFalse);
     });
 
     test('a stored anchor of no open file, or no anchor, is let go', () {

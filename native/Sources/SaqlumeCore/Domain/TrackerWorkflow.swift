@@ -176,11 +176,14 @@ struct TrackerCycle: Equatable, Sendable {
     /// The cycle a task of [type] goes by (task 104): without the stages
     /// whose `except` names the type, each stage's text followed, through an
     /// empty line, by its text for the type. A task without a type goes by
-    /// every stage and their own texts. The last stage is in every variant
-    /// (`problem`), so a variant is never empty.
+    /// every stage and their own texts. The last stage is in every variant,
+    /// so a variant is never empty: `problem` refuses an `except` of a
+    /// standard key there, and another key's is kept out of its way until
+    /// the build of the project's types refuses it too (task 424).
     func variant(for type: TrackerTaskType?) -> TrackerCycle {
         guard let type else { return self }
-        let kept = stages.filter { !$0.except.contains(type) }.map { stage -> TrackerStage in
+        let last = stages.last?.id
+        let kept = stages.filter { $0.id == last || !$0.except.contains(type) }.map { stage -> TrackerStage in
             guard let more = stage.typeTexts[type], !more.isEmpty else { return stage }
             return TrackerStage(
                 id: stage.id, name: stage.name, gate: stage.gate, optional: stage.optional,
@@ -202,12 +205,38 @@ struct TrackerWorkflowIssue: Equatable, Sendable, Error {
 
 /// A parsed workflow file: the text before the first heading, the cycles and
 /// the releases mode.
+///
+/// `offered` is the list of the project's task types the task heading's
+/// `types` tag names, in its order (`# Задача {types: post feature}`, task
+/// 424), nil without one. With it the task cycle may have no stages, its
+/// types each in a file of its own: `cycles[.task]` is then nil, and so the
+/// level has no file of the feature (the build of the project's types, step
+/// 4a of `docs/records/2026-12-21-types-in-own-files-plan.md`).
 struct TrackerWorkflow: Equatable, Sendable {
     let version: Int?
     let firstThing: String
     let cycles: [TrackerCycleKind: TrackerCycle]
     let releases: TrackerReleases
     let warnings: [TrackerWorkflowIssue]
+    let offered: [TrackerTypeKey]?
+    /// The sign and colour the task heading names (`# Задача {sign: pencil,
+    /// colour: green}`, task 424), nil without either: the feature's when
+    /// this file is the feature's of its level. Its name is nil.
+    let taskLook: TrackerTypeHeader?
+
+    init(
+        version: Int?, firstThing: String, cycles: [TrackerCycleKind: TrackerCycle],
+        releases: TrackerReleases, warnings: [TrackerWorkflowIssue], offered: [TrackerTypeKey]? = nil,
+        taskLook: TrackerTypeHeader? = nil
+    ) {
+        self.version = version
+        self.firstThing = firstThing
+        self.cycles = cycles
+        self.releases = releases
+        self.warnings = warnings
+        self.offered = offered
+        self.taskLook = taskLook
+    }
 
     static let maximumBytes = 65_536
     static let maximumStages = 20
@@ -224,7 +253,7 @@ struct TrackerWorkflow: Equatable, Sendable {
                     line: 1, message: "The file is longer than \(maximumBytes) bytes."))
         }
         let scan = known ?? TrackerWorkflowScan(text)
-        if scan.mark == .extends {
+        if case .extends = scan.mark {
             return .failure(
                 TrackerWorkflowIssue(
                     line: 1,
@@ -233,9 +262,42 @@ struct TrackerWorkflow: Equatable, Sendable {
         var parser = Parser(scan)
         return parser.run().mapError { $0.naming(openFenceAt: scan.openFence.map { $0.line + 1 }) }
     }
+
+    /// Reads [scan], of [text], as the one task cycle of a task type's own
+    /// file (`TrackerTypeFile`, task 424): its `#` heading stands for the
+    /// type's, it needs no epic cycle and has no other. The limits are a
+    /// full file's.
+    static func parseTypeCycle(_ text: String, scan: TrackerWorkflowScan)
+        -> Result<TrackerWorkflow, TrackerWorkflowIssue>
+    {
+        guard text.utf8.count <= maximumBytes else {
+            return .failure(
+                TrackerWorkflowIssue(
+                    line: 1, message: "The file is longer than \(maximumBytes) bytes."))
+        }
+        var parser = Parser(scan, typeCycle: true)
+        return parser.run().mapError { $0.naming(openFenceAt: scan.openFence.map { $0.line + 1 }) }
+    }
+}
+
+extension TrackerWorkflow {
+    /// This workflow with [more] warnings among its own, in the order of
+    /// their lines: a type's file says those of its header
+    /// (`TrackerTypeFile`, task 424).
+    func warning(_ more: [TrackerWorkflowIssue]) -> TrackerWorkflow {
+        TrackerWorkflow(
+            version: version, firstThing: firstThing, cycles: cycles, releases: releases,
+            warnings: TrackerWorkflowIssue.byLine(warnings + more), offered: offered, taskLook: taskLook)
+    }
 }
 
 extension TrackerWorkflowIssue {
+    /// [issues] in the order of their lines, those of one line as they
+    /// came.
+    static func byLine(_ issues: [TrackerWorkflowIssue]) -> [TrackerWorkflowIssue] {
+        issues.enumerated().sorted { ($0.element.line, $0.offset) < ($1.element.line, $1.offset) }.map(\.element)
+    }
+
     /// The warning at a code block left open (task 169).
     static let openFence = "A code block is not closed; the rest of the file reads as code."
 
@@ -273,10 +335,13 @@ struct TrackerWorkflowChunk {
 }
 
 /// The first-line mark of a workflow file: its format version, or "this file
-/// is an addition to another one".
+/// is an addition to another one". The addition of a task type's own file
+/// may name the type it lies over (`extends feature`, task 424); without a
+/// key it lies over what is below it, as the addition of a workflow file
+/// does, which names no key.
 enum TrackerWorkflowMark: Equatable {
     case version(Int)
-    case extends
+    case extends(TrackerTypeKey?)
 }
 
 /// One pass over the lines of a workflow file, shared by the full file and
@@ -315,6 +380,8 @@ struct TrackerWorkflowScan {
         // The mark is read from the raw first non-empty line, before comments go.
         var mark: TrackerWorkflowMark?
         var markIndex: Int?
+        // An `extends` mark whose key is off the rule: its line and word.
+        var badMark: (line: Int, word: String)?
         if let index = lines.firstIndex(where: {
             !$0.trimmingCharacters(in: .whitespaces).isEmpty
         }) {
@@ -323,9 +390,19 @@ struct TrackerWorkflowScan {
             if line.hasPrefix(prefix), line.hasSuffix("-->") {
                 let inside = line.dropFirst(prefix.count).dropLast(3)
                     .trimmingCharacters(in: .whitespaces)
-                if inside == "extends" {
-                    mark = .extends
-                    markIndex = index
+                let words = inside.split(whereSeparator: \.isWhitespace).map(String.init)
+                if words.first == "extends", words.count <= 2 {
+                    if let word = words.dropFirst().first {
+                        if let key = TrackerTypeKey(rawValue: word) {
+                            mark = .extends(key)
+                            markIndex = index
+                        } else {
+                            badMark = (index + 1, word)
+                        }
+                    } else {
+                        mark = .extends(nil)
+                        markIndex = index
+                    }
                 } else if let number = Int(inside) {
                     mark = .version(number)
                     markIndex = index
@@ -336,6 +413,12 @@ struct TrackerWorkflowScan {
         var preamble: [String] = []
         var headings: [TrackerWorkflowHeading] = []
         var warnings: [TrackerWorkflowIssue] = []
+        if let badMark {
+            warnings.append(
+                TrackerWorkflowIssue(
+                    line: badMark.line,
+                    message: "\"\(badMark.word)\" is not a task type key; the line marks nothing."))
+        }
         var outside: [String?] = []
         var fence: (character: Character, length: Int)?
         var fenceLine = 0
@@ -427,6 +510,20 @@ struct TrackerWorkflowScan {
         self.headings = headings
         self.warnings = warnings
         self.outside = outside
+    }
+
+    /// [scan] with [preamble] and [headings] in place of its own: how a task
+    /// type's own file reads its stages as the task cycle (`TrackerTypeFile`,
+    /// task 424). The rest, its lines and comments, is [scan]'s.
+    init(_ scan: TrackerWorkflowScan, preamble: [String], headings: [TrackerWorkflowHeading]) {
+        mark = scan.mark
+        self.preamble = preamble
+        self.headings = headings
+        warnings = scan.warnings
+        outside = scan.outside
+        openFence = scan.openFence
+        keptOpeners = scan.keptOpeners
+        commentOpen = scan.commentOpen
     }
 
     /// Cuts `<!-- ... -->` out of one line. A comment still open at the line's
@@ -680,7 +777,11 @@ extension TrackerCycle {
         }
         // A task closes on the last stage: a type without it could not close
         // (task 104). With it in every type, no type is left without stages.
-        if kind == .task, !lastStage.except.isEmpty {
+        // The reading checks the standard keys alone: whether another key is
+        // a type of the project, and so a problem here, the build of the
+        // project's types says (step 4a of
+        // `docs/records/2026-12-21-types-in-own-files-plan.md`).
+        if kind == .task, !lastStage.except.isDisjoint(with: TrackerTypeKey.standard) {
             return TrackerWorkflowIssue(
                 line: lastStage.line,
                 message:
@@ -718,10 +819,17 @@ enum TrackerWorkflowReading {
     ]
 
     /// The cycle a `#` heading names, by a tag or by its name in either
-    /// language, with the releases mode of a release heading. A heading that
-    /// names none warns and gives nil.
+    /// language, with the releases mode of a release heading, the list of
+    /// types of a task heading (`types`, task 424): nil without the tag, or
+    /// when it keeps no key, and the sign and colour of a task heading
+    /// (`TrackerTypeHeader.look`), the feature's when its file is the
+    /// feature's: nil without either tag. A heading that names none warns
+    /// and gives nil.
     static func cycle(_ heading: TrackerWorkflowHeading, warn: Warn)
-        -> (kind: TrackerCycleKind, releases: TrackerReleases?)?
+        -> (
+            kind: TrackerCycleKind, releases: TrackerReleases?, offered: [TrackerTypeKey]?,
+            look: TrackerTypeHeader?
+        )?
     {
         var kind: TrackerCycleKind?
         var others: [(key: String, value: String?)] = []
@@ -738,8 +846,21 @@ enum TrackerWorkflowReading {
             return nil
         }
         var releases: TrackerReleases?
+        var offered: [TrackerTypeKey]?
         for tag in others {
-            if tag.key == "releases", kind == .release {
+            if tag.key == "types" {
+                guard kind == .task else {
+                    warn(heading.line, "The types tag is read on the task cycle alone; ignored.")
+                    continue
+                }
+                // A key no rule keeps leaves no list: the default stands.
+                for key in taskTypes(tag.value, tag: "types", line: heading.line, warn: warn)
+                where !(offered ?? []).contains(key) {
+                    offered = (offered ?? []) + [key]
+                }
+            } else if tag.key == "sign" || tag.key == "colour" {
+                if kind != .task { warn(heading.line, "The \(tag.key) tag is read on the task cycle alone; ignored.") }
+            } else if tag.key == "releases", kind == .release {
                 switch tag.value.flatMap(TrackerReleases.init(rawValue:)) {
                 case let mode?: releases = mode
                 case nil:
@@ -749,7 +870,7 @@ enum TrackerWorkflowReading {
                 warn(heading.line, "Unknown tag \"\(tag.key)\" is ignored.")
             }
         }
-        return (kind, releases)
+        return (kind, releases, offered, kind == .task ? TrackerTypeHeader.look(of: heading, warn: warn) : nil)
     }
 
     static func describedTwice(_ kind: TrackerCycleKind) -> String {
@@ -859,8 +980,13 @@ enum TrackerWorkflowReading {
     static let limitsOutsideTasks =
         "rounds, limit and findings are read in the task cycle alone; ignored."
 
-    /// The task types a tag's value names, by space and in any case. An
-    /// unknown one warns and is left out; no value warns.
+    /// The task types a tag's value names, by space and in any case: any
+    /// key by the rule (`TrackerTypeKey`, task 424). A word off the rule
+    /// warns and is left out; no value warns. Whether the project has a type
+    /// of the key, the reading does not say: a file is read without its
+    /// project. The build of the project's types warns of a key it has no
+    /// type of and leaves it out (step 4a of
+    /// `docs/records/2026-12-21-types-in-own-files-plan.md`).
     static func taskTypes(_ value: String?, tag: String, line: Int, warn: Warn)
         -> [TrackerTaskType]
     {
@@ -871,7 +997,7 @@ enum TrackerWorkflowReading {
             if let type = TrackerTaskType(rawValue: word) {
                 if !types.contains(type) { types.append(type) }
             } else {
-                warn(line, "Unknown task type \"\(word)\" is ignored.")
+                warn(line, "\"\(word)\" is not a task type key; ignored.")
             }
         }
         return types
@@ -1084,12 +1210,15 @@ private struct Parser {
     private let headings: [TrackerWorkflowHeading]
     private let mark: TrackerWorkflowMark?
     private var warnings: [TrackerWorkflowIssue]
+    /// The task cycle of a type's own file: no epic cycle is missed.
+    private let typeCycle: Bool
 
-    init(_ scan: TrackerWorkflowScan) {
+    init(_ scan: TrackerWorkflowScan, typeCycle: Bool = false) {
         preamble = scan.preamble
         headings = scan.headings
         mark = scan.mark
         warnings = scan.warnings
+        self.typeCycle = typeCycle
     }
 
     private mutating func warn(_ line: Int, _ message: String) {
@@ -1118,7 +1247,11 @@ private struct Parser {
         let firstThing = TrackerWorkflowScan.joined(preamble)
 
         var cycles: [TrackerCycleKind: TrackerCycle] = [:]
+        // The cycles described, a task's of no stages too (task 424).
+        var described: Set<TrackerCycleKind> = []
         var releases: TrackerReleases?
+        var offered: [TrackerTypeKey]?
+        var taskLook: TrackerTypeHeader?
         var draft: Draft?
         var skipping = false
 
@@ -1135,11 +1268,24 @@ private struct Parser {
             cycles[draft.kind] = TrackerCycle(stages: draft.stages, events: draft.events)
         }
 
+        /// A task cycle of no stages and no events whose heading lists the
+        /// types: each of them has a file of its own, and the file no task
+        /// cycle (task 424). Events want stages to stand by.
+        func listsTypesAlone(_ draft: Draft) -> Bool {
+            draft.kind == .task && offered != nil && draft.stages.isEmpty && draft.events.isEmpty
+        }
+
+        func close(_ draft: Draft) -> Result<Void, TrackerWorkflowIssue> {
+            if listsTypesAlone(draft) { return .success(()) }
+            if case .failure(let issue) = finish(draft) { return .failure(issue) }
+            store(draft)
+            return .success(())
+        }
+
         for heading in headings {
             if heading.level == 1 {
                 if let done = draft {
-                    if case .failure(let issue) = finish(done) { return .failure(issue) }
-                    store(done)
+                    if case .failure(let issue) = close(done) { return .failure(issue) }
                     draft = nil
                 }
                 skipping = false
@@ -1149,10 +1295,14 @@ private struct Parser {
                     continue
                 }
                 let kind = named.kind
-                if cycles[kind] != nil {
+                if !described.insert(kind).inserted {
                     return fail(heading.line, TrackerWorkflowReading.describedTwice(kind))
                 }
                 if let mode = named.releases { releases = mode }
+                if kind == .task {
+                    offered = named.offered
+                    taskLook = named.look
+                }
                 draft = Draft(kind: kind, line: heading.line)
                 // A cycle's own lines are no text of anything; a type
                 // section among them still warns.
@@ -1211,20 +1361,19 @@ private struct Parser {
             draft = current
         }
         if let done = draft {
-            if case .failure(let issue) = finish(done) { return .failure(issue) }
-            store(done)
+            if case .failure(let issue) = close(done) { return .failure(issue) }
         }
 
-        guard cycles[.task] != nil else {
+        guard cycles[.task] != nil || offered != nil else {
             return fail(1, "The file has no task cycle.")
         }
-        if cycles[.epic] == nil {
+        if cycles[.epic] == nil, !typeCycle {
             warn(1, "The file has no epic cycle; epics go without stages.")
         }
         return .success(
             TrackerWorkflow(
                 version: version, firstThing: firstThing, cycles: cycles,
                 releases: cycles[.release] == nil ? .none : (releases ?? .accumulate),
-                warnings: warnings))
+                warnings: warnings, offered: offered, taskLook: taskLook))
     }
 }

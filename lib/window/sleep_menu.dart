@@ -89,7 +89,7 @@ abstract final class SleepMenu {
           ),
           child: Text(modeLabel(words, mode)),
         ),
-      // No lid on Linux yet (task 421; #113 brings it).
+      // On Linux only where the helper found a lid (tasks 421 and 113).
       if (lidShown) ...[
         panelMenuDivider(theme),
         // Red is a warning rather than a state: it says the Mac will keep

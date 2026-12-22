@@ -1139,9 +1139,10 @@ final class NativeControl {
   /// Opens the file at [path], absolute, in the browser — the application
   /// that opens an `https` address — whatever its type prefers. False when
   /// there is no browser, it did not open the file, or the host is older
-  /// than the question.
-  Future<bool> openInBrowser(String path) async {
-    if (linux case final host?) return host.openInBrowser(path);
+  /// than the question. [at] is a place in the page, `?…#…`: Linux alone
+  /// opens it there, where a page may have no tab (task 440).
+  Future<bool> openInBrowser(String path, {String? at}) async {
+    if (linux case final host?) return host.openInBrowser(path, at: at);
     try {
       return await _channel.invokeMethod<bool>('openInBrowser', {
             'path': path,

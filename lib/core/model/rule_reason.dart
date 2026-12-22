@@ -69,6 +69,7 @@ class RuleReason {
     this.session,
     this.watch,
     this.minutes,
+    this.sleeps,
   });
 
   final RuleReasonCode code;
@@ -81,6 +82,11 @@ class RuleReason {
   final String? session;
   final DescendantWatch? watch;
   final int? minutes;
+
+  /// Whether letting the lid go puts the machine to sleep (Linux, task 113):
+  /// Plasma leaves a shut lid alone at an external screen. `null` where the
+  /// helper does not say, the Mac's case.
+  final bool? sleeps;
 
   /// A reason from a later build reads as no reason rather than failing the
   /// snapshot: the incident then shows the sentence the helper stored with it,
@@ -96,6 +102,7 @@ class RuleReason {
       session: value['session'] as String?,
       watch: _watch(value['watch']),
       minutes: (value['minutes'] as num?)?.toInt(),
+      sleeps: value['sleeps'] as bool?,
     );
   }
 
@@ -113,9 +120,10 @@ class RuleReason {
       other.directory == directory &&
       other.session == session &&
       other.watch == watch &&
-      other.minutes == minutes;
+      other.minutes == minutes &&
+      other.sleeps == sleeps;
 
   @override
   int get hashCode =>
-      Object.hash(code, program, directory, session, watch, minutes);
+      Object.hash(code, program, directory, session, watch, minutes, sleeps);
 }

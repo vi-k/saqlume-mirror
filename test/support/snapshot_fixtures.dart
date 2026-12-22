@@ -237,6 +237,8 @@ Map<String, Object?> sleepStateJson({
   bool releasePending = false,
   String? lastError,
   String? lidHoldFirmness,
+  bool? lidPresent,
+  bool? lidReleaseSleeps,
 }) => {
   'is_preventing_system_sleep': isPreventingSystemSleep,
   'is_holding_lid': isHoldingLid,
@@ -244,6 +246,8 @@ Map<String, Object?> sleepStateJson({
   'release_pending': releasePending,
   'last_error': ?lastError,
   'lid_hold_firmness': ?lidHoldFirmness,
+  'lid_present': ?lidPresent,
+  'lid_release_sleeps': ?lidReleaseSleeps,
 };
 
 /// One row of the compact panel's arrangement, as it travels.

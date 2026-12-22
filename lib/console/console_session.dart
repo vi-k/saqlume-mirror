@@ -1360,6 +1360,7 @@ final class ConsoleSession extends ChangeNotifier {
       '$_pasted$typing',
       send: send,
       images: _pastedImages + _images.length,
+      pictures: _images,
     );
     final dropped = switch (told) {
       final told? => () {
@@ -1420,13 +1421,25 @@ final class ConsoleSession extends ChangeNotifier {
 
   /// [typing] told [ConsoleRuntime.sent] as sent to the job shown; null
   /// when it is not sent, there is no job, or the book does not show it.
-  _Told? _sentOf(String typing, {required bool send, int images = 0}) {
+  _Told? _sentOf(
+    String typing, {
+    required bool send,
+    int images = 0,
+    List<String> pictures = const [],
+  }) {
     final book = _runtime.sent;
     final job = _showing ?? _job;
     if (!send || job == null) return null;
     final key = sentKeyOfJob(job);
-    final sent = book.add(key, withImageLabels(typing, images), images: images);
-    return sent == null ? null : _Told(book, typing, key, sent, images);
+    final sent = book.add(
+      key,
+      withImageLabels(typing, images),
+      images: images,
+      pictures: pictures,
+    );
+    return sent == null
+        ? null
+        : _Told(book, typing, key, sent, images, pictures);
   }
 
   /// Whether a text given to [type] still waits for the viewer: a second
@@ -1669,15 +1682,24 @@ String _lastPart(String path) =>
 /// What a text to send was told [ConsoleRuntime.sent] as: taken back if
 /// it is dropped, moved if the console shows another job before it goes.
 final class _Told {
-  _Told(this._book, this.text, this._key, this._sent, this.images);
+  _Told(
+    this._book,
+    this.text,
+    this._key,
+    this._sent,
+    this.images, [
+    this.pictures = const [],
+  ]);
 
   final SentPrompts _book;
 
   /// The words, without the marks of the pictures before them.
   String text;
 
-  /// How many pictures went before [text].
+  /// How many pictures went before [text], and the window's copies of
+  /// those it knows the files of.
   final int images;
+  final List<String> pictures;
   String _key;
   SentPrompt? _sent;
 
@@ -1687,7 +1709,12 @@ final class _Told {
     if (text == this.text || _sent == null) return;
     unsend();
     this.text = text;
-    _sent = _book.add(_key, withImageLabels(text, images), images: images);
+    _sent = _book.add(
+      _key,
+      withImageLabels(text, images),
+      images: images,
+      pictures: pictures,
+    );
   }
 
   void unsend() {
@@ -1699,7 +1726,12 @@ final class _Told {
     if (key == _key || _sent == null) return;
     unsend();
     _key = key;
-    _sent = _book.add(key, withImageLabels(text, images), images: images);
+    _sent = _book.add(
+      key,
+      withImageLabels(text, images),
+      images: images,
+      pictures: pictures,
+    );
   }
 }
 

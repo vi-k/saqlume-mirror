@@ -2613,7 +2613,7 @@ void main() {
     ) async {
       window.setTrackerTypeHidden(
         TrackerShelf.archive.keyOf(_project),
-        TrackerTaskType.bug,
+        TrackerTypeKey.bug,
         hidden: true,
       );
       await pumpRows(
@@ -2766,7 +2766,7 @@ void main() {
   });
 
   testWidgets("an epic's count and strip ignore the filter", (tester) async {
-    window.setTrackerTypeHidden(_project, TrackerTaskType.bug, hidden: true);
+    window.setTrackerTypeHidden(_project, TrackerTypeKey.bug, hidden: true);
     await pumpRows(tester, [
       _item(1, isEpic: true),
       _item(
@@ -3108,7 +3108,7 @@ void main() {
           TrackerAddTask(
             title: fresh['title']! as String,
             epic: fresh['epic'] as int?,
-            type: TrackerTaskType.feature,
+            type: TrackerTypeKey.feature,
           ),
         ),
       );
@@ -6912,10 +6912,13 @@ void main() {
           .brightness;
       expect(
         inkOf(1),
-        trackerTypeColour(TrackerTaskType.bug, brightness),
+        trackerTypeColour(null, TrackerTypeKey.bug, brightness),
         reason: 'each sign in its kind\'s colour (task 101)',
       );
-      expect(inkOf(3), trackerTypeColour(TrackerTaskType.feature, brightness));
+      expect(
+        inkOf(3),
+        trackerTypeColour(null, TrackerTypeKey.feature, brightness),
+      );
       expect(find.byTooltip(words.trackerTaskType('bug')), findsOneWidget);
       expect(find.byTooltip(words.trackerTaskType('feature')), findsOneWidget);
       expect(words.trackerTaskType('debt'), 'Tech debt');
@@ -6965,7 +6968,7 @@ void main() {
 
     testWidgets('every task hidden by the filter is said so, not «no tasks»: '
         'the heading counts them', (tester) async {
-      window.setTrackerTypeHidden(_project, TrackerTaskType.bug, hidden: true);
+      window.setTrackerTypeHidden(_project, TrackerTypeKey.bug, hidden: true);
       await pumpRows(tester, [
         _item(1, title: 'Crash', type: 'bug'),
         _item(2, title: 'Put off', status: 'deferred', type: 'bug'),
@@ -6981,7 +6984,7 @@ void main() {
 
     testWidgets('the filter hides the tasks of a kind, those of no kind stay, '
         'and a task put back in the plan stays hidden', (tester) async {
-      window.setTrackerTypeHidden(_project, TrackerTaskType.bug, hidden: true);
+      window.setTrackerTypeHidden(_project, TrackerTypeKey.bug, hidden: true);
       final rest = [
         _item(2, title: 'Shiny', type: 'feature'),
         _item(3, title: 'Plain'),
@@ -7000,7 +7003,7 @@ void main() {
       expect(find.text('Shiny'), findsOneWidget);
       expect(find.text('Plain'), findsOneWidget);
 
-      window.setTrackerTypeHidden(_project, TrackerTaskType.bug, hidden: false);
+      window.setTrackerTypeHidden(_project, TrackerTypeKey.bug, hidden: false);
       await tester.pumpAndSettle();
       expect(find.text('Crash'), findsOneWidget, reason: 'the rows follow');
       expect(find.text('Leak'), findsOneWidget);

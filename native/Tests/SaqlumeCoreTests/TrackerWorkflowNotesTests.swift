@@ -7,7 +7,7 @@ import XCTest
 final class TrackerWorkflowNotesTests: XCTestCase {
     private func standard(_ language: AppLanguage.Resolved) -> TrackerWorkflow {
         guard
-            case .success(let workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(language))
+            case .success(let workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language))
         else { fatalError("the standard workflow does not parse") }
         return workflow
     }
@@ -155,14 +155,14 @@ final class TrackerWorkflowNotesTests: XCTestCase {
     // A full file: the rule goes after the stage's type sections, and the
     // plain heading closes them, so every type reads it.
     func testARuleInAFullFileFollowsTheTypeSections() throws {
-        let full = TrackerWorkflowStandard.text(.ru)
+        let full = TrackerWorkflowStandard.copyText(.ru)
         XCTAssertFalse(stage("build").typeTexts.isEmpty)
         let file = try TrackerWorkflowNotes.adding(
             "общее", key: key, added: added, stage: stage("build"), to: full, language: .ru)
         let build = cycle(file).stage("build")!
         XCTAssertTrue(build.text.hasSuffix("### Замечания владельца\n- общее"), build.text)
         XCTAssertEqual(build.typeTexts, stage("build").typeTexts)
-        for type in TrackerTaskType.allCases {
+        for type in TrackerTaskType.standard {
             XCTAssertTrue(
                 cycle(file).variant(for: type).stage("build")!.text.contains("- общее"), "\(type)")
         }
@@ -565,5 +565,67 @@ final class TrackerWorkflowNotesTests: XCTestCase {
             "правило", key: key, added: added, stage: stage("design"), to: file, language: .ru)
         XCTAssertTrue(cycle(after).stage("design")!.text.hasSuffix("- правило"), after)
         XCTAssertTrue(cycle(after).stage("build")!.text.hasSuffix("```sh\nmake\n```"), after)
+    }
+}
+
+// MARK: - A type's own file (task 424, step 6)
+
+extension TrackerWorkflowNotesTests {
+    private func postStage(_ id: String) throws -> TrackerStage {
+        guard case .success(let file) = TrackerTypeFile.parse(TrackerTypedProject.postFile, key: TrackerTypedProject.post),
+            case .full(let workflow) = file.document, let stage = workflow.cycles[.task]?.stage(id)
+        else { throw XCTSkip("the post's file does not read") }
+        return stage
+    }
+
+    // In a type's file every `##` is a stage of its cycle: its `#` heading
+    // is the type's, not a task heading. Read as a workflow file, it has no
+    // section of the stage.
+    func testARuleInATypesFileStandsUnderItsStage() throws {
+        let draft = try postStage("draft")
+        let key = TrackerWorkflowNotes.Key(task: 7, at: "2026-12-05 10:20")
+        let file = try TrackerWorkflowNotes.adding(
+            "Short lines.", key: key, added: "2026-12-06 17:30", stage: draft, to: TrackerTypedProject.postFile,
+            kind: .type, language: .en)
+        XCTAssertTrue(
+            file.contains(
+                "## Draft {id: draft}\nWrite it.\n\n### Owner's notes\n"
+                    + "- Short lines. <!-- rule #7 2026-12-05 10:20, added 2026-12-06 17:30 -->\n\n## Out"), file)
+        guard case .success(let read) = TrackerTypeFile.parse(file, key: TrackerTypedProject.post),
+            case .full(let workflow) = read.document
+        else { return XCTFail("the file does not read: \(file)") }
+        XCTAssertTrue(workflow.cycles[.task]?.stage("draft")?.text.hasSuffix("- Short lines.") ?? false)
+        XCTAssertEqual(TrackerWorkflowNotes.marks(in: file, stage: draft, kind: .type).rules.map(\.key), [key])
+        XCTAssertTrue(TrackerWorkflowNotes.hasSection(of: draft, in: TrackerTypedProject.postFile, kind: .type))
+        XCTAssertFalse(TrackerWorkflowNotes.hasSection(of: draft, in: TrackerTypedProject.postFile))
+        XCTAssertThrowsError(
+            try TrackerWorkflowNotes.adding(
+                "Short lines.", key: key, added: "2026-12-06 17:30", stage: draft, to: TrackerTypedProject.postFile,
+                language: .en))
+        // Taken out, the rule is let go in its place.
+        let dropped = try TrackerWorkflowNotes.dropping(key, stage: draft, from: file, kind: .type)
+        XCTAssertFalse(dropped.contains("Short lines."), dropped)
+        XCTAssertTrue(TrackerWorkflowNotes.marks(in: dropped, stage: draft, kind: .type).dismissed.contains(key))
+    }
+
+    // An addition of a type without the stage's section gets one at its
+    // end, with no task heading made: it reads as the type's file.
+    func testATypesAdditionGetsTheSectionAtItsEnd() throws {
+        let draft = try postStage("draft")
+        let key = TrackerWorkflowNotes.Key(task: 7, at: "2026-12-05 10:20")
+        let file = try TrackerWorkflowNotes.adding(
+            "Short lines.", key: key, added: "2026-12-06 17:30", stage: draft,
+            to: TrackerWorkflowDocument.extendsMark + "\n", kind: .type, language: .en)
+        XCTAssertEqual(
+            file,
+            TrackerWorkflowDocument.extendsMark + "\n\n## Draft {id: draft}\n\n### Owner's notes\n"
+                + "- Short lines. <!-- rule #7 2026-12-05 10:20, added 2026-12-06 17:30 -->\n")
+        guard case .success(let read) = TrackerTypeFile.parse(file, key: TrackerTypedProject.post) else {
+            return XCTFail("the file does not read: \(file)")
+        }
+        XCTAssertEqual(read.base, .below)
+        let over = "<!-- saqlume-workflow: extends post -->\n# Digest\n"
+        let made = try TrackerWorkflowNotes.dismissing(key, stage: draft, in: over, kind: .type, language: .en)
+        XCTAssertEqual(made, over + "\n## Draft {id: draft}\n<!-- dismissed #7 2026-12-05 10:20 -->\n")
     }
 }

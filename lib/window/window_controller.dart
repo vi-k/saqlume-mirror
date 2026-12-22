@@ -12,7 +12,7 @@ import '../core/model/sign_style.dart';
 import '../markdown/md_doc.dart';
 import '../panel/block_arrangement.dart';
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
-import '../tracker/tracker_model.dart' show TrackerTaskType;
+import '../tracker/tracker_model.dart' show TrackerTypeKey;
 import 'panel_tab.dart';
 import 'window_layout.dart';
 
@@ -223,7 +223,7 @@ final class WindowController extends ChangeNotifier {
   /// ([WindowLayout.trackerHiddenTypes]); null is the tasks with no kind.
   void setTrackerTypeHidden(
     String block,
-    TrackerTaskType? type, {
+    TrackerTypeKey? type, {
     required bool hidden,
   }) => _change(_layout.withTrackerTypeHidden(block, type, hidden: hidden));
 

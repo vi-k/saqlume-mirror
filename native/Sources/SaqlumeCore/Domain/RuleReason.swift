@@ -164,6 +164,11 @@ struct RuleReason: Codable, Equatable, Sendable {
     /// moment of opening, and moved on by the engine at every later transition —
     /// only the engine knows when the streak began.
     let minutes: Int?
+    /// Whether letting the lid go puts the machine to sleep (Linux, task
+    /// 113): Plasma leaves a shut lid alone at an external screen, and the
+    /// sentence then says the machine stays up. Absent where nobody says,
+    /// the Mac's case, and the sentence is the one it always was.
+    let sleeps: Bool?
 
     private init(
         code: RuleReasonCode,
@@ -171,7 +176,8 @@ struct RuleReason: Codable, Equatable, Sendable {
         directory: String? = nil,
         session: String? = nil,
         watch: DescendantWatch? = nil,
-        minutes: Int? = nil
+        minutes: Int? = nil,
+        sleeps: Bool? = nil
     ) {
         self.code = code
         self.program = program
@@ -179,6 +185,7 @@ struct RuleReason: Codable, Equatable, Sendable {
         self.session = session
         self.watch = watch
         self.minutes = minutes
+        self.sleeps = sleeps
     }
 
     /// A reason written before a field existed reads as a reason without it,
@@ -192,6 +199,7 @@ struct RuleReason: Codable, Equatable, Sendable {
         session = try container.decodeIfPresent(String.self, forKey: .session)
         watch = try container.decodeIfPresent(DescendantWatch.self, forKey: .watch)
         minutes = try container.decodeIfPresent(Int.self, forKey: .minutes)
+        sleeps = try container.decodeIfPresent(Bool.self, forKey: .sleeps)
     }
 }
 
@@ -208,7 +216,8 @@ extension RuleReason {
             directory: directory,
             session: session,
             watch: watch,
-            minutes: forMinutes
+            minutes: forMinutes,
+            sleeps: sleeps
         )
     }
 
@@ -231,7 +240,8 @@ extension RuleReason {
                 // a notification for, and two marked words are none.
                 session: session.map(Self.escapedForHTML),
                 watch: watch,
-                minutes: minutes
+                minutes: minutes,
+                sleeps: sleeps
             )
         }
     }
@@ -271,7 +281,8 @@ extension RuleReason {
             directory: directory,
             session: session,
             watch: watch,
-            minutes: minutes
+            minutes: minutes,
+            sleeps: sleeps
         )
     }
 
@@ -283,7 +294,8 @@ extension RuleReason {
             directory: directory,
             session: session,
             watch: watch,
-            minutes: minutes
+            minutes: minutes,
+            sleeps: sleeps
         )
     }
 
@@ -325,6 +337,11 @@ extension RuleReason {
     static let lidHoldReleasedOnBattery = RuleReason(code: .lidHoldReleasedOnBattery)
     static let lidHoldReleasedOnHeat = RuleReason(code: .lidHoldReleasedOnHeat)
     static let lidHoldReleasedOnTime = RuleReason(code: .lidHoldReleasedOnTime)
+
+    /// The same, told whether the release puts the machine to sleep.
+    static func lidHoldReleased(_ code: RuleReasonCode, sleeps: Bool?) -> RuleReason {
+        RuleReason(code: code, sleeps: sleeps)
+    }
     static let lidHoldSteady = RuleReason(code: .lidHoldSteady)
     static let networkGone = RuleReason(code: .networkGone)
     static let networkGoneWithLidClosed = RuleReason(code: .networkGoneWithLidClosed)

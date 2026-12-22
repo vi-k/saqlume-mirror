@@ -75,7 +75,15 @@ Uri? _file(
   required bool Function(String path) exists,
   required String? Function(String path)? read,
 }) {
-  final spellings = [path, ?_decoded(path)];
+  // A name cut from its place or its line is decoded by itself too:
+  // `a%23b.html#end` is `a#b.html` at `#end`, and decoded whole it would be
+  // cut at the name's own `#` (the review of task 440).
+  final written = _names(path);
+  final names = [
+    ...written,
+    for (final name in written) ?_decoded(name),
+    if (_decoded(path) case final decoded?) ..._names(decoded),
+  ];
   final from = folder == null ? null : _fromHome(folder, home);
   final folders = [
     from,
@@ -83,14 +91,32 @@ Uri? _file(
       ?mainFolderOf(from, exists: exists, read: read),
   ];
   for (final folder in folders) {
-    for (final spelling in spellings) {
-      for (final name in _names(spelling)) {
-        final whole = _whole(name, folder: folder, home: home);
-        if (whole != null && exists(whole)) return Uri.file(whole);
+    // A name whose place the path would fold goes after every other name
+    // of every spelling: `?p=a/../b` is its own file's (the review of task
+    // 406, rounds 1 and 2), unless no such file is there and a folder has
+    // `#` in its name.
+    final folded = <String>[];
+    for (final name in names) {
+      if (_folds(name)) {
+        folded.add(name);
+        continue;
       }
+      final whole = _whole(name, folder: folder, home: home);
+      if (whole != null && exists(whole)) return Uri.file(whole);
+    }
+    for (final name in folded) {
+      final whole = _whole(name, folder: folder, home: home);
+      if (whole != null && exists(whole)) return Uri.file(whole);
     }
   }
   return null;
+}
+
+/// Whether the path would fold [name]'s place, its `..`, `.` or `//` after
+/// its `#` or `?`.
+bool _folds(String name) {
+  final mark = name.indexOf(_mark);
+  return mark >= 0 && !_standardized('/$name').endsWith(name.substring(mark));
 }
 
 /// [folder] whole when it is written from home, `~/…`.
@@ -169,6 +195,44 @@ final _place = RegExp(
   r'(?::([0-9]+)(?:-[0-9]+)?(?::([0-9]+)(?:-[0-9]+)?)?'
   r'|#L([0-9]+)(?:C([0-9]+))?(?:-L?[0-9]+(?:C[0-9]+)?)?)$',
 );
+
+/// The place [text] names in the file it opened as [path]: what follows
+/// the file's name, its parameters `?…` and its section `#…`, as written —
+/// `details.html#errors`, `deck.html?lang=ru` (task 406). A `file:`
+/// address's own query and fragment. Nothing when [text] names none, or
+/// when what looks like one is part of the file's own name. A line,
+/// `#L12`, is a place too: [consoleLinkLine] tells it apart.
+String? consoleLinkPlace(String text, String path) {
+  final link = text.replaceAll(_edgeSpaces, '');
+  if (consoleLinkHasScheme(link)) {
+    final address = Uri.tryParse(link);
+    if (address == null || !address.isScheme('file')) return null;
+    return addressPlace(address);
+  }
+  final bare = link.replaceFirst(_stopsTail, '');
+  final mark = bare.indexOf(_mark);
+  if (mark < 0) return null;
+  final tail = bare.substring(mark);
+  if (tail.length < 2 ||
+      path.endsWith(tail) ||
+      path.endsWith(_decoded(tail) ?? tail)) {
+    return null;
+  }
+  return tail;
+}
+
+/// The place [address] names in its file: `?query#fragment`, either alone,
+/// as the address writes them; nothing when it has neither.
+String? addressPlace(Uri address) {
+  final query = address.hasQuery && address.query.isNotEmpty
+      ? '?${address.query}'
+      : '';
+  final fragment = address.hasFragment && address.fragment.isNotEmpty
+      ? '#${address.fragment}'
+      : '';
+  final place = query + fragment;
+  return place.isEmpty ? null : place;
+}
 
 final _mark = RegExp('[#?]');
 final _stopsTail = RegExp(r'[.,]+$');
@@ -637,9 +701,9 @@ final class ConsoleLinks {
   final bool Function(String path) _isFolder;
   final void Function() _beep;
 
-  /// Opens a page, by its absolute path, in the browser; false when it did
-  /// not.
-  final Future<bool> Function(String path) _browse;
+  /// Opens a page, by its absolute path, in the browser, at the place `at`,
+  /// `?…#…`, a link names in it; false when it did not.
+  final Future<bool> Function(String path, {String? at}) _browse;
 
   /// The files of a project, by its folder, whose path ends in a tail.
   final Future<List<String>> Function(String root, String tail) _find;
@@ -650,8 +714,11 @@ final class ConsoleLinks {
 
   /// The window's tabs for a markdown file or a picture, set while the
   /// window is up: true when a tab took the file at the absolute path it is
-  /// given, shown at [line] when the link names one.
-  bool Function(String path, {int? line})? tab;
+  /// given, shown at [line] when the link names one, or at [at], the place
+  /// a link names after the file's name, `?…#…` ([consoleLinkPlace]): an
+  /// html page's parameters and section, a Markdown file's heading (task
+  /// 406). Never both.
+  bool Function(String path, {int? line, String? at})? tab;
 
   /// The window's place for the tracker item [number] of [project], set while
   /// the window is up: its tab shown there at once (task 125): beside the
@@ -912,20 +979,60 @@ final class ConsoleLinks {
       return;
     }
     _note('page link: file');
-    // A file's place in it, `#…` or `?…`, says nothing of which file it is.
-    final path = address.replace(query: '', fragment: '').toFilePath();
+    // A file's place in it, `#…` or `?…`, says nothing of which file it is:
+    // its tab is shown there (task 406).
+    var path = address.replace(query: '', fragment: '').toFilePath();
+    final place = addressPlace(address);
     if (_isFolder(path)) {
       await _openOrSay(Uri.directory(path), 'folder');
       return;
     }
+    // A line of a file, `notes.md:12` or `notes.md#L12`, as a Command-click
+    // reads it (task 406, offer 4, the owner: fix it here); a page's own
+    // `#L12` is its section.
+    final line = _pageLinkLine(path, place);
+    if (line != null) path = line.path;
     // As a Command-click on a path that is nowhere: no tab of nothing.
     if (!_exists(path)) {
       _beep();
       return;
     }
-    if (consoleLinkInTab(path) && (tab?.call(path) ?? false)) return;
-    if (consoleLinkIsPage(path) && await _browse(path)) return;
-    await editFile(path);
+    final at = line == null ? place : null;
+    if (consoleLinkInTab(path) &&
+        (tab?.call(path, line: line?.line, at: at) ?? false)) {
+      return;
+    }
+    if (consoleLinkIsPage(path) && await _browse(path, at: at)) return;
+    await editFile(path, line: line?.line, column: line?.column);
+  }
+
+  /// The line a page's link names in the file at [path] with [place] after
+  /// it: `:12` or `:12:5` at the end of a name that is nowhere, whose file
+  /// without them is; `#L12` after a file not a page. Null when none.
+  ({String path, int line, int? column})? _pageLinkLine(
+    String path,
+    String? place,
+  ) {
+    if (!_exists(path)) {
+      final bare = path.replaceFirst(_lineTail, '');
+      if (bare == path || !_exists(bare)) return null;
+      final line = consoleLinkLine(path, bare);
+      return line == null
+          ? null
+          : (path: bare, line: line.line, column: line.column);
+    }
+    // `#L12` after the parameters too, `?view=1#L12`, as a Command-click
+    // reads it.
+    final section = place?.indexOf('#') ?? -1;
+    if (section < 0 ||
+        !place!.startsWith('#L', section) ||
+        consoleLinkIsPage(path)) {
+      return null;
+    }
+    final line = consoleLinkLine('$path$place', path);
+    return line == null
+        ? null
+        : (path: path, line: line.line, column: line.column);
   }
 
   /// «Open in Tab» of the right button's menu: the file at [path] in a tab
@@ -990,22 +1097,38 @@ final class ConsoleLinks {
       await _opener.open(target);
     } else if (kind == ConsoleLinkKind.file &&
         consoleLinkInTab(target.toFilePath()) &&
-        (tab?.call(
-              target.toFilePath(),
-              line: consoleLinkLine(text, target.toFilePath())?.line,
-            ) ??
-            false)) {
+        _tabAt(text, target.toFilePath())) {
       // A tab of the window shows it, at the line the link names: the
       // owner's question of 2026-11-17 (TODO.md), «мы умеем открывать ссылки
-      // с номерами строк file.md:12 на нужной строке?».
+      // с номерами строк file.md:12 на нужной строке?»; or at the place it
+      // names, an html page's section and parameters (task 406).
     } else if (kind == ConsoleLinkKind.file &&
         consoleLinkIsPage(target.toFilePath())) {
-      if (!await _browse(target.toFilePath())) await _opener.open(target);
+      // At the place the link names, `#L12` a section too, as a tab takes
+      // it: on Linux without Qt WebEngine no tab does (task 440).
+      final path = target.toFilePath();
+      if (!await _browse(path, at: consoleLinkPlace(text, path))) {
+        await _opener.open(target);
+      }
     } else if (kind != ConsoleLinkKind.file ||
         !await _edited(text, target, folder)) {
       await _opener.open(target);
     }
     return kind;
+  }
+
+  /// [tab] with the line or the place [text] names after [path]. An html
+  /// page's `?time=10:30` and `#L12` are its parameters and its section,
+  /// not lines (task 406, the review of its design, finding 5): with a
+  /// place it takes no line; without one, `page.html:12`, its source's
+  /// line as before. Any other file's line first, a place else.
+  bool _tabAt(String text, String path) {
+    final tab = this.tab;
+    if (tab == null) return false;
+    final at = consoleLinkPlace(text, path);
+    if (consoleLinkIsTabPage(path) && at != null) return tab(path, at: at);
+    final line = consoleLinkLine(text, path)?.line;
+    return line != null ? tab(path, line: line) : tab(path, at: at);
   }
 
   /// Whether the code editor took [file], or the owner left it: false when
@@ -1093,13 +1216,13 @@ final class ConsoleLinks {
   /// «Open in Browser» of an html file's tab: the page at [path] in the
   /// browser, to show slides full screen (task 394, requirement 6), and by
   /// the system when no browser took it; the beep when it is gone, or
-  /// neither opened it.
-  Future<void> browseFile(String path) async {
+  /// neither opened it. [at] is the place in it, `?…#…`, when known.
+  Future<void> browseFile(String path, {String? at}) async {
     if (!_exists(path)) {
       _beep();
       return;
     }
-    if (await _browse(path)) return;
+    if (await _browse(path, at: at)) return;
     await _openOrSay(Uri.file(path), 'file');
   }
 
@@ -1126,7 +1249,7 @@ final class ConsoleLinks {
   }
 }
 
-Future<bool> _noBrowser(String path) async => false;
+Future<bool> _noBrowser(String path, {String? at}) async => false;
 
 /// A file's name with an extension, and maybe some of the folders before
 /// it, none of them hidden, `.` or `..`. A mark after a letter is the

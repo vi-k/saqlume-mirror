@@ -92,7 +92,8 @@ extension TrackerDesk {
     /// `release <n> by saqlume`: a task with the workflow's sign and no
     /// open release. One without the sign is not gathered by the key
     /// missing alone; one an open release has stays in it; one that kept a
-    /// closed release's number (back from the archive) goes into the next.
+    /// closed release's number (back from the archive) goes into the next
+    /// too, and stays in the closed one (task 420).
     /// Called on every way to done before the archive's snapshot, with
     /// releases on; the next release is found once for all of them.
     func assignToNext(_ numbers: [Int]) throws {
@@ -102,11 +103,11 @@ extension TrackerDesk {
             let task = try item(number)
             guard !task.isEpic, !task.isRelease else { continue }
             let (file, text, doc) = try readHeader(of: task)
-            guard doc.workflowMark, doc.release.flatMap(openRelease) == nil else { continue }
+            guard doc.workflowMark, !doc.releases.contains(where: { openRelease($0) != nil }) else { continue }
             if release == nil { release = try nextRelease(creating: true) }
             guard let release else { continue }
             var changed = doc
-            changed.set("release", String(release))
+            changed.setReleases(doc.releases + [release])
             let out = TrackerFormat.appending(
                 entry(note: .releaseGathered(release)),
                 to: TrackerFormat.replacingHeader(in: text, with: changed))
@@ -236,33 +237,40 @@ extension TrackerDesk {
             firstNote: by.map { .added(by: $0.name) } ?? .created)
     }
 
-    /// «Release ▾» of task [number], live or in the archive: into an open
-    /// release, into the next one, or out of any, with the note `release
-    /// <n> by owner` or `out of release <n> by owner`; a task in the
-    /// archive changes only its row of the index, in the same commit. Off
-    /// releases refuse it. A dropped task goes nowhere, and a done task a
-    /// closed release shipped stays there (`releaseClosed`); one back from
-    /// the archive with a closed release's number moves. Nothing is written
-    /// for a move to where the task is. A move into an accepted open
-    /// release or out of one withdraws the acceptance. A session's move,
-    /// [by] its name (task 419), names it in the task's note and writes
-    /// `#<n> moved in|out by <session>` into the feeds of the open releases
-    /// it came out of and went into: a done task in the archive has no feed
-    /// of its own. The owner's writes none there.
+    /// «Release ▾» of task [number], live or in the archive (task 420): a
+    /// move out of one release [from] into [target] (an open release, the
+    /// next one, or none: out of [from]), or, with [add], into [target]
+    /// beside the releases it is in. [from] left out is the task's one
+    /// release; with more than one, a move or a taking out says which
+    /// (`releaseAmbiguous`), and nothing is written. A closed release keeps
+    /// its tasks: none moves out of it (`releaseClosed`), and a done task it
+    /// shipped goes into an open one by [add] alone. The first release is
+    /// the header's `release`, the others `also_in`; a task in the archive
+    /// changes only its row of the index. The feed says `release <n> by
+    /// owner` for one it went into, else `out of release <n> by owner`.
+    /// Off releases refuse it; a dropped task goes nowhere. Nothing is
+    /// written for a move to where the task is. A move into an accepted
+    /// open release or out of one withdraws the acceptance. A session's
+    /// move, [by] its name (task 419), names it in the task's note and
+    /// writes `#<n> moved in|out by <session>` into the feeds of the open
+    /// releases it came out of and went into: a done task in the archive has
+    /// no feed of its own. The owner's writes none there.
     func moveToRelease(
-        number: Int, to target: TrackerReleaseTarget, workflow: TrackerWorkflowChoice?, by: String? = nil
+        number: Int, to target: TrackerReleaseTarget, from: Int? = nil, add: Bool = false,
+        workflow: TrackerWorkflowChoice?, by: String? = nil
     ) throws -> Bool {
         if current.item(number) == nil, let row = current.archive?.row(number) {
             guard row.kind == .task else { throw TrackerRefusal.noSuchItem(number) }
             guard releasesOn(workflow) else { throw TrackerRefusal.releasesOff(number) }
             guard row.status == .done else { throw TrackerRefusal.closed(number) }
             let archive = try writableArchive()
-            guard let to = try destination(of: number, from: row.release, done: true, target: target) else {
+            let before = row.releases
+            guard let after = try releases(of: number, before, to: target, from: from, add: add) else {
                 return false
             }
-            try rewriteArchive(archive.settingRelease(to, of: number))
+            try rewriteArchive(archive.settingReleases(after, of: number))
             current = scanned()
-            try withdrawAcceptances(from: row.release, to: to, moved: number, by: by)
+            try withdrawAcceptances(before: before, after: after, moved: number, by: by)
             return true
         }
         let task = try item(number)
@@ -270,64 +278,95 @@ extension TrackerDesk {
         guard releasesOn(workflow) else { throw TrackerRefusal.releasesOff(number) }
         let doc = try readHeader(of: task).doc
         guard doc.status != .dropped else { throw TrackerRefusal.closed(number) }
-        let from = doc.release
-        guard let to = try destination(of: number, from: from, done: doc.status == .done, target: target)
-        else { return false }
+        let before = doc.releases
+        guard let after = try releases(of: number, before, to: target, from: from, add: add) else { return false }
         // `nextRelease` may have read the folders again: the task's file is
         // read again too.
         let moving = try item(number)
         let fresh = try readHeader(of: moving)
         var changed = fresh.doc
+        changed.setReleases(after)
         let note: TrackerNote
-        if let to {
-            changed.set("release", String(to))
-            note = .releaseChosen(to, by: by)
+        if let went = after.first(where: { !before.contains($0) }) {
+            note = .releaseChosen(went, by: by)
         } else {
-            changed.header.removeAll { $0.key == "release" }
-            note = .releaseLeft(from ?? 0, by: by)
+            note = .releaseLeft(before.first { !after.contains($0) } ?? 0, by: by)
         }
         let out = TrackerFormat.appending(
             entry(note: note), to: TrackerFormat.replacingHeader(in: fresh.text, with: changed))
         try commit(out, file: fresh.file, folder: moving.folder)
         current = scanned()
-        try withdrawAcceptances(from: from, to: to, moved: number, by: by)
+        try withdrawAcceptances(before: before, after: after, moved: number, by: by)
         return true
     }
 
-    /// Where a move of task [number] from release [from] to [target] puts
-    /// it: `.some(release)` or `.some(nil)` (out of any); nil when it is
-    /// there already and nothing is to be written. Refuses a done task of
-    /// a closed release, a closed release and a number of no release.
-    private func destination(
-        of number: Int, from: Int?, done: Bool, target: TrackerReleaseTarget
-    ) throws -> Int?? {
-        if let from, done, isClosedRelease(from) { throw TrackerRefusal.releaseClosed(from) }
+    /// The releases task [number], in [before], is in after a move from
+    /// [from] to [target], or with [add] into it beside them: nil when
+    /// nothing changes and nothing is to be written. Refuses a target that
+    /// is a closed release or no release, a [from] the task is not in, a
+    /// move out of a closed release, and a move or a taking out of a task
+    /// in more than one release that names no [from].
+    private func releases(
+        of number: Int, _ before: [Int], to target: TrackerReleaseTarget, from: Int?, add: Bool
+    ) throws -> [Int]? {
+        /// The release the move takes the task out of; nil for none.
+        func leaving() throws -> Int? {
+            let out: Int
+            if let from {
+                guard before.contains(from) else { throw TrackerRefusal.noSuchItem(from) }
+                out = from
+            } else {
+                switch before.count {
+                case 0: return nil
+                case 1: out = before[0]
+                default: throw TrackerRefusal.releaseAmbiguous(number, before)
+                }
+            }
+            if isClosedRelease(out) { throw TrackerRefusal.releaseShipped(number, out) }
+            return out
+        }
+        /// [before] with [release] in place of [out], or after them.
+        func replacing(_ out: Int?, with release: Int) -> [Int]? {
+            if before.contains(release) { return out == nil || out == release ? nil : before.filter { $0 != out } }
+            guard let out else { return before + [release] }
+            return before.map { $0 == out ? release : $0 }
+        }
         switch target {
         case .none:
-            return from == nil ? nil : .some(nil)
+            guard let out = try leaving() else { return nil }
+            return before.filter { $0 != out }
         case let .number(release):
-            if release == from { return nil }
-            if openRelease(release) != nil { return .some(release) }
-            if isClosedRelease(release) { throw TrackerRefusal.releaseClosed(release) }
-            throw TrackerRefusal.noSuchItem(release)
+            guard openRelease(release) != nil else {
+                if isClosedRelease(release) { throw TrackerRefusal.releaseClosed(release) }
+                throw TrackerRefusal.noSuchItem(release)
+            }
+            if add { return before.contains(release) ? nil : before + [release] }
+            if before.contains(release), from == nil { return nil }
+            return replacing(try leaving(), with: release)
         case .next:
-            if let from, openRelease(from)?.next == true { return nil }
-            let next = try nextRelease(creating: true)
-            return next == from ? nil : .some(next)
+            if add {
+                let next = try nextRelease(creating: true)
+                guard let next, !before.contains(next) else { return nil }
+                return before + [next]
+            }
+            if from == nil, before.contains(where: { openRelease($0)?.next == true }) { return nil }
+            let out = try leaving()
+            guard let next = try nextRelease(creating: true) else { return nil }
+            return replacing(out, with: next)
         }
     }
 
     /// `withdrawAcceptance` of the open releases a move of task [moved]
-    /// took it out of, [from], and put it into, [to]: a session's move, [by],
-    /// notes itself in each (task 419).
-    private func withdrawAcceptances(from: Int?, to: Int?, moved: Int, by: String?) throws {
-        if let from {
+    /// took it out of, in [before] and not in [after], and put it into: a
+    /// session's move, [by], notes itself in each (task 419).
+    private func withdrawAcceptances(before: [Int], after: [Int], moved: Int, by: String?) throws {
+        for release in before where !after.contains(release) {
             try withdrawAcceptance(
-                release: from, moved: moved, cause: .moved, noting: by.map { .releaseTaskOut(moved, by: $0) })
+                release: release, moved: moved, cause: .moved, noting: by.map { .releaseTaskOut(moved, by: $0) })
         }
-        if let to, to != from {
+        for release in after where !before.contains(release) {
             try withdrawAcceptance(
-                release: to, moved: moved, cause: .moved, noting: by.map { .releaseTaskIn(moved, by: $0) })
+                release: release, moved: moved, cause: .moved, noting: by.map { .releaseTaskIn(moved, by: $0) })
         }
     }
 
@@ -341,16 +380,17 @@ extension TrackerDesk {
     }
 
     /// The tasks of release [number] now: the live tasks naming it and the
-    /// rows of the archive index naming it, by number. A live task is done
+    /// rows of the archive index naming it, among the others they are in
+    /// too (task 420), by number. A live task is done
     /// with status done, a readable header and no twin; a row, with status
     /// done.
     func releaseTasks(_ number: Int) -> [TrackerReleaseTask] {
         var tasks: [Int: TrackerReleaseTask] = [:]
-        for row in current.archive?.rows ?? [] where row.kind == .task && row.release == number {
+        for row in current.archive?.rows ?? [] where row.kind == .task && row.releases.contains(number) {
             tasks[row.number] = TrackerReleaseTask(
                 number: row.number, title: row.title, done: row.status == .done, commit: row.commit)
         }
-        for task in current.items where !task.isEpic && !task.isRelease && task.release == number {
+        for task in current.items where !task.isEpic && !task.isRelease && task.releases.contains(number) {
             let done = !task.duplicate && !task.headerBroken && task.status == .done
             tasks[task.number] = TrackerReleaseTask(number: task.number, title: task.title, done: done, commit: nil)
         }

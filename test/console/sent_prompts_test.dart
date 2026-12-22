@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,7 @@ import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_ansi.dart' show MdAnsiColour, mdAnsiInk;
+import 'package:saqlume/markdown/md_doc.dart' show MdFrame;
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk;
 import 'package:saqlume/shared/app_buttons.dart' show buttonTooltipWait;
@@ -746,6 +748,60 @@ void main() {
     });
   });
 
+  // Task 405: what the window sent shows its pictures at once, and keeps
+  // them at the helper's prompt till the helper has its own.
+  group('the pictures', () {
+    const red = '/w/prompt-paste/red.png';
+
+    test('show at once, and stay at a prompt brought with none', () {
+      final sent = book();
+      final shown = sent.add(key, '[Image #1] вот', images: 1, pictures: [red]);
+      expect(shown!.entry.pictures, [red]);
+      now = start.add(const Duration(seconds: 1));
+      final came = prompt('[Image #1] вот', seconds: 1);
+      sent.confirm(key, [came]);
+      expect(sent.of(key), isEmpty);
+      expect(sent.picturesOf(key, came), [red]);
+      expect(
+        sent.picturesOf(key, prompt('[Image #1] вот', seconds: 2)),
+        isEmpty,
+        reason: 'another prompt of the same words is not it',
+      );
+    });
+
+    test("go once the helper's prompt brings its own", () {
+      final sent = book();
+      sent.add(key, '[Image #1] вот', images: 1, pictures: [red]);
+      final came = prompt('[Image #1] вот').withPictures(['/h/1.png']);
+      sent.confirm(key, [came]);
+      expect(sent.picturesOf(key, came), isEmpty);
+    });
+
+    test("a prompt given its pictures later brings no second sent of its "
+        "words", () {
+      final sent = book();
+      sent.add(key, 'вот', images: 1, pictures: [red]);
+      final came = prompt('вот');
+      sent.confirm(key, [came]);
+      now = start.add(const Duration(seconds: 5));
+      final again = sent.add(key, 'вот');
+      // codex's pictures came to it: the same prompt, read again.
+      sent.confirm(key, [
+        came.withPictures(['/h/1.png']),
+      ]);
+      expect(sent.of(key), [again]);
+    });
+
+    test('a key forgotten forgets them', () {
+      final sent = book();
+      sent.add(key, 'вот', images: 1, pictures: [red]);
+      final came = prompt('вот');
+      sent.confirm(key, [came]);
+      sent.forget(key);
+      expect(sent.picturesOf(key, came), isEmpty);
+    });
+  });
+
   group('the page', () {
     test('a prompt sent is quiet, one lost has its mark red and says so '
         'where its time stands', () {
@@ -844,6 +900,38 @@ void main() {
       expect('again'.allMatches(text(tester)), hasLength(1));
       final after = tester.widget<MdGridView>(find.byType(MdGridView)).frames;
       expect(after.last.ink, MdInk.said);
+    });
+
+    // Task 405: «отправленное из поля Беседы — слова тихие, картинки сразу
+    // над ними, обычной яркости; приход записи helper ничего не сдвигает».
+    testWidgets("shows a prompt's pictures at once, and keeps them when the "
+        'helper brings it with none', (tester) async {
+      final folder = Directory.systemTemp.createTempSync('pictures-');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final red = '${folder.path}/red.png';
+      File(red).writeAsBytesSync(_png);
+      final sent = SentPrompts(clock: () => now);
+      final first = [prompt('hello')];
+      await show(tester, sent, row(), first);
+      await tester.pump();
+      now = start.add(const Duration(seconds: 5));
+      sent.add(key, '[Image #1] вот', images: 1, pictures: [red]);
+      await tester.pump();
+      await tester.pump();
+      List<MdFrame> frames() =>
+          tester.widget<MdGridView>(find.byType(MdGridView)).frames;
+      final room = frames().last.room;
+      expect(room, greaterThan(0));
+
+      await show(tester, sent, row(length: 2), [
+        ...first,
+        prompt('[Image #1] вот', seconds: 6),
+      ]);
+      await tester.pump();
+      await tester.pump();
+      expect(sent.of(key), isEmpty);
+      expect(frames().last.room, room);
+      expect(frames().last.ink, MdInk.said);
     });
 
     // The first review of 2026-12-05, its finding 6: the reader on a sent
@@ -1693,3 +1781,13 @@ final class _Opener implements LinkOpener {
   @override
   Future<bool> select(String path) async => true;
 }
+
+/// A picture of a pixel.
+const _png = <int>[
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, //
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, //
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, //
+  0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, //
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, //
+  0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82, //
+];

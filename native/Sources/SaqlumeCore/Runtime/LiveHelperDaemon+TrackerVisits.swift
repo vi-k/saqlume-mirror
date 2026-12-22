@@ -63,7 +63,13 @@ extension LiveHelperDaemon {
             rows.append(epicTaskRow(
                 number: row.number, title: row.title, status: row.status.rawValue, stage: nil, archived: true,
                 entries: entries,
-                order: archivedOrder(row, cycle: TrackerDesk.cycle(of: .task, type: nil, in: workflow)), zone: zone))
+                // A row from before its order was kept goes by its type's
+                // cycle of now (task 424).
+                order: archivedOrder(
+                    row,
+                    cycle: TrackerDesk.cycle(of: .task, type: row.type, in: workflow)
+                        ?? TrackerDesk.cycle(of: .task, type: nil, in: workflow)),
+                zone: zone))
         }
         return rows
     }

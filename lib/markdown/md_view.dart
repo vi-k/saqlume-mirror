@@ -104,10 +104,12 @@ class MarkdownView extends StatefulWidget {
   /// see [MdGridView.place].
   final int? place;
 
-  /// The line a link named, 1 for the first, to show at the top once the
-  /// text is read; a new [number] goes there again, though the file is
-  /// shown already. Where it lands is told to [onPlace].
-  final ({int line, int number})? jump;
+  /// The line a link named, 1 for the first, or the heading it named by
+  /// its section, `notes.md#раздел` ([mdHeadingNode], task 406), to show at
+  /// the top once the text is read; a new [number] goes there again, though
+  /// the file is shown already. Where it lands is told to [onPlace]. A
+  /// section no heading has leaves the file where it is.
+  final ({int? line, String? anchor, int number})? jump;
 
   /// Told the source offset at the top as the text is scrolled, and where
   /// a [jump] went.
@@ -499,13 +501,30 @@ class _MarkdownViewState extends State<MarkdownView> {
     final jump = widget.jump;
     if (jump == null || jump.number == _jumpNumber) return;
     if (widget.document.state is TodoLoading || _shown == 0) return;
-    final place = mdLineStart(_text, jump.line);
+    final line = jump.line ?? _headingLine(jump.anchor);
+    if (line == null) {
+      _jumpNumber = jump.number;
+      return;
+    }
+    final place = mdLineStart(_text, line);
     final end = _text.indexOf('\n', place);
     _jumpNumber = jump.number;
     _jumped = place;
     _flash = (start: place, end: end < 0 ? _text.length : end);
     _grid++;
     widget.onPlace?.call(place);
+  }
+
+  /// The line, 1 for the first, of the heading whose anchor is [section]
+  /// in the text, read as the grid reads it, or as it was read last; null
+  /// when no heading has it, or the text is plain lines.
+  int? _headingLine(String? section) {
+    if (section == null || widget.plain) return null;
+    final doc =
+        mdKeptWhere((doc) => doc.text == _text && !doc.plain) ??
+        MdDoc.parse(_text);
+    final node = mdHeadingNode(doc, section);
+    return node == null ? null : doc.nodes[node].firstLine + 1;
   }
 
   /// Where the top of the file's text at [file] stands in [diff]'s: the

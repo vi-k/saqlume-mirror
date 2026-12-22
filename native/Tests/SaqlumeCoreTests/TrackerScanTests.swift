@@ -484,6 +484,38 @@ final class TrackerScanTests: XCTestCase {
         XCTAssertNil(scan().workflowFile, "the link leads nowhere and the fingerprint names a file")
     }
 
+    /// The fingerprint of the project's folder of types moves with every
+    /// file in it, a type's own icon too: an edit there is a change of the
+    /// index, as an edit of `workflow.md` is (task 424, step 7a). A file
+    /// outside the folder leaves it as it was.
+    func testTheTypesFingerprintMovesWithItsFiles() throws {
+        write("notes.md", "")
+        XCTAssertNil(scan().typesFiles)
+        write("types/post.md", "# Post\n\n## Out {id: out, gate}\n")
+        let first = try XCTUnwrap(scan().typesFiles)
+        XCTAssertEqual(Set(first.keys), ["post.md"])
+
+        write("types/post.md", "# Post\n\n## Out {id: out, gate}\nPublish it.\n")
+        let edited = try XCTUnwrap(scan().typesFiles)
+        XCTAssertNotEqual(edited, first, "the type's file changed and the fingerprint stayed")
+
+        write("types/digest.md", "<!-- saqlume-workflow: extends post -->\n# Digest\n")
+        let added = try XCTUnwrap(scan().typesFiles)
+        XCTAssertEqual(Set(added.keys), ["post.md", "digest.md"])
+
+        write("types/x.png", "one")
+        let icon = try XCTUnwrap(scan().typesFiles)
+        XCTAssertNotEqual(icon, added, "an icon was laid and the fingerprint stayed")
+        write("types/x.png", "one two")
+        let redrawn = try XCTUnwrap(scan().typesFiles)
+        XCTAssertNotEqual(redrawn, icon, "the icon changed and the fingerprint stayed")
+
+        write("notes.md", "words")
+        write("post.md", "# Post")
+        XCTAssertEqual(scan().typesFiles, redrawn, "a file outside types/ moved the fingerprint")
+        XCTAssertEqual(scan().items, [], "the folder of types is no item")
+    }
+
     func testADuplicateKeepsItsStage() {
         write("4-a/task.md", "---\ntitle: A\nstage: build\nentered: build\nworkflow: 1\n---\n")
         write(
@@ -537,7 +569,7 @@ final class TrackerScanTests: XCTestCase {
 
     func testTheScanCarriesATasksTypeAndDeferredStatus() {
         write("4-task/task.md", "---\ntitle: T\nstatus: deferred\ntype: bug\n---\n")
-        write("5-task/task.md", "---\ntitle: U\ntype: idea\n---\n")
+        write("5-task/task.md", "---\ntitle: U\ntype: Idea!\n---\n")
         write("6-twin/task.md", "---\ntitle: A\ntype: debt\n---\n")
         write("6-other/task.md", "---\ntitle: B\n---\n")
         let index = scan()

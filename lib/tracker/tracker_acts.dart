@@ -54,7 +54,7 @@ Act? trackerAct(TrackerChange change) => switch (change) {
     OwnerAction.itemEdit,
     item: number,
     what: ActOf.type,
-    to: type,
+    toType: type,
   ),
   TrackerSetMode(:final number, :final mode) => Act(
     OwnerAction.itemEdit,

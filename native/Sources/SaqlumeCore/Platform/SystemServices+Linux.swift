@@ -13,6 +13,8 @@ enum SystemServices {
     /// The hottest thermal zone against its trip points; `unknown` without one.
     static func thermalLevel() -> ThermalLevel { LinuxThermalZones().level() }
     static func battery() -> BatteryReading? { LinuxPowerSupplies().battery() }
+    /// A battery listed whose charge will not open (task 113).
+    static func batteryUnreadable() -> Bool { LinuxPowerSupplies().batteryUnreadable() }
     static func lowPowerMode() -> Bool? { nil }
     static func clamshellState() -> any ClamshellStateReading { LinuxClamshellState() }
     static func displaySleep() -> any DisplaySleepManaging { LinuxDisplaySleep() }
@@ -33,18 +35,36 @@ enum SystemServices {
     }
 
     static func sleepController(holdsLid: Bool, markerDirectory: URL) -> any SleepControlling {
-        makeLinuxSleepController()
+        makeLinuxSleepController(holdsLid: holdsLid, markerDirectory: markerDirectory)
     }
 
-    /// Every fact unknown: nobody is taken for away, so runs that wait for the
-    /// owner to leave never start (presence is not read on Linux; task 109
-    /// left it out, task 397 reads it). The lid too: the clamshell's «not
-    /// shut» stands for no lid read, which is no fact about the owner.
+    /// The owner's presence on Linux: the session's lock and whether it is
+    /// active (logind, task 397), a shut lid with no outside screen (task
+    /// 113), and every screen turned off by the system for idle (task 397).
+    /// No input time and no threshold are read: Plasma under Wayland tells
+    /// neither, and its turning the screens off is its threshold reached.
+    /// An unknown takes nobody for away.
     static func presenceFacts(clamshell: any ClamshellStateReading) -> any PresenceFactsReading {
-        MacPresenceFacts(
-            pmset: { nil }, screenSaverIdle: { nil }, session: { nil }, hidIdle: { nil },
-            lidClosed: { nil }, externalDisplay: { nil })
+        linuxPresenceFacts(clamshell: clamshell, displays: LinuxDisplaySleep(), session: LogindSession())
     }
+}
+
+/// The presence facts of `SystemServices.presenceFacts`, the screens and
+/// the session passed in for a case. The outside screen is one other than
+/// the built-in connected, `nil` when `/sys/class/drm` would not be read.
+func linuxPresenceFacts(
+    clamshell: any ClamshellStateReading,
+    displays: LinuxDisplaySleep,
+    session: LogindSession
+) -> MacPresenceFacts {
+    MacPresenceFacts(
+        pmset: { nil }, screenSaverIdle: { nil }, session: { session.dictionary() }, hidIdle: { nil },
+        lidClosed: { clamshell.isClosed() },
+        externalDisplay: {
+            guard let online = try? displays.onlineDisplays() else { return nil }
+            return online.contains { !$0.isBuiltIn }
+        },
+        screensOff: { displays.screensOff() })
 }
 
 /// A service this system does not have yet.

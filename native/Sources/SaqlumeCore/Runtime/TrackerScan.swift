@@ -131,9 +131,36 @@ enum TrackerScan {
             project: project, exists: true, items: items, aliases: state.aliases,
             highestNumber: state.highest, lastNumber: lastNumber,
             notes: isRegularFile(notesPath, fileManager) ? notesPath : nil,
-            contents: contents, workflowFile: fingerprint(of: root + "/workflow.md"))
+            contents: contents, workflowFile: fingerprint(of: root + "/workflow.md"),
+            typesFiles: folderFingerprint(of: root + "/" + typesFolder))
         index.routines = RoutineScan.scan(project: project, fileManager: fileManager)
         return index
+    }
+
+    /// The project's folder of its own task types (task 424).
+    static let typesFolder = "types"
+
+    /// The size, modification time (nanoseconds) and inode of every entry
+    /// of the folder at [path], by its name, as `lstat` sees it: the files
+    /// of types and their icons, which the source reads without following a
+    /// link (`TrackerWorkflowSource.readTypes`). A folder that is a link is
+    /// one entry under the empty name; nil when there is no folder (task
+    /// 424, step 7a).
+    static func folderFingerprint(of path: String) -> [String: [Int64]]? {
+        func stamp(_ path: String) -> [Int64]? {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return nil }
+            let nanoseconds = Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
+            return [Int64(info.st_size), nanoseconds, Int64(bitPattern: UInt64(info.st_ino))]
+        }
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        guard info.st_mode & S_IFMT == S_IFDIR else { return stamp(path).map { ["": $0] } }
+        var found: [String: [Int64]] = [:]
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [] {
+            if let one = stamp((path as NSString).appendingPathComponent(name)) { found[name] = one }
+        }
+        return found
     }
 
     /// The size, modification time (nanoseconds) and inode of the file
@@ -320,7 +347,7 @@ enum TrackerScan {
             skipped: isRoutine ? [] : doc.skipped, accepted: isRoutine ? nil : doc.accepted,
             heard: isRoutine ? nil : doc.heard, atGate: isRoutine ? nil : doc.atGate,
             marked: !isRoutine && doc.workflowMark, waitSince: isRoutine ? nil : doc.waitSince,
-            release: other ? nil : doc.release, next: isRelease && doc.next,
+            release: other ? nil : doc.releases.first, next: isRelease && doc.next,
             foundIn: other ? nil : doc.foundIn,
             waits: !other && doc.status == .waiting ? doc.waits : [],
             woke: other ? nil : doc.woke,
@@ -328,6 +355,7 @@ enum TrackerScan {
             offers: isRelease ? nil : TrackerItemOffer.list(doc.offers))
         item.stamp = stamp(text: text, folder: folderPath, names: names)
         item.routineKey = routineKey
+        if !other, !doc.alsoIn.isEmpty { item.alsoIn = doc.alsoIn }
         if !other {
             item.limits = TrackerItemLimits(doc)
             item.resumedWait = TrackerDesk.resumedWait(doc)
@@ -418,13 +446,8 @@ enum TrackerScan {
             && info.st_mode & S_IFMT == S_IFDIR
     }
 
-    /// The extensions of feed images: what a comment takes and what the scan
-    /// counts. Every kind the window sends as a picture (`trackerPictureKinds`
-    /// in `lib/tracker/tracker_model.dart`) must be here, or the comment with
-    /// it is refused.
-    static let imageExtensions: Set<String> = [
-        "png", "jpg", "jpeg", "gif", "webp", "heic", "tiff",
-    ]
+    /// The extensions of feed images (`PictureFile.extensions`).
+    static let imageExtensions = PictureFile.extensions
 
     /// `img-<n>.<ext>` with `ext` one of `imageExtensions`.
     static func isImageName(_ name: String) -> Bool {
@@ -455,6 +478,7 @@ extension TrackerItem {
         item.limits = limits
         item.routineOrigin = routineOrigin
         item.routineKey = routineKey
+        item.alsoIn = alsoIn
         item.heldBy = heldBy
         item.heldBefore = heldBefore
         item.closeOrder = closeOrder

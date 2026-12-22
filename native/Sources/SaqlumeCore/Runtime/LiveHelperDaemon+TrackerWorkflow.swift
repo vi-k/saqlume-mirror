@@ -30,6 +30,7 @@ extension LiveHelperDaemon {
         let language = resolvedLanguage()
         let user = source.userFile.path
         var path: String?
+        var key: TrackerTypeKey?
         switch action {
         case .describe:
             break
@@ -51,7 +52,7 @@ extension LiveHelperDaemon {
             }
             path = user
         case .copyUser:
-            try TrackerWorkflowFiles.create(TrackerWorkflowStandard.text(language), at: user)
+            try TrackerWorkflowFiles.create(TrackerWorkflowStandard.copyText(language), at: user)
             path = user
         case .showEffective:
             let project = main.map { URL(fileURLWithPath: $0) }
@@ -73,7 +74,7 @@ extension LiveHelperDaemon {
         case .resetUser:
             try TrackerWorkflowFiles.remove(at: user)
         case .replaceWithStandard(.user):
-            try TrackerWorkflowFiles.replace(TrackerWorkflowStandard.text(language), at: user)
+            try TrackerWorkflowFiles.replace(TrackerWorkflowStandard.copyText(language), at: user)
             path = user
         case .copyToProject:
             let main = try Self.named(main)
@@ -98,22 +99,36 @@ extension LiveHelperDaemon {
                         "the composed workflow does not read as one file: \(issue.message)")
                 }
             case .user:
-                guard let read = try? String(contentsOfFile: user, encoding: .utf8) else {
+                // The owner's file as it is, its byte order mark included.
+                guard let bytes = FileManager.default.contents(atPath: user), let read = Self.text(bytes) else {
                     throw TrackerRefusal.workflowWriteFailed("could not read workflow.md")
                 }
                 text = read
             case .standard:
-                text = TrackerWorkflowStandard.text(language)
+                text = TrackerWorkflowStandard.copyText(language)
             }
-            path = try await changeProjectWorkflow(main, .copyWorkflow(text: text))
+            // The icon of its own the copy's task heading names lies in the
+            // owner's folder of types; the project's feature looks for it in
+            // the project's (task 424). The owner's files of types stay.
+            let types = source.userFile.deletingLastPathComponent().appendingPathComponent(TrackerScan.typesFolder)
+            let icon = Self.copiedTaskIcon(of: text, from: types.path, tracker: main + "/" + TrackerScan.folderName)
+            path = try await changeProjectWorkflow(main, .copyWorkflow(text: text, icon: icon))
         case .forgetProject:
             _ = try await changeProjectWorkflow(try Self.named(main), .forgetWorkflow)
         case .replaceWithStandard(.project):
             path = try await changeProjectWorkflow(
-                try Self.named(main), .replaceWorkflow(text: TrackerWorkflowStandard.text(language)))
+                try Self.named(main), .replaceWorkflow(text: TrackerWorkflowStandard.copyText(language)))
         case let .stageNote(note, stage, key, text):
             path = try await noteStage(
                 try Self.named(main), note, stage: stage, key: key, text: text, source: source, language: language)
+        case let .newType(name, base, sign, colour, icon):
+            (key, path) = try await newTrackerType(
+                try Self.named(main), name: name, base: base, sign: sign, colour: colour, icon: icon, source: source,
+                language: language)
+        case let .typeLook(type, sign, colour, icon):
+            (key, path) = try await setTrackerTypeLook(
+                try Self.named(main), key: type, sign: sign, colour: colour, icon: icon, source: source,
+                language: language)
         }
         // The owner's file changed: every list the window reads carries the
         // workflow again, without waiting for a sampling cycle.
@@ -121,71 +136,233 @@ extension LiveHelperDaemon {
         var payload = Self.workflowFilesAnswer(
             source.choose(project: main.map { URL(fileURLWithPath: $0) }, language: language))
         if let path { payload["path"] = .string(path) }
+        // The type a new type or a new look of one is of (task 424).
+        if let key { payload["key"] = .string(key.rawValue) }
         return HelperRouteResponse(type: "tracker_workflow", payload: payload)
     }
 
     /// A press on the notes of the project's task stage `stage` (task 103):
-    /// the project's file changed by `TrackerWorkflowNotes` through its desk,
-    /// made as an addition over what applies without it when there is none.
-    /// A file there that does not apply takes no note (`workflowBroken`):
-    /// the note would reach no session; nor does a change after which it
-    /// would not apply. Answers where the file is.
+    /// a project's file changed by `TrackerWorkflowNotes` through its desk.
+    /// The stage is looked for in the cycle of the type of the return's task
+    /// (task 424); a task that goes by no cycle is refused as the desk
+    /// refuses it (`typeUnknown`). A rule goes into the project's file of the
+    /// type whose stage it is (`noteFile`); a rule taken out, or a return let
+    /// go that is a rule already, in the file where it stands. A file there
+    /// that does not apply takes no note (`workflowBroken`): the note would
+    /// reach no session; nor does a change after which a type that applied
+    /// would not. Answers where the file is.
     private func noteStage(
         _ main: String, _ note: TrackerWorkflowNotes.Action, stage: String, key: TrackerWorkflowNotes.Key,
         text: String?, source: TrackerWorkflowSource, language: AppLanguage.Resolved
     ) async throws -> String {
         let project = URL(fileURLWithPath: main)
         let choice = source.choose(project: project, language: language)
-        let file = main + "/" + TrackerScan.folderName + "/" + TrackerDesk.workflowFile
+        let desk = try await trackerDesk(for: main)
+        let index = await desk.listing().index
+        // The return's task, live or in the archive: its type's cycle.
+        let type: TrackerTaskType?
+        if let item = index.items.first(where: { $0.number == key.task && $0.kind == .task && !$0.duplicate }) {
+            type = item.type
+        } else {
+            type = index.archive?.rows.first { $0.number == key.task && $0.kind == .task }?.type
+        }
+        let typeKey =
+            type
+            ?? (choice.type(.feature)?.offered == true && choice.workflow.cycles[.task] != nil
+                ? .feature : choice.types.first { $0.offered }?.key)
+        guard let cycle = TrackerDesk.cycle(of: .task, type: type, in: choice), let typeKey,
+            let typed = choice.type(typeKey)
+        else { throw TrackerDesk.typeUnknown(key.task, type: type, in: choice) }
+        guard let target = cycle.stage(stage) else { throw TrackerRefusal.workflowChanged }
+
+        let files = Self.noteFiles(project, choice)
+        let place: NoteFile
+        switch note {
+        case .add:
+            place = try Self.noteFile(of: target, typed, project: project, choice: choice, language: language)
+        case .drop:
+            guard let found = files.first(where: { $0.marks(of: target).rules.contains { $0.key == key } }) else {
+                throw TrackerRefusal.workflowChanged
+            }
+            place = found
+        case .dismiss:
+            place =
+                try files.first { $0.marks(of: target).knows(key) }
+                ?? Self.noteFile(of: target, typed, project: project, choice: choice, language: language)
+        }
+        let file = place.path
         try TrackerWorkflowFiles.refuseALink(at: file)
-        // Read once: the desk writes only over these very bytes, a byte
-        // order mark the text loses included (review of task 162).
+        // Read once: the desk writes only over these very bytes (review of
+        // task 162), and the text keeps their byte order mark, which
+        // `String(data:encoding:)` drops: the file written back would lose
+        // it.
         let bytes = FileManager.default.contents(atPath: file)
-        let was = bytes.flatMap { String(data: $0, encoding: .utf8) }
+        let was = bytes.flatMap(Self.text)
         // A file that is there but does not read is not missing: no file is
         // made in its place (review of task 103, finding 17).
-        if was != nil || FileManager.default.fileExists(atPath: file), choice.origin != .project {
-            let problem = choice.files.first { $0.origin == .project }?.problem
-            throw TrackerRefusal.workflowBroken(
-                problem.map { "line \($0.line): \($0.message)" } ?? "it does not apply")
+        if was != nil || FileManager.default.fileExists(atPath: file), let problem = Self.notApplying(place, choice) {
+            throw TrackerRefusal.workflowBroken(problem)
         }
-        guard let cycle = choice.workflow.cycles[.task], let target = cycle.stage(stage) else {
-            throw TrackerRefusal.workflowChanged
+        // The mark is no line's: the notes go in without it, and it goes
+        // back in front.
+        let mark = was?.hasPrefix("\u{FEFF}") == true ? "\u{FEFF}" : ""
+        let before: String
+        if let was {
+            before = String(was.dropFirst(mark.count))
+        } else if place.kind == .workflow {
+            let below = source.choose(project: nil, language: language).workflow
+            before = TrackerWorkflowMarkdown.overlayTemplate(over: below, forProject: true, language: language)
+        } else {
+            // A type's file of its own: an addition over the same type below.
+            before = TrackerWorkflowDocument.extendsMark + "\n"
         }
-        let below = source.choose(project: nil, language: language).workflow
-        let before = was ?? TrackerWorkflowMarkdown.overlayTemplate(over: below, forProject: true, language: language)
-        let after: String
+        let changed: String
         switch note {
         case .add:
             // As the feed writes a time, with its offset; with the returns
             // of its minute the feed has now (task 163).
-            let desk = try await trackerDesk(for: main)
             let zone = desk.zone
             let added = TrackerWorkflowNotes.stamp(dependencies.clock(), zone: desk.writingZone)
-            let index = await desk.listing().index
             let root = desk.root
             let seen = await Task.detached {
                 Self.returnsSeen(to: stage, at: added, index: index, root: root, cycle: cycle, zone: zone)
             }.value
-            after = try TrackerWorkflowNotes.adding(
-                text ?? "", key: key, added: added, seen: seen, stage: target, to: before, language: language)
+            changed = try TrackerWorkflowNotes.adding(
+                text ?? "", key: key, added: added, seen: seen, stage: target, to: before, kind: place.kind,
+                language: language)
         case .drop:
-            after = try TrackerWorkflowNotes.dropping(key, stage: target, from: before)
+            changed = try TrackerWorkflowNotes.dropping(key, stage: target, from: before, kind: place.kind)
         case .dismiss:
-            after = try TrackerWorkflowNotes.dismissing(key, stage: target, in: before, language: language)
+            changed = try TrackerWorkflowNotes.dismissing(
+                key, stage: target, in: before, kind: place.kind, language: language)
         }
+        let after = mark + changed
         if after == was { return file }
-        let applies: Result<TrackerWorkflow, TrackerWorkflowIssue> =
-            switch TrackerWorkflowDocument.parse(after) {
-            case let .success(.full(workflow)): .success(workflow)
-            case let .success(.overlay(overlay)): overlay.applied(to: below)
-            case let .failure(issue): .failure(issue)
-            }
-        if case let .failure(issue) = applies {
-            throw TrackerRefusal.workflowBroken("after the change, line \(issue.line): \(issue.message)")
+        // What applies with the file changed: the file itself, and every
+        // type that applied before.
+        let then = source.choose(project: project, language: language, replacing: file, by: after)
+        if place.kind == .workflow, then.origin != .project {
+            let issue = then.files.first { $0.origin == .project }?.problem
+            throw TrackerRefusal.workflowBroken(
+                "after the change, " + (issue.map { "line \($0.line): \($0.message)" } ?? "it does not apply"))
+        }
+        for one in choice.types where one.cycle != nil && then.type(one.key)?.cycle == nil {
+            let problem = then.type(one.key)?.problem ?? TrackerTypeBuild.noFile(one.key)
+            throw TrackerRefusal.workflowBroken("after the change, \(problem)")
         }
         return try await changeProjectWorkflow(
-            main, .noteStage(stage: stage, task: key.task, action: note, was: bytes, text: after))
+            main, .noteStage(stage: stage, task: key.task, action: note, was: bytes, text: after, file: place.relative),
+            file: place.relative)
+    }
+
+    /// A project's file a stage's notes are written in: its path, the same
+    /// relative to `.tracker/`, and how its stages stand in it.
+    private struct NoteFile {
+        let path: String
+        let relative: String
+        let kind: TrackerWorkflowNotes.Kind
+
+        /// The marks of [stage] in the file as it is now; none when it is
+        /// not there or no text.
+        func marks(of stage: TrackerStage) -> TrackerWorkflowNotes.Marks {
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return .init() }
+            return TrackerWorkflowNotes.marks(in: text, stage: stage, kind: kind)
+        }
+    }
+
+    private static func trackerFolder(_ project: URL) -> URL {
+        project.appendingPathComponent(TrackerScan.folderName)
+    }
+
+    private static func workflowNoteFile(_ project: URL) -> NoteFile {
+        NoteFile(
+            path: trackerFolder(project).appendingPathComponent(TrackerDesk.workflowFile).path,
+            relative: TrackerDesk.workflowFile, kind: .workflow)
+    }
+
+    private static func typeNoteFile(_ project: URL, _ key: TrackerTypeKey) -> NoteFile {
+        NoteFile(
+            path: trackerFolder(project).appendingPathComponent("types").appendingPathComponent("\(key).md").path,
+            relative: "types/\(key).md", kind: .type)
+    }
+
+    /// The project's files a stage's marks may stand in: its `workflow.md`,
+    /// then its files of types, by name.
+    private static func noteFiles(_ project: URL, _ choice: TrackerWorkflowChoice) -> [NoteFile] {
+        let folder = trackerFolder(project).appendingPathComponent("types").path
+        let keys = choice.typeFiles.compactMap { file -> TrackerTypeKey? in
+            guard file.origin == .project, (file.path as NSString).deletingLastPathComponent == folder else {
+                return nil
+            }
+            let name = (file.path as NSString).lastPathComponent
+            guard name.hasSuffix(".md") else { return nil }
+            return TrackerTypeKey(rawValue: String(name.dropLast(3)))
+        }
+        return [workflowNoteFile(project)] + keys.sorted { $0.rawValue < $1.rawValue }.map { typeNoteFile(project, $0) }
+    }
+
+    /// The project's file a rule of [stage] of [type]'s cycle goes into
+    /// (task 424). The type whose stage it is: the first of [type]'s chain
+    /// whose file has a section of the stage or is a full one — so a type
+    /// over another without a section of its own gives its base's. The
+    /// project's file of that type in the chain takes it, an addition or a
+    /// full one with the section; with none, the feature's goes into
+    /// `workflow.md` as before, made as an addition when there is none,
+    /// unless the project has `types/feature.md` or a full `workflow.md`
+    /// with no task stages; any other into a new `types/<key>.md`.
+    private static func noteFile(
+        of stage: TrackerStage, _ type: TrackerTypeChoice, project: URL, choice: TrackerWorkflowChoice,
+        language: AppLanguage.Resolved
+    ) throws -> NoteFile {
+        let chain = type.chain
+        var owner = chain.last?.key ?? type.key
+        for link in chain {
+            if !link.addition {
+                owner = link.key
+                break
+            }
+            let text =
+                link.origin == .standard
+                ? (link.typeFile ? TrackerWorkflowStandard.typeText(link.key, language) : nil)
+                : try? String(contentsOfFile: link.path, encoding: .utf8)
+            if let text,
+                TrackerWorkflowNotes.hasSection(of: stage, in: text, kind: link.typeFile ? .type : .workflow)
+            {
+                owner = link.key
+                break
+            }
+        }
+        if let link = chain.first(where: { $0.key == owner && $0.origin == .project }) {
+            let workflow = workflowNoteFile(project)
+            return link.typeFile ? typeNoteFile(project, owner) : workflow
+        }
+        let own = typeNoteFile(project, owner)
+        guard owner == .feature else { return own }
+        var info = stat()
+        if lstat(own.path, &info) == 0 { return own }
+        let workflow = choice.files.first { $0.origin == .project }
+        // A full file of the project that applies has no task stages: it is
+        // not the feature's.
+        if workflow?.exists == true, choice.origin == .project, workflow?.extends == false { return own }
+        return workflowNoteFile(project)
+    }
+
+    /// Why [file], which is there, takes no note: it does not apply; nil
+    /// when it does.
+    private static func notApplying(_ file: NoteFile, _ choice: TrackerWorkflowChoice) -> String? {
+        guard file.kind == .type else {
+            guard choice.origin != .project else { return nil }
+            let problem = choice.files.first { $0.origin == .project }?.problem
+            return problem.map { "line \($0.line): \($0.message)" } ?? "it does not apply"
+        }
+        let name = (file.path as NSString).lastPathComponent
+        if let entry = choice.typeFiles.first(where: { $0.path == file.path }), let problem = entry.problem {
+            return "types/\(name), line \(problem.line): \(problem.message)"
+        }
+        guard let key = TrackerTypeKey(rawValue: String(name.dropLast(3))), let type = choice.type(key) else {
+            return "it does not apply"
+        }
+        return type.cycle == nil ? (type.problem ?? "it does not apply") : nil
     }
 
     /// The project an action about a project names; the decoding has made
@@ -195,39 +372,60 @@ extension LiveHelperDaemon {
         return project
     }
 
-    /// `change` of the project's `.tracker/workflow.md` through its desk and
-    /// a commit of its tracker; answers where the file is. A project without
+    /// `change` of the project's `.tracker/workflow.md`, or of its [file]
+    /// relative to `.tracker/`, through its desk and a commit of its
+    /// tracker; answers where the file is. A project without
     /// a tracker has nowhere to keep one (`tracker_missing`), and no
     /// `.tracker` is made for it.
-    private func changeProjectWorkflow(_ project: String, _ change: TrackerChange) async throws -> String {
+    func changeProjectWorkflow(
+        _ project: String, _ change: TrackerChange, file: String = TrackerDesk.workflowFile
+    ) async throws -> String {
         let desk = try await trackerDesk(for: project)
         guard await desk.listing().index.exists else { throw TrackerRefusal.noTracker }
         let (index, revision) = try await desk.applying(change)
         await noteTrackerRevision(project: index.project, revision: revision)
-        return desk.root + "/" + TrackerDesk.workflowFile
+        return desk.root + "/" + file
     }
 
     /// What `describe` answers: the workflow that applies, every file looked
     /// at in search order — the project's, the owner's, the standard — with
     /// its version and why it is passed over, and whether the standard is
-    /// newer than the copy that applies.
+    /// newer than the copy that applies. Each level's files of types follow
+    /// its workflow file, in the same shape, with their `name` in the folder
+    /// beside it, as `types/post.md` (task 424): what the build says of
+    /// them — a sign not of the set, an icon that does not pass — reaches
+    /// the window as a workflow file's does. A workflow file has no `name`.
     static func workflowFilesAnswer(_ choice: TrackerWorkflowChoice) -> [String: JSONValue] {
         func issue(_ issue: TrackerWorkflowIssue) -> JSONValue {
             .object(["line": .number(Double(issue.line)), "message": .string(issue.message)])
         }
+        func entry(_ file: TrackerWorkflowFile, name: String? = nil) -> JSONValue {
+            var fields: [String: JSONValue] = [
+                "origin": .string(file.origin.rawValue),
+                "path": .string(file.path),
+                "exists": .bool(file.exists),
+                "version": file.version.map { .number(Double($0)) } ?? .null,
+                "problem": file.problem.map(issue) ?? .null,
+                "warnings": .array(file.warnings.map(issue)),
+                "extends": .bool(file.extends),
+            ]
+            if let name { fields["name"] = .string(name) }
+            return .object(fields)
+        }
+        var files: [JSONValue] = []
+        for file in choice.files {
+            files.append(entry(file))
+            let folder = (file.path as NSString).deletingLastPathComponent + "/"
+            for type in choice.typeFiles where type.origin == file.origin {
+                let name =
+                    type.path.hasPrefix(folder)
+                    ? String(type.path.dropFirst(folder.count)) : (type.path as NSString).lastPathComponent
+                files.append(entry(type, name: name))
+            }
+        }
         return [
             "origin": .string(choice.origin.rawValue),
-            "files": .array(choice.files.map { file in
-                .object([
-                    "origin": .string(file.origin.rawValue),
-                    "path": .string(file.path),
-                    "exists": .bool(file.exists),
-                    "version": file.version.map { .number(Double($0)) } ?? .null,
-                    "problem": file.problem.map(issue) ?? .null,
-                    "warnings": .array(file.warnings.map(issue)),
-                    "extends": .bool(file.extends),
-                ])
-            }),
+            "files": .array(files),
             "standard_is_newer": .bool(choice.standardIsNewer),
             // What an addition that applies lies over, and the full copy
             // that is of an older standard: the origin, or null.
@@ -236,8 +434,9 @@ extension LiveHelperDaemon {
         ]
     }
 
-    /// Looks at the owner's workflow file and the app's language, which no
-    /// watch of a tracker hears: when either changed since the last look,
+    /// Looks at the owner's workflow file, the owner's folder of types beside
+    /// it and the app's language, which no watch of a tracker hears: when
+    /// any changed since the last look,
     /// every tracker the window reads gets a new revision, and the window
     /// reads its list, and the workflow it carries, again. The first look
     /// only remembers. Each watched tracker's own workflow file is looked
@@ -255,8 +454,11 @@ extension LiveHelperDaemon {
     /// caller: one busy in git does not hold up a sampling cycle.
     func noticeTrackerWorkflowChange(publishing: Bool = true) async {
         noticeProjectWorkflowChanges()
+        let userFile = trackerWorkflowSource().userFile
         let seen = TrackerWorkflowStamp(
-            userFile: Self.stamp(of: trackerWorkflowSource().userFile.path),
+            userFile: Self.stamp(of: userFile.path),
+            userTypes: TrackerScan.folderFingerprint(
+                of: userFile.deletingLastPathComponent().appendingPathComponent(TrackerScan.typesFolder).path),
             language: resolvedLanguage())
         let before = trackerState.workflowStamp
         trackerState.workflowStamp = seen
@@ -276,14 +478,18 @@ extension LiveHelperDaemon {
 
     /// Looks at each watched tracker's `.tracker/workflow.md` as the source
     /// reads it, through a link: a link may lead outside the tracker, where
-    /// its watch hears no edit (review 2026-12-02, M8). A changed file has
+    /// its watch hears no edit (review 2026-12-02, M8); and at its
+    /// `.tracker/types/`, each file of a type and icon (task 424). A changed
+    /// file has
     /// the desk read its folder again, a new revision when its index changed
     /// with it; the first look at a desk only remembers. The desks are told
     /// apart from the caller, as `noticeTrackerWorkflowChange` tells them.
     private func noticeProjectWorkflowChanges() {
         var moved: [TrackerDesk] = []
         for (project, desk) in trackerState.desks where trackerState.watches[project] != nil {
-            let seen = Self.stamp(of: desk.root + "/" + TrackerDesk.workflowFile)
+            let seen = TrackerProjectWorkflowStamp(
+                workflowFile: Self.stamp(of: desk.root + "/" + TrackerDesk.workflowFile),
+                typesFiles: TrackerScan.folderFingerprint(of: desk.root + "/" + TrackerScan.typesFolder))
             let before = trackerState.projectWorkflowStamps[project]
             trackerState.projectWorkflowStamps[project] = seen
             if let before, before != seen { moved.append(desk) }

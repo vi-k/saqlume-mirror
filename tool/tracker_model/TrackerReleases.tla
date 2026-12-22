@@ -12,8 +12,11 @@
 (* else; who holds a task or leads a release is not here either.           *)
 (*                                                                         *)
 (* Abstractions:                                                           *)
-(*  - a task's header: done, dropped, release (a release or None) and the  *)
-(*    workflow sign (marked), which a task has or lacks from the start;    *)
+(*  - a task's header: done, dropped, release (the set of releases it is  *)
+(*    in: the header's release and also_in, task 420, in no order) and    *)
+(*    the workflow sign (marked), which a task has or lacks from the       *)
+(*    start; which package a release ships is not here, nor the rule that  *)
+(*    a task goes into one release of a package;                          *)
 (*  - a release's header: created (the release.md exists), next, closed,   *)
 (*    stage, accepted (the gate the owner accepted, or "none"), mode; its  *)
 (*    "## Composition" section (composition: the tasks the owner's press   *)
@@ -22,8 +25,8 @@
 (*  - the slots of Releases are never used twice: a release is created     *)
 (*    once and its fields start as at Init, so creating one writes created *)
 (*    and next only. When the world has no free slot, an action that has   *)
-(*    to create a release (Done of a marked task, Move to the next) does   *)
-(*    not fire: a bound of the world, not a rule of the desk;              *)
+(*    to create a release (Done of a marked task, Move or Add to the next) *)
+(*    does not fire: a bound of the world, not a rule of the desk;         *)
 (*  - Done is the owner's closing and the session's closing on his word    *)
 (*    alike: one action. Reopen is the return from the archive of a done   *)
 (*    or dropped task;                                                     *)
@@ -31,7 +34,7 @@
 (*    (the tasks of the release): a stale press is TrackerStages.tla's     *)
 (*    matter;                                                              *)
 (*  - "find or create the next" is one operation of the desk (Gather),     *)
-(*    inside Done and Move to "next", in the same step;                    *)
+(*    inside Done and Move or Add to "next", in the same step;             *)
 (*  - what happened before a step the properties read from ghosts, which   *)
 (*    the actions set by the design's words and the desk never reads:      *)
 (*    pressed (the tasks the owner saw when he pressed "Accept stage" on   *)
@@ -69,7 +72,7 @@ Idx(k) == IF k = "none" THEN 0 ELSE CHOOSE n \in 1..Len(Cycle) : Cycle[n] = k
 VARIABLES
     done,        \* the task is done
     dropped,     \* the task is dropped
-    release,     \* header release of a task: a release or None
+    release,     \* header release and also_in of a task: a set of releases
     marked,      \* the task has the workflow sign (a constant of its life)
     created,     \* the release exists
     next,        \* header next: the release gathers done tasks
@@ -98,7 +101,7 @@ TypeOK ==
     /\ done \in [Tasks -> BOOLEAN]
     /\ dropped \in [Tasks -> BOOLEAN]
     /\ \A t \in Tasks : ~(done[t] /\ dropped[t])
-    /\ release \in [Tasks -> Releases \cup {None}]
+    /\ release \in [Tasks -> SUBSET Releases]
     /\ marked \in [Tasks -> BOOLEAN]
     /\ created \in [Releases -> BOOLEAN]
     /\ next \in [Releases -> BOOLEAN]
@@ -116,7 +119,7 @@ TypeOK ==
 Init ==
     /\ done = [t \in Tasks |-> FALSE]
     /\ dropped = [t \in Tasks |-> FALSE]
-    /\ release = [t \in Tasks |-> None]
+    /\ release = [t \in Tasks |-> {}]
     /\ marked \in [Tasks -> BOOLEAN]
     /\ created = [r \in Releases |-> FALSE]
     /\ next = [r \in Releases |-> FALSE]
@@ -136,32 +139,38 @@ Init ==
 
 Open(r) == created[r] /\ ~closed[r]
 
-Members(r) == {t \in Tasks : release[t] = r}
+Members(r) == {t \in Tasks : r \in release[t]}
+
+\* The open releases the task is in.
+OpenOf(t) == {r \in release[t] : Open(r)}
 
 \* The task is in an open release.
-InOpen(t) == release[t] # None /\ Open(release[t])
+InOpen(t) == OpenOf(t) # {}
 
 \* A done task goes to the next release unless an open release has it: no
-\* release, or a closed one it was shipped in before the return from the
-\* archive ("the same number").
-Unassigned(t) == release[t] = None \/ closed[release[t]]
+\* release, or closed ones it was shipped in before the return from the
+\* archive ("the same number"), which it stays in beside the next.
+Unassigned(t) == ~InOpen(t)
 
 Create(r, isNext) ==
     /\ created' = [created EXCEPT ![r] = TRUE]
     /\ next' = [next EXCEPT ![r] = isNext]
 
-(* Find or create the next release and give it to t: one operation of the  *)
-(* desk, no await inside.                                                  *)
-Gather(t) ==
+(* Find or create the next release and put t into it beside the releases  *)
+(* [keep]: one operation of the desk, no await inside.                     *)
+Gather(t, keep) ==
     IF \E r \in Releases : Open(r) /\ next[r]
     THEN \E r \in Releases :
            /\ Open(r) /\ next[r]
-           /\ release' = [release EXCEPT ![t] = r]
+           /\ release' = [release EXCEPT ![t] = keep \cup {r}]
            /\ UNCHANGED <<created, next>>
     ELSE \E r \in Releases :
            /\ ~created[r]
            /\ Create(r, TRUE)
-           /\ release' = [release EXCEPT ![t] = r]
+           /\ release' = [release EXCEPT ![t] = keep \cup {r}]
+
+\* The releases a step puts t into or takes it out of.
+Changed(t) == (release[t] \ release'[t]) \cup (release'[t] \ release[t])
 
 ----------------------------------------------------------------------------
 (* The design's rules once more, for the ghosts and the properties *)
@@ -169,97 +178,128 @@ Gather(t) ==
 IsOpen(r) == created[r] /\ ~closed[r]
 
 \* The tasks of a release, as the window shows them.
-Content(r) == {t \in Tasks : release[t] = r}
+Content(r) == {t \in Tasks : r \in release[t]}
 
 \* The task is in an open release.
-Placed(t) == release[t] # None /\ IsOpen(release[t])
+Placed(t) == \E r \in release[t] : IsOpen(r)
 
 ----------------------------------------------------------------------------
 (* The owner *)
 
 (* The owner closes the task, or a session closes it on his word. With     *)
-(* releases on, a marked task without an open release goes to the next.    *)
+(* releases on, a marked task without an open release goes to the next,    *)
+(* beside the closed ones it is in.                                        *)
 Done(t) ==
     /\ ~done[t] /\ ~dropped[t]
     /\ done' = [done EXCEPT ![t] = TRUE]
     /\ IF on /\ marked[t] /\ Unassigned(t)
-       THEN Gather(t)
+       THEN Gather(t, release[t])
        ELSE UNCHANGED <<release, created, next>>
     /\ UNCHANGED <<snapshot, handed>>
     /\ UNCHANGED <<dropped, marked, closed, stage, accepted, composition, mode,
                    on, ghosts>>
 
-(* dropped does not go to a release: it leaves an open one, releases on or *)
-(* off (off freezes what goes into a release, not what leaves it). A       *)
+(* Leaving every open release the task is in, by itself: the acceptance of *)
+(* each is withdrawn, its handing over stales; a closed one keeps it.      *)
+LeaveOpen(t) ==
+    /\ release' = [release EXCEPT ![t] = @ \ OpenOf(t)]
+    /\ accepted' = [x \in Releases |->
+                     IF x \in OpenOf(t) THEN "none" ELSE accepted[x]]
+    \* The ghost: the open releases the task left stand unaccepted.
+    /\ pressed' = [x \in Releases |->
+                    IF x \in release[t] /\ IsOpen(x) THEN None ELSE pressed[x]]
+    /\ handed' = [x \in Releases |->
+                   IF x \in OpenOf(t) THEN None ELSE handed[x]]
+
+(* dropped does not go to a release: it leaves every open one, releases on *)
+(* or off (off freezes what goes into a release, not what leaves it). A    *)
 (* change of the composition of an accepted release withdraws the          *)
-(* acceptance ("acceptance withdrawn: #N dropped").                        *)
+(* acceptance ("acceptance withdrawn: #N dropped"), and the handing over   *)
+(* stales ("handing stale: #N dropped", task 290).                         *)
 Drop(t) ==
     /\ ~done[t] /\ ~dropped[t]
     /\ dropped' = [dropped EXCEPT ![t] = TRUE]
-    /\ release' = IF InOpen(t)
-                  THEN [release EXCEPT ![t] = None] ELSE release
-    /\ accepted' = IF InOpen(t)
-                   THEN [accepted EXCEPT ![release[t]] = "none"] ELSE accepted
-    \* The ghost: the open release the task left stands unaccepted.
-    /\ pressed' = IF Placed(t)
-                  THEN [pressed EXCEPT ![release[t]] = None] ELSE pressed
-    \* The handing over stales ("handing stale: #N dropped", task 290).
-    /\ handed' = IF InOpen(t)
-                 THEN [handed EXCEPT ![release[t]] = None] ELSE handed
+    /\ LeaveOpen(t)
     /\ UNCHANGED <<done, marked, created, next, closed, stage, composition,
                    snapshot, mode, on, started>>
 
-(* The return from the archive: the task leaves its release if it is open, *)
-(* releases on or off, and the acceptance of it is withdrawn ("acceptance  *)
-(* withdrawn: #N reopened"); a closed one keeps it in its composition, and *)
-(* the task its number.                                                    *)
+(* The return from the archive: the task leaves every open release it is   *)
+(* in, releases on or off, and the acceptance of each is withdrawn         *)
+(* ("acceptance withdrawn: #N reopened"); a closed one keeps it in its     *)
+(* composition, and the task its number.                                   *)
 Reopen(t) ==
     /\ done[t] \/ dropped[t]
     /\ done' = [done EXCEPT ![t] = FALSE]
     /\ dropped' = [dropped EXCEPT ![t] = FALSE]
-    /\ release' = IF InOpen(t)
-                  THEN [release EXCEPT ![t] = None] ELSE release
-    /\ accepted' = IF InOpen(t)
-                   THEN [accepted EXCEPT ![release[t]] = "none"] ELSE accepted
-    \* The ghost: the open release the task left stands unaccepted.
-    /\ pressed' = IF Placed(t)
-                  THEN [pressed EXCEPT ![release[t]] = None] ELSE pressed
-    /\ handed' = IF InOpen(t)
-                 THEN [handed EXCEPT ![release[t]] = None] ELSE handed
+    /\ LeaveOpen(t)
     /\ UNCHANGED snapshot
     /\ UNCHANGED <<marked, created, next, closed, stage, composition, mode, on,
                    started>>
 
-(* "Release: next" of the card, or the release's tab: into an open         *)
-(* release, into the next one (found or created), or out of any (None). A  *)
-(* done task shipped in a closed release stays there; a task returned from *)
-(* the archive keeps the closed number and may move. A move into an        *)
-(* accepted release or out of it withdraws the acceptance.                 *)
-Move(t, r) ==
-    LET from == release[t] IN
-    /\ on /\ ~dropped[t]
-    /\ IF from = None THEN TRUE ELSE ~closed[from] \/ ~done[t]
-    /\ IF r = "next"
-       THEN /\ ~(InOpen(t) /\ next[from])
-            /\ Gather(t)
-       ELSE /\ r # from
-            /\ IF r = None THEN TRUE ELSE Open(r)
-            /\ release' = [release EXCEPT ![t] = r]
-            /\ UNCHANGED <<created, next>>
+(* A move into an accepted release or out of it withdraws the acceptance;  *)
+(* the handing over of a release the task left or entered stales, even    *)
+(* when a second move puts the same tasks back (task 290).                 *)
+Withdraw(t) ==
     /\ accepted' = IF BugMoveKeepsAcceptance THEN accepted
                    ELSE [x \in Releases |->
-                           IF x \in {from, r} /\ Open(x) THEN "none" ELSE accepted[x]]
+                           IF x \in Changed(t) /\ Open(x) THEN "none" ELSE accepted[x]]
     \* The ghost of the move, by the design's words and apart from what the
     \* desk writes above: an open release the task left or entered stands
     \* unaccepted.
     /\ pressed' = [x \in Releases |->
-                     IF x \in {from, r} /\ IsOpen(x) THEN None ELSE pressed[x]]
-    \* The handing over of a release it left or entered stales, even when a
-    \* second move puts the same tasks back (task 290).
+                     IF x \in Changed(t) /\ IsOpen(x) THEN None ELSE pressed[x]]
     /\ handed' = [x \in Releases |->
-                    IF x \in {from, r} /\ Open(x) THEN None ELSE handed[x]]
+                    IF x \in Changed(t) /\ Open(x) THEN None ELSE handed[x]]
+
+(* The release a move or a taking out leaves: [from], one the task is in   *)
+(* and open (a closed release keeps its tasks, tracker_closed), or None    *)
+(* for a task in none. A task in several that names none is refused        *)
+(* (tracker_release_ambiguous), nothing written: no step.                  *)
+Leaves(t, from) ==
+    IF release[t] = {} THEN from = None
+    ELSE from \in release[t] /\ ~closed[from]
+
+(* "Release ▾" of the card, or the release's tab: out of [from] into an    *)
+(* open release r, or into the next one (found or created). A move to     *)
+(* where the task stands writes nothing: no step.                          *)
+Move(t, from, r) ==
+    /\ on /\ ~dropped[t]
+    /\ Leaves(t, from)
+    /\ IF r = "next"
+       THEN Gather(t, release[t] \ {from})
+       ELSE /\ Open(r)
+            /\ release' = [release EXCEPT ![t] = (@ \ {from}) \cup {r}]
+            /\ UNCHANGED <<created, next>>
+    /\ release'[t] # release[t]
+    /\ Withdraw(t)
     /\ UNCHANGED <<done, dropped, marked, closed, stage, composition, snapshot,
                    mode, on, started>>
+
+(* "Add to release ▸", move_task {add: true} (task 420): into an open      *)
+(* release r, or the next one, beside the releases the task is in, closed  *)
+(* ones too: a done task a closed release shipped goes into an open one by *)
+(* this alone.                                                             *)
+Add(t, r) ==
+    /\ on /\ ~dropped[t]
+    /\ IF r = "next"
+       THEN Gather(t, release[t])
+       ELSE /\ Open(r) /\ r \notin release[t]
+            /\ release' = [release EXCEPT ![t] = @ \cup {r}]
+            /\ UNCHANGED <<created, next>>
+    /\ release'[t] # release[t]
+    /\ Withdraw(t)
+    /\ UNCHANGED <<done, dropped, marked, closed, stage, composition, snapshot,
+                   mode, on, started>>
+
+(* "Take out of the release", "Take out of X": out of the open release     *)
+(* [from] alone; the others keep the task.                                 *)
+TakeOut(t, from) ==
+    /\ on /\ ~dropped[t]
+    /\ from \in release[t] /\ ~closed[from]
+    /\ release' = [release EXCEPT ![t] = @ \ {from}]
+    /\ Withdraw(t)
+    /\ UNCHANGED <<done, dropped, marked, created, next, closed, stage,
+                   composition, snapshot, mode, on, started>>
 
 (* "New release...": never the next one. *)
 NewRelease(r) ==
@@ -375,7 +415,10 @@ Close(r) ==
 
 Next ==
     \/ \E t \in Tasks : Done(t) \/ Drop(t) \/ Reopen(t)
-    \/ \E t \in Tasks, r \in Releases \cup {None, "next"} : Move(t, r)
+    \/ \E t \in Tasks, from \in Releases \cup {None}, r \in Releases \cup {"next"} :
+         Move(t, from, r)
+    \/ \E t \in Tasks, r \in Releases \cup {"next"} : Add(t, r)
+    \/ \E t \in Tasks, r \in Releases : TakeOut(t, r)
     \/ \E r \in Releases : NewRelease(r) \/ Accept(r) \/ Mode(r) \/ Close(r)
     \/ \E r \in Releases : Hand(r) \/ AcceptWord(r)
     \/ \E r \in Releases, s \in Keys : Stage(r, s)
@@ -391,14 +434,15 @@ AtMostOneNext ==
     on => Cardinality({r \in Releases : IsOpen(r) /\ next[r]}) <= 1
 
 (* With releases on, a marked task that becomes done without an open       *)
-(* release gets, in the same step, the open release that gathers; one      *)
-(* without the sign, or one an open release has, keeps its release.        *)
+(* release goes, in the same step, into the open release that gathers,     *)
+(* beside the closed ones it is in; one without the sign, or one an open   *)
+(* release has, keeps its releases.                                        *)
 DoneGoesToARelease ==
     [][\A t \in Tasks :
          (on /\ ~done[t] /\ done'[t]) =>
            IF marked[t] /\ ~Placed(t)
            THEN \E r \in Releases :
-                  /\ release'[t] = r
+                  /\ release'[t] = release[t] \cup {r}
                   /\ created'[r] /\ ~closed'[r] /\ next'[r]
            ELSE release'[t] = release[t]]_vars
 
@@ -408,7 +452,7 @@ StartStopsGathering ==
     [][\A r \in Releases :
          /\ started'[r] => ~next'[r]
          /\ \A t \in Tasks :
-              (~done[t] /\ done'[t] /\ release[t] # r /\ release'[t] = r)
+              (~done[t] /\ done'[t] /\ r \notin release[t] /\ r \in release'[t])
                 => ~started[r]]_vars
 
 (* A release goes onto its last stage, and closes, only with what the      *)
@@ -429,23 +473,24 @@ PublishGateHeldInAuto ==
            => accepted[r] = Gate /\ pressed[r] # None]_vars
 
 (* Any change of the composition of an accepted open release withdraws the *)
-(* acceptance: a move into it or out of it, a drop, a return from the      *)
-(* archive. The name keeps the move, the first of them.                    *)
+(* acceptance: a move into it or out of it, an addition, a drop, a return  *)
+(* from the archive. The name keeps the move, the first of them.           *)
 MoveWithdrawsAcceptance ==
     [][\A r \in Releases :
          (/\ IsOpen(r) /\ accepted[r] = Gate
-          /\ {t \in Tasks : release'[t] = r} # Content(r))
+          /\ {t \in Tasks : r \in release'[t]} # Content(r))
            => accepted'[r] = "none"]_vars
 
 (* The closing writes as the composition of the release what the owner     *)
 (* accepted; then the release stays closed, and its composition stays as   *)
-(* the closing wrote it: no return from the archive, move or second done   *)
-(* changes it.                                                             *)
+(* the closing wrote it, and so do its tasks: no return from the archive,  *)
+(* move, addition, taking out or second done changes them (task 420).     *)
 ClosedReleaseIsFrozen ==
     [][\A r \in Releases :
          /\ (~closed[r] /\ closed'[r])
               => pressed[r] # None /\ snapshot'[r] = pressed[r]
-         /\ closed[r] => closed'[r] /\ snapshot'[r] = snapshot[r]]_vars
+         /\ closed[r] => /\ closed'[r] /\ snapshot'[r] = snapshot[r]
+                         /\ {t \in Tasks : r \in release'[t]} = Content(r)]_vars
 
 (* An acceptance written, a step onto the last stage and a closing need    *)
 (* every task of the release done.                                         *)
@@ -461,12 +506,12 @@ UnfinishedHoldsTheRelease ==
 DroppedLeavesAnOpenRelease ==
     \A t \in Tasks : dropped[t] => ~Placed(t)
 
-(* The return from the archive takes the task out of an open release,      *)
+(* The return from the archive takes the task out of every open release,   *)
 (* releases on or off; a closed one keeps it, and the task its number.     *)
 ReopenLeavesAnOpenRelease ==
     [][\A t \in Tasks :
          ((done[t] \/ dropped[t]) /\ ~done'[t] /\ ~dropped'[t])
-           => release'[t] = IF Placed(t) THEN None ELSE release[t]]_vars
+           => release'[t] = {r \in release[t] : ~IsOpen(r)}]_vars
 
 (* With releases off, and on the switch itself, the releases are frozen:   *)
 (* no release action changes one, no task goes into a release, and none is *)
@@ -474,7 +519,7 @@ ReopenLeavesAnOpenRelease ==
 (* returned from the archive, and only the acceptance of the release it    *)
 (* left is withdrawn.                                                      *)
 LeavesByItself(t) ==
-    /\ release'[t] = None
+    /\ release'[t] = {r \in release[t] : ~IsOpen(r)}
     /\ dropped'[t] # dropped[t] \/ done'[t] # done[t]
 
 OffFreezes ==
@@ -486,5 +531,5 @@ OffFreezes ==
               accepted'[r] # accepted[r]
                 => /\ accepted'[r] = "none"
                    /\ \E t \in Tasks :
-                        release[t] = r /\ release'[t] # r /\ LeavesByItself(t)]_vars
+                        r \in release[t] /\ r \notin release'[t] /\ LeavesByItself(t)]_vars
 =============================================================================

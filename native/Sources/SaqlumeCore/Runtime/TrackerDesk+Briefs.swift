@@ -185,6 +185,8 @@ extension TrackerDesk {
         let may = isHeld(held, by: caller)
             || (isHeld(epicDoc(of: item)?.held, by: caller) && (held == nil || held == expecting))
         guard may, doc.status == .working || doc.status == .review else { throw TrackerRefusal.notHeld(number) }
+        // A type that goes by no stages here gives no review (task 424).
+        if Self.cycle(of: item, in: workflow) == nil { throw Self.typeUnknown(number, type: item.type, in: workflow) }
         return try reviewed(at: (item, file, text, doc), in: workflow)
     }
 

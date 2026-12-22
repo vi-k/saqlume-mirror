@@ -1,0 +1,5 @@
+# "Take out of X" takes the task out of every release it is in, a closed one too, not out of X alone (task 420).
+in: TakeOut
+property: ClosedReleaseIsFrozen
+-     /\ release' = [release EXCEPT ![t] = @ \ {from}]
++     /\ release' = [release EXCEPT ![t] = {}]

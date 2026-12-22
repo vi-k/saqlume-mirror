@@ -216,6 +216,22 @@ final class LidHoldRuleTests: XCTestCase {
         }
     }
 
+    /// Linux, task 113: what the holder said of the release reaches the
+    /// reason, so the sentence can say whether the laptop will sleep.
+    func testTheReleaseCarriesWhetherTheMachineSleeps() throws {
+        let at = Date(timeIntervalSince1970: 1_777_000_000)
+        for sleeps in [true, false, nil] as [Bool?] {
+            let lid = released(by: .timeLimit)
+            let input = LidHoldRuleInput(
+                isHoldingLid: lid.isHoldingLid, refusal: lid.refusal, lidIsClosed: true,
+                battery: lid.battery, closedLidFor: lid.closedLidFor, lidTimeLimit: lid.lidTimeLimit,
+                releaseSleeps: sleeps)
+            let engine = RuleEngine(rules: [DefaultRules.lidHoldEnding])
+            let transitions = engine.evaluate(input: try self.input(at: at, lidHold: input), at: at)
+            XCTAssertEqual(transitions.first?.reason?.sleeps, sleeps)
+        }
+    }
+
     /// One story told twice rather than two incidents: the warning that the charge
     /// was going becomes the alarm that it went.
     func testTheWarningBecomesTheAlarmWhenTheValveActuallyOpens() throws {

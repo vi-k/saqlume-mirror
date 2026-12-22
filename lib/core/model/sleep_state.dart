@@ -55,6 +55,8 @@ class SleepState {
     this.lidHoldFirmness,
     this.releasePending = false,
     this.lastError,
+    this.lidPresent,
+    this.lidReleaseSleeps,
   });
 
   final bool isPreventingSystemSleep;
@@ -78,6 +80,15 @@ class SleepState {
   /// it names a system call rather than anything the owner chose.
   final String? lastError;
 
+  /// Whether this machine has a lid there is a hold for (Linux, task 113):
+  /// a lid UPower watches and Plasma's power management to act on it.
+  /// `null` from a Mac's helper, which does not say, and from an older one.
+  final bool? lidPresent;
+
+  /// Whether the last release under a shut lid put the machine to sleep
+  /// (Linux, task 113); `null` with none, and from a Mac's helper.
+  final bool? lidReleaseSleeps;
+
   /// An absent key reads as a helper that predates the lid, and one of those
   /// holds nothing.
   factory SleepState.fromJson(Map<String, Object?> json) => SleepState(
@@ -90,6 +101,8 @@ class SleepState {
       final String value when value.isNotEmpty => value,
       _ => null,
     },
+    lidPresent: json['lid_present'] as bool?,
+    lidReleaseSleeps: json['lid_release_sleeps'] as bool?,
   );
 
   static LidRefusal? _refusal(Object? value) => switch (value) {
@@ -117,7 +130,9 @@ class SleepState {
       other.lidRefusal == lidRefusal &&
       other.lidHoldFirmness == lidHoldFirmness &&
       other.releasePending == releasePending &&
-      other.lastError == lastError;
+      other.lastError == lastError &&
+      other.lidPresent == lidPresent &&
+      other.lidReleaseSleeps == lidReleaseSleeps;
 
   @override
   int get hashCode => Object.hash(
@@ -127,5 +142,7 @@ class SleepState {
     lidHoldFirmness,
     releasePending,
     lastError,
+    lidPresent,
+    lidReleaseSleeps,
   );
 }

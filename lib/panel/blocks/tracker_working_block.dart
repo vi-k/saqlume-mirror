@@ -13,6 +13,7 @@ import '../../tracker/tracker_model.dart';
 import '../../tracker/tracker_row_entries.dart';
 import '../../tracker/tracker_rows.dart';
 import '../../tracker/tracker_sessions.dart' show trackerHeardLive;
+import '../../tracker/tracker_type_dialog.dart';
 import '../../tracker/tracker_workflow_view.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart';
@@ -239,6 +240,33 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
                   : null,
             ),
             child: Text(words.todoTrackerWorkflow),
+          ),
+          // A type of task of the project's own (task 424): a project with
+          // no type at all has it too, so its first type is made here.
+          MenuItemButton(
+            key: const Key('todo-tracker-new-type'),
+            style: panelMenuItemStyle(theme),
+            overflowAxis: inCardOverflow,
+            onPressed: acted(
+              const Act(OwnerAction.workflowPress, what: ActOf.newType),
+              tracker.connected
+                  ? () {
+                      widget.onCloseCard?.call();
+                      unawaited(
+                        showTrackerNewTypeDialog(
+                          context,
+                          workflow: tracker.list(project)?.workflow,
+                          access: TrackerTypeAccess.of(
+                            tracker,
+                            project,
+                            editFile: links.editFile,
+                          ),
+                        ),
+                      );
+                    }
+                  : null,
+            ),
+            child: Text(words.trackerTypeNewMenu),
           ),
         ],
       ),

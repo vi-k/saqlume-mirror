@@ -16,6 +16,8 @@ enum SystemServices {
     static func keychainClient() -> any KeychainAccessing { SystemKeychainClient() }
     static func thermalLevel() -> ThermalLevel { ThermalMonitor().currentState() }
     static func battery() -> BatteryReading? { IOPSBatteryProvider().read() }
+    /// The power sources answer for a battery whole or not at all.
+    static func batteryUnreadable() -> Bool { false }
     static func lowPowerMode() -> Bool? { ProcessInfo.processInfo.isLowPowerModeEnabled }
     static func clamshellState() -> any ClamshellStateReading { IOKitClamshellState() }
     static func displaySleep() -> any DisplaySleepManaging { MacDisplaySleepManager() }

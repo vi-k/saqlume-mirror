@@ -1,5 +1,9 @@
-# The return from the archive takes the task out of a closed release too: the design keeps the number.
+# The return from the archive takes the task out of its closed releases too: the design keeps the number; without ClosedReleaseIsFrozen, which catches it on the same step (task 420).
 in: Reopen
 property: ReopenLeavesAnOpenRelease
--     /\ release' = IF InOpen(t)
-+     /\ release' = IF release[t] # None
+without: ClosedReleaseIsFrozen
+-     /\ LeaveOpen(t)
++     /\ release' = [release EXCEPT ![t] = {}]
++     /\ accepted' = [x \in Releases |-> IF x \in OpenOf(t) THEN "none" ELSE accepted[x]]
++     /\ pressed' = [x \in Releases |-> IF x \in release[t] /\ IsOpen(x) THEN None ELSE pressed[x]]
++     /\ handed' = [x \in Releases |-> IF x \in OpenOf(t) THEN None ELSE handed[x]]

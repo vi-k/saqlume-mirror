@@ -1575,6 +1575,7 @@ extension TrackerDesk {
             release: ownCycle ? nil : item.release, path: item.folder,
             created: item.created, closed: item.closed, commit: commit)
         row.type = ownCycle ? nil : item.type
+        if !ownCycle { row.alsoIn = item.alsoIn ?? [] }
         row.tags = item.tags
         row.cycle = cycle
         row.stage = item.stage
@@ -1779,7 +1780,7 @@ extension TrackerDesk {
             throw error
         }
         current = scanned()
-        if let left { try withdrawAcceptance(release: left, moved: number, cause: .reopened) }
+        for release in left { try withdrawAcceptance(release: release, moved: number, cause: .reopened) }
     }
 
     /// The row's folder in its commit, unpacked into `temp`
@@ -1815,10 +1816,10 @@ extension TrackerDesk {
 
     /// The header open again: a task's status open, no `closed` and no
     /// holder, the order given; the feed says who reopened it. A task's
-    /// release is its row's in the index, which a move in the archive edits
-    /// and the snapshot does not know: it goes when it is open (answered,
-    /// the release it left), and a closed one stays.
-    private func reopenHeader(of row: TrackerArchiveRow, in folder: String, order: Int) throws -> Int? {
+    /// releases are its row's in the index, which a move in the archive
+    /// edits and the snapshot does not know: the open ones go (answered, the
+    /// releases it left), and the closed ones stay (task 420).
+    private func reopenHeader(of row: TrackerArchiveRow, in folder: String, order: Int) throws -> [Int] {
         let file = folder + "/"
             + (row.kind == .epic ? "epic.md" : row.kind == .routine ? RoutineFormat.file(in: absolute(folder)) : "task.md")
         let text = try read(file)
@@ -1870,14 +1871,10 @@ extension TrackerDesk {
             ]
                 .contains($0.key)
         }
-        var left: Int?
+        var left: [Int] = []
         if row.kind == .task {
-            if let release = row.release, openRelease(release) == nil {
-                doc.set("release", String(release))
-            } else {
-                doc.header.removeAll { $0.key == "release" }
-                left = row.release
-            }
+            left = row.releases.filter { openRelease($0) != nil }
+            doc.setReleases(row.releases.filter { openRelease($0) == nil })
         }
         doc.set("order", String(order))
         if row.kind == .task { reopenStart(of: row, in: &doc) }
@@ -2008,8 +2005,9 @@ extension TrackerDesk {
         // its acceptance or handing over no longer holds (task 290).
         var seen = Set<Int>()
         for row in archive.rows where row.kind == .task && gone.contains(row.number) {
-            guard let release = row.release, seen.insert(release).inserted else { continue }
-            try withdrawAcceptance(release: release, moved: row.number, cause: .forgotten)
+            for release in row.releases where seen.insert(release).inserted {
+                try withdrawAcceptance(release: release, moved: row.number, cause: .forgotten)
+            }
         }
     }
 

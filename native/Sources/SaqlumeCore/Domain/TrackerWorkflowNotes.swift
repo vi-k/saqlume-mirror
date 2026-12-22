@@ -91,6 +91,13 @@ enum TrackerWorkflowNotes {
         case add, drop, dismiss
     }
 
+    /// The file a stage's notes stand in: a workflow file, its stages under
+    /// the task heading; or a type's own file (task 424), every `##` under
+    /// its one `#` heading a stage of its cycle.
+    enum Kind: Equatable, Sendable {
+        case workflow, type
+    }
+
     /// The most rules a stage keeps.
     static let maximum = 10
     /// The longest rule, in characters, as a reason to pass a stage over.
@@ -126,8 +133,8 @@ enum TrackerWorkflowNotes {
     /// The rules and the let-go returns of [stage]'s sections of the task
     /// cycle in [file]; none without one. A rule counts where a session
     /// reads it: one inside a comment is none.
-    static func marks(in file: String, stage: TrackerStage) -> Marks {
-        let place = Place(file, stage: stage)
+    static func marks(in file: String, stage: TrackerStage, kind: Kind = .workflow) -> Marks {
+        let place = Place(file, stage: stage, kind: kind)
         var marks = Marks()
         for section in place.sections {
             for index in section {
@@ -141,19 +148,27 @@ enum TrackerWorkflowNotes {
         return marks
     }
 
+    /// Whether [file] has a section of [stage] in its task cycle, a type's
+    /// file in its own: where a rule of the stage stands without a section
+    /// made for it (task 424).
+    static func hasSection(of stage: TrackerStage, in file: String, kind: Kind = .workflow) -> Bool {
+        !Place(file, stage: stage, kind: kind).sections.isEmpty
+    }
+
     /// [file] with [text] as a new rule of [stage], made of return [key] at
     /// [added], the feed having returns [seen] to the stage in that minute:
     /// last under the stage's notes heading, which is made at the
     /// section's end when there is none; in an addition with no section of
-    /// the stage, a section is made at the end of the task cycle. A stage
+    /// the stage, a section is made at the end of the task cycle, of a
+    /// type's file at its end. A stage
     /// with [maximum] rules takes none more (`stageNotesFull`), a return
     /// that is a rule or let go is not made one (`workflowChanged`).
     static func adding(
         _ text: String, key: Key, added: String, seen: Set<Key> = [], stage: TrackerStage, to file: String,
-        language: AppLanguage.Resolved
+        kind: Kind = .workflow, language: AppLanguage.Resolved
     ) throws -> String {
         let note = try note(text)
-        let marks = marks(in: file, stage: stage)
+        let marks = marks(in: file, stage: stage, kind: kind)
         if marks.knows(key) { throw TrackerRefusal.workflowChanged }
         if marks.rules.count >= maximum { throw TrackerRefusal.stageNotesFull(stage.id) }
         let saw = seen.sorted { ($0.task, $0.nth) < ($1.task, $1.nth) }
@@ -161,15 +176,15 @@ enum TrackerWorkflowNotes {
         let line =
             "- \(note) <!-- rule #\(key.task) \(key.spelled), added \(added)"
             + (saw.isEmpty ? "" : ", seen " + saw.joined(separator: " ")) + " -->"
-        return try inserting(line, stage: stage, into: file, language: language, under: true)
+        return try inserting(line, stage: stage, into: file, kind: kind, language: language, under: true)
     }
 
     /// [file] with the rule of return [key] taken out of [stage]'s section,
     /// and the return let go in its place, so it is not offered again. A
     /// notes heading left with nothing under it goes too; returns let go on
     /// the rule's line stay let go. No such rule is `workflowChanged`.
-    static func dropping(_ key: Key, stage: TrackerStage, from file: String) throws -> String {
-        let place = Place(file, stage: stage)
+    static func dropping(_ key: Key, stage: TrackerStage, from file: String, kind: Kind = .workflow) throws -> String {
+        let place = Place(file, stage: stage, kind: kind)
         var found: (number: Int, index: Int)?
         for (number, section) in place.sections.enumerated() where found == nil {
             if let index = section.first(where: {
@@ -182,7 +197,7 @@ enum TrackerWorkflowNotes {
         var lines = place.lines
         let others = dismissed(lines[index])
         lines.remove(at: index)
-        var left = Place(place.closed(lines), stage: stage)
+        var left = Place(place.closed(lines), stage: stage, kind: kind)
         if number < left.sections.count, let heading = left.notesHeading(in: left.sections[number]) {
             let block = left.notesBlock(from: heading, in: left.sections[number])
             if !((heading + 1)..<block.upperBound).contains(where: { left.visible($0) }) {
@@ -196,7 +211,7 @@ enum TrackerWorkflowNotes {
         }
         var text = left.text
         for other in others + [key] {
-            text = try dismissing(other, stage: stage, in: text, language: .en)
+            text = try dismissing(other, stage: stage, in: text, kind: kind, language: .en)
         }
         return text
     }
@@ -205,11 +220,11 @@ enum TrackerWorkflowNotes {
     /// the notes, or at the section's end. A return let go or made a rule
     /// already leaves the file as it is.
     static func dismissing(
-        _ key: Key, stage: TrackerStage, in file: String, language: AppLanguage.Resolved
+        _ key: Key, stage: TrackerStage, in file: String, kind: Kind = .workflow, language: AppLanguage.Resolved
     ) throws -> String {
-        if marks(in: file, stage: stage).knows(key) { return file }
+        if marks(in: file, stage: stage, kind: kind).knows(key) { return file }
         return try inserting(
-            dismissedMark(key), stage: stage, into: file, language: language, under: false)
+            dismissedMark(key), stage: stage, into: file, kind: kind, language: language, under: false)
     }
 
     // MARK: - Lines
@@ -279,10 +294,10 @@ enum TrackerWorkflowNotes {
     /// [line] put into [stage]'s section: last under its notes heading, or,
     /// with none, [under] a new one at the section's end, else at the end.
     private static func inserting(
-        _ line: String, stage: TrackerStage, into file: String, language: AppLanguage.Resolved,
+        _ line: String, stage: TrackerStage, into file: String, kind: Kind, language: AppLanguage.Resolved,
         under: Bool
     ) throws -> String {
-        var place = Place(file, stage: stage)
+        var place = Place(file, stage: stage, kind: kind)
         let notes = "### " + heading(language)
         // A rule goes after the last line a session reads, ahead of the
         // marks of returns let go; such a mark, after the last line of all.
@@ -315,7 +330,8 @@ enum TrackerWorkflowNotes {
 
     /// Where [stage] stands in a file's lines: its sections of the task
     /// cycle found as an addition finds them — by its key when the heading
-    /// has one, else by name, then by the key the name gives.
+    /// has one, else by name, then by the key the name gives. In a type's
+    /// file the cycle is the whole file: its `#` heading is the type's.
     private struct Place {
         var lines: [String]
         /// Each line as a session reads it, nil in a code block
@@ -324,7 +340,8 @@ enum TrackerWorkflowNotes {
         /// The stage's sections, each its lines after its heading up to the
         /// next heading, in order.
         let sections: [Range<Int>]
-        /// The task cycle's lines after its heading, up to the next cycle.
+        /// The task cycle's lines after its heading, up to the next cycle;
+        /// a type's file whole.
         let taskCycle: Range<Int>?
         let extends: Bool
         /// The code block left open to the file's end
@@ -342,7 +359,7 @@ enum TrackerWorkflowNotes {
         /// `replace`, may cover what an earlier one says.
         var section: Range<Int>? { sections.last }
 
-        init(_ file: String, stage: TrackerStage) {
+        init(_ file: String, stage: TrackerStage, kind: Kind) {
             lineBreak = file.contains("\r\n") ? "\r\n" : "\n"
             let text = file.replacingOccurrences(of: "\r\n", with: "\n")
             var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -354,14 +371,16 @@ enum TrackerWorkflowNotes {
             openFence = scan.openFence
             keptOpeners = scan.keptOpeners
             commentOpen = scan.commentOpen
-            extends = scan.mark == .extends
+            if case .extends = scan.mark { extends = true } else { extends = false }
             let quiet: TrackerWorkflowReading.Warn = { _, _ in }
             var sections: [Range<Int>] = []
-            var cycle: Range<Int>?
-            var inTasks = false
+            var cycle: Range<Int>? = kind == .type ? 0..<lines.count : nil
+            var inTasks = kind == .type
             for (place, heading) in scan.headings.enumerated() {
                 let start = heading.line  // the line after the heading, 0-based
                 let end = scan.headings[(place + 1)...].first.map { $0.line - 1 } ?? lines.count
+                // A type's one `#` is its name; its parse refuses another.
+                if heading.level == 1, kind == .type { continue }
                 if heading.level == 1 {
                     inTasks = TrackerWorkflowReading.cycle(heading, warn: quiet)?.kind == .task
                     if inTasks, cycle == nil {

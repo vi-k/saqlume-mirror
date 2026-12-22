@@ -1018,13 +1018,14 @@ enum DefaultRules {
     /// The alarm each way of losing the hold gets, and nothing for the ways that
     /// are not losses: `notEnabled` is the owner not asking for a hold, `noAgents`
     /// is nothing to hold it for, and `unsupported` is a machine that never could.
-    private static func lidReleaseReason(_ refusal: LidRefusal) -> RuleReason? {
-        switch refusal {
+    private static func lidReleaseReason(_ refusal: LidRefusal, sleeps: Bool?) -> RuleReason? {
+        let code: RuleReasonCode? = switch refusal {
         case .battery: .lidHoldReleasedOnBattery
         case .thermal: .lidHoldReleasedOnHeat
         case .timeLimit: .lidHoldReleasedOnTime
         case .notEnabled, .noAgents, .unsupported: nil
         }
+        return code.map { RuleReason.lidHoldReleased($0, sleeps: sleeps) }
     }
 
     /// How far back up through the band the charge must climb before the incident
@@ -1099,7 +1100,7 @@ enum DefaultRules {
         if lid.lidIsClosed,
            !lid.isHoldingLid,
            let refusal = lid.refusal,
-           let released = lidReleaseReason(refusal) {
+           let released = lidReleaseReason(refusal, sleeps: lid.releaseSleeps) {
             return [RuleObservation(
                 targetIdentity: hostTarget,
                 observedAt: observedAt,
@@ -1459,7 +1460,8 @@ enum DefaultRules {
     ///
     /// Quiet while the lid is shut: then the lid is held and `lid_hold_ending`
     /// speaks about the charge, at marks of its own above the one the hold is
-    /// let go at, or the lid is not held and the Mac is going to sleep.
+    /// let go at, or the lid is not held and the Mac is going to sleep. A
+    /// Linux laptop Plasma leaves awake under its lid is warned of (task 113).
     static let batteryLow = RuleDefinition(
         id: "battery_low",
         duration: 0,
@@ -1481,7 +1483,7 @@ enum DefaultRules {
         // not answer, or a cycle that never read it. `clear` would call an open
         // incident recovered on nothing.
         guard let lid = input.lidHold, let battery = lid.battery else { return [] }
-        if lid.lidIsClosed { return [] }
+        if lid.lidIsClosed, lid.isHoldingLid || lid.closedLidSleeps { return [] }
         let observedAt = hostObservationDate(input, override: dateOverride)
         let charge = [RuleMeasurement(
             subject: .batteryCharge,

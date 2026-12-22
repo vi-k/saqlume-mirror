@@ -132,10 +132,10 @@ struct TrackerState {
     /// How many times `workflowStamp` changed since the helper started: the
     /// snapshot's `trackerWorkflowMark`.
     var workflowMark = 0
-    /// The file each watched tracker's `.tracker/workflow.md` leads to, by
-    /// project, as the last look saw it (`noticeProjectWorkflowChanges`);
-    /// a desk absent before its first look.
-    var projectWorkflowStamps: [String: [Int64]?] = [:]
+    /// The file each watched tracker's `.tracker/workflow.md` leads to and
+    /// its folder of types, by project, as the last look saw them
+    /// (`noticeProjectWorkflowChanges`); a desk absent before its first look.
+    var projectWorkflowStamps: [String: TrackerProjectWorkflowStamp] = [:]
     /// Where a test steps in just before the desk applies the owner's
     /// change, as a session's call the daemon takes meanwhile would.
     /// Production leaves it nil.
@@ -218,11 +218,21 @@ struct TrackerOfferKey: Hashable, Sendable {
 
 /// What of the workflow that applies lies outside every project's folder,
 /// where no watch of a tracker hears it change: the owner's own file (its
-/// size, modification time and inode; nil when there is none) and the
-/// language the standard is read in.
+/// size, modification time and inode; nil when there is none), the owner's
+/// folder of types beside it, each file and icon of it so (task 424,
+/// `TrackerScan.folderFingerprint`), and the language the standard is read
+/// in.
 struct TrackerWorkflowStamp: Equatable, Sendable {
     let userFile: [Int64]?
+    let userTypes: [String: [Int64]]?
     let language: AppLanguage.Resolved
+}
+
+/// What of a project's workflow its tracker's watch may not hear: the file
+/// `.tracker/workflow.md` leads to, and its folder of types (task 424).
+struct TrackerProjectWorkflowStamp: Equatable, Sendable {
+    let workflowFile: [Int64]?
+    let typesFiles: [String: [Int64]]?
 }
 
 /// Why a tracker route was refused before any desk saw it.
@@ -668,6 +678,10 @@ extension LiveHelperDaemon {
         ]
         // The keys of task 82, as the file has them: absent from an old row.
         if let type = row.type { object["type"] = .string(type.rawValue) }
+        // Task 420's: absent from a row of one release or of none; every
+        // one of a task in some, beside the first.
+        if !row.alsoIn.isEmpty { object["also_in"] = .array(row.alsoIn.map { .number(Double($0)) }) }
+        if !row.releases.isEmpty { object["releases"] = .array(row.releases.map { .number(Double($0)) }) }
         if !row.tags.isEmpty { object["tags"] = .array(row.tags.map(JSONValue.string)) }
         if let cycle = row.cycle {
             object["cycle"] = .array(
@@ -817,6 +831,8 @@ extension LiveHelperDaemon {
             // and how many the archive keeps.
             "routines": .array(listed.routines.sorted.map(Self.routineRow)),
             "routines_closed": .number(Double(listed.routineArchive?.rows.count ?? 0)),
+            // The keys add_task and set_type take (task 424).
+            "types": Self.sessionTypes(trackerWorkflow(project: project)),
         ]
         if let caller { payload["you"] = .string(caller.holder) }
         return HelperRouteResponse(type: "tracker_overview", payload: payload)
@@ -963,9 +979,9 @@ extension LiveHelperDaemon {
         payload["notes"] = notes
         payload.merge(Self.stageFields(of: view.item, by: workflow)) { $1 }
         // A live task outranks a row of the same number, as on the desk.
-        let live = index.items.filter { !$0.isEpic && !$0.isRelease && $0.release == number }
+        let live = index.items.filter { !$0.isEpic && !$0.isRelease && $0.releases.contains(number) }
         let rows = (index.archive?.rows ?? []).filter {
-            $0.kind == .task && $0.release == number && index.item($0.number) == nil
+            $0.kind == .task && $0.releases.contains(number) && index.item($0.number) == nil
         }
         let members = (live.map { ($0.number, $0.title) } + rows.map { ($0.number, $0.title) })
             .sorted { $0.0 < $1.0 }
@@ -1032,7 +1048,7 @@ extension LiveHelperDaemon {
     /// decision at a time, and its holder told of it (tasks 167 and 267).
     static func decided(by change: TrackerChange) -> (number: Int, offer: Int, state: TrackerOfferState)? {
         switch change {
-        case let .decideOffer(number, offer, decision, _, _): (number, offer, decision)
+        case let .decideOffer(number, offer, decision, _, _, _): (number, offer, decision)
         case let .answerQuestion(number, offer, _): (number, offer, .answered)
         default: nil
         }
@@ -1413,6 +1429,8 @@ extension LiveHelperDaemon {
         fields["stamp"] = nil
         fields["session"] = item.session.map(JSONValue.string) ?? .null
         fields["mode"] = .string((mode ?? item.mode).rawValue)
+        // Every release a task is in (task 420), beside its first.
+        if !item.releases.isEmpty { fields["releases"] = .array(item.releases.map { .number(Double($0)) }) }
         return fields
     }
 
@@ -1433,6 +1451,11 @@ extension LiveHelperDaemon {
     /// and ahead when it is dropped. An archived item passes [went], the
     /// cycle its row keeps, when it has one: the stages it went by, which the
     /// window draws too, whatever the workflow or its type says today.
+    /// A task goes by its type's cycle (task 424): with the texts its
+    /// `first_thing` has the type's intro after the workflow's through an
+    /// empty line, and one whose type gives no cycle has no stages and
+    /// `type_problem`, the words its stages are refused with
+    /// (`tracker_type_unknown`).
     static func stageFields(
         of item: TrackerItem, by choice: TrackerWorkflowChoice, texts: Bool = true,
         went: [TrackerArchiveStage]? = nil
@@ -1484,7 +1507,20 @@ extension LiveHelperDaemon {
         let text = current.flatMap { cycle?.stage($0)?.text }
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         fields["stage_text"] = text.map(JSONValue.string) ?? .null
-        let first = choice.workflow.firstThing.trimmingCharacters(in: .whitespacesAndNewlines)
+        let kind = TrackerDesk.kind(of: item)
+        // A task with no cycle says why, in the words its stages are
+        // refused with (task 424).
+        if kind == .task, went == nil, cycle == nil {
+            fields["type_problem"] = .string(
+                TrackerDesk.typeUnknown(item.number, type: item.type, in: choice).routeFailureMessage)
+        }
+        // The intro of the task's type after the workflow's (task 424).
+        let common = choice.workflow.firstThing.trimmingCharacters(in: .whitespacesAndNewlines)
+        let intro =
+            kind == .task
+            ? (TrackerDesk.typeChoice(of: item.type, in: choice)?.intro ?? "").trimmingCharacters(
+                in: .whitespacesAndNewlines) : ""
+        let first = [common, intro].filter { !$0.isEmpty }.joined(separator: "\n\n")
         if let current, at == nil {
             fields["first_thing"] = .string(
                 "Stage \(current) is no longer in the workflow: set_stage onto any of its stages, "
@@ -1668,7 +1704,7 @@ extension LiveHelperDaemon {
                 holder: holder, process: Self.rowProcess(process, among: sessionRegistry.sessions()))
         }
         var madeElsewhere: (task: Int, project: String)?
-        if case let .decideOffer(number, offer, .task, nil, nil) = change {
+        if case let .decideOffer(number, offer, .task, nil, nil, _) = change {
             let found = try await desk.openOffer(number: number, offer: offer)
             if let into = found.project {
                 let made = try await makeOfferedTask(found, of: number, from: deskProject, into: into)
@@ -1700,7 +1736,7 @@ extension LiveHelperDaemon {
             if case let .releaseHolder(holder, _) = change {
                 tellTheLeads(ofTasksReleasedFrom: holder, before: before, after: standing)
             }
-            if let madeElsewhere, case let .decideOffer(number, offer, _, _, _) = change {
+            if let madeElsewhere, case let .decideOffer(number, offer, _, _, _, _) = change {
                 await noteUndecidedOffer(
                     offer, of: number, in: deskProject, madeElsewhere, desk: desk, because: error)
             }
@@ -1853,7 +1889,7 @@ extension LiveHelperDaemon {
             payload["made"] = .string(key)
         // The task the owner's "a task for later" made, and its project when
         // it is another one: the window opens its tab (task 167).
-        case let .decideOffer(_, _, .task, task, other):
+        case let .decideOffer(_, _, .task, task, other, _):
             if let made = task ?? index.lastNumber { payload["task"] = .number(Double(made)) }
             // The answer's `project` is the list's own; another project's
             // path goes by a key of its own.
@@ -1885,7 +1921,8 @@ extension LiveHelperDaemon {
         let written = try await desk.applyingForAgent(
             .offeredTask(
                 title: offer.title, body: offer.taskBody(trackerLanguage()()),
-                note: .addedFromOffer(offer.number, of: number, project: project)),
+                note: .addedFromOffer(offer.number, of: number, project: project),
+                workflow: trackerWorkflow(project: target)),
             number: nil)
         await noteTrackerRevision(project: written.index.project, revision: written.revision)
         return (written.item.number, written.index.project)
@@ -2001,36 +2038,35 @@ extension LiveHelperDaemon {
         }
     }
 
-    /// Who is to hear that a session [who] moved task [number] from release
-    /// [from] into release [to], nil for none, between [before] and [after]
-    /// (task 419): the task's live holder and the live leads of both
-    /// releases, each once and never [mover]. A done task in the archive
-    /// has no holder.
+    /// Who is to hear that a session [who] moved task [number] from the
+    /// releases [from] into the releases [to], between [before] and [after]
+    /// (task 419; several, task 420): the task's live holder and the live
+    /// leads of each release it left or went into, each once and never
+    /// [mover]. A done task in the archive has no holder.
     func trackerReleaseMoveNotes(
-        of number: Int, from: Int?, to: Int?, before: TrackerIndex, after: TrackerIndex, by who: String,
+        of number: Int, from: [Int], to: [Int], before: TrackerIndex, after: TrackerIndex, by who: String,
         mover: LeaseHolder?, moverProcess: ProcessIdentity? = nil
     ) -> [(holder: LeaseHolder, text: String, process: ProcessIdentity?)] {
-        guard from != to else { return [] }
+        let left = from.filter { !to.contains($0) }, went = to.filter { !from.contains($0) }
+        guard !left.isEmpty || !went.isEmpty else { return [] }
         func live(_ item: TrackerItem?) -> (holder: LeaseHolder, process: ProcessIdentity?)? {
             guard let value = item?.session, let holder = Self.trackerHolder(value), trackerLive(holder)
             else { return nil }
             return (holder, item?.sessionProcess)
         }
-        func release(_ release: Int, in index: TrackerIndex) -> String {
-            "release \(release) \"\(index.item(release)?.title ?? "")\""
+        func releases(_ numbers: [Int], in index: TrackerIndex) -> String {
+            (numbers.count == 1 ? "release " : "releases ")
+                + numbers.map { "\($0) \"\(index.item($0)?.title ?? "")\"" }.joined(separator: ", ")
         }
         let way: String
-        switch (from, to) {
-        case let (from?, to?): way = "from \(release(from, in: before)) into \(release(to, in: after))"
-        case let (nil, to?): way = "into \(release(to, in: after))"
-        case let (from?, nil): way = "out of \(release(from, in: before))"
-        case (nil, nil): return []
+        switch (left.isEmpty, went.isEmpty) {
+        case (false, false): way = "from \(releases(left, in: before)) into \(releases(went, in: after))"
+        case (true, _): way = "into \(releases(went, in: after))"
+        case (false, true): way = "out of \(releases(left, in: before))"
         }
         let title = after.item(number)?.title ?? after.archive?.row(number)?.title ?? ""
         let text = "Saqlume: \(who) moved task \(number) \"\(title)\" \(way)."
-        let leads = [
-            live(after.item(number)), from.flatMap { live(before.item($0)) }, to.flatMap { live(after.item($0)) },
-        ]
+        let leads = [live(after.item(number))] + left.map { live(before.item($0)) } + went.map { live(after.item($0)) }
         return trackerHearers(leads.compactMap { $0 }, mover: mover, moverProcess: moverProcess).map {
             ($0.holder, text, $0.process)
         }
@@ -2178,8 +2214,10 @@ extension LiveHelperDaemon {
         // Whether releases are on is the project's workflow's to say.
         case let .newRelease(title, nil, by):
             .newRelease(title: title, workflow: trackerWorkflow(project: project), by: by)
-        case let .moveToRelease(number, release, nil, by):
-            .moveToRelease(number: number, release: release, workflow: trackerWorkflow(project: project), by: by)
+        case let .moveToRelease(number, release, nil, by, from, add):
+            .moveToRelease(
+                number: number, release: release, workflow: trackerWorkflow(project: project), by: by, from: from,
+                add: add)
         case let .setFoundIn(number, release, nil):
             .setFoundIn(number: number, release: release, workflow: trackerWorkflow(project: project))
         case let .retitleRelease(number, title, nil):
@@ -2197,6 +2235,20 @@ extension LiveHelperDaemon {
             .reply(
                 number: number, text: text, images: images, entry: entry, at: at, author: author,
                 files: files, workflow: trackerWorkflow(project: project))
+        // A new task's type and a type set are of the project's list (task
+        // 424).
+        case let .addTask(epic, title, body, after, slug, tags, type, deferred, nil):
+            .addTask(
+                epic: epic, title: title, body: body, after: after, slug: slug, tags: tags, type: type,
+                deferred: deferred, workflow: trackerWorkflow(project: project))
+        case let .setType(number, type, nil):
+            .setType(number: number, type: type, workflow: trackerWorkflow(project: project))
+        case let .decideOffer(number, offer, decision, task, other, nil):
+            .decideOffer(
+                number: number, offer: offer, decision: decision, task: task, project: other,
+                workflow: trackerWorkflow(project: project))
+        case let .importTodo(epics, tasks, nil):
+            .importTodo(epics: epics, tasks: tasks, workflow: trackerWorkflow(project: project))
         default:
             change
         }
@@ -2444,12 +2496,12 @@ extension LiveHelperDaemon {
         switch change {
         case let .comment(number, _, _, _, _), let .reply(number, _, _, _, _, _, _, _),
             let .setStatus(number, _, _, _), let .setMode(number, _, _), let .setWaits(number, _),
-            let .decideOffer(number, _, _, _, _), let .answerQuestion(number, _, _),
+            let .decideOffer(number, _, _, _, _, _), let .answerQuestion(number, _, _),
             let .deleteEntry(number, _, _, _), let .remove(number, _, _), let .reopen(number):
             number
         case let .letGo(epic):
             epic
-        case let .addTask(epic, _, _, _, _, _, _, _):
+        case let .addTask(epic, _, _, _, _, _, _, _, _):
             epic
         default:
             nil
@@ -2580,7 +2632,7 @@ extension LiveHelperDaemon {
                     + ($0.waits.count == 1 ? "that task closes" : "they all close")
                     + " or the owner lifts the wait."
             }
-        case let .decideOffer(number, offer, decision, task, project):
+        case let .decideOffer(number, offer, decision, task, project, _):
             // Its holder, or the epic's lead, hears every decision: a fix is
             // its work before the item closes (task 167), and a task for
             // later or a drop lets the item close, which a session that
@@ -2664,7 +2716,7 @@ extension LiveHelperDaemon {
             guard let item = after.item(number), let holder = recipient(number, in: after)
             else { return nil }
             return (holder.holder, "Saqlume: the owner reopened \(label(item)).", holder.process)
-        case let .addTask(epic, _, _, _, _, _, _, deferred):
+        case let .addTask(epic, _, _, _, _, _, _, deferred, _):
             // The new task is the newest number; it has no holder of its own.
             // A deferred one is the lead's to know of, not to take (task 76).
             let known = Set(before.items.map(\.number))
@@ -2914,22 +2966,53 @@ extension LiveHelperDaemon {
     /// a task's stages by its type (task 104). A gate has `accept`, the
     /// phrase that accepts it in [language] without a number (task 256):
     /// the window's line under «Accept stage» names it.
+    ///
+    /// `types` are the project's task types (task 424,
+    /// `TrackerWorkflowChoice.types`): each with its key, its name in
+    /// [language], its sign as the heading names it (`sign`, null for the
+    /// default), its own icon's path and stamp when it passed, its colour,
+    /// whether a task may be given it (`offered`), why it does not apply
+    /// (`problem`) and its cycle built, null when it does not apply. Its
+    /// `base` is what the top file of it lies over (`typeBase`), and its
+    /// `inherited` the look it would take were «Sign and colour…» to take
+    /// the tags off its file (`typeInherited`), for the window to draw what
+    /// «As the base's» gives.
+    /// `default_type` is the first type of the choice, null with none. The
+    /// task cycle stays the feature's, null when the feature does not
+    /// apply, for the window of before.
     static func workflowSummary(_ choice: TrackerWorkflowChoice, language: AppLanguage.Resolved = .en) -> JSONValue {
-        func stages(_ kind: TrackerCycleKind) -> JSONValue {
-            let cycle = choice.workflow.cycles[kind]
-            return .array(
-                (cycle?.stages ?? []).map { stage in
+        func marks(_ cycle: TrackerCycle, kind: TrackerCycleKind, except: Bool) -> JSONValue {
+            .array(
+                cycle.stages.map { stage in
                     var marks = stageMarks(stage)
                     if stage.gate {
                         let gate = TrackerAcceptance.Gate(stage.id, of: cycle, kind: kind)
                         marks["accept"] = .string(TrackerAcceptance.phrase(gate: gate, language: language))
                     }
-                    let except = TrackerTaskType.allCases.filter(stage.except.contains)
-                    if kind == .task, !except.isEmpty {
-                        marks["except"] = .array(except.map { .string($0.rawValue) })
+                    let left = TrackerTypeKey.ordered(stage.except)
+                    if except, !left.isEmpty {
+                        marks["except"] = .array(left.map { .string($0.rawValue) })
                     }
                     return .object(marks)
                 })
+        }
+        func stages(_ kind: TrackerCycleKind) -> JSONValue {
+            guard let cycle = choice.workflow.cycles[kind] else { return kind == .task ? .null : .array([]) }
+            return marks(cycle, kind: kind, except: kind == .task)
+        }
+        let types: [JSONValue] = choice.types.map { type in
+            .object([
+                "key": .string(type.key.rawValue),
+                "name": .string(type.name),
+                "sign": type.signWord.map(JSONValue.string) ?? .null,
+                "icon": type.icon.map(iconSummary) ?? .null,
+                "colour": .string(type.colour),
+                "base": typeBase(type),
+                "inherited": typeInherited(type),
+                "offered": .bool(type.offered),
+                "problem": type.problem.map(JSONValue.string) ?? .null,
+                "cycle": type.cycle.map { marks($0, kind: .task, except: false) } ?? .null,
+            ])
         }
         let problems: [JSONValue] = choice.files.compactMap { file in
             guard let problem = file.problem else { return nil }
@@ -2947,7 +3030,60 @@ extension LiveHelperDaemon {
             // Whether releases accumulate the tasks done: with no release
             // cycle, or `{releases: none}`, they do not.
             "releases": .bool(choice.workflow.releases == .accumulate),
+            "types": .array(types),
+            "default_type": TrackerDesk.offeredTypes(choice).first.map { .string($0.rawValue) } ?? .null,
         ])
+    }
+
+    /// What the top file of [type] lies over (task 424, step 12 of
+    /// `docs/records/2026-12-21-types-in-own-files-plan.md`), by its chain:
+    /// null for a full file, and for a type that does not apply; the key of
+    /// the type an addition `extends <key>` lies over; `below` for an
+    /// addition over the same type of the level below. A tag the top file
+    /// leaves out is then the base's.
+    static func typeBase(_ type: TrackerTypeChoice) -> JSONValue {
+        guard let top = type.chain.first, top.addition else { return .null }
+        if type.chain.count > 1, type.chain[1].key != top.key { return .string(type.chain[1].key.rawValue) }
+        return .string("below")
+    }
+
+    /// The look [type] would take were «Sign and colour…» to take the tags
+    /// `sign` and `colour` off the file it changes
+    /// (`TrackerTypeChoice.inherited`, step 12a of
+    /// `docs/records/2026-12-21-types-in-own-files-plan.md`): its sign as a
+    /// heading names it, null for the default, its own icon when it passed,
+    /// and its colour; null for a type that does not apply.
+    static func typeInherited(_ type: TrackerTypeChoice) -> JSONValue {
+        guard let look = type.inherited else { return .null }
+        return .object([
+            "sign": look.signWord.map(JSONValue.string) ?? .null,
+            "icon": look.icon.map(iconSummary) ?? .null,
+            "colour": .string(look.colour),
+        ])
+    }
+
+    /// A type's own icon as the list names it: its path and stamp.
+    private static func iconSummary(_ icon: TrackerTypeIcon) -> JSONValue {
+        .object([
+            "path": .string(icon.path), "size": .number(Double(icon.size)), "modified": .number(icon.modified),
+        ])
+    }
+
+    /// The project's task types as a session's list names them (task 424):
+    /// key, name, whether a task may be given it (`offered`), its sign as
+    /// the heading names it, null for the default, and its problem: why it
+    /// does not apply, or what its file says of an icon that did not pass.
+    static func sessionTypes(_ choice: TrackerWorkflowChoice) -> JSONValue {
+        .array(
+            choice.types.map { type in
+                .object([
+                    "key": .string(type.key.rawValue),
+                    "name": .string(type.name),
+                    "offered": .bool(type.offered),
+                    "sign": type.signWord.map(JSONValue.string) ?? .null,
+                    "problem": (type.problem ?? type.refusedIcon?.message).map(JSONValue.string) ?? .null,
+                ])
+            })
     }
 
     /// What the list says of the archive: not its rows, which the window
@@ -3053,7 +3189,10 @@ struct TrackerTaskView: Sendable {
         item.routineOrigin = row.routine
         // The release its row names now: a move after closing changes the
         // row alone (task 419).
-        if row.kind == .task { item.release = row.release }
+        if row.kind == .task {
+            item.release = row.release
+            item.alsoIn = row.alsoIn.isEmpty ? nil : row.alsoIn
+        }
         return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
     }
 

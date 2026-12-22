@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../core/model/agent_session.dart';
+import '../tracker/tracker_model.dart' show TrackerTypeKey;
 
 export 'action_log_files.dart';
 

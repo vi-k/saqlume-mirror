@@ -375,15 +375,36 @@ String _sentence(
           RuleThresholdUnit.seconds,
         ),
       ),
+    // On Linux the laptop's, and the helper says whether the release puts it
+    // to sleep: Plasma leaves a shut lid alone at an external screen (task
+    // 113).
     RuleReasonCode.lidHoldReleasedOnBattery =>
-      words.reasonLidHoldReleasedOnBattery(
+      (switch ((keysAreLinux, reason.sleeps == false)) {
+        (true, true) => words.reasonLidHoldReleasedOnBatteryAwakeLinux,
+        (true, false) => words.reasonLidHoldReleasedOnBatteryLinux,
+        (false, _) => words.reasonLidHoldReleasedOnBattery,
+      })(
         value(
           RuleMeasurementSubject.batteryCharge,
           RuleThresholdUnit.percentOfCharge,
         ),
       ),
-    RuleReasonCode.lidHoldReleasedOnHeat => words.reasonLidHoldReleasedOnHeat,
-    RuleReasonCode.lidHoldReleasedOnTime => words.reasonLidHoldReleasedOnTime,
+    RuleReasonCode.lidHoldReleasedOnHeat => switch ((
+      keysAreLinux,
+      reason.sleeps == false,
+    )) {
+      (true, true) => words.reasonLidHoldReleasedOnHeatAwakeLinux,
+      (true, false) => words.reasonLidHoldReleasedOnHeatLinux,
+      (false, _) => words.reasonLidHoldReleasedOnHeat,
+    },
+    RuleReasonCode.lidHoldReleasedOnTime => switch ((
+      keysAreLinux,
+      reason.sleeps == false,
+    )) {
+      (true, true) => words.reasonLidHoldReleasedOnTimeAwakeLinux,
+      (true, false) => words.reasonLidHoldReleasedOnTimeLinux,
+      (false, _) => words.reasonLidHoldReleasedOnTime,
+    },
     RuleReasonCode.lidHoldSteady => words.reasonLidHoldSteady,
     RuleReasonCode.networkGone => words.reasonNetworkGone,
     RuleReasonCode.networkGoneWithLidClosed =>
@@ -402,9 +423,12 @@ String _sentence(
       words.reasonLidHoldBrokenByClamshell(
         value(RuleMeasurementSubject.sleepLength, RuleThresholdUnit.seconds),
       ),
-    RuleReasonCode.lidHoldBroken => words.reasonLidHoldBroken(
-      value(RuleMeasurementSubject.sleepLength, RuleThresholdUnit.seconds),
-    ),
+    RuleReasonCode.lidHoldBroken =>
+      (keysAreLinux
+          ? words.reasonLidHoldBrokenLinux
+          : words.reasonLidHoldBroken)(
+        value(RuleMeasurementSubject.sleepLength, RuleThresholdUnit.seconds),
+      ),
     RuleReasonCode.lidHoldAtRiskFromCharger =>
       words.reasonLidHoldAtRiskFromCharger,
     // Said once, by the cycle that came back, about a stretch already over:

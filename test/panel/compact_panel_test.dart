@@ -25,6 +25,7 @@ import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/core/platform/platform_keys.dart';
+import 'package:saqlume/core/platform/system_parts.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/launch/launch_login.dart';
 import 'package:saqlume/launch/new_session_rules.dart';
@@ -5841,6 +5842,24 @@ void main() {
         expect(find.byKey(ValueKey(row)), findsOneWidget, reason: '$row');
       }
       expect(tester.takeException(), isNull);
+    });
+
+    /// Task 113: where the helper found a lid to hold, its chart stands
+    /// on Linux too.
+    testWidgets('on Linux the lid chart draws where the helper found a lid', (
+      tester,
+    ) async {
+      debugKeysSystem = PlacesSystem.linux;
+      addTearDown(() => debugKeysSystem = null);
+      addTearDown(() => lidPresentOnLinux = null);
+      await open(
+        tester,
+        snapshot: snapshotJson(sleep: sleepStateJson(lidPresent: true)),
+      );
+
+      expect(find.byKey(const ValueKey(PanelChartKind.lid)), findsOneWidget);
+      // The name servers are read on Linux too (task 433).
+      expect(find.byKey(const ValueKey(PanelChartKind.network)), findsOneWidget);
     });
 
     /// One look for the charts, by the owner's word of 2026-11-06: «графики

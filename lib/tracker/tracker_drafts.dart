@@ -303,17 +303,17 @@ final class TrackerDraftEdit {
 /// A new task or epic written in its tab and not yet made: its title, what
 /// needs doing, the name of its folder after the number as the owner wrote
 /// it, null while it follows the title, its tags as typed, comma between
-/// them, and for a task its kind, a feature until another is chosen
-/// (task 82), whether it is put off (task 76), the epic it goes into,
-/// none outside epics, its release, none for the next, and the release
-/// it was found in (task 160); for a periodic task, its settings as typed
-/// (task 84).
+/// them, and for a task its kind, none till one is chosen, which makes it
+/// of the project's default type (tasks 82 and 424), whether it is put off
+/// (task 76), the epic it goes into, none outside epics, its release, none
+/// for the next, and the release it was found in (task 160); for a periodic
+/// task, its settings as typed (task 84).
 typedef TrackerNewDraft = ({
   String title,
   String body,
   String? folder,
   String tags,
-  TrackerTaskType type,
+  TrackerTypeKey? type,
   bool deferred,
   int? epic,
   int? release,
@@ -327,7 +327,7 @@ Map<String, Object?> _newDraftJson(TrackerNewDraft draft) => {
   'body': draft.body,
   'folder': ?draft.folder,
   'tags': draft.tags,
-  'type': draft.type.name,
+  'type': ?draft.type?.key,
   'deferred': draft.deferred,
   'epic': draft.epic,
   'release': ?draft.release,
@@ -376,7 +376,7 @@ TrackerNewDraft? _newDraftOf(Map<String, Object?> json) {
       _ => null,
     },
     tags: text(json['tags']),
-    type: TrackerTaskType.fromWire(json['type']) ?? TrackerTaskType.feature,
+    type: TrackerTypeKey.fromWire(json['type']),
     deferred: json['deferred'] == true,
     epic: number(json['epic']),
     release: number(json['release']),

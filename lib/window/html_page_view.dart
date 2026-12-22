@@ -11,7 +11,7 @@ import '../console/project_files.dart' show checkoutOf;
 import '../project/folder_watcher.dart';
 import 'linux_pages.dart';
 import 'page_host.dart';
-import 'window_layout.dart' show FileTabs;
+import 'window_layout.dart' show FileTabs, isPagePlace;
 
 /// An html file in a tab of the centre, as Safari shows it: the system's
 /// `WKWebView`, made on the native side by `HtmlPageFactory`
@@ -411,7 +411,7 @@ class HtmlPages {
           key.substring(0, cut),
           key.substring(cut + 1),
           at,
-          anchor != null && anchor.length > 1 ? anchor : null,
+          anchor != null && isPagePlace(anchor) ? anchor : null,
         );
       },
     ));
@@ -463,6 +463,12 @@ class HtmlPages {
       due.timer.cancel();
     }
     _due.clear();
+  }
+
+  /// The page of the html tab [key] goes to [at], a place in its file
+  /// (`PageHost.go`): a link elsewhere named it (task 406).
+  void go(String key, String at) {
+    if (isPagePlace(at)) _host.go(key, at);
   }
 
   /// Tells the native side the html tabs open in [tabs], when they changed

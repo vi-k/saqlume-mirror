@@ -911,7 +911,9 @@ actor RoutineDesk {
         // The task's own way as its header has it now: changed while the run
         // goes, it holds from the next look.
         let way = pointer[key.project]?[command.routineKey]?.routine.onReturn ?? away.way
-        let plan = command.isAway ? AwayPlan.away(way, away.facts, command.say) : AwayPlan.hand(command.say)
+        let lowers = command.identity.map(commands.canLower) ?? true
+        let plan = command.isAway
+            ? AwayPlan.away(way, away.facts, command.say, canLower: lowers) : AwayPlan.hand(command.say)
         if command.cannotStand, let why = RoutineInterruption(plan.reasons) {
             running[key] = command
             await interrupt(key, why: why)
@@ -1390,15 +1392,29 @@ protocol RoutineCommandPort: Sendable {
     func isBusy(project: String, owner: String) -> Bool
     func remember(_ memory: RoutineRunMemory, project: String, owner: String, id: String)
     func forget(project: String, owner: String, id: String)
+    /// Whether the run whose root is [identity] can go on at a lowered
+    /// priority: always on the Mac; on Linux, a run in its own scope
+    /// (task 397). One that cannot is paused instead.
+    func canLower(_ identity: ProcessIdentity) -> Bool
 }
 
 extension RoutineCommandPort {
+    func canLower(_ identity: ProcessIdentity) -> Bool { true }
+
     @discardableResult
     func stop(_ identity: ProcessIdentity) -> Set<ProcessIdentity> { stop(identity, grace: RunTreeStop.grace) }
 }
 
 extension RoutineCommandRunner: RoutineCommandPort {
     func running(_ identity: ProcessIdentity) -> Bool { Self.running(identity) }
+
+    #if os(Linux)
+    /// A run in its own scope with the `cpu` controller (task 397); one
+    /// started by a keeper of before, or where systemd gave it none, is not.
+    func canLower(_ identity: ProcessIdentity) -> Bool {
+        ProcessIdentity.current(identity.pid) == identity && LinuxRunScope.canLower(identity.pid)
+    }
+    #endif
 }
 
 /// What the desk asks of the window.

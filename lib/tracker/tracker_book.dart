@@ -585,18 +585,19 @@ final class TrackerBook extends ChangeNotifier {
   }
 
   /// Keeps [title], [body], the [folder] the owner named, null while it
-  /// follows the title, the [tags] as typed, the kind, whether it is put
-  /// off, the [epic] it goes into, an `int` or null outside epics, the one
-  /// its tab's path names when not given, its [release] and the release
-  /// it was [foundIn], as the draft of the tab [path]; with all of them
-  /// as a new tab has them there is none.
+  /// follows the title, the [tags] as typed, the kind, none till one is
+  /// chosen, whether it is put off, the [epic] it goes into, an `int` or
+  /// null outside epics, the one its tab's path names when not given, its
+  /// [release] and the release it was [foundIn], as the draft of the tab
+  /// [path]; with all of them as a new tab has them, the kind none or the
+  /// project's default ([trackerDefaultType]), there is none.
   void keepNewDraft(
     String path, {
     required String title,
     required String body,
     String? folder,
     String tags = '',
-    TrackerTaskType type = TrackerTaskType.feature,
+    TrackerTypeKey? type,
     bool deferred = false,
     Object? epic = _epicOfTab,
     int? release,
@@ -605,13 +606,16 @@ final class TrackerBook extends ChangeNotifier {
   }) {
     if (_disposed) return;
     final was = newDraft(path);
-    final ofTab = trackerNewTabOf(path)?.epic;
+    final tab = trackerNewTabOf(path);
+    final ofTab = tab?.epic;
     final into = identical(epic, _epicOfTab) ? ofTab : epic as int?;
     if (title.isEmpty &&
         body.isEmpty &&
         folder == null &&
         tags.isEmpty &&
-        type == TrackerTaskType.feature &&
+        (type == null ||
+            type ==
+                trackerDefaultType(tab == null ? null : list(tab.project))) &&
         !deferred &&
         into == ofTab &&
         release == null &&
@@ -886,20 +890,27 @@ final class TrackerBook extends ChangeNotifier {
 
   /// The workflow files of [project] — its copy, the owner's own, the
   /// standard — after [action] of `tracker_workflow` ([scope] for
-  /// `replace_with_standard`). The project's list comes again with the
-  /// snapshot's new revision. Refusals are thrown as
-  /// [HelperProtocolException].
+  /// `replace_with_standard`, [fields] for `new_type` and `type_look`,
+  /// task 424). The project's list comes again with the snapshot's new
+  /// revision. Refusals are thrown as [HelperProtocolException].
   Future<TrackerWorkflowState> workflow(
     String project,
     String action, {
     String? scope,
+    Map<String, Object?> fields = const {},
   }) async => TrackerWorkflowState.fromJson(
     await _controller.trackerWorkflow(
       action,
       project: _keyOf(project),
       scope: scope,
+      fields: fields,
     ),
   );
+
+  /// The panel a file is picked in, open on a folder: a type's own icon
+  /// (task 424) as a periodic task's command; none in a book without a
+  /// window.
+  Future<String?> Function(String startingAt)? get chooseFile => _chooseFile;
 
   /// A press on the notes of [project]'s task stage [stage] (task 103):
   /// [action] `add_stage_note` writes [text] as its rule from the return of
@@ -931,7 +942,7 @@ final class TrackerBook extends ChangeNotifier {
       action,
       project: _keyOf(project),
       // The first of a minute goes without its number, as before task 163.
-      note: {
+      fields: {
         'stage': stage,
         'task': task,
         'at': at,
@@ -1069,13 +1080,15 @@ final class TrackerBook extends ChangeNotifier {
   }
 
   /// «New release…» of task [number]: makes release [title], then moves the
-  /// task into the number it got. A refused release moves nothing: the
-  /// refusal is thrown as [TrackerBook.change] throws it, as is the move's.
+  /// task into the number it got, or with [beside] puts it there beside its
+  /// releases (task 420). A refused release moves nothing: the refusal is
+  /// thrown as [TrackerBook.change] throws it, as is the move's.
   Future<void> moveToNewRelease(
     String project,
     int number,
     String title, {
     AppLocalizations? words,
+    bool beside = false,
   }) async {
     act(
       Act(OwnerAction.itemMove, item: number, what: ActOf.newRelease, on: true),
@@ -1088,7 +1101,7 @@ final class TrackerBook extends ChangeNotifier {
     );
     await change(
       project,
-      TrackerMoveToRelease(number: number, release: made),
+      TrackerMoveToRelease(number: number, release: made, add: beside),
       words: words,
       pressed: false,
     );

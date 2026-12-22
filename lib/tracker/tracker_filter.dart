@@ -205,7 +205,7 @@ final class TrackerFilter {
     this.search = '',
   });
 
-  final Set<TrackerTaskType?> hiddenTypes;
+  final Set<TrackerTypeKey?> hiddenTypes;
   final Set<String> tags;
   final String search;
 
@@ -229,7 +229,7 @@ final class TrackerFilter {
   bool _passes(
     int number,
     String title,
-    TrackerTaskType? type,
+    TrackerTypeKey? type,
     List<String> tags,
   ) {
     if (hiddenTypes.contains(type)) return false;
@@ -265,7 +265,7 @@ final class TrackerFilter {
 /// does not have live, each as its kind, its tags and whether [filter]
 /// shows it. The headings count the live ones and the Archive's archived
 /// ones; the funnel's menus offer what any of them carries.
-Iterable<({TrackerTaskType? type, List<String> tags, bool shown})> _held(
+Iterable<({TrackerTypeKey? type, List<String> tags, bool shown})> _held(
   TrackerList list,
   List<TrackerArchiveRow> archive,
   TrackerShelf shelf,

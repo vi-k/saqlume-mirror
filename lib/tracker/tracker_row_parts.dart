@@ -1,12 +1,17 @@
+import 'dart:async' show unawaited;
+import 'dart:convert' show utf8;
+import 'dart:io' show File;
 import 'dart:math';
 
+import 'package:flutter_svg/flutter_svg.dart' show SvgLoader, SvgPicture;
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../core/model/agent_session.dart' show AgentVendor;
 import '../l10n/app_localizations.dart';
-import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
+import '../panel/block_menu.dart'
+    show panelMenuDivider, panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart' show markMoving;
 import '../panel/blocks/section_colours.dart';
@@ -23,6 +28,8 @@ import 'tracker_bar.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_model.dart';
 import 'tracker_pill.dart';
+import 'tracker_type_dialog.dart'
+    show TrackerTypeAccess, showTrackerTypeLookDialog;
 
 // The parts of a tracker's rows ([TrackerRows]) that hold no state of the
 // rows: the order of a list, the marks and colours, a field for words to
@@ -50,26 +57,124 @@ TrackerItem? trackerEpicOf(TrackerList list, TrackerItem item) {
 
 bool trackerIsClosed(TrackerItem item) => trackerStatusClosed(item.status);
 
-/// The sign of a task's kind (task 76): sparkles for a feature, a beetle
-/// for a bug, a wrench for tech debt.
-AgentSign trackerTypeSign(TrackerTaskType type) => switch (type) {
-  TrackerTaskType.feature => AgentSign.sparkles,
-  TrackerTaskType.bug => AgentSign.bug,
-  TrackerTaskType.debt => AgentSign.debt,
+/// The signs of the app's set a type of task may wear (task 424), by the
+/// word its file names one with (`sign: comment`): the signs no state of a
+/// session, no epic and no periodic task wears. A table of its own, as the
+/// helper's `TrackerTypeSigns`, not the names of [AgentSign]: a sign renamed
+/// in the code must not break a user's file. A new sign of the set comes
+/// with a new build of saqlume.
+const trackerTypeSigns = <String, AgentSign>{
+  'sparkles': AgentSign.sparkles,
+  'bug': AgentSign.bug,
+  'debt': AgentSign.debt,
+  'comment': AgentSign.comment,
+  'pencil': AgentSign.pencil,
+  'magnifier': AgentSign.magnifier,
+  'chart': AgentSign.chart,
+  'code': AgentSign.code,
+  'checklist': AgentSign.checklist,
+  'globe': AgentSign.globe,
+  'phone': AgentSign.phone,
+  'person': AgentSign.person,
+  'gauge': AgentSign.gauge,
+  'chip': AgentSign.chip,
+  'tree': AgentSign.tree,
+  'branch': AgentSign.branch,
+  'link': AgentSign.link,
+  'tag': AgentSign.tag,
+  'pin': AgentSign.pin,
+  'eye': AgentSign.eye,
+  'memory': AgentSign.memory,
+  'clock': AgentSign.clock,
+  'sliders': AgentSign.sliders,
 };
 
-/// The hue of a task's kind (task 101): sky for a feature, the colour of a
-/// task's title on its page, so that a task of the kind most tasks are does
-/// not draw the eye there; red for a bug, a trouble; yellow for tech debt,
-/// a warning that it mounts up. «сейчас значки плохо видно. предложи цвета
-/// по смыслу. кажется, фичам подойдёт небесный», then «берём А» (the
-/// owner, 2026-12-04); debt orange till «цвет значка техдолга - желтым»
-/// (task 115, 2026-12-05).
-SectionHue trackerTypeHue(TrackerTaskType type) => switch (type) {
-  TrackerTaskType.feature => SectionHue.sky,
-  TrackerTaskType.bug => SectionHue.red,
-  TrackerTaskType.debt => SectionHue.yellow,
+/// How a type of task is drawn (task 424): its [sign] of the app's set, or
+/// its own picture ([icon]), in its [hue]; [missing] for a key the project
+/// has no type of — a task of a type gone from its list and its files, an
+/// archived row of a key the project no longer knows —, which wears the
+/// warning sign in the quiet colour ([trackerTypeMissingColour]).
+final class TrackerTypeLook {
+  const TrackerTypeLook({
+    required this.sign,
+    required this.hue,
+    this.icon,
+    this.missing = false,
+  });
+
+  /// The sign of the set; the swatch, a solid circle in the type's colour,
+  /// for a type that names none, one of no sign this build has, or a
+  /// picture that did not pass. A picture that does not read is the swatch
+  /// too ([TrackerTypeGlyph]).
+  final AgentSign sign;
+  final SectionHue hue;
+  final TrackerTypeIcon? icon;
+  final bool missing;
+
+  /// Its colour on a ground of the theme.
+  Color colour(Brightness ground) => missing
+      ? trackerTypeMissingColour(ground)
+      : sectionHueColour(hue, ground);
+}
+
+/// The look of a type of task of [workflow]'s project, as its list says it
+/// ([TrackerWorkflowRef.types]). With no list of types — one not read yet,
+/// a helper that says no workflow or one from before the types —, the
+/// standard look (task 76): sparkles for a feature, a beetle for a bug, a
+/// wrench for tech debt, the swatch in grey for another key.
+TrackerTypeLook trackerTypeLook(
+  TrackerWorkflowRef? workflow,
+  TrackerTypeKey type,
+) {
+  if (workflow?.types == null) return _standardLook(type);
+  final info = workflow!.type(type);
+  if (info == null) {
+    return const TrackerTypeLook(
+      sign: AgentSign.warning,
+      hue: SectionHue.grey,
+      missing: true,
+    );
+  }
+  return TrackerTypeLook(
+    // A sign naming a file whose picture did not pass comes with no icon:
+    // the swatch, the helper's default sign, as for a word of no sign.
+    sign: trackerTypeSigns[info.sign] ?? AgentSign.swatch,
+    hue: info.hue,
+    icon: info.icon,
+  );
+}
+
+/// The standard types' look while no list of types is at hand, the hues of
+/// task 101: sky for a feature, the colour of a task's title on its page,
+/// so that a task of the kind most tasks are does not draw the eye there;
+/// red for a bug, a trouble; yellow for tech debt, a warning that it mounts
+/// up. «сейчас значки плохо видно. предложи цвета по смыслу. кажется,
+/// фичам подойдёт небесный», then «берём А» (the owner, 2026-12-04); debt
+/// orange till «цвет значка техдолга - желтым» (task 115, 2026-12-05). The
+/// helper gives the standard types the same ones.
+TrackerTypeLook _standardLook(TrackerTypeKey type) => switch (type) {
+  TrackerTypeKey.feature => const TrackerTypeLook(
+    sign: AgentSign.sparkles,
+    hue: SectionHue.sky,
+  ),
+  TrackerTypeKey.bug => const TrackerTypeLook(
+    sign: AgentSign.bug,
+    hue: SectionHue.red,
+  ),
+  TrackerTypeKey.debt => const TrackerTypeLook(
+    sign: AgentSign.debt,
+    hue: SectionHue.yellow,
+  ),
+  _ => const TrackerTypeLook(sign: AgentSign.swatch, hue: SectionHue.grey),
 };
+
+/// The sign of a task's type of [workflow]'s project ([trackerTypeLook]).
+AgentSign trackerTypeSign(TrackerWorkflowRef? workflow, TrackerTypeKey type) =>
+    trackerTypeLook(workflow, type).sign;
+
+/// The hue of a task's type of [workflow]'s project ([trackerTypeLook]).
+SectionHue trackerTypeHue(TrackerWorkflowRef? workflow, TrackerTypeKey type) =>
+    trackerTypeLook(workflow, type).hue;
 
 /// The sign of a task's kind in its hue on a ground of the theme, the
 /// palette's colour as is: in the panel's rows, the cards, the filters, and
@@ -78,9 +183,120 @@ SectionHue trackerTypeHue(TrackerTaskType type) => switch (type) {
 /// значков задачи не соответствует тому, что в панели», «это должны быть
 /// цвета из палитры (и в панели тоже)» (the owner's task 126, 2026-12-05):
 /// the pages wore the kind's hue as their words, brightened and brought to
-/// the console's ground, from task 101 till then.
-Color trackerTypeColour(TrackerTaskType type, Brightness ground) =>
-    sectionHueColour(trackerTypeHue(type), ground);
+/// the console's ground, from task 101 till then. A type the project has
+/// not is quiet ([trackerTypeMissingColour]).
+Color trackerTypeColour(
+  TrackerWorkflowRef? workflow,
+  TrackerTypeKey type,
+  Brightness ground,
+) => trackerTypeLook(workflow, type).colour(ground);
+
+/// The quiet colour of the warning a task of a type its project has not
+/// wears (task 424): the palette's grey, dimmed, so that it reads apart
+/// from a type of the grey.
+Color trackerTypeMissingColour(Brightness ground) =>
+    sectionHueColour(SectionHue.grey, ground).withValues(alpha: 0.6);
+
+/// A task's type's sign (task 424) in a square of [size], as [AgentMark]
+/// draws one: its sign of the set ([trackerTypeLook]), or its own picture
+/// from the file beside its type's, a silhouette in [color] — by default
+/// the type's ([trackerTypeColour]) —, its opacity alone taken
+/// ([BlendMode.srcIn]) and fitted inside the sign's margin. A PNG Flutter
+/// draws, an SVG `flutter_svg`. The picture is keyed by its path and stamp,
+/// its size and time of change: a picture changed while the window is open
+/// is read anew ([_StampedFileImage], [_StampedSvgLoader]). One that does
+/// not read is the swatch in the same colour.
+class TrackerTypeGlyph extends StatelessWidget {
+  const TrackerTypeGlyph({
+    super.key,
+    required this.type,
+    required this.workflow,
+    this.size = 14,
+    this.color,
+  });
+
+  final TrackerTypeKey type;
+  final TrackerWorkflowRef? workflow;
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final look = trackerTypeLook(workflow, type);
+    final colour = color ?? look.colour(Theme.of(context).brightness);
+    final icon = look.icon;
+    if (icon == null) return AgentMark(look.sign, size: size, color: colour);
+    final side = size - 2 * AgentMark.margin;
+    Widget swatch() => OverflowBox(
+      maxWidth: size,
+      maxHeight: size,
+      child: AgentMark(AgentSign.swatch, size: size, color: colour),
+    );
+    return SizedBox.square(
+      dimension: size,
+      child: Center(
+        child: SizedBox.square(
+          dimension: side,
+          child: icon.path.endsWith('.svg')
+              ? SvgPicture(
+                  _StampedSvgLoader(icon),
+                  key: ValueKey(icon),
+                  width: side,
+                  height: side,
+                  colorFilter: ColorFilter.mode(colour, BlendMode.srcIn),
+                  errorBuilder: (_, _, _) => swatch(),
+                )
+              : Image(
+                  key: ValueKey(icon),
+                  image: _StampedFileImage(icon),
+                  width: side,
+                  height: side,
+                  fit: BoxFit.contain,
+                  color: colour,
+                  colorBlendMode: BlendMode.srcIn,
+                  errorBuilder: (_, _, _) => swatch(),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A type's own PNG, keyed by its path and stamp: Flutter's cache keeps a
+/// [FileImage] by its path alone, and a picture changed on disk would be
+/// drawn as it was.
+final class _StampedFileImage extends FileImage {
+  _StampedFileImage(this.icon) : super(File(icon.path));
+
+  final TrackerTypeIcon icon;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _StampedFileImage && other.icon == icon;
+
+  @override
+  int get hashCode => icon.hashCode;
+}
+
+/// A type's own SVG, keyed by its path and stamp, as [_StampedFileImage]:
+/// `flutter_svg` keeps the pictures it read by their loader, and its file
+/// loader's [File] is a new key on each build.
+final class _StampedSvgLoader extends SvgLoader<void> {
+  const _StampedSvgLoader(this.icon);
+
+  final TrackerTypeIcon icon;
+
+  @override
+  String provideSvg(void message) =>
+      utf8.decode(File(icon.path).readAsBytesSync(), allowMalformed: true);
+
+  @override
+  bool operator ==(Object other) =>
+      other is _StampedSvgLoader && other.icon == icon;
+
+  @override
+  int get hashCode => icon.hashCode;
+}
 
 /// The colour of a periodic task's alarm clock (task 324): the palette's
 /// violet, worn by no other sign or state, so that a periodic task stands
@@ -96,35 +312,54 @@ AgentSign trackerRoutineSign({required bool once}) =>
 
 /// The sign of what tracker [item] is where it stands by its name with no
 /// column of kinds, as in Ctrl-Tab's list: a periodic task's alarm clock
-/// (task 324), a task's kind's sign, each in its colour; none for a task
-/// of no kind, an epic, a release or no item.
-({AgentSign sign, Color colour})? trackerItemSign(
+/// (task 324), a task's kind's sign of [workflow]'s project
+/// ([TrackerTypeGlyph]), each in its colour; none for a task of no kind,
+/// an epic, a release or no item.
+Widget? trackerItemMark(
   TrackerItem? item,
+  TrackerWorkflowRef? workflow,
   Brightness ground,
 ) {
   if (item == null || item.isEpic || item.isRelease) return null;
   if (item.isRoutine) {
-    return (
-      sign: trackerRoutineSign(once: item.routineOnce),
-      colour: trackerRoutineColour(ground),
+    return AgentMark(
+      trackerRoutineSign(once: item.routineOnce),
+      color: trackerRoutineColour(ground),
     );
   }
   return switch (item.type) {
-    final type? => (
-      sign: trackerTypeSign(type),
-      colour: trackerTypeColour(type, ground),
+    final type? => TrackerTypeGlyph(
+      type: type,
+      workflow: workflow,
+      color: trackerTypeColour(workflow, type, ground),
     ),
     null => null,
   };
 }
 
-/// The kind a press on a task's sign turns it to (task 82): feature, bug,
-/// tech debt and round again; none becomes a feature.
-TrackerTaskType trackerNextType(TrackerTaskType? type) => switch (type) {
-  null || TrackerTaskType.debt => TrackerTaskType.feature,
-  TrackerTaskType.feature => TrackerTaskType.bug,
-  TrackerTaskType.bug => TrackerTaskType.debt,
-};
+/// The kind a press on a task's sign turns it to (task 82): the next of
+/// [workflow]'s project's [trackerTypeChoices] and round again — feature,
+/// bug, tech debt for the standard ones —; none, or a type the choices do
+/// not hold, becomes the first (task 424). None when the project offers no
+/// type.
+TrackerTypeKey? trackerNextType(
+  TrackerWorkflowRef? workflow,
+  TrackerTypeKey? type,
+) {
+  final choices = trackerTypeChoices(workflow);
+  if (choices.isEmpty) return null;
+  final at = type == null ? -1 : choices.indexOf(type);
+  return choices[(at + 1) % choices.length];
+}
+
+/// The name of [type] of [workflow]'s project in the app's language: its
+/// list's ([TrackerTypeInfo.name]); while no list of types is at hand, or
+/// for a key the list does not have, the standard name, else the key.
+String trackerTypeName(
+  AppLocalizations words,
+  TrackerWorkflowRef? workflow,
+  TrackerTypeKey type,
+) => workflow?.type(type)?.name ?? words.trackerTaskType(type.key);
 
 /// The width of the column of a task's kind before its number: the sign
 /// and the air between it and the number.
@@ -382,6 +617,7 @@ class TrackerNumbered extends StatelessWidget {
     this.dim = false,
     this.typed = false,
     this.type,
+    this.workflow,
     this.tint,
     this.epic,
     this.routine,
@@ -405,7 +641,11 @@ class TrackerNumbered extends StatelessWidget {
   final bool typed;
 
   /// The task's kind, whose sign the column shows.
-  final TrackerTaskType? type;
+  final TrackerTypeKey? type;
+
+  /// The workflow of the task's project, whose types say how its kind
+  /// looks ([trackerTypeLook]).
+  final TrackerWorkflowRef? workflow;
 
   /// An epic's colour: the row is an epic's, and its column, there whether
   /// or not [typed], shows the epic's peak in it (task 245).
@@ -427,6 +667,7 @@ class TrackerNumbered extends StatelessWidget {
         TrackerTypeMark(
           key: ValueKey('tracker-type-$number'),
           type: type,
+          workflow: workflow,
           epic: epic,
           routine: routine,
           once: once,
@@ -661,14 +902,18 @@ class TrackerTypeMark extends StatelessWidget {
     super.key,
     required this.type,
     required this.style,
+    this.workflow,
     this.dim = false,
     this.epic,
     this.routine,
     this.once = false,
   });
 
-  final TrackerTaskType? type;
+  final TrackerTypeKey? type;
   final TextStyle? style;
+
+  /// The workflow of the task's project ([trackerTypeLook]).
+  final TrackerWorkflowRef? workflow;
   final bool dim;
   final Color? epic;
   final Color? routine;
@@ -740,10 +985,12 @@ class TrackerTypeMark extends StatelessWidget {
                   ? null
                   : Align(
                       alignment: Alignment.centerLeft,
-                      child: AgentMark(
-                        trackerTypeSign(type),
+                      child: TrackerTypeGlyph(
+                        type: type,
+                        workflow: workflow,
                         size: trackerTypeSignSize,
                         color: trackerTypeColour(
+                          workflow,
                           type,
                           brightness,
                         ).withValues(alpha: dim ? 0.5 : 1),
@@ -757,14 +1004,17 @@ class TrackerTypeMark extends StatelessWidget {
     );
     if (type == null) return line;
     return Tooltip(
-      message: AppLocalizations.of(context)!.trackerTaskType(type.name),
+      message: trackerTypeLook(workflow, type).missing
+          ? words.trackerTypeMissing(type.key)
+          : trackerTypeName(words, workflow, type),
       waitDuration: const Duration(milliseconds: 600),
       child: line,
     );
   }
 }
 
-/// The three signs of the kinds of task, each in its colour and a switch:
+/// The signs of the types its project offers ([trackerTypeChoices]), each
+/// in its colour and a switch:
 /// on its ground while the tasks of its kind are shown, dimmed without one
 /// while [hidden] holds it. The tab of the deferred tasks wears them over its
 /// rows (task 76).
@@ -773,11 +1023,16 @@ class TrackerTypeFilter extends StatelessWidget {
     super.key,
     required this.hidden,
     required this.onToggle,
+    required this.workflow,
     this.keyPrefix = 'tracker-filter',
   });
 
-  final Set<TrackerTaskType?> hidden;
-  final void Function(TrackerTaskType type) onToggle;
+  final Set<TrackerTypeKey?> hidden;
+
+  /// The workflow of the project whose tasks it filters
+  /// ([trackerTypeLook]).
+  final TrackerWorkflowRef? workflow;
+  final void Function(TrackerTypeKey type) onToggle;
 
   /// Each sign is keyed `<keyPrefix>-<kind>`.
   final String keyPrefix;
@@ -789,18 +1044,18 @@ class TrackerTypeFilter extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (final type in TrackerTaskType.values)
+        for (final type in trackerTypeChoices(workflow))
           SmallButton(
-            key: ValueKey('$keyPrefix-${type.name}'),
+            key: ValueKey('$keyPrefix-${type.key}'),
             // The sign's cell and the air on either side of it.
             size: Size(BlockAction.size.width + 2, BlockAction.size.height),
             tooltip: hidden.contains(type)
-                ? words.trackerTypeShow(type.name)
-                : words.trackerTypeHide(type.name),
+                ? words.trackerTypeShow(trackerTypeName(words, workflow, type))
+                : words.trackerTypeHide(trackerTypeName(words, workflow, type)),
             act: Act(
               OwnerAction.trackerView,
               what: ActOf.filterType,
-              to: type,
+              toType: type,
               on: hidden.contains(type),
             ),
             onPressed: () => onToggle(type),
@@ -816,10 +1071,10 @@ class TrackerTypeFilter extends StatelessWidget {
                   child: Center(
                     child: Opacity(
                       opacity: hidden.contains(type) ? 0.35 : 1,
-                      child: AgentMark(
-                        trackerTypeSign(type),
+                      child: TrackerTypeGlyph(
+                        type: type,
+                        workflow: workflow,
                         size: trackerTypeSignSize,
-                        color: trackerTypeColour(type, theme.brightness),
                       ),
                     ),
                   ),
@@ -843,6 +1098,7 @@ class TrackerTypeSign extends StatelessWidget {
   const TrackerTypeSign({
     super.key,
     required this.type,
+    required this.workflow,
     required this.keyPrefix,
     this.onChange,
     this.size = trackerTypeSignSize,
@@ -851,8 +1107,12 @@ class TrackerTypeSign extends StatelessWidget {
     this.once = false,
   });
 
-  final TrackerTaskType? type;
-  final ValueChanged<TrackerTaskType>? onChange;
+  final TrackerTypeKey? type;
+
+  /// The workflow of the task's project ([trackerTypeLook]); a task of no
+  /// kind wears its default type's sign, dimmed.
+  final TrackerWorkflowRef? workflow;
+  final ValueChanged<TrackerTypeKey>? onChange;
 
   /// A periodic task's: its alarm clock in its colour, which takes no
   /// press, for a periodic task has no kind to turn (task 324).
@@ -870,7 +1130,13 @@ class TrackerTypeSign extends StatelessWidget {
     final words = AppLocalizations.of(context)!;
     final brightness = Theme.of(context).brightness;
     final type = this.type;
-    final onChange = routine ? null : this.onChange;
+    final workflow = this.workflow;
+    final shown = type ?? workflow?.defaultType ?? TrackerTypeKey.feature;
+    final missing = type != null && trackerTypeLook(workflow, type).missing;
+    // The type a press gives it: none when the project offers none, and
+    // then the sign takes no press.
+    final next = routine ? null : trackerNextType(workflow, type);
+    final onChange = next == null ? null : this.onChange;
     // A sign's box may stand past its [cell] by its margin, its ink within
     // the cell (`TrackerGrid.headingSign`): not squeezed to the cell.
     final sign = SizedBox.fromSize(
@@ -889,38 +1155,43 @@ class TrackerTypeSign extends StatelessWidget {
                 )
               : Opacity(
                   opacity: type == null ? 0.35 : 1,
-                  child: AgentMark(
-                    trackerTypeSign(type ?? TrackerTaskType.feature),
+                  child: TrackerTypeGlyph(
+                    type: shown,
+                    workflow: workflow,
                     size: size,
-                    color: trackerTypeColour(
-                      type ?? TrackerTaskType.feature,
-                      brightness,
-                    ),
                   ),
                 ),
         ),
       ),
     );
     final key = ValueKey(
-      '$keyPrefix-${routine ? 'periodic' : type?.name ?? 'none'}',
+      '$keyPrefix-${routine ? 'periodic' : type?.key ?? 'none'}',
     );
     return Tooltip(
       message: routine
           ? words.trackerRoutineSign
+          : missing
+          ? words.trackerTypeMissing(type.key)
           : onChange != null
-          ? words.trackerTypeTip(type?.name ?? 'none')
+          ? switch (type) {
+              final type? => words.trackerTypeTip(
+                trackerTypeName(words, workflow, type),
+              ),
+              null => words.trackerTypeTipNone,
+            }
           : type == null
           ? words.trackerTypeNone
-          : words.trackerTaskType(type.name),
+          : trackerTypeName(words, workflow, type),
       waitDuration: const Duration(milliseconds: 600),
-      child: onChange == null
-          ? KeyedSubtree(key: key, child: sign)
-          : PlainPress(
-              key: key,
-              act: null,
-              onPressed: () => onChange(trackerNextType(type)),
-              child: sign,
-            ),
+      child: switch ((onChange, next)) {
+        (final onChange?, final next?) => PlainPress(
+          key: key,
+          act: null,
+          onPressed: () => onChange(next),
+          child: sign,
+        ),
+        _ => KeyedSubtree(key: key, child: sign),
+      },
     );
   }
 }
@@ -1140,29 +1411,42 @@ class _TrackerModeChoiceState extends State<TrackerModeChoice> {
 
 /// A task's «Type: … ▾», in its tab and a new task's, a word of the
 /// console's grid in the colour of «Epic ▾» and «Mode ▾»: a press opens a
-/// menu of the three kinds, each its sign beside its name in the kind's
-/// colour ([SignBeside]), the kind it is not to be chosen, and a choice
-/// goes to [onChoose]; with no [onChoose], «Type: …» alone, quiet. «Тип
+/// menu of the types its project offers ([trackerTypeChoices], task 424),
+/// each its sign beside its name in the kind's colour ([SignBeside]), the
+/// kind it is not to be chosen, and a choice goes to [onChoose]; with no
+/// [onChoose], or a project that offers no type, «Type: …» alone, quiet. «Тип
 /// задачи меняется выпадающим списком, как сейчас меняются эпик, выпуск
 /// и режим … В пунктах списка у каждого типа свой значок» (task 160): a
 /// press on the sign turned the kind to the next till then. Keyed
 /// `<keyPrefix>-type`, the items `<keyPrefix>-type-to-<kind>`. On the
 /// [bar] of a tab's heading (task 261) the kind's sign and ▾, its name in
-/// the tip, and a tick by the kind it is in the menu.
+/// the tip, and a tick by the kind it is in the menu. With [look], a type
+/// the project has ends the menu with «Sign and colour…»
+/// (`<keyPrefix>-type-look`, task 424), its dialog
+/// ([showTrackerTypeLookDialog]).
 class TrackerTypeMenu extends StatefulWidget {
   const TrackerTypeMenu({
     super.key,
     required this.type,
+    required this.workflow,
     required this.keyPrefix,
     this.onChoose,
     this.bar,
+    this.look,
   });
 
   /// The kind; none for a task without one.
-  final TrackerTaskType? type;
+  final TrackerTypeKey? type;
+
+  /// The workflow of the task's project ([trackerTypeLook]).
+  final TrackerWorkflowRef? workflow;
   final String keyPrefix;
-  final ValueChanged<TrackerTaskType>? onChoose;
+  final ValueChanged<TrackerTypeKey>? onChoose;
   final TrackerBarLook? bar;
+
+  /// What «Sign and colour…» reaches; none where the type's look is not
+  /// to be changed here.
+  final TrackerTypeAccess? look;
 
   @override
   State<TrackerTypeMenu> createState() => _TrackerTypeMenuState();
@@ -1178,10 +1462,15 @@ class _TrackerTypeMenuState extends State<TrackerTypeMenu> {
     final prefix = widget.keyPrefix;
     final choose = widget.onChoose;
     final type = widget.type;
-    final name = type?.name ?? 'none';
+    final workflow = widget.workflow;
+    final name = switch (type) {
+      final type? => trackerTypeName(words, workflow, type),
+      null => words.trackerTypeNoneName,
+    };
+    final choices = trackerTypeChoices(workflow);
     final bar = widget.bar;
     Widget barButton(VoidCallback? onTap, bool lit) {
-      final shown = type ?? TrackerTaskType.feature;
+      final shown = type ?? workflow?.defaultType ?? TrackerTypeKey.feature;
       final said = words.trackerTypeOfTaskShown(name);
       return TrackerBarButton(
         key: ValueKey('$prefix-type'),
@@ -1193,17 +1482,14 @@ class _TrackerTypeMenuState extends State<TrackerTypeMenu> {
         children: [
           Opacity(
             opacity: type == null ? 0.35 : 1,
-            child: AgentMark(
-              trackerTypeSign(shown),
-              size: 11,
-              color: trackerTypeColour(shown, theme.brightness),
-            ),
+            child: TrackerTypeGlyph(type: shown, workflow: workflow, size: 11),
           ),
         ],
       );
     }
 
-    if (choose == null) {
+    // A project that offers no type has nothing to choose (task 424).
+    if (choose == null || choices.isEmpty) {
       if (bar != null) return barButton(null, false);
       return TrackerActionWord(
         key: ValueKey('$prefix-type'),
@@ -1215,23 +1501,48 @@ class _TrackerTypeMenuState extends State<TrackerTypeMenu> {
       controller: _menu,
       style: panelMenuStyle(theme),
       menuChildren: [
-        for (final kind in TrackerTaskType.values)
+        for (final kind in choices)
           MenuItemButton(
-            key: ValueKey('$prefix-type-to-${kind.name}'),
+            key: ValueKey('$prefix-type-to-${kind.key}'),
             style: panelMenuItemStyle(theme),
             leadingIcon: SignBeside(
-              child: AgentMark(
-                trackerTypeSign(kind),
+              child: TrackerTypeGlyph(
+                type: kind,
+                workflow: workflow,
                 size: trackerTypeSignSize,
-                color: trackerTypeColour(kind, theme.brightness),
               ),
             ),
             trailingIcon: bar != null && kind == type
                 ? Icon(Icons.check, size: 13, color: bar.quiet)
                 : null,
             onPressed: kind == type ? null : () => choose(kind),
-            child: Text(words.trackerTaskType(kind.name)),
+            child: Text(trackerTypeName(words, workflow, kind)),
           ),
+        if ((widget.look, workflow, type)
+            case (final look?, final workflow?, final type?)
+            when workflow.type(type) != null) ...[
+          panelMenuDivider(theme),
+          MenuItemButton(
+            key: ValueKey('$prefix-type-look'),
+            style: panelMenuItemStyle(theme),
+            onPressed: acted(
+              Act(
+                OwnerAction.workflowPress,
+                what: ActOf.typeLook,
+                toType: type,
+              ),
+              () => unawaited(
+                showTrackerTypeLookDialog(
+                  context,
+                  workflow: workflow,
+                  type: type,
+                  access: look,
+                ),
+              ),
+            ),
+            child: Text(words.trackerTypeLookMenu),
+          ),
+        ],
       ],
       builder: (context, menu, _) {
         void toggle() => menu.isOpen ? menu.close() : menu.open();

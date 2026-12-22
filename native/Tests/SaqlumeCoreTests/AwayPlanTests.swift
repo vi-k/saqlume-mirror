@@ -35,6 +35,20 @@ final class AwayPlanTests: XCTestCase {
             AwayPlan(reasons: [.onBattery, .hot], lowered: true))
     }
 
+    /// Linux, task 397: a run outside its own scope cannot be lowered, and
+    /// is paused rather than going on as if nobody were back; away, it goes.
+    func testARunThatCannotBeLoweredIsPausedInstead() {
+        let here = AwayFacts(ownerHere: true, hot: true)
+        XCTAssertEqual(AwayPlan.away(.lower, here, AwayRunSay(), canLower: false), AwayPlan(reasons: [.ownerBack]))
+        XCTAssertEqual(AwayPlan.away(.lower, here, AwayRunSay(), canLower: true), AwayPlan(reasons: [.hot], lowered: true))
+        XCTAssertEqual(
+            AwayPlan.away(.lower, AwayFacts(ownerHere: false), AwayRunSay(), canLower: false), AwayPlan())
+        var answered = AwayRunSay()
+        answered.reply(.lower)
+        XCTAssertEqual(
+            AwayPlan.away(.ask, AwayFacts(ownerHere: true), answered, canLower: false), AwayPlan(reasons: [.ownerBack]))
+    }
+
     func testPausedItStands() {
         XCTAssertEqual(plan(.pause, here: true), AwayPlan(reasons: [.ownerBack]))
         XCTAssertEqual(plan(.pause, here: true, hot: true), AwayPlan(reasons: [.ownerBack]))

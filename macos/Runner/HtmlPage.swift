@@ -44,8 +44,17 @@ enum HtmlPage {
 
   /// What the channel answers [call]: `keep` with the keys of the open html
   /// tabs lets the other pages go; `reload` with the keys of some loads
-  /// their pages anew, their files written.
+  /// their pages anew, their files written; `go` with a tab's key and a
+  /// place in its file, `?…#…`, sends its page there (task 406).
   static func answer(_ call: FlutterMethodCall, pages: HtmlPages) -> Any? {
+    if call.method == "go" {
+      guard
+        let map = call.arguments as? [String: Any],
+        let key = map["key"] as? String, let at = map["at"] as? String
+      else { return FlutterMethodNotImplemented }
+      pages.go(key, to: at)
+      return nil
+    }
     guard let keys = call.arguments as? [String] else { return FlutterMethodNotImplemented }
     switch call.method {
     case "keep": pages.keep(Set(keys))
@@ -102,13 +111,26 @@ enum HtmlPage {
   /// Tab's key code, the same on every layout.
   static let tabKeyCode: UInt16 = 48
 
-  /// The address of [file] at [anchor], `#…` as the page's `location.hash`
-  /// gave it; the file's own when there is none, or it makes no address.
+  /// The address of [file] at [anchor], a place in it: its parameters and
+  /// its section, `?…#…`, either alone, as the page's `location.search` and
+  /// `location.hash` gave them, or a link named them (task 406); the file's
+  /// own when there is none, or it makes no address.
   static func address(of file: URL, at anchor: String?) -> URL {
-    guard let anchor, anchor.count > 1, anchor.hasPrefix("#"),
+    guard let anchor, anchor.count > 1, anchor.hasPrefix("#") || anchor.hasPrefix("?"),
       let url = URL(string: file.absoluteString + anchor)
     else { return file }
     return url
+  }
+
+  /// The script that sends a page to [address] as a link inside it would:
+  /// a section of the address it is at without a load, the same section
+  /// again to it again, other parameters with a load.
+  static func goScript(to address: URL) -> String? {
+    guard
+      let data = try? JSONEncoder().encode(address.absoluteString),
+      let quoted = String(data: data, encoding: .utf8)
+    else { return nil }
+    return "location.assign(\(quoted))"
   }
 }
 
@@ -151,6 +173,9 @@ class PageWebView: WKWebView {
   /// a reload, keeps its scroll by itself.
   private var due: Int?
 
+  /// The script of a go that came while the page loaded, for its end.
+  private var goDue: String?
+
   /// The script the page tells its place by, at most every 300 ms while it
   /// scrolls, and when its anchor changes.
   static let placeScript = """
@@ -159,7 +184,8 @@ class PageWebView: WKWebView {
       const tell = () => {
         due = null;
         window.webkit.messageHandlers.\(placeHandler).postMessage(
-          {place: Math.round(window.scrollY), anchor: location.hash});
+          {place: Math.round(window.scrollY),
+           anchor: location.search + location.hash});
       };
       const soon = () => { if (due === null) due = setTimeout(tell, 300); };
       addEventListener('scroll', soon, {passive: true});
@@ -199,6 +225,7 @@ class PageWebView: WKWebView {
   func load() {
     guard let page else { return }
     due = place.flatMap { $0.place > 0 ? $0.place : nil }
+    goDue = nil
     loadFileURL(
       HtmlPage.address(of: page.file, at: place?.anchor), allowingReadAccessTo: page.root)
   }
@@ -212,8 +239,32 @@ class PageWebView: WKWebView {
     setValue(true, forKey: "drawsBackground")
   }
 
+  /// A link elsewhere named [at], a place in the page's file (task 406):
+  /// the page goes there by its own way, and a load after its process ended
+  /// loads it there, at its top, before its script tells the place anew. A
+  /// page still loading goes there once it has loaded: on Linux a go then,
+  /// by script or by a load anew, went nowhere, the first load winning (seen
+  /// on the stand, 2026-12-21), and the Mac waits the same rather than lean
+  /// on WebKit.
+  func go(to at: String) {
+    guard let page else { return }
+    let address = HtmlPage.address(of: page.file, at: at)
+    guard address != page.file, let script = HtmlPage.goScript(to: address) else { return }
+    place = (0, at)
+    due = nil
+    if isLoading {
+      goDue = script
+      return
+    }
+    evaluateJavaScript(script)
+  }
+
   /// The page has loaded: it scrolls to the place it was at, once.
   func loaded() {
+    if let goDue {
+      self.goDue = nil
+      evaluateJavaScript(goDue)
+    }
     guard let due else { return }
     self.due = nil
     evaluateJavaScript("window.scrollTo(0, \(due))")
@@ -440,6 +491,12 @@ final class HtmlPages: NSObject, WKNavigationDelegate, WKUIDelegate {
   /// goes.
   func keep(_ keys: Set<String>) {
     pages = pages.filter { keys.contains($0.key) }
+  }
+
+  /// The page of [key], when it lives, goes to [at], a place in its file
+  /// (`PageWebView.go`); a page not made yet is made there by Dart.
+  func go(_ key: String, to at: String) {
+    pages[key]?.go(to: at)
   }
 
   /// Loads the pages of [keys] anew, the file and what it reads from the

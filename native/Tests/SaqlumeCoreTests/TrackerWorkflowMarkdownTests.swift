@@ -4,7 +4,7 @@ import XCTest
 
 final class TrackerWorkflowMarkdownTests: XCTestCase {
     private func standard(_ language: AppLanguage.Resolved) throws -> TrackerWorkflow {
-        try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+        try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
     }
 
     /// Everything but `line` and `warnings`, which point into another file.
@@ -31,6 +31,54 @@ final class TrackerWorkflowMarkdownTests: XCTestCase {
             XCTAssertEqual(shape(cycle), shape(other), "\(kind)", file: file, line: line)
             XCTAssertEqual(cycle.events, other?.events, "\(kind)", file: file, line: line)
         }
+    }
+
+    // Task 424: a written file keeps the list of types of its task heading,
+    // with stages or without.
+    func testTheTypesOfTheTaskHeadingAreWritten() throws {
+        let post = TrackerTypeKey(rawValue: "post")!
+        for (language, heading) in [(AppLanguage.Resolved.ru, "# Задача"), (.en, "# Task")] {
+            let staged = try TrackerWorkflow.parse("# Task {types: post feature}\n## A {id: a, gate}\n").get()
+            let text = TrackerWorkflowMarkdown.render(staged, language: language, note: nil)
+            XCTAssertTrue(text.contains(heading + " {types: post feature}\n"), text)
+            let back = try TrackerWorkflow.parse(text).get()
+            XCTAssertEqual(back.offered, [post, .feature])
+            assertSame(back, staged)
+
+            let bare = try TrackerWorkflow.parse("# Task {types: post}\n# Epic\n## P {id: p, gate}\n").get()
+            let written = TrackerWorkflowMarkdown.render(bare, language: language, note: nil)
+            XCTAssertTrue(written.contains(heading + " {types: post}\n"), written)
+            let read = try TrackerWorkflow.parse(written).get()
+            XCTAssertEqual(read.offered, [post])
+            XCTAssertNil(read.cycles[.task])
+            assertSame(read, bare)
+        }
+        // No list, no tag.
+        let plain = try TrackerWorkflow.parse("# Task\n## A {id: a, gate}\n").get()
+        XCTAssertFalse(TrackerWorkflowMarkdown.render(plain, language: .en, note: nil).contains("types"))
+    }
+
+    // Task 424: a written file keeps the feature's sign and colour on its
+    // task heading, beside the list or alone; a wrong one is not written.
+    func testTheLookOfTheTaskHeadingIsWritten() throws {
+        for (language, heading) in [(AppLanguage.Resolved.ru, "# Задача"), (.en, "# Task")] {
+            let both = try TrackerWorkflow.parse(
+                "# Task {types: feature bug, sign: pencil, colour: green}\n## A {id: a, gate}\n").get()
+            let text = TrackerWorkflowMarkdown.render(both, language: language, note: nil)
+            XCTAssertTrue(text.contains(heading + " {types: feature bug, sign: pencil, colour: green}\n"), text)
+            let back = try TrackerWorkflow.parse(text).get()
+            XCTAssertEqual(back.taskLook, both.taskLook)
+            XCTAssertEqual(back.offered, both.offered)
+            assertSame(back, both)
+
+            let icon = try TrackerWorkflow.parse("# Task {sign: feature.png}\n## A {id: a, gate}\n").get()
+            let written = TrackerWorkflowMarkdown.render(icon, language: language, note: nil)
+            XCTAssertTrue(written.contains(heading + " {sign: feature.png}\n"), written)
+            XCTAssertEqual(try TrackerWorkflow.parse(written).get().taskLook, icon.taskLook)
+        }
+        let wrong = try TrackerWorkflow.parse("# Task {sign: rocket, colour: sky}\n## A {id: a, gate}\n").get()
+        XCTAssertTrue(
+            TrackerWorkflowMarkdown.render(wrong, language: .en, note: nil).contains("# Task {colour: sky}\n"))
     }
 
     func testTheStandardRendersBackToItself() throws {

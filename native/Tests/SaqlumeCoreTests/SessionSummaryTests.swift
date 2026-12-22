@@ -1253,6 +1253,74 @@ final class SessionSummaryTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The pictures sent with the owner's words stand with them in History,
+    /// copies of the helper's own the window reads by their whole paths; one
+    /// that cannot be is passed over, the words written all the same (task
+    /// 405, requirements 1, 5 and 6).
+    func testThePicturesOfAPromptStandWithItInTheConversation() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        let shot = fixture.root.appendingPathComponent("shot.png")
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2])
+        try png.write(to: shot)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.sessionA, cwdBasename: "project",
+            timestamp: Self.now, prompt: "[Image #1] [Image #2] вот так",
+            pictures: [shot.path, fixture.root.appendingPathComponent("gone.png").path]
+        )), context: .unknown)
+        try FileManager.default.removeItem(at: shot)
+
+        let key = "claude:\(Self.sessionA.lowercased())"
+        let answer = try await running.daemon.handle(.describeConversation(key: key))
+        guard case let .array(entries)? = answer.payload["entries"], case let .object(prompt)? = entries.first
+        else { return XCTFail("no prompt") }
+        XCTAssertEqual(prompt["text"], .string("[Image #1] [Image #2] вот так"))
+        guard case let .array(pictures)? = prompt["pictures"], case let .string(path)? = pictures.first
+        else { return XCTFail("no pictures") }
+        XCTAssertEqual(pictures.count, 1)
+        XCTAssertTrue(path.hasPrefix(fixture.root.appendingPathComponent("conversations").path + "/"))
+        XCTAssertEqual(FileManager.default.contents(atPath: path), png, "a copy, there after the file went")
+        XCTAssertNil(prompt["of"])
+        await running.runtime.shutdown()
+    }
+
+    /// codex's hook gives no pictures: its file does, read at the session's
+    /// next event, and they stand at the prompt the hook wrote, by its place,
+    /// which the window is told (task 405).
+    func testCodexPicturesStandAtTheirPromptByItsPlace() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        func hook(_ event: String, prompt: String? = nil) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .codex, event: event, sessionID: Self.sessionA, cwdBasename: "project",
+                timestamp: Self.now, prompt: prompt
+            )), context: .unknown)
+        }
+        try await hook("UserPromptSubmit", prompt: "Какого цвета?")
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 9])
+        fixture.ownerCommands.wrote(
+            ConversationSaid(
+                kind: .pictures, text: "Какого цвета?", at: fixture.clock.now().addingTimeInterval(0.1),
+                pictures: [(png, "png")]
+            ),
+            vendor: .codex, sessionID: Self.sessionA
+        )
+        try await hook("PreToolUse")
+
+        let key = "codex:\(Self.sessionA.lowercased())"
+        let answer = try await running.daemon.handle(.describeConversation(key: key))
+        guard case let .array(entries)? = answer.payload["entries"], entries.count == 2,
+              case let .object(pictures) = entries[1] else { return XCTFail("no pictures: \(answer.payload)") }
+        XCTAssertEqual(pictures["kind"], .string("pictures"))
+        XCTAssertEqual(pictures["of"], .number(0))
+        guard case let .array(paths)? = pictures["pictures"], case let .string(path)? = paths.first
+        else { return XCTFail("no paths") }
+        XCTAssertEqual(FileManager.default.contents(atPath: path), png)
+        await running.runtime.shutdown()
+    }
+
     /// The reminder reaches the session through the box its guard reads,
     /// from its own calls of tools, not a subagent's, and not the lease's box.
     func testAWorkingSessionIsRemindedOfItsLineAtItsNextCommand() async throws {

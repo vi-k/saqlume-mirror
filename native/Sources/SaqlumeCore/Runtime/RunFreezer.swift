@@ -97,9 +97,11 @@ struct RunHands: Sendable {
             #else
             // Linux has no background band a process can leave again without
             // privilege (a raised nice is not lowered back, and `setpriority`
-            // by pid reaches one thread): nothing is lowered there, and the
-            // freezer does the unloading (task 109).
-            _ = lowered
+            // by pid reaches one thread). A run for while the owner is away
+            // lives in its own systemd scope instead, and its CPU weight is
+            // lowered and given back (task 397); a process in no run's scope
+            // is left alone, and its run is paused rather than lowered.
+            LinuxScopeWeights.live.lower(identity.pid, lowered)
             #endif
         },
         stopped: { identity in

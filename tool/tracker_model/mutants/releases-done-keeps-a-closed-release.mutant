@@ -1,5 +1,5 @@
-# A task returned from the archive keeps its closed release on its next done and goes to no release: the design sends it to the next one.
+# A task returned from the archive keeps its closed releases on its next done and goes to no open one: the design sends it to the next one, beside them.
 in: Unassigned
 property: DoneGoesToARelease
-- Unassigned(t) == release[t] = None \/ closed[release[t]]
-+ Unassigned(t) == release[t] = None
+- Unassigned(t) == ~InOpen(t)
++ Unassigned(t) == release[t] = {}

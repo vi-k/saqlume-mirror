@@ -136,6 +136,40 @@ final class SentPrompts extends ChangeNotifier {
   /// ([cameAs]).
   final _came = Expando<ConversationEntry>('came');
 
+  /// The window's copies of the pictures of the sent prompts the helper
+  /// brought with none of its own, by key and the helper's prompt
+  /// ([picturesOf]).
+  final _pictures = <String, Map<ConversationEntry, List<String>>>{};
+
+  /// How many prompts' pictures [_pictures] keeps of a key at the most, the
+  /// oldest let go first.
+  static const picturesMost = 100;
+
+  /// The window's copies of the pictures of the prompt sent that [entry],
+  /// the helper's prompt under [key], brought, while the helper has none of
+  /// its own for it: codex's come later, from its file, and a helper older
+  /// than task 405 brings none (task 405). None for any other.
+  List<String> picturesOf(String key, ConversationEntry entry) =>
+      _pictures[key]?[entry] ?? const [];
+
+  /// Says [entry], the helper's prompt under [key], brought [sent]: the
+  /// window's pictures of it are kept for it while it has none.
+  void _keepPictures(String key, SentPrompt sent, ConversationEntry entry) {
+    final kept = _pictures[key];
+    if (sent.entry.pictures.isEmpty || entry.pictures.isNotEmpty) {
+      kept?.remove(entry);
+      if (kept?.isEmpty ?? false) _pictures.remove(key);
+      return;
+    }
+    final keeping = _pictures[key] ??= {};
+    keeping
+      ..remove(entry)
+      ..[entry] = sent.entry.pictures;
+    while (keeping.length > picturesMost) {
+      keeping.remove(keeping.keys.first);
+    }
+  }
+
   /// The helper's prompt that brought the sent prompt shown as [entry]
   /// ([confirm]); null when none did, or [entry] is not a sent one's. The
   /// page carries its reader's place from the one to the other: what the
@@ -147,6 +181,7 @@ final class SentPrompts extends ChangeNotifier {
   @visibleForTesting
   void forget(String key) {
     _set(key, const []);
+    _pictures.remove(key);
     _used.remove(key);
     _usedUntil.remove(key);
     _usedNewest.remove(key);
@@ -182,8 +217,15 @@ final class SentPrompts extends ChangeNotifier {
   /// 2026-12-05): see [SentPrompt.command].
   ///
   /// [images]: how many pictures went before its words, [text] already
-  /// marked with them ([withImageLabels]).
-  SentPrompt? add(String key, String text, {int images = 0}) {
+  /// marked with them ([withImageLabels]); [pictures], the window's copies
+  /// of those it knows the files of (`prompt-paste/`), shown with it at
+  /// once (task 405).
+  SentPrompt? add(
+    String key,
+    String text, {
+    int images = 0,
+    List<String> pictures = const [],
+  }) {
     final said = sentText(text);
     if (said == null) return null;
     final sent = SentPrompt._(
@@ -191,6 +233,7 @@ final class SentPrompts extends ChangeNotifier {
         kind: ConversationEntryKind.prompt,
         text: said,
         at: clock(),
+        pictures: List.unmodifiable(pictures),
       ),
       images: images,
     );
@@ -242,6 +285,7 @@ final class SentPrompts extends ChangeNotifier {
     if (index < 0) return;
     final brought = left.removeAt(index);
     _came[brought.entry] = entry;
+    _keepPictures(key, brought, entry);
     // Not a second «came in»: with the same words it would read as two
     // copies come (the third review of task 205).
     _say(key, sent, 'taken back, its prompt to ${wordPrint(brought.text)}');
@@ -304,6 +348,7 @@ final class SentPrompts extends ChangeNotifier {
     final unmatched = <ConversationEntry>[];
     void came(SentPrompt sent, ConversationEntry entry) {
       _came[sent.entry] = entry;
+      _keepPictures(key, sent, entry);
       _say(key, sent, 'came in ${_seconds(entry.at.difference(sent.at))}');
     }
 

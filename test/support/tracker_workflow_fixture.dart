@@ -37,3 +37,41 @@ void refuseWorkflowShapesTheHelperRefuses(FakeHelper helper) {
     message: 'The request payload is not valid.',
   );
 }
+
+/// One type of a project as the helper's `workflowSummary` lists it under
+/// `types` (task 424): its [key], [name], [sign], own picture ([icon]),
+/// [colour], what its top file lies over ([base]), the look it would take
+/// without the tags of its file ([inherited]: its `sign`, `icon` and
+/// `colour`), whether it is [offered] and why it does not apply
+/// ([problem]), and its cycle by the
+/// keys of its [stages], each named by its key, the last a gate; none for
+/// a type that does not apply.
+Map<String, Object?> trackerTypeJson(
+  String key, {
+  String? name,
+  String? sign,
+  Map<String, Object?>? icon,
+  String colour = 'grey',
+  String? base,
+  Map<String, Object?>? inherited,
+  bool offered = true,
+  String? problem,
+  List<String>? stages = const ['build'],
+}) => {
+  'key': key,
+  'name': name ?? key,
+  'sign': sign,
+  'icon': icon,
+  'colour': colour,
+  'base': base,
+  'inherited': inherited,
+  'offered': offered,
+  'problem': problem,
+  'cycle': switch (stages) {
+    final stages? => [
+      for (final (index, id) in stages.indexed)
+        {'id': id, 'name': id, if (index == stages.length - 1) 'gate': true},
+    ],
+    null => null,
+  },
+};

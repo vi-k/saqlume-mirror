@@ -247,6 +247,15 @@ struct LidHoldRuleInput: Equatable, Sendable {
     /// place rather than silence it.
     let holdIsFirm: Bool
 
+    /// Whether the last release under the shut lid put the machine to sleep
+    /// (`SleepState.lidReleaseSleeps`, task 113); `nil` on the Mac.
+    let releaseSleeps: Bool?
+
+    /// Whether a shut lid nobody holds puts the machine to sleep: always on
+    /// the Mac; on Linux not with an outside screen or Plasma's «Do nothing»
+    /// (task 113), and a machine awake under its lid is one to warn about.
+    let closedLidSleeps: Bool
+
     /// The only state anything here is worth saying anything about: a lid that is
     /// shut and being kept that way.
     var holdingShut: Bool { isHoldingLid && lidIsClosed }
@@ -259,7 +268,9 @@ struct LidHoldRuleInput: Equatable, Sendable {
         closedLidFor: TimeInterval?,
         lidTimeLimit: TimeInterval?,
         holdIsFirm: Bool = false,
-        wallPowerJustAttached: Bool = false
+        wallPowerJustAttached: Bool = false,
+        releaseSleeps: Bool? = nil,
+        closedLidSleeps: Bool = true
     ) {
         self.isHoldingLid = isHoldingLid
         self.refusal = refusal
@@ -269,6 +280,8 @@ struct LidHoldRuleInput: Equatable, Sendable {
         self.lidTimeLimit = lidTimeLimit
         self.holdIsFirm = holdIsFirm
         self.wallPowerJustAttached = wallPowerJustAttached
+        self.releaseSleeps = releaseSleeps
+        self.closedLidSleeps = closedLidSleeps
     }
 }
 

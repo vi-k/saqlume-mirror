@@ -26,7 +26,7 @@ import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_filter_menu.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerAddTask, TrackerRef, TrackerTaskType, trackerTabPath;
+    show TrackerAddTask, TrackerRef, TrackerTypeKey, trackerTabPath;
 import 'package:saqlume/tracker/tracker_rows.dart';
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -1019,7 +1019,7 @@ void main() {
           note: (_) {},
           beep: () {},
         )
-        ..tab = (path, {line}) {
+        ..tab = (path, {line, at}) {
           tabs.add(path);
           return true;
         }
@@ -1039,6 +1039,7 @@ void main() {
     List<Map<String, Object?>> archived = const [],
     bool connect = true,
     String? git,
+    Map<String, Object?>? workflow,
   }) async {
     final helper = FakeHelper();
     final list = {
@@ -1046,6 +1047,7 @@ void main() {
       'exists': true,
       'revision': 1,
       'git': ?git,
+      'workflow': ?workflow,
       'items': items,
       'aliases': <String, Object?>{},
       'notes': null,
@@ -1261,6 +1263,7 @@ void main() {
     String? git,
     List<Map<String, Object?>> archived = const [],
     TrackerShelf shelf = TrackerShelf.backlog,
+    Map<String, Object?>? workflow,
   }) async {
     Directory('$project/.git').createSync();
     Directory('$project/.tracker').createSync();
@@ -1270,6 +1273,7 @@ void main() {
       items: items,
       archived: archived,
       git: git,
+      workflow: workflow,
     );
     book.showProject(project);
     await pumpBlock(
@@ -2007,7 +2011,7 @@ void main() {
             note: (_) {},
             beep: () {},
           )
-          ..tab = (path, {line}) {
+          ..tab = (path, {line, at}) {
             tabs.add(path);
             return true;
           }
@@ -2084,12 +2088,13 @@ void main() {
     /// asked to open. As the helper does, it refuses a payload its decoding
     /// refuses, and an answer to a request without the project describes
     /// no project file (fix round 1). [tab] stands for the window's tabs,
-    /// none by default.
+    /// none by default; [workflow], the list's workflow, none by default.
     Future<(FakeHelper, NoLinkOpener)> pumpTracker(
       WidgetTester tester,
       Map<String, Object?> Function(Map<String, Object?> payload) answer, {
-      bool Function(String path, {int? line})? tab,
+      bool Function(String path, {int? line, String? at})? tab,
       void Function(String project, TrackerRef item)? item,
+      Map<String, Object?>? workflow,
     }) async {
       Directory('$project/.git').createSync();
       Directory('$project/.tracker').createSync();
@@ -2097,6 +2102,7 @@ void main() {
         tester,
         project,
         items: [task(1, 'From the tracker')],
+        workflow: workflow,
       );
       refuseWorkflowShapesTheHelperRefuses(helper);
       helper.replyBy('tracker_workflow', (payload) {
@@ -2162,6 +2168,64 @@ void main() {
       );
     });
 
+    // Task 424: a project of no type has «New type…» too, and so makes
+    // its first type; the helper writes it, and its file opens. A new type
+    // of no base is a shape of the fixture of the helper's requests.
+    blockTest('«New type…» of a project with no type makes one and opens '
+        'its file', (tester) async {
+      final made = '$project/.tracker/types/post.md';
+      final (helper, opener) = await pumpTracker(
+        tester,
+        (payload) => switch (payload['action']) {
+          'new_type' => {
+            ...files(origin: 'project', copied: true),
+            'path': made,
+          },
+          _ => files(),
+        },
+        workflow: {
+          'origin': 'project',
+          'problems': <Object?>[],
+          'cycles': {'task': null, 'epic': <Object?>[]},
+          'types': <Object?>[],
+          'default_type': null,
+        },
+      );
+
+      await tester.tap(find.byKey(const Key('block-menu-trackerWorking')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('todo-tracker-new-type')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('tracker-type-name')),
+        'Пост',
+      );
+      await tester.pump();
+      final key = find.byKey(const ValueKey('tracker-type-key'));
+      expect(tester.widget<Text>(key).data, contains('post'));
+      final sign = find.byKey(const ValueKey('tracker-type-sign-comment'));
+      await tester.ensureVisible(sign);
+      await tester.pumpAndSettle();
+      await tester.tap(sign);
+      final save = find.byKey(const ValueKey('tracker-type-save'));
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+
+      expect(asked(helper), [
+        {
+          'project': project,
+          'action': 'new_type',
+          'name': 'Пост',
+          'sign': 'comment',
+          'colour': 'grey',
+        },
+      ]);
+      expect(opener.asked, [Uri.file(made)]);
+      expect(find.byKey(const ValueKey('tracker-type-name')), findsNothing);
+    });
+
     blockTest('a copy for the project is made and opened', (tester) async {
       final (helper, opener) = await pumpTracker(
         tester,
@@ -2213,7 +2277,7 @@ void main() {
           'show_effective' => files(path: effective),
           _ => files(),
         },
-        tab: (path, {line}) {
+        tab: (path, {line, at}) {
           tabs.add(path);
           return true;
         },
@@ -2563,7 +2627,7 @@ void main() {
 
       await press(tester, 'tracker-filter-type-bug');
       expect(window.layout.trackerHiddenTypes, {
-        project: {TrackerTaskType.bug},
+        project: {TrackerTypeKey.bug},
       });
       expect(ticked('tracker-filter-type-bug'), isFalse);
       expect(find.textContaining('Crash'), findsNothing);
@@ -2582,6 +2646,64 @@ void main() {
       await press(tester, 'tracker-filter-type-bug');
       expect(window.layout.trackerHiddenTypes, isEmpty);
       expect(find.textContaining('Crash'), findsOneWidget);
+    });
+
+    // Task 424: the funnel offers the project's types, by their names; a
+    // key hidden that the project no longer offers keeps its item, by its
+    // key, while it is hidden, else its tasks would not come back.
+    blockTest("the funnel offers the project's types and keeps a hidden "
+        'key it no longer offers', (tester) async {
+      final idea = TrackerTypeKey.fromWire('idea')!;
+      window.setTrackerTypeHidden(project, idea, hidden: true);
+      await trackerShown(
+        tester,
+        [task(1, 'Out today', type: 'post'), task(2, 'Someday', type: 'idea')],
+        links: tabLinks([]),
+        workflow: {
+          'origin': 'project',
+          'cycles': {'task': <Object?>[], 'epic': <Object?>[]},
+          'types': [
+            trackerTypeJson('post', name: 'Post'),
+            trackerTypeJson('feature', name: 'Feature'),
+          ],
+          'default_type': 'post',
+        },
+      );
+      expect(find.textContaining('Someday'), findsNothing);
+
+      await press(tester, 'tracker-filter');
+      for (final kind in ['bug', 'debt']) {
+        expect(key('tracker-filter-type-$kind'), findsNothing, reason: kind);
+      }
+      for (final (kind, name) in [('post', 'Post'), ('feature', 'Feature')]) {
+        expect(ticked('tracker-filter-type-$kind'), isTrue, reason: kind);
+        expect(
+          find.descendant(
+            of: key('tracker-filter-type-$kind'),
+            matching: find.text(name),
+          ),
+          findsOneWidget,
+          reason: kind,
+        );
+      }
+      expect(ticked('tracker-filter-type-idea'), isFalse);
+      expect(
+        find.descendant(
+          of: key('tracker-filter-type-idea'),
+          matching: find.text('idea'),
+        ),
+        findsOneWidget,
+        reason: 'the key itself, the project has no type of it',
+      );
+
+      await press(tester, 'tracker-filter-type-idea');
+      expect(window.layout.trackerHiddenTypes, isEmpty);
+      expect(find.textContaining('Someday'), findsOneWidget);
+      expect(
+        key('tracker-filter-type-idea'),
+        findsNothing,
+        reason: 'shown again, a key the project does not offer goes',
+      );
     });
 
     blockTest('each tag says its count in its block', (tester) async {
@@ -2784,10 +2906,10 @@ void main() {
 
     blockTest('the head says 2 hidden and the cross brings the usual choice '
         'back', (tester) async {
-      window.setTrackerTypeHidden(project, TrackerTaskType.bug, hidden: true);
+      window.setTrackerTypeHidden(project, TrackerTypeKey.bug, hidden: true);
       window.setTrackerTypeHidden(
         TrackerShelf.archive.keyOf(project),
-        TrackerTaskType.debt,
+        TrackerTypeKey.debt,
         hidden: true,
       );
       await trackerShown(tester, [
@@ -2818,7 +2940,7 @@ void main() {
 
       await press(tester, 'tracker-filter-reset');
       expect(window.layout.trackerHiddenTypes, {
-        '$project@archive': {TrackerTaskType.debt},
+        '$project@archive': {TrackerTypeKey.debt},
       }, reason: 'the Archive keeps its own');
       expect(bookOf(tester).tags(project), isEmpty);
       expect(bookOf(tester).search(project), '');
@@ -2940,7 +3062,7 @@ void main() {
     blockTest('every task hidden says the filter hides every task', (
       tester,
     ) async {
-      window.setTrackerTypeHidden(project, TrackerTaskType.bug, hidden: true);
+      window.setTrackerTypeHidden(project, TrackerTypeKey.bug, hidden: true);
       await trackerShown(tester, [
         task(1, 'Crash', type: 'bug'),
       ], links: tabLinks([]));
@@ -2976,7 +3098,7 @@ void main() {
       FakeHelper helper,
       List<Map<String, Object?>> items,
       Map<String, Object?> fresh,
-      TrackerTaskType type,
+      TrackerTypeKey type,
     ) async {
       helper.reply('tracker_change', {
         'project': project,
@@ -3000,7 +3122,7 @@ void main() {
         'brings it', (tester) async {
       final items = [task(1, 'One', type: 'feature')];
       final helper = await trackerShown(tester, items, links: tabLinks([]));
-      window.setTrackerTypeHidden(project, TrackerTaskType.bug, hidden: true);
+      window.setTrackerTypeHidden(project, TrackerTypeKey.bug, hidden: true);
       bookOf(tester).setSearch(project, 'One');
       await tester.pumpAndSettle();
 
@@ -3009,7 +3131,7 @@ void main() {
         helper,
         items,
         task(2, 'Fresh', type: 'bug'),
-        TrackerTaskType.bug,
+        TrackerTypeKey.bug,
       );
 
       expect(find.textContaining('Fresh'), findsNothing);
@@ -3049,14 +3171,14 @@ void main() {
         },
       ];
       final helper = await trackerShown(tester, items, links: tabLinks([]));
-      window.setTrackerTypeHidden(project, TrackerTaskType.bug, hidden: true);
+      window.setTrackerTypeHidden(project, TrackerTypeKey.bug, hidden: true);
       await tester.pumpAndSettle();
 
       await addTask(tester, helper, items, {
         ...task(2, 'Fresh', type: 'bug'),
         'epic': 8,
         'folder': '8/2',
-      }, TrackerTaskType.bug);
+      }, TrackerTypeKey.bug);
 
       expect(key('tracker-new-hidden'), findsNothing);
       expect(find.text(en.trackerNewHidden(2)), findsNothing);
@@ -3066,15 +3188,15 @@ void main() {
         'task', (tester) async {
       final items = [task(1, 'One', type: 'feature')];
       final helper = await trackerShown(tester, items, links: tabLinks([]));
-      window.setTrackerTypeHidden(project, TrackerTaskType.bug, hidden: true);
+      window.setTrackerTypeHidden(project, TrackerTypeKey.bug, hidden: true);
       await tester.pumpAndSettle();
 
       final fresh = task(2, 'Fresh', type: 'bug');
-      await addTask(tester, helper, items, fresh, TrackerTaskType.bug);
+      await addTask(tester, helper, items, fresh, TrackerTypeKey.bug);
       expect(find.text(en.trackerNewHidden(2)), findsOneWidget);
 
       // Another kind hidden: the line goes, the task still hidden.
-      window.setTrackerTypeHidden(project, TrackerTaskType.debt, hidden: true);
+      window.setTrackerTypeHidden(project, TrackerTypeKey.debt, hidden: true);
       await tester.pumpAndSettle();
       expect(key('tracker-new-hidden'), findsNothing);
       expect(bookOf(tester).justAdded(project), isNull);
@@ -3082,7 +3204,7 @@ void main() {
 
       final two = [...items, fresh];
       final later = task(3, 'Later', type: 'bug');
-      await addTask(tester, helper, two, later, TrackerTaskType.bug);
+      await addTask(tester, helper, two, later, TrackerTypeKey.bug);
       expect(find.text(en.trackerNewHidden(3)), findsOneWidget);
 
       // The next new task, shown: the line goes.
@@ -3091,7 +3213,7 @@ void main() {
         helper,
         [...two, later],
         task(4, 'Plain', type: 'feature'),
-        TrackerTaskType.feature,
+        TrackerTypeKey.feature,
       );
       expect(key('tracker-new-hidden'), findsNothing);
       expect(find.textContaining('Plain'), findsOneWidget);

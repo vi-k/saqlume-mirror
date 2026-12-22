@@ -40,7 +40,7 @@ import '../shared/charts/metric_chart.dart' show MetricChart;
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart';
 import '../tracker/tracker_model.dart'
-    show TrackerItem, TrackerStageMark, TrackerTaskType;
+    show TrackerItem, TrackerStageMark, TrackerTypeKey, TrackerWorkflowRef;
 import 'console_file_menu.dart';
 import 'console_font.dart';
 import 'console_link.dart';
@@ -386,7 +386,7 @@ final class SessionWordsField extends StatelessWidget {
               session.summary,
               [
                 for (final task in tasks)
-                  '${task.type?.name} ${task.label} ${task.state}',
+                  '${task.type?.key} ${task.label} ${task.state}',
               ].join('\n'),
               // Another view stands other words where the chosen were.
               heldView,
@@ -838,7 +838,11 @@ typedef HeldStages = ({
 /// небесный, как у Задачи» (task 115) till then.
 typedef HeldTask = ({
   HeldKind kind,
-  TrackerTaskType? type,
+  TrackerTypeKey? type,
+
+  /// The workflow of the task's project, whose types say how its kind
+  /// looks (task 424).
+  TrackerWorkflowRef? workflow,
   bool routine,
 
   /// A periodic task's rule runs once: its alarm clock, not the arrows

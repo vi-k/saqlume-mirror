@@ -447,7 +447,9 @@ final class RulePhrasebookTests: XCTestCase {
         return RulePhrasebook.sentence(
             sample.reason,
             measurements: sample.measurements,
-            language: language
+            language: language,
+            // The Mac's words, letter for letter, wherever the suite runs.
+            host: .mac
         )
     }
 
@@ -804,5 +806,69 @@ final class RulePhrasebookTests: XCTestCase {
             "480 of 511 pseudo-terminals in use (94%); "
                 + "<b>&lt;i&gt;x</b> holds the most: 450 in 450 processes"
         )
+    }
+
+    // MARK: - Linux (task 113)
+
+    private static let linux = HostWords.linux(
+        home: "/home/u", places: HelperPlaces(base: URL(fileURLWithPath: "/home/u/.local/share/saqlume")))
+
+    private func linux(_ reason: RuleReason, _ measurements: [RuleMeasurement] = []) -> (String, String) {
+        (RulePhrasebook.sentence(reason, measurements: measurements, language: .en, host: Self.linux),
+         RulePhrasebook.sentence(reason, measurements: measurements, language: .ru, host: Self.linux))
+    }
+
+    /// On Linux the lid's sentences are about the laptop, and a release
+    /// says whether the laptop will sleep: Plasma leaves a shut lid alone at
+    /// an external screen.
+    func testTheLidIsTheLaptopsOnLinuxAndAReleaseSaysWhetherItSleeps() {
+        let charge = [RuleMeasurement(subject: .batteryCharge, unit: .percentOfCharge, number: 19)]
+        let sleeps = linux(.lidHoldReleased(.lidHoldReleasedOnBattery, sleeps: true), charge)
+        XCTAssertEqual(sleeps.0, "Let the lid go: battery down to 19%. The laptop will sleep")
+        XCTAssertEqual(sleeps.1, "Отпустил крышку: заряд 19%. Ноутбук уснёт")
+
+        let awake = linux(.lidHoldReleased(.lidHoldReleasedOnBattery, sleeps: false), charge)
+        XCTAssertEqual(
+            awake.0,
+            "Let the lid go: battery down to 19%. The laptop will not sleep by itself, as Plasma's power settings say")
+        XCTAssertEqual(awake.1, "Отпустил крышку: заряд 19%. Сам ноутбук не уснёт, так велят настройки питания Plasma")
+
+        XCTAssertEqual(
+            linux(.lidHoldReleased(.lidHoldReleasedOnHeat, sleeps: false)).1,
+            "Отпустил крышку: ноутбук перегрелся. Сам он не уснёт, так велят настройки питания Plasma")
+        XCTAssertEqual(
+            linux(.lidHoldReleased(.lidHoldReleasedOnHeat, sleeps: true)).0,
+            "Let the lid go: the laptop got too hot. It will sleep")
+        XCTAssertEqual(
+            linux(.lidHoldReleased(.lidHoldReleasedOnTime, sleeps: nil)).1,
+            "Отпустил крышку: время под закрытой крышкой вышло. Ноутбук уснёт")
+
+        let slept = [RuleMeasurement(subject: .sleepLength, unit: .seconds, number: 600)]
+        XCTAssertEqual(linux(.lidHoldBroken(minutes: 10), slept).1, "Ноутбук проспал 10 минут, хотя удержание крышки стояло")
+        XCTAssertEqual(
+            linux(.batteryLow, charge).1, "Компьютер на батарее, заряд 19%")
+    }
+
+    /// No sentence a Linux machine says of its lid or its battery names the Mac.
+    func testNoLinuxSentenceNamesTheMac() {
+        for code in RuleReasonCode.allCases where code != .lidHoldAtRiskFromCharger {
+            let sample = Self.sample(for: code)
+            for language in [AppLanguage.Resolved.en, .ru] {
+                let text = RulePhrasebook.sentence(
+                    sample.reason, measurements: sample.measurements, language: language, host: Self.linux)
+                XCTAssertFalse(text.contains("Mac"), "\(code): \(text)")
+            }
+        }
+    }
+
+    /// Whether the release puts the machine to sleep travels with the
+    /// reason, and a reason written before it reads as one without it.
+    func testTheReleasesSleepTravelsWithTheReason() throws {
+        let reason = RuleReason.lidHoldReleased(.lidHoldReleasedOnTime, sleeps: false)
+        let decoded = try JSONDecoder().decode(RuleReason.self, from: JSONEncoder().encode(reason))
+        XCTAssertEqual(decoded.sleeps, false)
+        XCTAssertEqual(reason.held(forMinutes: 3).sleeps, false)
+        XCTAssertEqual(reason.styled(.telegramHTML).sleeps, false)
+        XCTAssertEqual(RuleReason.lidHoldReleased(.lidHoldReleasedOnTime, sleeps: nil), .lidHoldReleasedOnTime)
     }
 }

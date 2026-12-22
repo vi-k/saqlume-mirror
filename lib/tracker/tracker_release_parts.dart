@@ -69,11 +69,31 @@ final class TrackerTaskReleases {
     null => '#$number',
   };
 
+  /// Release [number] as a list of a task's releases names it (task 420):
+  /// «next» for the next one, else as [_shortName] does.
+  String _listName(AppLocalizations words, int number) =>
+      (_release(number)?.next ?? false)
+      ? words.trackerReleaseNextInList
+      : _shortName(number);
+
+  /// The releases of [task], more than one, by name, comma between.
+  String? _names(AppLocalizations words, TrackerItem task) =>
+      task.releases.length < 2
+      ? null
+      : [for (final n in task.releases) _listName(words, n)].join(', ');
+
+  /// Whether [number] is an open release.
+  bool isOpen(int number) => open.any((release) => release.number == number);
+
   /// The «Release: … ▾» of [task]: «next» in the next release, and for an
   /// open task in none, which goes into the next one once done (the
   /// design's «Выпуск: следующий ▾»); «none» for a closed task in none;
-  /// else the release's name, or its number.
+  /// else the release's name, or its number; every one of them, comma
+  /// between, for a task in more than one (task 420).
   String releaseLabel(AppLocalizations words, TrackerItem task) {
+    if (_names(words, task) case final names?) {
+      return words.trackerReleaseOfTask(names);
+    }
     final number = task.release;
     if (number == null) {
       return trackerStatusClosed(task.status)
@@ -87,8 +107,10 @@ final class TrackerTaskReleases {
   /// The release [task] is in as the bar of its tab's heading shows it
   /// beside its rocket (task 261): none for the next one, and for an open
   /// task in none, which goes into it once done; `—` for a closed task in
-  /// none; else the release's name, or its number.
-  String? releaseValue(TrackerItem task) {
+  /// none; else the release's name, or its number; every one of them for a
+  /// task in more than one (task 420).
+  String? releaseValue(AppLocalizations words, TrackerItem task) {
+    if (_names(words, task) case final names?) return names;
     final number = task.release;
     if (number == null) return trackerStatusClosed(task.status) ? '—' : null;
     if (_release(number)?.next ?? false) return null;
@@ -98,6 +120,9 @@ final class TrackerTaskReleases {
   /// What the bar's tip says of the release [task] is in, as
   /// [releaseLabel] says it, without ▾.
   String releaseTip(AppLocalizations words, TrackerItem task) {
+    if (_names(words, task) case final names?) {
+      return words.trackerBarRelease(names);
+    }
     final number = task.release;
     if (number == null) {
       return trackerStatusClosed(task.status)
@@ -107,6 +132,14 @@ final class TrackerTaskReleases {
     if (_release(number)?.next ?? false) return words.trackerBarReleaseNext;
     return words.trackerBarRelease(_shortName(number));
   }
+
+  /// Release [number] as an item of the release menu names it: its name,
+  /// open or closed ([trackerReleaseName]), else its number.
+  String nameOf(AppLocalizations words, int number) =>
+      switch (_release(number)) {
+        final release? => trackerReleaseName(words, release),
+        null => '#$number',
+      };
 
   /// The release a bug was [found] in as the bar shows it after its
   /// magnifier: its name or number, none while none is set.
@@ -122,6 +155,14 @@ final class TrackerTaskReleases {
   String foundInLabel(AppLocalizations words, int? found) => found == null
       ? words.trackerFoundIn
       : words.trackerReleaseFoundInOf(_shortName(found));
+}
+
+/// Whether «New release…» of [task] puts it there beside the releases it
+/// is in (task 420): it is in more than one, or in a closed one alone, which
+/// keeps it; else it moves there, as before.
+bool trackerNewReleaseAdds(TrackerItem task, TrackerTaskReleases releases) {
+  final mine = task.releases;
+  return mine.length > 1 || (mine.length == 1 && !releases.isOpen(mine[0]));
 }
 
 /// «Release: … ▾» and «Found in release ▾» of [task], as [releases] has
@@ -161,6 +202,7 @@ class TrackerTaskReleaseButtons extends StatefulWidget {
     this.narrow = false,
     this.releaseMenu,
     this.foundInMenu,
+    this.adding = true,
   });
 
   final TrackerItem task;
@@ -174,6 +216,10 @@ class TrackerTaskReleaseButtons extends StatefulWidget {
   final bool narrow;
   final MenuController? releaseMenu;
   final MenuController? foundInMenu;
+
+  /// Whether «Add to release ▸» is there: not in the form of a new task,
+  /// which keeps one release (task 420).
+  final bool adding;
 
   @override
   State<TrackerTaskReleaseButtons> createState() =>
@@ -213,13 +259,24 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
     );
   }
 
-  Widget _item(String key, String label, VoidCallback? onPressed) =>
-      MenuItemButton(
-        key: ValueKey(key),
-        style: panelMenuItemStyle(Theme.of(context)),
-        onPressed: onPressed,
-        child: Text(label),
-      );
+  /// An item of a menu; [ticked], one the task is in (task 420), with a
+  /// tick before it, and room for one before every item of the release
+  /// menu, so that their words stand in one column.
+  Widget _item(
+    String key,
+    String label,
+    VoidCallback? onPressed, {
+    bool ticked = false,
+    bool room = false,
+  }) => MenuItemButton(
+    key: ValueKey(key),
+    style: panelMenuItemStyle(Theme.of(context)),
+    leadingIcon: ticked || room
+        ? SizedBox(width: 14, child: ticked ? const Text('✓') : null)
+        : null,
+    onPressed: onPressed,
+    child: Text(label),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -242,7 +299,7 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
         ? trackerBarReleaseButton(
             key: ValueKey('$prefix-release'),
             look: bar,
-            name: releases.releaseValue(task),
+            name: releases.releaseValue(words, task),
             tip: menu == null
                 ? releases.releaseTip(words, task)
                 : words.trackerBarChoose(releases.releaseTip(words, task)),
@@ -281,36 +338,104 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
         ],
       );
     }
+    // The task's releases (task 420): none or one open moves as before;
+    // more than one, or a closed one alone, which keeps it, are shown
+    // ticked, and the open ones are taken out one by one.
+    final mine = task.releases;
+    final moves =
+        mine.isEmpty || (mine.length == 1 && releases.isOpen(mine[0]));
+    final addable = [
+      for (final release in releases.open)
+        if (!mine.contains(release.number)) release,
+    ];
     final buttons = <Widget>[
       MenuAnchor(
         controller: _releaseMenu,
         style: panelMenuStyle(theme),
         menuChildren: [
-          for (final release in releases.open)
-            _item(
-              '$prefix-release-to-${release.number}',
-              trackerReleaseName(words, release),
-              release.number == current
-                  ? null
-                  : () => onChange(
+          if (moves)
+            for (final release in releases.open)
+              _item(
+                '$prefix-release-to-${release.number}',
+                trackerReleaseName(words, release),
+                release.number == current
+                    ? null
+                    : () => onChange(
+                        TrackerMoveToRelease(
+                          number: number,
+                          release: release.number,
+                        ),
+                      ),
+                ticked: release.number == current,
+                room: true,
+              )
+          else ...[
+            for (final release in mine)
+              _item(
+                '$prefix-release-in-$release',
+                releases.nameOf(words, release),
+                null,
+                ticked: true,
+                room: true,
+              ),
+            const Divider(height: 9),
+          ],
+          if (widget.adding && addable.isNotEmpty)
+            SubmenuButton(
+              key: ValueKey('$prefix-release-add'),
+              style: panelMenuItemStyle(theme),
+              menuStyle: panelMenuStyle(theme),
+              leadingIcon: const SizedBox(width: 14),
+              menuChildren: [
+                for (final release in addable)
+                  _item(
+                    '$prefix-release-add-${release.number}',
+                    trackerReleaseName(words, release),
+                    () => onChange(
                       TrackerMoveToRelease(
                         number: number,
                         release: release.number,
+                        add: true,
                       ),
                     ),
+                    room: true,
+                  ),
+              ],
+              child: Text(words.trackerReleaseAddTo),
             ),
           _item(
             '$prefix-release-new',
             words.trackerReleaseNew,
             widget.onNewRelease,
+            room: true,
           ),
-          if (current != null)
+          if (moves && current != null)
             _item(
               '$prefix-release-take-out',
               words.trackerReleaseTakeOut,
               () =>
                   onChange(TrackerMoveToRelease(number: number, release: null)),
-            ),
+              room: true,
+            )
+          else if (!moves) ...[
+            if (mine.any(releases.isOpen)) const Divider(height: 9),
+            for (final release in mine)
+              if (releases.isOpen(release))
+                _item(
+                  '$prefix-release-take-out-$release',
+                  words.trackerReleaseTakeOutOf(
+                    releases.nameOf(words, release),
+                  ),
+                  () => onChange(
+                    TrackerMoveToRelease(
+                      number: number,
+                      release: null,
+                      from: release,
+                    ),
+                  ),
+                  room: true,
+                ),
+          ],
         ],
         builder: (context, menu, _) => releaseButton(menu),
       ),

@@ -209,7 +209,11 @@ final class MCPServerTests: XCTestCase {
         }
 
         let open = try await told(.object(["number": .number(5), "tasks": .array([])]))
-        XCTAssertEqual(open["lead"] as? String, SaqlumeTools.releaseLeadInstructions)
+        // A helper naming no seventh group keeps a task in one release
+        // (task 420): its rules say nothing of add.
+        XCTAssertEqual(open["lead"] as? String, SaqlumeTools.releaseLeadInstructionsBeforeSets)
+        XCTAssertFalse(SaqlumeTools.releaseLeadInstructionsBeforeSets.contains("add: true"))
+        XCTAssertTrue(SaqlumeTools.releaseLeadInstructions.contains("add: true"))
         let rules = SaqlumeTools.releaseLeadInstructions
         for phrase in [
             "take_release {release}", "set_stage", "set_task {release, status: review, composition}", "auto",
@@ -337,7 +341,9 @@ final class MCPServerTests: XCTestCase {
         #endif
     }
 
-    /// add_task takes a type of three, tags and deferred (task 76).
+    /// add_task takes a type, tags and deferred (task 76); the type is a
+    /// key of the project's, as set_type's, which no schema lists: the
+    /// answer of describe_tracker does (task 424).
     func testAddTaskOffersTypeTagsAndDeferred() async throws {
         let helper = FakeHelperLine()
         helper.answer("describe_caller", ownCaller)
@@ -349,7 +355,19 @@ final class MCPServerTests: XCTestCase {
         let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
         let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "add_task" })
         let properties = try XCTUnwrap((tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
-        XCTAssertEqual((properties["type"] as? [String: Any])?["enum"] as? [String], ["feature", "bug", "debt"])
+        for name in ["add_task", "set_type"] {
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name })
+            let properties = try XCTUnwrap((tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+            let type = try XCTUnwrap(properties["type"] as? [String: Any], name)
+            XCTAssertEqual(type["type"] as? String, "string", name)
+            XCTAssertNil(type["enum"], name)
+            let said = try XCTUnwrap(type["description"] as? String, name)
+            XCTAssertTrue(said.contains("types") && said.contains("describe_tracker"), said)
+            let told = try XCTUnwrap(tool["description"] as? String, name)
+            XCTAssertFalse(told.contains("feature, bug"), told)
+        }
+        let typeSaid = (properties["type"] as? [String: Any])?["description"] as? String ?? ""
+        XCTAssertTrue(typeSaid.contains("first"), typeSaid)
         XCTAssertEqual((properties["tags"] as? [String: Any])?["type"] as? String, "array")
         XCTAssertEqual((properties["deferred"] as? [String: Any])?["type"] as? String, "boolean")
         XCTAssertTrue(SaqlumeTools.advice(for: "tracker_deferred")?.contains("owner") == true)
@@ -1422,8 +1440,53 @@ final class MCPServerTests: XCTestCase {
             .string("judge_brief"),
             .string("start_review"), .string("fates"), .string("finding"),
             .string("add_release"), .string("release_moves"), .string("composition"),
-            .string("routine_key"),
+            .string("routine_key"), .string("release_sets"),
         ]))
+    }
+
+    /// The seventh group (task 420): a helper that keeps a task in several
+    /// releases is shown move_task's from and add, and the lead's rules of
+    /// add; one before it is shown neither, and a call that carries them is
+    /// refused before it reaches the helper, where it would be a move out of
+    /// the task's first release.
+    func testTheReleaseSetsAreShownOnlyWhenTheHelperNamesThem() async throws {
+        guard case var .object(fields) = briefingCaller(ownCaller), case let .array(named)? = fields["tracker_fields"]
+        else { return XCTFail("no fields named") }
+        let groups = TrackerFields.judges + TrackerFields.reviews + TrackerFields.releases + TrackerFields.routines
+        fields["tracker_fields"] = .array(named + groups.map(JSONValue.string))
+        let before = JSONValue.object(fields)
+        fields["tracker_fields"] = .array(named + (groups + TrackerFields.releaseSets).map(JSONValue.string))
+        for (caller, known) in [(before, false), (JSONValue.object(fields), true)] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", caller)
+            helper.answer("move_task", .object(["number": .number(4), "release": .number(7), "moved": .bool(true)]))
+            helper.answer("describe_tracker", .object(["number": .number(7), "tasks": .array([])]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let result = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+            let move = try XCTUnwrap(tools.first { $0["name"] as? String == "move_task" })
+            let properties = try XCTUnwrap((move["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+            XCTAssertEqual(properties["add"] != nil, known)
+            XCTAssertEqual(properties["from"] != nil, known)
+            XCTAssertEqual((move["description"] as? String)?.contains("add true"), known)
+
+            let asked = helper.asked.count
+            let added = try await resultOf(
+                server.handle(
+                    call(3, "move_task", ["task": .number(4), "release": .number(7), "add": .bool(true)])))
+            XCTAssertEqual(added["isError"] as? Bool == true, !known)
+            if known {
+                XCTAssertEqual(helper.asked.last?.arguments["add"], .bool(true))
+            } else {
+                XCTAssertTrue(text(of: added).contains("tracker_fields_unsupported"), text(of: added))
+                XCTAssertEqual(helper.asked.count, asked)
+            }
+
+            let release = try await resultOf(server.handle(call(4, "describe_tracker", ["release": .number(7)])))
+            XCTAssertEqual(text(of: release).contains("add: true"), known)
+        }
     }
 
     /// The fifth group (task 419, the first review's finding 3): a helper

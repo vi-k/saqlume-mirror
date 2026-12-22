@@ -100,6 +100,7 @@ void main() {
     List<ConversationEntry>? page,
     SessionOffers? offers,
     ValueNotifier<OffersPlace>? offersPlace,
+    void Function(String path)? onOpenFile,
   }) async {
     tester.view
       ..physicalSize = const Size(800, 600 + DrawerLine.thickness)
@@ -135,6 +136,7 @@ void main() {
                   onAnswerPicker: onAnswerPicker,
                   onDeclinePicker: onDeclinePicker,
                   promptDrafts: promptDrafts,
+                  onOpenFile: onOpenFile,
                   offers: offers,
                   offersPlace: offersPlace?.value ?? const OffersPlace(),
                   onOffersPlace: offersPlace == null
@@ -2823,6 +2825,37 @@ void main() {
     expect(find.byType(AppDialog, skipOffstage: false), findsNothing);
     expect(told.single, const HistoryDrawerPlace(full: true));
   });
+
+  // Task 405: a picture of a prompt opens beside the console, as a task's
+  // feed opens one.
+  testWidgets('a picture of a prompt pressed opens beside the console', (
+    tester,
+  ) async {
+    final folder = Directory.systemTemp.createTempSync('pictures-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final path = '${folder.path}/red.png';
+    File(path).writeAsBytesSync(_png);
+    final opened = <String>[];
+    await show(
+      tester,
+      place: const HistoryDrawerPlace(full: true),
+      onOpenFile: opened.add,
+      page: [
+        ConversationEntry(
+          kind: ConversationEntryKind.prompt,
+          text: '[Image #1] вот',
+          at: DateTime.utc(2026, 12, 21, 10),
+          pictures: [path],
+        ),
+      ],
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const ValueKey('conversation-image-0-red.png')),
+    );
+    expect(opened, [path]);
+  });
 }
 
 // «добавить в Историю фильтрацию: вся переписка / только сводка сессии /
@@ -3931,3 +3964,13 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
 final _onePixel = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
 );
+
+/// A picture of a pixel.
+const _png = <int>[
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, //
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, //
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, //
+  0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, //
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, //
+  0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82, //
+];

@@ -297,6 +297,84 @@ void main() {
     });
   });
 
+  /// Task 406: the place a link names after the file's name.
+  group('the place a link names', () {
+    String? at(String text) =>
+        consoleLinkPlace(text, '/work/app/docs/details.html');
+
+    test('parameters, a section, both, as written', () {
+      expect(at('docs/details.html#errors'), '#errors');
+      expect(at('docs/details.html?lang=ru'), '?lang=ru');
+      expect(at('docs/details.html?lang=ru#errors'), '?lang=ru#errors');
+      expect(at('docs/details.html#%D1%80'), '#%D1%80');
+      expect(at(' docs/details.html#errors. '), '#errors');
+      expect(at('docs/details.html#L12'), '#L12');
+    });
+
+    test("an address's query and fragment", () {
+      expect(at('file:///work/app/docs/details.html?a=1&b=2#x'), '?a=1&b=2#x');
+      expect(at('file:///work/app/docs/details.html'), isNull);
+      expect(at('https://example.com/a?b=c'), isNull);
+    });
+
+    // The review of task 406, round 1, finding 2: a place's `..` and `//`
+    // are its own, not folders: the link opens its own file, not a
+    // neighbour the folded path names; a folder's `#` still opens.
+    test("a place's `..` keeps its file", () {
+      final room = Directory.systemTemp.createTempSync('saqlume-place-dots');
+      addTearDown(() => room.deleteSync(recursive: true));
+      final p = room.resolveSymbolicLinksSync();
+      File('$p/deck.html').createSync();
+      File('$p/other.html').createSync();
+      File('$p/a#b/notes.md').createSync(recursive: true);
+      String? opened(String text) => consoleLinkTarget(
+        text,
+        home: '/home',
+        hostNames: const {},
+        exists: (path) => File(path).existsSync(),
+      )?.toFilePath();
+      expect(opened('$p/deck.html?p=a/../other.html'), '$p/deck.html');
+      expect(opened('$p/deck.html?u=x//y'), '$p/deck.html');
+      expect(opened('$p/a#b/notes.md'), '$p/a#b/notes.md');
+      expect(opened('$p/a#b/../other.html'), '$p/other.html');
+      // Round 2, finding 2: a name written `%20` is read decoded before a
+      // folded place is: its own file, not the neighbour.
+      File('$p/My deck.html').createSync();
+      expect(opened('$p/My%20deck.html?p=a/../other.html'), '$p/My deck.html');
+    });
+
+    // The review of task 440, finding 1: the name of a file with `#` or `?`
+    // in it, written `%23`, before a place or a line.
+    test('a name with an encoded `#` or `?` keeps its place', () {
+      const names = {'/w/a#b.html', '/w/a?b.html', '/w/a#b.md', '/w/a'};
+      String? opened(String text) => consoleLinkTarget(
+        text,
+        folder: '/w',
+        home: '/home',
+        hostNames: const {},
+        exists: names.contains,
+      )?.toFilePath();
+      for (final (text, path, place) in [
+        ('a%23b.html#end', '/w/a#b.html', '#end'),
+        ('a%3Fb.html?lang=ru#3', '/w/a?b.html', '?lang=ru#3'),
+        ('a%23b.md:12', '/w/a#b.md', null),
+        ('a%23b.html', '/w/a#b.html', null),
+        ('a#b.html', '/w/a#b.html', null),
+        ('a#end', '/w/a', '#end'),
+      ]) {
+        expect(opened(text), path, reason: text);
+        expect(consoleLinkPlace(text, path), place, reason: text);
+      }
+    });
+
+    test('no place, an empty one, or a name that ends like one', () {
+      expect(at('docs/details.html'), isNull);
+      expect(at('docs/details.html#'), isNull);
+      expect(consoleLinkPlace('a#b.md', '/work/a#b.md'), isNull);
+      expect(consoleLinkPlace('a%23b.md', '/work/a#b.md'), isNull);
+    });
+  });
+
   /// The owner's word of 2026-10-24: a text file inside the conversation's
   /// folder goes to the editor, one outside asks, the rest is the system's.
   group('a text file goes to the code editor', () {
@@ -402,6 +480,7 @@ void main() {
     late String folder;
     late List<Uri> opened;
     late List<String> browsed;
+    late List<String?> places;
     late int beeps;
 
     ConsoleLinks linksWith({required bool browserTakes}) => ConsoleLinks(
@@ -410,8 +489,9 @@ void main() {
       hostNames: const {},
       note: (_) {},
       beep: () => beeps += 1,
-      browse: (path) async {
+      browse: (path, {at}) async {
         browsed.add(path);
+        places.add(at);
         return browserTakes;
       },
     )..editor = _Editor();
@@ -426,6 +506,7 @@ void main() {
       opened = [];
       beeps = 0;
       browsed = [];
+      places = [];
     });
 
     test('HTML opens in the browser, not the code editor', () async {
@@ -455,6 +536,37 @@ void main() {
       expect((links.editor! as _Editor).edited, isEmpty);
     });
 
+    /// Task 440: on Linux without Qt WebEngine no tab takes a page, and the
+    /// browser opens it at the place its link names, as a tab does.
+    test(
+      'a link to a place in a page brings the place to the browser',
+      () async {
+        final links = linksWith(browserTakes: true);
+
+        await links.open('wip/preview.html#errors', folder: folder);
+        await links.open('wip/preview.html?lang=ru#L12', folder: folder);
+        await links.open('wip/preview.html', folder: folder);
+        await links.openFromPage(
+          Uri.parse('file://$folder/wip/preview.html?t=10:30#top'),
+        );
+        await links.openFromPage(
+          Uri.parse('file://$folder/wip/preview.html#L12'),
+        );
+        await links.browseFile('$folder/wip/preview.html', at: '#end');
+
+        expect(browsed, List.filled(6, '$folder/wip/preview.html'));
+        expect(places, [
+          '#errors',
+          '?lang=ru#L12',
+          null,
+          '?t=10:30#top',
+          '#L12',
+          '#end',
+        ]);
+        expect(opened, isEmpty);
+      },
+    );
+
     /// The host calls an SVG a picture, not text: the editor does not take
     /// it, and the system opens it with what it chose for it.
     test(
@@ -481,7 +593,7 @@ void main() {
       test('a page goes to a tab of the window', () async {
         final tabbed = <String>[];
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line}) {
+          ..tab = (path, {line, at}) {
             tabbed.add(path);
             return true;
           };
@@ -496,7 +608,7 @@ void main() {
 
       test('a page no tab takes goes to the browser', () async {
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line}) => false;
+          ..tab = (path, {line, at}) => false;
 
         await links.open('wip/preview.html', folder: folder);
 
@@ -537,7 +649,7 @@ void main() {
       test('a page\'s link to a file opens as a Command-click', () async {
         final tabbed = <String>[];
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line}) {
+          ..tab = (path, {line, at}) {
             tabbed.add(path);
             return true;
           };
@@ -551,12 +663,112 @@ void main() {
         expect(opened, isEmpty);
       });
 
+      /// Task 406: a link to a place in another file brings its place to
+      /// the tab, the parameters and the section as the address writes
+      /// them.
+      test("a page's link to a place in a file brings the place", () async {
+        final tabbed = <(String, int?, String?)>[];
+        final links = linksWith(browserTakes: true)
+          ..tab = (path, {line, at}) {
+            tabbed.add((path, line, at));
+            return true;
+          };
+
+        await links.openFromPage(
+          Uri.parse('file://$folder/wip/preview.html#errors'),
+        );
+        await links.openFromPage(
+          Uri.parse('file://$folder/wip/preview.html?lang=ru#%D1%80'),
+        );
+        await links.openFromPage(Uri.parse('file://$folder/wip/notes.md?x=1'));
+        await links.openFromPage(Uri.file('$folder/wip/notes.md'));
+
+        expect(tabbed, [
+          ('$folder/wip/preview.html', null, '#errors'),
+          ('$folder/wip/preview.html', null, '?lang=ru#%D1%80'),
+          ('$folder/wip/notes.md', null, '?x=1'),
+          ('$folder/wip/notes.md', null, null),
+        ]);
+      });
+
+      /// Task 406, offer 4 (the owner: fix it here): a page's link to a
+      /// line of a file, `notes.md#L12` or `notes.md:12`, opens that line,
+      /// as a Command-click does; a page's own `#L12` stays its section.
+      test("a page's link to a line of a file brings the line", () async {
+        final tabbed = <(String, int?, String?)>[];
+        final links = linksWith(browserTakes: true)
+          ..tab = (path, {line, at}) {
+            tabbed.add((path, line, at));
+            return true;
+          };
+
+        await links.openFromPage(Uri.file('$folder/wip/notes.md:12'));
+        await links.openFromPage(Uri.file('$folder/wip/notes.md:12:5'));
+        await links.openFromPage(Uri.parse('file://$folder/wip/notes.md#L7'));
+        await links.openFromPage(
+          Uri.parse('file://$folder/wip/notes.md?t=10:30'),
+        );
+        await links.openFromPage(
+          Uri.parse('file://$folder/wip/preview.html#L12'),
+        );
+        // Round 2, finding 3: a line after parameters, as a Command-click
+        // reads it.
+        await links.openFromPage(
+          Uri.parse('file://$folder/wip/notes.md?view=1#L12'),
+        );
+
+        expect(tabbed, [
+          ('$folder/wip/notes.md', 12, null),
+          ('$folder/wip/notes.md', 12, null),
+          ('$folder/wip/notes.md', 7, null),
+          ('$folder/wip/notes.md', null, '?t=10:30'),
+          ('$folder/wip/preview.html', null, '#L12'),
+          ('$folder/wip/notes.md', 12, null),
+        ]);
+      });
+
+      /// Task 406: a Command-click brings the place too; a page's
+      /// parameters and section are never its lines (the review of its
+      /// design, finding 5), a Markdown file's `#L12` and `:12` are.
+      test('a Command-click brings the place or the line', () async {
+        final tabbed = <(String, int?, String?)>[];
+        final links = linksWith(browserTakes: true)
+          ..tab = (path, {line, at}) {
+            tabbed.add((path, line, at));
+            return true;
+          };
+
+        for (final text in [
+          'wip/preview.html#errors.',
+          'wip/preview.html?time=10:30',
+          'wip/preview.html?lang=ru#L12',
+          'wip/preview.html:12',
+          'wip/notes.md#раздел',
+          'wip/notes.md#L12',
+          'wip/notes.md:12',
+          'file://$folder/wip/preview.html?a=1#b',
+        ]) {
+          await links.open(text, folder: folder);
+        }
+
+        expect(tabbed, [
+          ('$folder/wip/preview.html', null, '#errors'),
+          ('$folder/wip/preview.html', null, '?time=10:30'),
+          ('$folder/wip/preview.html', null, '?lang=ru#L12'),
+          ('$folder/wip/preview.html', 12, null),
+          ('$folder/wip/notes.md', null, '#раздел'),
+          ('$folder/wip/notes.md', 12, null),
+          ('$folder/wip/notes.md', 12, null),
+          ('$folder/wip/preview.html', null, '?a=1#b'),
+        ]);
+      });
+
       /// As a Command-click on a path that is nowhere: the beep, and no
       /// tab of nothing (task 394, review).
       test('a page\'s link to a file that is gone opens nothing', () async {
         final tabbed = <String>[];
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line}) {
+          ..tab = (path, {line, at}) {
             tabbed.add(path);
             return true;
           };
@@ -575,7 +787,7 @@ void main() {
 
       test('a page\'s link to a site or mail is the system\'s', () async {
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line}) => true;
+          ..tab = (path, {line, at}) => true;
 
         await links.openFromPage(Uri.parse('https://example.com/a?b=c'));
         await links.openFromPage(Uri.parse('mailto:a@b.c'));
@@ -590,7 +802,7 @@ void main() {
       test('a page\'s link to a file no tab shows goes on as a '
           'Command-click\'s', () async {
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line}) => false;
+          ..tab = (path, {line, at}) => false;
 
         await links.openFromPage(Uri.file('$folder/wip/preview.html'));
         await links.openFromPage(Uri.file('$folder/wip/notes.md'));
@@ -604,7 +816,7 @@ void main() {
       test('an SVG is still the system\'s', () async {
         final links = linksWith(browserTakes: true)
           ..editor = _Editor(text: false)
-          ..tab = (path, {line}) => true;
+          ..tab = (path, {line, at}) => true;
 
         expect(consoleLinkInTab('/a/b.svg'), isFalse);
         await links.open('wip/logo.SVG', folder: folder);
@@ -806,6 +1018,21 @@ void main() {
           asked.add((root, tail));
           return ['$root/lib/markdown/$tail', '$root/test/$tail'];
         },
+      );
+    });
+
+    // The review of task 406, round 2, finding 1: a name with a place the
+    // path would fold, `#/` or `?url=https://x/`, is looked for by its name.
+    test("a name with a place the path would fold is looked for", () {
+      const folder = '/Users/owner/work/docs';
+      expect(links.searchedName('deck.html#/', folder: folder), 'deck.html');
+      expect(
+        links.searchedName('deck.html?url=https://x/', folder: folder),
+        'deck.html',
+      );
+      expect(
+        links.searchedName('deck.html#intro', folder: folder),
+        'deck.html',
       );
     });
 
@@ -1014,7 +1241,7 @@ void main() {
     );
     links.openInTab('/Users/owner/a.md');
     expect(beeps, 1, reason: 'no window yet');
-    links.tab = (path, {line}) {
+    links.tab = (path, {line, at}) {
       tabs.add(path);
       return true;
     };
@@ -1357,12 +1584,12 @@ void main() {
     });
 
     test('goes to the tab when the window takes it', () async {
-      links.tab = (path, {line}) {
+      links.tab = (path, {line, at}) {
         tabbed.add(path);
         return true;
       };
       final lines = <int?>[];
-      links.tab = (path, {line}) {
+      links.tab = (path, {line, at}) {
         tabbed.add(path);
         lines.add(line);
         return true;
@@ -1379,7 +1606,7 @@ void main() {
 
     test('goes the old way when no tab takes it', () async {
       await links.open('docs/a.md', folder: folder);
-      links.tab = (path, {line}) => false;
+      links.tab = (path, {line, at}) => false;
       await links.open('docs/a.md', folder: folder);
       expect((links.editor! as _Editor).edited, [
         ('$folder/docs/a.md', null, null),
@@ -1389,7 +1616,7 @@ void main() {
 
     test('a folder named x.md is a folder', () async {
       Directory('$folder/notes.md').createSync();
-      links.tab = (path, {line}) {
+      links.tab = (path, {line, at}) {
         tabbed.add(path);
         return true;
       };
@@ -1399,7 +1626,7 @@ void main() {
     });
 
     test('another file is not asked of the tabs', () async {
-      links.tab = (path, {line}) {
+      links.tab = (path, {line, at}) {
         tabbed.add(path);
         return true;
       };
@@ -1414,7 +1641,7 @@ void main() {
     test('a picture goes to the tab, another kind the old way', () async {
       File('$folder/shot.png').createSync();
       File('$folder/shot.heic').createSync();
-      links.tab = (path, {line}) {
+      links.tab = (path, {line, at}) {
         tabbed.add(path);
         return true;
       };
@@ -1432,7 +1659,7 @@ void main() {
     test('a plain text file goes to the tab, not the editor', () async {
       File('$folder/notes.txt').createSync();
       File('$folder/run.log').createSync();
-      links.tab = (path, {line}) {
+      links.tab = (path, {line, at}) {
         tabbed.add(path);
         return true;
       };
@@ -1448,7 +1675,7 @@ void main() {
     test('a code file goes to the tab, not the editor', () async {
       File('$folder/main.dart').createSync();
       File('$folder/Dockerfile').createSync();
-      links.tab = (path, {line}) {
+      links.tab = (path, {line, at}) {
         tabbed.add('$path:$line');
         return true;
       };
@@ -1526,7 +1753,7 @@ void main() {
       expect(await links.viewFile(a), isFalse, reason: 'no window yet');
       expect(opened, [Uri.file(a)]);
 
-      links.tab = (path, {line}) {
+      links.tab = (path, {line, at}) {
         tabbed.add(path);
         return true;
       };

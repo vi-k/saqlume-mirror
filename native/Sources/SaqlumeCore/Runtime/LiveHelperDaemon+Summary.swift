@@ -352,6 +352,15 @@ extension LiveHelperDaemon {
             let kind: ConversationEntryKind
             let text: String
             switch said.kind {
+            case .pictures:
+                // Codex's pictures, which its hook does not give, at the
+                // prompt the hook wrote (task 405).
+                let kept = sessionConversations.keepPictures(said.pictures, vendor: vendor, sessionID: sessionID)
+                _ = sessionConversations.placePictures(
+                    kept.map(\.name), made: kept.filter(\.made).map(\.name), words: said.text, at: said.at,
+                    mayPrompt: !said.early, vendor: vendor, sessionID: sessionID
+                )
+                continue
             case .command:
                 kind = .prompt
                 text = "!" + said.text
@@ -481,14 +490,22 @@ extension LiveHelperDaemon {
     /// before ways given earlier in it (the review of task 208, round 4).
     func describeConversation(key: String, since: Int? = nil, run: String? = nil) -> HelperRouteResponse {
         let slice = sessionConversations.slice(key: key, since: since, run: run)
+        // The pictures of an entry by their whole paths, which the window
+        // draws (task 405); an entry of pictures with the place of its prompt.
+        let folder = sessionConversations.picturesFolder(of: key)
         var payload: [String: JSONValue] = [
             "key": .string(key),
             "entries": .array((slice?.entries ?? []).map { entry in
-                .object([
+                var fields: [String: JSONValue] = [
                     "kind": .string(entry.kind.rawValue),
                     "text": .string(entry.text),
                     "at": .string(ProtocolCodec.wireMoment(entry.at)),
-                ])
+                ]
+                if let pictures = entry.pictures, !pictures.isEmpty, let folder {
+                    fields["pictures"] = .array(pictures.map { .string(folder.appendingPathComponent($0).path) })
+                }
+                if let of = entry.of { fields["of"] = .number(Double(of)) }
+                return .object(fields)
             }),
         ]
         if let slice {

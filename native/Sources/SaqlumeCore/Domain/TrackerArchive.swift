@@ -38,6 +38,11 @@ struct TrackerArchiveRow: Equatable, Sendable {
     /// The release a task was in when it closed; nil for others and for
     /// rows written before releases.
     var release: Int? = nil
+    /// The other releases the task was in (`also_in`, task 420), in order;
+    /// none for a row of one release or of none, which leaves the key out.
+    var alsoIn: [Int] = []
+    /// Every release the task was in: `release`, then `alsoIn`.
+    var releases: [Int] { (release.map { [$0] } ?? []) + alsoIn }
     /// Path from `.tracker`, without a leading `/` or `..`.
     let path: String
     /// Header stamps as written, or nil when the header had none.
@@ -205,6 +210,13 @@ struct TrackerArchive: Equatable, Sendable {
             row.heldBefore = before.filter { !$0.isEmpty }
         }
         if let order = integer(object["close_order"]), order > 0 { row.closeOrder = order }
+        // Task 420's: one of another shape reads as none, the row in its
+        // first release alone; a number again or none positive is passed over.
+        if kind == .task, let also = object["also_in"] as? [Any] {
+            var seen: Set<Int> = release.map { [$0] } ?? []
+            row.alsoIn = also.compactMap(integer).filter { $0 > 0 && seen.insert($0).inserted }
+            if row.release == nil { row.alsoIn = [] }
+        }
         return row
     }
 
@@ -297,6 +309,7 @@ struct TrackerArchive: Equatable, Sendable {
             text += ",\"status\":\(Self.quoted(row.status.rawValue)),\"title\":\(Self.quoted(row.title))"
             text += ",\"epic\":\(row.epic.map(String.init) ?? "null")"
             text += ",\"release\":\(row.release.map(String.init) ?? "null"),\"path\":\(Self.quoted(row.path))"
+            if !row.alsoIn.isEmpty { text += ",\"also_in\":[\(row.alsoIn.map(String.init).joined(separator: ","))]" }
             text += ",\"created\":\(row.created.map(Self.quoted) ?? "null")"
             text += ",\"closed\":\(row.closed.map(Self.quoted) ?? "null")"
             text += ",\"commit\":\(Self.quoted(row.commit))"
@@ -351,13 +364,17 @@ struct TrackerArchive: Equatable, Sendable {
         TrackerArchive(rows: rows.filter { !numbers.contains($0.number) })
     }
 
-    /// Row `number` with `release` as its release; the others as they are.
-    func settingRelease(_ release: Int?, of number: Int) -> TrackerArchive {
-        TrackerArchive(
+    /// Row `number` in [releases], in that order, each once: the first its
+    /// `release`, the others its `also_in`; the others rows as they are.
+    func settingReleases(_ releases: [Int], of number: Int) -> TrackerArchive {
+        var seen: Set<Int> = []
+        let list = releases.filter { $0 > 0 && seen.insert($0).inserted }
+        return TrackerArchive(
             rows: rows.map { row in
                 guard row.number == number else { return row }
                 var changed = row
-                changed.release = release
+                changed.release = list.first
+                changed.alsoIn = Array(list.dropFirst())
                 return changed
             })
     }
@@ -436,8 +453,7 @@ struct TrackerArchive: Equatable, Sendable {
     func releaseCounts() -> [Int: Int] {
         var counts: [Int: Int] = [:]
         for row in rows where row.kind == .task {
-            guard let release = row.release else { continue }
-            counts[release, default: 0] += 1
+            for release in row.releases { counts[release, default: 0] += 1 }
         }
         return counts
     }

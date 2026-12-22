@@ -1,0 +1,5 @@
+# A move takes a done task out of the closed release that shipped it, where the design puts it into an open one beside it by add alone (tracker_closed missing, task 420).
+in: Leaves
+property: ClosedReleaseIsFrozen
+-     ELSE from \in release[t] /\ ~closed[from]
++     ELSE from \in release[t]

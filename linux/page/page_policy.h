@@ -48,11 +48,24 @@ inline bool MayRead(const QUrl& url, const QString& root) {
   return path.startsWith(inside);
 }
 
-// The address of [file] at [anchor], `#…` as the page's `location.hash`
-// gave it; the file's own when there is none.
+// Whether [place] is a place in a page's address: its parameters and its
+// section, `?…#…`, either alone, as `location.search + location.hash` gives
+// them or a link names them (task 406; `isPagePlace` in Dart).
+inline bool IsPlace(const QString& place) {
+  return place.size() > 1 && (place.startsWith('?') || place.startsWith('#'));
+}
+
+// The address of [file] at [anchor], a place in it ([IsPlace]), as the
+// address writes it; the file's own when there is none.
 inline QUrl Address(const QString& file, const QString& anchor) {
   QUrl url = QUrl::fromLocalFile(file);
-  if (anchor.size() > 1 && anchor.startsWith('#')) url.setFragment(anchor.mid(1));
+  if (!IsPlace(anchor)) return url;
+  const qsizetype mark = anchor.indexOf('#');
+  const QString fragment = mark < 0 ? QString() : anchor.mid(mark + 1);
+  const QString query =
+      anchor.startsWith('?') ? anchor.mid(1, mark < 0 ? -1 : mark - 1) : QString();
+  if (!query.isEmpty()) url.setQuery(query, QUrl::TolerantMode);
+  if (!fragment.isEmpty()) url.setFragment(fragment, QUrl::TolerantMode);
   return url;
 }
 

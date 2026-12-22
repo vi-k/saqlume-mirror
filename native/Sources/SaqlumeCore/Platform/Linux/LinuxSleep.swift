@@ -3,10 +3,17 @@ import Foundation
 
 /// Sleep on Linux is held at Plasma's power management, PowerDevil (task
 /// 109, the owner's choice of 2026-12-17): the screen still goes dark, the
-/// machine does not sleep, as an idle assertion on macOS. The lid is task
-/// 113's: none is held.
-func makeLinuxSleepController() -> SleepController {
-    SleepController(assertions: PowerDevilInhibitions())
+/// machine does not sleep, as an idle assertion on macOS. The shut lid is
+/// held by logind's block inhibitor (task 113), by the account's own helper
+/// alone, as on the Mac: a copy that let go of it would let go of the
+/// owner's.
+func makeLinuxSleepController(holdsLid: Bool, markerDirectory: URL) -> SleepController {
+    let lid = holdsLid
+        ? LogindLidHold(
+            system: LiveLidHoldSystem(), markerDirectory: markerDirectory,
+            displays: ClosedLidDisplaySleep(lid: LinuxClamshellState(), displays: LinuxDisplaySleep()))
+        : nil
+    return SleepController(assertions: PowerDevilInhibitions(), clamshell: lid)
 }
 
 /// Inhibitions at PowerDevil's policy agent, by the session bus.
@@ -167,13 +174,73 @@ final class PowerDevilInhibitions: SleepAssertionManaging, @unchecked Sendable {
     }
 }
 
-/// No lid is read yet (task 113): the machine is taken for one without a
-/// lid, as a Mac without one answers. «Unknown» is read as shut by the sleep
-/// cycle, which on a Mac means its power manager could not be reached: every
-/// sample said the lid was shut, and the battery rule, which holds its
-/// tongue under a shut lid, never spoke (task 109).
+/// The lid, as UPower tells it on the system bus (task 113): `LidIsPresent`
+/// and `LidIsClosed`, which anyone may read. A machine without a lid, and
+/// one without UPower at all, answers «not shut», as a Mac without a lid
+/// does: «unknown» is read as shut by the sleep cycle, and a machine whose
+/// lid nobody can read would hold the battery rule's tongue for good, as it
+/// did when this answered nothing (task 109). A UPower that is there and does
+/// not answer in time is «unknown».
 struct LinuxClamshellState: ClamshellStateReading {
-    func isClosed() -> Bool? { false }
+    static let service = "org.freedesktop.UPower"
+    static let path = "/org/freedesktop/UPower"
+
+    let bus: SharedDBusConnection
+
+    init(bus: SharedDBusConnection = .system) {
+        self.bus = bus
+    }
+
+    func isClosed() -> Bool? {
+        switch read() {
+        case let .lid(present, closed): present && closed
+        case .none: false
+        case .unknown: nil
+        }
+    }
+
+    /// Whether the machine has a lid UPower watches; `nil` when UPower did
+    /// not answer.
+    func isPresent() -> Bool? {
+        switch read() {
+        case let .lid(present, _): present
+        case .none: false
+        case .unknown: nil
+        }
+    }
+
+    private enum Reading {
+        case lid(present: Bool, closed: Bool)
+        /// No UPower on this machine, or no bus to ask it on.
+        case none
+        case unknown
+    }
+
+    private func read() -> Reading {
+        do {
+            let reply = try bus.call(.call(
+                destination: Self.service, path: Self.path, interface: "org.freedesktop.DBus.Properties",
+                member: "GetAll", body: [.string(Self.service)]))
+            var present: Bool?
+            var closed: Bool?
+            for entry in reply.body.first?.elements ?? [] {
+                guard case let .dictEntry(key, value) = entry else { continue }
+                switch key.string {
+                case "LidIsPresent": present = value.bool
+                case "LidIsClosed": closed = value.bool
+                default: continue
+                }
+            }
+            guard let present, let closed else { return .unknown }
+            return .lid(present: present, closed: closed)
+        } catch DBusError.noBus {
+            return .none
+        } catch let DBusError.remote(name, _) where name == "org.freedesktop.DBus.Error.ServiceUnknown" {
+            return .none
+        } catch {
+            return .unknown
+        }
+    }
 }
 
 struct LinuxClamshellFacts: ClamshellFactsReading {
@@ -181,9 +248,65 @@ struct LinuxClamshellFacts: ClamshellFactsReading {
     func clamshellWouldSleep() -> Bool? { nil }
 }
 
-/// No displays are read or put to sleep yet (task 113).
+/// The screens, from the kernel's DRM connectors (task 113): each
+/// `/sys/class/drm/card<N>-<connector>` whose `status` is `connected`;
+/// built in when the connector is a laptop panel's (`eDP`, `LVDS`, `DSI`),
+/// asleep when its `dpms` is not `On`. They are put to sleep by Plasma's own
+/// «Turn Off Screen», the shortcut its power management answers, on the
+/// session bus: the screen goes dark and stays dark till the lid opens.
 struct LinuxDisplaySleep: DisplaySleepManaging {
-    func onlineDisplays() throws -> [DisplaySleepState] { throw SystemServiceUnavailable(service: "display sleep") }
-    func sleepDisplays() throws { throw SystemServiceUnavailable(service: "display sleep") }
+    static let builtInConnectors = ["eDP", "LVDS", "DSI"]
+
+    let drm: URL
+    let session: SharedDBusConnection
+
+    init(drm: URL = URL(fileURLWithPath: "/sys/class/drm"), session: SharedDBusConnection = .session) {
+        self.drm = drm
+        self.session = session
+    }
+
+    func onlineDisplays() throws -> [DisplaySleepState] {
+        let names = try FileManager.default.contentsOfDirectory(atPath: drm.path).sorted()
+        return names.compactMap { name -> DisplaySleepState? in
+            // `card0-eDP-1`; `card0` alone is the card, `renderD128` no screen.
+            guard name.hasPrefix("card"), let dash = name.firstIndex(of: "-") else { return nil }
+            let folder = drm.appendingPathComponent(name)
+            guard Self.word(folder.appendingPathComponent("status")) == "connected" else { return nil }
+            let connector = name[name.index(after: dash)...]
+            return DisplaySleepState(
+                isBuiltIn: Self.builtInConnectors.contains { connector.hasPrefix($0 + "-") },
+                isAsleep: Self.word(folder.appendingPathComponent("dpms")) != "On")
+        }
+    }
+
+    /// Whether the system turned every connected screen off (task 397):
+    /// `nil` with no screen connected, a connector folder that would not
+    /// read, or a screen whose `dpms` would not. Unlike `onlineDisplays`,
+    /// which takes an unread screen for asleep so as not to put it to sleep
+    /// every second, presence takes it for unknown: an unread fact sends
+    /// nobody away.
+    func screensOff() -> Bool? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: drm.path) else { return nil }
+        var states: [String] = []
+        for name in names where name.hasPrefix("card") && name.contains("-") {
+            let folder = drm.appendingPathComponent(name)
+            guard Self.word(folder.appendingPathComponent("status")) == "connected" else { continue }
+            guard let dpms = Self.word(folder.appendingPathComponent("dpms")) else { return nil }
+            states.append(dpms)
+        }
+        guard !states.isEmpty else { return nil }
+        return !states.contains("On")
+    }
+
+    func sleepDisplays() throws {
+        _ = try session.call(.call(
+            destination: "org.kde.kglobalaccel", path: "/component/org_kde_powerdevil",
+            interface: "org.kde.kglobalaccel.Component", member: "invokeShortcut",
+            body: [.string("Turn Off Screen")]))
+    }
+
+    private static func word(_ file: URL) -> String? {
+        (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 #endif

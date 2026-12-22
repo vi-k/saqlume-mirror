@@ -135,6 +135,9 @@
     "OutlinedButton.onPressed: () => Navigator.of(context) .pop((editor: editor, remember: _remember)…",
     "CheckboxListTile.onChanged: (value) => setState(() => _remember = value ?? false)"
   ],
+  "lib/shared/entry_pictures.dart": [
+    "GestureDetector.onTap: () => onOpen?.call(paths[at])"
+  ],
   "lib/shared/search_field.dart": [
     "IconButton.onPressed: onPressed"
   ],
@@ -187,10 +190,8 @@
     "TrackerActionWord.onPressed: widget.acceptingNear ? null : near.onPressed",
     "TrackerActionWord.onPressed: deciding ? null : () => decide(offer, press.decision)",
     "TrackerActionWord.onPressed: deciding ? null : () => decideEdit(edit, press.press.decision!)",
-    "GestureDetector.onTap: () => widget.onOpenFile?.call(paths[at])",
-    "PlainPress.onPressed: () => widget.onRemovePicture(_nameOf(entry), name, entry.pictures)",
-    "GestureDetector.onTap: () => widget.onOpenFile?.call(path)",
-    "PlainPress.onPressed: () => widget.onRemovePicture( _nameOf(entry), name, entry.pictures, )",
+    "PlainPress.onPressed: () => remove(at)",
+    "PlainPress.onPressed: () => remove(at)",
     "TrackerActionWord.onPressed: action.press",
     "GestureDetector.onTap: pressable ? widget.onPressed : null"
   ],
@@ -243,7 +244,7 @@
   ],
   "lib/tracker/tracker_row_parts.dart": [
     "SessionName.onPressed: onPressed",
-    "PlainPress.onPressed: () => onChange(trackerNextType(type))",
+    "PlainPress.onPressed: () => onChange(next)",
     "MenuItemButton.onPressed: onPressed",
     "TrackerActionWord.onPressed: () => toggle(menu)",
     "TextButton.onPressed: () => toggle(menu)",
@@ -295,10 +296,13 @@
     "GestureDetector.onTap: () => widget.onOpenFile?.call('____________________')",
     "PlainPress.onPressed: () => unawaited(_deleteFile(file))",
     "GestureDetector.onTap: () => widget.onOpenTask?.call(number)",
-    "TrackerActionWord.onPressed: () => unawaited( _change(TrackerMoveToRelease(number: number, release:…",
+    "TrackerActionWord.onPressed: () => unawaited( _change( TrackerMoveToRelease( number: number, releas…",
     "MenuItemButton.onPressed: () => unawaited( _change( TrackerMoveToRelease( number: number, releas…",
     "TrackerActionWord.onPressed: () => menu.isOpen ? menu.close() : menu.open()",
     "GestureDetector.onTap: () => widget.onOpenFile?.call(path)"
+  ],
+  "lib/tracker/tracker_type_dialog.dart": [
+    "TextButton.onPressed: busy ? null : () => menu.isOpen ? menu.close() : menu.open()"
   ],
   "lib/tracker/tracker_wait_dialog.dart": [
     "FilledButton.onPressed: _sending ? null : () => _wait()"

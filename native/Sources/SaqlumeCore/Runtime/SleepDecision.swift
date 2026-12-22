@@ -66,8 +66,13 @@ struct SleepInputs: Equatable, Sendable {
     let lidHoldEnabled: Bool
     let thermal: ThermalLevel
     /// `nil` is a Mac with no battery, or a source that would not answer. Either
-    /// way it is not an argument against holding.
+    /// way it is not an argument against holding — unless `batteryUnreadable`.
     let battery: BatteryReading?
+    /// A battery is there and its charge could not be read (Linux, task 113:
+    /// the power supply lists one and its capacity will not open). The lid is
+    /// not held on a charge nobody knows: the machine may be the one in the
+    /// bag running out.
+    let batteryUnreadable: Bool
 
     /// How long the lid has been shut. `nil` is a lid that is open, and it is
     /// the only thing that clears a spent budget.
@@ -93,6 +98,7 @@ struct SleepInputs: Equatable, Sendable {
         lidHoldEnabled: Bool,
         thermal: ThermalLevel = .nominal,
         battery: BatteryReading? = nil,
+        batteryUnreadable: Bool = false,
         closedLidFor: TimeInterval? = nil,
         lidTimeLimit: TimeInterval? = nil,
         awayRunWants: Bool = false
@@ -102,6 +108,7 @@ struct SleepInputs: Equatable, Sendable {
         self.lidHoldEnabled = lidHoldEnabled
         self.thermal = thermal
         self.battery = battery
+        self.batteryUnreadable = batteryUnreadable
         self.closedLidFor = closedLidFor
         self.lidTimeLimit = lidTimeLimit
         self.awayRunWants = awayRunWants
@@ -205,7 +212,7 @@ enum SleepDecision {
         guard thermalAllows(inputs.thermal, previous: previous) else {
             return SleepIntent(holdIdle: holdIdle, holdLid: false, lidRefusal: .thermal)
         }
-        guard batteryAllows(inputs.battery, previous: previous) else {
+        guard batteryAllows(inputs.battery, unreadable: inputs.batteryUnreadable, previous: previous) else {
             return SleepIntent(holdIdle: holdIdle, holdLid: false, lidRefusal: .battery)
         }
         // Last, because the two above name a risk they measured and this one
@@ -254,10 +261,11 @@ enum SleepDecision {
         return closedLidFor < limit
     }
 
-    private static func batteryAllows(_ battery: BatteryReading?, previous: SleepIntent) -> Bool {
+    private static func batteryAllows(_ battery: BatteryReading?, unreadable: Bool, previous: SleepIntent) -> Bool {
         // A Mac that has no battery, or one whose source would not answer, is
-        // not a Mac about to run out of charge in a bag.
-        guard let battery else { return true }
+        // not a Mac about to run out of charge in a bag. A battery that is
+        // there and will not say its charge may be (task 113).
+        guard let battery else { return !unreadable }
         // A charge that is going up is not a charge about to run out, whatever
         // the number is right now.
         if battery.isCharging { return true }

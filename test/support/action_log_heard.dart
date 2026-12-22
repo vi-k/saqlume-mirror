@@ -32,6 +32,9 @@ List<String> wordsIn(String line) {
   final clean = actionLine(line) ?? const {};
   return [
     for (final MapEntry(:key, :value) in said.entries)
-      if (clean[key] != value) key,
+      // A type of a project's own leaves the Mac as `custom`, not as its
+      // key: a word of the owner's kept back, not one let through.
+      if (clean[key] != value && !(key == 'to' && clean[key] == sentCustomType))
+        key,
   ];
 }

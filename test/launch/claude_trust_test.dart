@@ -612,12 +612,21 @@ void main() {
       final real = File('${kept.path}/claude.json')..writeAsStringSync('{}');
       Link(configPath).createSync(real.path);
       final second = Directory('${real.path}.lock')..createSync();
-      unawaited(
-        Future<void>.delayed(
-          const Duration(milliseconds: 400),
-          second.deleteSync,
-        ),
-      );
+      // Let go of twice the hold after the first lock is taken, as the
+      // write's own record of it says, and not after the case began: a busy
+      // machine may be long on the way to that lock (task 440).
+      var written = false;
+      bool firstTaken() => kept.listSync().any((entry) {
+        final record = File('${entry.path}/locks');
+        return record.existsSync() && record.lengthSync() > 0;
+      });
+      final released = () async {
+        while (!written && !firstTaken()) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        second.deleteSync();
+      }();
 
       expect(
         await writeClaudeTrust(
@@ -627,10 +636,11 @@ void main() {
         ),
         isFalse,
       );
+      written = true;
 
       expect(real.readAsStringSync(), '{}');
       // The case's own release of the lock, before the folder goes.
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await released;
     });
 
     // A crashed write's lock, as it left it: the lock made long ago, and its

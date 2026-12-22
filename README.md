@@ -236,25 +236,28 @@ closed tasks again. A long history can break off on the way, as a large clone
 over a slow line does; the half-cloned copy then stays out of place. Delete
 `.tracker-restored` and run the clone again.
 
-**Kinds and deferred tasks.** Every task is a feature, a bug or tech debt, and
-the block shows its kind as a sign before its number: sky sparkles, a red
-beetle, a yellow wrench. An epic wears a peak in its colour there instead, and
-in its card, on its tab and over the Conversation; the epic's sign in a task's
-bar of signs is the same peak, grey for a task in no epic. A new task is a feature unless you pick another of its
-three signs; in a task's card, its tab and the summary over its session's
-Conversation a press on the sign turns the kind to the next one. A task nobody
-is taking up now can be deferred: **DEFERRED** among the statuses its card
-offers, a press on the **OPEN** pill atop a new task, which turns it to
-**DEFERRED**, or the + of the **Deferred** block. A deferred task stands in the
-Deferred block, no session takes or moves it, and its epic does not close while
-it is there. **OPEN** in its card, or **Into the plan** under the pill of its
-state atop its tab, puts it back in the plan. A session adds a task already
-deferred, or one in another project's tracker, only on your words to it, which
-it quotes: the task's conversation opens with them. Work that belongs to
-another project with a tracker, such as a bug in a tool the session uses, goes
-into that project's tracker by the project's folder: there the task is always
-deferred, its conversation opens with which session added it and from which
-project, and from other projects only that session puts files into it.
+**Kinds and deferred tasks.** Every task has a kind, one of its project's
+types: a feature, a bug or tech debt, unless the project has types of its own
+(**Your own task types**, below). The block shows the kind as a sign before the
+task's number: sky sparkles for a feature, a red beetle for a bug, a yellow
+wrench for tech debt. An epic wears a peak in its colour there instead, and in
+its card, on its tab and over the Conversation; the epic's sign in a task's bar
+of signs is the same peak, grey for a task in no epic. A new task is of the
+project's first type, a feature in the standard, unless you pick another; in a
+task's card, its tab and the summary over its session's Conversation a press on
+the sign turns the kind to the next type of the project. A task nobody is
+taking up now can be deferred: **DEFERRED** among the statuses its card offers,
+a press on the **OPEN** pill atop a new task, which turns it to **DEFERRED**,
+or the + of the **Deferred** block. A deferred task stands in the Deferred
+block, no session takes or moves it, and its epic does not close while it is
+there. **OPEN** in its card, or **Into the plan** under the pill of its state
+atop its tab, puts it back in the plan. A session adds a task already deferred,
+or one in another project's tracker, only on your words to it, which it quotes:
+the task's conversation opens with them. Work that belongs to another project
+with a tracker, such as a bug in a tool the session uses, goes into that
+project's tracker by the project's folder: there the task is always deferred,
+its conversation opens with which session added it and from which project, and
+from other projects only that session puts files into it.
 
 **What waits for your decision.** A session's finding, its question and a stage
 handed over wait for you in one place: the task's row, card and tab say **TO
@@ -526,30 +529,31 @@ that it changes nothing yet. Write under a stage to add to its text. Mark its
 heading `replace` to put your own text in its place, `drop` to remove the
 stage, or `after: key` or `before: key` to put a stage of your own beside
 another. Mark it `except: bug` to leave the stage out of bugs (or `feature`,
-`debt`), and write a `### Bug {type: bug}` heading under it for text that only
-bugs get, a `### Reviewer's brief {brief}` or `### Judge's brief {judge}`
-heading for lines the tracker adds to the reviewer's or the judge's brief at
-that stage, or a `### Who reviews {agents}` heading for who reviews and judges
-it. Mark a gate `accept:` with its name as the words that accept it say
-it: `## Ручная проверка {id: manual, gate, accept: ручную проверку}` gives
-«ручную проверку принимаю» (at a release's gate before Publish your words name
-the release: «#7 accept release»). The quiet line and the sessions name the
-gate so, and your words may use either this form or the name; in an addition
-the mark works without `replace` too. In an addition, name a stage by its `id`,
-as the starting file does: the workflow beneath may be in the other language,
-and a name will not be found there. The comment at the top of the file shows
-each of these but `accept:` as a heading to copy. What the file says nothing
-about comes from the workflow beneath it, which is yours under a project's
-addition, if you have one, and the standard otherwise, so what you change there
-reaches the addition by itself. The comments in a workflow file, in an addition
-and in a full copy, are not seen by agents. **Make a full copy**, shown while
-you have no file of your own, writes a whole file instead, which replaces the
-workflow beneath it and which you keep up yourself. **Edit**, **Make an
-addition** and **Make a full copy** open the file in the code editor. **View
-the standard** shows the standard in a tab of the window, and **Restore the
-standard…** deletes your file. **View what applies** writes out the workflow as
-the sessions get it, additions put together, each project's to a file of its
-own, and shows it in a tab as well; editing that file changes nothing. When the
+`debt`, or the key of a type of your own), and write a `### Bug {type: bug}`
+heading under it for text that only bugs get, a `### Reviewer's brief {brief}`
+or `### Judge's brief {judge}` heading for lines the tracker adds to the
+reviewer's or the judge's brief at that stage, or a `### Who reviews {agents}`
+heading for who reviews and judges it. Mark a gate `accept:` with its name as
+the words that accept it say it:
+`## Ручная проверка {id: manual, gate, accept: ручную проверку}` gives «ручную
+проверку принимаю» (at a release's gate before Publish your words name the
+release: «#7 accept release»). The quiet line and the sessions name the gate
+so, and your words may use either this form or the name; in an addition the
+mark works without `replace` too. In an addition, name a stage by its `id`, as
+the starting file does: the workflow beneath may be in the other language, and
+a name will not be found there. The comment at the top of the file shows each
+of these but `accept:` as a heading to copy. What the file says nothing about
+comes from the workflow beneath it, which is yours under a project's addition,
+if you have one, and the standard otherwise, so what you change there reaches
+the addition by itself. The comments in a workflow file, in an addition and in
+a full copy, are not seen by agents. **Make a full copy**, shown while you have
+no file of your own, writes a whole file instead, which replaces the workflow
+beneath it and which you keep up yourself. **Edit**, **Make an addition** and
+**Make a full copy** open the file in the code editor. **View the standard**
+shows the standard in a tab of the window, and **Restore the standard…**
+deletes your file. **View what applies** writes out the workflow as the
+sessions get it, additions put together, each project's to a file of its own,
+and shows it in a tab as well; editing that file changes nothing. When the
 project's dialog shows a file in a tab, the dialog closes so that the tab can
 be seen. A file that does not read, or an addition that breaks a rule of the
 workflow, such as leaving a task without a gate at its last stage, is not used:
@@ -557,6 +561,104 @@ the workflow beneath it applies, and the window says which of its lines is
 wrong. When saqlume brings a newer standard, the window offers to show it and
 to replace your full copy with it; an addition has nothing to replace, since
 the new standard reaches it by itself.
+
+**Your own task types.** A project whose tasks are not features and bugs, such
+as a blog whose tasks are posts, gives them a type of its own, with its own
+stages, name, sign and colour. **New type…** in the ⋯ of In progress makes one.
+Type its name, and the key made of it, `post` for Post, shows under it before
+anything is written: the tasks and the archive keep the key, and it cannot be
+changed later. Then pick the base, **From scratch** or a type of the project to
+lie over, the sign and the colour: **Create** writes `.tracker/types/<key>.md`,
+adds the key to the project's list of types and opens the file in the code
+editor. A type's file reads as the task section of a workflow file. Its one `#`
+heading is the type's name with its sign and colour, the text before the first
+stage is what a session working on such a task gets after the opening text of
+the workflow, and its `##` sections are its stages and events, with the marks
+and limits of a task's stages and a gate last:
+
+```markdown
+# Post {sign: comment, colour: orange}
+A task here is one post. The owner always publishes it.
+
+## Material {id: material, optional}
+Gather what the post is about.
+
+## Draft {id: draft}
+Write the post.
+
+## Out {id: out, gate}
+The owner publishes the post and accepts the task here.
+```
+
+A type's file whose first line is `<!-- saqlume-workflow: extends -->` is an
+addition over the same type a level below, read as an addition of a workflow
+file is: write under a stage, or mark it `drop`, `replace`, `after:` or
+`before:`. With a key, as in `<!-- saqlume-workflow: extends feature -->`, it
+lies over that type as it applies in this project, so what the project changes
+in its feature reaches the type too; such a file names its type in its heading.
+What an addition's heading leaves out, the name, the sign or the colour, is its
+base's. A stage of the base marked `except:` with the type's key is left out of
+the type, and the text of its `### … {type: <key>}` goes to it; both take the
+key of any type the project has. A type over one that is not there or does not
+apply, over itself in a circle, or more than eight types deep does not apply.
+
+The list of a project's types is the `types` tag on the task heading of its
+`workflow.md`, as in `# Task {types: post feature}`. Its order is the order of
+the type menu, the filter and the press on the sign, and its first type is a
+new task's, and that of a session's `add_task` without a type. The list of the
+nearest workflow file that has one applies, the project's before yours; with
+none anywhere, a project has `feature bug debt`. A task heading with a list
+needs no stages under it when every type of the list is a file. A type's file
+left out of the list gives no new task, but the tasks already of its type go on
+by it. Types are looked for as workflow files are: the project's
+`.tracker/types/`, then `types/` beside your workflow file in
+`~/Library/Application Support/Saqlume/`, then the standard; a type of yours
+reaches a project only when a list names it. The standard's three types are
+files too, the bug and tech debt over the feature. The `# Task` section of a
+workflow file, with its stages, is the feature's file of its level, as it
+always was, and its `sign` and `colour` tags are the feature's; a
+`types/feature.md` on the same level gives the feature instead. A task whose
+type its project no longer has wears a grey warning sign, and no session takes
+or moves on a task whose type is gone or does not apply until you change its
+type or mend the file. With no type of the list that applies, no task can be
+made, and the new task's tab says which file to fix. **View what applies**
+writes each type after the workflow: the files it is built of and its stages,
+or why it does not apply. **Tracker workflow** and **Project workflow…** say
+what is wrong in a type's file, such as a sign or colour not of the set, an
+icon that does not pass or a name off the rule of a key, by the file's name
+after the lines of the workflow file of its level.
+
+**A type's sign and colour.** The `sign` of a type's heading is a sign of the
+set: `sparkles`, `bug`, `debt`, `comment`, `pencil`, `magnifier`, `chart`,
+`code`, `checklist`, `globe`, `phone`, `person`, `gauge`, `chip`, `tree`,
+`branch`, `link`, `tag`, `pin`, `eye`, `memory`, `clock` or `sliders`. Its
+`colour` is one of the palette of sections: `grey`, `red`, `orange`, `yellow`,
+`lime`, `green`, `teal`, `sky`, `blue`, `indigo`, `violet`, `magenta` or
+`pink`. A full file without `sign` is drawn with a solid circle, and without
+`colour` in grey; a name that is not of the set or the palette gives the circle
+or grey too. The sign may be an icon of your own: `sign: megaphone.svg` names
+an SVG or PNG file beside the type's file, in the same `types/` folder, by a
+name of a–z, 0–9, `.`, `_` and `-` with no folder in it; the feature of a
+workflow file looks for its icon in the `types/` folder beside that file. The
+icon is drawn as a silhouette in the type's colour, by its opacity alone, so
+that it stands among the signs of the set in either theme. A PNG without
+transparency would be a solid square and is not used, and the background
+rectangle of an SVG comes out as a filled square. An icon is at most 256 KB;
+one that does not pass is drawn as the circle. An icon changed on disk is drawn
+anew while the window is open. **Sign and colour…** at the foot of the menu the
+kind's sign opens on a task's tab changes the sign and colour of the type in
+this project: it rewrites only the tags of the type's `#` heading, and for a
+type the project has no file of, the standard's or yours, it writes an addition
+of the heading alone. **As the base's** leaves the tag out, so that the base's
+applies. **Own icon…** picks an SVG or PNG file: the window copies it beside
+the type's file as `<key>.svg` or `<key>.png` and deletes the icon no file
+names any more; a file that does not pass is not copied, and the window says
+why. Two keys of a stage mean the same in any type. On the stage `design` the
+app reviews the task's design, as it reviews work on Review, and the session
+hands the stage over to you only reviewed. The first entry onto `build` marks
+where the main branch is, the start its review counts the task's work from. A
+stage without that meaning takes another key, as the post's Draft takes
+`draft`.
 
 **How the work goes.** A project with a tracker shows on its page, under the
 folder, how its work went over the last 7 or 30 days or all time, each number
@@ -602,33 +704,39 @@ stage, closes it. Once the lead has moved it onto a stage, the release gathers
 no more tasks, and the next task done makes a new next release; until it has a
 version, a started release is called by its number, as Release 9. The gate
 before Publish holds in either mode: its **Accept** lists the tasks of the
-release, and your press accepts those very tasks. Your words accept it too,
-«#7 accept release» in its card or in the lead's console, but only the tasks
-it was handed over with: once one has moved in or out since, they accept
-nothing, and the lead hands the release over again. A task moved into the
-release or out of it after your acceptance takes it back, and the release waits
-for you again. A task of it that is not done holds the release: it is not accepted,
-published or closed, and its card offers **Move the unfinished to the next**
-instead. Closed, the release goes into the archive with the list of what it
-shipped. **Release: next ▾** in a task's card, the rocket on its tab's bar,
-moves the task into another open release, into a **New release…** named by a
-version or a word, such as hotfix 0.5.1, or out of any; set before the task is
-done, it sends the task there rather than into the next. A release's tab lists
-its tasks, each with **Take out of the release** and **To release ▾**. A task
-for a bug in a shipped version can say so with **Found in release ▾**, the
-magnifier on the tab's bar, a list of the closed releases, newest first. A
-session sorts releases too, where the project's rules split them, by package or
-by date: `add_release` adds a release, and `move_task` moves a task, done or
-not, into another open release or out of any. Its move is noted with the
-session's name in the conversation of each open release the task left or
-entered and, while the task is not closed, in its own; those releases' leads
-hear of it. The lead hands its release over naming the tasks it summed up. A
-move after that stales the handing over, and neither your words nor the button
-accept the release until its lead hands it over again: you accept the
-composition the lead saw. `{releases: none}` on the workflow's Release heading, or no Release section at
-all, turns releases off: no task goes into one, and the releases already open
-stay in the block marked releases off and take no change until they are on
-again.
+release, and your press accepts those very tasks. Your words accept it too, «#7
+accept release» in its card or in the lead's console, but only the tasks it was
+handed over with: once one has moved in or out since, they accept nothing, and
+the lead hands the release over again. A task moved into the release or out of
+it after your acceptance takes it back, and the release waits for you again. A
+task of it that is not done holds the release: it is not accepted, published or
+closed, and its card offers **Move the unfinished to the next** instead.
+Closed, the release goes into the archive with the list of what it shipped.
+**Release: next ▾** in a task's card, the rocket on its tab's bar, moves the
+task into another open release, into a **New release…** named by a version or a
+word, such as hotfix 0.5.1, or out of any; set before the task is done, it
+sends the task there rather than into the next. A change that ships in several
+packages goes into the release of each: **Add to release** puts the task into
+another open release beside its own, a done task its closed release shipped
+too. The button then names every release of the task, the menu ticks them, and
+each open one has its own **Take out of …**; a closed release keeps its tasks.
+A release's tab lists its tasks, each with **Take out of the release** and **To
+release ▾**, and says where else a task is, «also in 0.5.0». A task for a bug
+in a shipped version can say so with **Found in release ▾**, the magnifier on
+the tab's bar, a list of the closed releases, newest first. A session sorts
+releases too, where the project's rules split them, by package or by date:
+`add_release` adds a release, and `move_task` moves a task, done or not, into
+another open release or out of any; with `add` it puts the task beside its
+releases, and a task in more than one names the release it leaves with `from`.
+Its move is noted with the session's name in the conversation of each open
+release the task left or entered and, while the task is not closed, in its own;
+those releases' leads hear of it. The lead hands its release over naming the
+tasks it summed up. A move after that stales the handing over, and neither your
+words nor the button accept the release until its lead hands it over again: you
+accept the composition the lead saw. `{releases: none}` on the workflow's
+Release heading, or no Release section at all, turns releases off: no task goes
+into one, and the releases already open stay in the block marked releases off
+and take no change until they are on again.
 
 ▶ on an epic starts a session in the project's folder that leads the epic, and
 asks how it works: **With me** (it waits for your word at every gate of the
@@ -904,7 +1012,10 @@ of the Conversation stands a prompt of its own: Return sends what you write
 there to the session, Shift-Return starts a new line. ⌘V there pastes a
 picture — a screenshot, or pictures copied in the Finder — and a picture
 dropped from the Finder goes in too: each waits over the words as a thumbnail
-with its ×, and goes to the agent as a picture before them. What the session
+with its ×, and goes to the agent as a picture before them. A message's
+pictures stand on the page over its words, as in a task's feed, whether you
+sent it from the window or from the agent's own console; a click opens one
+beside the console. What the session
 does not take comes back into the prompt with a note under it. A prompt you send from
 the window, by the prompt or a suggestion, stands at the end of the page at
 once, dimmed until the session's hook brings it; if the agent has been quiet

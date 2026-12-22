@@ -51,7 +51,7 @@ TrackerArchiveRow _row(
   created: '2026-11-01T10:00:00+05:00',
   closed: '2026-11-30T14:02:11+05:00',
   commit: 'abc',
-  type: TrackerTaskType.fromWire(type),
+  type: TrackerTypeKey.fromWire(type),
   tags: tags,
 );
 
@@ -294,7 +294,7 @@ void main() {
   });
 
   test('typeless tasks hide by the no-kind flag', () {
-    const bugs = TrackerFilter(hiddenTypes: {TrackerTaskType.bug});
+    const bugs = TrackerFilter(hiddenTypes: {TrackerTypeKey.bug});
     expect(bugs.shows(_item(1, type: 'bug')), isFalse);
     expect(bugs.shows(_item(2, type: null)), isTrue);
     const none = TrackerFilter(hiddenTypes: {null});
@@ -316,7 +316,7 @@ void main() {
       _item(7),
     ]);
     final archive = [_row(4, type: 'bug'), _row(8, type: 'bug'), _row(9)];
-    const bugs = TrackerFilter(hiddenTypes: {TrackerTaskType.bug});
+    const bugs = TrackerFilter(hiddenTypes: {TrackerTypeKey.bug});
     for (final shelf in TrackerShelf.values) {
       expect(
         trackerHiddenCount(list, archive, shelf, const TrackerFilter()),

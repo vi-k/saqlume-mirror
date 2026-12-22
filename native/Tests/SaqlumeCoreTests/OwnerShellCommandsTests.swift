@@ -422,6 +422,98 @@ final class OwnerShellCommandsTests: XCTestCase {
         XCTAssertEqual(said(.answered, atEvent: true), ["Нужен доступ."])
     }
 
+    // MARK: Codex's pictures (task 405)
+
+    private static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 3, 1, 4])
+
+    /// An item from the owner with pictures, as `codex exec -i` 0.179.0
+    /// wrote it: each picture between blocks of its name and path.
+    private func codexPictureLine(_ pictures: [Data], words: String, at: String) -> String {
+        var content: [[String: Any]] = []
+        for (index, picture) in pictures.enumerated() {
+            content.append(["type": "input_text", "text": "<image name=[Image #\(index + 1)] path=\"red.png\">"])
+            content.append(["type": "input_image", "image_url": "data:image/png;base64," + picture.base64EncodedString()])
+            content.append(["type": "input_text", "text": "</image>"])
+        }
+        content.append(["type": "input_text", "text": words])
+        return codexLine(type: "response_item", payload: ["type": "message", "role": "user", "content": content], at: at)
+    }
+
+    /// codex's hook gives no pictures: they are read from its file, with the
+    /// words without the blocks around them; a picture of no kind the window
+    /// draws is passed over, and a message with none gives nothing new.
+    func testCodexPicturesAreReadWithTheWordsOfTheirMessage() throws {
+        let file = root.appendingPathComponent("rollout-\(thread).jsonl")
+        try write([
+            codexPictureLine([Self.png, Data("<svg/>".utf8)], words: "Какого цвета?", at: "2026-12-21T15:19:15.402Z"),
+            codexPictureLine([], words: "без картинок", at: "2026-12-21T15:19:16Z"),
+        ], to: file)
+
+        let said = codexReader(file).newSaid(vendor: .codex, sessionID: thread, after: nil, turn: .going)
+        XCTAssertEqual(said.map(\.kind), [.pictures])
+        XCTAssertEqual(said.first?.text, "Какого цвета?")
+        XCTAssertEqual(said.first?.pictures.map(\.data), [Self.png])
+        XCTAssertEqual(said.first?.pictures.map(\.ext), ["png"])
+        XCTAssertEqual(said.first?.at, moment("2026-12-21T15:19:15.402Z"))
+    }
+
+    /// Pictures come though they are no later than the floor: their prompt,
+    /// which the hook wrote, is (the review of task 405, round 1, finding 2).
+    func testCodexPicturesPassTheFloorAndSaySo() throws {
+        let file = root.appendingPathComponent("rollout-\(thread).jsonl")
+        try write([codexPictureLine([Self.png], words: "вот", at: "2026-12-21T15:19:15Z")], to: file)
+
+        let said = codexReader(file).newSaid(
+            vendor: .codex, sessionID: thread, after: moment("2026-12-21T15:19:20Z"), turn: .going
+        )
+        XCTAssertEqual(said.map(\.kind), [.pictures])
+        XCTAssertEqual(said.first?.early, true)
+    }
+
+    /// A line of pictures is their base64 whole, megabytes: a reading that
+    /// starts inside it, the first one or one after the file grew past the
+    /// most, still reads it whole (the review of task 405, round 2,
+    /// finding 2: its mark stands before the base64).
+    func testALineOfPicturesLongerThanTheReadingIsReadWhole() throws {
+        let file = root.appendingPathComponent("rollout-\(thread).jsonl")
+        let large = Self.png + Data(repeating: 0x55, count: DarwinOwnerShellCommands.mostRead)
+        try write([
+            codexLine(type: "event_msg", payload: ["type": "task_started"], at: "2026-12-21T15:19:14Z"),
+            codexPictureLine([large], words: "первая", at: "2026-12-21T15:19:15Z"),
+        ], to: file)
+        let reader = codexReader(file)
+
+        let first = reader.newSaid(vendor: .codex, sessionID: thread, after: nil, turn: .going)
+        XCTAssertEqual(first.map(\.text), ["первая"], "the first look is a megabyte")
+        XCTAssertEqual(first.first?.pictures.first?.data, large)
+
+        try append(codexPictureLine([large], words: "вторая", at: "2026-12-21T15:20:15Z") + "\n", to: file)
+        let second = reader.newSaid(vendor: .codex, sessionID: thread, after: nil, turn: .going)
+        XCTAssertEqual(second.map(\.text), ["вторая"], "grown past the most read at once")
+    }
+
+    /// A line longer than the most read whole is passed over, and the lines
+    /// after it are read.
+    func testALineLongerThanTheMostReadWholeIsPassedOver() throws {
+        let file = root.appendingPathComponent("tail.jsonl")
+        let mark = Array(#""input_image""#.utf8)
+        let long = #"{"type":"input_image","data":""# + String(repeating: "A", count: 4000) + "\"}"
+        try write(["{\"n\":0}", long, #"{"type":"input_image","n":2}"#], to: file)
+
+        let near = try XCTUnwrap(ConversationTail.markedLines(
+            file, from: nil, marks: [mark], firstLook: 100, mostRead: 100, whole: (mark, 8000)
+        ))
+        XCTAssertEqual(near.lines.map { String(decoding: $0, as: UTF8.self) }, [long, #"{"type":"input_image","n":2}"#])
+        let far = try XCTUnwrap(ConversationTail.markedLines(
+            file, from: nil, marks: [mark], firstLook: 100, mostRead: 100, whole: (mark, 1000)
+        ))
+        XCTAssertEqual(far.lines.map { String(decoding: $0, as: UTF8.self) }, [#"{"type":"input_image","n":2}"#])
+        let plain = try XCTUnwrap(ConversationTail.markedLines(
+            file, from: nil, marks: [mark], firstLook: 100, mostRead: 100
+        ))
+        XCTAssertEqual(plain.lines.count, 1, "without whole, the line begun before is left out, as before")
+    }
+
     private func codexReader(_ file: URL) -> DarwinOwnerShellCommands {
         DarwinOwnerShellCommands(
             home: root, folders: { [] }, rollouts: { [thread] _ in [thread: file] },

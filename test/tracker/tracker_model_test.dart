@@ -1,8 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_sessions.dart';
 
 import '../support/tracker_sessions_fakes.dart';
+import '../support/tracker_workflow_fixture.dart';
 
 /// A row of the list as the helper writes one, with the stage keys a task
 /// at work has.
@@ -285,9 +287,13 @@ void main() {
     TrackerItem task(String? type) =>
         TrackerItem.fromJson(_row(5, more: {'stage': 'build', 'type': type}));
 
-    // An unknown type in except is read as none.
-    expect(workflow.cycles.task.first.except, {TrackerTaskType.bug});
+    // A type of a project's own in except is kept by its key (task 424).
+    expect(workflow.cycles.task.first.except, {
+      TrackerTypeKey.bug,
+      TrackerTypeKey.fromWire('idea'),
+    });
     expect(workflow.cycleOf(task('bug'))?.map((s) => s.id), ['build']);
+    expect(workflow.cycleOf(task('idea'))?.map((s) => s.id), ['build']);
     expect(workflow.cycleOf(task('debt'))?.map((s) => s.id), [
       'design',
       'build',
@@ -297,6 +303,187 @@ void main() {
       _row(6, more: {'is_epic': true, 'stage': 'plan', 'type': 'bug'}),
     );
     expect(workflow.cycleOf(epic)?.single.id, 'plan');
+    // A helper from before the types offers the standard ones, and a new
+    // task is a feature.
+    expect(workflow.types, isNull);
+    expect(workflow.offered, TrackerTypeKey.standard);
+    expect(workflow.defaultType, TrackerTypeKey.feature);
+    expect(workflow.type(TrackerTypeKey.feature), isNull);
+  });
+
+  group("a project's types (task 424)", () {
+    TrackerItem task(String? type) =>
+        TrackerItem.fromJson(_row(5, more: {'stage': 'build', 'type': type}));
+    List<String>? ids(List<TrackerStageMark>? cycle) =>
+        cycle?.map((stage) => stage.id).toList();
+    // The workflow's own `# Задача`: the feature's whole cycle, its except
+    // as written.
+    final feature = [
+      {
+        'id': 'design',
+        'name': 'Design',
+        'except': ['bug'],
+      },
+      {'id': 'build', 'name': 'Build'},
+    ];
+    TrackerWorkflowRef summary(
+      List<Map<String, Object?>> types, {
+      bool taskStages = true,
+      Object? defaultType = 'post',
+    }) => TrackerWorkflowRef.fromJson({
+      'origin': 'project',
+      // The helper says none for a `# Задача` of no stages.
+      'cycles': {'task': taskStages ? feature : null, 'epic': <Object?>[]},
+      'types': types,
+      'default_type': defaultType,
+    });
+
+    test('a key is any word of a key\'s shape but none', () {
+      expect(TrackerTypeKey.fromWire('feature'), TrackerTypeKey.feature);
+      expect(TrackerTypeKey.fromWire('post')?.key, 'post');
+      expect(TrackerTypeKey.fromWire('long-read2')?.key, 'long-read2');
+      expect(TrackerTypeKey.fromWire('9')?.key, '9');
+      expect(TrackerTypeKey.fromWire('a' * 40)?.key, 'a' * 40);
+      for (final word in [
+        'Post!', 'Post', 'none', '', '-post', 'my post', 'a' * 41, 4, null, //
+      ]) {
+        expect(TrackerTypeKey.fromWire(word), isNull, reason: '$word');
+      }
+    });
+
+    test('the summary says each type: its name, sign, picture, colour, '
+        'whether it is offered, its problem and its cycle', () {
+      final workflow = summary([
+        trackerTypeJson(
+          'post',
+          name: 'Пост',
+          sign: 'comment',
+          colour: 'orange',
+          stages: ['draft', 'out'],
+        ),
+        trackerTypeJson(
+          'feature',
+          name: 'Фича',
+          sign: 'sparkles',
+          colour: 'sky',
+        ),
+        trackerTypeJson(
+          'shot',
+          sign: 'shot.svg',
+          icon: {
+            'path': '/dev/app/.tracker/types/shot.svg',
+            'size': 512,
+            'modified': 1765000000.25,
+          },
+          colour: 'teal',
+        ),
+        trackerTypeJson(
+          'old',
+          colour: 'mauve',
+          offered: false,
+          problem: 'its file extends a type the project has not',
+          stages: null,
+        ),
+        trackerTypeJson('Bad!'),
+      ]);
+
+      expect(workflow.types?.map((type) => type.key.key), [
+        'post',
+        'feature',
+        'shot',
+        'old',
+      ]);
+      final post = workflow.type(TrackerTypeKey.fromWire('post')!)!;
+      expect(post.name, 'Пост');
+      expect(post.sign, 'comment');
+      expect(post.icon, isNull);
+      expect(post.hue, SectionHue.orange);
+      expect(post.offered, isTrue);
+      expect(post.problem, isNull);
+      expect(ids(post.cycle), ['draft', 'out']);
+      expect(post.cycle!.last.gate, isTrue);
+      final shot = workflow.type(TrackerTypeKey.fromWire('shot')!)!;
+      expect(shot.sign, 'shot.svg');
+      expect(
+        shot.icon,
+        const TrackerTypeIcon(
+          path: '/dev/app/.tracker/types/shot.svg',
+          size: 512,
+          modified: 1765000000.25,
+        ),
+      );
+      expect(shot.hue, SectionHue.teal);
+      final old = workflow.type(TrackerTypeKey.fromWire('old')!)!;
+      expect(old.hue, SectionHue.grey, reason: 'a colour of no name');
+      expect(old.offered, isFalse);
+      expect(old.problem, 'its file extends a type the project has not');
+      expect(old.cycle, isNull);
+      expect(workflow.type(TrackerTypeKey.bug), isNull);
+
+      expect(workflow.offered.map((key) => key.key), [
+        'post',
+        'feature',
+        'shot',
+      ]);
+      expect(workflow.defaultType?.key, 'post');
+      expect(summary(const [], defaultType: null).defaultType, isNull);
+    });
+
+    test("a task goes by its type's cycle; one whose type the project has "
+        'not, or one that does not apply, by none', () {
+      final workflow = summary([
+        trackerTypeJson('post', stages: ['draft', 'out']),
+        trackerTypeJson('feature', stages: ['build', 'done']),
+        trackerTypeJson('old', offered: false, stages: null),
+      ]);
+
+      expect(ids(workflow.cycleOf(task('post'))), ['draft', 'out']);
+      // The helper took the feature's variant: no except is taken here.
+      expect(ids(workflow.cycleOf(task('feature'))), ['build', 'done']);
+      expect(workflow.cycleOf(task('old')), isNull);
+      expect(workflow.cycleOf(task('bug')), isNull);
+      expect(workflow.cycleOf(task('chore')), isNull);
+      // The kind the owner pressed, before the helper answers.
+      expect(
+        ids(
+          workflow.cycleOf(
+            task('feature'),
+            type: TrackerTypeKey.fromWire('post'),
+          ),
+        ),
+        ['draft', 'out'],
+      );
+      final epic = TrackerItem.fromJson(
+        _row(6, more: {'is_epic': true, 'stage': 'build', 'type': 'old'}),
+      );
+      expect(workflow.cycleOf(epic), isEmpty, reason: "the epic's cycle");
+    });
+
+    test('a task of no type goes by the whole cycle of the feature while it '
+        'is offered, else by the first type offered', () {
+      final both = summary([
+        trackerTypeJson('post', stages: ['draft', 'out']),
+        trackerTypeJson('feature', stages: ['build']),
+      ]);
+      expect(ids(both.cycleOf(task(null))), ['design', 'build']);
+      expect(both.cycleOf(task(null))!.first.except, {TrackerTypeKey.bug});
+
+      final post = summary([
+        trackerTypeJson('post', stages: ['draft', 'out']),
+        trackerTypeJson('feature', offered: false),
+      ]);
+      expect(ids(post.cycleOf(task(null))), ['draft', 'out']);
+      // The feature offered with no `# Задача` of stages: the first type.
+      final bare = summary([
+        trackerTypeJson('post', stages: ['draft', 'out']),
+        trackerTypeJson('feature', stages: ['build']),
+      ], taskStages: false);
+      expect(ids(bare.cycleOf(task(null))), ['draft', 'out']);
+      final none = summary([
+        trackerTypeJson('post', offered: false, stages: null),
+      ], defaultType: null);
+      expect(none.cycleOf(task(null)), isNull);
+    });
   });
 
   test('an answer of a helper from before the stages reads as no stages', () {
@@ -569,7 +756,7 @@ void main() {
       'skipped': ['requirements'],
     });
 
-    expect(row.type, TrackerTaskType.bug);
+    expect(row.type, TrackerTypeKey.bug);
     expect(row.tags, ['ui', 'pay']);
     expect(
       [
@@ -587,7 +774,7 @@ void main() {
     expect(row.skipped, ['requirements']);
     // The item a view shows of it keeps them.
     final item = row.toItem();
-    expect(item.type, TrackerTaskType.bug);
+    expect(item.type, TrackerTypeKey.bug);
     expect(item.tags, ['ui', 'pay']);
     expect(item.stage, 'build');
     expect(item.entered, ['plan', 'build']);
@@ -809,26 +996,30 @@ void main() {
   });
 
   group('the task type and the deferred status (task 76)', () {
-    test('the type reads the three kinds, none for an unknown one', () {
-      expect(TrackerTaskType.fromWire('feature'), TrackerTaskType.feature);
-      expect(TrackerTaskType.fromWire('bug'), TrackerTaskType.bug);
-      expect(TrackerTaskType.fromWire('debt'), TrackerTaskType.debt);
-      expect(TrackerTaskType.fromWire('idea'), isNull);
-      expect(TrackerTaskType.fromWire(null), isNull);
+    test('the type reads the three kinds and a key of a project\'s own, '
+        'none for a word of no key\'s shape', () {
+      expect(TrackerTypeKey.fromWire('feature'), TrackerTypeKey.feature);
+      expect(TrackerTypeKey.fromWire('bug'), TrackerTypeKey.bug);
+      expect(TrackerTypeKey.fromWire('debt'), TrackerTypeKey.debt);
+      expect(TrackerTypeKey.fromWire('idea')?.key, 'idea');
+      expect(TrackerTypeKey.fromWire('Idea!'), isNull);
+      expect(TrackerTypeKey.fromWire(null), isNull);
       expect(TrackerStatus.fromWire('deferred'), TrackerStatus.deferred);
 
       final list = TrackerList.fromJson({
         'project': '/Users/owner/dev/app',
         'items': [
           _row(1, more: {'type': 'bug'}),
-          _row(2, more: {'type': 'idea'}),
+          _row(2, more: {'type': 'Idea!'}),
           _row(3),
+          _row(4, more: {'type': 'idea'}),
         ],
       });
       expect(list.items.map((item) => item.type), [
-        TrackerTaskType.bug,
+        TrackerTypeKey.bug,
         null,
         null,
+        TrackerTypeKey.fromWire('idea'),
       ]);
     });
 
@@ -857,13 +1048,13 @@ void main() {
 
     test('the wire of a type and a deferred new task', () {
       expect(
-        const TrackerSetType(number: 4, type: TrackerTaskType.debt).toJson(),
+        const TrackerSetType(number: 4, type: TrackerTypeKey.debt).toJson(),
         {'kind': 'set_type', 'number': 4, 'type': 'debt'},
       );
       expect(
         const TrackerAddTask(
           title: 'Fix',
-          type: TrackerTaskType.bug,
+          type: TrackerTypeKey.bug,
           deferred: true,
         ).toJson(),
         {'kind': 'add_task', 'title': 'Fix', 'type': 'bug', 'deferred': true},
@@ -871,6 +1062,18 @@ void main() {
       expect(const TrackerAddTask(title: 'Fix').toJson(), {
         'kind': 'add_task',
         'title': 'Fix',
+      });
+      // A project's own type goes by its key (task 424).
+      final post = TrackerTypeKey.fromWire('post')!;
+      expect(TrackerSetType(number: 4, type: post).toJson(), {
+        'kind': 'set_type',
+        'number': 4,
+        'type': 'post',
+      });
+      expect(TrackerAddTask(title: 'Out', type: post).toJson(), {
+        'kind': 'add_task',
+        'title': 'Out',
+        'type': 'post',
       });
     });
   });

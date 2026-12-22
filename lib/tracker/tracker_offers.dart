@@ -500,11 +500,14 @@ String _refusedWords(AppLocalizations words, String code) =>
     : words.trackerRefused(code);
 
 /// What the helper's sentence [message] names that the owner needs to act:
-/// the tasks a release still has, the place in .tracker something is in the
-/// way at, git's own words. None when it names nothing so.
+/// the tasks a release still has, the releases a task is in, the place in
+/// .tracker something is in the way at, git's own words. None when it names
+/// nothing so.
 String? _refusalDetail(String code, String message) {
   switch (code) {
-    case 'tracker_release_unfinished' || 'tracker_release_has_tasks':
+    case 'tracker_release_unfinished' ||
+        'tracker_release_has_tasks' ||
+        'tracker_release_ambiguous':
       final tasks = _refusedTasks.allMatches(message).map((m) => m[0]!);
       return tasks.isEmpty ? null : tasks.join(', ');
     case 'tracker_place_taken':
@@ -625,9 +628,15 @@ const trackerRefusals = {
   'tracker_stage_notes_full',
   'tracker_bad_note',
   'tracker_releases_off',
+  'tracker_release_ambiguous',
   'tracker_release_unfinished',
   'tracker_release_has_tasks',
   'tracker_offer_decided',
+  'tracker_type_unknown',
+  'tracker_no_type',
+  'tracker_type_exists',
+  'tracker_bad_type_name',
+  'tracker_bad_icon',
   'tracker_not_routine',
   'owner_only',
   'invalid_response',

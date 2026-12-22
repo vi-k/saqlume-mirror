@@ -21,7 +21,7 @@ import 'package:saqlume/panel/compact_block.dart' show panelSidePadding;
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/todo/todo_pane.dart' show TodoChooser;
 import 'package:saqlume/tracker/tracker_book.dart';
-import 'package:saqlume/tracker/tracker_model.dart' show TrackerTaskType;
+import 'package:saqlume/tracker/tracker_model.dart' show TrackerTypeKey;
 import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
 
@@ -135,7 +135,7 @@ void main() {
       await controller.start();
       await pumpEventQueue();
     });
-    window.setTrackerTypeHidden(project, TrackerTaskType.bug, hidden: true);
+    window.setTrackerTypeHidden(project, TrackerTypeKey.bug, hidden: true);
     book.showProject(project);
     final links = ConsoleLinks(
       opener: NoLinkOpener(),
@@ -143,7 +143,7 @@ void main() {
       hostNames: const {},
       note: (_) {},
       beep: () {},
-    )..tab = (path, {line}) => true;
+    )..tab = (path, {line, at}) => true;
     await tester.pumpWidget(
       MaterialApp(
         theme: saqlumeTheme,

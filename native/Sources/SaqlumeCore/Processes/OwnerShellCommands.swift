@@ -33,6 +33,10 @@ struct ConversationSaid: Equatable, Sendable {
         /// question with its ways: no hook tells of it, and the turn's
         /// `Stop` does not carry it (task 400).
         case message
+        /// The pictures the owner sent codex with a message, and the
+        /// message's words: codex's hook gives none, and only its file has
+        /// them, as base64 (task 405).
+        case pictures
     }
 
     let kind: Kind
@@ -42,6 +46,20 @@ struct ConversationSaid: Equatable, Sendable {
     /// (`request_user_input_async`), and not a message: a question calls the
     /// owner while the turn goes on, a message does not (task 403).
     var asks = false
+    /// The pictures of a [Kind.pictures], each its bytes and the kind its
+    /// first bytes say (`PictureFile.kind`), in the order of their marks.
+    var pictures: [(data: Data, ext: String)] = []
+    /// Of a [Kind.pictures]: whether it is no later than the floor it was
+    /// read after (`newSaid`). Pictures come all the same, as their prompt
+    /// was written before them, by the hook; but they write no prompt of
+    /// their own then.
+    var early = false
+
+    static func == (lhs: ConversationSaid, rhs: ConversationSaid) -> Bool {
+        lhs.kind == rhs.kind && lhs.text == rhs.text && lhs.at == rhs.at && lhs.asks == rhs.asks
+            && lhs.pictures.map(\.data) == rhs.pictures.map(\.data)
+            && lhs.pictures.map(\.ext) == rhs.pictures.map(\.ext) && lhs.early == rhs.early
+    }
 }
 
 /// Where the session's turn stands at the event a conversation's file is
@@ -116,6 +134,10 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
     /// The most read at once: a file grown more since is read from that much
     /// before its end.
     static let mostRead = 8 << 20
+    /// The longest line of codex's with pictures that is read whole when a
+    /// reading starts inside it: 64 pictures of 20 MB would be more, and
+    /// such a message shows its words alone (`PictureFile.largest`).
+    static let mostPictureLine = 64 << 20
     /// How long a codex thread whose file was not found waits before a cycle
     /// looks for it again: each look is a question to codex's table. An event
     /// of the session looks at once: codex names the file of a new thread
@@ -187,7 +209,17 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
             }
             places[key] = place
             let after = floor ?? born
-            return read.said.filter { $0.at > after }
+            // Pictures come after their prompt, which the hook wrote before
+            // codex wrote them: they pass the floor, and are held to it
+            // (`SessionConversationBook.placePictures`; the review of task
+            // 405, round 1, finding 2).
+            return read.said.compactMap { said in
+                guard said.at <= after else { return said }
+                guard said.kind == .pictures else { return nil }
+                var early = said
+                early.early = true
+                return early
+            }
         }
     }
 
@@ -239,19 +271,22 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
         let marks: [String]
         switch vendor {
         case .claude: marks = [claudeOpen, claudeAnswer]
-        case .codex: marks = [codexOpen, codexCommentary, codexAsync]
+        case .codex: marks = [codexOpen, codexCommentary, codexAsync, codexPicture]
         // No line of a conversation's file holds a NUL: none is taken
         // apart, and the file is read on all the same.
         default: marks = ["\u{0}"]
         }
         guard let read = ConversationTail.markedLines(
-            url, from: offset, marks: marks.map { Array($0.utf8) }, firstLook: firstLook, mostRead: mostRead
+            url, from: offset, marks: marks.map { Array($0.utf8) }, firstLook: firstLook, mostRead: mostRead,
+            whole: vendor == .codex ? (Array(codexPicture.utf8), mostPictureLine) : nil
         ) else { return nil }
         var said: [ConversationSaid] = []
         for line in read.lines {
             switch vendor {
             case .claude: said += claudeSaid(line, turn: &turn)
-            case .codex: said += [codexCommand(line), codexText(line), codexMessage(line)].compactMap { $0 }
+            case .codex:
+                said += [codexCommand(line), codexText(line), codexMessage(line), codexPictures(line)]
+                    .compactMap { $0 }
             default: continue
             }
         }
@@ -264,6 +299,9 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
     static let codexOpen = "<user_shell_command>"
     static let codexCommentary = #""phase":"commentary""#
     static let codexAsync = #""delivery":"async""#
+    static let codexPicture = #""input_image""#
+    static let codexImageOpen = "<image "
+    static let codexImageClose = "</image>"
 
     /// What one of Claude Code's lines says: the owner's command, or what a
     /// line of the model's answer in the conversation itself, not in a
@@ -386,6 +424,48 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
         let asks = (questions as? [Any]).map { !$0.isEmpty } ?? false
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? nil : ConversationSaid(kind: .message, text: text, at: at, asks: asks)
+    }
+
+    /// The pictures of one of codex's lines, if it has any: an item of the
+    /// conversation from the owner with blocks `input_image`, each a `data:`
+    /// address of base64 between `input_text` blocks `<image name=[Image #1]
+    /// path="…">` and `</image>`, the words in other `input_text` blocks
+    /// (0.179.0, `codex exec -i`). The kind is read from the bytes, not the
+    /// address; one of another kind, or more than `PictureFile.largest`, is
+    /// passed over. The words come without the blocks around the pictures,
+    /// to be held to the prompt the hook wrote.
+    static func codexPictures(_ line: Data) -> ConversationSaid? {
+        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              object["type"] as? String == "response_item",
+              let payload = object["payload"] as? [String: Any],
+              payload["type"] as? String == "message", payload["role"] as? String == "user",
+              let content = payload["content"] as? [[String: Any]],
+              content.contains(where: { $0["type"] as? String == "input_image" }),
+              let at = (object["timestamp"] as? String).flatMap(moment) else { return nil }
+        var words: [String] = []
+        var pictures: [(data: Data, ext: String)] = []
+        for block in content {
+            switch block["type"] as? String {
+            case "input_text":
+                guard let text = block["text"] as? String else { continue }
+                let bare = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if bare.hasPrefix(codexImageOpen), bare.hasSuffix(">"), !bare.contains("\n") { continue }
+                if bare == codexImageClose { continue }
+                words.append(text)
+            case "input_image":
+                guard let address = block["image_url"] as? String,
+                      let comma = address.firstIndex(of: ","),
+                      address.hasPrefix("data:"), address[..<comma].hasSuffix(";base64"),
+                      let data = Data(base64Encoded: String(address[address.index(after: comma)...])),
+                      data.count <= PictureFile.largest,
+                      let ext = PictureFile.kind(of: data) else { continue }
+                pictures.append((data, ext))
+            default:
+                continue
+            }
+        }
+        guard !pictures.isEmpty else { return nil }
+        return ConversationSaid(kind: .pictures, text: words.joined(separator: "\n"), at: at, pictures: pictures)
     }
 
     private static func said(_ words: String, at: Date) -> OwnerShellCommand? {

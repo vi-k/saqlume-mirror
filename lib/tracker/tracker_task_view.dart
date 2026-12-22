@@ -108,6 +108,7 @@ import 'tracker_slug.dart';
 import 'tracker_stage_actions.dart';
 import 'tracker_stage_card.dart' show TrackerStageHover;
 import 'tracker_stage_pills.dart' show TrackerStagePills, trackerPlateType;
+import 'tracker_type_dialog.dart' show TrackerTypeAccess;
 import 'tracker_wait_dialog.dart';
 
 /// The item a tracker tab's [path] shows, as [book] last listed it.
@@ -243,7 +244,8 @@ String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
 /// of no item.
 ({
   HeldKind kind,
-  TrackerTaskType? type,
+  TrackerTypeKey? type,
+  TrackerWorkflowRef? workflow,
   bool routine,
   bool once,
   bool turns,
@@ -296,6 +298,7 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
         ? HeldKind.epic
         : HeldKind.task,
     type: task ? item.type : null,
+    workflow: list?.workflow,
     routine: task && item.isRoutine,
     once: task && item.isRoutine && item.routineOnce,
     // A periodic task has no kind (task 324): its sign takes no press.
@@ -1150,7 +1153,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// helper answers (design of task 104, «отклик на нажатие»): a second
   /// press turns it on from there, not from the kind read. Let go once a
   /// read has it or a change of it is refused.
-  TrackerTaskType? _pressedType;
+  TrackerTypeKey? _pressedType;
 
   /// Where the book last said the tab's number is: see [_whereNow].
   var _where = _Where.live;
@@ -2180,7 +2183,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// Turns the task to [type], shown at once ([_pressedType]); a refusal
   /// shows the kind read again.
-  Future<void> _setType(TrackerTaskType type) async {
+  Future<void> _setType(TrackerTypeKey type) async {
     setState(() => _pressedType = type);
     final went = await _change(
       TrackerSetType(number: widget.number, type: type),
@@ -2203,14 +2206,23 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// release moves nothing, and the refusal is said as [_change] says it.
   Future<void> _newRelease() async {
     final title = await trackerAskReleaseName(context);
-    if (title == null || !mounted || !_writable) return;
+    if (title == null || !mounted || !_releasesWritable) return;
     final book = widget.book;
+    final item = _task?.item;
+    final list = book.list(widget.project);
     try {
       await book.moveToNewRelease(
         widget.project,
         widget.number,
         title,
         words: _words,
+        beside:
+            item != null &&
+            list != null &&
+            trackerNewReleaseAdds(
+              item,
+              TrackerTaskReleases.of(list, book.archive(widget.project)),
+            ),
       );
     } on Object catch (error) {
       if (mounted) {
@@ -2551,6 +2563,20 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   bool get _writable {
     final item = _task?.item;
     return item != null && !item.duplicate && !item.headerBroken && !_readOnly;
+  }
+
+  /// Whether «Release ▾» takes a press: on a tab that does ([_writable]),
+  /// and on the tab of a done task in the archive, read only otherwise
+  /// (task 420): its row moves between releases, as a shipped package's
+  /// change goes into the release of the next one.
+  bool get _releasesWritable {
+    if (_writable) return true;
+    final task = _task;
+    return _where == _Where.archived &&
+        task != null &&
+        task.archived &&
+        task.item.isTask &&
+        task.item.status == TrackerStatus.done;
   }
 
   /// Whether the tab takes nothing: its number is not in the list — on its
@@ -4469,6 +4495,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       theme,
       TrackerTypeSign(
         type: _pressedType ?? item.type,
+        workflow: widget.book.list(widget.project)?.workflow,
         keyPrefix: 'tracker-task-type',
         size: 11,
         cell: trackerHeadingSignCell,
@@ -4746,6 +4773,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     return (
       kind: held.kind,
       type: held.type,
+      workflow: held.workflow,
       routine: held.routine,
       once: held.once,
       number: held.number,
@@ -5143,9 +5171,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           key: const ValueKey('tracker-tab-type-line'),
           child: TrackerTypeMenu(
             type: _pressedType ?? item.type,
+            workflow: list?.workflow,
             keyPrefix: 'tracker-tab',
             bar: look,
             onChoose: _writable ? (type) => unawaited(_setType(type)) : null,
+            look: _writable && list != null
+                ? TrackerTypeAccess.of(widget.book, widget.project)
+                : null,
           ),
         ),
         if (epicButton != null)
@@ -5163,7 +5195,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               onNewRelease: () => unawaited(_newRelease()),
               keyPrefix: 'tracker-tab',
               bar: look,
-              readOnly: !_writable,
+              readOnly: !_releasesWritable,
               narrow: narrow,
             ),
           ),
@@ -5775,6 +5807,23 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         for (final release in list.releases())
           if (release.number != item.number) release,
     ];
+    // The other releases each task is in (task 420), by name.
+    final archive = widget.book.archive(widget.project);
+    final named = list == null ? null : TrackerTaskReleases.of(list, archive);
+    final rows = {for (final row in archive?.rows ?? const []) row.number: row};
+    String? alsoIn(int number) {
+      final releases =
+          live[number]?.releases ?? rows[number]?.releases ?? const <int>[];
+      final other = [
+        for (final release in releases)
+          if (release != item.number) release,
+      ];
+      if (other.isEmpty || named == null) return null;
+      return words.trackerReleaseAlsoIn(
+        [for (final release in other) named.nameOf(words, release)].join(', '),
+      );
+    }
+
     // Task 265: on the release's plate, in its quiet colour.
     final label = grid.text.copyWith(color: look.quiet);
     final link = grid.text.copyWith(color: claudeTheme(theme.brightness).link);
@@ -5801,6 +5850,20 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               ),
             ),
           ),
+          if (alsoIn(number) case final also?) ...[
+            gap,
+            // Shrinks with the title, so the presses stay whole.
+            Flexible(
+              child: Text(
+                also,
+                key: ValueKey('tracker-release-also-$number'),
+                style: label,
+                strutStyle: grid.strut,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
           if (shown != null && status != null) ...[
             gap,
             TrackerPill.status(
@@ -5826,7 +5889,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               quiet: look.quiet,
               loud: look.loud,
               onPressed: () => unawaited(
-                _change(TrackerMoveToRelease(number: number, release: null)),
+                _change(
+                  TrackerMoveToRelease(
+                    number: number,
+                    release: null,
+                    from: item.number,
+                  ),
+                ),
               ),
             ),
             if (others.isNotEmpty) ...[
@@ -5845,6 +5914,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                           TrackerMoveToRelease(
                             number: number,
                             release: release.number,
+                            from: item.number,
                           ),
                         ),
                       ),

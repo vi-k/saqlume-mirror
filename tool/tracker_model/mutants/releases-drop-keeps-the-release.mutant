@@ -1,5 +1,5 @@
-# A dropped task stays in its open release.
+# A dropped task stays in its open releases.
 in: Drop
 property: DroppedLeavesAnOpenRelease
--     /\ release' = IF InOpen(t)
-+     /\ release' = IF FALSE
+-     /\ LeaveOpen(t)
++     /\ UNCHANGED <<release, accepted, pressed, handed>>

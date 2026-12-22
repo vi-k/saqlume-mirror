@@ -1,5 +1,5 @@
-# A move into an accepted release or out of it keeps the acceptance, as BugMoveKeepsAcceptance does.
-in: Move
+# A move or an addition into an accepted release, or a move out of it, keeps the acceptance, as BugMoveKeepsAcceptance does.
+in: Withdraw
 property: MoveWithdrawsAcceptance
--                            IF x \in {from, r} /\ Open(x) THEN "none" ELSE accepted[x]]
+-                            IF x \in Changed(t) /\ Open(x) THEN "none" ELSE accepted[x]]
 +                            accepted[x]]

@@ -477,6 +477,7 @@ enum ActOf {
   newRelease,
   newSession,
   newTask,
+  newType,
   nextOnce,
   note,
   notice,
@@ -579,6 +580,9 @@ enum ActOf {
   toWifi,
   trust,
   type,
+  typeBase,
+  typeLook,
+  typeSign,
   undo,
   uninstall,
   uninstallLeft,
@@ -601,10 +605,11 @@ enum ActOf {
 
 /// One action of the owner's, as [acted] and [act] write it down.
 ///
-/// Every field is an id, a number, a yes or no, or a word of the app's own
-/// ([Enum]): no text gets into a line, whoever adds the next button. A
-/// session is told by its ids, an item of a tracker by its number, a file by
-/// its kind alone ([loggedFileKind]).
+/// Every field is an id, a number, a yes or no, a word of the app's own
+/// ([Enum]) or a key of a task's type ([TrackerTypeKey]): no text gets into
+/// a line, whoever adds the next button. A session is told by its ids, an
+/// item of a tracker by its number, a file by its kind alone
+/// ([loggedFileKind]).
 final class Act {
   const Act(
     this.action, {
@@ -612,6 +617,7 @@ final class Act {
     this.place,
     this.what,
     this.to,
+    this.toType,
     this.session,
     this.row,
     this.item,
@@ -619,7 +625,7 @@ final class Act {
     this.option,
     this.count,
     this.on,
-  });
+  }) : assert(to == null || toType == null, 'one thing it was turned to');
 
   final OwnerAction action;
 
@@ -631,6 +637,11 @@ final class Act {
 
   /// What was pressed or chosen, and what it was turned to.
   final Enum? what, to;
+
+  /// The type of task it was turned to, or whose tasks a filter hid or
+  /// showed (task 424): written as [to], by its key, a project's own as
+  /// well as a standard one.
+  final TrackerTypeKey? toType;
 
   /// The session it is over: its agent, its conversation's id and its row's.
   final AgentSession? session;
@@ -656,7 +667,7 @@ final class Act {
     'by': ?_word(by),
     'place': ?_word(place),
     'what': ?_word(what),
-    'to': ?_word(to),
+    'to': ?(_word(to) ?? toType?.key),
     if (session case final session?) ...{
       'agent': agentVendorToJson(session.vendor),
       'session_id': ?loggedId(session.knownConversationId ?? session.threadId),
@@ -816,15 +827,35 @@ Map<String, Object?>? actionLine(String line) {
     return null;
   }
   if (decoded is! Map<String, Object?>) return null;
+  // A type of task of a project's own is a word of its owner's, its file's
+  // name: it leaves the Mac as `custom`, a standard one as it is (task
+  // 424). The journal on the Mac keeps the key.
+  final typed =
+      _typedActs.contains(decoded['what']) &&
+      TrackerTypeKey.fromWire(decoded['to']) != null &&
+      !_standardTypes.contains(decoded['to']);
   final clean = <String, Object?>{
     'source': 'actions',
     for (final MapEntry(:key, :value) in decoded.entries)
-      if (sentActionFields[key]?.call(value) ?? false) key: value,
+      if (typed && key == 'to')
+        key: sentCustomType
+      else if (sentActionFields[key]?.call(value) ?? false)
+        key: value,
   };
   return clean.containsKey('timestamp') && clean.containsKey('event')
       ? clean
       : null;
 }
+
+/// What a line for the file the user sends says of a type of task of a
+/// project's own ([actionLine]).
+const sentCustomType = 'custom';
+
+/// The acts whose `to` is a type of task ([Act.toType]).
+final _typedActs = {_word(ActOf.type), _word(ActOf.filterType)};
+
+/// The keys of the standard types, which leave the Mac as they are.
+final _standardTypes = {for (final type in TrackerTypeKey.standard) type.key};
 
 /// A name of the app's own in snake case.
 final _sentWord = RegExp(r'^[a-z][a-z0-9_]{0,63}$');

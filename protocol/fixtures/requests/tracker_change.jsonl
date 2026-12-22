@@ -47,6 +47,9 @@
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"move_to_release","number":14,"release":5}}}
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"move_to_release","number":14,"release":"next"}}}
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"move_to_release","number":14,"release":null}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"move_to_release","number":14,"release":7,"add":true}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"move_to_release","number":14,"release":"next","from":5}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"move_to_release","number":14,"release":null,"from":5}}}
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"set_found_in","number":14,"release":5}}}
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"set_found_in","number":14,"release":null}}}
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"accept_stage","number":5,"stage":"acceptance","since":2,"composition":[12,15]}}}

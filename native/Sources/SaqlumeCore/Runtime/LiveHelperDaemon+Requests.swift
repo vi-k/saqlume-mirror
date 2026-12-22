@@ -292,8 +292,16 @@ extension LiveHelperDaemon {
                         .question, text: question, vendor: event.vendor, sessionID: event.sessionID, at: moment
                     )
                 }
+                // Its pictures stand with it in History, as in a task's
+                // feed: copies of the book's own, since the agent's files
+                // may go before the message does (task 405).
+                let pictures = event.event == "UserPromptSubmit" && event.subagentID == nil
+                    ? sessionConversations.keepPictures(
+                        copiesOf: event.pictures ?? [], vendor: event.vendor, sessionID: event.sessionID)
+                    : []
                 sessionConversations.add(
-                    .prompt, text: prompt, vendor: event.vendor, sessionID: event.sessionID, at: moment
+                    .prompt, text: prompt, vendor: event.vendor, sessionID: event.sessionID, at: moment,
+                    pictures: pictures
                 )
                 if Self.isWindowsLine(prompt) {
                     noteNoticeTurn(vendor: event.vendor, sessionID: event.sessionID)
@@ -578,8 +586,8 @@ extension LiveHelperDaemon {
             return try await trackerArchive(project: project, page: page, context: context)
         case let .trackerArchivedTask(project, number):
             return try await trackerArchivedTask(project: project, number: number, context: context)
-        case let .trackerAnalytics(project, asked):
-            return try await trackerAnalytics(project: project, asked: asked, context: context)
+        case let .trackerAnalytics(project, asked, type):
+            return try await trackerAnalytics(project: project, asked: asked, type: type, context: context)
         case let .trackerEventsSeen(project, ids):
             return try await trackerEventsSeen(project: project, ids: ids, context: context)
         case let .trackerEventsMissed(project, ids):
@@ -621,8 +629,8 @@ extension LiveHelperDaemon {
             return try await addEpic(title: title, text: text, slug: slug, context: context)
         case let .moveTask(task, epic, after):
             return try await moveTask(task, epic: epic, after: after, context: context)
-        case let .moveToRelease(task, release):
-            return try await moveTaskToRelease(task, release: release, context: context)
+        case let .moveToRelease(task, release, from, add):
+            return try await moveTaskToRelease(task, release: release, from: from, add: add, context: context)
         case let .addRelease(title):
             return try await addRelease(title: title, context: context)
         case let .setRequest(target, text, reason):

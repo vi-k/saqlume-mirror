@@ -74,7 +74,8 @@ final class BatteryLowRuleTests: XCTestCase {
         XCTAssertEqual(closing.map(\.kind), [.recovered])
         XCTAssertEqual(closing.first?.reason?.code, .batteryOnCharger)
         XCTAssertEqual(
-            RulePhrasebook.sentence(.batteryOnCharger, measurements: closing.first?.measurements ?? [], language: .ru),
+            RulePhrasebook.sentence(
+                .batteryOnCharger, measurements: closing.first?.measurements ?? [], language: .ru, host: .mac),
             "Mac снова на зарядке, заряд 5%"
         )
     }
@@ -115,6 +116,20 @@ final class BatteryLowRuleTests: XCTestCase {
         ).isEmpty)
     }
 
+    /// Linux, task 113: a laptop Plasma leaves awake under its shut lid —
+    /// an outside screen, «Do nothing» — runs on its battery all the same,
+    /// and nothing holds it, so nobody else speaks of the charge.
+    func testALaptopAwakeUnderItsLidIsWarned() throws {
+        let engine = RuleEngine(rules: [DefaultRules.batteryLow])
+        XCTAssertEqual(
+            engine.evaluate(
+                input: try input(at: base, charge: 5, lidIsClosed: true, closedLidSleeps: false),
+                at: base
+            ).map(\.kind),
+            [.opened]
+        )
+    }
+
     /// A Mac with no battery, or a source that would not answer.
     func testNoReadingIsNothingToSay() throws {
         let engine = RuleEngine(rules: [DefaultRules.batteryLow])
@@ -153,6 +168,7 @@ final class BatteryLowRuleTests: XCTestCase {
         charge: Double?,
         onWallPower: Bool = false,
         lidIsClosed: Bool = false,
+        closedLidSleeps: Bool = true,
         sensitivity: RuleSensitivity = .medium
     ) throws -> RuleInput {
         RuleInput(
@@ -173,7 +189,8 @@ final class BatteryLowRuleTests: XCTestCase {
                     BatteryReading(percent: $0, isCharging: onWallPower, isOnWallPower: onWallPower)
                 },
                 closedLidFor: lidIsClosed ? 60 : nil,
-                lidTimeLimit: nil
+                lidTimeLimit: nil,
+                closedLidSleeps: closedLidSleeps
             ),
             sensitivities: [DefaultRules.batteryLow.id: sensitivity]
         )

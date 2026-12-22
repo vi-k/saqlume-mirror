@@ -25,7 +25,7 @@ import '../tracker/tracker_model.dart'
         TrackerNumber,
         TrackerRef,
         TrackerRoutineKey,
-        TrackerTaskType,
+        TrackerTypeKey,
         isTrackerTab,
         trackerNewTabOf,
         trackerPageKey,
@@ -234,7 +234,7 @@ final class WindowLayout {
     Map<String, Set<int>> trackerClosedShown = const {},
     Map<String, Set<int>> trackerGroupsFolded = const {},
     Map<String, Map<int, HeldView>> trackerEpicViews = const {},
-    Map<String, Set<TrackerTaskType?>> trackerHiddenTypes = const {},
+    Map<String, Set<TrackerTypeKey?>> trackerHiddenTypes = const {},
     Map<String, TodoMarks> todoSent = const {},
     Map<PanelTab, List<CompactBlockKind>> tabs = initialTabBlocks,
     Map<String, TabMemory> tabMemory = const {},
@@ -608,7 +608,7 @@ final class WindowLayout {
   /// rows, by the block's key ([TrackerShelf.keyOf]) of the project's main
   /// checkout (tasks 76 and 125); null among them hides the tasks with no
   /// kind, «Без типа» of the block's filter (task 82).
-  final Map<String, Set<TrackerTaskType?>> trackerHiddenTypes;
+  final Map<String, Set<TrackerTypeKey?>> trackerHiddenTypes;
 
   /// The tasks of each task file taken to a session's console, by the
   /// file's path, each mark at its task's line: the owner's word of
@@ -1544,10 +1544,8 @@ final class WindowLayout {
   }) {
     final tabs = fileTabs[key];
     if (tabs == null || !tabs.files.contains(path) || place < 0) return this;
-    // `#…` alone, as `location.hash` gives it; `''` is none.
-    if (anchor != null && (!anchor.startsWith('#') || anchor.length < 2)) {
-      anchor = null;
-    }
+    // A place in the page's address, as its script gives it; `''` is none.
+    if (anchor != null && !isPagePlace(anchor)) anchor = null;
     if (tabs.places[path] == place && tabs.anchors[path] == anchor) {
       return this;
     }
@@ -2063,10 +2061,10 @@ final class WindowLayout {
   /// panel or shown; a project that hides none is dropped.
   WindowLayout withTrackerTypeHidden(
     String project,
-    TrackerTaskType? type, {
+    TrackerTypeKey? type, {
     required bool hidden,
   }) {
-    final kept = trackerHiddenTypes[project] ?? const <TrackerTaskType?>{};
+    final kept = trackerHiddenTypes[project] ?? const <TrackerTypeKey?>{};
     if (hidden == kept.contains(type)) return this;
     final now = {...kept};
     if (hidden) {
@@ -2078,7 +2076,7 @@ final class WindowLayout {
       trackerHiddenTypes: Map.unmodifiable({
         for (final MapEntry(:key, :value) in trackerHiddenTypes.entries)
           if (key != project) key: value,
-        if (now.isNotEmpty) project: Set<TrackerTaskType?>.unmodifiable(now),
+        if (now.isNotEmpty) project: Set<TrackerTypeKey?>.unmodifiable(now),
       }),
     );
   }
@@ -2230,7 +2228,7 @@ final class WindowLayout {
     Map<String, Set<int>>? trackerClosedShown,
     Map<String, Set<int>>? trackerGroupsFolded,
     Map<String, Map<int, HeldView>>? trackerEpicViews,
-    Map<String, Set<TrackerTaskType?>>? trackerHiddenTypes,
+    Map<String, Set<TrackerTypeKey?>>? trackerHiddenTypes,
     Map<String, TodoMarks>? todoSent,
     Map<String, TabMemory>? tabMemory,
     String? place,
@@ -2370,8 +2368,15 @@ final class WindowLayout {
         for (final MapEntry(key: project, value: types)
             in trackerHiddenTypes.entries)
           project: [
-            for (final type in TrackerTaskType.values)
-              if (types.contains(type)) type.name,
+            // The standard ones in their order, as before task 424, then a
+            // project's own by their keys.
+            for (final type in TrackerTypeKey.standard)
+              if (types.contains(type)) type.key,
+            ...[
+              for (final type in types)
+                if (type != null && !TrackerTypeKey.standard.contains(type))
+                  type.key,
+            ]..sort(),
             if (types.contains(null)) 'none',
           ],
       },
@@ -2741,21 +2746,22 @@ final class WindowLayout {
                   case final kept when kept.isNotEmpty)
                 project: Map<int, HeldView>.unmodifiable(kept),
       }),
-      // A kind this build does not know is not read; `none` is the tasks
-      // with no kind.
+      // A kind of no key's shape is not read; `none` is the tasks with no
+      // kind. A key of a type the project has not now is kept, for its type
+      // may come back (task 424).
       trackerHiddenTypes: Map.unmodifiable({
         if (value['tracker_hidden_types'] case final Map stored)
           for (final MapEntry(key: project, value: types) in stored.entries)
             if (project is String && types is List)
-              if (<TrackerTaskType?>{
+              if (<TrackerTypeKey?>{
                     for (final name in types)
                       if (name == 'none')
                         null
                       else
-                        ?TrackerTaskType.fromWire(name),
+                        ?TrackerTypeKey.fromWire(name),
                   }
                   case final kept when kept.isNotEmpty)
-                project: Set<TrackerTaskType?>.unmodifiable(kept),
+                project: Set<TrackerTypeKey?>.unmodifiable(kept),
       }),
       todoSent: Map.unmodifiable({
         if (value['todo_sent'] case final Map stored)
@@ -3081,9 +3087,11 @@ final class FileTabs {
   /// помни через рестарт»).
   final Map<String, int> places;
 
-  /// The anchor each html page was at, `#…` of its address, which it opens
-  /// at again after a restart with its [places] (task 394): a slide of a
-  /// deck that goes by its anchor.
+  /// The place each html page was at in its address, `#…` and since task
+  /// 406 its parameters `?…` before it ([isPagePlace]), which it opens at
+  /// again after a restart with its [places] (task 394): a slide of a deck
+  /// that goes by its anchor, a deck in its language. A link to a place in
+  /// the file puts it here too.
   final Map<String, String> anchors;
 
   @override
@@ -3243,11 +3251,18 @@ Map<String, FileTabs> _fileTabsFromJson(Object? value) {
             if (path is String &&
                 files.contains(path) &&
                 anchor is String &&
-                anchor.startsWith('#') &&
-                anchor.length > 1)
+                isPagePlace(anchor))
               path: anchor,
       }),
     );
   }
   return Map.unmodifiable(read);
 }
+
+/// Whether [place] is a place in an html page's address, as its tab keeps
+/// it ([FileTabs.anchors]): its parameters and its section, `?…#…`, either
+/// alone, as `location.search + location.hash` gives them. A section alone
+/// was all it kept before task 406, and is one still; a build before that
+/// task reads one with parameters as none, and opens the page at its top.
+bool isPagePlace(String place) =>
+    place.length > 1 && (place.startsWith('?') || place.startsWith('#'));

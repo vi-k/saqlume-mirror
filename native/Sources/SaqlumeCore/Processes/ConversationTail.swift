@@ -34,8 +34,15 @@ enum ConversationTail {
     /// written anew. A reading that does not start at [offset] starts inside
     /// a line, and that line is left out. Nothing when the file cannot be
     /// read.
+    ///
+    /// With [whole], a line the reading starts inside of is looked into
+    /// whole when it carries [whole]'s mark: its start is looked for before
+    /// the reading, at most [whole]'s `most` bytes back, and the line is the
+    /// first of them. A line of codex's with pictures is their base64 whole,
+    /// tens of megabytes, and its mark stands at its start (task 405).
     static func markedLines(
-        _ url: URL, from offset: UInt64?, marks: [[UInt8]], firstLook: Int, mostRead: Int
+        _ url: URL, from offset: UInt64?, marks: [[UInt8]], firstLook: Int, mostRead: Int,
+        whole: (mark: [UInt8], most: Int)? = nil
     ) -> (lines: [Data], next: UInt64)? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
@@ -59,12 +66,17 @@ enum ConversationTail {
         let bytes = [UInt8](data)
         guard let lastBreak = bytes.lastIndex(of: 0x0A) else { return ([], start) }
         var from = 0
+        var lines: [Data] = []
         if inLine {
             guard let firstBreak = bytes.firstIndex(of: 0x0A) else { return ([], start) }
             from = firstBreak + 1
+            if let whole, let line = lineAround(
+                start, upTo: start + UInt64(firstBreak), in: handle, mark: whole.mark, most: whole.most
+            ) {
+                lines.append(line)
+            }
         }
         let next = start + UInt64(lastBreak + 1)
-        var lines: [Data] = []
         var lineStart = from
         while lineStart < lastBreak {
             // The first of the marks from here on: the lines come in order.
@@ -80,6 +92,33 @@ enum ConversationTail {
             lineStart = end + 1
         }
         return (lines, next)
+    }
+
+    /// The line of [handle] that [start] stands inside of and [end] ends,
+    /// when it is at most [most] bytes and carries [mark]; nothing otherwise.
+    /// Its start is looked for back from [start] a piece at a time.
+    private static func lineAround(
+        _ start: UInt64, upTo end: UInt64, in handle: FileHandle, mark: [UInt8], most: Int
+    ) -> Data? {
+        let piece: UInt64 = 1 << 20
+        var begin = start
+        var found = false
+        while begin > 0, !found, end - begin < UInt64(most) {
+            let from = begin > piece ? begin - piece : 0
+            guard (try? handle.seek(toOffset: from)) != nil,
+                  let data = try? handle.read(upToCount: Int(begin - from)) else { return nil }
+            if let lastBreak = [UInt8](data).lastIndex(of: 0x0A) {
+                begin = from + UInt64(lastBreak + 1)
+                found = true
+            } else {
+                begin = from
+            }
+        }
+        guard found || begin == 0, end - begin <= UInt64(most),
+              (try? handle.seek(toOffset: begin)) != nil,
+              let line = try? handle.read(upToCount: Int(end - begin)) else { return nil }
+        let bytes = [UInt8](line)
+        return firstIndex(of: mark, in: bytes, from: 0, before: bytes.count) == nil ? nil : line
     }
 
     /// Whether [url] is a plain file.

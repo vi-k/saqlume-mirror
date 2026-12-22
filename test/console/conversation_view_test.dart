@@ -36,6 +36,7 @@ import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk, mdPlain, mdRuns;
 import 'package:saqlume/markdown/md_layout.dart' show MdLayout;
 import 'package:saqlume/tracker/tracker_book.dart' show trackerToldMark;
+import 'package:saqlume/tracker/tracker_page.dart' show trackerPictureFill;
 
 import '../markdown/md_grid_helpers.dart';
 import '../support/snapshot_fixtures.dart';
@@ -89,6 +90,7 @@ void main() {
     FocusNode? prompt,
     VoidCallback? onConsole,
     Future<bool?> Function(PermissionAsk ask, int option)? onAnswerPermission,
+    void Function(String path)? onOpenFile,
   }) async {
     tester.view
       ..physicalSize = Size(width, height)
@@ -111,6 +113,7 @@ void main() {
       heldTasks: heldTasks,
       onConsole: onConsole,
       onAnswerPermission: onAnswerPermission,
+      onOpenFile: onOpenFile,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -7039,6 +7042,181 @@ void main() {
       });
     });
   });
+
+  // Task 405: «картинка, отправленная с сообщением, стоит в Беседе у этого
+  // сообщения так же, как в ленте задачи».
+  group('the pictures of a prompt', () {
+    late Directory folder;
+    setUp(() => folder = Directory.systemTemp.createTempSync('pictures-'));
+    tearDown(() => folder.deleteSync(recursive: true));
+
+    String picture(String name, int width, int height) {
+      final path = '${folder.path}/$name';
+      final bytes = [..._png];
+      for (var i = 0; i < 4; i++) {
+        bytes[16 + i] = (width >> (24 - 8 * i)) & 0xff;
+        bytes[20 + i] = (height >> (24 - 8 * i)) & 0xff;
+      }
+      File(path).writeAsBytesSync(bytes);
+      return path;
+    }
+
+    AgentSession sized(int length) => AgentSession.fromJson({
+      ...agentSessionJson(state: 'idleInferred'),
+      'conversation': {'key': 'claude:abc', 'length': length},
+    });
+    final at = DateTime.utc(2026, 12, 21, 10);
+    ConversationEntry prompt(String text, [List<String> pictures = const []]) =>
+        ConversationEntry(
+          kind: ConversationEntryKind.prompt,
+          text: text,
+          at: at,
+          pictures: pictures,
+        );
+    List<MdFrame> frames(WidgetTester tester) =>
+        tester.widget<MdGridView>(find.byType(MdGridView)).frames;
+    final image = find.byWidgetPredicate(
+      (widget) => switch (widget.key) {
+        ValueKey<String>(:final value) => value.startsWith(
+          'conversation-image-',
+        ),
+        _ => false,
+      },
+    );
+
+    testWidgets('stand over its words in room of their own, a command none', (
+      tester,
+    ) async {
+      final red = picture('red.png', 120, 60);
+      await show(
+        tester,
+        of: sized(2),
+        said: [
+          prompt('[Image #1] какого цвета?', [red]),
+          prompt('!ls', [red]),
+        ],
+      );
+      await tester.pump();
+      final room = frames(tester).map((frame) => frame.room).toList();
+      expect(room[0], greaterThan(0));
+      expect(room[1], 0, reason: 'a command has no pictures');
+      expect(image, findsOneWidget);
+      final grid = mdGridUnder(tester, find.byType(MdGridView));
+      final drawn = tester.getRect(image);
+      // The room is the blank lines over the words: the picture fills them.
+      expect(drawn.height, closeTo(room[0] * grid.cellSize.height, 0.5));
+      final words = mdGridDrawn(tester, find.byType(MdGridView));
+      final line = words.indexWhere((each) => each.contains('какого цвета'));
+      expect(
+        words.take(line).where((each) => each.trim().isEmpty).length,
+        greaterThanOrEqualTo(room[0]),
+        reason: 'blank lines over the words, the picture in them',
+      );
+    });
+
+    testWidgets('a press opens one beside the console', (tester) async {
+      final red = picture('red.png', 120, 60);
+      final opened = <String>[];
+      await show(
+        tester,
+        of: sized(1),
+        said: [
+          prompt('вот', [red]),
+        ],
+        onOpenFile: opened.add,
+      );
+      await tester.tap(image);
+      expect(opened, [red]);
+    });
+
+    testWidgets('the same picture sent thrice stands thrice', (tester) async {
+      // Three pastes of one picture come as one file named by its bytes.
+      final red = picture('red.png', 120, 60);
+      final opened = <String>[];
+      await show(
+        tester,
+        of: sized(1),
+        said: [
+          prompt('[Image #1] [Image #2] [Image #3] вот', [red, red, red]),
+        ],
+        onOpenFile: opened.add,
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(image, findsNWidgets(3));
+      await tester.tap(image.last);
+      expect(opened, [red]);
+    });
+
+    testWidgets('a message of pictures alone has a blank line under them', (
+      tester,
+    ) async {
+      final red = picture('red.png', 120, 60);
+      await show(
+        tester,
+        of: sized(1),
+        said: [
+          prompt('', [red]),
+        ],
+      );
+      final page = tester.widget<MdGridView>(find.byType(MdGridView));
+      expect(page.text, trackerPictureFill);
+      expect(image, findsOneWidget);
+    });
+
+    testWidgets('one whose file is gone takes no room', (tester) async {
+      await show(
+        tester,
+        of: sized(1),
+        said: [
+          prompt('[Image #1] вот', ['${folder.path}/gone.png']),
+        ],
+      );
+      expect(frames(tester).single.room, 0);
+      expect(image, findsNothing);
+    });
+
+    testWidgets("pictures come to a prompt read before: codex's", (
+      tester,
+    ) async {
+      final red = picture('red.png', 120, 60);
+      await show(tester, of: sized(1), said: [prompt('вот')]);
+      expect(frames(tester).single.room, 0);
+      await show(
+        tester,
+        of: sized(2),
+        said: [
+          prompt('вот', [red]),
+        ],
+      );
+      expect(frames(tester).single.room, greaterThan(0));
+      expect(image, findsOneWidget);
+    });
+
+    testWidgets('a narrow window lays them out again', (tester) async {
+      final tall = picture('tall.png', 600, 600);
+      await show(
+        tester,
+        of: sized(1),
+        said: [
+          prompt('вот', [tall]),
+        ],
+      );
+      final wide = frames(tester).single.room;
+      await show(
+        tester,
+        of: sized(1),
+        width: 200,
+        said: [
+          prompt('вот', [tall]),
+        ],
+      );
+      await tester.pump();
+      final narrow = frames(tester).single.room;
+      expect(narrow, lessThan(wide));
+      expect(narrow, greaterThan(0));
+    });
+  });
 }
 
 /// The tasks a session holds, by their numbers and folders alone.
@@ -7143,3 +7321,13 @@ final class _Tasks extends ChangeNotifier implements ConversationTasks {
   @override
   void openRoutine(String key) => openedRoutines.add(key);
 }
+
+/// A picture of a pixel, its header's size changed by the cases.
+const _png = <int>[
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, //
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, //
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, //
+  0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, //
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, //
+  0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82, //
+];

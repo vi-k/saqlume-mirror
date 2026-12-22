@@ -30,6 +30,13 @@ enum RoutineKeeper {
         else { return 1 }
         var output: [Int32] = [-1, -1]
         guard pipe(&output) == 0 else { return 1 }
+        #if os(Linux)
+        // A run for while the owner is away lives in its own scope, its whole
+        // tree with it: the scope's CPU weight is its priority (task 397).
+        // No scope, and it goes as before.
+        let scope = scope(of: order, environment: ProcessInfo.processInfo.environment)
+        let inScope = scope.map { LinuxRunScope.enter($0) } ?? false
+        #endif
         let pid = SpawnedProcess.spawn(
             order.shell, ["-c", order.command], folder: order.project,
             environment: ProcessInfo.processInfo.environment, output: output[1], errors: output[1])
@@ -64,6 +71,11 @@ enum RoutineKeeper {
         }
         let code = SpawnedProcess.wait(pid) ?? -1
         let at = Date()
+        #if os(Linux)
+        // What the command left behind goes on at the usual weight: the
+        // helper gives it back only to the processes it saw (task 397).
+        if inScope, let scope { LinuxRunScope.giveBack(scope) }
+        #endif
         let whole = read.wait(timeout: .now() + drain) == .success
         log.close()
         let end = RoutineRunEnd(code: code, lastLine: heard.line, denied: log.sawDenial, at: at)
@@ -79,6 +91,16 @@ enum RoutineKeeper {
         if !whole { read.wait() }
         return 0
     }
+
+    #if os(Linux)
+    /// The scope of the run of [order] (task 397): a run for while the owner
+    /// is away has one, which its helper says by `SAQLUME_RUN_CLASS=idle`;
+    /// any other run goes without.
+    static func scope(of order: RoutineRunOrder, environment: [String: String]) -> String? {
+        guard environment["SAQLUME_RUN_CLASS"] == "idle" else { return nil }
+        return LinuxRunScope.unit(projectDigest: RoutineCommandRunner.projectDigest(order.project), id: order.id)
+    }
+    #endif
 
     /// The helper waits on this process's stdout to know that the command
     /// runs; then the pipe is let go.

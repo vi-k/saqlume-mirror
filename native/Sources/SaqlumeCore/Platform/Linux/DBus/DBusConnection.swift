@@ -4,13 +4,21 @@ import Glibc
 #elseif canImport(Musl)
 import Musl
 #endif
+import CSaqlumeLinux
 import Foundation
 import SystemLibC
 
-/// A connection to the session bus (task 109) or the system bus (task 433):
-/// SASL `EXTERNAL`, `Hello`, calls that wait for their reply with a time
-/// limit, and signals by match rule. One reader thread takes every message off the socket; signal
-/// handlers run on a queue of their own, so one may call the bus again.
+/// A connection to the session bus (task 109) or the system bus (tasks
+/// 113 and 433): SASL `EXTERNAL`, `Hello`, calls that wait for their reply with a
+/// time limit, and signals by match rule. One reader thread takes every
+/// message off the socket; signal handlers run on a queue of their own, so
+/// one may call the bus again.
+///
+/// Descriptors come in only: the handshake asks the bus to pass them, the
+/// reader takes them off the socket with the bytes and gives each message
+/// those its header counts. A caller that wants one asks for it
+/// (`callTakingDescriptor`); every other is closed where it lands, so none
+/// is left open behind a reply nobody reads.
 ///
 /// The descriptor is the object's for its whole life and is closed in
 /// `deinit` alone: the reader holds the object, so that comes after it has
@@ -36,6 +44,8 @@ final class DBusConnection: @unchecked Sendable {
     private var closedFlag = false
     private var closeHandlers: [@Sendable () -> Void] = []
     private(set) var uniqueName = ""
+    /// Whether the bus agreed to pass descriptors (`AGREE_UNIX_FD`).
+    let passesDescriptors: Bool
 
     /// The default limit of a call: a bus that has not answered in this long
     /// is stuck, and the helper's cycle must not stand behind it.
@@ -47,7 +57,7 @@ final class DBusConnection: @unchecked Sendable {
         // Before the object is whole: a refusal closes the descriptor here,
         // and no `deinit` comes after to close it again.
         do {
-            try Self.authenticate(descriptor, uid: uid)
+            passesDescriptors = try Self.authenticate(descriptor, uid: uid)
         } catch {
             _ = SystemLibC.close(descriptor)
             throw error
@@ -87,8 +97,8 @@ final class DBusConnection: @unchecked Sendable {
         throw lastError
     }
 
-    /// The system bus: `DBUS_SYSTEM_BUS_ADDRESS`, else its well-known
-    /// socket (task 433).
+    /// The system bus: `DBUS_SYSTEM_BUS_ADDRESS`, else the socket every
+    /// distribution puts it at.
     static func system(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) throws -> DBusConnection {
@@ -131,11 +141,45 @@ final class DBusConnection: @unchecked Sendable {
 
     // MARK: - Calls
 
+    /// The reply to `message`; descriptors that came with it are closed.
     func call(_ message: DBusMessage, timeout: TimeInterval = DBusConnection.callTimeout) throws -> DBusMessage {
+        var reply = try exchange(message, timeout: timeout)
+        Self.closeAll(&reply.descriptors)
+        return reply
+    }
+
+    /// The reply to `message` and the descriptor its first `h` names, now
+    /// the caller's to close; the rest that came with it are closed.
+    func callTakingDescriptor(
+        _ message: DBusMessage, timeout: TimeInterval = DBusConnection.callTimeout
+    ) throws -> (reply: DBusMessage, descriptor: Int32) {
+        // Without the bus's word the reply could not carry one: logind's
+        // answer would come back an error, or cut the connection.
+        guard passesDescriptors else { throw DBusError.noDescriptors }
+        var reply = try exchange(message, timeout: timeout)
+        guard let index = reply.body.lazy.compactMap(\.descriptorIndex).first,
+              Int(index) < reply.descriptors.count
+        else {
+            Self.closeAll(&reply.descriptors)
+            throw DBusError.malformed("a reply without the descriptor it names")
+        }
+        let taken = reply.descriptors.remove(at: Int(index))
+        Self.closeAll(&reply.descriptors)
+        return (reply, taken)
+    }
+
+    private func exchange(_ message: DBusMessage, timeout: TimeInterval) throws -> DBusMessage {
         let waiting = Pending()
         let number = try send(message, registering: waiting)
         if waiting.done.wait(timeout: .now() + timeout) == .timedOut {
-            lock.withLock { _ = pending.removeValue(forKey: number) }
+            let stillOurs = lock.withLock { pending.removeValue(forKey: number) } != nil
+            if !stillOurs {
+                // The reply landed as the wait ran out: the reader holds it
+                // and signals at once. Its descriptors are closed here, not
+                // left open with nobody to read the reply.
+                waiting.done.wait()
+                if case var .success(late)? = waiting.result { Self.closeAll(&late.descriptors) }
+            }
             throw DBusError.timedOut
         }
         switch waiting.result {
@@ -143,6 +187,11 @@ final class DBusConnection: @unchecked Sendable {
         case let .failure(error)?: throw error
         case nil: throw DBusError.disconnected
         }
+    }
+
+    private static func closeAll(_ descriptors: inout [Int32]) {
+        for each in descriptors { _ = SystemLibC.close(each) }
+        descriptors.removeAll()
     }
 
     /// Sends without waiting: a signal, a reply, or a call whose answer
@@ -194,8 +243,20 @@ final class DBusConnection: @unchecked Sendable {
     private func readLoop() {
         var buffer: [UInt8] = []
         var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+        // Descriptors the socket passed and no message has claimed yet: each
+        // comes with the first byte of the message it belongs to.
+        var passed: [Int32] = []
+        var given = [Int32](repeating: -1, count: 32)
+        defer { Self.closeAll(&passed) }
         reading: while true {
-            let count = chunk.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
+            var count32: Int32 = 0
+            let count = chunk.withUnsafeMutableBytes { bytes in
+                given.withUnsafeMutableBufferPointer { room in
+                    Int(saqlume_receive_with_descriptors(
+                        descriptor, bytes.baseAddress, UInt(bytes.count), room.baseAddress, Int32(room.count), &count32))
+                }
+            }
+            passed.append(contentsOf: given[0..<Int(count32)])
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { break }
             buffer.append(contentsOf: chunk[0..<count])
@@ -209,19 +270,32 @@ final class DBusConnection: @unchecked Sendable {
                 guard let length, buffer.count >= length else { break }
                 let frame = Array(buffer[0..<length])
                 buffer.removeFirst(length)
-                guard let message = try? DBusMessage.decode(frame) else { break reading }
+                guard var message = try? DBusMessage.decode(frame) else { break reading }
+                if message.descriptorCount > 0 {
+                    // A header that counts more than came is a bus gone
+                    // wrong: nothing after it can be matched up.
+                    guard message.descriptorCount <= UInt32(passed.count) else { break reading }
+                    message.descriptors = Array(passed.prefix(Int(message.descriptorCount)))
+                    passed.removeFirst(Int(message.descriptorCount))
+                }
                 deliver(message)
             }
         }
         finish()
     }
 
-    private func deliver(_ message: DBusMessage) {
+    private func deliver(_ incoming: DBusMessage) {
+        var message = incoming
+        // Only a reply someone waits for keeps its descriptors.
+        if message.kind != .reply { Self.closeAll(&message.descriptors) }
         switch message.kind {
         case .reply, .error:
             guard let replySerial = message.replySerial,
                   let waiting = lock.withLock({ pending.removeValue(forKey: replySerial) })
-            else { return }
+            else {
+                Self.closeAll(&message.descriptors)
+                return
+            }
             if message.kind == .error {
                 waiting.result = .failure(.remote(
                     name: message.errorName ?? "org.freedesktop.DBus.Error.Failed",
@@ -231,9 +305,10 @@ final class DBusConnection: @unchecked Sendable {
             }
             waiting.done.signal()
         case .signal:
-            let matching = lock.withLock { handlers.values.filter { $0.rule.matches(message) } }
+            let signal = message
+            let matching = lock.withLock { handlers.values.filter { $0.rule.matches(signal) } }
             for entry in matching {
-                signals.async { entry.handler(message) }
+                signals.async { entry.handler(signal) }
             }
         case .call:
             // Nothing is served here; a caller that waits is told so.
@@ -280,12 +355,18 @@ final class DBusConnection: @unchecked Sendable {
     /// not one to wait on.
     static let handshakeTimeout: Int32 = 5_000
 
-    private static func authenticate(_ descriptor: Int32, uid: uid_t) throws {
+    /// - Returns: whether the bus agreed to pass descriptors.
+    private static func authenticate(_ descriptor: Int32, uid: uid_t) throws -> Bool {
         let hexUID = String("\(uid)".utf8.map { String(format: "%02x", $0) }.joined())
         try writeAll(descriptor, [0] + Array("AUTH EXTERNAL \(hexUID)\r\n".utf8))
         let answer = try readLine(descriptor)
         guard answer.hasPrefix("OK ") else { throw DBusError.authenticationRefused(answer) }
+        // Asked of every bus: a bus that cannot answers `ERROR`, and only the
+        // calls that answer a descriptor need it.
+        try writeAll(descriptor, Array("NEGOTIATE_UNIX_FD\r\n".utf8))
+        let agreed = try readLine(descriptor) == "AGREE_UNIX_FD"
         try writeAll(descriptor, Array("BEGIN\r\n".utf8))
+        return agreed
     }
 
     /// One line of the handshake, a byte at a time: the bytes after it are

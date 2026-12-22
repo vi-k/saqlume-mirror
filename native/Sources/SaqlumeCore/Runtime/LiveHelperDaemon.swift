@@ -200,6 +200,9 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// What the battery says, asked afresh for the same reason.
     let batteryReading: @Sendable () -> BatteryReading?
 
+    /// Whether a battery is there whose charge could not be read (task 113).
+    let batteryUnreadable: @Sendable () -> Bool
+
     /// Whether Low Power Mode is on. Its own reading rather than part of the
     /// battery's: a Mac without a battery has the mode too.
     let lowPowerMode: @Sendable () -> Bool?
@@ -415,6 +418,9 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         batteryReading: @escaping @Sendable () -> BatteryReading? = {
             SystemServices.battery()
         },
+        batteryUnreadable: @escaping @Sendable () -> Bool = {
+            SystemServices.batteryUnreadable()
+        },
         lowPowerMode: @escaping @Sendable () -> Bool? = {
             SystemServices.lowPowerMode()
         },
@@ -501,6 +507,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.makeSleepController = makeSleepController
         self.thermalLevel = thermalLevel
         self.batteryReading = batteryReading
+        self.batteryUnreadable = batteryUnreadable
         self.lowPowerMode = lowPowerMode
         self.clamshellState = clamshellState
         self.lidDisplayReading = lidDisplayReading
@@ -1450,8 +1457,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     func shutdownSleep() {
         // Not a debounced release: an orderly exit is the only chance there is to
         // put the lid hold down, because the kernel keeps it after the process
-        // that set it is gone.
-        _ = try? sleepController?.apply(intent: .none)
+        // that set it is gone. A stop, not the decision's release: Linux's
+        // holder puts a shut machine to sleep on that (task 113).
+        sleepController?.stop()
         lastSleepIntent = .none
         shared.set(sleepState: .notHolding)
         sleepController = nil
@@ -1504,6 +1512,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
                 lidHoldEnabled: chosen.lidHoldEnabled,
                 thermal: thermal,
                 battery: battery,
+                batteryUnreadable: battery == nil && dependencies.batteryUnreadable(),
                 closedLidFor: lidClosedSince.map { now.timeIntervalSince($0) },
                 lidTimeLimit: limit,
                 awayRunWants: lastAwayRunWants || lastReviewGoing
@@ -1523,6 +1532,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         // have read it, and moving it cost a rule that could never fire
         // (2026-09-17).
         var firmness: LidHoldFirmness?
+        // A cycle that does not apply keeps the holder's last word.
+        var releaseSleeps = shared.sleepState().lidReleaseSleeps
         // Every run decides before its first scan, and in the agents-only mode
         // that uncounted zero asks for a release. The release waits five
         // seconds; a first scan has taken longer, and a helper restarted under
@@ -1535,6 +1546,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
             do {
                 let state = try sleepController.apply(intent: intent)
                 firmness = state.lidHoldFirmness
+                releaseSleeps = state.lidReleaseSleeps
                 record(sleepState: state)
             } catch {
                 logFailure(component: "sleep", operation: "apply", error: error)
@@ -1547,8 +1559,13 @@ public actor LiveHelperDaemon: HelperRequestHandling {
             battery: battery,
             closedLidFor: lidClosedSince.map { now.timeIntervalSince($0) },
             lidTimeLimit: limit,
-            holdIsFirm: firmness == .firm,
-            wallPowerJustAttached: wallPowerAttachPending
+            // logind's hold is firm by itself, refused or not: the charger
+            // breaks nothing on Linux, and the Mac's warning of it is not
+            // Linux's to give (task 113).
+            holdIsFirm: firmness == .firm || sleepController.lidHoldFirmAlone,
+            wallPowerJustAttached: wallPowerAttachPending,
+            releaseSleeps: releaseSleeps,
+            closedLidSleeps: sleepController.closedLidSleeps ?? true
         )
     }
 

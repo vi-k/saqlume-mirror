@@ -43,7 +43,7 @@ import 'package:saqlume/shared/sign_beside.dart';
 import 'package:saqlume/shared/whole_commands.dart';
 import 'package:saqlume/todo/todo_row_parts.dart' show todoMarkWidth;
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerItem, TrackerStageMark, TrackerStatus, TrackerTaskType;
+    show TrackerItem, TrackerStageMark, TrackerStatus, TrackerTypeKey;
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show TrackerTypeSign, trackerQuiet;
@@ -1364,7 +1364,8 @@ void main() {
       );
       HeldTask task(String title) => (
         kind: HeldKind.task,
-        type: TrackerTaskType.feature,
+        type: TrackerTypeKey.feature,
+        workflow: null,
         number: 80,
         title: title,
         label: '#80 $title',
@@ -2171,7 +2172,7 @@ void main() {
     ) async {
       File('$project/requirements.md').createSync();
       final tabs = <(String, int?)>[];
-      links.tab = (path, {line}) {
+      links.tab = (path, {line, at}) {
         tabs.add((path, line));
         return true;
       };
@@ -3077,7 +3078,7 @@ void main() {
       Color pillColour = const Color(0xFF51906D),
       bool calling = false,
       bool? plainWork,
-      TrackerTaskType? type = TrackerTaskType.feature,
+      TrackerTypeKey? type = TrackerTypeKey.feature,
       CompactBlockKind? block = CompactBlockKind.trackerWorking,
       String? stage = 'build',
       ({int done, int total})? progress,
@@ -3087,6 +3088,7 @@ void main() {
     }) => (
       kind: kind,
       type: kind == HeldKind.task ? type : null,
+      workflow: null,
       number: number,
       title: title,
       label: '#$number $title',
@@ -3584,6 +3586,7 @@ void main() {
       HeldTask counted(HeldTask task) => (
         kind: task.kind,
         type: task.type,
+        workflow: task.workflow,
         number: task.number,
         title: task.title,
         label: task.label,
@@ -4460,7 +4463,7 @@ void main() {
       await show(
         tester,
         _Held([
-          held(80, 'the header', type: TrackerTaskType.bug),
+          held(80, 'the header', type: TrackerTypeKey.bug),
           held(81, 'the old one', type: null),
         ]),
       );
@@ -4857,7 +4860,8 @@ void main() {
     /// A plate held: a task's, or an epic's section ([epic]).
     HeldTask held(int number, {bool epic = false}) => (
       kind: epic ? HeldKind.epic : HeldKind.task,
-      type: epic ? null : TrackerTaskType.feature,
+      type: epic ? null : TrackerTypeKey.feature,
+      workflow: null,
       number: number,
       title: 'the ${epic ? 'epic' : 'task'} $number',
       label: '#$number the ${epic ? 'epic' : 'task'} $number',
@@ -4988,7 +4992,8 @@ void main() {
             held(207, epic: true),
             (
               kind: HeldKind.task,
-              type: TrackerTaskType.feature,
+              type: TrackerTypeKey.feature,
+              workflow: null,
               number: 208,
               title: 'the task 208',
               label: '#208 the task 208',

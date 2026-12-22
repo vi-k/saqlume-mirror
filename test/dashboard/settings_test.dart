@@ -16,6 +16,7 @@ import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/core/platform/linux_host.dart';
 import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/core/platform/platform_keys.dart';
+import 'package:saqlume/core/platform/system_parts.dart';
 import 'package:saqlume/core/platform/window_memory_file.dart';
 import 'package:saqlume/dashboard/desktop_controls.dart';
 import 'package:saqlume/dashboard/settings/settings_page.dart';
@@ -53,6 +54,7 @@ void main() {
     Map<String, Object?>? settings,
     Map<String, Object?>? telegram,
     List<Map<String, Object?>> agents = const [],
+    Map<String, Object?>? sleep,
     Size size = const Size(1400, 1400),
     LaunchController? launches,
     ClaudeThemeShelf? claudeThemes,
@@ -75,7 +77,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     helper.publish(
-      snapshotJson(settings: settings, telegram: telegram, agents: agents),
+      snapshotJson(
+        settings: settings,
+        telegram: telegram,
+        agents: agents,
+        sleep: sleep,
+      ),
     );
     await tester.pumpAndSettle();
     controller.openSection(DashboardSection.settings);
@@ -343,6 +350,30 @@ void main() {
     expect(find.byKey(const Key('setting-lid-hold-limit')), findsNothing);
     expect(find.text('Keep awake'), findsOneWidget);
     expect(find.text('Sleep allowed'), findsOneWidget);
+  });
+
+  /// Task 113: a laptop under Plasma, where the helper found a lid to hold,
+  /// has the switch and its limit, said in the laptop's words and with the
+  /// price: no sleep key while the lid is held.
+  testWidgets('on Linux Settings offer the closed-lid hold where there is a '
+      'lid', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    addTearDown(() => lidPresentOnLinux = null);
+    await openSettings(
+      tester,
+      settings: settingsJson(lidHoldEnabled: true),
+      sleep: sleepStateJson(lidPresent: true),
+    );
+    await reveal(tester, find.byKey(const Key('setting-lid-hold')));
+
+    expect(find.byKey(const Key('setting-lid-hold')), findsOneWidget);
+    expect(find.byKey(const Key('setting-lid-hold-limit')), findsOneWidget);
+    expect(
+      find.textContaining('as Plasma\'s power settings for a closed lid say'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('the Mac'), findsNothing);
   });
 
   /// The choice has to reach the helper, because the helper is what writes the
@@ -2882,6 +2913,65 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('and 0 more'), findsNothing);
+    });
+
+    // Task 424: a file of types comes after the workflow file of its level,
+    // named in its folder; what is wrong in it shows as a workflow file's
+    // does, and it is not taken for the workflow file of its level.
+    testWidgets('a file of types shows its warnings and its problem', (
+      tester,
+    ) async {
+      final answer = files();
+      (answer['files']! as List<Map<String, Object?>>).insertAll(1, [
+        {
+          'origin': 'user',
+          'path':
+              '/Users/owner/Library/Application Support/Saqlume/types/post.md',
+          'name': 'types/post.md',
+          'exists': true,
+          'extends': false,
+          'version': null,
+          'problem': null,
+          'warnings': [
+            {
+              'line': 1,
+              'message':
+                  '"nosuch" is not a sign of the set; the default sign is '
+                  'drawn.',
+            },
+          ],
+        },
+        {
+          'origin': 'user',
+          'path':
+              '/Users/owner/Library/Application Support/Saqlume/types/idea.md',
+          'name': 'types/idea.md',
+          'exists': true,
+          'extends': false,
+          'version': null,
+          'problem': {'line': 2, 'message': 'The last stage is no gate.'},
+          'warnings': <Object?>[],
+        },
+      ]);
+      helper.reply('tracker_workflow', answer);
+      await pumpCard(tester);
+
+      expect(
+        find.text(
+          'Your types/post.md, line 1: "nosuch" is not a sign of the set; '
+          'the default sign is drawn.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Your types/idea.md is not used. Line 2: The last stage is no gate.',
+        ),
+        findsOneWidget,
+      );
+      // No workflow file of your own: the copy is still offered.
+      expect(find.text('Make a full copy'), findsOneWidget);
+      expect(find.text('Restore the standard…'), findsNothing);
     });
 
     testWidgets('more than five warnings show five and count the rest', (

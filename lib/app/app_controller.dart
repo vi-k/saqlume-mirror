@@ -44,6 +44,7 @@ import '../core/native/native_control.dart';
 import '../core/platform/linux_host.dart';
 import '../core/platform/places.dart';
 import '../core/platform/platform_keys.dart';
+import '../core/platform/system_parts.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launching_row.dart';
 import '../tracker/tracker_model.dart';
@@ -1741,17 +1742,25 @@ final class AppController extends ChangeNotifier {
   /// `tracker_workflow`: the owner's own and the standard, and with
   /// [project] (its main checkout) the project's copy; [scope] (`user` or
   /// `project`) says which `replace_with_standard` writes over. Answers the
-  /// files as they are after it, and the one to open (`path`). [note]
-  /// carries a press on a stage's notes: `stage`, `task`, `at` and `text`
-  /// (task 103). Refusals reach the caller as [HelperProtocolException].
+  /// files as they are after it, and the one to open (`path`). [fields]
+  /// carry the rest of the action: a press on a stage's notes, `stage`,
+  /// `task`, `at` and `text` (task 103); a new type, `name`, `base`,
+  /// `sign`, `colour` and `icon`, and a type's look, `key`, `sign`,
+  /// `colour` and `icon` (task 424), whose answer names the type's `key`
+  /// too. Refusals reach the caller as [HelperProtocolException].
   Future<Map<String, Object?>> trackerWorkflow(
     String action, {
     String? project,
     String? scope,
-    Map<String, Object?> note = const {},
+    Map<String, Object?> fields = const {},
   }) => _client.request<Map<String, Object?>>(
     type: 'tracker_workflow',
-    payload: {'project': ?project, 'action': action, 'scope': ?scope, ...note},
+    payload: {
+      'project': ?project,
+      'action': action,
+      'scope': ?scope,
+      ...fields,
+    },
   );
 
   /// The analytics of [project]'s tracker over a period, [ask] the rest of
@@ -4837,6 +4846,7 @@ final class AppController extends ChangeNotifier {
       unawaited(refreshHooks());
     }
     _snapshot = snapshot;
+    lidPresentOnLinux = snapshot.sleep.lidPresent;
     // Published after the lease changed, or with the next cycle: either way
     // the lease on those rows is drawn as it now stands, so their presses
     // stand again.

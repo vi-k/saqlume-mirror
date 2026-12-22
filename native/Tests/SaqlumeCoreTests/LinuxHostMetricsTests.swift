@@ -163,6 +163,26 @@ final class LinuxHostMetricsTests: XCTestCase {
         try write(["AC/type": "Mains", "AC/online": "1"], under: made)
         XCTAssertNil(LinuxPowerSupplies(root: made.path).battery())
         XCTAssertNil(LinuxPowerSupplies(root: made.path + "/none").battery())
+        XCTAssertFalse(LinuxPowerSupplies(root: made.path).batteryUnreadable(), "no battery is no unknown charge")
+        XCTAssertFalse(LinuxPowerSupplies(root: made.path + "/none").batteryUnreadable())
+    }
+
+    /// Task 113: the machine's battery is listed and its charge will not
+    /// open. A mouse's battery that will not is nobody's business.
+    func testABatteryWhoseChargeWillNotOpenIsUnreadable() throws {
+        let made = try root()
+        try write([
+            "BAT0/type": "Battery", "BAT0/status": "Discharging",
+            "hidpp_battery_0/type": "Battery", "hidpp_battery_0/scope": "Device",
+        ], under: made)
+        XCTAssertNil(LinuxPowerSupplies(root: made.path).battery())
+        XCTAssertTrue(LinuxPowerSupplies(root: made.path).batteryUnreadable())
+
+        try write(["BAT0/present": "0"], under: made)
+        XCTAssertFalse(LinuxPowerSupplies(root: made.path).batteryUnreadable(), "a bay with no battery in it")
+
+        try write(["BAT0/present": "1", "BAT0/capacity": "50"], under: made)
+        XCTAssertFalse(LinuxPowerSupplies(root: made.path).batteryUnreadable())
     }
 }
 #endif

@@ -438,7 +438,7 @@ final class TrackerOffersTests: XCTestCase {
         }
         for language in AppLanguage.Resolved.allCases {
             let said = try XCTUnwrap(says[language])
-            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
             for phrase in said.first {
                 XCTAssertTrue(flat(workflow.firstThing).contains(phrase), "\(language): \(phrase)")
             }
@@ -465,10 +465,11 @@ final class TrackerOffersTests: XCTestCase {
     /// the judge itself (task 390), so Review no longer says so to a session.
     func testTheStandardWorkflowAsksForTheRecommendation() {
         XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 22)
-        XCTAssertEqual(TrackerWorkflowStandard.text(.en).components(separatedBy: "recommend").count - 1, 6)
-        XCTAssertEqual(TrackerWorkflowStandard.text(.ru).components(separatedBy: "рекомендаци").count - 1, 2)
+        XCTAssertEqual(TrackerWorkflowStandard.copyText(.en).components(separatedBy: "recommend").count - 1, 6)
+        XCTAssertEqual(
+            TrackerWorkflowStandard.copyText(.ru).components(separatedBy: "рекомендаци").count - 1, 2)
         for language in [AppLanguage.Resolved.en, .ru] {
-            let text = TrackerWorkflowStandard.text(language)
+            let text = TrackerWorkflowStandard.copyText(language)
             XCTAssertTrue(text.contains("recommend accept"), "\(language)")
             XCTAssertTrue(text.contains("recommend_reason"), "\(language)")
         }

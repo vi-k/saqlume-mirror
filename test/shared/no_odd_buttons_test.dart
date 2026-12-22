@@ -68,13 +68,14 @@ void main() {
       'the line of an empty block, under its heading and under its band',
     ),
     'lib/panel/hover_card.dart': (2, 'a link and a command typed'),
+    'lib/shared/entry_pictures.dart': (
+      1,
+      'a picture of an entry, a link to its file',
+    ),
     'lib/shared/waiting_pictures.dart': (1, 'a link to shrink a picture'),
     'lib/tracker/tracker_bar.dart': (1, 'a word of the bar, lit by itself'),
     'lib/tracker/tracker_card.dart': (1, 'a link to a task waited on'),
-    'lib/tracker/tracker_feed.dart': (
-      3,
-      'a picture, twice, a link to its file; a word to press, lit by itself',
-    ),
+    'lib/tracker/tracker_feed.dart': (1, 'a word to press, lit by itself'),
     'lib/tracker/tracker_new_view.dart': (
       1,
       'the pill of a new task, which takes the press by its ground',

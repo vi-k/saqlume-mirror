@@ -43,7 +43,11 @@ import '../panel/blocks/agents_block.dart'
     show agentStateColour, callingWords, isCalling, sessionMark;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
 import '../shared/app_buttons.dart' show buttonTooltipWait;
+import '../shared/entry_pictures.dart';
+import '../tracker/tracker_feed.dart' show TrackerPictureSizes;
 import '../tracker/tracker_numbers.dart';
+import '../tracker/tracker_page.dart'
+    show trackerPictureColumns, trackerPictureFill;
 import 'chosen_ways.dart';
 import 'console_font.dart';
 import 'console_link.dart';
@@ -100,9 +104,15 @@ class ConversationView extends StatefulWidget {
     this.tabs,
     this.onConsole,
     this.onAnswerPermission,
+    this.onOpenFile,
   });
 
   final AgentSession session;
+
+  /// Opens a picture of a prompt pressed on the page beside the console, as
+  /// the feed of a task opens one (task 405). None, and a press does
+  /// nothing.
+  final void Function(String path)? onOpenFile;
 
   /// What hangs from the page's top edge over its text, at its right end,
   /// [DrawerLine.inset] in as the terminal's handle under it: History's
@@ -911,6 +921,18 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// Counts the page's scrolls, for its map to follow them.
   final _moved = ValueNotifier(0);
+
+  /// How the prompts' pictures are laid out (task 405): [_pictureFit] the
+  /// columns of the page and the lines a picture stands in at most, as last
+  /// laid out, null before; [_pageFit] what the page was made for; and
+  /// where each prompt's pictures stand on it, by its place.
+  final _pictureLayout = EntryPictureLayout(TrackerPictureSizes());
+  ({int columns, int tallest})? _pictureFit;
+  ({int columns, int tallest})? _pageFit;
+  var _pagePictures = <int, ({int columns, int rows})>{};
+
+  /// The page dragged by a trackpad's pan over a picture.
+  Drag? _panning;
 
   /// Whether the grid's find bar is open: an entry brought to the top
   /// stands under it.
@@ -1796,8 +1818,23 @@ class _ConversationViewState extends State<ConversationView> {
     _book.confirm(key, read);
     _readAs(key, at);
     // Each picker's answer under its question, on every page alike: the
-    // whole one a filtered page opens ([_openWhole]) as well.
-    final entries = turnTextsInPlace(pickerAnswersInPlace(read));
+    // whole one a filtered page opens ([_openWhole]) as well. A prompt the
+    // window sent with pictures, which the helper brought with none of its
+    // own yet, shows the window's (task 405).
+    final entries = turnTextsInPlace(
+      pickerAnswersInPlace([
+        for (final entry in read)
+          switch (entry.kind == ConversationEntryKind.prompt &&
+                  entry.pictures.isEmpty
+              ? _book.picturesOf(key, entry)
+              : const <String>[]) {
+            final pictures when pictures.isNotEmpty => entry.withPictures(
+              pictures,
+            ),
+            _ => entry,
+          },
+      ]),
+    );
     if (heldSends.sentPickers(widget.session.id).isNotEmpty) {
       for (var i = entries.length - 1; i > 0; i--) {
         if (_answersAt(entries, i) ||
@@ -1818,7 +1855,9 @@ class _ConversationViewState extends State<ConversationView> {
     if (_readLast.length > _kept) _readLast.remove(_readLast.keys.first);
     // The same as shown: the page stays as it is, but for what it says of
     // the prompts sent.
-    if (listEquals(entries, _entries)) {
+    // Pictures are no part of what an entry is: codex's come to their
+    // prompt read before, and the page is made again for them (task 405).
+    if (listEquals(entries, _entries) && _samePictures(entries, _entries)) {
       if (_book.of(key).isNotEmpty) setState(() {});
       return true;
     }
@@ -1946,11 +1985,15 @@ class _ConversationViewState extends State<ConversationView> {
             identical(_pageRecommended, recommended) &&
             identical(_pageDrafts, drafts) &&
             mapEquals(_pageHeld, heldAside) &&
-            listEquals(_pageLost, lost)
+            listEquals(_pageLost, lost) &&
+            _pageFit == _pictureFit
         ? _made!
         : _made = conversationPage(
             shown,
             numbered: _madeNumbered = [],
+            columns: _pictureFit?.columns ?? 0,
+            pictureRows: _pictureFit == null ? null : _pictureRows,
+            pictured: _pagePictures = {},
             time: time,
             answered: _answeredIn(_all),
             sent: Set.identity()..addAll(sent.map((each) => each.entry)),
@@ -1973,8 +2016,11 @@ class _ConversationViewState extends State<ConversationView> {
       _carry = (source) =>
           conversationPlaceCarried(before, came, page, shown, source);
     }
+    // The prompts' pictures too stand where the page laid out puts them.
     if (!identical(page, before) &&
-        (lost.isNotEmpty || (_pageLost?.isNotEmpty ?? false))) {
+        (lost.isNotEmpty ||
+            (_pageLost?.isNotEmpty ?? false) ||
+            _pagePictures.isNotEmpty)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _lostLaid.value++;
       });
@@ -1990,6 +2036,7 @@ class _ConversationViewState extends State<ConversationView> {
     _pageWorking = working;
     _pageRecommended = recommended;
     _pageDrafts = drafts;
+    _pageFit = _pictureFit;
     // The marks of the map: the session's task and steps, the prompts, and
     // the errors that ended a turn, as `marked` below picks them. A step
     // said beside its task is marked so: the map leaves it out where their
@@ -2217,56 +2264,220 @@ class _ConversationViewState extends State<ConversationView> {
   }
 
   Widget _page(({String text, List<MdFrame> frames}) page) => LayoutBuilder(
-    builder: (context, place) => Align(
-      alignment: Alignment.bottomCenter,
-      child: _pressed(
-        Stack(
-          children: [
-            ValueListenableBuilder(
-              valueListenable: _covered,
-              builder: (context, covered, _) => _gridOf(page, place, covered),
-            ),
-            Positioned.fill(
-              child: ListenableBuilder(
-                listenable: Listenable.merge([_moved, _lostLaid, _finding]),
-                builder: (context, _) => _lostTips(page),
+    builder: (context, place) => _fitPictures(
+      context,
+      place,
+      Align(
+        alignment: Alignment.bottomCenter,
+        child: _pressed(
+          Stack(
+            children: [
+              ValueListenableBuilder(
+                valueListenable: _covered,
+                builder: (context, covered, _) => _gridOf(page, place, covered),
               ),
-            ),
-            // The agent's state in the page, a blank line under its last
-            // entry, as its row on the panel says it: «верни состояние
-            // агента в беседу» (the owner, 2026-11-27). It stood there from
-            // «состояние пусть будет прям в истории. но добавь пустую
-            // строку перед ним» till «убери состояние и истории» (both
-            // 2026-11-26).
-            Positioned.fill(
-              child: IgnorePointer(
+              Positioned.fill(
                 child: ListenableBuilder(
-                  listenable: _moved,
-                  builder: (context, _) {
-                    final end = _grid.currentState?.textBottom;
-                    if (end == null) return const SizedBox.shrink();
-                    return Stack(
-                      children: [
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          top: end.bottom + end.cell.height,
-                          height: end.cell.height,
-                          child: _AgentState(
-                            session: widget.session,
-                            cell: end.cell,
-                          ),
-                        ),
-                      ],
-                    );
-                  },
+                  listenable: Listenable.merge([_moved, _lostLaid, _finding]),
+                  builder: (context, _) => _picturesOver(page),
                 ),
               ),
-            ),
-          ],
+              Positioned.fill(
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([_moved, _lostLaid, _finding]),
+                  builder: (context, _) => _lostTips(page),
+                ),
+              ),
+              // The agent's state in the page, a blank line under its last
+              // entry, as its row on the panel says it: «верни состояние
+              // агента в беседу» (the owner, 2026-11-27). It stood there from
+              // «состояние пусть будет прям в истории. но добавь пустую
+              // строку перед ним» till «убери состояние и истории» (both
+              // 2026-11-26).
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ListenableBuilder(
+                    listenable: _moved,
+                    builder: (context, _) {
+                      final end = _grid.currentState?.textBottom;
+                      if (end == null) return const SizedBox.shrink();
+                      return Stack(
+                        children: [
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: end.bottom + end.cell.height,
+                            height: end.cell.height,
+                            child: _AgentState(
+                              session: widget.session,
+                              cell: end.cell,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     ),
+  );
+
+  /// [child], the page laid out in [place], after what it tells the
+  /// prompts' pictures: the columns they have and the lines they stand in
+  /// at most, as a task's feed has them (task 405). Changed, the page is
+  /// made again after this frame, if it has pictures.
+  Widget _fitPictures(
+    BuildContext context,
+    BoxConstraints place,
+    Widget child,
+  ) {
+    final cell = MdGlyphs.cellFor(
+      MdPaint.of(context, claudeLinks: true),
+      MediaQuery.textScalerOf(context),
+    );
+    final fit = (
+      columns: math.max(1, (place.maxWidth / cell.width).floor()),
+      tallest: EntryPictureLayout.tallestIn(place.maxHeight, cell),
+    );
+    _pictureLayout.cell = cell;
+    if (fit != _pictureFit) {
+      _pictureFit = fit;
+      _pictureLayout.tallest = fit.tallest;
+      if ((_pageOf ?? const []).any((each) => each.pictures.isNotEmpty)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() {});
+        });
+      }
+    }
+    return child;
+  }
+
+  /// How many lines the pictures at [paths] stand in, [columns] wide: none
+  /// when no picture's size reads, its file gone, and its words with their
+  /// marks say it, as in the feed.
+  int _pictureRows(List<String> paths, int columns) {
+    final drawn = _drawn(paths);
+    return drawn.isEmpty ? 0 : _pictureLayout.rowsOf(drawn, columns);
+  }
+
+  List<String> _drawn(List<String> paths) => [
+    for (final path in paths)
+      if (_pictureLayout.sizes.pointsOf(path) case final size?
+          when !size.isEmpty)
+        path,
+  ];
+
+  /// Whether each entry of [a] has the pictures of the one in its place in
+  /// [b]: lists equal by [ConversationEntry.==].
+  static bool _samePictures(
+    List<ConversationEntry> a,
+    List<ConversationEntry> b,
+  ) {
+    for (var i = 0; i < a.length && i < b.length; i++) {
+      if (!listEquals(a[i].pictures, b[i].pictures)) return false;
+    }
+    return true;
+  }
+
+  /// The pictures of the prompts of [page] in sight, in the room over
+  /// their words ([MdFrame.room]), under the find bar: a press opens one
+  /// beside the console ([ConversationView.onOpenFile]); a wheel or a
+  /// trackpad over one scrolls the page.
+  Widget _picturesOver(({String text, List<MdFrame> frames}) page) {
+    final shown = _pageOf;
+    final grid = _grid.currentState;
+    final pitch = grid?.linePitch;
+    final box = _grid.currentContext?.findRenderObject();
+    if (_pagePictures.isEmpty ||
+        shown == null ||
+        grid == null ||
+        pitch == null ||
+        box is! RenderBox ||
+        !box.hasSize) {
+      return const SizedBox.shrink();
+    }
+    final above = _finding.value ? MdFindBar.height : 0.0;
+    final cell = _pictureLayout.cell;
+    final children = <Widget>[];
+    for (final MapEntry(key: index, value: laid) in _pagePictures.entries) {
+      if (index >= shown.length || index >= page.frames.length) continue;
+      final span = grid.linesBetween(
+        page.frames[index].start,
+        index + 1 < page.frames.length ? page.frames[index + 1].start : null,
+      );
+      if (span == null) continue;
+      final height = laid.rows * pitch;
+      if (span.top + height < above || span.top > box.size.height) continue;
+      final paths = _drawn(shown[index].pictures);
+      if (paths.isEmpty) continue;
+      children.add(
+        Positioned(
+          left: MdFrame.lead * cell.width,
+          top: span.top - above,
+          width: laid.columns * cell.width,
+          height: height,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: _passing(
+              EntryPictures(
+                paths: paths,
+                names: [for (final path in paths) path.split('/').last],
+                columns: laid.columns,
+                layout: _pictureLayout,
+                keys: 'conversation',
+                id: index,
+                onOpen: widget.onOpenFile,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.only(top: above),
+      child: ClipRect(
+        child: Stack(clipBehavior: Clip.hardEdge, children: children),
+      ),
+    );
+  }
+
+  /// [child], standing over the page, passing the wheel and the trackpad
+  /// on to it, as the feed's pictures do.
+  Widget _passing(Widget child) => Listener(
+    onPointerSignal: (event) {
+      if (event is! PointerScrollEvent) return;
+      GestureBinding.instance.pointerSignalResolver.register(event, (event) {
+        final grid = _grid.currentState;
+        final top = grid?.map(const [])?.top;
+        if (grid == null || top == null || event is! PointerScrollEvent) {
+          return;
+        }
+        grid.scrollTo(top + event.scrollDelta.dy);
+      });
+    },
+    onPointerPanZoomStart: (event) {
+      _panning?.cancel();
+      _panning = _grid.currentState?.drag(
+        DragStartDetails(globalPosition: event.position, kind: event.kind),
+        () => _panning = null,
+      );
+    },
+    onPointerPanZoomUpdate: (event) => _panning?.update(
+      DragUpdateDetails(
+        globalPosition: event.position,
+        delta: Offset(0, event.panDelta.dy),
+        primaryDelta: event.panDelta.dy,
+      ),
+    ),
+    onPointerPanZoomEnd: (_) {
+      _panning?.end(DragEndDetails(primaryVelocity: 0));
+      _panning = null;
+    },
+    child: child,
   );
 
   /// A tip at the red mark of each prompt of [page] said lost, under the
@@ -3444,6 +3655,9 @@ class ConversationToEnd extends StatelessWidget {
   Map<ConversationEntry, PermissionAnswersLook> answerLooks = const {},
   bool ways = true,
   List<(int, int)>? numbered,
+  int columns = 0,
+  int Function(List<String> paths, int columns)? pictureRows,
+  Map<int, ({int columns, int rows})>? pictured,
 }) {
   bool answers(int index) => _answersAt(entries, index);
   final text = StringBuffer();
@@ -3484,7 +3698,29 @@ class ConversationToEnd extends StatelessWidget {
                 ),
                 lineBreak: '  \n',
               );
-        text.write(said.text);
+        // The pictures sent with it in the room over its words, as a task's
+        // feed has an entry's (task 405), left of its time; none for a
+        // command. A message of pictures alone has a blank line for its
+        // last line, as the feed's: its frame needs words.
+        final hasPictures = !command && entry.pictures.isNotEmpty;
+        final missed = lost.contains(entry);
+        final shownAside = answer
+            ? null
+            : missed
+            ? lostAside
+            : aside;
+        final across = trackerPictureColumns(columns, shownAside ?? '');
+        final rows = hasPictures && pictureRows != null
+            ? pictureRows(entry.pictures, across)
+            : 0;
+        if (rows > 0) pictured?[index] = (columns: across, rows: rows);
+        var room = rows;
+        if (hasPictures && said.text.isEmpty) {
+          text.write(trackerPictureFill);
+          if (room > 0) room--;
+        } else {
+          text.write(said.text);
+        }
         final underAt = under == null ? null : text.length + 3;
         if (under != null) text.write('  \n$under');
         // A task's number links in the owner's words too: «номер задачи
@@ -3504,21 +3740,17 @@ class ConversationToEnd extends StatelessWidget {
         // mark red and that said where its time stands (the owner's task
         // 99: «приглушённым, с пометкой "не дошло"»).
         // A held send is quiet, its countdown in place of the time.
-        final missed = lost.contains(entry);
         frames.add(
           MdFrame(
             start: start,
+            room: room,
             mark: command ? '!' : '❯',
             ink: sent.contains(entry) || label != null
                 ? MdInk.said | MdInk.quiet
                 : MdInk.said,
             markInk: missed ? _lostInk : 0,
             ground: MdGround.said,
-            aside: answer
-                ? null
-                : missed
-                ? lostAside
-                : aside,
+            aside: shownAside,
             // Right under the prompt before it, one block, when the agent
             // did not answer between them: «в фильтре промптов соединяй
             // промпты, идущие друг за другом», «я имел в виду промпты,

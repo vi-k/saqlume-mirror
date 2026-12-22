@@ -11,6 +11,12 @@ struct HostWords: Equatable, Sendable {
     let theMachine: String
     /// «этого Mac», the genitive: «ядер этого Mac».
     let thisMachineRu: String
+    /// «Mac», the nominative: «Mac на батарее».
+    let theMachineRu: String
+    /// The machine with a lid, in the sentences about it (task 113): «the
+    /// Mac» and «Mac» on macOS, «the laptop» and «ноутбук» on Linux.
+    let theLaptop: String
+    let theLaptopRu: String
     /// «the macOS app».
     let app: String
     /// Where scripts find `saqlume-run`.
@@ -22,6 +28,9 @@ struct HostWords: Equatable, Sendable {
         thisMachine: "this Mac",
         theMachine: "the Mac",
         thisMachineRu: "этого Mac",
+        theMachineRu: "Mac",
+        theLaptop: "the Mac",
+        theLaptopRu: "Mac",
         app: "the macOS app",
         runPath: "~/Library/Application Support/Saqlume/bin/saqlume-run",
         dataPath: "~/Library/Application Support")
@@ -31,6 +40,9 @@ struct HostWords: Equatable, Sendable {
             thisMachine: "this computer",
             theMachine: "the computer",
             thisMachineRu: "этого компьютера",
+            theMachineRu: "компьютер",
+            theLaptop: "the laptop",
+            theLaptopRu: "ноутбук",
             app: "the desktop app",
             runPath: tilde(places.binURL.appendingPathComponent("saqlume-run").path, home: home),
             dataPath: tilde(places.data.path, home: home))

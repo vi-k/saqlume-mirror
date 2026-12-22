@@ -59,6 +59,17 @@ char **saqlume_environ(void);
 /// `pipe2` with `O_CLOEXEC`.
 int saqlume_pipe_cloexec(int descriptors[2]);
 
+/// `recvmsg` of up to `length` bytes into `buffer`, with the descriptors
+/// that came with them (`SCM_RIGHTS`, close-on-exec): up to `room` of them
+/// go into `descriptors` and their number into `*count`; any past `room`
+/// are closed. Answers the bytes read, 0 at the end, -1 with errno (task
+/// 113: logind hands its inhibitor over this way).
+long saqlume_receive_with_descriptors(int socket, void *buffer, unsigned long length, int *descriptors, int room, int *count);
+
+/// `sendmsg` of `length` bytes with `count` descriptors beside them
+/// (`SCM_RIGHTS`, `MSG_NOSIGNAL`); the bytes sent, or -1 with errno.
+long saqlume_send_with_descriptors(int socket, const void *buffer, unsigned long length, const int *descriptors, int count);
+
 /// The version the build was given (`-DSAQLUME_VERSION="0.5.0"`, which
 /// `scripts/build-linux-static.sh` takes from `pubspec.yaml`), `0.0.0`
 /// without it: Linux has no bundle to read it from (task 110).

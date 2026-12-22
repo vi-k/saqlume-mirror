@@ -84,6 +84,9 @@ public actor MCPServer {
     /// And the sixth, of task 426 (`TrackerFields.routines`): routines by
     /// key.
     private var routinesKnown = false
+    /// And the seventh, of task 420 (`TrackerFields.releaseSets`): a task in
+    /// several releases.
+    private var releaseSetsKnown = false
     private var initialized = false
 
     /// The question `initialize` asked, until it is answered: a `tools/list`
@@ -146,6 +149,7 @@ public actor MCPServer {
         reviewsKnown = heard.reviewsKnown
         releasesKnown = heard.releasesKnown
         routinesKnown = heard.routinesKnown
+        releaseSetsKnown = heard.releaseSetsKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -179,7 +183,8 @@ public actor MCPServer {
         let briefed = briefsKnown ? shown : SaqlumeTools.withoutBriefFields(shown)
         let judged = judgesKnown ? briefed : SaqlumeTools.withoutJudgeFields(briefed)
         let released = releasesKnown ? judged : SaqlumeTools.withoutReleaseFields(judged)
-        return routinesKnown ? released : SaqlumeTools.beforeRoutineKeys(released)
+        let sets = releaseSetsKnown && releasesKnown ? released : SaqlumeTools.withoutReleaseSetFields(released)
+        return routinesKnown ? sets : SaqlumeTools.beforeRoutineKeys(sets)
     }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
@@ -204,6 +209,18 @@ public actor MCPServer {
             case let .object(object)?: given = object
             default:
                 return MCPFrame.error(id: id, code: MCPFrame.invalidParams, message: "Arguments must be an object")
+            }
+            // A move that keeps the task in its other releases goes to a
+            // helper that knows it, or nowhere (task 420): an older one
+            // would take the task out of its first release instead.
+            if !(releaseSetsKnown && releasesKnown),
+               TrackerFields.releaseSetFields.contains(where: { $0.value.contains(name) && given[$0.key] != nil }) {
+                return MCPFrame.result(
+                    id: id,
+                    failure(
+                        "tracker_fields_unsupported",
+                        "The helper running now does not know from and add of move_task: it would take the "
+                            + "task out of its release. Ask the owner to restart Saqlume's helper, then call again."))
             }
             var arguments = SaqlumeTools.releaseArguments(
                 of: name,
@@ -269,6 +286,7 @@ public actor MCPServer {
         reviewsKnown = heard?.reviewsKnown ?? false
         releasesKnown = heard?.releasesKnown ?? false
         routinesKnown = heard?.routinesKnown ?? false
+        releaseSetsKnown = heard?.releaseSetsKnown ?? false
     }
 
     /// Whether the helper says the caller is in an own session, whether it
@@ -277,7 +295,7 @@ public actor MCPServer {
     /// nothing in time.
     private func callerStanding() async -> (
         own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool, briefsKnown: Bool,
-        judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool
+        judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool, releaseSetsKnown: Bool
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -295,7 +313,8 @@ public actor MCPServer {
             named.isSuperset(of: TrackerFields.judges),
             named.isSuperset(of: TrackerFields.reviews),
             named.isSuperset(of: TrackerFields.releases),
-            named.isSuperset(of: TrackerFields.routines)
+            named.isSuperset(of: TrackerFields.routines),
+            named.isSuperset(of: TrackerFields.releaseSets)
         )
     }
 
@@ -303,7 +322,10 @@ public actor MCPServer {
         do {
             let answer = try await ask(tool, arguments, patience: SaqlumeTools.patience(of: tool))
             if tool == "capture_screen" { return picture(answer) }
-            return text(prettyJSON(Self.withLead(answer, tool: tool, arguments: arguments)))
+            return text(
+                prettyJSON(
+                    Self.withLead(
+                        answer, tool: tool, arguments: arguments, releaseSets: releaseSetsKnown && releasesKnown)))
         } catch let refusal as HelperRefusal {
             // A helper older than the queue of heavy runs does not know its
             // route: to the agent that is a saqlume with no queue (task 149,
@@ -327,13 +349,16 @@ public actor MCPServer {
     /// An open release's answer gets the rules of a release's lead
     /// (`SaqlumeTools.releaseLeadInstructions`), not the epic's; none while
     /// releases are off (`releases_off`), when take_release refuses it.
-    static func withLead(_ answer: JSONValue, tool: String, arguments: [String: JSONValue]) -> JSONValue {
+    static func withLead(
+        _ answer: JSONValue, tool: String, arguments: [String: JSONValue], releaseSets: Bool = true
+    ) -> JSONValue {
         guard tool == "describe_tracker", case var .object(item) = answer,
               item["tasks"] != nil, item["archived"] != .bool(true) else { return answer }
         if arguments["epic"] != nil {
             item["lead"] = .string(SaqlumeTools.leadInstructions)
         } else if arguments["release"] != nil, item["releases_off"] != .bool(true) {
-            item["lead"] = .string(SaqlumeTools.releaseLeadInstructions)
+            item["lead"] = .string(
+                releaseSets ? SaqlumeTools.releaseLeadInstructions : SaqlumeTools.releaseLeadInstructionsBeforeSets)
         } else {
             return answer
         }

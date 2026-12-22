@@ -207,6 +207,18 @@ final class SleepDecisionTests: XCTestCase {
         XCTAssertNil(intent.lidRefusal)
     }
 
+    /// Linux, task 113: a battery is listed and its charge will not open.
+    /// Nobody knows it is not the machine in the bag running out.
+    func testABatteryWhoseChargeCannotBeReadDoesNotHoldTheLid() {
+        let intent = SleepDecision.decide(
+            SleepInputs(mode: .agentsOnly, activeAgentCount: 1, lidHoldEnabled: true, battery: nil, batteryUnreadable: true),
+            previous: .none)
+
+        XCTAssertFalse(intent.holdLid)
+        XCTAssertEqual(intent.lidRefusal, .battery)
+        XCTAssertTrue(intent.holdIdle, "the lid is let go, the agents still keep the machine awake")
+    }
+
     // MARK: - Both valves at once
 
     func testHeatIsNamedBeforeCharge() {

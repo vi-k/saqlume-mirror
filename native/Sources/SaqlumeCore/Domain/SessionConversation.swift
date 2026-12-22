@@ -6,6 +6,9 @@ import Glibc
 import Musl
 #endif
 import Foundation
+#if canImport(os)
+import os
+#endif
 
 /// What one entry of a conversation is: the owner's message, the agent's
 /// answer at the end of its turn, the questions of its picker, right before
@@ -55,6 +58,13 @@ enum ConversationEntryKind: String, Codable, Equatable, Sendable {
     /// before it passes it over, as a helper built before it drops it from
     /// the book's file.
     case cut
+    /// The pictures of a prompt read after it, by the place of the prompt
+    /// in the whole conversation (`of`): codex gives its pictures in its log
+    /// alone, which is read after the hook wrote the words (task 405). The
+    /// window puts them at that prompt and shows nothing of its own for it.
+    /// A window built before it passes it over, as a helper built before it
+    /// drops it from the book's file.
+    case pictures
 }
 
 /// One message of a session's conversation, as its hook gave it.
@@ -66,6 +76,15 @@ struct ConversationEntry: Codable, Equatable, Sendable {
     /// than its message: `true` or nothing, and written only so — a helper
     /// or a window built before it passes the field over (task 403).
     var asks: Bool?
+    /// The names of the pictures sent with a prompt, or of an entry of
+    /// [ConversationEntryKind.pictures], in the conversation's folder of
+    /// pictures (`SessionConversationBook.picturesFolder`), in the order of
+    /// their marks; nothing when there are none (task 405).
+    var pictures: [String]?
+    /// Of an entry of [ConversationEntryKind.pictures]: the place of its
+    /// prompt in the whole conversation, the entries gone past the most
+    /// counted, as `ConversationSlice.from` counts.
+    var of: Int?
 }
 
 /// Which conversation a session's row is and how long it is now: the
@@ -152,6 +171,10 @@ final class SessionConversationBook: @unchecked Sendable {
     /// the line too.
     static let pageBytes = 256 * 1024
 
+    /// The words of a prompt of pictures alone, which its agent's hook gave
+    /// none of: a prompt with pictures is kept with these (task 405).
+    static let noWords = ""
+
     /// How long a saved conversation is kept without a message.
     static let keptFor = SessionSummaryBook.keptFor
 
@@ -166,6 +189,10 @@ final class SessionConversationBook: @unchecked Sendable {
     /// holds them ([borrow]), by key: neither saved nor forgotten in time.
     private var borrowed: [String: (stamp: ConversationSource.Stamp, conversation: Kept, order: Int)] = [:]
     private var borrowings = 0
+    /// The pictures kept for a prompt not added yet (`keepPictures`), by
+    /// key: a file written whole meanwhile does not take them for ones no
+    /// entry names.
+    private var coming: [String: [String: Int]] = [:]
 
     private struct Kept {
         var entries: [ConversationEntry]
@@ -175,6 +202,13 @@ final class SessionConversationBook: @unchecked Sendable {
         let run: String
         /// How many lines of messages its file carries.
         var lines: Int
+        /// The last line did not reach the file, neither appended nor in a
+        /// file written whole: till a file is written whole again, each
+        /// message writes it so. Appended after a missing line, a message
+        /// would stand at another place after the helper starts again, and
+        /// the place an entry of pictures names (`of`) would be another
+        /// prompt's (the review of task 405, round 3, finding 2).
+        var unsaved = false
     }
 
     /// The book whose conversations are saved in `folder`, the ones saved
@@ -212,15 +246,191 @@ final class SessionConversationBook: @unchecked Sendable {
             kept[read.key] = conversation
             if !read.whole || conversation.lines > entries.count { try? writeWhole(read.key) }
         }
+        // The pictures of a conversation the book does not keep go too: one
+        // forgotten while the helper was down, or one whose file was lost.
+        let keptPictures = Set(kept.keys.compactMap { picturesFolder(of: $0)?.lastPathComponent })
+        for name in names where name.hasSuffix(Self.picturesSuffix) && !keptPictures.contains(name) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
     }
 
     /// Adds a message to its session's conversation, its lines as written
-    /// (`SessionSummary.answerText`); words that are only space are none.
+    /// (`SessionSummary.answerText`); words that are only space are none,
+    /// but for a prompt with [pictures], the names `keepPictures` gave.
     func add(
         _ kind: ConversationEntryKind, text: String, vendor: AgentVendor, sessionID: String, at moment: Date,
-        asks: Bool = false
+        asks: Bool = false, pictures: [String] = []
     ) {
-        add(kind, text: text, vendor: vendor, sessionID: sessionID, at: moment, unlessSaid: false, asks: asks)
+        add(
+            kind, text: text, vendor: vendor, sessionID: sessionID, at: moment, unlessSaid: false, asks: asks,
+            pictures: pictures
+        )
+    }
+
+    /// Copies of the pictures at [paths], sent with a prompt of the session,
+    /// kept in its conversation's folder of pictures: their names, in the
+    /// order of [paths]. A picture that cannot be (gone, too large, of a
+    /// kind the window does not draw, no room) is passed over and said in
+    /// the log without its path (requirement 6 of task 405). None with no
+    /// folder: a book in memory keeps no pictures. Not under the lock: a
+    /// copy may take a while.
+    func keepPictures(copiesOf paths: [String], vendor: AgentVendor, sessionID: String) -> [String] {
+        let key = Self.key(vendor, sessionID)
+        guard let folder = picturesFolder(of: key) else { return [] }
+        return paths.compactMap { path in
+            do {
+                // Said coming before the file is there: a file written whole
+                // meanwhile leaves it.
+                return try comingPicture(key) { try PictureFile.keep(copyOf: path, in: folder).name }
+            } catch {
+                Self.log.error("a picture of a prompt was not kept: \(String(describing: error), privacy: .public)")
+                return nil
+            }
+        }
+    }
+
+    /// The name [keep] answers, said coming for [key] till `add` writes the
+    /// entry that names it or `letGo` lets it go. Under no lock.
+    private func comingPicture(_ key: String, _ keep: () throws -> String) rethrows -> String {
+        lock.withLock { coming[key, default: [:]]["", default: 0] += 1 }
+        defer { lock.withLock { Self.drop("", from: &coming, key: key) } }
+        let name = try keep()
+        lock.withLock { coming[key, default: [:]][name, default: 0] += 1 }
+        return name
+    }
+
+    /// Keeps the pictures [data] read from the agent's file, each with its
+    /// kind, in the conversation's folder: their names and which of them
+    /// this call wrote. Not under the lock, as `keepPictures`.
+    func keepPictures(
+        _ data: [(data: Data, ext: String)], vendor: AgentVendor, sessionID: String
+    ) -> [(name: String, made: Bool)] {
+        let key = Self.key(vendor, sessionID)
+        guard let folder = picturesFolder(of: key) else { return [] }
+        return data.compactMap { picture in
+            do {
+                var made = false
+                let name = try comingPicture(key) {
+                    let kept = try PictureFile.keep(picture.data, ext: picture.ext, in: folder)
+                    made = kept.made
+                    return kept.name
+                }
+                return (name, made)
+            } catch {
+                Self.log.error("a picture of a prompt was not kept: \(String(describing: error), privacy: .public)")
+                return nil
+            }
+        }
+    }
+
+    /// What became of pictures read after their prompt (`placePictures`).
+    enum PicturesPlace: Equatable, Sendable {
+        /// Put at their prompt: an entry of pictures names it.
+        case put
+        /// Already there: read again, as after the helper started again.
+        case there
+        /// A prompt of pictures alone, which the hook wrote none of.
+        case prompt
+        /// No prompt is theirs.
+        case none
+    }
+
+    /// Puts the pictures [names], which the agent's file sent with [words]
+    /// at [moment], at their prompt, the one written by the hook before
+    /// them: the last prompt no later than [moment] (a second of room, as the
+    /// file keeps whole seconds), with no pictures yet and the same words
+    /// (`samePromptWords`). Pictures that already stand at a prompt or an
+    /// entry of pictures of the same moment are there: read again after the
+    /// helper started again, they would find the next prompt with the same
+    /// words in that second (the review of task 405, round 3, finding 1). With
+    /// [mayPrompt] and no words, a prompt of the pictures alone is written,
+    /// as the hook wrote none (requirement 4). Pictures put nowhere are let
+    /// go (`letGo`); those this reading made ([made]) and no entry names are
+    /// removed.
+    func placePictures(
+        _ names: [String], made: [String], words: String, at moment: Date, mayPrompt: Bool,
+        vendor: AgentVendor, sessionID: String
+    ) -> PicturesPlace {
+        let key = Self.key(vendor, sessionID)
+        return lock.withLock {
+            defer { for name in names { Self.drop(name, from: &coming, key: key) } }
+            let place = placeOfPictures(names, words: words, at: moment, mayPrompt: mayPrompt, key: key)
+            if place == .none, let folder = picturesFolder(of: key) {
+                let named = Set((kept[key]?.entries ?? []).flatMap { $0.pictures ?? [] })
+                for name in made where !named.contains(name) && coming[key]?[name].map({ $0 > 1 }) != true {
+                    try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+                }
+            }
+            return place
+        }
+    }
+
+    /// `placePictures` under the lock.
+    private func placeOfPictures(
+        _ names: [String], words: String, at moment: Date, mayPrompt: Bool, key: String
+    ) -> PicturesPlace {
+        guard !names.isEmpty else { return .none }
+        let entries = kept[key]?.entries ?? []
+        let second = floor(moment.timeIntervalSince1970)
+        let near: (ConversationEntry) -> Bool = { abs(floor($0.at.timeIntervalSince1970) - second) <= 1 }
+        if entries.suffix(Self.sameSecondLook).contains(where: {
+            ($0.kind == .prompt || $0.kind == .pictures) && $0.pictures == names && near($0)
+        }) {
+            return .there
+        }
+        let latest = moment.addingTimeInterval(1)
+        if let index = entries.lastIndex(where: { $0.kind == .prompt && $0.at <= latest }),
+           entries[index].pictures == nil,
+           let dropped = kept[key]?.dropped,
+           !entries[index...].contains(where: { $0.kind == .pictures && $0.of == dropped + index }),
+           Self.samePromptWords(entries[index].text, words) {
+            var conversation = kept[key]!
+            append(
+                ConversationEntry(kind: .pictures, text: Self.noWords, at: moment, pictures: names, of: dropped + index),
+                to: &conversation, key: key
+            )
+            return .put
+        }
+        guard mayPrompt, Self.promptWords(words).isEmpty else { return .none }
+        var conversation = kept[key] ?? Kept(entries: [], dropped: 0, run: UUID().uuidString, lines: 0)
+        append(
+            ConversationEntry(kind: .prompt, text: Self.noWords, at: moment, pictures: names), to: &conversation,
+            key: key
+        )
+        return .prompt
+    }
+
+    /// Whether a prompt the hook wrote and words the agent's file gave are
+    /// one message's: the file's words cut as the hook's are
+    /// (`SessionSummary.answerText`, 20 000 characters), and both without the
+    /// marks of pictures, `[Image #1]`, and with each run of space one.
+    static func samePromptWords(_ prompt: String, _ words: String) -> Bool {
+        let said = SessionSummary.answerText(words, keepingQuestions: true) ?? noWords
+        return promptWords(prompt) == promptWords(said)
+    }
+
+    private static func promptWords(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\[Image #[0-9]+\]"#, with: " ", options: .regularExpression)
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    /// Pictures `keepPictures` kept that no entry is to name: a file written
+    /// whole may take them away.
+    func letGo(_ pictures: [String], vendor: AgentVendor, sessionID: String) {
+        let key = Self.key(vendor, sessionID)
+        lock.withLock { for name in pictures { Self.drop(name, from: &coming, key: key) } }
+    }
+
+    private static func drop(_ name: String, from coming: inout [String: [String: Int]], key: String) {
+        guard let count = coming[key]?[name] else { return }
+        coming[key]?[name] = count > 1 ? count - 1 : nil
+        if coming[key]?.isEmpty == true { coming[key] = nil }
+    }
+
+    /// The folder of a conversation's pictures, beside its file; none with
+    /// no folder.
+    func picturesFolder(of key: String) -> URL? {
+        url(of: key).map { $0.deletingPathExtension().appendingPathExtension(Self.picturesExtension) }
     }
 
     /// Adds what the session says of its work unless the last entry of
@@ -239,11 +449,14 @@ final class SessionConversationBook: @unchecked Sendable {
 
     private func add(
         _ kind: ConversationEntryKind, text: String, vendor: AgentVendor, sessionID: String, at moment: Date,
-        unlessSaid: Bool, sinceAnswer: Bool = false, asks: Bool = false
+        unlessSaid: Bool, sinceAnswer: Bool = false, asks: Bool = false, pictures: [String] = []
     ) {
         // The owner's message keeps the marks of a picker's questions, which
-        // the window inks (`SessionSummary.questionStart`).
-        guard let text = SessionSummary.answerText(text, keepingQuestions: kind == .prompt) else { return }
+        // the window inks (`SessionSummary.questionStart`). A prompt of
+        // pictures alone keeps them with no words (requirement 4 of task 405).
+        let pictured = kind == .prompt && !pictures.isEmpty
+        guard let text = SessionSummary.answerText(text, keepingQuestions: kind == .prompt)
+            ?? (pictured ? Self.noWords : nil) else { return }
         let key = Self.key(vendor, sessionID)
         // Written under the lock: two messages close together are written
         // in the order they came, the later never overwritten by the earlier.
@@ -258,24 +471,43 @@ final class SessionConversationBook: @unchecked Sendable {
                !sinceAnswer || !conversation.entries[(said + 1)...].contains(where: { $0.kind == .answer }) {
                 return
             }
-            let entry = ConversationEntry(kind: kind, text: text, at: moment, asks: asks ? true : nil)
-            conversation.entries.append(entry)
-            let past = conversation.entries.count - Self.mostEntries
-            if past > 0 {
-                conversation.entries.removeFirst(past)
-                conversation.dropped += past
-            }
-            conversation.lines += 1
-            kept[key] = conversation
-            if folder != nil {
-                if conversation.lines == 1 || conversation.lines - conversation.entries.count > Self.compactPast {
-                    try? writeWhole(key)
-                } else if (try? append(entry, to: key)) == nil {
-                    try? writeWhole(key)
-                }
-            }
+            let entry = ConversationEntry(
+                kind: kind, text: text, at: moment, asks: asks ? true : nil,
+                pictures: pictured ? pictures : nil
+            )
+            append(entry, to: &conversation, key: key)
+            for name in pictures { Self.drop(name, from: &coming, key: key) }
             forgetStale(at: moment)
         }
+    }
+
+    /// [entry] at the end of [conversation], kept under [key] and written to
+    /// its file. Under the lock.
+    private func append(_ entry: ConversationEntry, to conversation: inout Kept, key: String) {
+        conversation.entries.append(entry)
+        let past = conversation.entries.count - Self.mostEntries
+        if past > 0 {
+            let gone = conversation.entries.prefix(past).flatMap { $0.pictures ?? [] }
+            conversation.entries.removeFirst(past)
+            conversation.dropped += past
+            removePictures(gone, of: key, keeping: conversation.entries)
+        }
+        kept[key] = conversation
+        guard folder != nil else { return }
+        if conversation.lines == 0 || conversation.unsaved
+            || conversation.lines + 1 - conversation.entries.count > Self.compactPast
+        {
+            if (try? writeWhole(key)) == nil { markUnsaved(key) }
+        } else if (try? append(entry, to: key)) != nil {
+            kept[key]?.lines += 1
+        } else if (try? writeWhole(key)) == nil {
+            markUnsaved(key)
+        }
+        if let written = kept[key] { conversation = written }
+    }
+
+    private func markUnsaved(_ key: String) {
+        kept[key]?.unsaved = true
     }
 
     /// The conversation of a session, by any of the ids it may go by, and
@@ -414,8 +646,12 @@ final class SessionConversationBook: @unchecked Sendable {
             let start = from - found.dropped
             var stop = start
             var bytes = 0
+            // The window gets each picture by its whole path: they count too
+            // (the review of task 405, round 2, finding 8).
+            let path = (picturesFolder(of: key)?.path.utf8.count ?? 0) + 1
             while stop < found.entries.count {
-                bytes += found.entries[stop].text.utf8.count
+                let entry = found.entries[stop]
+                bytes += entry.text.utf8.count + (entry.pictures ?? []).reduce(0) { $0 + path + $1.utf8.count }
                 if bytes > pageBytes, stop > start { break }
                 stop += 1
             }
@@ -447,14 +683,14 @@ final class SessionConversationBook: @unchecked Sendable {
         let key = Self.key(vendor, sessionID)
         guard lock.withLock({ kept[key] == nil }) else { return }
         guard let source = source() else {
-            lock.withLock { _ = borrowed.removeValue(forKey: key) }
+            lock.withLock { letGoBorrowed(key) }
             return
         }
         guard lock.withLock({ borrowed[key]?.stamp != source.stamp }) else { return }
-        let entries = Array(source.read().suffix(Self.mostEntries))
+        let entries = keepBorrowedPictures(Array(source.read().suffix(Self.mostEntries)), key: key)
         lock.withLock {
             guard kept[key] == nil, !entries.isEmpty else {
-                borrowed.removeValue(forKey: key)
+                letGoBorrowed(key)
                 return
             }
             // Read again, it is a run of its own: the window reads it whole.
@@ -464,9 +700,39 @@ final class SessionConversationBook: @unchecked Sendable {
             )
             while borrowed.count > Self.mostBorrowed,
                   let first = borrowed.min(by: { $0.value.order < $1.value.order })?.key {
-                borrowed.removeValue(forKey: first)
+                letGoBorrowed(first)
             }
         }
+    }
+
+    /// [entries] of a record with their pictures, which come as `data:`
+    /// addresses (`ClaudeTranscriptConversation`), kept in the folder of
+    /// [key] and named as the book's own: a picture that cannot be is passed
+    /// over. With no folder, none. Not under the lock: a copy may take a
+    /// while.
+    private func keepBorrowedPictures(_ entries: [ConversationEntry], key: String) -> [ConversationEntry] {
+        let folder = picturesFolder(of: key)
+        return entries.compactMap { entry in
+            guard let addresses = entry.pictures else { return entry }
+            var kept = entry
+            let names = addresses.compactMap { address -> String? in
+                guard let folder, let comma = address.firstIndex(of: ","),
+                      let data = Data(base64Encoded: String(address[address.index(after: comma)...])),
+                      let ext = PictureFile.kind(of: data) else { return nil }
+                return try? PictureFile.keep(data, ext: ext, in: folder).name
+            }
+            kept.pictures = names.isEmpty ? nil : names
+            // A prompt of pictures alone none of which is kept says nothing.
+            return names.isEmpty && entry.text == Self.noWords ? nil : kept
+        }
+    }
+
+    /// A conversation taken from its record goes, its pictures with it
+    /// unless it became the book's own. Under the lock.
+    private func letGoBorrowed(_ key: String) {
+        guard borrowed.removeValue(forKey: key) != nil, kept[key] == nil,
+              let pictures = picturesFolder(of: key) else { return }
+        try? FileManager.default.removeItem(at: pictures)
     }
 
     /// The conversation under `key`, the book's own or a borrowed one.
@@ -489,7 +755,39 @@ final class SessionConversationBook: @unchecked Sendable {
         guard let url = url(of: key) else { return }
         try? FileManager.default.removeItem(at: url)
         try? FileManager.default.removeItem(at: url.deletingPathExtension().appendingPathExtension("json"))
+        if let pictures = picturesFolder(of: key) { try? FileManager.default.removeItem(at: pictures) }
     }
+
+    /// The pictures of a conversation's folder that no entry it keeps names
+    /// any more go: they belonged to messages gone past the most. Under the
+    /// lock; when its file is written whole, which is when those messages
+    /// leave it too.
+    /// The copies [names] of the entries gone past the most the book keeps
+    /// of [key], but those [entries] or a copy coming name: they go as their
+    /// entries go, not at the next writing of the file whole (the owner's
+    /// answer to question 5 of task 405). Under the lock.
+    private func removePictures(_ names: [String], of key: String, keeping entries: [ConversationEntry]) {
+        guard !names.isEmpty, let pictures = picturesFolder(of: key) else { return }
+        let named = Set(entries.flatMap { $0.pictures ?? [] }).union(coming[key].map { Array($0.keys) } ?? [])
+        for name in Set(names) where !named.contains(name) {
+            try? FileManager.default.removeItem(at: pictures.appendingPathComponent(name))
+        }
+    }
+
+    private func removeUnnamedPictures(of key: String, keeping entries: [ConversationEntry]) {
+        guard let pictures = picturesFolder(of: key),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: pictures.path) else { return }
+        // A copy being made (`""` coming) may be any of them: none goes.
+        guard coming[key]?[""] == nil else { return }
+        let named = Set(entries.flatMap { $0.pictures ?? [] }).union(coming[key].map { Array($0.keys) } ?? [])
+        for name in names where !name.hasPrefix(".") && !named.contains(name) {
+            try? FileManager.default.removeItem(at: pictures.appendingPathComponent(name))
+        }
+    }
+
+    private static let picturesExtension = "pictures"
+    private static let picturesSuffix = "." + picturesExtension
+    private static let log = Logger(subsystem: "com.saqlume.Saqlume.helper", category: "conversation")
 
     private func url(of key: String) -> URL? {
         // A file name of the key: its vendor and id, anything but letters,
@@ -532,7 +830,9 @@ final class SessionConversationBook: @unchecked Sendable {
             throw CocoaError(.fileWriteUnknown)
         }
         conversation.lines = conversation.entries.count
+        conversation.unsaved = false
         kept[key] = conversation
+        removeUnnamedPictures(of: key, keeping: conversation.entries)
     }
 
     /// A conversation's file of lines: its head and its messages, and

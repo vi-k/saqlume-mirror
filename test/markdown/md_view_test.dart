@@ -43,7 +43,7 @@ void main() {
             note: (_) {},
             beep: () {},
           )
-          ..tab = (path, {line}) {
+          ..tab = (path, {line, at}) {
             tabbed.add(path);
             return true;
           };
@@ -71,7 +71,7 @@ void main() {
     Size size = const Size(600, 400),
     String? folder,
     MdLook look = MdLook.source,
-    ({int line, int number})? jump,
+    ({int? line, String? anchor, int number})? jump,
     int? place,
     ValueChanged<int>? onPlace,
     bool plain = false,
@@ -142,7 +142,7 @@ void main() {
       required MdLook look,
       String? base,
       ValueChanged<int>? onPlace,
-      ({int line, int number})? jump,
+      ({int? line, String? anchor, int number})? jump,
     }) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -284,7 +284,7 @@ void main() {
         document,
         look: MdLook.changes,
         base: base,
-        jump: (line: 30, number: 1),
+        jump: (line: 30, anchor: null, number: 1),
       );
       expect(drawn(tester).first, 'line 30');
     });
@@ -333,13 +333,13 @@ void main() {
     final document = await show(
       tester,
       text,
-      jump: (line: 30, number: 1),
+      jump: (line: 30, anchor: null, number: 1),
       onPlace: places.add,
     );
     expect(drawn(tester).first, 'line 30');
     expect(places.last, mdLineStart(text, 30));
 
-    Future<void> again(({int line, int number})? jump) async {
+    Future<void> again(({int? line, String? anchor, int number})? jump) async {
       await tester.pumpWidget(
         MaterialApp(
           locale: const Locale('en'),
@@ -360,17 +360,58 @@ void main() {
       await tester.pump();
     }
 
-    await again((line: 10, number: 2));
+    await again((line: 10, anchor: null, number: 2));
     expect(drawn(tester).first, 'line 10', reason: 'the file shown already');
     await again(null);
     expect(drawn(tester).first, 'line 10', reason: 'the jump spent');
+  });
+
+  // Task 406: `notes.md#раздел` shows its heading at the top, as `#раздел`
+  // inside the file does; a section no heading has leaves the file where
+  // it is.
+  viewTest('a jump to a section shows its heading at the top', (tester) async {
+    final text = [
+      for (var i = 1; i <= 30; i++) 'line $i',
+      '',
+      '## Ошибки и сбои',
+      '',
+      for (var i = 31; i <= 60; i++) 'line $i',
+    ].join('\n');
+    final places = <int>[];
+    await show(
+      tester,
+      text,
+      jump: (
+        line: null,
+        anchor: '%D0%9E%D1%88%D0%B8%D0%B1%D0%BA%D0%B8-%D0%B8-%D1%81%D0%B1%D0%BE%D0%B8',
+        number: 1,
+      ),
+      onPlace: places.add,
+    );
+    expect(drawn(tester).first, '## Ошибки и сбои');
+    expect(places.last, mdLineStart(text, 32));
+  });
+
+  viewTest('a jump to a section no heading has stays where it is', (
+    tester,
+  ) async {
+    final text = [for (var i = 1; i <= 60; i++) 'line $i'].join('\n');
+    final places = <int>[];
+    await show(
+      tester,
+      text,
+      jump: (line: null, anchor: 'nowhere', number: 1),
+      onPlace: places.add,
+    );
+    expect(drawn(tester).first, 'line 1');
+    expect(places, isNot(contains(greaterThan(0))));
   });
 
   // The owner, 2026-11-17: «можем подсвечивать нужную строку, чтобы
   // подсветка постепенно гасла?».
   viewTest('the line jumped to lights up and fades', (tester) async {
     final text = [for (var i = 1; i <= 60; i++) 'line $i'].join('\n');
-    await show(tester, text, jump: (line: 30, number: 1));
+    await show(tester, text, jump: (line: 30, anchor: null, number: 1));
     final render = mdGridUnder(tester, grid);
     final layout = render.mdLayout!;
     expect(drawn(tester).first, 'line 30');
@@ -755,7 +796,7 @@ void main() {
       text,
       size: const Size(1000, 400),
       plain: true,
-      jump: (line: 3, number: 1),
+      jump: (line: 3, anchor: null, number: 1),
       onPlace: places.add,
     );
     Future<void> readAway(String first) => settleTodoIo(

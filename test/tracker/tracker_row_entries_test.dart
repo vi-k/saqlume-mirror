@@ -48,7 +48,7 @@ TrackerArchiveRow _row(
   created: '2026-11-01T10:00:00+05:00',
   closed: closed,
   commit: 'abc',
-  type: isEpic ? null : TrackerTaskType.fromWire(type),
+  type: isEpic ? null : TrackerTypeKey.fromWire(type),
   closeOrder: closeOrder,
 );
 
@@ -280,7 +280,7 @@ void main() {
         items,
         archive: archive,
         closedOpen: {10},
-        filter: const TrackerFilter(hiddenTypes: {TrackerTaskType.bug}),
+        filter: const TrackerFilter(hiddenTypes: {TrackerTypeKey.bug}),
       ),
       [
         'epic 10',
@@ -603,7 +603,7 @@ void main() {
       _row(12, isEpic: true),
       _row(13, epic: 12),
     ];
-    const noBugs = TrackerFilter(hiddenTypes: {TrackerTaskType.bug});
+    const noBugs = TrackerFilter(hiddenTypes: {TrackerTypeKey.bug});
     for (final order in TrackerArchiveOrder.values) {
       expect(
         _entries(
@@ -657,7 +657,7 @@ void main() {
       'epic 25',
       'task 26',
     ], reason: 'no narrowing: empty sections stand');
-    const noBugs = TrackerFilter(hiddenTypes: {TrackerTaskType.bug});
+    const noBugs = TrackerFilter(hiddenTypes: {TrackerTypeKey.bug});
     expect(noBugs.narrows, isTrue);
     expect(_entries(items, archive: archive, filter: noBugs), ['task 26']);
     expect(_entries(items, archive: archive, shelf: TrackerShelf.archive), [
@@ -693,7 +693,7 @@ void main() {
       _entries(
         items,
         folded: {20},
-        filter: const TrackerFilter(hiddenTypes: {TrackerTaskType.bug}),
+        filter: const TrackerFilter(hiddenTypes: {TrackerTypeKey.bug}),
       ),
       ['epic 20 folded'],
       reason: 'it keeps a task the filter shows',

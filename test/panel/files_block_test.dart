@@ -589,7 +589,7 @@ void main() {
       note: (_) {},
       beep: () {},
       exists: (_) => true,
-      browse: (path) async => false,
+      browse: (path, {at}) async => false,
     );
     final taken = <(String, bool)>[];
     paths.preview = (path, {required keep, changes = false}) {

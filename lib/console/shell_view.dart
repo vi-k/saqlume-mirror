@@ -490,7 +490,11 @@ final class _ShellViewState extends State<ShellView> {
     }
     if (key != null && !joins) {
       terminal.taskNote = _Sent(key)
-        ..grew(terminal.taskText, images: terminal.taskImages);
+        ..grew(
+          terminal.taskText,
+          images: terminal.taskImages,
+          pictures: terminal.taskPictures,
+        );
     }
     return true;
   }
@@ -663,12 +667,13 @@ final class _Sent implements TaskNote {
   SentPrompt? _sent;
 
   @override
-  void grew(String whole, {int images = 0}) {
+  void grew(String whole, {int images = 0, List<String> pictures = const []}) {
     unsend();
     _sent = sentPrompts.add(
       key,
       withImageLabels(whole, images),
       images: images,
+      pictures: pictures,
     );
   }
 
@@ -683,8 +688,11 @@ final class _Sent implements TaskNote {
   /// Kept under [to] from now on, what it told taken there.
   void moveTo(String to) {
     final (text, images) = (_sent?.text, _sent?.images ?? 0);
+    final pictures = _sent?.entry.pictures ?? const <String>[];
     unsend();
     key = to;
-    if (text != null) _sent = sentPrompts.add(to, text, images: images);
+    if (text != null) {
+      _sent = sentPrompts.add(to, text, images: images, pictures: pictures);
+    }
   }
 }

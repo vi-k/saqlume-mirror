@@ -83,6 +83,7 @@ class HistoryDrawer extends StatefulWidget {
     this.promptDrafts,
     this.keys,
     this.onConsole,
+    this.onOpenFile,
     this.onAnswerPermission,
     this.question,
     required this.child,
@@ -168,6 +169,10 @@ class HistoryDrawer extends StatefulWidget {
 
   final Future<List<ConversationEntry>?> Function(String key) read;
   final ConsoleLinks links;
+
+  /// Opens a picture of a prompt pressed on the page beside the console
+  /// (task 405), as a task's feed opens one.
+  final void Function(String path)? onOpenFile;
 
   /// Where History's page was left scrolled up: see
   /// [ConversationView.place].
@@ -616,6 +621,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
               _filter(HistoryFilter.all, at: start);
             },
             onConsole: widget.onConsole,
+            onOpenFile: widget.onOpenFile,
             onAnswerPermission: widget.onAnswerPermission,
             lit: _opened,
             findAsked: _findAsked,

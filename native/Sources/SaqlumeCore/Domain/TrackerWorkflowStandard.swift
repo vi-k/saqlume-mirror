@@ -6,11 +6,20 @@
 /// words differ. A stage text says what the stage must end with; how to get
 /// there is the project's own rules, so the texts name no script, path or
 /// document of any one project.
+///
+/// The standard is three files of a level (task 424): its `workflow.md`
+/// (`text`), with the list of types on its task heading and no stages under
+/// it, and the files of its types (`typeText`): the feature's, the task cycle
+/// of before word for word, and the bug's and the tech debt's over it. A copy
+/// of the standard (`copyText`) is one `workflow.md` with the feature's
+/// stages under its task heading: the feature's file of its level.
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 38
+    static let version = 39
 
+    /// The standard's `workflow.md`: its first thing, the task heading with
+    /// the list of types and no stages, the epic and the release.
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
         case .en: english
@@ -18,7 +27,81 @@ enum TrackerWorkflowStandard {
         }
     }
 
-    private static let english = #"""
+    /// The standard as one file, the one its copies are: `text` with the
+    /// feature's stages under its task heading, as the standard was before
+    /// its types went into files of their own (task 424).
+    static func copyText(_ language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en: englishCopy
+        case .ru: russianCopy
+        }
+    }
+
+    /// The name of a standard type in [language] (task 424), nil for any
+    /// other key.
+    static func typeName(_ key: TrackerTypeKey, _ language: AppLanguage.Resolved) -> String? {
+        let names: (en: String, ru: String)
+        switch key {
+        case .feature: names = ("Feature", "Фича")
+        case .bug: names = ("Bug", "Баг")
+        case .debt: names = ("Tech debt", "Техдолг")
+        default: return nil
+        }
+        switch language {
+        case .en: return names.en
+        case .ru: return names.ru
+        }
+    }
+
+    /// The look of the standard feature, which the task cycle of a full
+    /// workflow file, a feature's file with no heading of its own, takes too.
+    static func featureHeader(_ language: AppLanguage.Resolved) -> TrackerTypeHeader {
+        let look = typeLook(.feature)
+        return TrackerTypeHeader(
+            name: typeName(.feature, language), sign: look.map { .set($0.sign) }, colour: look?.colour, line: 1)
+    }
+
+    /// The sign and colour of a standard type, nil for any other key.
+    static func typeLook(_ key: TrackerTypeKey) -> (sign: String, colour: String)? {
+        switch key {
+        case .feature: ("sparkles", "sky")
+        case .bug: ("bug", "red")
+        case .debt: ("debt", "yellow")
+        default: nil
+        }
+    }
+
+    /// The own file of a standard type (task 424), nil for any other key:
+    /// the feature's, its heading and the task cycle of before word for
+    /// word, `except: bug` and the type sections with it; the bug's and the
+    /// tech debt's, each the feature with a heading of its own, its variant
+    /// left to the feature's `except` and type sections.
+    static func typeText(_ key: TrackerTypeKey, _ language: AppLanguage.Resolved) -> String? {
+        guard let heading = heading(key, language) else { return nil }
+        guard key == .feature else { return "<!-- saqlume-workflow: extends feature -->\n" + heading }
+        switch language {
+        case .en: return heading + "\n" + englishFeatureStages + "\n"
+        case .ru: return heading + "\n" + russianFeatureStages + "\n"
+        }
+    }
+
+    /// The `#` heading of a standard type's file with its sign and colour.
+    private static func heading(_ key: TrackerTypeKey, _ language: AppLanguage.Resolved) -> String? {
+        guard let name = typeName(key, language), let look = typeLook(key) else { return nil }
+        return "# \(name) {sign: \(look.sign), colour: \(look.colour)}\n"
+    }
+
+    /// The list of the standard's types on its task heading.
+    private static let types = "{types: " + TrackerTypeKey.standard.map(\.rawValue).joined(separator: " ") + "}"
+
+    private static let english = englishIntro + "\n# Task \(types)\n\n" + englishCycles
+    private static let englishCopy =
+        englishIntro + "\n# Task \(types)\n\n" + englishFeatureStages + "\n\n" + englishCycles
+    private static let russian = russianIntro + "\n# Задача \(types)\n\n" + russianCycles
+    private static let russianCopy =
+        russianIntro + "\n# Задача \(types)\n\n" + russianFeatureStages + "\n\n" + russianCycles
+
+    private static let englishIntro = #"""
 <!-- saqlume-workflow: \#(version) -->
 First thing: read the project's own rules (AGENTS.md, CLAUDE.md, whichever
 it has). How to check, how to review and how to clean up, the project says
@@ -51,8 +134,9 @@ their line of the task's number and words of putting back alone ("#178
 back into the plan"). Do not put one back on your own reading of their
 words; for other words ask them to press Into the plan.
 
-# Task
+"""#
 
+    private static let englishFeatureStages = #"""
 ## Requirements {id: requirements, gate, optional}
 Find out from the owner what they want and why: what problem it solves, for
 whom, and what must be true when it is done. Write the requirements down and
@@ -332,7 +416,9 @@ worktree, the branch, temporary files.
 The owner dropped the task. Stop working on it and clean up after yourself
 as for a closed task: the worktree, the branch, temporary files. Leave no
 unfinished changes in the project.
+"""#
 
+    private static let englishCycles = #"""
 # Epic
 
 ## Plan {id: plan, gate}
@@ -371,7 +457,9 @@ Gather what goes into the release: describe_tracker gives its tasks. Make
 sure each of them is done and sum up the changes for users. If the project's
 rules split releases, by package or by date, sort the tasks yourself: add a
 missing release with add_release, move a task with move_task {task, release}.
-The owner accepts the composition that ships at the gate.
+A task whose change ships in several packages goes into the release of each,
+never into two releases of one package; the changes of a package say its part
+of it. The owner accepts the composition that ships at the gate.
 
 ## Version {id: version}
 Choose the version number by the project's rules and set it as the release
@@ -406,7 +494,7 @@ release. Otherwise publish by the project's rules, then close the release
 with set_release.
 """#
 
-    private static let russian = #"""
+    private static let russianIntro = #"""
 <!-- saqlume-workflow: \#(version) -->
 Первым делом прочти правила проекта (AGENTS.md, CLAUDE.md — какие из них
 есть). Как проверять, как делать ревью и как убирать за собой, проект
@@ -437,8 +525,9 @@ with set_release.
 По своему толкованию его слов задачу в план не возвращай; на другие слова
 попроси его нажать «В план».
 
-# Задача
+"""#
 
+    private static let russianFeatureStages = #"""
 ## Требования {id: requirements, gate, optional}
 Выясни у владельца, чего он хочет и зачем: какую проблему это решает, для
 кого и что должно быть верно, когда всё готово. Запиши требования и положи
@@ -707,7 +796,9 @@ take_task. Сначала прочти комментарий владельца
 Владелец снял задачу. Прекрати над ней работать и убери за собой, как после
 закрытой: worktree, ветку, временные файлы. Незаконченных изменений
 в проекте не оставляй.
+"""#
 
+    private static let russianCycles = #"""
 # Эпик
 
 ## План {id: plan, gate}
@@ -745,7 +836,10 @@ take_task. Сначала прочти комментарий владельца
 что каждая сделана, и сведи изменения в список для пользователей. Если
 правила проекта делят выпуски — по пакетам, по срокам, — разложи задачи сама:
 недостающий выпуск заведи add_release, задачу перенеси
-move_task {task, release}. Состав, который выйдет, владелец примет на воротах.
+move_task {task, release}. Задачу, правка которой выходит в нескольких
+пакетах, положи в выпуск каждого из них, но не в два выпуска одного пакета;
+в изменениях пакета напиши её часть для него. Состав, который выйдет, владелец
+примет на воротах.
 
 ## Версия {id: version}
 Выбери номер версии по правилам проекта и поставь его заголовком выпуска

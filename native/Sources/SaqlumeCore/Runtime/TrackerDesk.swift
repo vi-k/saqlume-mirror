@@ -124,6 +124,23 @@ enum TrackerFileSource: Equatable, Sendable {
     case text(String)
 }
 
+/// A file of `.tracker/` a change of the files of types writes (step 8 of
+/// `docs/records/2026-12-21-types-in-own-files-plan.md`): its path relative
+/// to `.tracker/`, the bytes it had when the change was made of it (nil:
+/// none were there), and its new bytes.
+struct TrackerFileWrite: Equatable, Sendable {
+    let file: String
+    let was: Data?
+    let bytes: Data
+}
+
+/// A file of `.tracker/` a change of the files of types deletes, with the
+/// bytes it had when the change was made of it.
+struct TrackerFileRemoval: Equatable, Sendable {
+    let file: String
+    let was: Data
+}
+
 /// One change the owner's window or a session asks of a project's tracker.
 enum TrackerChange: Equatable, Sendable {
     /// The `.tracker/` folder with an empty `notes.md`.
@@ -132,12 +149,15 @@ enum TrackerChange: Equatable, Sendable {
     /// after its number, as `renameFolder` would; nil, or one with nothing
     /// left, takes the title's. `tags` go into its header as `setTags`
     /// writes them: «теги можно добавить сразу при создании» (the owner,
-    /// 2026-12-01, task 50). `type` is its kind, a feature when left out:
-    /// a task always has one (the owner, 2026-12-04, task 82); `deferred`
-    /// makes it put off from the start (task 76).
+    /// 2026-12-01, task 50). `type` is its kind, the first type that
+    /// applies of [workflow]'s list when left out: a task always has one
+    /// (the owner, 2026-12-04, task 82), and one of that list (task 424);
+    /// `deferred` makes it put off from the start (task 76). `workflow` nil
+    /// is the standard in English.
     case addTask(
         epic: Int?, title: String, body: String?, after: Int?, slug: String? = nil,
-        tags: [String] = [], type: TrackerTaskType? = nil, deferred: Bool = false)
+        tags: [String] = [], type: TrackerTaskType? = nil, deferred: Bool = false,
+        workflow: TrackerWorkflowChoice? = nil)
     /// `after` nil puts the epic last; `slug` as a task's.
     case addEpic(title: String, body: String? = nil, after: Int?, slug: String? = nil)
     case edit(number: Int, title: String?, body: String?)
@@ -173,8 +193,10 @@ enum TrackerChange: Equatable, Sendable {
     /// The slug goes through `TrackerSlug.make`; one with nothing left renames
     /// nothing.
     case renameFolder(number: Int, slug: String)
-    /// Loose tasks first, then each epic with its tasks, in the given order.
-    case importTodo(epics: [TrackerImportEpic], tasks: [TrackerImportTask])
+    /// Loose tasks first, then each epic with its tasks, in the given order,
+    /// each task of the first type that applies of [workflow]'s list.
+    case importTodo(
+        epics: [TrackerImportEpic], tasks: [TrackerImportTask], workflow: TrackerWorkflowChoice? = nil)
     /// The rows of the index without a cycle get their kind, tags and
     /// stages from their snapshots, the cycle by `workflow`
     /// (`fillOldArchiveRows`, task 82). The helper's own, after a list of
@@ -216,10 +238,11 @@ enum TrackerChange: Equatable, Sendable {
     /// The owner's tags of a task, as a whole: none takes the key away. The
     /// same tags again write nothing.
     case setTags(number: Int, tags: [String])
-    /// The owner's kind of a task: feature, bug or tech debt. Nil, which the
-    /// wire still reads, is refused (`badType`): a task keeps its kind (task
-    /// 82). The same type again writes nothing (task 76).
-    case setType(number: Int, type: TrackerTaskType?)
+    /// The owner's kind of a task: a type that applies of [workflow]'s list
+    /// (task 424). Nil, which the wire still reads, is refused (`badType`):
+    /// a task keeps its kind (task 82). The same type again writes nothing
+    /// (task 76), one off the list too.
+    case setType(number: Int, type: TrackerTaskType?, workflow: TrackerWorkflowChoice? = nil)
     /// The owner lets an epic's lead go: the epic has no lead, and the tasks
     /// the same session held lose it too (working becomes open, review stays).
     case letGo(epic: Int)
@@ -397,10 +420,12 @@ enum TrackerChange: Equatable, Sendable {
     /// quote stands in (`quoted`), as a done on the owner's words says it.
     /// `periodic` names the periodic task whose run the session holds
     /// (task 84): the new task's header keeps it, and its runs find it.
+    /// `type` and `workflow` as `addTask`'s.
     case agentAddTask(
         epic: Int?, title: String, body: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, by: TrackerAgent, from: String? = nil,
-        quote: String? = nil, heard: [String] = [], routine: RoutineKey? = nil)
+        quote: String? = nil, heard: [String] = [], routine: RoutineKey? = nil,
+        workflow: TrackerWorkflowChoice? = nil)
     /// `add_task` with `schedule` (task 84, the owner at its trial: «делай
     /// так, чтобы сессия могла завести задачу»): a periodic task with
     /// [settings], on the owner's words to the session that `quote` names,
@@ -445,16 +470,21 @@ enum TrackerChange: Equatable, Sendable {
     /// decided (`offerDecided`). `task` and `project` name a task the
     /// helper already made of it in another project: then none is made
     /// here, and the note names that one. Never from the wire with them.
+    /// A task made here is of the first type that applies of [workflow]'s
+    /// list (task 424).
     case decideOffer(
-        number: Int, offer: Int, decision: TrackerOfferState, task: Int? = nil, project: String? = nil)
+        number: Int, offer: Int, decision: TrackerOfferState, task: Int? = nil, project: String? = nil,
+        workflow: TrackerWorkflowChoice? = nil)
     /// `set_offer` of a session (task 204): offer `offer` of item `number`
     /// it holds at work or on review, or of the epic it leads, decided a
     /// task for later on the owner's words `quote`, said after the offer
     /// (`agentDecideOffer`). `task` is a task of this project made for it
     /// already, which the decision names; nil makes a deferred task of it
-    /// as the owner's press does. `expecting` as for `agentOffer`.
+    /// as the owner's press does, of `workflow`'s first type. `expecting`
+    /// as for `agentOffer`.
     case agentDecideOffer(
-        number: Int, by: TrackerAgent, offer: Int, task: Int?, quote: String?, expecting: TrackerHeld? = nil)
+        number: Int, by: TrackerAgent, offer: Int, task: Int?, quote: String?, expecting: TrackerHeld? = nil,
+        workflow: TrackerWorkflowChoice? = nil)
     /// `ask_owner` of a session (task 267): `question` to the owner on item
     /// `number`, held as for `agentOffer`; its own number is not read.
     /// `optional` may go unanswered.
@@ -469,8 +499,9 @@ enum TrackerChange: Equatable, Sendable {
         number: Int, by: TrackerAgent, offer: Int, end: TrackerSessionsEnd, expecting: TrackerHeld? = nil)
     /// A deferred task at the top level, made of another project's offer
     /// by the owner's decision (task 167), its feed starting with `note`.
-    /// The helper's own; no route makes it.
-    case offeredTask(title: String, body: String, note: TrackerNote)
+    /// The helper's own; no route makes it. Of the first type that applies
+    /// of [workflow]'s list (task 424).
+    case offeredTask(title: String, body: String, note: TrackerNote, workflow: TrackerWorkflowChoice? = nil)
     /// A note of the helper's own at the end of item `number`'s feed: what
     /// a task made of another project's offer hears when the decision there
     /// was refused (codex review of task 167, P3-2). No route makes it.
@@ -502,20 +533,34 @@ enum TrackerChange: Equatable, Sendable {
     /// The owner's «Make a copy for the project»: `text`, the workflow that
     /// applies now, as `.tracker/workflow.md`, never over a file or a link
     /// there (`workflowExists`). `extends` says `text` is a new addition for
-    /// the project to write its own paragraphs in.
-    case copyWorkflow(text: String, extends: Bool = false)
+    /// the project to write its own paragraphs in. `icon`, the icon of its
+    /// own the copy's task heading names, goes into `.tracker/types/` in the
+    /// same commit while its place is free (task 424); else the copy goes
+    /// without it.
+    case copyWorkflow(text: String, extends: Bool = false, icon: TrackerFileWrite? = nil)
     /// The owner's «Replace with the standard»: `text` over
     /// `.tracker/workflow.md`; a link in its place is refused.
     case replaceWorkflow(text: String)
     /// The owner's «Back to the shared one»: `.tracker/workflow.md` deleted.
     case forgetWorkflow
-    /// The owner's press on a stage's notes (task 103): `.tracker/workflow.md`
-    /// written as `text` while it is still `was` byte for byte (nil: there
-    /// is none), else `workflowChanged`; a link in its place is refused.
-    /// `was` holds the bytes the text was made from, a byte order mark
-    /// included (review of task 162). `stage`, `task` and `action` say what
-    /// for, in the commit.
-    case noteStage(stage: String, task: Int, action: TrackerWorkflowNotes.Action, was: Data?, text: String)
+    /// The owner's press on a stage's notes (task 103): the workflow file
+    /// `file`, relative to `.tracker/` — `workflow.md` or a type's
+    /// `types/<key>.md` (task 424) — written as `text` while it is still
+    /// `was` byte for byte (nil: there is none), else `workflowChanged`; a
+    /// link in its place is refused. `was` holds the bytes the text was
+    /// made from, a byte order mark included (review of task 162). `stage`,
+    /// `task` and `action` say what for, in the commit.
+    case noteStage(
+        stage: String, task: Int, action: TrackerWorkflowNotes.Action, was: Data?, text: String,
+        file: String = "workflow.md")
+    /// The owner's «New type…» ([made]) or «Sign and colour…» of the type
+    /// [key] (task 424, step 8 of
+    /// `docs/records/2026-12-21-types-in-own-files-plan.md`): each file of
+    /// [writes] written while it is still `was` byte for byte, and each of
+    /// [removals] deleted while it is still `was`, in one commit, or none of
+    /// them: a file changed since is `workflowChanged`, a link in a place
+    /// is refused, and what was written before a refusal is put back.
+    case typeFiles(key: TrackerTypeKey, made: Bool, writes: [TrackerFileWrite], removals: [TrackerFileRemoval])
     /// The owner's «New release…»: a release named `title`, its folder
     /// slugged from it, never the next one. Refused with releases off
     /// (`releasesOff`); `workflow` says whether they are, nil the standard.
@@ -527,7 +572,8 @@ enum TrackerChange: Equatable, Sendable {
     /// its acceptance. Refused with releases off, as `newRelease`. A
     /// session's `move_task {release}` names it [by] (task 419).
     case moveToRelease(
-        number: Int, release: TrackerReleaseTarget, workflow: TrackerWorkflowChoice? = nil, by: TrackerAgent? = nil)
+        number: Int, release: TrackerReleaseTarget, workflow: TrackerWorkflowChoice? = nil, by: TrackerAgent? = nil,
+        from: Int? = nil, add: Bool = false)
     /// The owner's «Found in release ▾» of a task: a closed release of the
     /// archive index, or nil for none. Refused with releases off, as
     /// `newRelease`: the window hides it then.
@@ -637,7 +683,7 @@ extension TrackerChange {
         case let .reopenRoutine(key): "Reopen routine @\(key)"
         case let .forgetRoutine(key): "Forget routine @\(key)"
         case let .routine(key, change): "@\(key) \(change.summary)"
-        case let .addTask(_, title, _, _, _, _, _, _): "Add task: \(title)"
+        case let .addTask(_, title, _, _, _, _, _, _, _): "Add task: \(title)"
         case let .addEpic(title, _, _, _): "Add epic: \(title)"
         case let .edit(number, _, _): "Edit #\(number)"
         case let .setStatus(number, status, _, _): "#\(number) is \(status.rawValue)"
@@ -656,7 +702,7 @@ extension TrackerChange {
         case let .reply(number, _, _, _, _, _, _, _): "Reply on #\(number)"
         case let .setMode(number, mode, _): "#\(number) works \(mode.rawValue)"
         case let .setTags(number, _): "Tags of #\(number)"
-        case let .setType(number, _): "Type of #\(number)"
+        case let .setType(number, _, _): "Type of #\(number)"
         case let .letGo(epic): "Release #\(epic)"
         case .releaseHolder: "Release a removed session's items"
         case let .remove(number, withTasks, _):
@@ -678,7 +724,7 @@ extension TrackerChange {
         case let .returnToStage(number, stage, _, _): "#\(number) returned to stage \(stage)"
         case .stageClock: "Stages' clocks"
         case let .stageLimit(number, stage, _, action, _): "Stage \(stage) of #\(number): \(action.rawValue)"
-        case let .agentAddTask(_, title, _, _, _, _, _, _, from, _, _, _):
+        case let .agentAddTask(_, title, _, _, _, _, _, _, from, _, _, _, _):
             from == nil ? "Add task by a session: \(title)" : "Add task by a session of another project: \(title)"
         case let .agentAddRoutine(title, _, _, _, _, _, _, _): "Add routine by a session: \(title)"
         case let .agentUndefer(number, _, _, _): "#\(number) back into the plan by a session"
@@ -687,33 +733,38 @@ extension TrackerChange {
             review.noRound != nil
                 ? "No round of review of #\(number) by a session"
                 : "Findings of #\(number), round \(review.round ?? 0), decided by a session"
-        case let .decideOffer(number, offer, decision, _, _):
+        case let .decideOffer(number, offer, decision, _, _, _):
             "Offer \(offer) of #\(number) decided: \(decision.rawValue)"
-        case let .agentDecideOffer(number, _, offer, _, _, _):
+        case let .agentDecideOffer(number, _, offer, _, _, _, _):
             "Offer \(offer) of #\(number) decided: task, on the owner's word to a session"
         case let .agentAsk(number, _, question, _, _): "Question on #\(number) by a session: \(question.title)"
         case let .answerQuestion(number, offer, _): "Question \(offer) of #\(number) answered"
         case let .agentEndQuestion(number, _, offer, _, _): "Question \(offer) of #\(number) ended by a session"
-        case let .offeredTask(title, _, _): "Add task from an offer: \(title)"
+        case let .offeredTask(title, _, _, _): "Add task from an offer: \(title)"
         case let .helperNote(number, _): "Helper's note on #\(number)"
         case let .agentAddEpic(title, _, _, _): "Add epic by a session: \(title)"
         case let .agentPlace(number, _, _, _): "Move #\(number) by a session"
         case let .agentEditRequest(number, _, _, _, _): "Edit the request of #\(number) by a session"
         case let .putFile(number, _, name, _, _): "File \(name) on #\(number)"
-        case let .copyWorkflow(_, extends):
+        case let .copyWorkflow(_, extends, _):
             extends ? "Extend the workflow in the project" : "Copy the workflow into the project"
         case .replaceWorkflow: "Replace the project's workflow with the standard"
         case .forgetWorkflow: "Forget the project's workflow"
-        case let .noteStage(stage, task, .add, _, _): "Rule of stage \(stage) from #\(task)"
-        case let .noteStage(stage, task, .drop, _, _): "Drop the rule of stage \(stage) from #\(task)"
-        case let .noteStage(stage, task, .dismiss, _, _): "Let go the return of #\(task) to stage \(stage)"
+        case let .noteStage(stage, task, .add, _, _, _): "Rule of stage \(stage) from #\(task)"
+        case let .noteStage(stage, task, .drop, _, _, _): "Drop the rule of stage \(stage) from #\(task)"
+        case let .noteStage(stage, task, .dismiss, _, _, _): "Let go the return of #\(task) to stage \(stage)"
+        case let .typeFiles(key, true, _, _): "New type \(key)"
+        case let .typeFiles(key, false, _, _): "Sign and colour of type \(key)"
         case let .newRelease(title, _, nil): "New release: \(title)"
         case let .newRelease(title, _, _?): "New release by a session: \(title)"
-        case let .moveToRelease(number, .number(release), _, by):
-            "Move #\(number) to release \(release)" + (by == nil ? "" : " by a session")
-        case let .moveToRelease(number, .next, _, _): "Move #\(number) to the next release"
-        case let .moveToRelease(number, .none, _, by):
-            "Take #\(number) out of its release" + (by == nil ? "" : " by a session")
+        case let .moveToRelease(number, .number(release), _, by, _, add):
+            (add ? "Add #\(number) to release \(release)" : "Move #\(number) to release \(release)")
+                + (by == nil ? "" : " by a session")
+        case let .moveToRelease(number, .next, _, _, _, add):
+            add ? "Add #\(number) to the next release" : "Move #\(number) to the next release"
+        case let .moveToRelease(number, .none, _, by, from, _):
+            "Take #\(number) out of " + (from.map { "release \($0)" } ?? "its release")
+                + (by == nil ? "" : " by a session")
         case let .setFoundIn(number, release?, _): "#\(number) found in release \(release)"
         case let .setFoundIn(number, nil, _): "#\(number) found in no release"
         case let .retitleRelease(number, title, _): "Release #\(number) is \(title)"
@@ -859,8 +910,28 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// it back in the plan or closes it (task 76). `tracker_bad_status`.
     case deferredStatus(Int)
     /// A task keeps a kind once it has one: nothing takes it away (the
-    /// owner, 2026-12-04, task 82). `tracker_bad_type`.
-    case badType(Int)
+    /// owner, 2026-12-04, task 82), and it is one of the project's list
+    /// that applies, [offered] (task 424): [key] nil is the type taken
+    /// away, [number] nil a new task's. `tracker_bad_type`.
+    case badType(Int?, key: TrackerTypeKey?, offered: [TrackerTypeKey])
+    /// The type of task [number], [key] (nil none), goes by no stages in
+    /// the project: no file gives it, or its file does not apply, [why]
+    /// (task 424). `tracker_type_unknown`.
+    case typeUnknown(Int, key: TrackerTypeKey?, why: String)
+    /// No type of the project's list applies, [why], so no task is added
+    /// (task 424). `tracker_no_type`.
+    case noType(String)
+    /// The owner's «New type…» names a type the project has already, its
+    /// key [key] (step 8 of
+    /// `docs/records/2026-12-21-types-in-own-files-plan.md`).
+    /// `tracker_type_exists`.
+    case typeExists(TrackerTypeKey)
+    /// A new type's name does not do, or gives no key, [why].
+    /// `tracker_bad_type_name`.
+    case badTypeName(String)
+    /// The file picked to be a type's icon is not copied in, [why].
+    /// `tracker_bad_icon`.
+    case badIcon(String)
     case busy(Int)
     /// Two live folders carry the number.
     case duplicate(Int)
@@ -1076,6 +1147,12 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case releasesOff(Int)
     /// A closed release takes no task and lets none of its own go.
     case releaseClosed(Int)
+    /// Task (the first) is in more than one release, these (task 420): a
+    /// move or a taking out of it says which one it leaves (`from`).
+    case releaseAmbiguous(Int, [Int])
+    /// Task (the first) is in closed release (the second), which keeps it
+    /// (task 420): it goes into another one beside it, by `add`.
+    case releaseShipped(Int, Int)
     /// Release (the first) still has these tasks not done: it is not
     /// accepted, published or closed with them.
     case releaseUnfinished(Int, [Int])
@@ -1171,6 +1248,11 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .isAnEpic: "tracker_no_such_item"
         case .badStatus, .deferredStatus, .waitingStatus: "tracker_bad_status"
         case .badType: "tracker_bad_type"
+        case .typeUnknown: "tracker_type_unknown"
+        case .noType: "tracker_no_type"
+        case .typeExists: "tracker_type_exists"
+        case .badTypeName: "tracker_bad_type_name"
+        case .badIcon: "tracker_bad_icon"
         case .busy: "tracker_busy"
         case .duplicate: "tracker_duplicate"
         case .notAnImage: "tracker_not_an_image"
@@ -1241,7 +1323,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .stageNotesFull: "tracker_stage_notes_full"
         case .badNote: "tracker_bad_note"
         case .releasesOff: "tracker_releases_off"
-        case .releaseClosed: "tracker_closed"
+        case .releaseClosed, .releaseShipped: "tracker_closed"
+        case .releaseAmbiguous: "tracker_release_ambiguous"
         case .releaseUnfinished: "tracker_release_unfinished"
         case .releaseChanged, .releaseCompositionDiffers: "tracker_release_changed"
         case .releaseHasTasks: "tracker_release_has_tasks"
@@ -1437,8 +1520,27 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .deferredStatus(number):
             "Task \(number) is deferred: it goes back into the plan (open) or closes (done or dropped), "
                 + "nothing else."
-        case let .badType(number):
-            "Task \(number) keeps a type: feature, bug or tech debt."
+        case let .badType(number, key, offered):
+            Self.badTypeMessage(number, key: key, offered: offered)
+        case let .typeUnknown(number, key?, why):
+            "Task \(number) is of type \(key), and no stages go with it here: \(Self.clause(why)). "
+                + "Change its type with set_type, or bring the type's file back."
+        case let .typeUnknown(number, nil, why):
+            "Task \(number) has no type, and the project has no type that applies: \(Self.clause(why)). "
+                + "Fix the list types of the task heading in .tracker/workflow.md or the type's file in "
+                + ".tracker/types."
+        case let .noType(why):
+            "No type of the project's applies, so no task is added: \(Self.clause(why)). Fix the list types "
+                + "of the task heading in .tracker/workflow.md or the type's file in .tracker/types."
+        case let .typeExists(key):
+            "The project has a type \(key) already, and its key is made of the name. Give the new type "
+                + "another name, or open the type's file."
+        case let .badTypeName(why):
+            "\(Self.clause(why)). A type's key is made of its name: Latin letters, Cyrillic, digits and "
+                + "dashes, up to \(TrackerTypeKey.longest) characters, and not none."
+        case let .badIcon(why):
+            "\(Self.clause(why)). Nothing was written: pick an SVG, or a PNG with transparency, of up to "
+                + "\(TrackerTypeIcon.largest) bytes."
         case let .busy(number):
             "saqlume is writing into the folder of item \(number). Try again in a moment."
         case let .duplicate(number):
@@ -1759,7 +1861,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .workflowWriteFailed(reason):
             "saqlume could not change the workflow file: \(reason)."
         case let .workflowBroken(reason):
-            "The project's workflow file does not take a note: \(reason). Fix the file first."
+            "The project's workflow file does not take the change: \(reason). Fix the file first."
         case .workflowChanged:
             "The project's workflow file changed since it was shown. Look at it again."
         case let .stageNotesFull(key):
@@ -1778,6 +1880,13 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .releaseClosed(number):
             "Release \(number) is closed: it keeps what it shipped and takes nothing more. "
                 + "Choose an open release."
+        case let .releaseAmbiguous(number, releases):
+            "Task \(number) is in more than one release: "
+                + releases.map { "#\($0)" }.joined(separator: ", ")
+                + ". Say which one it leaves with from, or add it to another one beside them with add: true."
+        case let .releaseShipped(number, release):
+            "Release \(release) is closed: it keeps task \(number), which it shipped. To put the task into "
+                + "another release too, move it there with add: true."
         case let .releaseUnfinished(number, tasks):
             "Release \(number) still has \(tasks.count == 1 ? "a task" : "tasks") not done: "
                 + tasks.map { "#\($0)" }.joined(separator: ", ")
@@ -1895,7 +2004,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
 actor TrackerDesk {
     static let log = Logger(subsystem: "com.saqlume.Saqlume.helper", category: "tracker-history")
     static let orderStep = 1024
-    static let largestImage = 20 * 1024 * 1024
+    static let largestImage = PictureFile.largest
     /// How long a closed item keeps the links of its old names.
     static let aliasLifetime: TimeInterval = 24 * 60 * 60
 
@@ -1977,7 +2086,9 @@ actor TrackerDesk {
         /// loses its row (the folder).
         var beforeReopenIndex: (@Sendable (isolated TrackerDesk, String) -> Void)? = nil
         /// After a note's workflow file was found as it was read, before
-        /// the new one takes its place (the file's path).
+        /// the new one takes its place (the file's path); so too before the
+        /// files of a new type or a new look of one are written (the path of
+        /// the first).
         var beforeWorkflowNote: (@Sendable (isolated TrackerDesk, String) -> Void)? = nil
         /// In place of `TrackerWorkflowFiles.swapPlaces` for a note's file:
         /// a test steps in around the swap, or fails it.
@@ -2844,14 +2955,15 @@ actor TrackerDesk {
         case let .agentSetEdit(key, by, edit, decision, quote, heard):
             try agentSetEdit(key: key, by: by, edit: edit, decision: decision, quote: quote, heard: heard)
             return true
-        case let .addTask(epic, title, body, after, slug, tags, type, deferred):
+        case let .addTask(epic, title, body, after, slug, tags, type, deferred, workflow):
+            let type = try Self.newTaskType(type, in: workflow)
             let number = try freshNumber()
             let parent = try parentFolder(epic: epic)
             let place = try placement(in: siblings(epic: epic), after: after, atEnd: true)
             try renumber(place.renumber)
             _ = try makeItem(
                 number: number, title: title, body: body, parent: parent,
-                order: place.order, kind: .task, slug: slug, tags: tags, type: type ?? .feature,
+                order: place.order, kind: .task, slug: slug, tags: tags, type: type,
                 deferred: deferred)
             return true
         case let .addEpic(title, body, after, slug):
@@ -2891,8 +3003,8 @@ actor TrackerDesk {
             return try place(number: number, epic: epic, after: after)
         case let .renameFolder(number, slug):
             return try renameFolder(number: number, slug: slug)
-        case let .importTodo(epics, tasks):
-            try importTodo(epics: epics, tasks: tasks)
+        case let .importTodo(epics, tasks, workflow):
+            try importTodo(epics: epics, tasks: tasks, workflow: workflow)
             return !epics.isEmpty || !tasks.isEmpty
         case let .fillArchive(workflow):
             return try fillOldArchiveRows(workflow: workflow) > 0
@@ -2900,8 +3012,8 @@ actor TrackerDesk {
             return try markRead(number: number, entries: entries)
         case let .setMode(number, mode, workflow):
             return try setMode(number: number, mode: mode, workflow: workflow)
-        case let .setType(number, type):
-            return try setType(number: number, type: type)
+        case let .setType(number, type, workflow):
+            return try setType(number: number, type: type, workflow: workflow)
         case let .setTags(number, tags):
             return try setTags(number: number, tags: tags)
         case let .letGo(epic):
@@ -2971,7 +3083,7 @@ actor TrackerDesk {
         case let .returnToStage(number, stage, text, workflow):
             try returnToStage(number: number, stage: stage, text: text, workflow: workflow)
             return true
-        case let .agentAddTask(epic, title, body, slug, type, tags, deferred, by, from, quote, heard, routine):
+        case let .agentAddTask(epic, title, body, slug, type, tags, deferred, by, from, quote, heard, routine, workflow):
             // Only the session of a run going on adds a task for its
             // periodic task, and only open, here.
             if let routine {
@@ -2991,6 +3103,7 @@ actor TrackerDesk {
                 guard let quoted = Self.quoted(quote, in: words) else { throw TrackerRefusal.ownerWord }
                 said = quoted
             }
+            let type = try Self.newTaskType(type, in: workflow)
             let number = try freshNumber()
             let parent = try parentFolder(epic: epic)
             let place = try placement(in: siblings(epic: epic), after: nil, atEnd: true)
@@ -2999,7 +3112,7 @@ actor TrackerDesk {
                 number: number, title: title, body: body, parent: parent, order: place.order,
                 kind: .task,
                 firstNote: .added(by: by.name, from: from, said: said),
-                slug: slug, tags: tags, type: type ?? .feature, deferred: deferred || from != nil,
+                slug: slug, tags: tags, type: type, deferred: deferred || from != nil,
                 addedBy: from == nil ? nil : by.holder,
                 fields: routine.map { [("routine", $0.value)] } ?? [])
             return true
@@ -3022,12 +3135,14 @@ actor TrackerDesk {
         case let .agentReview(number, by, review, workflow, expecting):
             try agentReview(number: number, by: by, review: review, workflow: workflow, expecting: expecting)
             return true
-        case let .decideOffer(number, offer, decision, task, project):
-            try decideOffer(number: number, offer: offer, decision: decision, task: task, project: project)
+        case let .decideOffer(number, offer, decision, task, project, workflow):
+            try decideOffer(
+                number: number, offer: offer, decision: decision, task: task, project: project, workflow: workflow)
             return true
-        case let .agentDecideOffer(number, by, offer, task, quote, expecting):
+        case let .agentDecideOffer(number, by, offer, task, quote, expecting, workflow):
             try agentDecideOffer(
-                number: number, by: by, offer: offer, task: task, quote: quote, expecting: expecting)
+                number: number, by: by, offer: offer, task: task, quote: quote, expecting: expecting,
+                workflow: workflow)
             return true
         case let .agentAsk(number, by, question, optional, expecting):
             try agentAsk(number: number, by: by, question: question, optional: optional, expecting: expecting)
@@ -3038,13 +3153,14 @@ actor TrackerDesk {
         case let .agentEndQuestion(number, by, offer, end, expecting):
             try agentEndQuestion(number: number, by: by, offer: offer, end: end, expecting: expecting)
             return true
-        case let .offeredTask(title, body, note):
+        case let .offeredTask(title, body, note, workflow):
+            let type = try Self.newTaskType(nil, in: workflow)
             let number = try freshNumber()
             let place = try placement(in: siblings(epic: nil), after: nil, atEnd: true)
             try renumber(place.renumber)
             _ = try makeItem(
                 number: number, title: title, body: body, parent: "", order: place.order, kind: .task,
-                firstNote: note, type: .feature, deferred: true)
+                firstNote: note, type: type, deferred: true)
             return true
         case let .helperNote(number, note):
             let item = try item(number)
@@ -3071,17 +3187,28 @@ actor TrackerDesk {
         // Written on the actor, and the index read again by `apply` before
         // the commit: the desk's own write is never "Changed outside
         // saqlume" (coupling after the archive, ruling 16).
-        case let .copyWorkflow(text, _):
-            try writing(into: "") { try TrackerWorkflowFiles.create(text, at: absolute(Self.workflowFile)) }
+        case let .copyWorkflow(text, _, icon):
+            try writing(into: "") {
+                try TrackerWorkflowFiles.create(text, at: absolute(Self.workflowFile))
+                guard let icon else { return }
+                do {
+                    try writeTypeFiles([icon], [])
+                } catch {
+                    // Its place taken meanwhile, or none for it: the copy
+                    // draws the default sign, as it did with no icon.
+                    Self.log.error(
+                        "The copy's icon was not written: \(String(describing: error), privacy: .public)")
+                }
+            }
             return true
         case let .replaceWorkflow(text):
             try writing(into: "") { try TrackerWorkflowFiles.replace(text, at: absolute(Self.workflowFile)) }
             return true
         case .forgetWorkflow:
             return try writing(into: "") { try TrackerWorkflowFiles.remove(at: absolute(Self.workflowFile)) }
-        case let .noteStage(_, _, _, was, text):
+        case let .noteStage(_, _, _, was, text, file):
             try writing(into: "") {
-                let path = absolute(Self.workflowFile)
+                let path = absolute(file)
                 try TrackerWorkflowFiles.refuseALink(at: path)
                 guard FileManager.default.contents(atPath: path) == was else {
                     throw TrackerRefusal.workflowChanged
@@ -3103,11 +3230,15 @@ actor TrackerDesk {
                 }
             }
             return true
+        case let .typeFiles(_, _, writes, removals):
+            try writing(into: "") { try writeTypeFiles(writes, removals) }
+            return true
         case let .newRelease(title, workflow, by):
             try newRelease(title: title, workflow: workflow, by: by)
             return true
-        case let .moveToRelease(number, release, workflow, by):
-            return try moveToRelease(number: number, to: release, workflow: workflow, by: by?.name)
+        case let .moveToRelease(number, release, workflow, by, from, add):
+            return try moveToRelease(
+                number: number, to: release, from: from, add: add, workflow: workflow, by: by?.name)
         case let .setFoundIn(number, release, workflow):
             return try setFoundIn(number: number, release: release, workflow: workflow)
         case let .retitleRelease(number, title, workflow):
@@ -3117,6 +3248,70 @@ actor TrackerDesk {
 
     /// The project's own workflow, relative to `.tracker/`.
     static let workflowFile = "workflow.md"
+
+    /// The files of `.typeFiles`: every place looked at before any is
+    /// written, so a file changed since the change was made of it leaves
+    /// all as they are; then each written or deleted, the writes in their
+    /// order, and on a refusal on the way the ones done put back as they
+    /// were. A write over a file goes as a note's does: what an editor saved
+    /// meanwhile is put back and refuses it (`replace(expecting:)`).
+    private func writeTypeFiles(_ writes: [TrackerFileWrite], _ removals: [TrackerFileRemoval]) throws {
+        // The folder of types a link would lead the writes out of `.tracker/`.
+        try TrackerWorkflowFiles.refuseALink(at: absolute(TrackerScan.typesFolder))
+        for write in writes {
+            let path = absolute(write.file)
+            try TrackerWorkflowFiles.refuseALink(at: path)
+            if let was = write.was {
+                guard TrackerWorkflowFiles.holds(path, was) else { throw TrackerRefusal.workflowChanged }
+            } else if exists(path) {
+                throw TrackerRefusal.workflowChanged
+            }
+        }
+        for removal in removals {
+            let path = absolute(removal.file)
+            try TrackerWorkflowFiles.refuseALink(at: path)
+            guard TrackerWorkflowFiles.holds(path, removal.was) else { throw TrackerRefusal.workflowChanged }
+        }
+        if let first = writes.first { hooks.beforeWorkflowNote?(self, absolute(first.file)) }
+        var done: [(path: String, was: Data?)] = []
+        do {
+            for write in writes {
+                let path = absolute(write.file)
+                if let was = write.was {
+                    try TrackerWorkflowFiles.replace(
+                        write.bytes, at: path, expecting: was,
+                        swap: hooks.workflowSwap ?? TrackerWorkflowFiles.swapPlaces)
+                } else {
+                    do {
+                        try TrackerWorkflowFiles.create(write.bytes, at: path)
+                    } catch TrackerRefusal.workflowExists {
+                        throw TrackerRefusal.workflowChanged
+                    }
+                }
+                done.append((path, write.was))
+            }
+            for removal in removals {
+                let path = absolute(removal.file)
+                guard TrackerWorkflowFiles.holds(path, removal.was) else { throw TrackerRefusal.workflowChanged }
+                try TrackerWorkflowFiles.remove(at: path)
+                done.append((path, removal.was))
+            }
+        } catch {
+            for (path, was) in done.reversed() {
+                do {
+                    if let was {
+                        try TrackerWorkflowFiles.replace(was, at: path)
+                    } else {
+                        try TrackerWorkflowFiles.remove(at: path)
+                    }
+                } catch let undo {
+                    Self.log.error(
+                        "A type's file was not put back: \(String(describing: undo), privacy: .public)")
+                }
+            }
+            throw error
+        }
+    }
 
     /// The folder with an empty `notes.md`, `.last-number` at zero and an
     /// empty archive index, in a history of its own from the first commit.
@@ -3248,7 +3443,7 @@ actor TrackerDesk {
         // The tasks this change makes done, for the next release; the open
         // release a dropped task leaves.
         var gathering: [Int] = []
-        var left: Int?
+        var left: [Int] = []
         if item.isEpic {
             switch status {
             case .done:
@@ -3272,11 +3467,9 @@ actor TrackerDesk {
             if status == .done, doc.status != .done { gathering = [number] }
             // Dropped does not go into a release: it leaves an open one,
             // releases on or off (the model's Drop).
-            if status == .dropped, doc.status != .dropped, let release = doc.release,
-                openRelease(release) != nil
-            {
-                changed.header.removeAll { $0.key == "release" }
-                left = release
+            if status == .dropped, doc.status != .dropped {
+                left = doc.releases.filter { openRelease($0) != nil }
+                if !left.isEmpty { changed.setReleases(doc.releases.filter { openRelease($0) == nil }) }
             }
             if closing, doc.status != status {
                 notes.append(status == .done ? .closedByOwner : .droppedByOwner)
@@ -3360,7 +3553,7 @@ actor TrackerDesk {
         try commit(out, file: file, folder: item.folder)
         // Gathered before the archive takes the items away.
         lastEvents = events
-        if let left { try withdrawAcceptance(release: left, moved: number, cause: .dropped) }
+        for release in left { try withdrawAcceptance(release: release, moved: number, cause: .dropped) }
         // Into the next release before the archive's snapshot, which holds
         // the release with them.
         if !gathering.isEmpty, releasesOn(workflow) { try assignToNext(gathering) }
@@ -3781,6 +3974,9 @@ actor TrackerDesk {
         let mayHand =
             isHeld(held, by: by) || (isHeld(epicDoc(of: item)?.held, by: by) && (held == nil || held == expecting))
         guard mayHand, doc.status == .working || doc.status == .review else { throw TrackerRefusal.notHeld(number) }
+        if Self.cycle(of: .task, type: doc.taskType, in: workflow) == nil {
+            throw Self.typeUnknown(number, type: doc.taskType, in: workflow)
+        }
         if review.hasVerdicts { throw TrackerRefusal.reviewByApp(number) }
         var changed = doc
         let note: TrackerNote
@@ -3869,7 +4065,7 @@ actor TrackerDesk {
     /// note (`trackerNote`, `delivered`; task 181).
     private func decideOffer(
         number: Int, offer: Int, decision: TrackerOfferState, task: Int?, project: String?,
-        onWord word: TrackerNote? = nil
+        workflow: TrackerWorkflowChoice? = nil, onWord word: TrackerNote? = nil
     ) throws {
         let item = try item(number)
         guard TrackerOfferState.decisions.contains(decision) else { throw TrackerRefusal.stageStale(number) }
@@ -3878,13 +4074,14 @@ actor TrackerDesk {
         if decision == .task, task == nil {
             // Another project's task is the helper's to make there first.
             guard found.project == nil else { throw TrackerRefusal.stageStale(number) }
+            let type = try Self.newTaskType(nil, in: workflow)
             let made = try freshNumber()
             let place = try placement(in: siblings(epic: nil), after: nil, atEnd: true)
             try renumber(place.renumber)
             _ = try makeItem(
                 number: made, title: found.title, body: found.taskBody(language()), parent: "", order: place.order,
                 kind: .task,
-                firstNote: .addedFromOffer(offer, of: number), type: .feature, deferred: true)
+                firstNote: .addedFromOffer(offer, of: number), type: type, deferred: true)
             decided.task = made
         }
         // Read again: the new task's place may have moved this one's order.
@@ -3912,7 +4109,8 @@ actor TrackerDesk {
     /// of another project's task leaves to the owner's press
     /// (`offerElsewhere`).
     private func agentDecideOffer(
-        number: Int, by: TrackerAgent, offer: Int, task: Int?, quote: String?, expecting: TrackerHeld?
+        number: Int, by: TrackerAgent, offer: Int, task: Int?, quote: String?, expecting: TrackerHeld?,
+        workflow: TrackerWorkflowChoice?
     ) throws {
         let item = try item(number)
         guard !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
@@ -3932,7 +4130,7 @@ actor TrackerDesk {
         // The owner sees what the session took for their word, as a done on
         // it says (the review of task 204, round 1).
         try decideOffer(
-            number: number, offer: offer, decision: .task, task: task, project: nil,
+            number: number, offer: offer, decision: .task, task: task, project: nil, workflow: workflow,
             onWord: .offerDecidedOnWord(offer, by: by.name, said: quoted))
     }
 
@@ -4889,6 +5087,12 @@ actor TrackerDesk {
         }
         let isTask = !item.isEpic && !item.isRelease
         let cycle = cycle(of: item, in: workflow)
+        // A task whose type goes by no stages here is not taken, handed
+        // over or closed by a session (task 424): its file first. Letting
+        // go of it goes by no stage: its session lets it go.
+        if isTask, cycle == nil, status != .open {
+            throw Self.typeUnknown(number, type: item.type, in: workflow ?? Self.standardWorkflow)
+        }
         var ownersQuote: String?
         if item.isEpic {
             // An epic's status comes from its tasks: a session leads it, lets
@@ -5908,7 +6112,8 @@ actor TrackerDesk {
         // The type as the header has it now: set_type changes it at any
         // moment, and the task goes by the new type's stages at once.
         guard let cycle = Self.cycle(of: kind, type: doc.taskType, in: workflow) else {
-            throw TrackerRefusal.noSuchStage(number, key)
+            throw isTask
+                ? Self.typeUnknown(number, type: doc.taskType, in: workflow) : TrackerRefusal.noSuchStage(number, key)
         }
         let before = TrackerStageRules.state(of: doc)
         // Before the limits of the stages, which may write a stop into the
@@ -7307,6 +7512,9 @@ actor TrackerDesk {
         // session's call answered, still waits for their acceptance of the
         // gate there (task 231, Б1, and its first review, finding 8).
         let resumedOnIt = isTask && Self.resumedOnGate(doc, key) != nil
+        if isTask, cycle(of: item, in: workflow) == nil {
+            throw Self.typeUnknown(number, type: item.type, in: workflow ?? Self.standardWorkflow)
+        }
         // A task waiting on a stage its cycle lacks (its type took the stage
         // out, task 104, or the file changed) is accepted as at an
         // intermediate gate: the last stage is in every cycle. Refused, the
@@ -7471,7 +7679,9 @@ actor TrackerDesk {
             }
         }
         guard let cycle = cycle(of: item, in: workflow) else {
-            throw TrackerRefusal.noSuchStage(number, key)
+            throw isTask
+                ? Self.typeUnknown(number, type: item.type, in: workflow ?? Self.standardWorkflow)
+                : TrackerRefusal.noSuchStage(number, key)
         }
         let before = TrackerStageRules.state(of: doc)
         let after = try Self.ruled(
@@ -7670,11 +7880,84 @@ actor TrackerDesk {
         cycle(of: kind(of: item), type: item.type, in: workflow)
     }
 
-    /// The cycle of [kind] in [workflow], a task's by [type].
+    /// The cycle of [kind] in [workflow], a task's by [type] (task 424): its
+    /// type's as the project has it, its variant taken; none for a type the
+    /// project has not or one that does not apply. A task with no type goes
+    /// by the feature's whole cycle when the feature is on the list and
+    /// applies, else by the first type of the list that applies, else by
+    /// none. A task with no cycle is refused what goes by stages
+    /// (`typeUnknown`).
     static func cycle(
         of kind: TrackerCycleKind, type: TrackerTaskType?, in workflow: TrackerWorkflowChoice
     ) -> TrackerCycle? {
-        workflow.workflow.cycles[kind].map { kind == .task ? $0.variant(for: type) : $0 }
+        guard kind == .task else { return workflow.workflow.cycles[kind] }
+        if let type { return workflow.type(type)?.cycle }
+        if workflow.type(.feature)?.offered == true, let feature = workflow.workflow.cycles[.task] { return feature }
+        return workflow.types.first { $0.offered }?.cycle
+    }
+
+    /// The type a task of [type] goes by in [workflow], as
+    /// `cycle(of:type:in:)` picks its cycle: its own, or for a task with no
+    /// type the feature or the first type of the list that applies; nil for
+    /// a type the project has not, or none to go by. Its intro follows the
+    /// workflow's first thing (step 7b of
+    /// `docs/records/2026-12-21-types-in-own-files-plan.md`).
+    static func typeChoice(of type: TrackerTaskType?, in workflow: TrackerWorkflowChoice) -> TrackerTypeChoice? {
+        if let type { return workflow.type(type) }
+        if workflow.type(.feature)?.offered == true, workflow.workflow.cycles[.task] != nil {
+            return workflow.type(.feature)
+        }
+        return workflow.types.first { $0.offered }
+    }
+
+    /// The refusal of a stage's change of task [number] of [type], which goes
+    /// by no cycle in [workflow] (`cycle(of:type:in:)`): what the project
+    /// has of the type, or of its list for a task with none.
+    static func typeUnknown(
+        _ number: Int, type: TrackerTaskType?, in workflow: TrackerWorkflowChoice
+    ) -> TrackerRefusal {
+        guard let type else { return .typeUnknown(number, key: nil, why: noTypeWhy(workflow)) }
+        let why = workflow.type(type).map { $0.problem ?? "it does not apply" } ?? "the project has no such type"
+        return .typeUnknown(number, key: type, why: why)
+    }
+
+    /// The types of [workflow]'s list that apply, in its order: those a
+    /// task may be given (task 424).
+    static func offeredTypes(_ workflow: TrackerWorkflowChoice) -> [TrackerTypeKey] {
+        workflow.types.filter(\.offered).map(\.key)
+    }
+
+    /// Why no type of [workflow]'s list applies: each key of it with the
+    /// problem of its type.
+    static func noTypeWhy(_ workflow: TrackerWorkflowChoice) -> String {
+        guard !workflow.offered.isEmpty else { return "its list of types names none" }
+        return workflow.offered.map { key in
+            "\(key.rawValue): \(workflow.type(key)?.problem ?? TrackerTypeBuild.noFile(key))"
+        }.joined(separator: "; ")
+    }
+
+    /// Refuses [type] for task [number], or a new task with nil, unless it
+    /// is a type of [workflow]'s list that applies.
+    static func requireOffered(_ type: TrackerTaskType, number: Int?, in workflow: TrackerWorkflowChoice) throws {
+        guard workflow.type(type)?.offered != true else { return }
+        let offered = offeredTypes(workflow)
+        guard !offered.isEmpty else { throw TrackerRefusal.noType(noTypeWhy(workflow)) }
+        throw TrackerRefusal.badType(number, key: type, offered: offered)
+    }
+
+    /// The type a new task gets in [workflow], nil the standard (task 424):
+    /// [asked] when it is one of its list that applies, none asked the
+    /// first such; `badType` or `noType` before anything is written.
+    static func newTaskType(_ asked: TrackerTaskType?, in workflow: TrackerWorkflowChoice?) throws -> TrackerTaskType {
+        let chosen = workflow ?? standardWorkflow
+        if let asked {
+            try requireOffered(asked, number: nil, in: chosen)
+            return asked
+        }
+        guard let first = chosen.types.first(where: \.offered)?.key else {
+            throw TrackerRefusal.noType(noTypeWhy(chosen))
+        }
+        return first
     }
 
     /// The kind of cycle [item] goes by.
@@ -8037,15 +8320,19 @@ actor TrackerDesk {
         return true
     }
 
-    /// As `setTags`: a task's only. A type the helper does not know (`idea`
-    /// by hand) reads as none, so taking the type away leaves it written.
-    private func setType(number: Int, type: TrackerTaskType?) throws -> Bool {
+    /// As `setTags`: a task's only. A type is one of [workflow]'s list that
+    /// applies (task 424); the one the task has already writes nothing, off
+    /// the list too. A word off the key rule by hand reads as none, so
+    /// taking the type away leaves it written.
+    private func setType(number: Int, type: TrackerTaskType?, workflow: TrackerWorkflowChoice?) throws -> Bool {
         let item = try item(number)
         guard !item.isEpic else { throw TrackerRefusal.isAnEpic(number) }
         guard !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
-        guard let type else { throw TrackerRefusal.badType(number) }
+        let chosen = workflow ?? Self.standardWorkflow
+        guard let type else { throw TrackerRefusal.badType(number, key: nil, offered: Self.offeredTypes(chosen)) }
         let (file, text, doc) = try readHeader(of: item)
         guard type != doc.taskType else { return false }
+        try Self.requireOffered(type, number: number, in: chosen)
         var changed = doc
         changed.set("type", type.rawValue)
         try commit(TrackerFormat.replacingHeader(in: text, with: changed), file: file, folder: item.folder)
@@ -8667,8 +8954,13 @@ actor TrackerDesk {
         return true
     }
 
-    private func importTodo(epics: [TrackerImportEpic], tasks: [TrackerImportTask]) throws {
+    private func importTodo(
+        epics: [TrackerImportEpic], tasks: [TrackerImportTask], workflow: TrackerWorkflowChoice?
+    ) throws {
         if epics.isEmpty, tasks.isEmpty { return }
+        // Before anything is written: an epic alone needs no type.
+        let type = tasks.isEmpty && epics.allSatisfy(\.tasks.isEmpty)
+            ? TrackerTypeKey.feature : try Self.newTaskType(nil, in: workflow)
         var number = try freshNumber(count: tasks.count + epics.reduce(0) { $0 + 1 + $1.tasks.count })
         var topOrder = siblings(epic: nil).last?.order ?? 0
         func nextTop() -> Int {
@@ -8678,7 +8970,7 @@ actor TrackerDesk {
         for task in tasks {
             _ = try makeItem(
                 number: number, title: task.title, body: task.body, parent: "",
-                order: nextTop(), kind: .task, type: .feature)
+                order: nextTop(), kind: .task, type: type)
             number += 1
         }
         for epic in epics {
@@ -8691,7 +8983,7 @@ actor TrackerDesk {
                 order = Self.after(order)
                 _ = try makeItem(
                     number: number, title: task.title, body: task.body, parent: folder,
-                    order: order, kind: .task, type: .feature)
+                    order: order, kind: .task, type: type)
                 number += 1
             }
         }
@@ -9108,14 +9400,13 @@ actor TrackerDesk {
 
     /// The real path and lowercased extension of an image a comment may take.
     private func checkImage(_ path: String) throws -> (path: String, ext: String) {
-        let ext = (path as NSString).pathExtension.lowercased()
-        var info = stat()
-        guard TrackerScan.imageExtensions.contains(ext), stat(path, &info) == 0,
-            info.st_mode & S_IFMT == S_IFREG,
-            let real = realPath(path)
-        else { throw TrackerRefusal.notAnImage(path) }
-        guard info.st_size <= Self.largestImage else { throw TrackerRefusal.imageTooLarge(path) }
-        return (real, ext)
+        do {
+            return try PictureFile.check(path)
+        } catch PictureFile.Refusal.tooLarge {
+            throw TrackerRefusal.imageTooLarge(path)
+        } catch {
+            throw TrackerRefusal.notAnImage(path)
+        }
     }
 
     /// The real path of a file a comment takes, and the name it goes under
@@ -9221,5 +9512,26 @@ struct TrackerRekey: Equatable, Sendable {
         self.to = to
         self.process = process
         self.bare = bare
+    }
+}
+
+extension TrackerRefusal {
+    /// The words of `badType`: the type taken away, or one off the
+    /// project's list, with the list (task 424).
+    static func badTypeMessage(_ number: Int?, key: TrackerTypeKey?, offered: [TrackerTypeKey]) -> String {
+        let list = offered.map(\.rawValue).joined(separator: ", ")
+        guard let key else {
+            guard let number else { return "A task keeps a type: one of \(list)." }
+            return offered.isEmpty ? "Task \(number) keeps a type." : "Task \(number) keeps a type: one of \(list)."
+        }
+        let whose = number.map { " for task \($0)" } ?? ""
+        return "The project has no type \(key)\(whose) to choose: its types are \(list)."
+    }
+
+    /// [text] to go on after a colon: without the full stop it ends with.
+    static func clause(_ text: String) -> String {
+        var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.hasSuffix(".") { text.removeLast() }
+        return text
     }
 }

@@ -9,6 +9,7 @@ import 'package:wayland_native_view/wayland_native_view.dart';
 
 import '../core/native/native_control.dart';
 import 'page_host.dart';
+import 'window_layout.dart' show isPagePlace;
 
 /// Plasma's keyboard as the page types in it: its layouts as XKB names and
 /// the one it has now, `group`, -1 when Plasma did not say.
@@ -277,6 +278,19 @@ class LinuxPages implements PageHost {
     }
   }
 
+  /// The page of [key] goes to [at] (`PageHost.go`): the program's page,
+  /// when it has it, by a script; a page it has not opened yet opens there,
+  /// at its top.
+  @override
+  void go(String key, String at) {
+    if (!isPagePlace(at)) return;
+    if (_pages[key] case final page?) {
+      page['anchor'] = at;
+      page.remove('place');
+    }
+    if (_opened.contains(key)) _run?.send({'go': key, 'at': at});
+  }
+
   /// Plasma switched its layout or changed the list (the host's
   /// `keyboardLayouts`): the page types in it from the next key on.
   void keyboardChanged(Object? said) {
@@ -399,7 +413,7 @@ class LinuxPages implements PageHost {
         _waiting.remove(key)?.complete(true);
       case {'place': final String key, 'at': final int at}:
         final anchor = switch (said['anchor']) {
-          final String anchor when anchor.length > 1 => anchor,
+          final String anchor when isPagePlace(anchor) => anchor,
           _ => null,
         };
         if (_pages[key] case final page?) {

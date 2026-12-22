@@ -386,7 +386,7 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 words.trackerWorkflowProblem(
-                  words.trackerWorkflowFile(problem.origin),
+                  _fileWords(words, problem),
                   problem.line,
                   problem.message,
                 ),
@@ -464,7 +464,7 @@ List<Widget> _warningLines(
         padding: const EdgeInsets.only(top: 4),
         child: Text(
           words.trackerWorkflowWarning(
-            words.trackerWorkflowFile(warning.origin),
+            _fileWords(words, warning),
             warning.line,
             warning.message,
           ),
@@ -481,6 +481,14 @@ List<Widget> _warningLines(
       ),
   ];
 }
+
+/// The file [issue] is of, in the owner's words: a workflow file by its
+/// origin, a file of types by its name too (task 424).
+String _fileWords(AppLocalizations words, TrackerWorkflowProblem issue) =>
+    switch (issue.name) {
+      final name? => words.trackerWorkflowTypeFile(issue.origin, name),
+      null => words.trackerWorkflowFile(issue.origin),
+    };
 
 /// Why a change of a workflow file did not go through, in the owner's
 /// words ([trackerRefusalSaid]), a few of them as they are of this file.

@@ -160,8 +160,16 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   var _tagsText = '';
   var _tagging = false;
 
-  /// A task's kind and whether it is put off from the start (task 76).
-  TrackerTaskType _type = TrackerTaskType.feature;
+  /// A task's kind and whether it is put off from the start (task 76). No
+  /// kind till the owner chooses one: the task is then of its project's
+  /// default type ([trackerDefaultType]), as the list says it once read
+  /// (task 424).
+  TrackerTypeKey? _type;
+
+  /// The kind the task is made of: the one chosen, else its project's
+  /// default.
+  TrackerTypeKey? get _kind =>
+      _type ?? trackerDefaultType(widget.book.list(_made.project));
   var _deferred = false;
 
   /// A task's epic, none outside epics, its tab's till another is chosen;
@@ -192,7 +200,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     _title.text = draft?.title ?? '';
     _body.text = draft?.body ?? '';
     _tagsText = draft?.tags ?? '';
-    _type = draft?.type ?? TrackerTaskType.feature;
+    _type = draft?.type;
     _deferred = draft?.deferred ?? false;
     if (draft != null) {
       _epic = draft.epic;
@@ -402,9 +410,15 @@ class _TrackerNewViewState extends State<TrackerNewView> {
 
   bool get _canCreate =>
       !_sending &&
+      !_typeless &&
       _title.text.trim().isNotEmpty &&
       (_routine == null || _routineKey.isNotEmpty) &&
       _keyRefusal == null;
+
+  /// A task of a project that offers no type of task (task 424): none is
+  /// made, and the tab says which file to mend in place of «Create». An
+  /// epic and a periodic task have no type.
+  bool get _typeless => !_made.isEpic && _routine == null && _kind == null;
 
   Future<void> _create() async {
     if (!_canCreate) return;
@@ -468,7 +482,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
             body: body,
             slug: slug,
             tags: tags,
-            type: _type,
+            type: _kind,
             deferred: _deferred,
           );
     final release = made.isEpic ? null : _release;
@@ -625,7 +639,8 @@ class _TrackerNewViewState extends State<TrackerNewView> {
                     : Align(
                         alignment: Alignment.topLeft,
                         child: TrackerTypeSign(
-                          type: _type,
+                          type: _kind,
+                          workflow: widget.book.list(_made.project)?.workflow,
                           keyPrefix: 'tracker-new-sign',
                           size: grid.headingSign,
                           cell: Size(grid.cell.width, grid.cell.height),
@@ -815,19 +830,28 @@ class _TrackerNewViewState extends State<TrackerNewView> {
                 // Return presses it.
                 Padding(
                   padding: EdgeInsets.only(left: lead),
-                  child: Row(
-                    children: [
-                      TrackerActionWord(
-                        key: const ValueKey('tracker-new-create'),
-                        word: words.trackerNewCreate,
-                        onPressed: _canCreate
-                            ? () => unawaited(_create())
-                            : null,
-                      ),
-                      SizedBox(width: grid.across(2)),
-                      Text('↩', style: hint, strutStyle: grid.strut),
-                    ],
-                  ),
+                  child: _typeless
+                      ? Text(
+                          words.trackerNewNoType,
+                          key: const ValueKey('tracker-new-no-type'),
+                          style: grid.text.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
+                          strutStyle: grid.strut,
+                        )
+                      : Row(
+                          children: [
+                            TrackerActionWord(
+                              key: const ValueKey('tracker-new-create'),
+                              word: words.trackerNewCreate,
+                              onPressed: _canCreate
+                                  ? () => unawaited(_create())
+                                  : null,
+                            ),
+                            SizedBox(width: grid.across(2)),
+                            Text('↩', style: hint, strutStyle: grid.strut),
+                          ],
+                        ),
                 ),
                 if (_refused case final refused?)
                   Padding(
@@ -855,7 +879,8 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     child: Align(
       alignment: Alignment.centerLeft,
       child: TrackerTypeMenu(
-        type: _type,
+        type: _kind,
+        workflow: widget.book.list(_made.project)?.workflow,
         keyPrefix: 'tracker-new',
         onChoose: _sending
             ? null
@@ -946,6 +971,8 @@ class _TrackerNewViewState extends State<TrackerNewView> {
           onNewRelease: null,
           keyPrefix: 'tracker-new',
           onGrid: true,
+          // The draft keeps one release (task 420, Д44).
+          adding: false,
         ),
       ),
     );

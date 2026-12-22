@@ -194,6 +194,7 @@ final class ShellTerminal {
     if (!taskWaits) {
       _taskText = '';
       _taskImages = 0;
+      _taskPictures = const [];
       taskNote = null;
       _taskSent.clear();
       _taskDropped.clear();
@@ -205,11 +206,12 @@ final class ShellTerminal {
     _check++;
     _taskText += pasted;
     _taskImages += images.length;
+    _taskPictures = [..._taskPictures, ...images];
     if (onSent != null) _taskSent.add(onSent);
     if (onDropped != null) _taskDropped.add(onDropped);
     // Whoever pasted this, what was told of the words before is told the
     // whole now: the Return sends it as one.
-    taskNote?.grew(_taskText, images: _taskImages);
+    taskNote?.grew(_taskText, images: _taskImages, pictures: _taskPictures);
     _taskReturn?.cancel();
     _taskReturn = Timer(_taskPause, _returnDue);
     return true;
@@ -313,6 +315,7 @@ final class ShellTerminal {
     _check++;
     _taskText = '';
     _taskImages = 0;
+    _taskPictures = const [];
     taskNote = null;
     _taskSent.clear();
     _taskDropped.clear();
@@ -332,6 +335,10 @@ final class ShellTerminal {
   /// How many pictures went before [taskText]'s words (task 282).
   int get taskImages => taskWaits ? _taskImages : 0;
   var _taskImages = 0;
+
+  /// Those pictures by the paths pasted, the window's copies (task 405).
+  List<String> get taskPictures => taskWaits ? _taskPictures : const [];
+  var _taskPictures = const <String>[];
 
   /// What the sender of [taskText] tied to it, till its Return: History's
   /// prompt sent ([ShellView]), told the whole once more is pasted after
@@ -661,7 +668,8 @@ final _listEntry = RegExp(r'^› \d+\. ');
 /// wait for the Return each time more is pasted after them, and that they
 /// were not sent when no composer was there for the Return.
 abstract interface class TaskNote {
-  /// The words waiting are [whole] now, after [images] pictures.
-  void grew(String whole, {int images = 0});
+  /// The words waiting are [whole] now, after [images] pictures, whose
+  /// paths pasted are [pictures].
+  void grew(String whole, {int images = 0, List<String> pictures = const []});
   void unsent();
 }

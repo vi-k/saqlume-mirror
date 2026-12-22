@@ -468,4 +468,289 @@ final class SessionConversationTests: XCTestCase {
         book.add(.message, text: "Поздний?", vendor: .codex, sessionID: "T", at: Self.now + 75, asks: true)
         XCTAssertEqual(open(book), [])
     }
+
+    // MARK: Pictures (task 405)
+
+    private static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 7, 7])
+
+    /// A picture file of its own content [tail], beside the book's folder.
+    private func picture(_ tail: UInt8, named name: String = "shot.png") throws -> String {
+        let source = folder()
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let path = source.appendingPathComponent(name).path
+        XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Self.png + Data([tail])))
+        return path
+    }
+
+    private func pictures(of book: SessionConversationBook, key: String) -> [String] {
+        guard let folder = book.picturesFolder(of: key) else { return [] }
+        return files(in: folder)
+    }
+
+    /// «картинка стоит в Беседе у своего сообщения» (requirement 1): the
+    /// prompt keeps copies of its pictures, read again with it; the
+    /// conversation's end takes them away (requirement 5).
+    func testAPromptKeepsCopiesOfItsPicturesWhileItLives() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder)
+        let first = try picture(1)
+        let second = try picture(2)
+        let names = book.keepPictures(copiesOf: [first, second, first + ".gone.png"], vendor: .claude, sessionID: "AAA")
+        XCTAssertEqual(names.count, 2, "the one that cannot be is passed over")
+        book.add(.prompt, text: "[Image #1] [Image #2] вот", vendor: .claude, sessionID: "AAA", at: Self.now, pictures: names)
+
+        XCTAssertEqual(files(in: folder), ["claude-aaa.jsonl", "claude-aaa.pictures"])
+        XCTAssertEqual(pictures(of: book, key: "claude:aaa"), names.sorted())
+        try FileManager.default.removeItem(atPath: first)
+        let again = SessionConversationBook(folder: folder, now: Self.now)
+        XCTAssertEqual(again.entries(key: "claude:aaa").first?.pictures, names)
+        XCTAssertEqual(pictures(of: again, key: "claude:aaa"), names.sorted(), "a copy, not the file it came from")
+
+        again.drop(vendor: .claude, sessionID: "AAA")
+        XCTAssertEqual(files(in: folder), [])
+    }
+
+    /// A message of pictures alone (requirement 4) is a prompt with no words;
+    /// no words and no pictures are still no entry.
+    func testAPromptOfPicturesAloneIsKeptWithNoWords() throws {
+        let book = SessionConversationBook(folder: folder())
+        let names = book.keepPictures(copiesOf: [try picture(1)], vendor: .codex, sessionID: "T")
+        book.add(.prompt, text: " \n", vendor: .codex, sessionID: "T", at: Self.now, pictures: names)
+        book.add(.prompt, text: " ", vendor: .codex, sessionID: "T", at: Self.now + 1)
+        book.add(.answer, text: "", vendor: .codex, sessionID: "T", at: Self.now + 2, pictures: names)
+
+        XCTAssertEqual(book.entries(key: "codex:t"), [
+            ConversationEntry(kind: .prompt, text: "", at: Self.now, pictures: names),
+        ])
+    }
+
+    /// One picture is one file, sent twice or under two names; a book in
+    /// memory keeps none.
+    func testOnePictureIsOneFileAndABookInMemoryKeepsNone() throws {
+        let book = SessionConversationBook(folder: folder())
+        let once = book.keepPictures(copiesOf: [try picture(1, named: "a.png")], vendor: .claude, sessionID: "A")
+        let twice = book.keepPictures(copiesOf: [try picture(1, named: "b.PNG")], vendor: .claude, sessionID: "A")
+        XCTAssertEqual(once, twice)
+        XCTAssertEqual(pictures(of: book, key: "claude:a").count, 1)
+
+        let memory = SessionConversationBook(folder: nil)
+        XCTAssertEqual(memory.keepPictures(copiesOf: [try picture(1)], vendor: .claude, sessionID: "A"), [])
+        XCTAssertNil(memory.picturesFolder(of: "claude:a"))
+    }
+
+    /// A conversation forgotten, or one whose file is gone, takes its pictures
+    /// with it: when another is added to, and when the book is made.
+    func testAForgottenConversationTakesItsPictures() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder)
+        let old = book.keepPictures(copiesOf: [try picture(1)], vendor: .claude, sessionID: "OLD")
+        book.add(.prompt, text: "старая", vendor: .claude, sessionID: "OLD", at: Self.now, pictures: old)
+        let lost = book.keepPictures(copiesOf: [try picture(2)], vendor: .claude, sessionID: "LOST")
+        book.add(.prompt, text: "потерянная", vendor: .claude, sessionID: "LOST", at: Self.now, pictures: lost)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("claude-lost.jsonl"))
+        XCTAssertEqual(files(in: folder), ["claude-lost.pictures", "claude-old.jsonl", "claude-old.pictures"])
+
+        let again = SessionConversationBook(folder: folder, now: Self.now)
+        XCTAssertEqual(files(in: folder), ["claude-old.jsonl", "claude-old.pictures"], "no file, no pictures")
+        again.add(.prompt, text: "свежая", vendor: .claude, sessionID: "NEW", at: Self.now + SessionConversationBook.keptFor)
+        XCTAssertEqual(files(in: folder), ["claude-new.jsonl"])
+    }
+
+    /// The pictures of messages gone past the most go with them, the file
+    /// written whole or not (the owner's answer to question 5 of task 405);
+    /// those still named stay.
+    func testPicturesOfMessagesPastTheMostGoWithTheirLines() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder)
+        let gone = book.keepPictures(copiesOf: [try picture(1)], vendor: .claude, sessionID: "A")
+        book.add(.prompt, text: "первая", vendor: .claude, sessionID: "A", at: Self.now, pictures: gone)
+        let stays = book.keepPictures(copiesOf: [try picture(2)], vendor: .claude, sessionID: "A")
+        book.add(.prompt, text: "вторая", vendor: .claude, sessionID: "A", at: Self.now, pictures: stays)
+        for index in 0 ..< SessionConversationBook.mostEntries - 1 {
+            book.add(.answer, text: "\(index)", vendor: .claude, sessionID: "A", at: Self.now)
+        }
+        XCTAssertEqual(pictures(of: book, key: "claude:a"), stays, "gone with its message")
+
+        let again = SessionConversationBook(folder: folder, now: Self.now)
+        XCTAssertEqual(again.entries(key: "claude:a").first?.pictures, stays)
+        XCTAssertEqual(pictures(of: again, key: "claude:a"), stays, "written whole, the first one's goes")
+    }
+
+    /// A copy made for a prompt not written yet is not taken for one no
+    /// entry names, when the file is written whole meanwhile.
+    func testAPictureOfAPromptToComeStaysWhenTheFileIsWrittenWhole() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder)
+        let names = book.keepPictures(copiesOf: [try picture(1)], vendor: .claude, sessionID: "A")
+        book.add(.task, text: "задача", vendor: .claude, sessionID: "A", at: Self.now)
+        XCTAssertEqual(pictures(of: book, key: "claude:a"), names, "the first line writes the file whole")
+        book.add(.prompt, text: "вот", vendor: .claude, sessionID: "A", at: Self.now, pictures: names)
+        XCTAssertEqual(book.entries(key: "claude:a").last?.pictures, names)
+
+        let unnamed = book.keepPictures(copiesOf: [try picture(2)], vendor: .claude, sessionID: "B")
+        book.letGo(unnamed, vendor: .claude, sessionID: "B")
+        book.add(.task, text: "задача", vendor: .claude, sessionID: "B", at: Self.now)
+        XCTAssertEqual(pictures(of: book, key: "claude:b"), [], "let go, it is one no entry names")
+    }
+
+    /// A line that reached its file neither appended nor written whole: the
+    /// next message writes the file whole, so after the helper starts again
+    /// each entry stands at the place it had (the review of task 405,
+    /// round 3, finding 2: a place names a prompt).
+    func testAMessageThatMissedItsFileHasTheNextWriteItWhole() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder)
+        let url = folder.appendingPathComponent("claude-a.jsonl")
+        book.add(.prompt, text: "раз", vendor: .claude, sessionID: "A", at: Self.now)
+        book.add(.answer, text: "два", vendor: .claude, sessionID: "A", at: Self.now)
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o400], ofItemAtPath: url.path)
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        book.add(.prompt, text: "пропала", vendor: .claude, sessionID: "A", at: Self.now)
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        book.add(.answer, text: "четыре", vendor: .claude, sessionID: "A", at: Self.now)
+
+        let again = SessionConversationBook(folder: folder, now: Self.now)
+        XCTAssertEqual(again.entries(key: "claude:a").map(\.text), ["раз", "два", "пропала", "четыре"])
+    }
+
+    /// The window gets each picture by its whole path, and a page counts it
+    /// (the review of task 405, round 2, finding 8).
+    func testAPageCountsThePathsOfItsPictures() throws {
+        let book = SessionConversationBook(folder: folder())
+        let names = book.keepPictures(copiesOf: [try picture(1)], vendor: .claude, sessionID: "A")
+        let many = Array(repeating: names[0], count: 64)
+        book.add(.prompt, text: "раз", vendor: .claude, sessionID: "A", at: Self.now, pictures: many)
+        book.add(.prompt, text: "два", vendor: .claude, sessionID: "A", at: Self.now, pictures: many)
+        let path = try XCTUnwrap(book.picturesFolder(of: "claude:a")).path.utf8.count + 1 + names[0].utf8.count
+
+        let page = try XCTUnwrap(book.slice(key: "claude:a", pageBytes: 64 * path + 10))
+        XCTAssertEqual(page.entries.map(\.text), ["раз"])
+        XCTAssertTrue(page.more)
+    }
+
+    // MARK: Codex's pictures, read after their prompt (task 405)
+
+    private func codexPictures(
+        _ book: SessionConversationBook, _ tail: UInt8, words: String, at moment: Date, mayPrompt: Bool = true
+    ) -> (place: SessionConversationBook.PicturesPlace, names: [String]) {
+        let kept = book.keepPictures([(Self.png + Data([tail]), "png")], vendor: .codex, sessionID: "T")
+        let place = book.placePictures(
+            kept.map(\.name), made: kept.filter(\.made).map(\.name), words: words, at: moment,
+            mayPrompt: mayPrompt, vendor: .codex, sessionID: "T"
+        )
+        return (place, kept.map(\.name))
+    }
+
+    /// The pictures codex's file gives stand at the prompt its hook wrote
+    /// before them, by its place; another prompt with the same words keeps
+    /// its own, and one read after the next prompt still finds its own.
+    func testCodexPicturesStandAtTheirOwnPrompt() throws {
+        let book = SessionConversationBook(folder: folder())
+        book.add(.prompt, text: "[Image #1] посмотри", vendor: .codex, sessionID: "T", at: Self.now)
+        book.add(.answer, text: "Смотрю.", vendor: .codex, sessionID: "T", at: Self.now + 3)
+        book.add(.prompt, text: "посмотри", vendor: .codex, sessionID: "T", at: Self.now + 10)
+        book.add(.prompt, text: "посмотри", vendor: .codex, sessionID: "T", at: Self.now + 20)
+
+        let first = codexPictures(book, 1, words: "посмотри", at: Self.now + 0.1)
+        let third = codexPictures(book, 3, words: "посмотри", at: Self.now + 20.1)
+        let second = codexPictures(book, 2, words: "  посмотри\n", at: Self.now + 10.2)
+        XCTAssertEqual([first.place, second.place, third.place], [.put, .put, .put])
+
+        let pictures = book.entries(key: "codex:t").filter { $0.kind == .pictures }
+        XCTAssertEqual(pictures.map(\.of), [0, 3, 2])
+        XCTAssertEqual(pictures.map(\.pictures), [first.names, third.names, second.names])
+        XCTAssertEqual(pictures.map(\.text), ["", "", ""])
+    }
+
+    /// Pictures read again stand once: after the helper started again too,
+    /// when the book keeps whole seconds and the next prompt has the same
+    /// words in the same second (the review of task 405, round 3,
+    /// finding 1). Their files stay.
+    func testCodexPicturesReadAgainStandOnce() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder)
+        book.add(.prompt, text: "ещё раз", vendor: .codex, sessionID: "T", at: Self.now + 0.1)
+        book.add(.prompt, text: "ещё раз", vendor: .codex, sessionID: "T", at: Self.now + 0.6)
+        let put = codexPictures(book, 1, words: "ещё раз", at: Self.now + 0.2)
+        XCTAssertEqual(put.place, .put)
+
+        let again = SessionConversationBook(folder: folder, now: Self.now)
+        let read = codexPictures(again, 1, words: "ещё раз", at: Self.now + 0.2)
+        XCTAssertEqual(read.place, .there)
+        XCTAssertEqual(again.entries(key: "codex:t").filter { $0.kind == .pictures }.count, 1)
+        XCTAssertEqual(pictures(of: again, key: "codex:t"), put.names)
+    }
+
+    /// Words that are no prompt's put the pictures nowhere, and the files
+    /// this reading made go; a message of pictures alone, which the hook
+    /// wrote no prompt of, is a prompt of them, unless read late.
+    func testCodexPicturesOfNoPromptGoAndPicturesAloneAreAPrompt() throws {
+        let book = SessionConversationBook(folder: folder())
+        book.add(.prompt, text: "другое", vendor: .codex, sessionID: "T", at: Self.now)
+        let none = codexPictures(book, 1, words: "не то", at: Self.now + 0.1)
+        XCTAssertEqual(none.place, .none)
+        XCTAssertEqual(pictures(of: book, key: "codex:t"), [])
+
+        let late = codexPictures(book, 2, words: "", at: Self.now + 5, mayPrompt: false)
+        XCTAssertEqual(late.place, .none)
+        let alone = codexPictures(book, 2, words: " ", at: Self.now + 5)
+        XCTAssertEqual(alone.place, .prompt)
+        XCTAssertEqual(book.entries(key: "codex:t").last, ConversationEntry(
+            kind: .prompt, text: "", at: Self.now + 5, pictures: alone.names
+        ))
+    }
+
+    /// The hook's words are cut at 20 000 characters, the file's are not:
+    /// cut alike, they are one message's.
+    func testCodexPicturesFindAPromptCutShort() throws {
+        let book = SessionConversationBook(folder: folder())
+        let long = String(repeating: "я", count: 25_000)
+        book.add(.prompt, text: long, vendor: .codex, sessionID: "T", at: Self.now)
+        XCTAssertEqual(codexPictures(book, 1, words: long, at: Self.now + 0.1).place, .put)
+    }
+
+    /// A conversation taken from its record keeps its pictures as the book's
+    /// own; let go, it takes them away, unless it became the book's own
+    /// (task 405).
+    func testAConversationTakenFromItsRecordKeepsItsPicturesWhileHeld() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder, now: Self.now)
+        let address = "data:image/png;base64," + (Self.png + Data([5])).base64EncodedString()
+        let source = Source([
+            ConversationEntry(kind: .prompt, text: "[Image #1] вот", at: Self.now - 30 * 24 * 3600, pictures: [address]),
+            ConversationEntry(kind: .prompt, text: "", at: Self.now - 30 * 24 * 3600, pictures: ["data:image/png;base64,AAAA"]),
+        ])
+        book.borrow(vendor: .claude, sessionID: "AAA") { source.source }
+        let entries = book.entries(key: "claude:aaa")
+        XCTAssertEqual(entries.map(\.text), ["[Image #1] вот"], "a prompt of no picture kept says nothing")
+        let names = try XCTUnwrap(entries.first?.pictures)
+        XCTAssertEqual(pictures(of: book, key: "claude:aaa"), names)
+
+        book.borrow(vendor: .claude, sessionID: "AAA") { nil }
+        XCTAssertEqual(files(in: folder), [], "let go, its pictures go")
+
+        book.borrow(vendor: .claude, sessionID: "BBB") { source.source }
+        book.add(.prompt, text: "продолжай", vendor: .claude, sessionID: "BBB", at: Self.now)
+        book.borrow(vendor: .claude, sessionID: "BBB") { nil }
+        XCTAssertEqual(pictures(of: book, key: "claude:bbb"), names, "the book's own keeps them")
+        XCTAssertEqual(SessionConversationBook(folder: folder, now: Self.now).entries(key: "claude:bbb").first?.pictures, names)
+    }
+
+    /// The copies of a message gone past the most the book keeps go with it,
+    /// unless a message kept names them too (the owner's answer to question
+    /// 5 of task 405).
+    func testThePicturesOfMessagesGonePastTheMostGoWithThem() throws {
+        let book = SessionConversationBook(folder: folder(), now: Self.now)
+        let names = book.keepPictures([(Self.png + Data([7]), "png")], vendor: .claude, sessionID: "P").map(\.name)
+        book.add(.prompt, text: "раз", vendor: .claude, sessionID: "P", at: Self.now, pictures: names)
+        book.add(.prompt, text: "два", vendor: .claude, sessionID: "P", at: Self.now, pictures: names)
+        for index in 0 ..< SessionConversationBook.mostEntries - 1 {
+            book.add(.answer, text: "\(index)", vendor: .claude, sessionID: "P", at: Self.now)
+        }
+        XCTAssertEqual(pictures(of: book, key: "claude:p"), names, "the second names them still")
+        book.add(.answer, text: "ещё", vendor: .claude, sessionID: "P", at: Self.now)
+        XCTAssertEqual(pictures(of: book, key: "claude:p"), [], "gone with the second")
+    }
 }

@@ -51,8 +51,9 @@ final class TrackerWorkflowSourceTests: XCTestCase {
         try Data(text.utf8).write(to: url)
     }
 
+    /// The standard as it applies, its task cycle the feature's (task 424).
     private func standard(_ language: AppLanguage.Resolved) throws -> TrackerWorkflow {
-        try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+        TrackerWorkflowStandard.workflow(language)
     }
 
     private func onlyTaskStageName(_ choice: TrackerWorkflowChoice) -> String? {
@@ -115,7 +116,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
         XCTAssertEqual(ru.cycles[.task]?.stages.first?.name, "Требования")
 
         for language in AppLanguage.Resolved.allCases {
-            let text = TrackerWorkflowStandard.text(language)
+            let text = TrackerWorkflowStandard.copyText(language)
             XCTAssertTrue(
                 text.hasPrefix("<!-- saqlume-workflow: \(TrackerWorkflowStandard.version) -->\n"))
             XCTAssertTrue(text.contains("put_file"), "\(language) names put_file")
@@ -124,11 +125,128 @@ final class TrackerWorkflowSourceTests: XCTestCase {
 
     func testTheStandardNamesNothingOfSaqlume() {
         for language in AppLanguage.Resolved.allCases {
-            let text = TrackerWorkflowStandard.text(language)
+            let text = TrackerWorkflowStandard.copyText(language)
             for name in ["show.sh", "check.sh", "docs/records", "handoff", ".git/wip", "scripts/"] {
                 XCTAssertFalse(text.contains(name), "\(language) names \(name)")
             }
         }
+    }
+
+    // MARK: - The standard in three files (task 424)
+
+    // The standard's three files give the feature, the bug, the tech debt
+    // and a task with no type the stages and texts the task cycle of
+    // version 38 gave them, in either language, as the source chooses it,
+    // as the standard choice has it and as the desk takes it with no
+    // workflow given. Its epic and release are those of 38.
+    func testTheStandardsTypesGoAsTheTaskCycleOfVersion38() throws {
+        for language in AppLanguage.Resolved.allCases {
+            let old = try TrackerWorkflow.parse(TrackerWorkflowStandard38.text(language)).get()
+            let before = try XCTUnwrap(old.cycles[.task])
+            var choices = [
+                ("source", TrackerWorkflowSource(userFile: userFile).choose(project: project, language: language)),
+                ("standard", TrackerWorkflowChoice.standard(language)),
+            ]
+            if language == .en { choices.append(("desk", TrackerDesk.standardWorkflow)) }
+            for (name, choice) in choices {
+                let label = "\(language), \(name)"
+                XCTAssertEqual(choice.workflow.cycles[.task]?.unlined, before.unlined, label)
+                XCTAssertEqual(TrackerDesk.cycle(of: .task, type: nil, in: choice)?.unlined, before.unlined, label)
+                XCTAssertEqual(choice.types.map(\.key), TrackerTypeKey.standard, label)
+                for type in TrackerTypeKey.standard {
+                    XCTAssertEqual(
+                        choice.type(type)?.cycle?.unlined, before.variant(for: type).unlined, "\(label), \(type)")
+                    XCTAssertEqual(
+                        TrackerDesk.cycle(of: .task, type: type, in: choice)?.unlined,
+                        before.variant(for: type).unlined, "\(label), \(type)")
+                    XCTAssertEqual(choice.type(type)?.offered, true, "\(label), \(type)")
+                    XCTAssertNil(choice.type(type)?.problem, "\(label), \(type)")
+                }
+                XCTAssertEqual(choice.workflow.firstThing, old.firstThing, label)
+                XCTAssertEqual(choice.workflow.releases, old.releases, label)
+                for kind in [TrackerCycleKind.epic, .release] {
+                    XCTAssertEqual(
+                        choice.workflow.cycles[kind]?.unlined, old.cycles[kind]?.unlined, "\(label), \(kind)")
+                }
+            }
+        }
+    }
+
+    // The standard's workflow.md has the list of its types on the task
+    // heading and no stages under it; each of the three has a file of its
+    // own: the feature's full, with its sign and colour, the bug's and the
+    // tech debt's over the feature.
+    func testTheStandardsWorkflowFileListsItsTypesAndEachHasAFile() throws {
+        XCTAssertEqual(TrackerWorkflowStandard.version, 39)
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            XCTAssertNil(workflow.cycles[.task], "\(language)")
+            XCTAssertEqual(workflow.offered, TrackerTypeKey.standard, "\(language)")
+            XCTAssertEqual(workflow.version, TrackerWorkflowStandard.version, "\(language)")
+            XCTAssertEqual(workflow.warnings, [], "\(language)")
+            XCTAssertNotNil(workflow.cycles[.epic], "\(language)")
+            XCTAssertNotNil(workflow.cycles[.release], "\(language)")
+            for type in TrackerTypeKey.standard {
+                let text = try XCTUnwrap(TrackerWorkflowStandard.typeText(type, language), "\(language), \(type)")
+                let file = try TrackerTypeFile.parse(text, key: type).get()
+                let look = try XCTUnwrap(TrackerWorkflowStandard.typeLook(type))
+                XCTAssertEqual(
+                    file.header.name, TrackerWorkflowStandard.typeName(type, language), "\(language), \(type)")
+                XCTAssertEqual(file.header.sign, .set(look.sign), "\(language), \(type)")
+                XCTAssertEqual(file.header.colour, look.colour, "\(language), \(type)")
+                XCTAssertEqual(file.base, type == .feature ? .none : .type(.feature), "\(language), \(type)")
+                switch file.document {
+                case .full(let full): XCTAssertEqual(full.warnings, [], "\(language), \(type)")
+                case .overlay(let overlay): XCTAssertEqual(overlay.warnings, [], "\(language), \(type)")
+                }
+            }
+        }
+    }
+
+    // A copy of the standard is one full file, the feature's of its level:
+    // version 38's word for word but for its version and the list on its
+    // task heading. As the user's file it applies, is not old, and gives
+    // the types the standard's cycles.
+    func testACopyOfTheStandardIsTheFeaturesFullFile() throws {
+        for language in AppLanguage.Resolved.allCases {
+            let source = TrackerWorkflowSource(userFile: userFile)
+            let copy = try String(contentsOf: try source.materializeStandard(language), encoding: .utf8)
+            let heading = language == .en ? "# Task" : "# Задача"
+            let old = TrackerWorkflowStandard38.text(language)
+                .replacingOccurrences(of: "<!-- saqlume-workflow: 38 -->", with: "<!-- saqlume-workflow: 39 -->")
+                .replacingOccurrences(of: "\n\(heading)\n", with: "\n\(heading) {types: feature bug debt}\n")
+            XCTAssertEqual(copy, old, "\(language)")
+
+            try put(copy, at: userFile)
+            let choice = source.choose(project: project, language: language)
+            let standard = TrackerWorkflowChoice.standard(language)
+            XCTAssertEqual(choice.origin, .user, "\(language)")
+            XCTAssertNil(choice.outdated, "\(language)")
+            XCTAssertEqual(choice.files.first { $0.origin == .user }?.warnings, [], "\(language)")
+            XCTAssertEqual(choice.workflow.cycles[.task]?.unlined, standard.workflow.cycles[.task]?.unlined)
+            XCTAssertEqual(choice.type(.feature)?.origin, .user, "\(language)")
+            for type in TrackerTypeKey.standard {
+                XCTAssertEqual(
+                    choice.type(type)?.cycle?.unlined, standard.type(type)?.cycle?.unlined, "\(language), \(type)")
+            }
+        }
+    }
+
+    // The standard choice has its three types, each in the choice, and the
+    // feature's cycle for its task cycle: a task with no type goes by it.
+    func testTheStandardChoiceHasItsThreeTypesAndTheFeaturesCycle() throws {
+        for language in AppLanguage.Resolved.allCases {
+            let choice = TrackerWorkflowChoice.standard(language)
+            XCTAssertEqual(choice.types.map(\.key), TrackerTypeKey.standard, "\(language)")
+            XCTAssertEqual(choice.offered, TrackerTypeKey.standard, "\(language)")
+            XCTAssertEqual(choice.types.filter(\.offered).count, 3, "\(language)")
+            let task = try XCTUnwrap(choice.workflow.cycles[.task], "\(language)")
+            XCTAssertEqual(choice.type(.feature)?.cycle, task.variant(for: .feature), "\(language)")
+            XCTAssertEqual(choice.type(.feature)?.name, TrackerWorkflowStandard.typeName(.feature, language))
+            let chosen = TrackerWorkflowSource(userFile: userFile).choose(project: nil, language: language)
+            XCTAssertEqual(choice.workflow, chosen.workflow, "\(language)")
+        }
+        XCTAssertEqual(TrackerDesk.standardWorkflow.workflow, TrackerWorkflowChoice.standard(.en).workflow)
     }
 
     // MARK: - Which one applies
@@ -263,12 +381,12 @@ final class TrackerWorkflowSourceTests: XCTestCase {
 
         let english = try source.materializeStandard(.en)
         XCTAssertEqual(english.path, expected.path)
-        XCTAssertEqual(try String(contentsOf: english, encoding: .utf8), TrackerWorkflowStandard.text(.en))
+        XCTAssertEqual(try String(contentsOf: english, encoding: .utf8), TrackerWorkflowStandard.copyText(.en))
 
         try put("edited by hand", at: english)
         let russian = try source.materializeStandard(.ru)
         XCTAssertEqual(russian.path, expected.path)
-        XCTAssertEqual(try String(contentsOf: russian, encoding: .utf8), TrackerWorkflowStandard.text(.ru))
+        XCTAssertEqual(try String(contentsOf: russian, encoding: .utf8), TrackerWorkflowStandard.copyText(.ru))
         XCTAssertFalse(fm.fileExists(atPath: userFile.path))
     }
 
@@ -426,6 +544,13 @@ final class TrackerWorkflowSourceTests: XCTestCase {
             "Changed by the owner.\n\nMore.")
     }
 
+    /// The workflow of an effective file, before the types written after
+    /// it (task 424): those are to read, and no reader takes them.
+    private static func workflowPart(_ text: String) -> String {
+        let types = ["\n# Type: ", "\n# Тип: "].compactMap { text.range(of: $0)?.lowerBound }.min()
+        return types.map { String(text[..<$0]) + "\n" } ?? text
+    }
+
     func testTheEffectiveWorkflowIsWrittenBesideTheUsersFile() throws {
         try put(addition("Review", "Look at the diff twice."), at: userFile)
         let source = TrackerWorkflowSource(userFile: userFile)
@@ -437,7 +562,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
         let text = try String(contentsOf: written, encoding: .utf8)
         XCTAssertTrue(text.contains("The workflow outside any project as it applies"))
         XCTAssertTrue(text.contains("Edits here change nothing."))
-        let reread = try TrackerWorkflow.parse(text).get()
+        let reread = try TrackerWorkflow.parse(Self.workflowPart(text)).get()
         XCTAssertEqual(
             reread.cycles[.task]?.stages.map(\.id),
             source.choose(project: nil, language: .en).workflow.cycles[.task]?.stages.map(\.id))
@@ -451,7 +576,12 @@ final class TrackerWorkflowSourceTests: XCTestCase {
         let russian = try String(contentsOf: again, encoding: .utf8)
         XCTAssertTrue(russian.contains("Порядок работы вне проекта, как он действует"))
         XCTAssertTrue(russian.contains("Правки здесь ничего не меняют."))
-        XCTAssertNoThrow(try TrackerWorkflow.parse(russian).get())
+        XCTAssertNoThrow(try TrackerWorkflow.parse(Self.workflowPart(russian)).get())
+        // The feature is the owner's addition over the standard's.
+        XCTAssertTrue(
+            russian.contains("\n# Тип: Фича {type: feature}\n\nОткуда: \(userFile.path) поверх стандарта\n"), russian)
+        XCTAssertTrue(
+            text.contains("\n# Type: Feature {type: feature}\n\nFrom: \(userFile.path) over the standard\n"), text)
     }
 
     /// In a tab of the window one file for every project showed another
@@ -472,7 +602,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
         XCTAssertTrue(text.contains("Edits here change nothing."))
         XCTAssertTrue(
             try XCTUnwrap(
-                TrackerWorkflow.parse(text).get().cycles[.task]?.stages.first { $0.id == "review" }
+                TrackerWorkflow.parse(Self.workflowPart(text)).get().cycles[.task]?.stages.first { $0.id == "review" }
             ).text.hasSuffix("Look at the diff twice."))
         XCTAssertFalse(
             fm.fileExists(atPath: folder.appendingPathComponent("workflow-effective.md").path))

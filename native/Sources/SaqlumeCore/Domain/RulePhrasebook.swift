@@ -25,15 +25,37 @@ enum RulePhrasebook {
         _ reason: RuleReason,
         measurements: [RuleMeasurement],
         language: AppLanguage.Resolved,
-        style: Style = .plain
+        style: Style = .plain,
+        host: HostWords = .current
     ) -> String {
         let reason = reason.styled(style)
         switch language {
         case .en:
-            return english(reason, measurements: measurements, style: style)
+            return english(reason, measurements: measurements, style: style, host: host)
         case .ru:
-            return russian(reason, measurements: measurements, style: style)
+            return russian(reason, measurements: measurements, style: style, host: host)
         }
+    }
+
+    /// [text] with its first letter a capital, for a machine's name that
+    /// opens a sentence.
+    private static func capitalised(_ text: String) -> String {
+        text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// How a release under the shut lid ends, said after the reason (task
+    /// 113): the machine goes to sleep, or Plasma's power settings leave it
+    /// up. [subject] opens the sentence.
+    private static func englishRelease(_ reason: RuleReason, _ subject: String) -> String {
+        reason.sleeps == false
+            ? "\(subject) will not sleep by itself, as Plasma's power settings say"
+            : "\(subject) will sleep"
+    }
+
+    private static func russianRelease(_ reason: RuleReason, _ subject: String) -> String {
+        reason.sleeps == false
+            ? "Сам \(subject) не уснёт, так велят настройки питания Plasma"
+            : "\(capitalised(subject)) уснёт"
     }
 
     /// Not a translation but the record. `incident.message` is stored in English,
@@ -56,9 +78,11 @@ enum RulePhrasebook {
     private static func english(
         _ reason: RuleReason,
         measurements: [RuleMeasurement],
-        style: Style = .plain
+        style: Style = .plain,
+        host: HostWords
     ) -> String {
-        switch reason.code {
+        let laptop = host.theLaptop
+        return switch reason.code {
         case .hostCPUBusy:
             "Host CPU is \(value(measurements, .machineCPU, .percentOfMachine)) of the machine"
         case .memoryPressure:
@@ -132,11 +156,12 @@ enum RulePhrasebook {
                 + "budget left"
         case .lidHoldReleasedOnBattery:
             "Let the lid go: battery down to "
-                + "\(value(measurements, .batteryCharge, .percentOfCharge)). The Mac will sleep"
+                + "\(value(measurements, .batteryCharge, .percentOfCharge)). "
+                + englishRelease(reason, capitalised(laptop))
         case .lidHoldReleasedOnHeat:
-            "Let the lid go: the Mac got too hot. It will sleep"
+            "Let the lid go: \(laptop) got too hot. " + englishRelease(reason, "It")
         case .lidHoldReleasedOnTime:
-            "Let the lid go: the shut-lid budget is spent. The Mac will sleep"
+            "Let the lid go: the shut-lid budget is spent. " + englishRelease(reason, capitalised(laptop))
         case .lidHoldSteady:
             "The lid hold is steady again"
         case .networkGone:
@@ -149,11 +174,11 @@ enum RulePhrasebook {
             "The network was gone for \(englishDuration(reason.minutes ?? 0)) — "
                 + "the lid was shut, and the Wi-Fi aerials are in it"
         case .lidHoldBrokenByClamshell:
-            "The Mac slept for \(englishDuration(sleptMinutes(measurements))) with the lid "
+            "\(capitalised(laptop)) slept for \(englishDuration(sleptMinutes(measurements))) with the lid "
                 + "shut while the hold was standing — the kernel put it down as "
                 + "clamshell sleep"
         case .lidHoldBroken:
-            "The Mac slept for \(englishDuration(sleptMinutes(measurements))) while the lid "
+            "\(capitalised(laptop)) slept for \(englishDuration(sleptMinutes(measurements))) while the lid "
                 + "hold was standing"
         case .lidHoldAtRiskFromCharger:
             "The charger went in with the lid shut — about a minute from now macOS "
@@ -187,9 +212,11 @@ enum RulePhrasebook {
     private static func russian(
         _ reason: RuleReason,
         measurements: [RuleMeasurement],
-        style: Style = .plain
+        style: Style = .plain,
+        host: HostWords
     ) -> String {
-        switch reason.code {
+        let laptop = host.theLaptopRu
+        return switch reason.code {
         case .hostCPUBusy:
             "Процессор машины загружен на "
                 + "\(ru(measurements, .machineCPU, .percentOfMachine))"
@@ -265,11 +292,11 @@ enum RulePhrasebook {
                 + "\(russianDuration(remainingMinutes(measurements)))"
         case .lidHoldReleasedOnBattery:
             "Отпустил крышку: заряд \(ru(measurements, .batteryCharge, .percentOfCharge)). "
-                + "Mac уснёт"
+                + russianRelease(reason, laptop)
         case .lidHoldReleasedOnHeat:
-            "Отпустил крышку: Mac перегрелся. Он уснёт"
+            "Отпустил крышку: \(laptop) перегрелся. " + russianRelease(reason, "он")
         case .lidHoldReleasedOnTime:
-            "Отпустил крышку: время под закрытой крышкой вышло. Mac уснёт"
+            "Отпустил крышку: время под закрытой крышкой вышло. " + russianRelease(reason, laptop)
         case .lidHoldSteady:
             "Крышка снова держится"
         case .networkGone:
@@ -282,10 +309,10 @@ enum RulePhrasebook {
             "Сети не было \(russianDuration(reason.minutes ?? 0)) — крышка была "
                 + "закрыта, а антенны Wi-Fi в ней"
         case .lidHoldBrokenByClamshell:
-            "Mac проспал \(russianDuration(sleptMinutes(measurements))) с закрытой крышкой, "
+            "\(capitalised(laptop)) проспал \(russianDuration(sleptMinutes(measurements))) с закрытой крышкой, "
                 + "хотя удержание стояло, — ядро усыпило его по крышке"
         case .lidHoldBroken:
-            "Mac проспал \(russianDuration(sleptMinutes(measurements))), хотя удержание "
+            "\(capitalised(laptop)) проспал \(russianDuration(sleptMinutes(measurements))), хотя удержание "
                 + "крышки стояло"
         case .lidHoldAtRiskFromCharger:
             "Адаптер воткнут при закрытой крышке — примерно через минуту macOS может "
@@ -299,9 +326,9 @@ enum RulePhrasebook {
         case .helperAnswering:
             "Helper снова отвечает"
         case .batteryLow:
-            "Mac на батарее, заряд \(ru(measurements, .batteryCharge, .percentOfCharge))"
+            "\(capitalised(host.theMachineRu)) на батарее, заряд \(ru(measurements, .batteryCharge, .percentOfCharge))"
         case .batteryOnCharger:
-            "Mac снова на зарядке, заряд \(ru(measurements, .batteryCharge, .percentOfCharge))"
+            "\(capitalised(host.theMachineRu)) снова на зарядке, заряд \(ru(measurements, .batteryCharge, .percentOfCharge))"
         case .lowPowerModeOn:
             "Включён режим энергосбережения: процессор работает медленнее, а с ним и агенты"
         case .lowPowerModeOff:

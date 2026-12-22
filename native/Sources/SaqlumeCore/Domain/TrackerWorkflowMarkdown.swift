@@ -6,7 +6,8 @@ enum TrackerWorkflowMarkdown {
     // MARK: - Full file
 
     /// A full file for the workflow. `note` goes into a comment under the mark.
-    /// The releases mode is always explicit, so the file reads back as it is.
+    /// The releases mode is always explicit, so the file reads back as it is,
+    /// and so is the list of types of the task heading (task 424).
     /// A text several types share comes out once (task 161): types with the
     /// same text share a section, and a beginning of whole paragraphs they
     /// all have goes into a section of them all before their own. When the
@@ -89,62 +90,135 @@ enum TrackerWorkflowMarkdown {
         if !workflow.firstThing.isEmpty { sections.append(written(workflow.firstThing)) }
 
         for kind in [TrackerCycleKind.task, .epic, .release] {
-            guard let cycle = workflow.cycles[kind] else { continue }
+            // The list of the project's types stands on the task heading,
+            // which it keeps with no stage under it (task 424).
+            let offered = kind == .task ? workflow.offered.flatMap { $0.isEmpty ? nil : $0 } : nil
+            guard let cycle = workflow.cycles[kind] ?? offered.map({ _ in TrackerCycle(stages: [], events: [:]) })
+            else { continue }
             var title = "# " + cycleName(kind, language)
             if kind == .release { title += " {releases: \(workflow.releases.rawValue)}" }
+            if kind == .task {
+                // The feature's sign and colour stand beside the list, a
+                // wrong one not written.
+                var tags: [String] = []
+                if let offered { tags.append("types: " + offered.map(\.rawValue).joined(separator: " ")) }
+                switch workflow.taskLook?.sign {
+                case .set(let word)?, .file(let word)?: tags.append("sign: \(word)")
+                case nil: break
+                }
+                if let colour = workflow.taskLook?.colour { tags.append("colour: \(colour)") }
+                if !tags.isEmpty { title += " {" + tags.joined(separator: ", ") + "}" }
+            }
             sections.append(title)
-            for stage in cycle.stages {
-                var tags = ["id: \(stage.id)"]
-                if stage.gate { tags.append(stage.gateOnEntry ? "gate: entered" : "gate") }
-                if stage.optional { tags.append("optional") }
-                if let form = stage.acceptName {
-                    tags.append("accept: " + TrackerWorkflowScan.escapingOpeners(form))
-                }
-                let except = TrackerTaskType.allCases.filter(stage.except.contains)
-                if !except.isEmpty {
-                    tags.append("except: " + except.map(\.rawValue).joined(separator: " "))
-                }
-                if let rounds = stage.limits.rounds { tags.append("rounds: \(rounds)") }
-                if let seconds = stage.limits.seconds {
-                    tags.append("limit: " + TrackerStageLimit.duration(seconds))
-                }
-                if stage.limits.findings { tags.append("findings") }
-                // A `<!--` in the name is kept as the texts' (task 169's review).
-                let name = TrackerWorkflowScan.escapingOpeners(stage.name)
-                sections.append(
-                    section("## \(name) {\(tags.joined(separator: ", "))}", written(stage.text)))
-                // Type texts under `###`, so they read back as they are
-                // (task 104).
-                // Grouped as written, so a file written again from what
-                // this one reads is this one.
-                for part in typeSections(stage.typeTexts.mapValues(written), sharing: sharing) {
-                    let names = part.types.map { typeName($0, language) }.joined(separator: ", ")
-                    let keys = part.types.map(\.rawValue).joined(separator: " ")
-                    sections.append(section("### \(names) {type: \(keys)}", written(part.text)))
-                }
-                // Who reviews and who judges (task 390).
-                if !stage.agents.isEmpty {
-                    sections.append(
-                        section("### \(agentsName(language)) {\(TrackerWorkflowReading.agentsTag)}", stage.agents.text))
-                }
-                // The additions to a reviewer's brief (task 388).
-                if !stage.brief.isEmpty {
-                    sections.append(
-                        section("### \(briefName(language)) {\(TrackerWorkflowReading.briefTag)}", written(stage.brief)))
-                }
-                // And to a judge's (task 389).
-                if !stage.judge.isEmpty {
-                    sections.append(
-                        section("### \(judgeName(language)) {\(TrackerWorkflowReading.judgeTag)}", written(stage.judge)))
-                }
-            }
-            for event in [TrackerEvent.returned, .done, .dropped] {
-                guard let text = cycle.events[event] else { continue }
-                sections.append(
-                    section("## \(eventName(event, language)) {on: \(event.rawValue)}", written(text)))
-            }
+            sections += cycleSections(cycle, language: language, sharing: sharing)
         }
         return sections.joined(separator: "\n\n") + "\n"
+    }
+
+    /// A task type as «Как действует» writes it after the workflow (task
+    /// 424): `# Type: <name> {type: <key>}`, where it comes from ([from],
+    /// its files from the top down, nil for the standard's word alone),
+    /// its intro, and its stages and events as built, its variant taken,
+    /// so with no `except` and no type sections; one that does not apply,
+    /// its [problem] in place of its stages. Only to be read: no reader
+    /// takes such a heading.
+    static func typeSection(
+        name: String, key: TrackerTypeKey, from: [String?], intro: String, cycle: TrackerCycle?,
+        problem: String?, language: AppLanguage.Resolved
+    ) -> String {
+        // The standard's word, and the same after «over».
+        let words: (type: String, from: String, standard: String, overStandard: String, over: String, off: String) =
+            switch language {
+            case .en: ("Type", "From", "the standard", "the standard", "over", "Does not apply")
+            case .ru: ("Тип", "Откуда", "стандарт", "стандарта", "поверх", "Не действует")
+            }
+        var sections = ["# \(words.type): \(TrackerWorkflowScan.escapingOpeners(name)) {type: \(key.rawValue)}"]
+        guard let cycle else {
+            sections.append("\(words.off): \(problem ?? "")")
+            return sections.joined(separator: "\n\n") + "\n"
+        }
+        // The standard's files are compiled in: their word, not a path.
+        var places: [String?] = []
+        for place in from where places.isEmpty || places.last != place { places.append(place) }
+        if !places.isEmpty {
+            let said = places.enumerated().map { at, place in
+                place ?? (at == 0 ? words.standard : words.overStandard)
+            }.joined(separator: " \(words.over) ")
+            sections.append("\(words.from): \(said)")
+        }
+        let intro = intro.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !intro.isEmpty { sections.append(TrackerWorkflowScan.literal(intro)) }
+        let plain = TrackerCycle(
+            stages: cycle.stages.map { stage in
+                TrackerStage(
+                    id: stage.id, name: stage.name, gate: stage.gate, optional: stage.optional,
+                    gateOnEntry: stage.gateOnEntry, text: stage.text, line: stage.line, limits: stage.limits,
+                    acceptName: stage.acceptName, brief: stage.brief, judge: stage.judge, agents: stage.agents)
+            }, events: cycle.events, order: cycle.order)
+        sections += cycleSections(plain, language: language)
+        return sections.joined(separator: "\n\n") + "\n"
+    }
+
+    /// The sections of [cycle]'s stages and events as a full file writes
+    /// them under its heading: each stage with its tags, its text, its type
+    /// texts under `###` and its additions, then its events.
+    static func cycleSections(
+        _ cycle: TrackerCycle, language: AppLanguage.Resolved, sharing: TypeSharing = .wholeTexts
+    ) -> [String] {
+        let written = TrackerWorkflowScan.literal
+        var sections: [String] = []
+        for stage in cycle.stages {
+            var tags = ["id: \(stage.id)"]
+            if stage.gate { tags.append(stage.gateOnEntry ? "gate: entered" : "gate") }
+            if stage.optional { tags.append("optional") }
+            if let form = stage.acceptName {
+                tags.append("accept: " + TrackerWorkflowScan.escapingOpeners(form))
+            }
+            // In a steady order, the standard keys first (task 424).
+            let except = TrackerTypeKey.ordered(stage.except)
+            if !except.isEmpty {
+                tags.append("except: " + except.map(\.rawValue).joined(separator: " "))
+            }
+            if let rounds = stage.limits.rounds { tags.append("rounds: \(rounds)") }
+            if let seconds = stage.limits.seconds {
+                tags.append("limit: " + TrackerStageLimit.duration(seconds))
+            }
+            if stage.limits.findings { tags.append("findings") }
+            // A `<!--` in the name is kept as the texts' (task 169's review).
+            let name = TrackerWorkflowScan.escapingOpeners(stage.name)
+            sections.append(
+                section("## \(name) {\(tags.joined(separator: ", "))}", written(stage.text)))
+            // Type texts under `###`, so they read back as they are
+            // (task 104).
+            // Grouped as written, so a file written again from what
+            // this one reads is this one.
+            for part in typeSections(stage.typeTexts.mapValues(written), sharing: sharing) {
+                let names = part.types.map { typeName($0, language) }.joined(separator: ", ")
+                let keys = part.types.map(\.rawValue).joined(separator: " ")
+                sections.append(section("### \(names) {type: \(keys)}", written(part.text)))
+            }
+            // Who reviews and who judges (task 390).
+            if !stage.agents.isEmpty {
+                sections.append(
+                    section("### \(agentsName(language)) {\(TrackerWorkflowReading.agentsTag)}", stage.agents.text))
+            }
+            // The additions to a reviewer's brief (task 388).
+            if !stage.brief.isEmpty {
+                sections.append(
+                    section("### \(briefName(language)) {\(TrackerWorkflowReading.briefTag)}", written(stage.brief)))
+            }
+            // And to a judge's (task 389).
+            if !stage.judge.isEmpty {
+                sections.append(
+                    section("### \(judgeName(language)) {\(TrackerWorkflowReading.judgeTag)}", written(stage.judge)))
+            }
+        }
+        for event in [TrackerEvent.returned, .done, .dropped] {
+            guard let text = cycle.events[event] else { continue }
+            sections.append(
+                section("## \(eventName(event, language)) {on: \(event.rawValue)}", written(text)))
+        }
+        return sections
     }
 
     /// The type sections of a stage, in the order of the types, as much of
@@ -154,7 +228,7 @@ enum TrackerWorkflowMarkdown {
     static func typeSections(_ texts: [TrackerTaskType: String], sharing: TypeSharing)
         -> [(types: [TrackerTaskType], text: String)]
     {
-        let types = TrackerTaskType.allCases.filter { texts[$0] != nil }
+        let types = TrackerTypeKey.ordered(texts.keys)
         guard sharing != .none else { return types.map { ([$0], texts[$0]!) } }
 
         var groups: [(types: [TrackerTaskType], text: String)] = []
@@ -228,16 +302,20 @@ enum TrackerWorkflowMarkdown {
     }
 
     /// The name of a type section's heading: for a reader, not the program.
+    /// A key other than the standard three is its own name (task 424).
     private static func typeName(_ type: TrackerTaskType, _ language: AppLanguage.Resolved)
         -> String
     {
-        switch (type, language) {
-        case (.feature, .en): "Feature"
-        case (.feature, .ru): "Фича"
-        case (.bug, .en): "Bug"
-        case (.bug, .ru): "Баг"
-        case (.debt, .en): "Debt"
-        case (.debt, .ru): "Техдолг"
+        let names: (en: String, ru: String)
+        switch type {
+        case .feature: names = ("Feature", "Фича")
+        case .bug: names = ("Bug", "Баг")
+        case .debt: names = ("Debt", "Техдолг")
+        default: return type.rawValue
+        }
+        switch language {
+        case .en: return names.en
+        case .ru: return names.ru
         }
     }
 

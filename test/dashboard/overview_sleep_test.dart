@@ -4,6 +4,7 @@ import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/core/platform/platform_keys.dart';
+import 'package:saqlume/core/platform/system_parts.dart';
 
 import '../support/centre_app.dart';
 import '../support/fake_helper.dart';
@@ -53,7 +54,7 @@ void main() {
     }
   });
 
-  /// Task 421: on Linux the helper does not read the lid yet, and a chart of
+  /// Task 421: on Linux without a lid the helper found (task 113) a chart of
   /// it would stay a gap; the others stand. Task 433: it reads the name
   /// servers there, so the network chart stands too.
   testWidgets('on Linux the overview draws the network chart but no lid', (
@@ -108,6 +109,71 @@ void main() {
       }
     });
   }
+
+  /// Task 113: a laptop under Plasma, where the helper found a lid, has the
+  /// lid's chart, its tile line and its refusals in the laptop's words; the
+  /// Mac's fragile holds and their grant are not Linux's to speak of.
+  testWidgets('on Linux with a lid the overview draws the lid and says its '
+      'hold', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    addTearDown(() => lidPresentOnLinux = null);
+    await open(
+      tester,
+      snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        sleep: sleepStateJson(
+          isPreventingSystemSleep: true,
+          isHoldingLid: true,
+          lidRefusal: null,
+          lidHoldFirmness: 'fragile_no_grant',
+          lidPresent: true,
+        ),
+      ),
+    );
+
+    expect(find.byKey(const Key('lid-chart')), findsOneWidget);
+    expect(find.text('Held awake, lid included'), findsOneWidget);
+    expect(find.text('Fragile: no grant'), findsNothing);
+  });
+
+  testWidgets('on Linux a lid the computer refuses is the computer\'s', (
+    tester,
+  ) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    addTearDown(() => lidPresentOnLinux = null);
+    await open(
+      tester,
+      snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        sleep: sleepStateJson(
+          isPreventingSystemSleep: true,
+          lidRefusal: 'unsupported',
+          lidPresent: true,
+        ),
+      ),
+    );
+
+    expect(find.text('This computer refuses a lid hold'), findsOneWidget);
+    expect(find.text('This Mac refuses a lid hold'), findsNothing);
+  });
+
+  /// A desktop has no lid, and the helper says so: nothing of the lid.
+  testWidgets('on Linux without a lid the overview draws none', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    addTearDown(() => lidPresentOnLinux = null);
+    await open(
+      tester,
+      snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        sleep: sleepStateJson(isPreventingSystemSleep: true, lidPresent: false),
+      ),
+    );
+
+    expect(find.byKey(const Key('lid-chart')), findsNothing);
+  });
 
   testWidgets('a Mac nothing is being done to is free to sleep', (tester) async {
     await open(tester, snapshotJson());
