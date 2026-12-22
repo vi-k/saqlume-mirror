@@ -1115,8 +1115,17 @@ void main() {
         final output = <String>[];
         final terminal = Terminal(onOutput: output.add);
         terminal.write(modes);
+        // Off the window's corner, as in an app: the local pan of an event
+        // carries the place of the view with it.
         await tester.pumpWidget(
-          MaterialApp(home: Scaffold(body: TerminalView(terminal))),
+          MaterialApp(
+            home: Scaffold(
+              body: Padding(
+                padding: const EdgeInsets.only(left: 250, top: 60),
+                child: TerminalView(terminal),
+              ),
+            ),
+          ),
         );
         return (
           tester.state<TerminalViewState>(find.byType(TerminalView)),
@@ -1238,6 +1247,51 @@ void main() {
         expect(output, List.filled(5, '\x1b[<64;11;5M'));
       });
 
+      testWidgets(
+        'sends nothing up or down on many slanted ways in a row',
+        (tester) async {
+          final (state, output) = await show(tester, reporting);
+          // Each leaves the vertical view at another part of a line, so some
+          // cross into the next one before the axis is chosen.
+          for (var i = 0; i < 40; i++) {
+            await swipe(tester, state, steps(12, const Offset(0.5, 0.11)));
+          }
+          await tester.pumpAndSettle();
+          expect(output.toSet(), {'\x1b[<66;11;5M'});
+        },
+        variant: const TargetPlatformVariant({
+          TargetPlatform.macOS,
+          TargetPlatform.linux,
+        }),
+      );
+
+      testWidgets('drops the line of a short slip aside', (tester) async {
+        final (state, output) = await show(tester, reporting);
+        await swipe(tester, state, steps(9, const Offset(0, 0.1)));
+        await swipe(tester, state, steps(2, const Offset(0.5, 0.15)));
+        await tester.pumpAndSettle();
+        expect(output, isEmpty);
+
+        // Nor does the next gesture bring it.
+        await swipe(tester, state, steps(2, const Offset(0, 0.1)));
+        await tester.pumpAndSettle();
+        expect(output, isEmpty);
+      });
+
+      testWidgets('tells the line held back once it turns up or down', (
+        tester,
+      ) async {
+        final (state, output) = await show(tester, reporting);
+        await swipe(tester, state, steps(9, const Offset(0, 0.1)));
+        await swipe(tester, state, const [
+          Offset(0.5, 0.2),
+          Offset(0.5, 1.2),
+          Offset(0.5, 2.2),
+        ]);
+        await tester.pumpAndSettle();
+        expect(output, List.filled(3, '\x1b[<64;11;5M'));
+      });
+
       testWidgets('leaves an up-and-down scroll as it was', (tester) async {
         final (state, output) = await show(tester, reporting);
         await swipe(tester, state, [
@@ -1257,8 +1311,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(output, isEmpty);
 
-        // Its up and down keep the keys they had, on a slanted way too.
         await swipe(tester, state, steps(10, const Offset(5, 0.5)));
+        await tester.pumpAndSettle();
+        expect(output, isEmpty);
+
+        // Its up and down keep the keys they had, on a slanted way too.
+        await swipe(tester, state, steps(5, const Offset(0.5, 1)));
         await tester.pumpAndSettle();
         expect(output, List.filled(5, '\x1b[A'));
       });

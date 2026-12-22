@@ -105,6 +105,11 @@ class _TerminalScrollGestureHandlerState
   /// far enough to tell. It stays after the fingers lift, for the coasting.
   Axis? _trackpadAxis;
 
+  /// The way of the fingers since the gesture began, in the view's own
+  /// pixels. An event's localPan is not it: Flutter transforms the pan as if
+  /// it were a place, and adds where the view stands in the window.
+  var _trackpadPan = Offset.zero;
+
   VelocityTracker? _trackpadVelocity;
   ScrollHoldController? _sidewaysHold;
   Drag? _sidewaysDrag;
@@ -296,6 +301,8 @@ class _TerminalScrollGestureHandlerState
       lastLineOffset = currentLineOffset;
       return;
     }
+    // Still counted from the line before: told if the way turns up or down.
+    if (_leansSideways) return;
 
     final delta = currentLineOffset - lastLineOffset;
 
@@ -311,6 +318,11 @@ class _TerminalScrollGestureHandlerState
   void _adoptPointerKind(PointerDeviceKind kind) {
     if (kind == lastPointerKind) return;
     lastPointerKind = kind;
+    _forgetLines();
+  }
+
+  /// Counts the lines of a scroll up or down from where the view is now.
+  void _forgetLines() {
     final unit = _applicationScrollUnit;
     lastLineOffset = unit <= 0 ? 0 : lastScrollPixels ~/ unit;
   }
@@ -334,6 +346,7 @@ class _TerminalScrollGestureHandlerState
   void _onPanZoomStart(PointerPanZoomStartEvent event) {
     lastPointerPosition = event.localPosition;
     _trackpadAxis = null;
+    _trackpadPan = Offset.zero;
     horizontalScrollRemainder = 0;
     _trackpadVelocity =
         ScrollConfiguration.of(context).velocityTrackerBuilder(context)(event)
@@ -346,21 +359,23 @@ class _TerminalScrollGestureHandlerState
   }
 
   void _onPanZoomUpdate(PointerPanZoomUpdateEvent event) {
-    _trackpadVelocity?.addPosition(event.timeStamp, event.localPan);
+    _trackpadPan += event.localPanDelta;
+    _trackpadVelocity?.addPosition(event.timeStamp, _trackpadPan);
     switch (_trackpadAxis) {
       case Axis.vertical:
         return;
       case Axis.horizontal:
         _dragSideways(event, event.localPanDelta.dx);
       case null:
-        final pan = event.localPan;
+        final pan = _trackpadPan;
         if (pan.distance < kTouchSlop) return;
-        if (pan.dx.abs() <= pan.dy.abs() || !_takesSidewaysReports) {
+        if (!_leansSideways) {
           _trackpadAxis = Axis.vertical;
           _sidewaysHold?.cancel();
           return;
         }
         _trackpadAxis = Axis.horizontal;
+        _forgetLines();
         if (!_sidewaysScroll.hasClients) return;
         _sidewaysDrag = _sidewaysScroll.position.drag(
           DragStartDetails(
@@ -386,13 +401,19 @@ class _TerminalScrollGestureHandlerState
         delta: Offset(dx, 0),
         primaryDelta: dx,
         globalPosition: event.position + event.pan,
-        localPosition: event.localPosition + event.localPan,
+        localPosition: event.localPosition + _trackpadPan,
         kind: PointerDeviceKind.trackpad,
       ),
     );
   }
 
   void _onPanZoomEnd(PointerPanZoomEndEvent event) {
+    // Too short to choose, but aside: neither its line nor its coasting is
+    // anyone's.
+    if (_leansSideways) {
+      _trackpadAxis = Axis.horizontal;
+      _forgetLines();
+    }
     final estimate = _trackpadVelocity?.getVelocityEstimate();
     _trackpadVelocity = null;
     _sidewaysHold?.cancel();
@@ -416,13 +437,16 @@ class _TerminalScrollGestureHandlerState
     );
   }
 
-  /// Whether the program hears of a sideways scroll. One that does not keeps
-  /// the whole gesture for up and down, and gets no arrows from a slip of the
-  /// fingers: they would move its cursor.
-  bool get _takesSidewaysReports =>
-      widget.terminal.mouseMode.reportScroll &&
-      widget.terminalController.shouldSendPointerInput(PointerInput.scroll);
+  /// Whether a gesture that has not chosen its axis yet goes sideways so
+  /// far. One that goes up or down is reported from its first line, as it
+  /// was before there was an axis to choose.
+  bool get _leansSideways =>
+      _trackpadVelocity != null &&
+      _trackpadAxis == null &&
+      _trackpadPan.dx.abs() > _trackpadPan.dy.abs();
 
+  /// A program without mouse reports gets nothing, not arrows either: they
+  /// would move its cursor by a slip of the fingers.
   void _onSidewaysScroll(double offset) {
     final delta = offset - _lastSidewaysPixels;
     _lastSidewaysPixels = offset;
