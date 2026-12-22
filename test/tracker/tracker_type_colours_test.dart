@@ -474,6 +474,42 @@ void main() {
       );
     });
 
+    // A key of the list no file gives comes as a type of no origin and no
+    // cycle (`TrackerTypeBuild.noFile`): it is missing, as a key the list
+    // has not. One whose own file does not apply is there and
+    // wears its look (review 7 of task 424).
+    test('a listed type no file gives is missing; one whose file does not '
+        'apply wears its own look', () {
+      final listed = workflow([
+        trackerTypeJson('post', name: 'Post', sign: 'comment'),
+        trackerTypeJson(
+          'lost',
+          offered: false,
+          origin: null,
+          problem: 'No file gives the type lost.',
+          stages: null,
+        ),
+        trackerTypeJson(
+          'broken',
+          sign: 'comment',
+          colour: 'pink',
+          offered: false,
+          problem: 'The last stage of the task cycle must be a gate.',
+          stages: null,
+        ),
+      ]);
+      final lost = trackerTypeLook(listed, TrackerTypeKey.fromWire('lost')!);
+      expect(lost.sign, AgentSign.warning);
+      expect(lost.missing, isTrue);
+      final broken = trackerTypeLook(
+        listed,
+        TrackerTypeKey.fromWire('broken')!,
+      );
+      expect(broken.missing, isFalse);
+      expect(broken.sign, AgentSign.comment);
+      expect(broken.hue, SectionHue.pink);
+    });
+
     testWidgets('a task of a type its project has not wears the quiet '
         'warning, its key and «no such type» under the pointer', (
       tester,

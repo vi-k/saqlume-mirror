@@ -4033,6 +4033,31 @@ extension TrackerStagesTests {
             ])
     }
 
+    /// Each type names the level of its top file, null for a key of the
+    /// list no file gives: the window tells a type it may make from one
+    /// there is, as «New type…» does, by it and not by the words of its
+    /// problem.
+    func testTheSummaryNamesTheLevelOfEachTypesFile() throws {
+        let choice = try typedChoice(
+            TrackerTypedProject.list("post ghost feature bug"),
+            ["post": TrackerTypedProject.postFile, "bug": "<!-- saqlume-workflow: extends -->\n# Bug {sign: pin}\n"])
+
+        let summary = try XCTUnwrap(object(LiveHelperDaemon.workflowSummary(choice, language: .en)))
+
+        let origins = Dictionary(
+            uniqueKeysWithValues: array(summary["types"]).compactMap { object($0) }.compactMap {
+                type -> (String, JSONValue)? in
+                guard case .string(let key)? = type["key"] else { return nil }
+                return (key, type["origin"] ?? .string("absent"))
+            })
+        XCTAssertEqual(
+            origins,
+            [
+                "post": .string("project"), "ghost": .null, "feature": .string("standard"),
+                "bug": .string("project"), "debt": .string("standard"),
+            ])
+    }
+
     /// Each type says what look it would take were «Sign and colour…» to
     /// take the tags off the file it changes (step 12a): an addition, its
     /// base's; a full file, the default sign and grey; a type of no file of
@@ -4082,6 +4107,43 @@ extension TrackerStagesTests {
         let tagged = try TrackerTypedProject.choice(in: project + "/full", workflow: full, types: [:])
         XCTAssertEqual(tagged.type(.feature)?.sign, .set("pencil"))
         XCTAssertEqual(try inherited(tagged)["feature"], look("sparkles", "sky"))
+    }
+
+    /// Each type names the tags of sign and colour the file «Sign and
+    /// colour…» changes has of its own: one that says what its base does
+    /// too, the digest's sign of the post's, the window keeps (review of
+    /// task 424, round 2, finding 4). A type of no file of the project
+    /// names none; the feature of the task heading of a full `workflow.md`,
+    /// that heading's.
+    func testTheSummaryNamesTheTagsATypesOwnFileHas() throws {
+        func own(_ choice: TrackerWorkflowChoice) throws -> [String: JSONValue] {
+            let summary = try XCTUnwrap(object(LiveHelperDaemon.workflowSummary(choice, language: .en)))
+            return Dictionary(
+                uniqueKeysWithValues: array(summary["types"]).compactMap { object($0) }.compactMap {
+                    type -> (String, JSONValue)? in
+                    guard case .string(let key)? = type["key"] else { return nil }
+                    return (key, type["own"] ?? .string("absent"))
+                })
+        }
+        func tags(_ words: String...) -> JSONValue { .array(words.map(JSONValue.string)) }
+
+        let digest = "<!-- saqlume-workflow: extends post -->\n# Digest {colour: green, sign: comment}\n"
+        let hotfix = "<!-- saqlume-workflow: extends bug -->\n# Hotfix {colour: orange}\n"
+        let typed = try TrackerTypedProject.choice(
+            in: project + "/typed", workflow: TrackerTypedProject.list("post digest hotfix feature bug"),
+            types: ["post": TrackerTypedProject.postFile, "digest": digest, "hotfix": hotfix])
+        XCTAssertEqual(typed.type(TrackerTypeKey(rawValue: "digest")!)?.inherited?.sign, .set("comment"))
+        XCTAssertEqual(
+            try own(typed),
+            [
+                "post": tags("sign", "colour"), "digest": tags("sign", "colour"), "hotfix": tags("colour"),
+                "feature": tags(), "bug": tags(), "debt": tags(),
+            ])
+
+        let full = TrackerTypeChoiceFixtures.nePishuKod.replacingOccurrences(
+            of: "\n# Задача\n", with: "\n# Задача {sign: pencil}\n")
+        let tagged = try TrackerTypedProject.choice(in: project + "/full", workflow: full, types: [:])
+        XCTAssertEqual(try own(tagged)["feature"], tags("sign"))
     }
 
     /// With no feature that applies the task cycle is null, and a type that

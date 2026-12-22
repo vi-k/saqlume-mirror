@@ -255,11 +255,14 @@ struct TrackerAnalytics: Equatable, Sendable {
     static let mostSteps = 120
 
     static func count(
-        _ items: [TrackerAnalyticsItem], cycle: TrackerCycle?, rules: [TrackerAnalyticsRule] = [],
-        period: TrackerAnalyticsPeriod, now: Date, zone: TimeZone
+        _ items: [TrackerAnalyticsItem], cycle: TrackerCycle?, gates watched: [String]? = nil,
+        rules: [TrackerAnalyticsRule] = [], period: TrackerAnalyticsPeriod, now: Date, zone: TimeZone
     ) -> TrackerAnalytics {
         let facts = items.map { Facts($0, cycle: cycle, zone: zone) }
-        let gates = watchedGates(cycle)
+        // The gates watched: [watched] when given, those of the analytics
+        // of every type (review of task 424, round 1, finding 6), else
+        // [cycle]'s.
+        let gates = watched ?? watchedGates(cycle)
         // A finding is one the bar said nothing of from the first result
         // that handed a bar on: a result handing none still had it.
         let barSince = facts.flatMap { $0.results.filter { !$0.result.bar.isEmpty }.map(\.at) }.min()
@@ -345,6 +348,10 @@ struct TrackerAnalytics: Equatable, Sendable {
         let type: TrackerTaskType?
         let isEpic: Bool
         let journey: TrackerStageJourney
+        /// The gates of the cycle it went by (`TrackerAnalyticsItem.gates`),
+        /// nil when its item names none: the figures watch a gate only of
+        /// the tasks it is one of (review of task 424, round 2, finding 3).
+        let gates: Set<String>?
         var results: [Result] = []
         var limited = false
         var taken: Date?
@@ -356,6 +363,7 @@ struct TrackerAnalytics: Equatable, Sendable {
             number = item.number
             type = item.type
             isEpic = item.isEpic
+            gates = item.gates
             let order = item.order ?? cycle?.order
             journey = item.isEpic ? TrackerStageJourney() : TrackerStageJourney.read(item.entries, order: order, zone: zone)
             // The stages asking results: those the task's own results were
@@ -545,6 +553,9 @@ struct TrackerAnalytics: Equatable, Sendable {
             // What reached the owner, by the end of each wait.
             for place in figures.gates.indices {
                 let gate = figures.gates[place].stage
+                // A stage of the key of another type's gate is no gate of
+                // this task's: its steps back are no returns from a gate.
+                if let own = fact.gates, !own.contains(gate) { continue }
                 let visits = journey.visits.filter { $0.stage == gate }
                 for visit in visits {
                     for wait in Self.handings(visit) where within(wait.to) {

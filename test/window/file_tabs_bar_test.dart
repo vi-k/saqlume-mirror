@@ -13,6 +13,7 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
+import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
 import 'package:saqlume/panel/blocks/section_colours.dart'
     show SectionHue, SectionPaint, defaultSectionPaint;
 import 'package:saqlume/panel/compact_block.dart';
@@ -1021,6 +1022,55 @@ void main() {
         );
       }
       expect(fillOf(tester, '#14'), solid(tester, defaultSectionPaint));
+    });
+
+    // «кнопка закрытия вкладки должна соответствовать цвету вкладки» (the
+    // owner's task 444, 2026-12-22): it was the quiet grey on every tab.
+    testWidgets("an item's tab's close wears the colour of the tab's words, "
+        "a file's the quiet grey", (tester) async {
+      final book = await trackerOf(tester, [
+        _item(13, status: 'working', stage: 'build'),
+        _item(14),
+        {..._item(180), 'status': 'deferred'},
+      ]);
+      Color crossOf(String label) => IconTheme.of(
+        tester.element(
+          find.descendant(of: closeOf(label), matching: find.byType(AgentMark)),
+        ),
+      ).color!;
+      final tabs = FileTabs(
+        files: [task(13), task(14), files[0]],
+        shown: task(14),
+      );
+      for (final painted in [
+        blocks,
+        const <CompactBlockKind, DrawerColour>{},
+      ]) {
+        await show(tester, tabs, width: 1600, tracker: book, blocks: painted);
+        for (final label in ['#13', '#14']) {
+          expect(crossOf(label), wordsOf(tester, label), reason: label);
+        }
+        expect(
+          crossOf('#13'),
+          isNot(crossOf('#14')),
+          reason: 'one on the bar, one on its fill',
+        );
+        final theme = Theme.of(tester.element(bar));
+        expect(
+          crossOf('file-0.md'),
+          quieted(theme, theme.textTheme.labelSmall)!.color,
+        );
+      }
+
+      await show(
+        tester,
+        const FileTabs(files: []),
+        page: '#180',
+        item: task(180),
+        tracker: book,
+        blocks: blocks,
+      );
+      expect(crossOf('#180'), wordsOf(tester, '#180'));
     });
 
     // «закрытая задача цвета архива, полоса эпика остаётся его цвета» (the

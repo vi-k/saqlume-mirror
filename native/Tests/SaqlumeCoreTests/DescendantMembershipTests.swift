@@ -287,6 +287,55 @@ final class DescendantMembershipTests: XCTestCase {
         XCTAssertEqual(composition.orphanRows.first?.first?.sessionName, "project")
     }
 
+    /// On Linux the stray goes to the user's `systemd`, not to process 1
+    /// (task 428): claimed by its group all the same, and an orphan of the
+    /// list.
+    func testAProcessTheUsersManagerAdoptedAtBirthIsClaimedByItsGroup() {
+        let now = Date(timeIntervalSince1970: 1_777_000_000)
+        var membership = DescendantMembership()
+        // The manager is no row of ours: only a parent, by its name.
+        let adopters = ProcessAdopters(pids: [1, 1051])
+        let root = Self.process(pid: 100, parentPID: 1051, cores: 0.1, group: 100)
+        let command = Self.process(pid: 101, parentPID: 100, cores: 0, group: 101)
+        _ = LiveHelperDaemon.descendantRuleInputs(
+            processes: [root, command],
+            sessions: [Self.session(root: root.identity)],
+            aggregatesBySession: Self.aggregate(session: "session-a", processes: [root, command]),
+            membership: &membership,
+            processorCount: 8,
+            observedAt: now,
+            adopters: adopters
+        )
+        let stray = Self.process(pid: 103, parentPID: 1051, cores: 0, startTime: 1_500, group: 101)
+
+        _ = LiveHelperDaemon.descendantRuleInputs(
+            processes: [root, stray],
+            sessions: [Self.session(root: root.identity)],
+            aggregatesBySession: Self.aggregate(session: "session-a", processes: [root, stray]),
+            membership: &membership,
+            processorCount: 8,
+            observedAt: now.addingTimeInterval(5),
+            adopters: adopters
+        )
+
+        XCTAssertEqual(membership.sessionID(of: stray.identity), "session-a")
+        let composition = LiveHelperDaemon.consumerComposition(
+            processes: [root, stray],
+            measuredSystemProcesses: [],
+            systemProcesses: [],
+            processorCount: 8,
+            home: "/Users/owner",
+            invocations: NoInvocations(),
+            membership: membership,
+            sessionRoots: [root.identity: (id: "session-a", name: "project")],
+            adopters: adopters
+        )
+        XCTAssertEqual(composition.orphanRows.flatMap { $0 }.map(\.pid), [103])
+        // The session's root hangs under the manager too, started by it, and
+        // is no orphan.
+        XCTAssertFalse(composition.orphanRows.flatMap { $0 }.map(\.pid).contains(100))
+    }
+
     /// A group nobody claimed says nothing: an application launchd started is
     /// in its own group, under launchd, and belongs to no session.
     func testAProcessUnderLaunchdInAGroupNobodyClaimedIsNobodys() {
@@ -355,7 +404,8 @@ final class DescendantMembershipTests: XCTestCase {
         parentPID: Int32 = 1,
         cores: Double,
         startTime: UInt64 = 1_000,
-        group: Int32? = nil
+        group: Int32? = nil,
+        basename: String = "dart"
     ) -> ProcessSnapshot {
         ProcessSnapshot(
             identity: ProcessIdentity(pid: pid, startTime: startTime, uid: 502),
@@ -364,7 +414,7 @@ final class DescendantMembershipTests: XCTestCase {
             cwd: "/Users/owner/probe",
             cpuPercent: MachineCPUShare(cores: CoreEquivalents(cores: cores), processorCount: 8),
             residentBytes: 1_024,
-            basename: "dart",
+            basename: basename,
             processGroupID: group
         )
     }

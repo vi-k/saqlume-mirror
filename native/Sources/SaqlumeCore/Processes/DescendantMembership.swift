@@ -25,7 +25,8 @@ struct DescendantMembership: Equatable, Sendable {
     /// A claim is made by seeing a process under its session, once a cycle, and
     /// some processes are never seen there. A tester killed in the middle of
     /// `Process.start` leaves the child it had just forked waiting for a word
-    /// from it, adopted by launchd the moment it is born; a test run cut by a
+    /// from it, adopted the moment it is born (by launchd, or on Linux the
+    /// user's `systemd`: `ProcessAdopters`); a test run cut by a
     /// closed pipe leaves its tester a second after starting it. Both stay in the
     /// group of the command that ran them, and that command was seen
     /// (`claimStrays`). Not kept on disk: a group is worth knowing only for the
@@ -60,14 +61,19 @@ struct DescendantMembership: Equatable, Sendable {
     }
 
     /// Claims, for the session its process group was claimed for, a process
-    /// launchd adopted before any cycle saw it under its parent.
+    /// adopted (`ProcessAdopters`: launchd, or on Linux the user's `systemd`)
+    /// before any cycle saw it under its parent. [adopters] are read from
+    /// [processes] when not given.
     ///
     /// The group is learned from the claims of this cycle's processes and
     /// forgotten on the first cycle nothing runs in it; a process group cannot
     /// be joined from outside the terminal session that made it, so whatever is
     /// in it came out of that command. A root of a session is no stray, wherever
     /// it hangs.
-    mutating func claimStrays(among processes: [ProcessSnapshot], roots: Set<ProcessIdentity>) {
+    mutating func claimStrays(
+        among processes: [ProcessSnapshot], roots: Set<ProcessIdentity>, adopters: ProcessAdopters? = nil
+    ) {
+        let adopters = adopters ?? ProcessAdopters(processes: processes)
         func group(of process: ProcessSnapshot) -> ProcessGroup? {
             process.processGroupID.map { ProcessGroup(id: $0, uid: process.identity.uid) }
         }
@@ -79,7 +85,7 @@ struct DescendantMembership: Equatable, Sendable {
             sessionsByGroup[group] = session
         }
         for process in processes
-        where process.parentPID == 1
+        where adopters.adopted(process)
             && sessionsByProcess[process.identity] == nil
             && !roots.contains(process.identity) {
             guard let group = group(of: process), let session = sessionsByGroup[group] else {

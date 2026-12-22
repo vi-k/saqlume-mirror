@@ -52,14 +52,21 @@ struct StopControlSnapshot: Equatable, Sendable {
     let protectedIdentities: Set<ProcessIdentity>
     let callerProcessGroupID: Int32
 
+    /// The pids that adopt an orphan (`ProcessAdopters`): process 1 and, on
+    /// Linux, the user's `systemd`, which the table of our own processes
+    /// does not hold (task 428).
+    let adopters: Set<Int32>
+
     init(
         processes: [StopControlProcess],
         protectedIdentities: Set<ProcessIdentity>,
-        callerProcessGroupID: Int32
+        callerProcessGroupID: Int32,
+        adopters: Set<Int32> = [1]
     ) {
         self.processes = processes
         self.protectedIdentities = protectedIdentities
         self.callerProcessGroupID = callerProcessGroupID
+        self.adopters = adopters.union([1])
     }
 }
 
@@ -238,7 +245,7 @@ struct StopChallengeSummary: Codable, Equatable, Sendable {
     ///
     /// Only a stop of one process says this, and it is the difference between
     /// closing a tab and dropping the browser: those children keep running, and
-    /// `launchd` inherits them. A stop of a session leaves it out — there the
+    /// `launchd` (on Linux the user's `systemd`) inherits them. A stop of a session leaves it out — there the
     /// tree is the target, and what would be left behind is already excluded
     /// and named one by one.
     let childCount: Int?

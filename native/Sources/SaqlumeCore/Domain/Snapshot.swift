@@ -56,7 +56,8 @@ struct TopConsumer: Codable, Equatable, Sendable {
     var sessionName: String?
 
     /// Whether this process outlived the tree it was claimed in: a session
-    /// claimed it, it is not a session itself, and launchd is its parent now.
+    /// claimed it, it is not a session itself, and an adopter is its parent
+    /// now: launchd, or on Linux the user's `systemd` (`ProcessAdopters`).
     /// Its own parent died and nobody waits for what it does — three
     /// `flutter_tester` of a test run killed under them sat this way for an
     /// hour and a half on 2026-11-05, idle, and the list, which took only busy

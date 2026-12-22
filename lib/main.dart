@@ -325,6 +325,9 @@ Future<void> main() async {
     runs: runs,
     captures: captures,
     privacyPrompts: privacyPrompts,
+    // Codex's hook is said to await /hooks only where Codex is: found as a
+    // session would start it, or a row of it in the panel (task 432).
+    findCodex: codex.find,
     // Counts how long the helper has sent nothing, for the strip over the
     // panel that says it is slow.
     silenceBeat: realTicker,

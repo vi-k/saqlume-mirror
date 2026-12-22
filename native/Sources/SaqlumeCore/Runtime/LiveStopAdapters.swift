@@ -194,6 +194,8 @@ final class LiveStopProcessProvider: StopControlProcessProviding, @unchecked Sen
     private let helperPID: Int32
     private let processGroup: @Sendable (Int32) -> StopProcessGroupResult
     private let identityOfPID: @Sendable (Int32) throws -> ProcessIdentity?
+    private let userManagersAdopt: Bool
+    private let adopterLookup: ProcessAdopters.Lookup
 
     init(
         provider: any ProcessProviding,
@@ -206,8 +208,12 @@ final class LiveStopProcessProvider: StopControlProcessProviding, @unchecked Sen
         },
         identityOfPID: @escaping @Sendable (Int32) throws -> ProcessIdentity? = { pid in
             try SystemServices.libprocSystem().processMetadata(pid: pid)?.identity
-        }
+        },
+        userManagersAdopt: Bool = ProcessAdopters.userManagersAdopt,
+        adopterLookup: @escaping ProcessAdopters.Lookup = ProcessAdopters.systemLookup
     ) {
+        self.userManagersAdopt = userManagersAdopt
+        self.adopterLookup = adopterLookup
         self.provider = provider
         self.sessions = sessions
         self.helperPID = helperPID
@@ -225,6 +231,9 @@ final class LiveStopProcessProvider: StopControlProcessProviding, @unchecked Sen
         let snapshots = try provider.snapshot()
         let roots = sessions.rootIdentities()
         let servers = sessions.sharedServerIdentities()
+        let adopters = ProcessAdopters(
+            processes: snapshots, userManagers: userManagersAdopt, lookup: adopterLookup
+        )
         // A process reaped between the scan and this lookup is simply gone, and the
         // scan itself already tolerates that. Any other failure still fails closed.
         let processes = try snapshots.compactMap { snapshot -> StopControlProcess? in
@@ -236,7 +245,7 @@ final class LiveStopProcessProvider: StopControlProcessProviding, @unchecked Sen
             return StopControlProcess(
                 process: snapshot,
                 processGroupID: group.groupID,
-                role: role(for: snapshot, sessionRoots: roots, sharedServers: servers)
+                role: role(for: snapshot, sessionRoots: roots, sharedServers: servers, adopters: adopters)
             )
         }
         let protected = Set(processes.compactMap { process in
@@ -245,17 +254,22 @@ final class LiveStopProcessProvider: StopControlProcessProviding, @unchecked Sen
         return StopControlSnapshot(
             processes: processes,
             protectedIdentities: protected,
-            callerProcessGroupID: getpgrp()
+            callerProcessGroupID: getpgrp(),
+            adopters: adopters.pids
         )
     }
 
     private func role(
         for snapshot: ProcessSnapshot,
         sessionRoots: Set<ProcessIdentity>,
-        sharedServers: Set<ProcessIdentity>
+        sharedServers: Set<ProcessIdentity>,
+        adopters: ProcessAdopters
     ) -> StopProcessRole {
         if snapshot.identity.pid == helperPID { return .saqlumeHelper }
-        if snapshot.identity.pid == 1 { return .launchd }
+        // Launchd, or on Linux the user's `systemd` too: what adopts an
+        // orphan is never stopped, and a child it took in is still ours to
+        // stop (task 428).
+        if adopters.contains(snapshot.identity.pid) { return .launchd }
         if sessionRoots.contains(snapshot.identity) { return .agentSession }
         if sharedServers.contains(snapshot.identity) { return .vendorServer }
         switch snapshot.basename.lowercased() {

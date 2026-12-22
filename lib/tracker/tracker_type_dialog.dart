@@ -85,7 +85,8 @@ Future<void> showTrackerNewTypeDialog(
 );
 
 /// «Sign and colour…» of the type [type] of [workflow]'s project: the same
-/// choice of a sign and a colour, the type's as the list says them first.
+/// choice of a sign and a colour, first the file's own, and one it takes
+/// from below as left out ([TrackerTypeInfo.inherited]).
 Future<void> showTrackerTypeLookDialog(
   BuildContext context, {
   required TrackerWorkflowRef workflow,
@@ -190,7 +191,7 @@ class _TrackerTypeDialogState extends State<TrackerTypeDialog> {
   TrackerTypeKey? _base;
   _Sign _sign = const _NoSign();
 
-  /// None for the base's.
+  /// None for one the file leaves out: the base's, or the default.
   SectionHue? _hue = SectionHue.grey;
 
   bool _sending = false;
@@ -215,15 +216,42 @@ class _TrackerTypeDialogState extends State<TrackerTypeDialog> {
     super.initState();
     _name.addListener(() => setState(() {}));
     if (_info case final info?) {
-      _sign = switch (info) {
-        TrackerTypeInfo(:final icon?) => _OwnIcon(icon),
-        TrackerTypeInfo(:final sign?) when trackerTypeSigns.containsKey(sign) =>
-          _SetSign(sign),
-        _ => const _NoSign(),
-      };
-      _hue = info.hue;
+      // A sign or colour the file leaves out stays out, so that a change of
+      // the other does not write it in (review 12 of task 424); one the
+      // file names stays in, though it says what the base does (review of
+      // task 424, round 2, finding 4). A helper that says no tags of the
+      // file leaves out one that is the look the type would take with its
+      // tags off; one of before says no such look either: both are the
+      // file's then.
+      final inherited = info.inherited;
+      final own = info.ownTags;
+      final sign = _signOf(info.sign, info.icon);
+      final signOwn =
+          own?.contains('sign') ??
+          !(inherited != null &&
+              _sameSign(sign, _signOf(inherited.sign, inherited.icon)));
+      _sign = signOwn ? sign : const _NoSign();
+      final hueOwn =
+          own?.contains('colour') ??
+          !(inherited != null && info.hue == inherited.hue);
+      _hue = hueOwn ? info.hue : null;
     }
   }
+
+  /// The choice a look of [sign] and [icon] is.
+  static _Sign _signOf(String? sign, TrackerTypeIcon? icon) => switch (icon) {
+    final icon? => _OwnIcon(icon),
+    null when trackerTypeSigns.containsKey(sign) => _SetSign(sign!),
+    null => const _NoSign(),
+  };
+
+  static bool _sameSign(_Sign a, _Sign b) => switch ((a, b)) {
+    (_NoSign(), _NoSign()) => true,
+    (_SetSign(word: final one), _SetSign(word: final other)) => one == other,
+    (_OwnIcon(icon: final one), _OwnIcon(icon: final other)) =>
+      one.path == other.path,
+    _ => false,
+  };
 
   @override
   void dispose() {
@@ -234,8 +262,11 @@ class _TrackerTypeDialogState extends State<TrackerTypeDialog> {
   /// The key the name gives, for a new type.
   TrackerTypeKey? get _key => trackerNewTypeKey(_name.text);
 
+  /// Whether the project has a type of the key already, as the helper
+  /// refuses it (`newTrackerType`): a key of the list no file gives is
+  /// free, its file is to be made ([TrackerTypeInfo.missing]).
   bool get _taken => switch (_key) {
-    final key? => widget.workflow?.type(key) != null,
+    final key? => widget.workflow?.type(key)?.missing == false,
     null => false,
   };
 
@@ -471,15 +502,19 @@ class _TrackerTypeDialogState extends State<TrackerTypeDialog> {
           onPressed: busy ? null : () => setState(() => _hue = null),
           child: Text(words.trackerTypeAsBase, style: small),
         ),
-      for (final each in trackerTypeHues)
+      for (final (each, on) in [
+        // With no «as the base's» a colour left out is the one it gives.
+        for (final each in trackerTypeHues)
+          (each, _hue == each || (_hue == null && !_hasBase && each == hue)),
+      ])
         TrackerTypeChoiceCell(
           key: ValueKey('tracker-type-colour-${each.name}'),
-          chosen: _hue == each,
+          chosen: on,
           tooltip: words.sectionHueName(each.name),
           act: Act(OwnerAction.colourChoice, place: ActOf.type, to: each),
           onPressed: busy ? null : () => setState(() => _hue = each),
           child: AgentMark(
-            _hue == each ? AgentSign.swatchRing : AgentSign.swatch,
+            on ? AgentSign.swatchRing : AgentSign.swatch,
             size: 16,
             color: sectionHueColour(each, brightness),
           ),

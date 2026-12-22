@@ -1057,6 +1057,128 @@ final class TrackerReleasesTests: XCTestCase {
         XCTAssertEqual(notes(release).last, "acceptance withdrawn: #4 forgotten")
     }
 
+    /// Release 3 of `releaseDesk` with epic 4: its task 5 done into
+    /// release 3, its row in the archive, and its task 6 live, moved there.
+    private func epicDesk() async throws -> TrackerDesk {
+        let desk = try await releaseDesk()
+        _ = try await desk.apply(.addEpic(title: "E", after: nil))
+        try await addTask(desk, "c", epic: 4)
+        try await addTask(desk, "d", epic: 4)
+        _ = try await desk.apply(done(5))
+        _ = try await desk.apply(.moveToRelease(number: 6, release: .number(3)))
+        XCTAssertEqual(releaseComposition(3), [1, 2, 5, 6])
+        return desk
+    }
+
+    private func stales(_ doc: TrackerDocument) -> [String] {
+        notes(doc).filter { $0.hasPrefix("handing stale") || $0.hasPrefix("acceptance withdrawn") }
+    }
+
+    // Task 443: an epic deleted with its tasks takes them, live and
+    // archived, out of the releases they stood in: the release handed over
+    // goes stale, once for both, the deletion named.
+    func testAnEpicDeletedWithItsTasksStalesTheirHanding() async throws {
+        let desk = try await epicDesk()
+        try await walk(desk, 3)
+        _ = try await desk.apply(review(3))
+
+        _ = try await desk.apply(.remove(number: 4, withTasks: true))
+
+        let release = doc("3-release/release.md")
+        XCTAssertEqual(stales(release), ["handing stale: #5 deleted"])
+        XCTAssertEqual(TrackerDesk.releaseHanding(in: release, at: "acceptance")?.stale, true)
+        XCTAssertEqual(releaseComposition(3), [1, 2])
+    }
+
+    // Task 443: an accepted release loses its acceptance when the epic of
+    // one of its tasks is deleted with them.
+    func testAnEpicDeletedWithItsTasksWithdrawsTheAcceptance() async throws {
+        let desk = try await releaseDesk()
+        _ = try await desk.apply(.addEpic(title: "E", after: nil))
+        try await addTask(desk, "c", epic: 4)
+        _ = try await desk.apply(done(5))
+        try await walk(desk, 3)
+        _ = try await desk.apply(review(3))
+        _ = try await desk.apply(say(3, "accept release"))
+        _ = try await desk.apply(stage(3, "publish"))
+        XCTAssertEqual(doc("3-release/release.md").accepted, "acceptance")
+
+        _ = try await desk.apply(.remove(number: 4, withTasks: true))
+
+        let release = doc("3-release/release.md")
+        XCTAssertNil(release.accepted)
+        XCTAssertEqual(notes(release).last, "acceptance withdrawn: #5 deleted")
+    }
+
+    // Task 443: a live task in two open releases, deleted on its own, is
+    // told to both of them.
+    func testATaskDeletedIsToldToEachOfItsReleases() async throws {
+        let desk = try await epicDesk()
+        let index = try await desk.apply(.newRelease(title: "0.6"))
+        let other = try XCTUnwrap(releases(index).last)
+        let folder = try XCTUnwrap(index.item(other)?.folder)
+        _ = try await desk.apply(.moveToRelease(number: 6, release: .number(other), add: true))
+        takeLead("\(folder)/release.md")
+        await desk.rescan()
+        for number in [3, other] {
+            try await walk(desk, number)
+            _ = try await desk.apply(review(number))
+        }
+
+        _ = try await desk.apply(.remove(number: 6, withTasks: false))
+
+        XCTAssertEqual(stales(doc("3-release/release.md")), ["handing stale: #6 deleted"])
+        XCTAssertEqual(stales(doc("\(folder)/release.md")), ["handing stale: #6 deleted"])
+    }
+
+    // Task 443, the first review's finding 3: the epic's live tasks are
+    // read too, not only its rows of the archive.
+    func testAnEpicWithOnlyALiveTaskInTheReleaseStalesItsHanding() async throws {
+        let desk = try await releaseDesk()
+        _ = try await desk.apply(.addEpic(title: "E", after: nil))
+        try await addTask(desk, "c", epic: 4)
+        _ = try await desk.apply(.moveToRelease(number: 5, release: .number(3)))
+        try await walk(desk, 3)
+        _ = try await desk.apply(review(3))
+
+        _ = try await desk.apply(.remove(number: 4, withTasks: true))
+
+        XCTAssertEqual(stales(doc("3-release/release.md")), ["handing stale: #5 deleted"])
+    }
+
+    // Task 443, the first review's finding 2: a handing over the deletion
+    // staled at a gate of the release's own, as «Version», is not accepted
+    // by the press either; handed over again, it is.
+    func testAStaleHandingAtAnotherGateIsNotAccepted() async throws {
+        let desk = try await epicDesk()
+        for key in ["changes", "version"] { _ = try await desk.apply(stage(3, key, gated)) }
+        _ = try await desk.apply(review(3, gated))
+
+        _ = try await desk.apply(.remove(number: 6, withTasks: false))
+
+        let refused = await refusal {
+            try await desk.apply(self.accept(3, "3-release/release.md", "version", composition: nil, self.gated))
+        }
+        XCTAssertEqual(refused, .stageStale(3))
+        XCTAssertNil(doc("3-release/release.md").accepted)
+        _ = try await desk.apply(review(3, gated))
+        _ = try await desk.apply(accept(3, "3-release/release.md", "version", composition: nil, gated))
+        XCTAssertEqual(doc("3-release/release.md").accepted, "version")
+    }
+
+    // Task 443: an epic deleted without its tasks changes no release: they
+    // stay where they stood, out of the epic.
+    func testAnEpicDeletedWithoutItsTasksTellsNoRelease() async throws {
+        let desk = try await epicDesk()
+        try await walk(desk, 3)
+        _ = try await desk.apply(review(3))
+
+        _ = try await desk.apply(.remove(number: 4, withTasks: false))
+
+        XCTAssertEqual(stales(doc("3-release/release.md")), [])
+        XCTAssertEqual(releaseComposition(3), [1, 2, 5, 6])
+    }
+
     /// The owner's comment [text] on item [number].
     private func say(_ number: Int, _ text: String) -> TrackerChange {
         .comment(number: number, text: text, images: [], workflow: on)

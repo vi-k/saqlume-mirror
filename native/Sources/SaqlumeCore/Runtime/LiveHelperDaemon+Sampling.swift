@@ -306,7 +306,8 @@ extension LiveHelperDaemon {
         aggregatesBySession: [String: ProcessTreeAggregate],
         membership: inout DescendantMembership,
         processorCount: Int,
-        observedAt: Date
+        observedAt: Date,
+        adopters: ProcessAdopters? = nil
     ) -> [DescendantRuleInput] {
         for session in sessions {
             guard let aggregate = aggregatesBySession[session.id] else { continue }
@@ -317,7 +318,9 @@ extension LiveHelperDaemon {
             )
         }
         let roots = Set(sessions.map(\.rootIdentity))
-        membership.claimStrays(among: processes, roots: roots)
+        membership.claimStrays(
+            among: processes, roots: roots, adopters: adopters ?? ProcessAdopters(processes: processes)
+        )
         membership.forgetProcessesThatAreGone(alive: Set(processes.map(\.identity)))
 
         let sessionsByID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -446,8 +449,9 @@ extension LiveHelperDaemon {
     /// Who started each session that a program started, by name and by path.
     ///
     /// One step up from the session's own process, unless a plugin stands
-    /// further up — see below. The answer is there or it is not: `launchd`
-    /// adopts an orphan, and «started by launchd» is true of everything on the
+    /// further up — see below. The answer is there or it is not: an adopter
+    /// (`ProcessAdopters`: `launchd`, or on Linux the user's `systemd`) takes
+    /// in an orphan, and «started by launchd» is true of everything on the
     /// machine.
     ///
     /// The path is the point of the line. `bun` names a runtime and tells the
@@ -464,14 +468,15 @@ extension LiveHelperDaemon {
     /// further up than one step: the owner took the observers of claude-mem for
     /// Claude's own work, by his word of 2026-10-19 — «я был уверен, что это сам
     /// claude их запускает» — and a plugin may run its session through a shell.
-    /// The climb stops at the first plugin, at `launchd`, at a parent younger
+    /// The climb stops at the first plugin, at an adopter, at a parent younger
     /// than its child (a number reused) and at `pluginClimbLimit` steps. Found,
     /// the plugin's process is the one named and pointed at.
     static func launchers(
         of sessions: [TrackedAgentSession],
         among processes: [ProcessSnapshot],
         home: String,
-        invocations: any EphemeralArgumentReading
+        invocations: any EphemeralArgumentReading,
+        adopters: ProcessAdopters? = nil
     ) -> [ProcessIdentity: (name: String, path: String?, plugin: String?)] {
         let byPID = Dictionary(
             processes.map { ($0.identity.pid, $0) },
@@ -481,11 +486,12 @@ extension LiveHelperDaemon {
             let script = (try? invocations.arguments(of: process.identity))?.first
             return script.flatMap(Self.pathArgument) ?? process.resolvedExecutablePath
         }
+        let adopters = adopters ?? ProcessAdopters(processes: processes)
         var launchers: [ProcessIdentity: (name: String, path: String?, plugin: String?)] = [:]
         for session in sessions where session.origin == .program {
             guard let root = byPID[session.rootIdentity.pid],
                   root.identity == session.rootIdentity,
-                  root.parentPID > 1,
+                  root.parentPID > 0, !adopters.adopted(root),
                   let parent = byPID[root.parentPID] else { continue }
             var named = (process: parent, path: pathOf(parent), plugin: String?.none)
             var child = root
@@ -497,7 +503,8 @@ extension LiveHelperDaemon {
                     named = (current, path, plugin)
                     break
                 }
-                guard current.parentPID > 1, let above = byPID[current.parentPID] else { break }
+                guard current.parentPID > 0, !adopters.adopted(current),
+                      let above = byPID[current.parentPID] else { break }
                 child = current
                 current = above
             }
@@ -641,7 +648,8 @@ extension LiveHelperDaemon {
         count: Int = topConsumerCount,
         invocations: any EphemeralArgumentReading,
         membership: DescendantMembership = DescendantMembership(),
-        sessionRoots: [ProcessIdentity: (id: String, name: String)] = [:]
+        sessionRoots: [ProcessIdentity: (id: String, name: String)] = [:],
+        adopters: ProcessAdopters? = nil
     ) -> ConsumerComposition {
         // Our own processes are measured as a share of the machine and the
         // machine's own in cores; the list speaks cores, so the conversion happens
@@ -706,11 +714,13 @@ extension LiveHelperDaemon {
             } ?? candidate.fallbackName
         }
         // A process a session claimed, that is no session itself, and that
-        // launchd has adopted: its parent died under it. Only our own can be —
+        // an adopter has taken in (`ProcessAdopters`: launchd, or on Linux the
+        // user's `systemd`): its parent died under it. Only our own can be —
         // see the claim below — and the root of a session is never one, whoever
         // its parent is.
+        let adopters = adopters ?? ProcessAdopters(processes: processes)
         func isOrphan(_ candidate: ConsumerCandidate) -> Bool {
-            guard candidate.parentPID == 1, let process = candidate.process else { return false }
+            guard let process = candidate.process, adopters.adopted(process) else { return false }
             return sessionRoots[process.identity] == nil
                 && membership.sessionID(of: process.identity) != nil
         }

@@ -12,6 +12,9 @@ enum TrackerReleaseLeaving: String, CaseIterable, Sendable {
     /// A task of the release, its row in the archive, was deleted from it
     /// («Удалить из архива», task 290).
     case forgotten
+    /// A task of the release was deleted, on its own or with its epic, its
+    /// row in the archive with it (task 443).
+    case deleted
 }
 
 /// A task of a release as the desk reads it now (`releaseTasks`): live, or

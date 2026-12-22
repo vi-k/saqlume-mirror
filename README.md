@@ -708,35 +708,36 @@ release, and your press accepts those very tasks. Your words accept it too, «#7
 accept release» in its card or in the lead's console, but only the tasks it was
 handed over with: once one has moved in or out since, they accept nothing, and
 the lead hands the release over again. A task moved into the release or out of
-it after your acceptance takes it back, and the release waits for you again. A
-task of it that is not done holds the release: it is not accepted, published or
-closed, and its card offers **Move the unfinished to the next** instead.
-Closed, the release goes into the archive with the list of what it shipped.
-**Release: next ▾** in a task's card, the rocket on its tab's bar, moves the
-task into another open release, into a **New release…** named by a version or a
-word, such as hotfix 0.5.1, or out of any; set before the task is done, it
-sends the task there rather than into the next. A change that ships in several
-packages goes into the release of each: **Add to release** puts the task into
-another open release beside its own, a done task its closed release shipped
-too. The button then names every release of the task, the menu ticks them, and
-each open one has its own **Take out of …**; a closed release keeps its tasks.
-A release's tab lists its tasks, each with **Take out of the release** and **To
-release ▾**, and says where else a task is, «also in 0.5.0». A task for a bug
-in a shipped version can say so with **Found in release ▾**, the magnifier on
-the tab's bar, a list of the closed releases, newest first. A session sorts
-releases too, where the project's rules split them, by package or by date:
-`add_release` adds a release, and `move_task` moves a task, done or not, into
-another open release or out of any; with `add` it puts the task beside its
-releases, and a task in more than one names the release it leaves with `from`.
-Its move is noted with the session's name in the conversation of each open
-release the task left or entered and, while the task is not closed, in its own;
-those releases' leads hear of it. The lead hands its release over naming the
-tasks it summed up. A move after that stales the handing over, and neither your
-words nor the button accept the release until its lead hands it over again: you
-accept the composition the lead saw. `{releases: none}` on the workflow's
-Release heading, or no Release section at all, turns releases off: no task goes
-into one, and the releases already open stay in the block marked releases off
-and take no change until they are on again.
+it after your acceptance, or deleted with its epic or on its own, takes it
+back, and the release waits for you again. A task of it that is not done holds
+the release: it is not accepted, published or closed, and its card offers
+**Move the unfinished to the next** instead. Closed, the release goes into the
+archive with the list of what it shipped. **Release: next ▾** in a task's card,
+the rocket on its tab's bar, moves the task into another open release, into a
+**New release…** named by a version or a word, such as hotfix 0.5.1, or out of
+any; set before the task is done, it sends the task there rather than into the
+next. A change that ships in several packages goes into the release of each:
+**Add to release** puts the task into another open release beside its own, a
+done task its closed release shipped too. The button then names every release
+of the task, the menu ticks them, and each open one has its own **Take out of
+…**; a closed release keeps its tasks. A release's tab lists its tasks, each
+with **Take out of the release** and **To release ▾**, and says where else a
+task is, «also in 0.5.0». A task for a bug in a shipped version can say so with
+**Found in release ▾**, the magnifier on the tab's bar, a list of the closed
+releases, newest first. A session sorts releases too, where the project's rules
+split them, by package or by date: `add_release` adds a release, and
+`move_task` moves a task, done or not, into another open release or out of any;
+with `add` it puts the task beside its releases, and a task in more than one
+names the release it leaves with `from`. Its move is noted with the session's
+name in the conversation of each open release the task left or entered and,
+while the task is not closed, in its own; those releases' leads hear of it. The
+lead hands its release over naming the tasks it summed up. A move after that
+stales the handing over, and neither your words nor the button accept the
+release until its lead hands it over again: you accept the composition the lead
+saw. `{releases: none}` on the workflow's Release heading, or no Release
+section at all, turns releases off: no task goes into one, and the releases
+already open stay in the block marked releases off and take no change until
+they are on again.
 
 ▶ on an epic starts a session in the project's folder that leads the epic, and
 asks how it works: **With me** (it waits for your word at every gate of the
@@ -1462,10 +1463,13 @@ launches do not reconnect hooks you removed. If automatic setup fails, use
 
 Codex runs a hook only after you have reviewed it in its own `/hooks` screen,
 and saqlume cannot do that for you. Until you have, saqlume says so once in a
-notification and keeps a row about it in the **Alerts** of the Health tab;
-both go by themselves once you trust the hook in Codex. Codex remembers a trusted hook by its place in its file, so
-**Install** and **Repair** write saqlume's hooks back where they stood, and the
-hooks of other programs keep their places too.
+notification and keeps a row about it in the **Alerts** of the Health tab; both
+go by themselves once you trust the hook in Codex. Where Codex is not
+installed, neither appears: they wait until Codex is found where a session
+would start it, or until a session of it shows in the panel. Codex remembers a
+trusted hook by its place in its file, so **Install** and **Repair** write
+saqlume's hooks back where they stood, and the hooks of other programs keep
+their places too.
 
 Hooks that need repair are said the same way: once in a notification and by a
 row in **Alerts**. After an update the hook bridge saqlume published is older

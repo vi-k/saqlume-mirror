@@ -156,6 +156,10 @@ struct TrackerTypeFile: Equatable, Sendable {
     /// `intro`.
     let document: TrackerWorkflowDocument
     let base: TrackerTypeBase
+    /// The line of the mark `extends`, the first that is not empty; 1 for a
+    /// file with no mark. A base that is missing or does not apply is a
+    /// problem of this line (review of task 424, round 1, finding 9).
+    var markLine: Int = 1
 
     /// Parses the text of the file of [key], or names the first fatal
     /// problem and its line.
@@ -243,8 +247,19 @@ struct TrackerTypeFile: Equatable, Sendable {
         case .below, .type:
             document = TrackerWorkflowOverlay.parse(text, scan: cycle).map { .overlay($0.warning(warnings)) }
         }
+        // The mark stands on the first line that is not empty, a byte order
+        // mark aside, as the scan reads it.
+        var markLine = 1
+        if base != .none {
+            let unmarked = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+            let lines = unmarked.replacingOccurrences(of: "\r\n", with: "\n")
+                .split(separator: "\n", omittingEmptySubsequences: false)
+            if let index = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                markLine = index + 1
+            }
+        }
         return document.map {
-            TrackerTypeFile(key: key, header: header, intro: intro, document: $0, base: base)
+            TrackerTypeFile(key: key, header: header, intro: intro, document: $0, base: base, markLine: markLine)
         }
     }
 

@@ -432,6 +432,29 @@ final class TrackerAnalyticsTests: XCTestCase {
         XCTAssertEqual(trial.handed.count, 2)
     }
 
+    // A gate the figures watch counts only the tasks whose own cycle has it
+    // a gate: a step back from a plain stage of one type with the key of
+    // another type's gate is no return from that gate, nor its acceptance
+    // (review of task 424, round 2, finding 3).
+    func testAStageThatIsNoGateOfTheTasksOwnCycleCountsNoGate() {
+        var feed = feed(daysAgo: 4)
+        feed.note("taken by a")
+        feed.note("stage build by a")
+        feed.note("stage review by a")
+        feed.result(1)
+        feed.note("stage trial by a")
+        feed.note("stage build by a")
+        let item = TrackerAnalyticsItem(
+            number: 4, entries: feed.entries, order: ["build", "review", "trial", "verify", "acceptance"],
+            gates: ["acceptance"])
+        let figures = count([item]).figures
+        let trial = figures.gates[0]
+        XCTAssertEqual(trial.stage, "trial")
+        XCTAssertEqual(trial.returns.count, 0)
+        XCTAssertEqual(trial.firstTime.cases, 0)
+        XCTAssertEqual(trial.handed.count, 0)
+    }
+
     // A handing over the session withdrew with no change asked and handed
     // again is one handing: accepted then, it is accepted at the first
     // (task 269's design; review of task 269, finding 7).

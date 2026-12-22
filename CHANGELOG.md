@@ -767,9 +767,10 @@ and this project uses
   open from the panel. Where the tabs do not fit, the files go into **Files N**
   at the right and the tasks' tabs scroll sideways, never cut. A task's tab
   wears the colour of the block its task stands in, grey while the block has
-  none; the tab's own colour in its menu is gone. A task done or dropped wears
-  the Archive's colour at once, on its tab and on its page's heading, even
-  while its epic is open; the epic's band over it keeps the epic's.
+  none, and its close the colour of the tab's words; the tab's own colour in
+  its menu is gone. A task done or dropped wears the Archive's colour at once,
+  on its tab and on its page's heading, even while its epic is open; the
+  epic's band over it keeps the epic's.
 
 - **A click on a task shows its session's Conversation first.** A click on a
   task, an epic or a release in the panel, or on its banner, shows the
@@ -964,6 +965,22 @@ and this project uses
 
 ### Fixed
 
+- **Orphans on Linux.** Inside the user's session on Linux an orphan goes to
+  the user's `systemd`, not to process 1, and the helper looked for process 1
+  alone: the Orphans group stayed empty, an early orphan went without its
+  session, and stopping a session left such a process out. Now the user's own
+  `systemd` adopts as launchd does on the Mac.
+- **Deleting an epic with its tasks takes back the acceptance of their
+  release.** A task of an open release, deleted with its epic or on its own,
+  left the release's acceptance standing, and publishing it was then refused
+  with no word of why. Now each open release of a deleted task loses its
+  acceptance, or its handing over goes stale, with the note «task #N was
+  deleted» in its feed.
+- **No alert about Codex's hook where there is no Codex.** Saqlume writes the
+  hooks of every agent on its first launch, and on a machine without Codex the
+  alert «Codex hook awaits /hooks» stood in **Alerts** for good, with a banner.
+  Now the alert and its banner wait until Codex is there: found where a session
+  would start it, or a session or conversation of it in the panel.
 - **Two fingers sideways scroll the wide tables of Claude Code.** Claude Code
   cuts a table or a code block wider than its window and scrolls it sideways by
   the mouse, and the console did not pass it a trackpad's sideways gesture. It

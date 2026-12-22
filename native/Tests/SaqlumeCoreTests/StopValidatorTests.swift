@@ -278,6 +278,46 @@ final class StopValidatorTests: XCTestCase {
         })
     }
 
+    /// On Linux the user's `systemd` adopts the orphan, not process 1 (task
+    /// 428): a child it took in after its parent exited is still stopped, as
+    /// one launchd took in, whether the table holds the manager or not (it
+    /// does not: its `exe` is closed); the manager itself never is. Another
+    /// process of ours on that number, or a number no adopter, is a changed
+    /// ancestry.
+    func testAChildTheUsersManagerAdoptedIsStillStopped() throws {
+        let fixture = try loadStopFixture()
+        let item = try XCTUnwrap(fixture.cases.first { $0.name == "valid-safe-multiple-groups" })
+        let validator = StopValidator(effectiveUID: 501)
+        let plan = try XCTUnwrap(validator.prepare(root: item.root.identity, snapshot: item.snapshot).plan)
+        let child = item.snapshot.processes[1]
+        let leaf = item.snapshot.processes[3]
+        let forcePlan = plan.restricted(to: Set([child.process.identity, leaf.process.identity]))
+        let manager = item.snapshot.processes[2].replacing(
+            identity: ProcessIdentity(pid: 1051, startTime: 5, uid: 501),
+            parentPID: 1
+        )
+        func adopted(_ held: StopProcessRole?, adopters: Set<Int32> = [1, 1051]) -> StopControlSnapshot {
+            StopControlSnapshot(
+                processes: [child.replacing(parentPID: 1051), leaf] + (held.map { [manager.replacing(role: $0)] } ?? []),
+                protectedIdentities: held?.isProtected == true ? [manager.process.identity] : [],
+                callerProcessGroupID: 90,
+                adopters: adopters
+            )
+        }
+
+        for held in [nil, StopProcessRole.launchd] {
+            let underManager = validator.revalidate(plan: forcePlan, snapshot: adopted(held))
+            XCTAssertEqual(underManager.targetsLeafToRoot.map(\.identity.pid), [103, 101], String(describing: held))
+        }
+
+        for (held, adopters) in [(StopProcessRole.ordinary, Set<Int32>([1, 1051])), (nil, [1])] {
+            let changed = validator.revalidate(plan: forcePlan, snapshot: adopted(held, adopters: adopters))
+            XCTAssertTrue(changed.exclusions.contains {
+                $0.identity == child.process.identity && $0.reason == .changedAncestry
+            }, String(describing: (held, adopters)))
+        }
+    }
+
     func testNewDescendantsNeverEnterPreparedPlan() throws {
         let fixture = try loadStopFixture()
         let item = try XCTUnwrap(fixture.cases.first { $0.name == "valid-safe-multiple-groups" })

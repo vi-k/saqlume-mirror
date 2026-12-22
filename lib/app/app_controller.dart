@@ -112,6 +112,7 @@ final class AppController extends ChangeNotifier {
     PrivacyPromptBook? privacyPrompts,
     ClaudeMcpRegistration? claudeMcp,
     ClaudeThemeShelf? claudeThemes,
+    Future<String?> Function()? findCodex,
   }) => AppController._(
     client,
     nativeControl,
@@ -146,6 +147,7 @@ final class AppController extends ChangeNotifier {
     privacyPrompts,
     claudeMcp,
     claudeThemes,
+    findCodex,
   );
 
   AppController._(
@@ -170,6 +172,7 @@ final class AppController extends ChangeNotifier {
     this.privacyPrompts,
     this._claudeMcp,
     this.claudeThemes,
+    this._findCodex,
   ) {
     _fallback?.addListener(_notify);
   }
@@ -211,6 +214,22 @@ final class AppController extends ChangeNotifier {
   /// Saqlume's MCP server in Claude Code's own list, which only Claude Code
   /// writes; nothing where the window runs no `claude` (the app's tests).
   final ClaudeMcpRegistration? _claudeMcp;
+
+  /// Where Codex's program is, looked for as a session would start it and as
+  /// the settings say «not found» by; nothing where the window looks for
+  /// none (the app's tests), and Codex then counts as there.
+  final Future<String?> Function()? _findCodex;
+
+  /// What the last look for Codex's program said; null until one has.
+  bool? _codexFound;
+
+  /// A look for Codex's program under way: one at a time.
+  bool _lookingForCodex = false;
+
+  /// Whether any answer about the hooks has come yet: a snapshot before it
+  /// has nothing to say the banners by, and would take back those a window
+  /// before a restart left in the centre.
+  bool _hooksAnswered = false;
 
   /// Saqlume's theme of Claude Code, which removing saqlume takes away;
   /// none where the window writes none (the app's own tests).
@@ -2997,9 +3016,11 @@ final class AppController extends ChangeNotifier {
       );
       _hooks = HookState.listFromJson(payload);
       _helperKnowsHooks = true;
+      _hooksAnswered = true;
       _hookStampWhenAsked = _snapshot?.hookConfigurationStamp;
       _announceHooks();
       _notify();
+      if (_codexAwaitsShowing) _lookForCodex();
     } on HelperProtocolException catch (error) {
       if (error.code != 'unknown_request') {
         _fail(error, asked: false);
@@ -4120,10 +4141,57 @@ final class AppController extends ChangeNotifier {
   ///
   /// Read from the same answer the banner is said from, so the banner and the
   /// row with what is open cannot disagree about which hook it is.
+  ///
+  /// Codex's only while Codex is seen on this machine ([_codexThere]): the
+  /// first launch writes its hook where there is no Codex, and the alert
+  /// stood there for good, with nothing to do about it (task 432).
   List<AgentVendor> get unshownHooks => [
     for (final hook in _hooks)
-      if (hook.reasons.contains(HookRepairReason.hooksNotTrusted)) hook.vendor,
+      if (hook.reasons.contains(HookRepairReason.hooksNotTrusted) &&
+          (hook.vendor != AgentVendor.codex || _codexThere == true))
+        hook.vendor,
   ];
+
+  /// Whether Codex's hook stands unshown, whatever is known of Codex.
+  bool get _codexAwaitsShowing => _hooks.any(
+    (hook) =>
+        hook.vendor == AgentVendor.codex &&
+        hook.reasons.contains(HookRepairReason.hooksNotTrusted),
+  );
+
+  /// Whether Codex is on this machine: true when its program was found or
+  /// a row of it is in the panel — a grey one too, as a closed window's
+  /// conversation stays until it is deleted; false when the last look found
+  /// nothing and no row is there; null until the first look has answered.
+  bool? get _codexThere {
+    if (_findCodex == null || _codexRowsShown) return true;
+    return _codexFound;
+  }
+
+  /// Whether the last snapshot has a row of Codex: its sessions, the
+  /// conversations its server let go, and the tabs that show one.
+  bool get _codexRowsShown =>
+      _snapshot?.agentRows.any((row) => row.vendor == AgentVendor.codex) ??
+      false;
+
+  /// Looks for Codex's program, unless a look is under way; what it says
+  /// goes into the banners and the alert at once.
+  void _lookForCodex() {
+    final find = _findCodex;
+    if (find == null || _lookingForCodex || _disposed) return;
+    _lookingForCodex = true;
+    unawaited(
+      find().then((path) => path != null, onError: (Object _) => false).then((
+        found,
+      ) {
+        _lookingForCodex = false;
+        if (_disposed) return;
+        _codexFound = found;
+        _announceHooks();
+        _notify();
+      }),
+    );
+  }
 
   /// The vendors whose hook a press here would repair.
   ///
@@ -4845,7 +4913,14 @@ final class AppController extends ChangeNotifier {
       _hookStampWhenAsked = snapshot.hookConfigurationStamp;
       unawaited(refreshHooks());
     }
+    final codexRowsBefore = _codexRowsShown;
     _snapshot = snapshot;
+    if (_codexRowsShown != codexRowsBefore) {
+      if (_hooksAnswered) _announceHooks();
+      // The rows held it, and the program was never looked for: the last of
+      // them gone, the look says whether Codex is still here.
+      if (!_codexRowsShown && _codexAwaitsShowing) _lookForCodex();
+    }
     lidPresentOnLinux = snapshot.sleep.lidPresent;
     // Published after the lease changed, or with the next cycle: either way
     // the lease on those rows is drawn as it now stands, so their presses
@@ -5807,6 +5882,19 @@ final class AppController extends ChangeNotifier {
           body: words.hooksNeedRepairBanner,
         ),
     };
+    // A banner about Codex's hook a window before a restart left in the
+    // centre stands as it is until the look for Codex has answered: taken
+    // back now, it would be said again, with its sound, the moment the look
+    // found Codex.
+    const codexBanner = 'hook-not-shown:codex';
+    if (_codexThere == null &&
+        _codexAwaitsShowing &&
+        _announcedHooks.contains(codexBanner)) {
+      said[codexBanner] = (
+        title: vendorLabel(words, AgentVendor.codex),
+        body: words.hookNotShownBanner,
+      );
+    }
     for (final announced in _announcedHooks.difference(said.keys.toSet())) {
       unawaited(
         _native.withdrawNotification(announced).catchError((Object _) {}),

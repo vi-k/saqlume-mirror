@@ -2973,10 +2973,14 @@ extension LiveHelperDaemon {
     /// default), its own icon's path and stamp when it passed, its colour,
     /// whether a task may be given it (`offered`), why it does not apply
     /// (`problem`) and its cycle built, null when it does not apply. Its
-    /// `base` is what the top file of it lies over (`typeBase`), and its
+    /// `origin` is the level of its top file, `project`, `user` or
+    /// `standard`, null when no file gives it, as «New type…» refuses a key
+    /// of a type with one (`typeExists`). Its `base` is what the top file of it lies over (`typeBase`), and its
     /// `inherited` the look it would take were «Sign and colour…» to take
     /// the tags off its file (`typeInherited`), for the window to draw what
-    /// «As the base's» gives.
+    /// «As the base's» gives; `own` the tags of these two that file names
+    /// itself (`typeOwnTags`), for the window to keep one that says what
+    /// `inherited` does.
     /// `default_type` is the first type of the choice, null with none. The
     /// task cycle stays the feature's, null when the feature does not
     /// apply, for the window of before.
@@ -3007,8 +3011,10 @@ extension LiveHelperDaemon {
                 "sign": type.signWord.map(JSONValue.string) ?? .null,
                 "icon": type.icon.map(iconSummary) ?? .null,
                 "colour": .string(type.colour),
+                "origin": type.origin.map { .string($0.rawValue) } ?? .null,
                 "base": typeBase(type),
                 "inherited": typeInherited(type),
+                "own": typeOwnTags(type),
                 "offered": .bool(type.offered),
                 "problem": type.problem.map(JSONValue.string) ?? .null,
                 "cycle": type.cycle.map { marks($0, kind: .task, except: false) } ?? .null,
@@ -3060,6 +3066,17 @@ extension LiveHelperDaemon {
             "icon": look.icon.map(iconSummary) ?? .null,
             "colour": .string(look.colour),
         ])
+    }
+
+    /// The tags of `sign` and `colour` the file «Sign and colour…» changes
+    /// names of its own (`TrackerTypeChoice.ownTags`, review of task 424,
+    /// round 2, finding 4), `sign` first: the values are the type's
+    /// `sign`, `icon` and `colour`. Empty for a type of no file of the
+    /// project, null for one that does not apply. A window that left out
+    /// a tag saying what `inherited` does took the tag off the file.
+    static func typeOwnTags(_ type: TrackerTypeChoice) -> JSONValue {
+        guard let own = type.ownTags else { return .null }
+        return .array(["sign", "colour"].filter(own.contains).map(JSONValue.string))
     }
 
     /// A type's own icon as the list names it: its path and stamp.

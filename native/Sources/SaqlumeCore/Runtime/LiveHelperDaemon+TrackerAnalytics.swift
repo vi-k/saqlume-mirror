@@ -269,6 +269,17 @@ extension LiveHelperDaemon {
             }
             return (items, unread)
         }.value
+        // The stages and gates the answer names: of the type asked, its
+        // cycle's; without one, those of the types of the project's list
+        // and of the tasks counted, so the rules and gates of a type the
+        // common cycle has not are there too (review of task 424, round 1,
+        // finding 6).
+        var shown: (cycle: TrackerCycle?, gates: [String]?) = (cycle, nil)
+        if typeAsked == nil {
+            let counted = Set(read.items.compactMap(\.type))
+            let every = Self.analyticsStages(current, common: cycle) { $0.offered || counted.contains($0.key) }
+            shown = (every.cycle, every.gates)
+        }
         // The rules and the returns let go, read from the project's own file
         // on every asking: it is small (task 103). Only from a file that
         // applies: one passed over gives the sessions none of its rules,
@@ -276,7 +287,7 @@ extension LiveHelperDaemon {
         // project's files of types that a type applying is built of take
         // rules too (task 424), each read as it is now.
         var notes: [String: TrackerWorkflowNotes.Marks] = [:]
-        if let cycle {
+        if let cycle = shown.cycle {
             let texts = Self.analyticsNoteTexts(current, workflowText: file, type: typeAsked)
             for stage in cycle.stages {
                 var marks = TrackerWorkflowNotes.Marks()
@@ -288,7 +299,7 @@ extension LiveHelperDaemon {
                 notes[stage.id] = marks
             }
         }
-        let rules = (cycle?.stages ?? []).flatMap { stage in
+        let rules = (shown.cycle?.stages ?? []).flatMap { stage in
             (notes[stage.id]?.rules ?? []).compactMap { rule in
                 TrackerStageJourney.time(rule.added, zone: zone).map {
                     TrackerAnalyticsRule(stage: stage.id, text: rule.text, added: $0)
@@ -303,7 +314,7 @@ extension LiveHelperDaemon {
             case let .since(date): .since(date)
             }
         let analytics = TrackerAnalytics.count(
-            read.items, cycle: cycle, rules: rules, period: period, now: now, zone: zone)
+            read.items, cycle: cycle, gates: shown.gates, rules: rules, period: period, now: now, zone: zone)
         // The archived files the history lost of the period: closed in it,
         // or of no known close (codex review of task 165, finding 4).
         let reader = ISO8601DateFormatter()
@@ -315,7 +326,7 @@ extension LiveHelperDaemon {
         }.count
         let titles = Dictionary(read.items.map { ($0.number, $0.title) }, uniquingKeysWith: { first, _ in first })
         var payload = Self.analyticsPayload(
-            analytics, cycle: cycle, notes: notes, titles: titles, zone: zone)
+            analytics, cycle: shown.cycle, notes: notes, titles: titles, zone: zone)
         payload["unread"] = .number(Double(unread))
         // The tasks read, live and archived, dropped ones too.
         payload["tasks"] = .number(Double(read.items.filter { !$0.isEpic }.count))
@@ -499,6 +510,31 @@ extension LiveHelperDaemon {
     /// order, for a row from before the order was kept.
     static func archivedOrder(_ row: TrackerArchiveRow, cycle: TrackerCycle?) -> [String]? {
         row.cycle?.map(\.id) ?? cycle?.order
+    }
+
+    /// The stages the analytics of every type name (review of task 424,
+    /// round 1, finding 6): those of [common], the cycle of a task with no
+    /// type, then each stage of the types [shown] picks among those that
+    /// apply that it has not, in the order of the types and of each one's
+    /// cycle; and the gates the figures watch, those each of these cycles
+    /// watches (`TrackerAnalytics.watchedGates`), in the order of the
+    /// stages.
+    static func analyticsStages(
+        _ workflow: TrackerWorkflowChoice, common: TrackerCycle?, shown: (TrackerTypeChoice) -> Bool
+    ) -> (cycle: TrackerCycle?, gates: [String]) {
+        let cycles = [common].compactMap { $0 } + workflow.types.filter(shown).compactMap(\.cycle)
+        guard let first = cycles.first else { return (nil, []) }
+        var stages = first.stages
+        var known = Set(stages.map(\.id))
+        for cycle in cycles.dropFirst() {
+            for stage in cycle.stages where !known.contains(stage.id) {
+                stages.append(stage)
+                known.insert(stage.id)
+            }
+        }
+        let watched = Set(cycles.flatMap(TrackerAnalytics.watchedGates))
+        let merged = TrackerCycle(stages: stages, events: first.events)
+        return (merged, stages.map(\.id).filter(watched.contains))
     }
 
     /// The order and the gates a task of [type] goes by in [workflow] (task

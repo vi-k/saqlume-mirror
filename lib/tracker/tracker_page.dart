@@ -1049,7 +1049,7 @@ final _outOfRelease = RegExp(r'^out of release (\d+) by (.+)$');
 final _releaseTask = RegExp(r'^#(\d+) moved (in|out) by (.+)$');
 final _compositionChanged = RegExp(
   r'^(handing stale|acceptance withdrawn): #(\d+) '
-  r'(moved|dropped|reopened|forgotten)$',
+  r'(moved|dropped|reopened|forgotten|deleted)$',
 );
 
 /// What a note of an item's epic, release or folder says, in [words]; none

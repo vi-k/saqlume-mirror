@@ -272,12 +272,41 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         let userRead = read(userFile.path).map { ($0.result, $0.extends) }
         let user = place(.user, path: userFile.path, base: standard, read: userRead)
         let userApplies = user.workflow
+
+        // The project's task types, level by level (task 424).
+        func applying(_ placed: Placed, _ read: (result: Document, extends: Bool)?) -> TrackerWorkflowDocument? {
+            guard placed.workflow != nil, case .success(let document)? = read?.result else { return nil }
+            return document
+        }
+        let userTypes = readTypes(
+            in: userFile.deletingLastPathComponent().appendingPathComponent("types").path, origin: .user)
+        let userLevel = TrackerTypeLevel(
+            origin: .user, workflowPath: userFile.path, workflow: applying(user, userRead),
+            types: userTypes.types, strays: userTypes.strays, listed: true)
+        let standardLevel = TrackerTypeLevel.standard(language, workflowPath: standardFile.path)
+
         var projectPlace: Placed?
         var projectRead: (result: Document, extends: Bool)?
+        var projectTypes: (types: [TrackerTypeSource], strays: [TrackerWorkflowFile])?
         if let project {
-            let path = project.appendingPathComponent(".tracker")
-                .appendingPathComponent("workflow.md").path
-            let base = userApplies ?? standard
+            let tracker = project.appendingPathComponent(".tracker")
+            let path = tracker.appendingPathComponent("workflow.md").path
+            projectTypes = readTypes(
+                in: tracker.appendingPathComponent("types").path, origin: .project, replacing: replacing)
+            // The project's addition of the task cycle lies over the feature
+            // as it would apply without the project's workflow.md: of every
+            // file of types, the owner's `types/feature.md` and the project's
+            // base of the feature among them, as the build of types lays it
+            // (review of task 424, round 1, finding 1; round 2, finding 1).
+            var base = userApplies ?? standard
+            let below = TrackerTypeLevel(
+                origin: .project, workflowPath: path, workflow: nil, types: projectTypes?.types ?? [],
+                strays: [], listed: true)
+            if let feature = TrackerTypeBuild.composedFeature(
+                [below, userLevel, standardLevel], language: language)
+            {
+                base = base.withTaskCycle(feature)
+            }
             projectRead = readProject(path)
             projectPlace = place(.project, path: path, base: base, read: projectRead)
         }
@@ -291,28 +320,16 @@ final class TrackerWorkflowSource: @unchecked Sendable {
                 version: TrackerWorkflowStandard.version, problem: nil,
                 warnings: standard.warnings))
 
-        // The project's task types, level by level (task 424).
-        func applying(_ placed: Placed, _ read: (result: Document, extends: Bool)?) -> TrackerWorkflowDocument? {
-            guard placed.workflow != nil, case .success(let document)? = read?.result else { return nil }
-            return document
-        }
         var levels: [TrackerTypeLevel] = []
-        if let project, let projectPlace {
-            let folder = project.appendingPathComponent(".tracker").appendingPathComponent("types").path
-            let read = readTypes(in: folder, origin: .project, replacing: replacing)
+        if let projectPlace, let projectTypes {
             levels.append(
                 TrackerTypeLevel(
                     origin: .project, workflowPath: projectPlace.file.path,
-                    workflow: applying(projectPlace, projectRead), types: read.types, strays: read.strays,
-                    listed: true))
+                    workflow: applying(projectPlace, projectRead), types: projectTypes.types,
+                    strays: projectTypes.strays, listed: true))
         }
-        let userTypes = readTypes(
-            in: userFile.deletingLastPathComponent().appendingPathComponent("types").path, origin: .user)
-        levels.append(
-            TrackerTypeLevel(
-                origin: .user, workflowPath: userFile.path, workflow: applying(user, userRead),
-                types: userTypes.types, strays: userTypes.strays, listed: true))
-        levels.append(.standard(language, workflowPath: standardFile.path))
+        levels.append(userLevel)
+        levels.append(standardLevel)
         let built = TrackerTypeBuild.build(levels, language: language)
         files = files.map { $0.warning(built.workflowWarnings[$0.path] ?? []) }
 

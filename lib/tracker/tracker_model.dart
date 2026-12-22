@@ -1585,10 +1585,11 @@ List<TrackerStageMark> trackerStageMarks(Object? value) => List.unmodifiable([
 /// its [name] in the app's language, its [sign], the word of the app's set
 /// or the name of its own picture beside its file, none for the default
 /// one, the picture's file as the helper checked it ([icon]), none for
-/// none or one that did not pass, its colour ([hue]), what its top file
-/// lies over ([base]), whether a task may be given it ([offered]: the list
-/// names it and it applies), why it does not apply ([problem]) and the
-/// cycle its tasks go by, none when it does not.
+/// none or one that did not pass, its colour ([hue]), the level of its top
+/// file ([origin]), what that file lies over ([base]), whether a task may
+/// be given it ([offered]: the list names it and it applies), why it does
+/// not apply ([problem]) and the cycle its tasks go by, none when it does
+/// not.
 final class TrackerTypeInfo {
   const TrackerTypeInfo({
     required this.key,
@@ -1596,8 +1597,11 @@ final class TrackerTypeInfo {
     this.sign,
     this.icon,
     this.hue = SectionHue.grey,
+    this.origin,
+    this.missing = false,
     this.base,
     this.inherited,
+    this.ownTags,
     this.offered = false,
     this.problem,
     this.cycle,
@@ -1626,12 +1630,23 @@ final class TrackerTypeInfo {
         final String colour => sectionHueNamed(colour) ?? SectionHue.grey,
         _ => SectionHue.grey,
       },
+      origin: switch (json['origin']) {
+        final String origin when origin.isNotEmpty => origin,
+        _ => null,
+      },
+      // A helper of before says no origin at all, and of no type that no
+      // file gives it.
+      missing: json.containsKey('origin') && json['origin'] == null,
       base: switch (json['base']) {
         final String base when base.isNotEmpty => base,
         _ => null,
       },
       inherited: switch (json['inherited']) {
         final Map<String, Object?> look => TrackerTypeInherited.fromJson(look),
+        _ => null,
+      },
+      ownTags: switch (json['own']) {
+        final List<Object?> tags => {...tags.whereType<String>()},
         _ => null,
       },
       offered: json['offered'] == true,
@@ -1652,6 +1667,17 @@ final class TrackerTypeInfo {
   final TrackerTypeIcon? icon;
   final SectionHue hue;
 
+  /// The level of the type's top file, `project`, `user` or `standard`:
+  /// none when no file gives it ([missing]), and from a helper of before.
+  final String? origin;
+
+  /// Whether no file gives the type: a key of the list that none of the
+  /// project's, the owner's or the standard files of types has, which the
+  /// helper says by an origin of null. It is the window's type the project
+  /// has not, and a key a new type may take (`newTrackerType`). False from
+  /// a helper of before, which says no origin.
+  final bool missing;
+
   /// What the top file of the type lies over, as the helper reads its
   /// chain (`typeBase`): none for a full file, the key of the type an
   /// addition `extends <key>` lies over, `below` for an addition over the
@@ -1665,6 +1691,13 @@ final class TrackerTypeInfo {
   /// project has no file of it. None for a type that does not apply, and
   /// from a helper of before.
   final TrackerTypeInherited? inherited;
+
+  /// The tags of `sign` and `colour` the file «Sign and colour…» changes
+  /// names of its own, as the helper reads them (`typeOwnTags`): one that
+  /// says what [inherited] does stays in the file (review of task 424,
+  /// round 2, finding 4). Empty for a type of no file of the project; none
+  /// for a type that does not apply, and from a helper of before.
+  final Set<String>? ownTags;
   final bool offered;
   final String? problem;
   final List<TrackerStageMark>? cycle;

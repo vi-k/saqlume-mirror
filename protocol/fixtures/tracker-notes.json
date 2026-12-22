@@ -148,6 +148,8 @@
   {"note": "acceptanceWithdrawn", "on": "release", "text": "acceptance withdrawn: #14 reopened"},
   {"note": "handingStale", "on": "release", "text": "handing stale: #14 forgotten"},
   {"note": "acceptanceWithdrawn", "on": "release", "text": "acceptance withdrawn: #14 forgotten"},
+  {"note": "handingStale", "on": "release", "text": "handing stale: #14 deleted"},
+  {"note": "acceptanceWithdrawn", "on": "release", "text": "acceptance withdrawn: #14 deleted"},
   {"note": "editEnded", "on": "periodic", "text": "edit 2 decided by the owner: accepted"},
   {"note": "editEnded", "on": "periodic", "text": "edit 2 decided by Оля on the owner's word: accepted\nпродолжай: так и надо"},
   {"note": "editEnded", "on": "periodic", "text": "edit 2 decided by the owner: rejected"},

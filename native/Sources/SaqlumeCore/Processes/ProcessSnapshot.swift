@@ -25,8 +25,8 @@ struct ProcessSnapshot: Decodable, Equatable, Sendable {
     /// Stopped by a signal — Ctrl+Z in its terminal, or `kill -STOP`.
     let stopped: Bool
 
-    /// The process group, and nothing where the scan did not say. Kept by a
-    /// process launchd adopted, so it names the command an orphan came out of
+    /// The process group, and nothing where the scan did not say. Kept by an
+    /// adopted process (`ProcessAdopters`), so it names the command an orphan came out of
     /// after its parent is gone (`DescendantMembership.claimStrays`).
     let processGroupID: Int32?
 

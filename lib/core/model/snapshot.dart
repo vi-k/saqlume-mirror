@@ -78,7 +78,8 @@ class TopConsumer {
   final String? sessionName;
 
   /// Whether this process outlived the tree a session claimed it in: launchd
-  /// is its parent now, and nobody waits for what it does. The helper puts
+  /// (on Linux the user's `systemd`) is its parent now, and nobody waits for
+  /// what it does. The helper puts
   /// such rows in a group of their own under the busy ones, idle too — idle
   /// is how they went unseen. False from a helper too old to say.
   final bool orphaned;

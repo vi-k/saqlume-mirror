@@ -1458,7 +1458,14 @@ class _Tab extends StatelessWidget {
                   style: style,
                 ),
               ),
-            if (close case final close?) ...[const SizedBox(width: 4), close],
+            // In the colour of the tab's words, as a section's buttons in its
+            // heading's: «кнопка закрытия вкладки должна соответствовать
+            // цвету вкладки» (the owner's task 444, 2026-12-22). A tab with
+            // no colour of its own, a file's, keeps the quiet grey.
+            if (close case final close?) ...[
+              const SizedBox(width: 4),
+              HeadingWords(color: painted?.words, child: close),
+            ],
           ],
         ),
       ),

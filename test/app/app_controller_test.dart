@@ -60,20 +60,30 @@ void main() {
       ..reply('setMenuWords', null);
   });
 
-  AppController controllerAt(DateTime now) {
+  AppController controllerAt(
+    DateTime now, {
+    Future<String?> Function()? findCodex,
+  }) {
     final controller = AppController(
       client: HelperClient(
         transport: helper,
         delay: helper.waitBeforeReconnect,
       ),
       clock: () => now,
+      findCodex: findCodex,
     );
     addTearDown(controller.dispose);
     return controller;
   }
 
-  Future<AppController> connected({DateTime? now}) async {
-    final controller = controllerAt(now ?? DateTime.parse(fixedCapturedAt));
+  Future<AppController> connected({
+    DateTime? now,
+    Future<String?> Function()? findCodex,
+  }) async {
+    final controller = controllerAt(
+      now ?? DateTime.parse(fixedCapturedAt),
+      findCodex: findCodex,
+    );
     await controller.start();
     await pumpEventQueue();
     return controller;
@@ -4988,10 +4998,7 @@ void main() {
       helper.publish(snapshotJson(agents: [claudeAsking()]));
       time.flushMicrotasks();
       expect(_banners(host).single['body'], 'asks: Какой ответ взять?');
-      expect(
-        _banners(host).single['id'],
-        'session-1@2026-08-24T08:50:00.000Z',
-      );
+      expect(_banners(host).single['id'], 'session-1@2026-08-24T08:50:00.000Z');
       helper.publish(
         snapshotJson(agents: [claudeAsking(text: null)..['id'] = 'session-2']),
       );
@@ -6967,6 +6974,163 @@ void main() {
         expect(controller.unshownHooks, isEmpty);
       },
     );
+
+    /// The first launch writes Codex's hook on a machine without Codex, and
+    /// the alert and banner about /hooks stood there for good: «Человек без
+    /// Codex видит тревогу, с которой ничего не может сделать» (task 432,
+    /// seen on a clean Fedora in the trial of task 114). They wait until
+    /// Codex is seen: found where a session would start it, or a row of it
+    /// in the panel, a grey one too.
+    group('Codex not on the machine (task 432)', () {
+      const unshown = {
+        'hooks': [
+          {
+            'vendor': 'codex',
+            'state': 'needsRepair',
+            'reasons': ['hooksNotTrusted'],
+            'config_path': '/Users/owner/.codex/hooks.json',
+          },
+        ],
+      };
+      const banner = 'hook-not-shown:codex';
+      bool said(String id) => _banners(host).any((b) => b['id'] == id);
+
+      setUp(() => helper.reply('describe_hooks', unshown));
+
+      test('no alert and no banner while Codex is not found', () async {
+        final controller = await connected(findCodex: () async => null);
+
+        expect(controller.unshownHooks, isEmpty);
+        expect(said(banner), isFalse);
+      });
+
+      test('both once the search finds it', () async {
+        final controller = await connected(
+          findCodex: () async => '/opt/homebrew/bin/codex',
+        );
+
+        expect(controller.unshownHooks, [AgentVendor.codex]);
+        expect(said(banner), isTrue);
+      });
+
+      test('both once a row of Codex is in the panel', () async {
+        final controller = await connected(findCodex: () async => null);
+        expect(said(banner), isFalse);
+
+        helper.publish(snapshotJson(agents: [agentSessionJson()]));
+        await pumpEventQueue();
+
+        expect(controller.unshownHooks, [AgentVendor.codex]);
+        expect(said(banner), isTrue);
+      });
+
+      test(
+        'a row gone grey still holds it, the last row gone does not',
+        () async {
+          var asked = 0;
+          final controller = await connected(
+            findCodex: () async {
+              asked++;
+              return null;
+            },
+          );
+          helper.publish(snapshotJson(agents: [agentSessionJson()]));
+          await pumpEventQueue();
+
+          helper.publish(
+            snapshotJson(unloadedSessions: [unloadedThreadJson()]),
+          );
+          await pumpEventQueue();
+          expect(controller.unshownHooks, [AgentVendor.codex]);
+          expect(_withdrawn(host), isNot(contains(banner)));
+
+          final before = asked;
+          helper.publish(snapshotJson());
+          await pumpEventQueue();
+          expect(controller.unshownHooks, isEmpty);
+          expect(_withdrawn(host), contains(banner));
+          expect(asked, before + 1, reason: 'asked again once no row is left');
+        },
+      );
+
+      test('the repair still stands without Codex', () async {
+        helper.reply('describe_hooks', {
+          'hooks': [
+            {
+              'vendor': 'codex',
+              'state': 'needsRepair',
+              'reasons': ['hooksNotTrusted', 'bridgeStale'],
+              'config_path': '/Users/owner/.codex/hooks.json',
+            },
+          ],
+        });
+        final controller = await connected(findCodex: () async => null);
+
+        expect(controller.unshownHooks, isEmpty);
+        expect(controller.hooksAwaitingRepair, [AgentVendor.codex]);
+        expect(said('hooks-need-repair'), isTrue);
+      });
+
+      test('one search at a time, and again on the next answer', () async {
+        var asked = 0;
+        var answer = Completer<String?>();
+        final controller = await connected(
+          findCodex: () {
+            asked++;
+            return answer.future;
+          },
+        );
+        await controller.refreshHooks();
+        expect(asked, 1, reason: 'the first search is still going');
+
+        answer.complete('/opt/homebrew/bin/codex');
+        await pumpEventQueue();
+        expect(controller.unshownHooks, [AgentVendor.codex]);
+
+        answer = Completer<String?>()..complete(null);
+        await controller.refreshHooks();
+        await pumpEventQueue();
+        expect(asked, 2);
+        expect(controller.unshownHooks, isEmpty, reason: 'Codex went away');
+        expect(_withdrawn(host), contains(banner));
+      });
+
+      test('a banner left from before a restart is not said again', () async {
+        host.reply('deliveredNotifications', [banner]);
+        final answer = Completer<String?>();
+        final controller = await connected(findCodex: () => answer.future);
+        expect(_withdrawn(host), isNot(contains(banner)));
+
+        answer.complete('/opt/homebrew/bin/codex');
+        await pumpEventQueue();
+
+        expect(controller.unshownHooks, [AgentVendor.codex]);
+        expect(said(banner), isFalse, reason: 'it stands in the centre');
+        expect(_withdrawn(host), isNot(contains(banner)));
+      });
+
+      test('and is taken back once Codex is not found', () async {
+        host.reply('deliveredNotifications', [banner]);
+        final answer = Completer<String?>();
+        await connected(findCodex: () => answer.future);
+
+        answer.complete(null);
+        await pumpEventQueue();
+
+        expect(_withdrawn(host), contains(banner));
+      });
+
+      test('a snapshot before the first answer takes nothing back', () async {
+        host.reply('deliveredNotifications', [banner]);
+        helper.hold('describe_hooks');
+        await connected(findCodex: () async => null);
+
+        helper.publish(snapshotJson(agents: [agentSessionJson()]));
+        await pumpEventQueue();
+
+        expect(_withdrawn(host), isNot(contains(banner)));
+      });
+    });
 
     /// A hook that needs a press said so on one page only, and the owner asked
     /// on 2026-10-01 for it to be said where the unshown hook is: after an

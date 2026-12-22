@@ -7536,15 +7536,19 @@ actor TrackerDesk {
         // The composition the owner accepts, at a release's gate before
         // publishing.
         var accepted: [TrackerComposition.Line]?
+        // A handing over a change of the composition staled holds no more
+        // for the press than for the words (task 419, the first review's
+        // finding 2), at any gate of the release (task 443, the first
+        // review's finding 2): the lead hands it over again with what it
+        // holds now.
+        if item.isRelease, Self.releaseHanding(in: doc, at: key)?.stale == true {
+            throw TrackerRefusal.stageStale(number)
+        }
         if item.isRelease, let index, TrackerStageRules.publishes(index, cycle: cycle, kind: .release) {
             let members = releaseTasks(number)
             guard let composition, Set(composition) == Set(members.map(\.number)) else {
                 throw TrackerRefusal.stageStale(number)
             }
-            // A handing over a move staled holds no more for the press than
-            // for the words (task 419, the first review's finding 2): the
-            // lead hands the release over again with what it holds now.
-            if Self.releaseHanding(in: doc, at: key)?.stale == true { throw TrackerRefusal.stageStale(number) }
             let unfinished = members.filter { !$0.done }.map(\.number)
             guard unfinished.isEmpty else { throw TrackerRefusal.releaseUnfinished(number, unfinished) }
             accepted = members.map { TrackerComposition.Line(number: $0.number, commit: nil, title: $0.title) }
@@ -8826,7 +8830,10 @@ actor TrackerDesk {
     /// [workflow] and it is open (`requireLiveRelease`), and with no task,
     /// live or archived (`releaseHasTasks`): none is left naming it;
     /// `withTasks` takes none with it. Its emptiness, too, waits for an
-    /// index that reads.
+    /// index that reads. A task that goes — the item itself, or the epic's
+    /// tasks, live and archived, with `withTasks` — changes the composition
+    /// of each open release it stood in: once it is gone, each such release
+    /// is told once, `deleted` (task 443), as a row forgotten is.
     private func remove(number: Int, withTasks: Bool, workflow: TrackerWorkflowChoice?) throws {
         let item = try item(number)
         if item.isRelease {
@@ -8845,6 +8852,15 @@ actor TrackerDesk {
                     withTasks
                     ? archive.removing(Set(archived.map(\.number))) : archive.detaching(epic: number)
             }
+        }
+        // Read before anything goes: the tasks' releases go with them.
+        var leaving: [(task: Int, releases: [Int])] = []
+        if !item.isEpic, !item.isRelease {
+            leaving.append((number, item.releases))
+        } else if item.isEpic, withTasks {
+            leaving += siblings(epic: number).map { ($0.number, $0.releases) }
+            leaving += (try writableArchive()).rows
+                .filter { $0.epic == number && $0.kind == .task }.map { ($0.number, $0.releases) }
         }
         if item.isEpic, !withTasks {
             let tasks = siblings(epic: number)
@@ -8880,6 +8896,14 @@ actor TrackerDesk {
             try FileManager.default.removeItem(atPath: absolute(item.folder))
         }
         if let archiveAfter { try rewriteArchive(archiveAfter) }
+        guard leaving.contains(where: { !$0.releases.isEmpty }) else { return }
+        current = scanned()
+        var told = Set<Int>()
+        for (task, releases) in leaving.sorted(by: { $0.task < $1.task }) {
+            for release in releases where told.insert(release).inserted {
+                try withdrawAcceptance(release: release, moved: task, cause: .deleted)
+            }
+        }
     }
 
     /// The owner's Delete of live routine [key] (task 426): its folder goes,

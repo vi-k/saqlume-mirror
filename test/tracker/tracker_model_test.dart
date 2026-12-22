@@ -429,6 +429,41 @@ void main() {
       expect(summary(const [], defaultType: null).defaultType, isNull);
     });
 
+    // The helper names the level of a type's top file, none when no file
+    // gives it: that, and not the words of its problem, makes it missing.
+    // A helper of before says no level, and then no type is missing.
+    test('a type no file gives is missing by its origin of none, whatever '
+        'its problem says', () {
+      final workflow = summary([
+        trackerTypeJson(
+          'lost',
+          offered: false,
+          origin: null,
+          problem: 'Any words at all.',
+          stages: null,
+        ),
+        trackerTypeJson(
+          'broken',
+          offered: false,
+          problem: 'No file gives the type broken.',
+          stages: null,
+        ),
+        trackerTypeJson('mine', origin: 'user'),
+        {...trackerTypeJson('before', stages: null)}..remove('origin'),
+      ]);
+      TrackerTypeInfo type(String key) =>
+          workflow.type(TrackerTypeKey.fromWire(key)!)!;
+
+      expect(type('lost').missing, isTrue);
+      expect(type('lost').origin, isNull);
+      expect(type('broken').missing, isFalse);
+      expect(type('broken').origin, 'project');
+      expect(type('mine').missing, isFalse);
+      expect(type('mine').origin, 'user');
+      expect(type('before').missing, isFalse, reason: 'a helper of before');
+      expect(type('before').origin, isNull);
+    });
+
     test("a task goes by its type's cycle; one whose type the project has "
         'not, or one that does not apply, by none', () {
       final workflow = summary([

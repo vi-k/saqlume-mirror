@@ -195,6 +195,53 @@ final class TrackerTypeChoiceTests: XCTestCase {
             ["The type's file has no # heading; the type is named by its key."])
     }
 
+    // A project's addition of the task cycle lies over the feature as it
+    // applies below it: the user's types/feature.md under a full user's
+    // workflow.md that names the list alone, or the standard feature with
+    // no file of the feature of the user's. It applies, its list too
+    // (review of task 424, round 1, finding 1).
+    func testAProjectsAdditionLiesOverTheFeatureThatAppliesBelowIt() throws {
+        try put(TrackerWorkflowStandard.text(.ru), at: userFile)
+        for userFeature in [true, false] {
+            if userFeature {
+                try put(
+                    "# Своя фича\n## Реализация {id: build}\nПользователя.\n## Приёмка {id: acceptance, gate}\n",
+                    at: userType("feature.md"))
+            } else {
+                try fm.removeItem(at: userType("feature.md"))
+            }
+            try put(Self.extends + "# Задача {types: feature bug}\n## Реализация {id: build}\nПроекта.\n", at: projectFile)
+            let choice = choose()
+            let label = "user's feature file: \(userFeature)"
+            XCTAssertEqual(choice.origin, .project, label)
+            XCTAssertNil(choice.files.first { $0.origin == .project }?.problem, label)
+            XCTAssertEqual(choice.offered, [.feature, .bug], label)
+            let build = try XCTUnwrap(choice.type(.feature)?.cycle?.stage("build")?.text, label)
+            XCTAssertTrue(build.hasSuffix("\n\nПроекта."), "\(label): \(build)")
+            XCTAssertEqual(build.hasPrefix("Пользователя."), userFeature, "\(label): \(build)")
+            XCTAssertEqual(choice.type(.feature)?.origin, .project, label)
+        }
+    }
+
+    // The base a project's addition of the task cycle is checked over is the
+    // feature as it would apply without that file, the project's own files
+    // of types among it: a feature over the post, the post the project's,
+    // takes the project's stage and the addition may drop the user's one
+    // (review of task 424, round 2, finding 1).
+    func testAProjectsAdditionLiesOverTheProjectsBaseOfTheFeature() throws {
+        let post = key("post")
+        try put("# Пост\n## Вышел {id: out, gate}\n", at: userType("post.md"))
+        try put("<!-- saqlume-workflow: extends post -->\n# Фича\n", at: userType("feature.md"))
+        try put("# Пост\n## Вышел {id: out, gate}\n## Выпуск {id: publish, gate}\n", at: projectType("post.md"))
+        try put(Self.extends + "# Задача {types: post feature}\n## Вышел {id: out, drop}\n", at: projectFile)
+        let choice = choose()
+        XCTAssertEqual(choice.origin, .project)
+        XCTAssertNil(choice.files.first { $0.origin == .project }?.problem)
+        XCTAssertEqual(choice.offered, [post, .feature])
+        XCTAssertEqual(ids(choice.type(.feature)?.cycle), ["publish"])
+        XCTAssertEqual(ids(choice.type(post)?.cycle), ["out", "publish"])
+    }
+
     // Both files of the feature on one level: the type's file applies, and
     // the workflow file says its task cycle is passed over.
     func testTheTypesFileOfTheFeatureStandsAboveTheTaskCycleOfItsLevel() throws {
@@ -406,6 +453,33 @@ final class TrackerTypeChoiceTests: XCTestCase {
         XCTAssertEqual(
             choice.types.map(\.key).map(\.rawValue),
             ["feature", "bug", "debt", "alone", "orphan", "ring", "roll"] + (1...9).map { "t\($0)" })
+    }
+
+    // A type whose base is missing, lies in a circle or does not apply says
+    // so at its file too, by the line of its mark, the first line that is
+    // not empty, and the type's problem names that line (review of task
+    // 424, round 1, finding 9).
+    func testAFileOfATypeWithoutABaseHasTheProblemAtItsMark() throws {
+        try put("\n\n<!-- saqlume-workflow: extends nowhere -->\n# Сирота\n", at: projectType("orphan.md"))
+        try put("\n<!-- saqlume-workflow: extends roll -->\n# Круг\n", at: projectType("ring.md"))
+        try put("<!-- saqlume-workflow: extends ring -->\n# Обод\n", at: projectType("roll.md"))
+        try put("\n\n\n<!-- saqlume-workflow: extends -->\n# Один\n", at: projectType("alone.md"))
+        let choice = choose()
+        func entry(_ name: String) -> TrackerWorkflowFile? {
+            choice.typeFiles.first { $0.path == projectType(name).path }
+        }
+        let missing = "The type orphan lies over nowhere, and no file gives nowhere."
+        XCTAssertEqual(entry("orphan.md")?.problem, TrackerWorkflowIssue(line: 3, message: missing))
+        XCTAssertEqual(choice.type(key("orphan"))?.problem, "types/orphan.md, line 3: " + missing)
+        let none = "The type alone lies over the same type below, and there is none."
+        XCTAssertEqual(entry("alone.md")?.problem, TrackerWorkflowIssue(line: 4, message: none))
+        XCTAssertEqual(choice.type(key("alone"))?.problem, "types/alone.md, line 4: " + none)
+        XCTAssertEqual(entry("ring.md")?.problem?.line, 2)
+        XCTAssertEqual(entry("roll.md")?.problem?.line, 1)
+        for name in ["ring", "roll"] {
+            let problem = try XCTUnwrap(entry("\(name).md")?.problem, name)
+            XCTAssertEqual(choice.type(key(name))?.problem, "types/\(name).md, line \(problem.line): \(problem.message)")
+        }
     }
 
     // A project's type file may not open a reviewer's writes: those of its

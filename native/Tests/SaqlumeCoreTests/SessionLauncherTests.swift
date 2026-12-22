@@ -227,6 +227,26 @@ final class SessionLauncherTests: XCTestCase {
         XCTAssertTrue(launchers.isEmpty)
     }
 
+    /// On Linux the user's `systemd` adopts the orphan (task 428), and
+    /// «started by systemd» says no more than «started by launchd».
+    func testAParentGoneUnderTheUsersManagerSaysNothing() {
+        let manager = process(pid: 1051, path: "/usr/lib/systemd/systemd")
+        let session = process(pid: 51961, parentPID: 1051, path: "/Users/owner/.local/bin/claude")
+        let adopters = ProcessAdopters(
+            processes: [session], uid: 501, userManagers: true, lookup: { $0 == 1051 ? ("systemd", 501) : nil }
+        )
+
+        let launchers = LiveHelperDaemon.launchers(
+            of: [tracked(session, origin: .program)],
+            among: [manager, session],
+            home: "/Users/owner",
+            invocations: FixedArguments(byPID: [:]),
+            adopters: adopters
+        )
+
+        XCTAssertTrue(launchers.isEmpty)
+    }
+
     /// The word on the parent's own row, put on the child's card. The climb that
     /// found the parent answers with an identifier, because that is the machine's
     /// answer; the word the owner reads is known only to the list of sessions,

@@ -43,6 +43,12 @@ struct TrackerTypeChoice: Equatable, Sendable {
     /// no file of the project its own, as the addition the action writes
     /// then names no tag. Nil for a type that does not apply.
     let inherited: TrackerTypeInheritedLook?
+    /// The tags of `sign` and `colour` the file «Sign and colour…» changes
+    /// names of its own, those that read: a tag the window keeps though it
+    /// says what [inherited] does (review of task 424, round 2, finding 4).
+    /// Empty for a type of no file of the project, whose addition the
+    /// action writes names none; nil for a type that does not apply.
+    let ownTags: Set<String>?
 
     /// The sign as the heading names it (step 7b of
     /// `docs/records/2026-12-21-types-in-own-files-plan.md`): the word of
@@ -260,6 +266,14 @@ struct TrackerTypeBuild: Sendable {
     static func build(_ levels: [TrackerTypeLevel], language: AppLanguage.Resolved) -> TrackerTypeBuild {
         Builder(levels, language: language).run()
     }
+
+    /// The feature's cycle as [levels] compose it, before its variant and
+    /// before the keys no type has are left out: what an addition of the
+    /// task cycle on a level above them lies over (review of task 424,
+    /// round 1, finding 1). Nil when no file of them gives the feature.
+    static func composedFeature(_ levels: [TrackerTypeLevel], language: AppLanguage.Resolved) -> TrackerCycle? {
+        Builder(levels, language: language).composedFeature()
+    }
 }
 
 /// A file of a type as the build sees it: a type's own, or the task cycle of
@@ -303,6 +317,19 @@ private struct Bare {
     let sign: TrackerTypeSign?
     let signAt: SignAt?
     let colour: String
+    /// The tags `sign` and `colour` the file names of its own
+    /// (`TrackerTypeChoice.ownTags`).
+    let own: Set<String>
+
+    init(sign: TrackerTypeSign?, signAt: SignAt?, colour: String, of header: TrackerTypeHeader?) {
+        self.sign = sign
+        self.signAt = signAt
+        self.colour = colour
+        var own: Set<String> = []
+        if header?.sign != nil { own.insert("sign") }
+        if header?.colour != nil { own.insert("colour") }
+        self.own = own
+    }
 }
 
 /// A key built from one place of its chain down.
@@ -531,6 +558,12 @@ private final class Builder {
                 colour: header?.colour ?? TrackerTypeColours.fallback, intro: "",
                 origin: candidate.origin, problem: Self.problem(path, issue), depth: 0, path: path)
         }
+        /// The type not applying for its base, [issue] at the file's mark:
+        /// its file says so too (review of task 424, round 1, finding 9).
+        func unbased(_ issue: TrackerWorkflowIssue, header: TrackerTypeHeader?) -> Outcome {
+            problems[path] = issue
+            return inactive(issue, header: header)
+        }
         /// The outcome of [cycle], the project's writes made the owner's.
         func applying(
             _ cycle: TrackerCycle, name: String, sign: TrackerTypeSign?, signAt: SignAt?, colour: String,
@@ -594,19 +627,21 @@ private final class Builder {
                 return applying(
                     cycle, name: header?.name ?? base.name, sign: sign, signAt: signAt, colour: colour,
                     intro: Self.joined(base.intro, intro), depth: depth, under: base,
-                    bare: Bare(sign: base.sign, signAt: base.signAt, colour: base.colour))
+                    bare: Bare(sign: base.sign, signAt: base.signAt, colour: base.colour, of: header))
             }
         }
         /// [overlay] over the same type a level below, or the type not
         /// applying when that is not there or does not apply.
-        func overBelow(_ overlay: TrackerWorkflowOverlay, header: TrackerTypeHeader?, intro: String) -> Outcome {
+        func overBelow(
+            _ overlay: TrackerWorkflowOverlay, header: TrackerTypeHeader?, intro: String, markLine: Int = 1
+        ) -> Outcome {
             let base = at(key, lower)
             guard base.composed != nil else {
                 let why =
                     base.missing
                     ? "The type \(key) lies over the same type below, and there is none."
                     : "The type \(key) lies over the same type below, which does not apply."
-                return inactive(TrackerWorkflowIssue(line: 1, message: why), header: header)
+                return unbased(TrackerWorkflowIssue(line: markLine, message: why), header: header)
             }
             return over(base, cycle: base.composed, overlay, header: header, intro: intro, depth: base.depth)
         }
@@ -626,7 +661,8 @@ private final class Builder {
                 cycle, name: header.name ?? key.rawValue, sign: sign,
                 signAt: SignAt(look, in: path, folder: iconFolder),
                 colour: colour ?? TrackerTypeColours.fallback, intro: "", depth: 1, under: nil,
-                bare: Bare(sign: header.sign, signAt: nil, colour: header.colour ?? TrackerTypeColours.fallback))
+                bare: Bare(
+                    sign: header.sign, signAt: nil, colour: header.colour ?? TrackerTypeColours.fallback, of: look))
         case .workflowOverlay(let overlay):
             return overBelow(overlay, header: overlay.taskLook, intro: "")
         case .file(let file):
@@ -643,12 +679,12 @@ private final class Builder {
                     cycle, name: header.name ?? key.rawValue, sign: header.sign,
                     signAt: SignAt(header, in: path, folder: iconFolder),
                     colour: header.colour ?? TrackerTypeColours.fallback, intro: file.intro, depth: 1, under: nil,
-                    bare: Bare(sign: nil, signAt: nil, colour: TrackerTypeColours.fallback))
+                    bare: Bare(sign: nil, signAt: nil, colour: TrackerTypeColours.fallback, of: header))
             case (.type(let other), .overlay(let overlay)) where other != key:
-                // The problem points at the mark, the file's first line.
-                let line = 1
+                // The problem points at the mark.
+                let line = file.markLine
                 if building.contains(other) {
-                    return inactive(
+                    return unbased(
                         TrackerWorkflowIssue(
                             line: line, message: "The type \(key) lies over \(other), which lies over it in turn."),
                         header: header)
@@ -659,11 +695,11 @@ private final class Builder {
                         base.missing
                         ? "The type \(key) lies over \(other), and no file gives \(other)."
                         : "The type \(key) lies over \(other), which does not apply."
-                    return inactive(TrackerWorkflowIssue(line: line, message: why), header: header)
+                    return unbased(TrackerWorkflowIssue(line: line, message: why), header: header)
                 }
                 let depth = base.depth + 1
                 if depth > TrackerTypeChoice.deepest {
-                    return inactive(
+                    return unbased(
                         TrackerWorkflowIssue(
                             line: line,
                             message:
@@ -679,7 +715,7 @@ private final class Builder {
                 let cycle = other == .feature ? base.composed : base.composed?.variant(for: other)
                 return over(base, cycle: cycle, overlay, header: header, intro: file.intro, depth: depth)
             case (_, .overlay(let overlay)):
-                return overBelow(overlay, header: header, intro: file.intro)
+                return overBelow(overlay, header: header, intro: file.intro, markLine: file.markLine)
             case (_, .full):
                 // A file read with a base is an addition: not met.
                 return passOver(TrackerWorkflowIssue(line: 1, message: "The type's file does not read."))
@@ -714,6 +750,10 @@ private final class Builder {
             case .overlay(let overlay): return overlay.typeKeys
             }
         }
+    }
+
+    func composedFeature() -> TrackerCycle? {
+        top(.feature).composed
     }
 
     func run() -> TrackerTypeBuild {
@@ -804,21 +844,25 @@ private final class Builder {
             // «Sign and colour…» changes the project's top file, else writes
             // an addition of no tag over the type as it applies.
             let inherited: TrackerTypeInheritedLook?
+            let ownTags: Set<String>?
             if cycle == nil {
                 inherited = nil
+                ownTags = nil
             } else if outcome.origin == .project, let bare = outcome.bare {
                 let bareLook = look(bare.sign, at: bare.signAt, warns: false)
                 inherited = TrackerTypeInheritedLook(
                     sign: bareLook.sign, icon: bareLook.icon, colour: bare.colour, refusedIcon: bareLook.refused?.name)
+                ownTags = bare.own
             } else {
                 inherited = TrackerTypeInheritedLook(
                     sign: own.sign, icon: own.icon, colour: outcome.colour, refusedIcon: own.refused?.name)
+                ownTags = []
             }
             return TrackerTypeChoice(
                 key: key, name: outcome.name, sign: own.sign, icon: own.icon, colour: outcome.colour, cycle: cycle,
                 intro: outcome.intro, origin: outcome.origin, problem: broken[key] ?? outcome.problem,
                 offered: cycle != nil && offered.contains(key), chain: cycle == nil ? [] : outcome.chain,
-                refusedIcon: own.refused, inherited: inherited)
+                refusedIcon: own.refused, inherited: inherited, ownTags: ownTags)
         }
         // A type outside the list that a file gives is there with its
         // problem when it does not apply: a task of it is told why.

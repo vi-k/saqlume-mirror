@@ -54,7 +54,7 @@ extension LiveHelperDaemon {
         var signWord = sign
         var iconWrite: TrackerFileWrite?
         if let icon {
-            let picked = try Self.pickedIcon(icon, key: key, tracker: tracker)
+            let picked = try Self.pickedIcon(icon, key: key, tracker: tracker, besides: path)
             iconWrite = picked.write
             signWord = picked.name
         }
@@ -157,7 +157,7 @@ extension LiveHelperDaemon {
         var signWord = sign
         var iconWrite: TrackerFileWrite?
         if let icon {
-            let picked = try Self.pickedIcon(icon, key: key, tracker: tracker)
+            let picked = try Self.pickedIcon(icon, key: key, tracker: tracker, besides: path)
             iconWrite = picked.write
             signWord = picked.name
         }
@@ -203,7 +203,7 @@ extension LiveHelperDaemon {
         var signWord = sign
         var iconWrite: TrackerFileWrite?
         if let icon {
-            let picked = try Self.pickedIcon(icon, key: key, tracker: tracker)
+            let picked = try Self.pickedIcon(icon, key: key, tracker: tracker, besides: path)
             iconWrite = picked.write
             signWord = picked.name
         }
@@ -306,16 +306,33 @@ extension LiveHelperDaemon {
     /// The icon at [path] the owner picked for the type [key], once it
     /// passes (`TrackerTypeIcon.pick`): its name beside the type's file,
     /// `<key>.<svg|png>`, and its write there, over an icon of that name
-    /// only as it is now. One that does not pass is `badIcon`: nothing is
-    /// written.
-    private static func pickedIcon(_ path: String, key: TrackerTypeKey, tracker: String) throws
+    /// only as it is now. A picture there that a file of the project other
+    /// than [besides], the one that is to name the icon, names is another
+    /// type's and is not written over: the name is then the first of
+    /// `<key>-2.<ext>`, `<key>-3.<ext>` and on that no other file names a
+    /// picture of (review of task 424, round 1, finding 11). One that does
+    /// not pass is `badIcon`: nothing is written.
+    private static func pickedIcon(_ path: String, key: TrackerTypeKey, tracker: String, besides: String) throws
         -> (name: String, write: TrackerFileWrite)
     {
         switch TrackerTypeIcon.pick(path) {
         case .failure(let refusal):
             throw TrackerRefusal.badIcon(refusal.refusal((path as NSString).lastPathComponent))
         case .success(let picked):
-            let name = "\(key).\(picked.ext)"
+            let folder = tracker + "/" + TrackerScan.typesFolder
+            let workflow = tracker + "/" + TrackerDesk.workflowFile
+            func anothers(_ name: String) -> Bool {
+                var info = stat()
+                guard lstat(folder + "/" + name, &info) == 0 else { return false }
+                return iconNamed(name, in: folder, besides: besides)
+                    || (workflow != besides && workflowNames(name, at: workflow))
+            }
+            var name = "\(key).\(picked.ext)"
+            var next = 2
+            while anothers(name) {
+                name = "\(key)-\(next).\(picked.ext)"
+                next += 1
+            }
             let file = TrackerScan.typesFolder + "/" + name
             let target = tracker + "/" + file
             var info = stat()
@@ -380,7 +397,7 @@ extension LiveHelperDaemon {
                 throw TrackerRefusal.workflowBroken(
                     "after the change, " + (after.type(one.key)?.problem ?? TrackerTypeBuild.noFile(one.key)))
             }
-            if thenCycle.lineless != cycle.lineless {
+            if thenCycle.asItGoes != cycle.asItGoes {
                 throw TrackerRefusal.workflowBroken("after the change, the type \(one.key) would go by other stages")
             }
             if one.offered, !then.offered {
@@ -392,15 +409,21 @@ extension LiveHelperDaemon {
 }
 
 extension TrackerCycle {
-    /// This cycle with every stage's line 0: a change of the look of a type
-    /// moves the lines of its stages, not the stages.
-    fileprivate var lineless: TrackerCycle {
+    /// This cycle, a type's built with its variant taken, as a task of the
+    /// type goes by it: every stage's line 0, as a change of the look of a
+    /// type moves the lines of its stages, not the stages; and with no
+    /// `except` and no type sections, which say what the types over it
+    /// leave out and add, and each of those is held to its own stages.
+    /// A new type's key the feature named beforehand by `except` or a type
+    /// section changes neither the feature's stages nor the bug's (review
+    /// of task 424, round 1, finding 10).
+    fileprivate var asItGoes: TrackerCycle {
         TrackerCycle(
             stages: stages.map { stage in
                 TrackerStage(
                     id: stage.id, name: stage.name, gate: stage.gate, optional: stage.optional,
-                    gateOnEntry: stage.gateOnEntry, text: stage.text, line: 0, except: stage.except,
-                    typeTexts: stage.typeTexts, limits: stage.limits, acceptName: stage.acceptName,
+                    gateOnEntry: stage.gateOnEntry, text: stage.text, line: 0, except: [],
+                    typeTexts: [:], limits: stage.limits, acceptName: stage.acceptName,
                     brief: stage.brief, judge: stage.judge, agents: stage.agents)
             }, events: events, order: order)
     }

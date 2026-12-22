@@ -91,7 +91,8 @@ const trackerTypeSigns = <String, AgentSign>{
 
 /// How a type of task is drawn (task 424): its [sign] of the app's set, or
 /// its own picture ([icon]), in its [hue]; [missing] for a key the project
-/// has no type of — a task of a type gone from its list and its files, an
+/// has no type of — a task of a type gone from its list and its files, or
+/// of one its list names and no file gives ([TrackerTypeInfo.missing]), an
 /// archived row of a key the project no longer knows —, which wears the
 /// warning sign in the quiet colour ([trackerTypeMissingColour]).
 final class TrackerTypeLook {
@@ -128,7 +129,7 @@ TrackerTypeLook trackerTypeLook(
 ) {
   if (workflow?.types == null) return _standardLook(type);
   final info = workflow!.type(type);
-  if (info == null) {
+  if (info == null || info.missing) {
     return const TrackerTypeLook(
       sign: AgentSign.warning,
       hue: SectionHue.grey,
@@ -1520,7 +1521,7 @@ class _TrackerTypeMenuState extends State<TrackerTypeMenu> {
           ),
         if ((widget.look, workflow, type)
             case (final look?, final workflow?, final type?)
-            when workflow.type(type) != null) ...[
+            when workflow.type(type)?.missing == false) ...[
           panelMenuDivider(theme),
           MenuItemButton(
             key: ValueKey('$prefix-type-look'),

@@ -141,7 +141,8 @@ struct StopValidator: Sendable {
     /// guards are the same ones — the pid, the owner, an identity that is still
     /// exactly one process, and the roles this program must never signal — and
     /// only the walk down to the children is missing. What those children do
-    /// after their parent goes is between them and `launchd`.
+    /// after their parent goes is between them and `launchd` (on Linux the
+    /// user's `systemd`).
     func prepareOne(
         root: ProcessIdentity,
         snapshot: StopControlSnapshot
@@ -344,6 +345,14 @@ struct StopValidator: Sendable {
                 return launchdEntries.isEmpty || launchdEntries.allSatisfy { $0.role == .launchd }
                     ? nil
                     : .changedAncestry
+            }
+            // Adopted by the user's `systemd` on Linux (task 428), as by
+            // launchd: the snapshot names it among its adopters, and it is
+            // not in the table of our own processes; whatever of ours is on
+            // its number is launchd's kind or the ancestry changed.
+            if snapshot.adopters.contains(childCurrent.process.parentPID) {
+                let entries = byPID[childCurrent.process.parentPID] ?? []
+                return entries.allSatisfy { $0.role == .launchd } ? nil : .changedAncestry
             }
             if let rootEvidence = evidenceByIdentity[root],
                childCurrent.process.parentPID == rootEvidence.originalParentPID,

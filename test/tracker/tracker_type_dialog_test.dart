@@ -31,7 +31,8 @@ TrackerWorkflowRef _workflow(List<Map<String, Object?>> types) =>
     });
 
 /// A post of its own file, the feature and the standard bug, and a hotfix
-/// over the bug; each with the look it would take without its file's tags.
+/// over the bug; each with the look it would take without its file's tags
+/// and the tags its file names itself.
 final _typed = _workflow([
   trackerTypeJson(
     'post',
@@ -39,6 +40,7 @@ final _typed = _workflow([
     sign: 'comment',
     colour: 'orange',
     inherited: {'sign': null, 'icon': null, 'colour': 'grey'},
+    own: ['sign', 'colour'],
   ),
   trackerTypeJson(
     'feature',
@@ -46,6 +48,7 @@ final _typed = _workflow([
     sign: 'sparkles',
     colour: 'sky',
     inherited: {'sign': 'sparkles', 'icon': null, 'colour': 'sky'},
+    own: [],
   ),
   // The standard bug lies over the feature, and the project has no file
   // of it: «Sign and colour…» would write an addition over the bug itself.
@@ -56,6 +59,7 @@ final _typed = _workflow([
     colour: 'red',
     base: 'feature',
     inherited: {'sign': 'bug', 'icon': null, 'colour': 'red'},
+    own: [],
   ),
   trackerTypeJson(
     'hotfix',
@@ -64,6 +68,47 @@ final _typed = _workflow([
     colour: 'orange',
     base: 'bug',
     inherited: {'sign': 'bug', 'icon': null, 'colour': 'red'},
+    own: ['sign', 'colour'],
+  ),
+  // A digest over the post, of its sign and a colour of its own.
+  trackerTypeJson(
+    'digest',
+    name: 'Digest',
+    sign: 'comment',
+    colour: 'green',
+    base: 'post',
+    inherited: {'sign': 'comment', 'icon': null, 'colour': 'orange'},
+    own: ['colour'],
+  ),
+  // A brief over the post whose file names the post's sign itself
+  // (`# Brief {sign: comment, colour: green}`), and a memo as a helper of
+  // before says the same, of no tags of the file.
+  trackerTypeJson(
+    'brief',
+    name: 'Brief',
+    sign: 'comment',
+    colour: 'green',
+    base: 'post',
+    inherited: {'sign': 'comment', 'icon': null, 'colour': 'orange'},
+    own: ['sign', 'colour'],
+  ),
+  trackerTypeJson(
+    'memo',
+    name: 'Memo',
+    sign: 'comment',
+    colour: 'green',
+    base: 'post',
+    inherited: {'sign': 'comment', 'icon': null, 'colour': 'orange'},
+  ),
+  // A key of the list no file gives, as the helper says it: no origin
+  // (`TrackerTypeBuild.noFile`).
+  trackerTypeJson(
+    'lost',
+    name: 'Lost',
+    offered: false,
+    origin: null,
+    problem: 'No file gives the type lost.',
+    stages: null,
   ),
 ]);
 
@@ -188,6 +233,16 @@ void main() {
       words.trackerTypeTaken('post'),
     );
     expect(save(tester), isNull);
+
+    // A key of the list no file gives is free: the helper makes its file
+    // (review 8 of task 424).
+    await tester.enterText(_key('tracker-type-name'), 'Lost');
+    await tester.pump();
+    expect(
+      tester.widget<Text>(_key('tracker-type-key')).data,
+      words.trackerTypeKeyLine('lost'),
+    );
+    expect(save(tester), isNotNull);
 
     for (final name in ['!!!', 'none', 'A {b}']) {
       await tester.enterText(_key('tracker-type-name'), name);
@@ -407,6 +462,79 @@ void main() {
       ]);
     });
 
+    // A sign or colour the type takes from below is left out of its file:
+    // a change of the other one does not write it in, so the base's later
+    // change still reaches the type (review 12 of task 424).
+    testWidgets('a change of one sends that one alone, the inherited other '
+        'left out', (tester) async {
+      final digest = <(String, Map<String, Object?>)>[];
+      await pumpMenu(tester, TrackerTypeKey.fromWire('digest')!, asked: digest);
+      await openLook(tester);
+      expect(chosen(tester, 'tracker-type-sign-base'), isTrue);
+      expect(chosen(tester, 'tracker-type-sign-comment'), isFalse);
+      expect(chosen(tester, 'tracker-type-colour-green'), isTrue);
+      await press(tester, 'tracker-type-colour-violet');
+      await press(tester, 'tracker-type-save');
+      expect(_said(digest), [
+        [
+          'type_look',
+          {'key': 'digest', 'colour': 'violet'},
+        ],
+      ]);
+
+      // The feature the project has no file of: its look is all its own
+      // from below, and no «as the base's» stands.
+      final feature = <(String, Map<String, Object?>)>[];
+      await pumpMenu(tester, TrackerTypeKey.feature, asked: feature);
+      await openLook(tester);
+      expect(chosen(tester, 'tracker-type-sign-default'), isTrue);
+      expect(chosen(tester, 'tracker-type-colour-sky'), isTrue);
+      await press(tester, 'tracker-type-sign-pencil');
+      await press(tester, 'tracker-type-save');
+      expect(_said(feature), [
+        [
+          'type_look',
+          {'key': 'feature', 'sign': 'pencil'},
+        ],
+      ]);
+    });
+
+    // A sign the type's file names itself stays in it, though it is its
+    // base's too: a change of the colour sends it, and the base's later
+    // change does not reach the type. A helper of before says no tags of
+    // the file: the sign that is the base's is left out then (review of
+    // task 424, round 2, finding 4).
+    testWidgets('a sign of the file that is the base\'s too is sent with a '
+        'change of the colour', (tester) async {
+      final brief = <(String, Map<String, Object?>)>[];
+      await pumpMenu(tester, TrackerTypeKey.fromWire('brief')!, asked: brief);
+      await openLook(tester);
+      expect(chosen(tester, 'tracker-type-sign-comment'), isTrue);
+      expect(chosen(tester, 'tracker-type-sign-base'), isFalse);
+      expect(chosen(tester, 'tracker-type-colour-green'), isTrue);
+      await press(tester, 'tracker-type-colour-violet');
+      await press(tester, 'tracker-type-save');
+      expect(_said(brief), [
+        [
+          'type_look',
+          {'key': 'brief', 'sign': 'comment', 'colour': 'violet'},
+        ],
+      ]);
+
+      final memo = <(String, Map<String, Object?>)>[];
+      await pumpMenu(tester, TrackerTypeKey.fromWire('memo')!, asked: memo);
+      await openLook(tester);
+      expect(chosen(tester, 'tracker-type-sign-base'), isTrue);
+      await press(tester, 'tracker-type-colour-violet');
+      await press(tester, 'tracker-type-save');
+      expect(_said(memo), [
+        [
+          'type_look',
+          {'key': 'memo', 'colour': 'violet'},
+        ],
+      ]);
+    });
+
     // The standard bug of no file of the project lies over the feature,
     // but «as the base's» writes an addition over the bug itself: the
     // preview draws the look the helper says the type would take
@@ -445,11 +573,16 @@ void main() {
       expect(_key('choice-type-to-feature'), findsOneWidget);
       expect(_key('choice-type-look'), findsNothing);
 
-      await pumpMenu(tester, TrackerTypeKey.fromWire('gone')!, asked: asked);
-      await tester.pumpAndSettle();
-      await tester.tap(_key('choice-type'));
-      await tester.pumpAndSettle();
-      expect(_key('choice-type-look'), findsNothing);
+      // A key the list has not, and one of the list no file gives.
+      for (final key in ['gone', 'lost']) {
+        await pumpMenu(tester, TrackerTypeKey.fromWire(key)!, asked: asked);
+        await tester.pumpAndSettle();
+        await tester.tap(_key('choice-type'));
+        await tester.pumpAndSettle();
+        expect(_key('choice-type-look'), findsNothing, reason: key);
+        await tester.tapAt(Offset.zero);
+        await tester.pumpAndSettle();
+      }
     });
   });
 

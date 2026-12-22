@@ -6961,8 +6961,18 @@ final class TrackerRouteTests: XCTestCase {
             case let .object(figures)? = answer.payload["figures"], case let .object(closed)? = figures["closed"],
             case let .object(posts)? = closed["post"]
         else { return XCTFail("no post closed: \(answer.payload)") }
-        XCTAssertEqual(stages.compactMap { $0.field("stage") }, [.string("draft"), .string("out")])
-        XCTAssertEqual(answer.payload["gates"], .array([.string("out")]))
+        // The post's first, a task with no type's; then those of task 1's
+        // type, the feature's, which a task counted goes by, though the
+        // list has it not (review of task 424, round 1, finding 6).
+        let ids = stages.compactMap { $0.field("stage") }
+        XCTAssertEqual(Array(ids.prefix(2)), [.string("draft"), .string("out")])
+        let workflow = await running.daemon.trackerWorkflow(project: project)
+        let feature = try XCTUnwrap(workflow.type(.feature)?.cycle)
+        XCTAssertEqual(Array(ids.dropFirst(2)), feature.stages.map { .string($0.id) })
+        guard case let .array(gates)? = answer.payload["gates"] else { return XCTFail("no gates: \(answer.payload)") }
+        XCTAssertEqual(gates.first, .string("out"))
+        XCTAssertEqual(
+            Array(gates.dropFirst()), TrackerAnalytics.watchedGates(feature).map(JSONValue.string))
         XCTAssertEqual(posts["items"], .array([.number(2)]))
         await running.runtime.shutdown()
     }
@@ -11457,6 +11467,48 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    /// A copy into the project carries the order that applies: with the
+    /// feature in the owner's `types/feature.md`, its task heading names the
+    /// list and no stages, which would stand above that file, with no
+    /// `workflow.md` of the owner's and with a full one whose task stages
+    /// that file passes over. Every type goes as it went (review of task
+    /// 424, round 1, finding 2).
+    func testACopyIntoTheProjectKeepsTheOwnersFeatureFile() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let types = fixture.root.appendingPathComponent("types")
+        try FileManager.default.createDirectory(at: types, withIntermediateDirectories: true)
+        try "# Own feature\n## Out {id: out, gate}\nShip it.\n".write(
+            to: types.appendingPathComponent("feature.md"), atomically: true, encoding: .utf8)
+        let source = TrackerWorkflowSource(userFile: URL(fileURLWithPath: Self.userWorkflow(fixture)))
+        for user in [nil, TrackerWorkflowStandard.copyText(.en)] {
+            if let user {
+                try user.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+            }
+            let label = "owner's workflow.md: \(user != nil)"
+            let before = source.choose(project: URL(fileURLWithPath: project), language: .en)
+            XCTAssertEqual(before.type(.feature)?.cycle?.stages.map(\.id), ["out"], label)
+
+            _ = try await Self.workflow(running, ["action": .string("copy_to_project"), "project": .string(project)])
+            let copy = try XCTUnwrap(Self.read(Self.projectWorkflow(project)), label)
+            let parsed = try TrackerWorkflow.parse(copy).get()
+            XCTAssertNil(parsed.cycles[.task], "\(label): \(copy)")
+            XCTAssertEqual(parsed.offered, TrackerTypeKey.standard, label)
+            let after = source.choose(project: URL(fileURLWithPath: project), language: .en)
+            XCTAssertEqual(after.origin, .project, label)
+            for type in before.types {
+                XCTAssertEqual(after.type(type.key)?.cycle?.unlined, type.cycle?.unlined, "\(label), \(type.key)")
+            }
+            XCTAssertEqual(after.type(.feature)?.name, "Own feature", label)
+            _ = try await Self.workflow(running, ["action": .string("forget_project"), "project": .string(project)])
+        }
+        await running.runtime.shutdown()
+    }
+
     /// Task 169's review, round 2: the owner's addition composed over its
     /// base may be longer than one file may be. Such a copy would not read
     /// in the project, so it is refused and nothing is written.
@@ -13230,6 +13282,33 @@ extension TrackerRouteTests {
         XCTAssertEqual(Self.read(Self.projectWorkflow(project)), list)
         let hidden = try await Self.stageFigures(project, running, "draft")
         XCTAssertEqual(hidden["rules"], .array([]))
+        await running.runtime.shutdown()
+    }
+
+    /// A rule that would take a type's file past the bytes a file may have
+    /// is refused, and the file stays as it was: it would no longer read,
+    /// and the type would go by its cycle below without a word (review of
+    /// task 424, round 1, finding 5).
+    func testARuleThatWouldTakeATypesFilePastItsLimitIsRefused() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let line = "Run the linter on every file.\n"
+        var feature = TrackerWorkflowDocument.extendsMark + "\n\n## Build {id: build}\n"
+        while feature.utf8.count + line.utf8.count <= TrackerWorkflow.maximumBytes - 40 { feature += line }
+        try await Self.typedRules(
+            project, running, workflow: TrackerTypedProject.list("feature bug"), types: ["feature": feature],
+            type: .feature)
+        let before = await running.daemon.trackerWorkflow(project: project)
+        XCTAssertEqual(before.type(.feature)?.origin, .project)
+        let path = Self.typeFile(project, "feature")
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: path))
+
+        let refused = await Self.failureCode { try await Self.typedRule(project, running, stage: "build") }
+        XCTAssertEqual(refused, "tracker_workflow_broken")
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path)), bytes)
         await running.runtime.shutdown()
     }
 
@@ -17362,14 +17441,21 @@ extension TrackerRouteTests {
         XCTAssertEqual(posts.payload["gates"], .array([.string("out")]))
         XCTAssertEqual(rules(posts), [.string("draft")])
 
+        // Without a type, by the cycles of every type that applies: the
+        // feature's stages, then the post's of its own, its rule and its
+        // gate among them (review of task 424, round 1, finding 6).
         let all = try await running.daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(all.payload["tasks"], .number(2))
         XCTAssertEqual(stages(all).first, .string("requirements"))
-        XCTAssertEqual(rules(all), [])
+        XCTAssertEqual(rules(all), [.string("draft")])
         let features = try await running.daemon.handle(
             try Self.analytics(project, ["type": .string("feature")]), context: Self.windowCaller)
         XCTAssertEqual(features.payload["tasks"], .number(1))
-        XCTAssertEqual(stages(features), stages(all))
+        XCTAssertEqual(stages(all), stages(features) + [.string("draft"), .string("out")])
+        guard case let .array(allGates)? = all.payload["gates"], case let .array(featureGates)? = features.payload["gates"]
+        else { return XCTFail("no gates: \(all.payload)") }
+        XCTAssertEqual(allGates, featureGates + [.string("out")])
+        XCTAssertEqual(rules(features), [])
 
         let refused = await Self.failureCode {
             try await running.daemon.handle(
@@ -17512,6 +17598,88 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    /// An `except` and a type section written beforehand for the key of a
+    /// type to come do not stop it: the feature's stages stay the same,
+    /// and only the new type takes them as they say (review of task 424,
+    /// round 1, finding 10).
+    func testANewTypeTheFeatureAlreadyNamesIsMade() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let workflow =
+            TrackerWorkflowDocument.extendsMark
+            + "\n# Task {types: feature bug}\n\n## Design {id: design, except: post}\n\n"
+            + "## Build {id: build}\n### Posts {type: post}\nOnly a post's.\n"
+        try workflow.write(toFile: Self.projectWorkflow(project), atomically: true, encoding: .utf8)
+        let before = await running.daemon.trackerWorkflow(project: project)
+
+        let answer = try await Self.newType(
+            project, running, ["name": .string("Post"), "base": .string("feature"), "sign": .string("comment")])
+        XCTAssertEqual(answer.payload["key"], .string("post"))
+        let choice = await running.daemon.trackerWorkflow(project: project)
+        let post = try XCTUnwrap(choice.type(TrackerTypedProject.post)?.cycle)
+        XCTAssertNil(post.stage("design"))
+        XCTAssertTrue(post.stage("build")?.text.hasSuffix("\n\nOnly a post's.") ?? false, post.stage("build")?.text ?? "")
+        for key in [TrackerTypeKey.feature, .bug] {
+            XCTAssertEqual(
+                choice.type(key)?.cycle?.stages.map(\.text), before.type(key)?.cycle?.stages.map(\.text), "\(key)")
+            XCTAssertEqual(
+                choice.type(key)?.cycle?.stages.map(\.id), before.type(key)?.cycle?.stages.map(\.id), "\(key)")
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// A new icon is not written over a picture another type's file names:
+    /// it goes in under a name no file names, `<key>-2.<ext>`, and the
+    /// other type keeps its own (review of task 424, round 1, finding 11).
+    func testANewIconLeavesThePictureOfAnotherType() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let post = TrackerTypedProject.postFile.replacingOccurrences(of: "sign: comment", with: "sign: post.png")
+        let digest = "<!-- saqlume-workflow: extends post -->\n# Digest {sign: post.png}\n"
+        let notes = "# Notes {sign: notes.png}\n## Out {id: out, gate}\n"
+        try await Self.typedRules(
+            project, running, workflow: TrackerTypedProject.list("post digest notes"),
+            types: ["post": post, "digest": digest, "notes": notes], type: TrackerTypedProject.post)
+        let shared = TrackerTypedProject.png(colourType: 6, after: [TrackerTypedProject.chunk("tEXt", Data("a".utf8))])
+        try shared.write(to: URL(fileURLWithPath: project + "/.tracker/types/post.png"))
+        try shared.write(to: URL(fileURLWithPath: project + "/.tracker/types/notes.png"))
+        let desks = await running.daemon.trackerState.desks
+        await desks[project]?.rescan()
+
+        let picked = TrackerTypedProject.png(colourType: 6)
+        XCTAssertNotEqual(picked, shared)
+        _ = try await Self.typeLook(
+            project, running, ["key": .string("post"), "icon": .string(try Self.picked(project, "a.png", picked))])
+        XCTAssertEqual(Self.bytes(project + "/.tracker/types/post.png"), shared)
+        XCTAssertEqual(Self.bytes(project + "/.tracker/types/post-2.png"), picked)
+        XCTAssertTrue(Self.read(Self.typeFile(project, "post"))?.contains("# Post {sign: post-2.png}\n") ?? false)
+        var choice = await running.daemon.trackerWorkflow(project: project)
+        XCTAssertEqual(choice.type(TrackerTypeKey(rawValue: "digest")!)?.sign, .file("post.png"))
+        XCTAssertEqual(choice.type(TrackerTypedProject.post)?.sign, .file("post-2.png"))
+
+        // So with a new type whose key names a picture another type's file
+        // names: the notes' file gone, the digest's names its picture.
+        try FileManager.default.removeItem(atPath: Self.typeFile(project, "notes"))
+        try "<!-- saqlume-workflow: extends post -->\n# Digest {sign: notes.png}\n".write(
+            toFile: Self.typeFile(project, "digest"), atomically: true, encoding: .utf8)
+        await desks[project]?.rescan()
+        _ = try await Self.newType(
+            project, running, ["name": .string("Notes"), "icon": .string(try Self.picked(project, "b.png", picked))])
+        XCTAssertEqual(Self.bytes(project + "/.tracker/types/notes.png"), shared)
+        XCTAssertEqual(Self.bytes(project + "/.tracker/types/notes-2.png"), picked)
+        choice = await running.daemon.trackerWorkflow(project: project)
+        XCTAssertEqual(choice.type(TrackerTypeKey(rawValue: "notes")!)?.sign, .file("notes-2.png"))
+        XCTAssertEqual(choice.type(TrackerTypeKey(rawValue: "digest")!)?.sign, .file("notes.png"))
+        await running.runtime.shutdown()
+    }
+
     /// A project without a `workflow.md` of its own gets an addition with
     /// the whole list that applies and the new key: the standard types stay
     /// in its choice, going as before.
@@ -17577,7 +17745,13 @@ extension TrackerRouteTests {
         try FileManager.default.createDirectory(atPath: project + "/.tracker/types", withIntermediateDirectories: true)
         try TrackerTypedProject.postFile.write(
             toFile: Self.typeFile(project, "stray"), atomically: true, encoding: .utf8)
-        let commits = Self.subjects(git: git, in: project + "/.tracker").count
+        // The file written by hand goes into the history as a change made
+        // outside: at once, and not by the watch's look in the middle of
+        // the count, which under load came after it.
+        let desks = await running.daemon.trackerState.desks
+        await desks[project]?.rescan()
+        let commits = Self.subjects(git: git, in: project + "/.tracker")
+        XCTAssertEqual(commits.first, "Changed outside saqlume")
 
         for (name, code) in [
             ("Bug", "tracker_type_exists"), ("Stray", "tracker_type_exists"), ("!!!", "tracker_bad_type_name"),
@@ -17593,7 +17767,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(based, "tracker_bad_type")
         XCTAssertNil(Self.read(Self.projectWorkflow(project)))
         XCTAssertEqual(Self.typesEntries(project), ["stray.md"])
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").count, commits)
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker"), commits)
         await running.runtime.shutdown()
     }
 
@@ -17610,7 +17784,12 @@ extension TrackerRouteTests {
         try await Self.trackerWithATask(project, running)
         try TrackerTypedProject.list("feature").write(
             toFile: Self.projectWorkflow(project), atomically: true, encoding: .utf8)
-        let commits = Self.subjects(git: git, in: project + "/.tracker").count
+        // Committed as a change made outside before the count, as in
+        // testANewTypeOfATakenKeyOrNoKeyIsRefused.
+        let desks = await running.daemon.trackerState.desks
+        await desks[project]?.rescan()
+        let commits = Self.subjects(git: git, in: project + "/.tracker")
+        XCTAssertEqual(commits.first, "Changed outside saqlume")
 
         let opaque = try Self.picked(project, "opaque.png", TrackerTypedProject.png(colourType: 2))
         let photo = try Self.picked(project, "photo.jpg", TrackerTypedProject.png(colourType: 6))
@@ -17625,7 +17804,7 @@ extension TrackerRouteTests {
         }
         XCTAssertEqual(Self.typesEntries(project), [])
         XCTAssertEqual(Self.read(Self.projectWorkflow(project)), TrackerTypedProject.list("feature"))
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").count, commits)
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker"), commits)
 
         let alpha = TrackerTypedProject.png(colourType: 6)
         let png = try Self.picked(project, "Megaphone.PNG", alpha)

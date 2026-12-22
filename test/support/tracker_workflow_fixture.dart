@@ -40,9 +40,12 @@ void refuseWorkflowShapesTheHelperRefuses(FakeHelper helper) {
 
 /// One type of a project as the helper's `workflowSummary` lists it under
 /// `types` (task 424): its [key], [name], [sign], own picture ([icon]),
-/// [colour], what its top file lies over ([base]), the look it would take
+/// [colour], the level of its top file ([origin]: `project`, `user` or
+/// `standard`, null when no file gives it), what its top file lies over
+/// ([base]), the look it would take
 /// without the tags of its file ([inherited]: its `sign`, `icon` and
-/// `colour`), whether it is [offered] and why it does not apply
+/// `colour`), the tags of these its file names itself ([own]: none from
+/// a helper of before), whether it is [offered] and why it does not apply
 /// ([problem]), and its cycle by the
 /// keys of its [stages], each named by its key, the last a gate; none for
 /// a type that does not apply.
@@ -54,7 +57,9 @@ Map<String, Object?> trackerTypeJson(
   String colour = 'grey',
   String? base,
   Map<String, Object?>? inherited,
+  List<String>? own,
   bool offered = true,
+  String? origin = 'project',
   String? problem,
   List<String>? stages = const ['build'],
 }) => {
@@ -63,8 +68,10 @@ Map<String, Object?> trackerTypeJson(
   'sign': sign,
   'icon': icon,
   'colour': colour,
+  'origin': origin,
   'base': base,
   'inherited': inherited,
+  'own': ?own,
   'offered': offered,
   'problem': problem,
   'cycle': switch (stages) {

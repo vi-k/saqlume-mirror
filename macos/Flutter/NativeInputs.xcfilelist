@@ -268,6 +268,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/LocalConnections.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/OrphanReaper.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/OwnerShellCommands.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/PrivacyPrompt.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ProcessAdopters.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ProcessIdentity.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ProcessSnapshot.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ProcessTreeBuilder.swift

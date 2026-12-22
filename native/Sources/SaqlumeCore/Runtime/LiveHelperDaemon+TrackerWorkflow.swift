@@ -82,16 +82,34 @@ extension LiveHelperDaemon {
             // standard in the app's language. A project file there, whether
             // it applies or not, is never written over.
             let choice = source.choose(project: URL(fileURLWithPath: main), language: language)
+            // The feature from a file of types of its own, the owner's
+            // `types/feature.md` or the project's: the copy's task heading
+            // takes no stages, which would stand above that file and change
+            // what every type goes by (review of task 424, round 1, finding
+            // 2). The files of types stay where they are.
+            let ownFeature = choice.type(.feature)?.chain.first.map { $0.typeFile && $0.origin != .standard } ?? false
             let text: String
             switch choice.origin {
             case .project:
                 throw TrackerRefusal.workflowExists
-            case .user where choice.base != nil:
+            case .user where choice.base != nil || ownFeature:
                 // An addition has no copy of its own to give: the project's
                 // file is the composed order, or it would lie over the same
-                // addition and say its paragraphs twice.
+                // addition and say its paragraphs twice. A full file whose
+                // task stages the owner's feature file passes over is
+                // written without them.
                 let owners = source.choose(project: nil, language: language)
-                text = TrackerWorkflowMarkdown.render(owners.workflow, language: language, note: nil)
+                var workflow = owners.workflow
+                if ownFeature {
+                    // The list stands on the task heading with no stage:
+                    // without it the heading would not be written at all.
+                    // Its look is the feature file's, not the heading's.
+                    workflow = TrackerWorkflow(
+                        version: workflow.version, firstThing: workflow.firstThing,
+                        cycles: workflow.cycles.filter { $0.key != .task }, releases: workflow.releases,
+                        warnings: workflow.warnings, offered: workflow.offered ?? owners.offered, taskLook: nil)
+                }
+                text = TrackerWorkflowMarkdown.render(workflow, language: language, note: nil)
                 // A composed order may not fit in one file (task 169's
                 // review): a copy that does not read is not written.
                 if case .failure(let issue) = TrackerWorkflow.parse(text) {
@@ -105,7 +123,7 @@ extension LiveHelperDaemon {
                 }
                 text = read
             case .standard:
-                text = TrackerWorkflowStandard.copyText(language)
+                text = ownFeature ? TrackerWorkflowStandard.text(language) : TrackerWorkflowStandard.copyText(language)
             }
             // The icon of its own the copy's task heading names lies in the
             // owner's folder of types; the project's feature looks for it in
@@ -241,10 +259,12 @@ extension LiveHelperDaemon {
         // What applies with the file changed: the file itself, and every
         // type that applied before.
         let then = source.choose(project: project, language: language, replacing: file, by: after)
-        if place.kind == .workflow, then.origin != .project {
-            let issue = then.files.first { $0.origin == .project }?.problem
-            throw TrackerRefusal.workflowBroken(
-                "after the change, " + (issue.map { "line \($0.line): \($0.message)" } ?? "it does not apply"))
+        // The file itself still applies: a type's file that would not read,
+        // one past the bytes a file may have among them, leaves its type to
+        // the files below it without a word (review of task 424, round 1,
+        // finding 5).
+        if let problem = Self.notApplying(place, then) {
+            throw TrackerRefusal.workflowBroken("after the change, " + problem)
         }
         for one in choice.types where one.cycle != nil && then.type(one.key)?.cycle == nil {
             let problem = then.type(one.key)?.problem ?? TrackerTypeBuild.noFile(one.key)

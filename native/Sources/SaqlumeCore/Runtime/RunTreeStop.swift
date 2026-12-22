@@ -106,7 +106,8 @@ struct RunTreeStop: Sendable {
     }
 
     /// The root's tree, and the trees of its group's members the root no
-    /// longer parents (adopted by launchd), the deepest first.
+    /// longer parents (adopted by launchd, or on Linux the user's `systemd`),
+    /// the deepest first.
     static func tree(of root: ProcessIdentity, in processes: [ProcessSnapshot]) -> [ProcessIdentity] {
         guard processes.contains(where: { $0.identity == root }) else { return [] }
         var seen = Set<ProcessIdentity>()

@@ -10804,7 +10804,7 @@
       "task": {"type": "String"}
     }
   },
-  "trackerNoteHandingStale": "the release has to be handed over again: {cause, select, dropped{task {task} was dropped} reopened{task {task} was reopened} forgotten{task {task} was deleted from the archive} other{task {task} was moved into it or out of it}}",
+  "trackerNoteHandingStale": "the release has to be handed over again: {cause, select, dropped{task {task} was dropped} reopened{task {task} was reopened} forgotten{task {task} was deleted from the archive} deleted{task {task} was deleted} other{task {task} was moved into it or out of it}}",
   "@trackerNoteHandingStale": {
     "description": "A service entry of a tracker item's feed (note handing stale: #14 moved in the file, task 361): the release waits at a gate, and its tasks changed since its lead handed it over: {cause} is what happened to the task {task} (\"#14\").",
     "placeholders": {
@@ -10812,7 +10812,7 @@
       "task": {"type": "String"}
     }
   },
-  "trackerNoteAcceptanceWithdrawn": "the acceptance of the release is withdrawn: {cause, select, dropped{task {task} was dropped} reopened{task {task} was reopened} forgotten{task {task} was deleted from the archive} other{task {task} was moved into it or out of it}}",
+  "trackerNoteAcceptanceWithdrawn": "the acceptance of the release is withdrawn: {cause, select, dropped{task {task} was dropped} reopened{task {task} was reopened} forgotten{task {task} was deleted from the archive} deleted{task {task} was deleted} other{task {task} was moved into it or out of it}}",
   "@trackerNoteAcceptanceWithdrawn": {
     "description": "A service entry of a tracker item's feed (note acceptance withdrawn: #14 moved in the file, task 361): the owner had accepted the release, and its tasks changed since: {cause} is what happened to the task {task} (\"#14\").",
     "placeholders": {

@@ -699,9 +699,10 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
               // apart without a heading, which at this width costs as much room
               // as the rows it would introduce. The orphans the helper puts
               // last — processes their session's tree let go of, which launchd
-              // has and nobody waits for — are a group of their own, under a
-              // line that names them, at the top of the block as well: the
-              // rows no longer say it. The owner's word of 2026-11-09, «также
+              // (on Linux the user's systemd) has and nobody waits for — are a
+              // group of their own, under a line that names them, at the top
+              // of the block as well: the rows no longer say it. The owner's
+              // word of 2026-11-09, «также
               // перенести название на разделитель у процесс-сирот, а слово
               // "сирота" из процесса убрать».
               startsGroup: place == 0

@@ -265,6 +265,17 @@ void main() {
         'release',
         'выпуск надо сдать заново: задачу #14 удалили из архива',
       ),
+      // Deleted on its own or with its epic (task 443).
+      (
+        'handing stale: #14 deleted',
+        'release',
+        'выпуск надо сдать заново: задачу #14 удалили',
+      ),
+      (
+        'acceptance withdrawn: #14 deleted',
+        'release',
+        'принятие выпуска отозвано: задачу #14 удалили',
+      ),
     ]) {
       expect(said(ru, text, on: on), russian);
     }
@@ -272,6 +283,10 @@ void main() {
       said(en, 'acceptance withdrawn: #14 moved', on: 'release'),
       'the acceptance of the release is withdrawn: task #14 was moved into it '
       'or out of it',
+    );
+    expect(
+      said(en, 'handing stale: #14 deleted', on: 'release'),
+      'the release has to be handed over again: task #14 was deleted',
     );
   });
 

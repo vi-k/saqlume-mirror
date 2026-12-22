@@ -158,6 +158,40 @@ final class HelperRuntimeTests: XCTestCase {
         XCTAssertEqual(snapshot.processes.map(\.process.identity.pid), [42, 50])
     }
 
+    /// On Linux the user's `systemd` adopts orphans (task 428): the stop
+    /// snapshot names it among its adopters though the table does not hold
+    /// it (its `exe` is closed), and protects it as launchd where it does;
+    /// another user's `systemd` is no adopter of ours, and on the Mac neither
+    /// is.
+    func testStopSnapshotNamesTheUsersManagerAnAdopterOnLinux() throws {
+        let uid = getuid()
+        let greeterChild = process(pid: 3039, start: 3, uid: uid, parent: 1680, basename: "sleep")
+        let orphan = process(pid: 3038, start: 3, uid: uid, parent: 1051, basename: "sleep")
+        let manager = process(pid: 1051, start: 1, uid: uid, parent: 1, basename: "systemd")
+        let lookup: ProcessAdopters.Lookup = { pid in
+            switch pid {
+            case 1051: ("systemd", uid)
+            case 1680: ("systemd", uid + 1)
+            default: nil
+            }
+        }
+        func snapshot(_ table: [ProcessSnapshot], linux: Bool) throws -> StopControlSnapshot {
+            try LiveStopProcessProvider(
+                provider: FixedProcessProvider(processes: table),
+                sessions: LiveStopSessionRegistry(),
+                helperPID: 42,
+                processGroup: { _ in StopProcessGroupResult(groupID: 400, errorCode: 0) },
+                userManagersAdopt: linux,
+                adopterLookup: lookup
+            ).stopSnapshot()
+        }
+
+        XCTAssertEqual(try snapshot([orphan, greeterChild], linux: true).adopters, [1, 1051])
+        XCTAssertEqual(try snapshot([orphan, greeterChild], linux: false).adopters, [1])
+        let held = try snapshot([manager, orphan], linux: true)
+        XCTAssertEqual(held.processes.first { $0.process.identity.pid == 1051 }?.role, .launchd)
+    }
+
     /// The check of a question asks the kernel about each pid, as shipped: the
     /// test's own process runs, its pid with another start time is another
     /// process, and a pid nobody holds is not running at all.
