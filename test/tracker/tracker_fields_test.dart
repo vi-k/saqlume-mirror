@@ -337,6 +337,14 @@ void main() {
     expect(dates.inBlock([note, TrackerTypeKey.feature]), isEmpty);
     expect(TrackerDateFields.of(null).inBlock([post]), isEmpty);
 
+    // A field chosen keeps its name while no task of the block has it (task
+    // 448); a text of the key is no date of it.
+    expect(dates.nameOf('day'), 'День выхода');
+    expect(dates.nameOf('due'), 'Срок');
+    expect(dates.nameOf('time'), isNull, reason: 'a text');
+    expect(dates.nameOf('gone'), isNull);
+    expect(TrackerDateFields.of(null).nameOf('day'), isNull);
+
     expect(
       dates.dayOf(_task(1, type: 'news', values: {'day': '2026-12-24'}), 'day'),
       const TrackerFieldDay(2026, 12, 24),

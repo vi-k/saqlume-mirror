@@ -813,6 +813,7 @@ class _UninstallDialog extends StatefulWidget {
     required this.plan,
     required this.helperRegistration,
     required this.claudeThemes,
+    this.dataFolders,
   });
 
   final UninstallPlan plan;
@@ -820,6 +821,10 @@ class _UninstallDialog extends StatefulWidget {
 
   /// Saqlume's theme of Claude Code on the disk, as the dialog writes it.
   final List<String> claudeThemes;
+
+  /// Linux: the data folders the Trash takes, the window's first, as the
+  /// host counted them when the removal began (task 431).
+  final List<String>? dataFolders;
 
   @override
   State<_UninstallDialog> createState() => _UninstallDialogState();
@@ -876,10 +881,22 @@ class _UninstallDialogState extends State<_UninstallDialog> {
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '${Places.current.shownDataParent(Platform.environment['HOME'] ?? '')}'
-                '/${widget.plan.dataDirectoryBasename}',
-              ),
+              // Linux: the folders the Trash takes, as the host counts them —
+              // the window's, and the helper's own when it was set up under
+              // another XDG_DATA_HOME (task 431).
+              if (widget.dataFolders case final folders?)
+                for (final folder in folders)
+                  Text(
+                    homeAsTilde(
+                      folder,
+                      NativeControl.linux?.environment['HOME'] ?? '',
+                    ),
+                  )
+              else
+                Text(
+                  '${Places.current.shownDataParent(Platform.environment['HOME'] ?? '')}'
+                  '/${widget.plan.dataDirectoryBasename}',
+                ),
               const SizedBox(height: 4),
               Text(switch (_linuxProgramFolder()) {
                 final folder? => words.uninstallMoveDataQuitsLinux(folder),
@@ -1817,6 +1834,13 @@ class _UninstallCardState extends State<_UninstallCard> {
     }
     final plan = await _controller.prepareUninstall();
     if (plan == null || !mounted) return;
+    // Linux: counted once, so that what the dialog names is what goes to the
+    // Trash — the uninstall below names the folder it took anew, and one an
+    // earlier removal left would drop out between them (review of task 431,
+    // finding 2).
+    final dataFolders = NativeControl.linux
+        ?.localDataFolders(extra: [?plan.dataDirectory])
+        .taken;
     final choice = await showAppDialog<_UninstallChoice>(
       dialog: ActOf.uninstall,
       context: context,
@@ -1827,6 +1851,7 @@ class _UninstallCardState extends State<_UninstallCard> {
           if (_controller.claudeThemes case final shelf?)
             for (final path in shelf.present) shelf.shown(path),
         ],
+        dataFolders: dataFolders,
       ),
     );
     if (choice == null || !mounted) return;
@@ -1917,7 +1942,9 @@ class _UninstallCardState extends State<_UninstallCard> {
       if (choice.deleteLocalData) {
         // The app quits from here: a word about the removal would be read
         // by nobody.
-        await _controller.trashLocalDataAndQuit();
+        await _controller.trashLocalDataAndQuit(
+          extra: dataFolders ?? [?plan.dataDirectory],
+        );
         return;
       }
     } finally {

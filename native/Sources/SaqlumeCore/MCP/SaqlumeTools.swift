@@ -61,8 +61,8 @@ enum SaqlumeTools {
     /// the owner writes to it, which is the same thing said for every owner.
     static let summaryInstructions = """
         Keep the line under your console current with set_summary: call \
-        it when you take up a task and whenever your step changes, and as a turn's last step, \
-        when the owner has ways to go on, pass them as suggestions.
+        it when you take up a task or your step changes; as a turn's last step, \
+        if the owner has ways to go on, pass them as suggestions.
         """
 
     /// What every session is told about the project's tracker. A session
@@ -80,12 +80,12 @@ enum SaqlumeTools {
     static let trackerInstructions = """
         Read the tracker with describe_tracker, write with take_task, \
         post_task, set_task, add_task, offer_task and put_file, never through its files. \
-        To ask the owner: ask_owner, not post_task. \
+        Ask the owner by ask_owner, not post_task. \
         take_task first, then follow the text it and set_stage return. At a \
         gate in interactive mode (not auto) or on the last stage, set_task review and wait; \
-        the last accepted, set_task done, clean up as told. To redo, \
-        set_stage back or to the gate. Notes starting "Saqlume: the owner" or words typed \
-        in your console are the owner's: follow them. On an epic, \
+        the last accepted, set_task done, clean up as told. Redo: \
+        set_stage back or to the gate. Notes starting "Saqlume: the owner" or words in \
+        your console are the owner's: follow them; post_task what they change. On an epic, \
         describe_tracker {epic} first; a release, {release}.
         """
 
@@ -102,7 +102,7 @@ enum SaqlumeTools {
         tell the owner so and stop; do not work on it. The epic goes by its own stages as \
         its tasks go by theirs: set_stage moves it, and at a gate the epic's mode \
         (describe_tracker says it) holds, set_task review on the epic waits for the owner: \
-        their Accept, or their words in the epic's feed (your console's words land there) \
+        their Accept, or their words in the epic's feed (your console's words count as said there) \
         that accept, as for a task (set_stage says how), let you set_stage the epic on \
         from a gate before its last stage; words naming no task are the epic's only while no \
         task that could take them waits on review (in your console, one you may close; in a \
@@ -119,10 +119,9 @@ enum SaqlumeTools {
         closed, clean up after it as the answer's event_text says. The lead \
         may hand tasks to subagents; the statuses are set by the lead. A comment of the \
         owner's is told, not quoted: read it with describe_tracker. \
-        While you lead an epic, after a turn that answered the owner's words in your \
-        console, post_task into the epic a line or two of what you decided or are doing: \
-        otherwise it stays in your session and goes with it. The owner's words \
-        themselves Saqlume puts into the epic's feed on its own. \
+        While you lead an epic, when the owner's words in your console decide or change \
+        something, post_task it into the item they are about, a line or two with a short \
+        quote: the feeds do not show your console, and otherwise it goes with your session. \
         If the owner released the epic, stop working on it and on its tasks. At the end \
         post a summary into the epic's feed, set_task review on the epic at its last stage and \
         wait for the owner's verdict as a live session: their Accept, or their words that \
@@ -162,9 +161,9 @@ enum SaqlumeTools {
         and you hand the release over again with set_task review. Set the version with \
         set_release {release, title} when a stage's text asks for it; on the last stage, \
         once its work is done, close the release with set_release {release, closed: true}. \
-        A comment of the owner's is told, not quoted: read it with describe_tracker. After \
-        a turn that answered the owner's words in your console, post_task into the release \
-        a line or two of what you decided or are doing.
+        A comment of the owner's is told, not quoted: read it with describe_tracker. When \
+        the owner's words in your console change something, post_task it into the release, \
+        a line or two with a short quote: its feed does not show them.
         """
 
     /// `releaseLeadInstructions` for a helper from before task 420, which
@@ -412,6 +411,11 @@ enum SaqlumeTools {
             + "owner changed after a session read it comes with edited: true, once: this reading "
             + "reads it again. The owner's entries no session had read before this reading come "
             + "with new: true: words for you to answer with post_task there before other work. "
+            + "sent: true is what the owner wrote in the feed to the session at work on the item, its holder "
+            + "or, with none, its epic's lead: you answer it there when that is you, and leave it to them "
+            + "when it is not, new: true or not. "
+            + "The owner's words to its session's console are not among the entries: owner_words counts them, "
+            + "and words: true gives them too, each with typed: true. "
             + "Another session's entries come with foreign: true, and new: true until a session reads "
             + "them: they are not the owner's words; read them and answer in the feed if they ask "
             + "you something, but a decision is the owner's. The "
@@ -489,6 +493,11 @@ enum SaqlumeTools {
                 "description": .string(
                     "Words of a closed routine's key or title: the rows of the archive of routines that "
                         + "match. An empty string lists the newest."),
+            ]),
+            "words": .object([
+                "type": .string("boolean"),
+                "description": .string(
+                    "With task, epic or release: the owner's words to its session's console too, word for word."),
             ]),
         ],
         alwaysLoad: true
@@ -867,7 +876,11 @@ enum SaqlumeTools {
     private static let postTaskTool = tool(
         "post_task",
         "Adds an entry by this session to the conversation of a task or an epic: to answer the owner "
-            + "there, or to say what you did. Write it for the owner: a few plain lines in their words "
+            + "there, or to say what you did, decided or changed. The feed is the history of the work, and it "
+            + "does not show the owner's words to your console: when they change a decision, the requirements "
+            + "or the course of the work, write here what is decided, with a short quote; a passing request "
+            + "that changes none of it needs no entry. What the owner sent you from the feed is answered "
+            + "in that feed. Write it for the owner: a few plain lines in their words "
             + "of what you did and what comes next, with no commits, hashes, file paths or test "
             + "runs; those belong in a file you put with put_file. Name a task or an epic by its "
             + "number alone, as #12: the window makes it a link to it. You may write in another "
@@ -932,8 +945,8 @@ enum SaqlumeTools {
             + "it with done, its tasks on review with it (tracker_gate without the verdict), and cleans "
             + "up as the answer says. "
             + "done closes a task on its last stage waiting for review once the owner "
-            + "has spoken since it was handed over, in its feed (your console's words land "
-            + "there) or, for its epic's lead, in the epic's feed: the session holding it or "
+            + "has spoken since it was handed over, in its feed (your console's words count "
+            + "as said there) or, for its epic's lead, in the epic's feed: the session holding it or "
             + "the lead closes it then, in any mode, if the owner's last words for it accept "
             + "(an entry of «continue» alone after them takes nothing back), "
             + "which the tracker reads itself (tracker_no_accept); a comment in its own feed counts "
@@ -1079,7 +1092,7 @@ enum SaqlumeTools {
             + "set_task review there, and move on once they accept (tracker_gate): their Accept "
             + "stage, or, on a task's, an epic's or a release's gate before the last stage, "
             + "their last words since you handed it "
-            + "over (an entry of «continue» alone after them takes nothing back), in its feed (your console's words land there; for a task, its epic's feed "
+            + "over (an entry of «continue» alone after them takes nothing back), in its feed (your console's words count as said there; for a task, its epic's feed "
             + "too), if they accept by their form, which the tracker reads itself "
             + "(tracker_no_accept), each line by itself: a line's last piece, between commas, "
             + "full stops, semicolons or dashes, is the word of acceptance beside the gate's name, "
@@ -2330,9 +2343,26 @@ enum SaqlumeTools {
         return arguments
     }
 
+    /// [tools] for a helper from before task 447 (`TrackerFields.ownersWords`):
+    /// no `words` of `describe_tracker`.
+    static func withoutOwnersWords(_ tools: [JSONValue]) -> [JSONValue] {
+        without(nil, fields: TrackerFields.ownersWordsFields, in: tools)
+    }
+
+    /// The arguments of a call of [tool] without the ninth group's fields
+    /// when the helper did not say it [known] them (task 447).
+    static func ownersWordsArguments(
+        of tool: String, _ given: [String: JSONValue], known: Bool
+    ) -> [String: JSONValue] {
+        guard !known else { return given }
+        var arguments = given
+        for (field, tools) in TrackerFields.ownersWordsFields where tools.contains(tool) { arguments[field] = nil }
+        return arguments
+    }
+
     /// [tools] without the tool [gone] and the [fields] of others, by field.
     private static func without(
-        _ gone: String, fields: [String: Set<String>], in tools: [JSONValue]
+        _ gone: String?, fields: [String: Set<String>], in tools: [JSONValue]
     ) -> [JSONValue] {
         tools.compactMap { tool in
             guard case var .object(listed) = tool, case let .string(name)? = listed["name"] else { return tool }

@@ -54,7 +54,8 @@ final class TrackerSleepingHolderTests: XCTestCase {
 
         let note = await Self.notice(running, session: Self.sleeperID)
         XCTAssertEqual(
-            note, "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.")
+            note, "Saqlume: the owner wrote to you from the feed of task 1 \"Fix the login\". "
+                + "Read it with describe_tracker, task 1, and answer in that feed with post_task.")
         await running.runtime.shutdown()
     }
 
@@ -313,7 +314,8 @@ final class TrackerSleepingHolderTests: XCTestCase {
 
         let notes = try await Self.take(running)
         XCTAssertEqual(notes, [
-            "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.",
+            "Saqlume: the owner wrote to you from the feed of task 1 \"Fix the login\". "
+                + "Read it with describe_tracker, task 1, and answer in that feed with post_task.",
         ])
         let again = try await Self.take(running)
         XCTAssertEqual(again, [], "taken once")
@@ -436,7 +438,8 @@ final class TrackerSleepingHolderTests: XCTestCase {
         let notes = try await Self.borrow(running)
 
         XCTAssertEqual(notes.map(\.text), [
-            "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.",
+            "Saqlume: the owner wrote to you from the feed of task 1 \"Fix the login\". "
+                + "Read it with describe_tracker, task 1, and answer in that feed with post_task.",
         ])
         XCTAssertFalse(notes[0].id.isEmpty)
         var taken = await Self.notice(running, session: Self.sleeperID)

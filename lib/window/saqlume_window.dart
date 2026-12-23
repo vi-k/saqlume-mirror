@@ -577,7 +577,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _todoDocument.value = _shownTodoDocument();
     widget.launches.addListener(_tellRecentFolders);
     widget.controller.runs?.addListener(_tellConsentPlaque);
-    widget.controller.beforeLocalDataGoes(_letGoBeforeDataGoes);
+    widget.controller.beforeLocalDataGoes(
+      _letGoBeforeDataGoes,
+      // The Trash did not take the data after the window let go: the quit
+      // keeps the drafts again, the folder being where it was (task 431).
+      kept: () => _dataGoes = false,
+    );
     widget.controller.captures?.addListener(_tellConsentPlaque);
     widget.controller.privacyPrompts?.addListener(_tellConsentPlaque);
     widget.controller.routineCalls = _routineSessions;

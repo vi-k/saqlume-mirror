@@ -48,6 +48,9 @@ void main() {
           'text': entry.text,
           'edited': entry.edited,
           'foreign': entry.foreign,
+          'typed': entry.typed,
+          'sent': entry.sent,
+          'seen': entry.seen,
         },
     ],
     'files': files,
@@ -82,6 +85,120 @@ void main() {
         layout.line(i).text.trimRight(),
     ];
   }
+
+  group('the owner\'s words to the session (task 447)', () {
+    TrackerEntry owner(
+      String text, {
+      bool typed = false,
+      bool sent = false,
+      bool seen = false,
+      String at = '15:10',
+    }) => TrackerEntry(
+      at: '2026-11-19 $at',
+      author: 'owner',
+      text: text,
+      typed: typed,
+      sent: sent,
+      seen: seen,
+    );
+    TrackerPage made(
+      TrackerTask of, {
+      bool shown = false,
+      bool live = false,
+      Set<int> near = const {},
+      String? request,
+    }) => trackerPage(
+      of,
+      words: words,
+      columns: 60,
+      pictureRows: (_, _) => 0,
+      when: (at) => at.substring(11),
+      typedShown: shown,
+      toSession: live,
+      acceptNear: near,
+      request: request,
+    );
+    final feed = task([
+      owner('blue', typed: true),
+      said('session a', 'Blue it is.'),
+      owner('and round', typed: true),
+      owner('accept, round', typed: true),
+      said('session a', 'Round too.'),
+    ], read: 5);
+
+    test('stand in the feed only when asked for, quieter, taking nothing', () {
+      final hidden = made(feed);
+      expect([for (final entry in hidden.entries) entry.index], [1, 4]);
+      expect(hidden.text, isNot(contains('blue')));
+
+      final all = made(feed, shown: true);
+      expect([for (final entry in all.entries) entry.index], [0, 1, 2, 3, 4]);
+      final first = all.entries.first;
+      expect(all.frames[first.frame].aside, 'said to the session · 15:10 ');
+      expect(all.frames[first.frame].ground, MdGround.none);
+      expect(all.frames[first.frame].spans.single.ink, MdInk.quiet);
+      expect(
+        [first.canReply, first.canEdit, first.canDelete, first.read],
+        [false, false, false, false],
+      );
+    });
+
+    test('the ones that meant to accept stay, for «Accept» under them', () {
+      final page = made(feed, near: {3});
+      expect([for (final entry in page.entries) entry.index], [1, 3, 4]);
+      expect(page.entry(3)!.acceptNear, isTrue);
+      expect(page.entry(2), isNull);
+    });
+
+    test('hidden, they move no place: each entry keeps its own', () {
+      final page = made(feed, request: 'Do it');
+      final last = page.entries.last;
+      expect(page.entryOfFrame(last.frame), same(last));
+      expect(page.placeOfFrame(last.frame), 4);
+      expect(page.frameOfPlace(4), last.frame);
+      expect(page.count, 5);
+      // Read last at one hidden since: the shown one before it, its end.
+      expect(page.frameOfPlace(3), page.entry(1)!.frame);
+      expect(page.sourceOf(3, 2), page.endOf(page.entry(1)!.frame));
+      expect(page.frameOfPlace(0), page.request!.frame);
+
+      // Shown and hidden again, the words at the top stay there.
+      final all = made(feed, request: 'Do it', shown: true);
+      final at = page.frames[last.frame].start + 4;
+      final moved = page.sourceOn(all, at);
+      expect(moved, all.frames[all.entry(4)!.frame].start + 4);
+      expect(all.sourceOn(page, moved), at);
+    });
+
+    test('they are no replies, and a reply quotes none of them hidden', () {
+      const quote = '> 2026-11-19 15:10 · session a\n> Blue it is.\n\n';
+      final of = task([
+        said('session a', 'Blue it is.'),
+        owner('${quote}No.', typed: true, at: '15:11'),
+        owner('${quote}Yes.', at: '15:12'),
+      ]);
+      expect(trackerRepliesOf(of), {
+        0: [2],
+      });
+    });
+
+    test('a comment sent to a live session says so, its check that '
+        'session\'s', () {
+      final of = task([
+        owner('Friday?', sent: true),
+        owner('Or later?', sent: true, seen: true),
+      ], read: 2);
+      final live = made(of, live: true);
+      expect(live.frames.first.aside, 'sent to the session · 15:10 ');
+      expect([for (final entry in live.entries) entry.read], [false, true]);
+      expect(live.entries.first.canEdit, isTrue);
+
+      // Nobody is to answer it: a comment as any other.
+      final gone = made(of);
+      expect(gone.frames.first.aside, '15:10 ');
+      expect(gone.entries.first.read, isTrue);
+    });
+  });
 
   test('the next run the owner set once is said in the window\'s words', () {
     // The helper writes these as the owner's, with no words of theirs but the

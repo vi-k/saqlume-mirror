@@ -408,6 +408,178 @@ void main() {
     );
   });
 
+  /// Task 431: «move the data to the Trash» takes the helper's folder too
+  /// when it was set up under another `XDG_DATA_HOME`.
+  group('the data folders', () {
+    late String window;
+    late String other;
+    late String trashed;
+
+    setUp(() {
+      window = '${home.path}/share/saqlume';
+      other = '${home.path}/elsewhere/saqlume';
+      trashed = '${home.path}/share/Trash/files';
+      for (final folder in [window, other]) {
+        File('$folder/places.json').createSync(recursive: true);
+      }
+    });
+
+    List<String> inTrash() => Directory(trashed).existsSync()
+        ? [
+            for (final each in Directory(trashed).listSync())
+              each.path.substring(trashed.length + 1),
+          ]
+        : [];
+
+    Matcher names(List<String> paths) =>
+        isA<LocalDataNotTrashed>().having((e) => e.paths, 'paths', paths);
+
+    test('the installation\'s goes with the window\'s', () async {
+      await host().trashLocalData(extra: [other]);
+      expect(inTrash()..sort(), ['saqlume', 'saqlume.2']);
+      expect(Directory(window).existsSync(), isFalse);
+      expect(Directory(other).existsSync(), isFalse);
+    });
+
+    test('the folder the uninstall named goes too, from a plan without '
+        'one', () async {
+      final bundled = '${home.path}/bundle/lib/saqlume-helper';
+      File(bundled).createSync(recursive: true);
+      answers[bundled] = (_) =>
+          said(jsonEncode({'result': 'uninstalled', 'data': other}));
+      final linux = host();
+      await linux.removeHelper();
+      await linux.trashLocalData();
+      expect(inTrash(), hasLength(2));
+      expect(Directory(other).existsSync(), isFalse);
+    });
+
+    test('one folder twice, one inside the other or through a link is '
+        'trashed once', () async {
+      final link = Link('${home.path}/link')..createSync(window);
+      final linux = host();
+      expect(linux.localDataFolders(extra: [window, '$window/inner']).taken, [
+        window,
+      ]);
+      expect(linux.localDataFolders(extra: [link.path]).taken, [window]);
+      await linux.trashLocalData(extra: [window, link.path]);
+      expect(inTrash(), ['saqlume']);
+    });
+
+    test('a folder holding the window\'s, a link or the home folder is '
+        'not trashed, and nothing is', () async {
+      final link = Link('${home.path}/link')..createSync(other);
+      final linux = host();
+      for (final wrong in ['${home.path}/share', link.path, home.path]) {
+        await expectLater(
+          linux.trashLocalData(extra: [wrong]),
+          throwsA(names([wrong])),
+        );
+        await expectLater(
+          linux.checkLocalData(extra: [wrong]),
+          throwsA(names([wrong])),
+        );
+      }
+      expect(inTrash(), isEmpty);
+    });
+
+    test('a folder that is gone is passed over', () async {
+      Directory(window).deleteSync(recursive: true);
+      await host().trashLocalData(extra: [other]);
+      expect(inTrash(), ['saqlume']);
+      expect(Directory(other).existsSync(), isFalse);
+
+      File('$window/places.json').createSync(recursive: true);
+      await host().trashLocalData(extra: ['${home.path}/gone']);
+      expect(Directory(window).existsSync(), isFalse);
+    });
+
+    test('a refusal of the Trash names what stayed', () async {
+      Directory(trashed).createSync(recursive: true);
+      Process.runSync('chmod', ['555', trashed]);
+      addTearDown(() => Process.runSync('chmod', ['755', trashed]));
+      await expectLater(
+        host().trashLocalData(extra: [other]),
+        throwsA(names([other, window])),
+      );
+      expect(Directory(window).existsSync(), isTrue);
+      expect(Directory(other).existsSync(), isTrue);
+    });
+
+    test('a folder on another volume is refused before the window lets '
+        'go', () async {
+      answers['stat'] = (arguments) {
+        final paths = arguments.skip(arguments.indexOf('--') + 1).toList();
+        return said(
+          [for (final path in paths) path == other ? '9' : '1'].join('\n'),
+        );
+      };
+      final linux = host();
+      await expectLater(
+        linux.checkLocalData(extra: [other]),
+        throwsA(names([other])),
+      );
+      expect(ran.last.sublist(0, 5), ['stat', '-L', '-c', '%d', '--']);
+      // The Trash is not made yet: its nearest folder is asked.
+      expect(ran.last[5], '${home.path}/share');
+      expect(inTrash(), isEmpty);
+
+      answers['stat'] = (arguments) =>
+          said([for (final _ in arguments.skip(4)) '1'].join('\n'));
+      await linux.checkLocalData(extra: [other]);
+      // When `stat` does not answer, the move says.
+      answers.remove('stat');
+      await linux.checkLocalData(extra: [other]);
+    });
+  });
+
+  /// `XDG_DATA_HOME` a link to another disk, no Trash made yet: the Trash
+  /// is made where the link leads, and the move would go (review of task
+  /// 431, finding 3).
+  test('the volume is asked through links', () async {
+    final disk = Directory('${home.path}/disk/share')
+      ..createSync(recursive: true);
+    Link('${home.path}/linked').createSync(disk.path);
+    File('${disk.path}/saqlume/places.json').createSync(recursive: true);
+    // `stat`'s way: a link named last is itself without -L.
+    answers['stat'] = (arguments) {
+      final follow = arguments.contains('-L');
+      return said(
+        [
+          for (final path in arguments.skip(arguments.indexOf('--') + 1))
+            (follow ||
+                            FileSystemEntity.typeSync(
+                                  path,
+                                  followLinks: false,
+                                ) !=
+                                FileSystemEntityType.link
+                        ? Directory(path).resolveSymbolicLinksSync()
+                        : path)
+                    .contains('/disk/')
+                ? '9'
+                : '1',
+        ].join('\n'),
+      );
+    };
+    final environment = {
+      'HOME': home.path,
+      'XDG_DATA_HOME': '${home.path}/linked',
+    };
+    final linux = LinuxHost(
+      places: Places.of(
+        environment: environment,
+        system: PlacesSystem.linux,
+        placesJson: '',
+      ),
+      environment: environment,
+      memory: WindowMemoryFile('${home.path}/config/window.json'),
+      windowProgram: '${home.path}/bundle/saqlume',
+      run: (program, arguments) async =>
+          answers[program]?.call(arguments) ?? said('', 1),
+    );
+    await linux.checkLocalData();
+  });
+
   group('the window opens (task 111, question 12)', () {
     test('maximized the first time: KWin knows where the panels stand', () {
       expect(host().windowOpening(), const WindowOpening(maximized: true));
@@ -716,6 +888,50 @@ void main() {
       answers[installed] = (_) => said(jsonEncode({'result': 'uninstalled'}));
       await linux.removeHelper();
       expect(linux.lastLeftovers, isNull);
+    });
+
+    /// Task 431: a helper set up under another `XDG_DATA_HOME` has no
+    /// program under this window's; this build's finds it by the service.
+    test('without an installed copy the removal is run by this build\'s '
+        'program, and with neither nothing is run', () async {
+      final linux = host();
+      expect(await linux.removeHelper(), NativeServiceStatus.notRegistered);
+      expect(ran, isEmpty);
+
+      lay(bundled);
+      answers[bundled] = (_) => said(
+        jsonEncode({'result': 'uninstalled', 'data': '${home.path}/other'}),
+      );
+      expect(await linux.removeHelper(), NativeServiceStatus.notRegistered);
+      expect(ran.single, [bundled, 'uninstall', '--json']);
+      expect(linux.removedData, '${home.path}/other');
+
+      // Both there: the installed copy, as before.
+      lay(installed);
+      answers[installed] = (_) => said(jsonEncode({'result': 'not_installed'}));
+      await linux.removeHelper();
+      expect(ran.last, [installed, 'uninstall', '--json']);
+      expect(linux.removedData, isNull);
+    });
+
+    test('an uninstall stopped halfway says where', () async {
+      lay(bundled);
+      answers[bundled] = (_) => said(
+        jsonEncode({
+          'result': 'failed',
+          'reason': 'remove_failed',
+          'path': '${home.path}/other/saqlume/bin',
+        }),
+        1,
+      );
+      expect(
+        host().removeHelper(),
+        throwsA(
+          isA<HelperCommandFailed>()
+              .having((e) => e.reason, 'reason', 'remove_failed')
+              .having((e) => e.path, 'path', '${home.path}/other/saqlume/bin'),
+        ),
+      );
     });
 
     /// Task 415: the button takes only the service, as on the Mac; the

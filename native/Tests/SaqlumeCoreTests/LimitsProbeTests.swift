@@ -26,7 +26,10 @@ final class LimitsProbeTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
     }
 
-    private func probe(patience: TimeInterval = 10, environment: [String: String] = [:]) -> LimitsProbe {
+    /// Every script is new to macOS, which checks it before its first start,
+    /// one at a time and over the network: under a full run that took more
+    /// than ten seconds (2026-12-23, task 447). No case waits this out.
+    private func probe(patience: TimeInterval = 60, environment: [String: String] = [:]) -> LimitsProbe {
         let path = bin.path + ":/usr/bin:/bin"
         return LimitsProbe(
             root: polls, home: root, path: { path }, environment: environment,
@@ -103,7 +106,7 @@ final class LimitsProbeTests: XCTestCase {
         let began = Date()
         let endless = await probe().ask(.claude(storage: ""))
         XCTAssertEqual(endless, .failed)
-        XCTAssertLessThan(Date().timeIntervalSince(began), 8, "stopped by the size, not the time")
+        XCTAssertLessThan(Date().timeIntervalSince(began), 30, "stopped by the size, not the time")
     }
 
     /// Of the owner's variables only the network's are told, and the login

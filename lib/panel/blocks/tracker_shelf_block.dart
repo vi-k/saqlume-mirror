@@ -18,6 +18,7 @@ import '../../window/window_controller.dart';
 import '../block_fold.dart' show BlockNamesProject;
 import '../compact_block.dart';
 import 'agent_marks.dart';
+import 'tracker_new_hidden.dart';
 
 /// A block of the tracker's tab of the project whose console the centre
 /// shows: the Backlog, the Deferred or the Archive ([shelf]) (task 125, «Блоки
@@ -126,9 +127,8 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
   /// ([TrackerBook.search]).
   String? _searching;
 
-  /// The task the window just added ([TrackerBook.justAdded]) and the
-  /// filter that hid it when the block first said so ([_hiddenNew]).
-  ({int number, TrackerFilter filter})? _newHiddenUnder;
+  /// The task just added that the filter hides, said under the heading.
+  final _newHidden = TrackerNewHidden();
 
   TrackerShelf get _shelf => widget.shelf;
 
@@ -156,75 +156,6 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
     ]),
     builder: (context, _) => _block(context),
   );
-
-  /// The number of the task the window just added ([TrackerBook.justAdded])
-  /// while [filter] hides it in this block, the one that holds it
-  /// ([TrackerPlacing]):
-  /// the block says so under its heading (task 82). A change of the filter
-  /// that still hides it takes the line away, and the book forgets the
-  /// task; one that shows it leaves it to the rows, which scroll to it.
-  int? _hiddenNew(
-    TrackerBook tracker,
-    String main,
-    TrackerList list,
-    TrackerFilter filter,
-  ) {
-    final number = tracker.justAdded(main);
-    if (number == null) return null;
-    final item = list.items.where((item) => item.number == number).firstOrNull;
-    if (item == null ||
-        !TrackerPlacing.of(list).holds(_shelf, item) ||
-        filter.shows(item)) {
-      return null;
-    }
-    final seen = _newHiddenUnder;
-    if (seen != null && seen.number == number && seen.filter != filter) {
-      // Not in the middle of a build: the book tells its listeners.
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => tracker.dropJustAdded(main, number),
-      );
-      return null;
-    }
-    _newHiddenUnder = (number: number, filter: filter);
-    return number;
-  }
-
-  /// «#N is hidden by the filter» and «Show», which shows every task again
-  /// ([onShow]): the rows then scroll to the task.
-  Widget _hiddenNewLine(
-    BuildContext context,
-    AppLocalizations words,
-    int number, {
-    required VoidCallback onShow,
-  }) {
-    final text = Theme.of(context).textTheme;
-    return Padding(
-      key: ValueKey(_key('tracker-new-hidden')),
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Wrap(
-        spacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(words.trackerNewHidden(number), style: text.bodySmall),
-          TextButton(
-            key: ValueKey(_key('tracker-new-show')),
-            style: TextButton.styleFrom(
-              textStyle: text.bodySmall,
-              visualDensity: VisualDensity.compact,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              minimumSize: Size.zero,
-            ),
-            onPressed: acted(
-              const Act(OwnerAction.trackerView, what: ActOf.showNew),
-              onShow,
-            ),
-            child: Text(words.trackerNewShow),
-          ),
-        ],
-      ),
-    );
-  }
 
   Widget _block(BuildContext context) {
     final words = AppLocalizations.of(context)!;
@@ -257,7 +188,7 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
         : trackerHiddenCount(list, archive, _shelf, filter!);
     final hiddenNew = list == null
         ? null
-        : _hiddenNew(tracker, main, list, filter!);
+        : _newHidden.of(tracker, list, _shelf, filter!);
     // «· скрыто M»: the tasks the filter keeps out of sight. Never cut: the
     // name gives way.
     final hiddenEnd = hidden > 0 ? words.trackerBlockHidden(hidden) : null;
@@ -373,7 +304,11 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
         children: [
           ...widget.lines,
           if (hiddenNew != null)
-            _hiddenNewLine(context, words, hiddenNew, onShow: showAll),
+            TrackerNewHiddenLine(
+              shelf: _shelf,
+              number: hiddenNew,
+              onShow: showAll,
+            ),
           if (searching)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),

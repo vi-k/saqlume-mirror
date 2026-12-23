@@ -75,6 +75,7 @@ import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
 import '../support/selected_words.dart';
 import '../support/snapshot_fixtures.dart';
+import '../support/tracker_sessions_fakes.dart';
 import '../support/tracker_workflow_fixture.dart';
 
 const _project = '/Users/owner/dev/app';
@@ -680,6 +681,192 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  group("the owner's words to the session (task 447)", () {
+    Map<String, Object?> said(
+      String at,
+      String author,
+      String text, [
+      String? flag,
+    ]) => {'at': '2026-11-19 $at', 'author': author, 'text': text, ?flag: true};
+
+    testWidgets('the bar shows them in the feed and hides them, and an entry '
+        'after hidden ones is the one changed', (tester) async {
+      await pumpTab(
+        tester,
+        locale: const Locale('ru'),
+        answer: task(
+          entries: [
+            said('15:50', 'owner', 'make it blue', 'typed'),
+            said('15:51', 'session tracker', 'Blue.'),
+            said('15:52', 'owner', 'and round', 'typed'),
+            said('15:53', 'owner', 'Friday?', 'sent'),
+          ],
+        ),
+      );
+      final button = _key('tracker-owner-words');
+      expect(
+        find.descendant(of: button, matching: find.text('Твои слова: 2')),
+        findsOneWidget,
+      );
+      expect(feedText(tester), isNot(contains('make it blue')));
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(feedText(tester), contains('make it blue'));
+      expect(entryFrames(tester).first.aside, startsWith('сказано сессии · '));
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(feedText(tester), isNot(contains('make it blue')));
+
+      await act(tester, 3, 'edit');
+      expect(fieldText(tester, 'tracker-comment'), 'Friday?');
+      await tester.enterText(_key('tracker-comment'), 'Thursday?');
+      await enter(tester);
+      expect(changes().single, containsPair('entry', 3));
+      expect(changes().single, containsPair('delivered', false));
+    });
+
+    // Codex review of task 447, round 1, finding 9.
+    testWidgets('shown, they stay so while the tab is open', (tester) async {
+      final tab = await pumpTab(
+        tester,
+        answer: task(
+          entries: [said('15:50', 'owner', 'make it blue', 'typed')],
+        ),
+      );
+      final path = trackerTabPath(_project, const TrackerNumber(13));
+      await tester.tap(_key('tracker-owner-words'));
+      await tester.pumpAndSettle();
+      expect(feedText(tester), contains('make it blue'));
+
+      // Another tab beside the console, and back.
+      await leaveTab(tester);
+      tab.book.keepDraftsOf((open) => open == path);
+      await showTab(tester, tab.book);
+      expect(feedText(tester), contains('make it blue'));
+
+      // Closed, and opened again.
+      await leaveTab(tester);
+      tab.book.keepDraftsOf((_) => false);
+      await showTab(tester, tab.book);
+      expect(feedText(tester), isNot(contains('make it blue')));
+    });
+
+    // Codex review of task 447, round 2, finding 3.
+    testWidgets('an entry saved as it was is not sent again, one that lost '
+        'a picture is', (tester) async {
+      await pumpTab(
+        tester,
+        answer: task(
+          entries: [
+            said('15:53', 'owner', 'Friday?\n\n![](img-1.png)', 'sent'),
+          ],
+        ),
+      );
+      await act(tester, 0, 'edit');
+      await enter(tester);
+      await tester.pumpAndSettle();
+      expect(changes(), isEmpty);
+      expect(_key('tracker-field-bar'), findsNothing);
+
+      await act(tester, 0, 'edit');
+      await tester.tap(_key('tracker-kept-remove-0'));
+      await tester.pumpAndSettle();
+      await enter(tester);
+      expect(changes().single, containsPair('keep', isEmpty));
+    });
+
+    // Codex review of task 447, round 1, finding 1.
+    testWidgets('an entry answered while it is changed is said to be sent '
+        'again', (tester) async {
+      await pumpTab(
+        tester,
+        answer: task(entries: [said('15:53', 'owner', 'Friday?', 'sent')]),
+      );
+      await act(tester, 0, 'edit');
+      await tester.enterText(_key('tracker-comment'), 'Thursday?');
+      helper.reply(
+        'tracker_task',
+        task(
+          entries: [
+            said('15:53', 'owner', 'Friday?', 'typed'),
+            said('15:54', 'session tracker', 'Friday.'),
+          ],
+        ),
+      );
+      await listAgain(tester, 2, items: [_item()]);
+      await tester.pumpAndSettle();
+      expect(feedText(tester), isNot(contains('Friday?')));
+      expect(fieldText(tester, 'tracker-comment'), 'Thursday?');
+
+      await enter(tester);
+      expect(changes().single, containsPair('text', 'Thursday?'));
+      expect(changes().single, containsPair('delivered', false));
+    });
+
+    testWidgets('an archived item shows them too', (tester) async {
+      archiveOf({
+        'v1': [_archivedRow(13, 'Closed', 'done/13-closed')],
+      });
+      helper.reply('tracker_archived_task', {
+        ...task(entries: [said('15:50', 'owner', 'make it blue', 'typed')]),
+        'item': {..._item(), 'status': 'done'},
+        'row': _archivedRow(13, 'Closed', 'done/13-closed'),
+        'archived': true,
+      });
+      await pumpTab(
+        tester,
+        list: _list(items: [], archive: 'v1'),
+      );
+      expect(feedText(tester), isNot(contains('make it blue')));
+      await tester.tap(_key('tracker-owner-words'));
+      await tester.pumpAndSettle();
+      expect(feedText(tester), contains('make it blue'));
+    });
+
+    testWidgets('an item with none has no button', (tester) async {
+      await pumpTab(tester);
+      expect(_key('tracker-owner-words'), findsNothing);
+    });
+
+    testWidgets('the field says beforehand that a live session gets what is '
+        'written, an epic\'s lead for a task none holds', (tester) async {
+      final mine = {..._item(), 'epic': 12};
+      final epic = {
+        ..._item(isEpic: true, status: 'working'),
+        'number': 12,
+        'folder': '12-epic',
+        'session': 'claude lead',
+      };
+      final tab = await pumpTab(
+        tester,
+        list: _list(items: [epic, mine]),
+        answer: {
+          ...task(entries: [said('15:53', 'owner', 'Friday?', 'sent')]),
+          'item': mine,
+        },
+      );
+      expect(find.text(_en.todoTrackerCommentHint), findsOneWidget);
+      expect(entryFrames(tester).single.aside, isNot(contains('sent')));
+
+      await leaveTab(tester);
+      tab.book.sessions = fakeSessions(live: {'claude lead'});
+      await showTab(tester, tab.book);
+      expect(find.text(_en.trackerSessionHint), findsOneWidget);
+      expect(find.text(_en.todoTrackerCommentHint), findsNothing);
+      expect(
+        entryFrames(tester).single.aside,
+        startsWith('sent to the session · '),
+      );
+
+      // Gone, what it did not answer is a comment.
+      await leaveTab(tester);
+      tab.book.sessions = fakeSessions();
+      await showTab(tester, tab.book);
+      expect(find.text(_en.todoTrackerCommentHint), findsOneWidget);
+    });
+  });
 
   testWidgets("the request and the feed are shown in the window's language", (
     tester,

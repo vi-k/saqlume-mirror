@@ -893,10 +893,21 @@ final class NativeControl {
   }
 
   /// Moves the saqlume data directory to the Trash. The host refuses while the
-  /// helper is still answering, and accepts no path but its own.
-  Future<void> trashLocalData() async {
-    if (linux case final host?) return _refused(host.trashLocalData);
+  /// helper is still answering, and accepts no path but its own. On Linux
+  /// [extra] are the helper's data folders the plan named, which may lie
+  /// under another `XDG_DATA_HOME`; a folder that stayed is named by
+  /// [LocalDataNotTrashed] (task 431). The Mac has one folder.
+  Future<void> trashLocalData({List<String> extra = const []}) async {
+    if (linux case final host?) {
+      return _refused(() => host.trashLocalData(extra: extra));
+    }
     await _channel.invokeMethod<void>('trashLocalData');
+  }
+
+  /// What [trashLocalData] would refuse, asked before the window lets go of
+  /// its files: on Linux a folder on another file system than the Trash.
+  Future<void> checkLocalData({List<String> extra = const []}) async {
+    if (linux case final host?) await host.checkLocalData(extra: extra);
   }
 
   /// Quits the app, as Cmd-Q does: the host asks the window first, as it

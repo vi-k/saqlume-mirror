@@ -5,12 +5,17 @@ import 'tracker_model.dart';
 import 'tracker_search.dart';
 
 /// A block of the tracker's tab that stands tasks by shelf (task 125):
-/// «Бэклог», «Отложенные», «Архив»; which one holds a task, [TrackerPlacing]
-/// says. Each has its own filter.
+/// «Бэклог», «Отложенные», «Архив», and «В работе», whose filter is by the
+/// date fields alone (task 448); which one holds a task, [TrackerPlacing]
+/// says ([TrackerPlacing.holds]). Each has its own filter and order.
 enum TrackerShelf {
   backlog,
   deferred,
-  archive;
+  archive,
+
+  /// In progress. [TrackerPlacing.shelfOf] never names it, it says none: a
+  /// task may stand there and in another block at once.
+  working;
 
   /// The key [project]'s filter of this block is kept by, in the window's
   /// layout and in the book: the backlog keeps the project's own, which the
@@ -44,6 +49,11 @@ TrackerShelf? trackerEpicShelf(TrackerItem epic) {
   if (epic.session != null || epic.atGate != null) return null;
   return TrackerShelf.backlog;
 }
+
+/// Whether a live thing of the list waits for the owner, as In progress
+/// tells it (`trackerWaitsForOwner`): it holds such a task whatever block
+/// its status names.
+typedef TrackerWaits = bool Function(TrackerItem item);
 
 /// Whether [task] is under way: at work, on review or returned.
 bool trackerUnderWay(TrackerItem task) => switch (task.status) {
@@ -91,7 +101,11 @@ TrackerEpicGroup trackerEpicGroupOf(TrackerItem task) => trackerTaskClosed(task)
 /// live epic not closed stands in the Archive too, apart from its epic, and
 /// stays in its section ([apartInArchive], task 136).
 final class TrackerPlacing {
-  TrackerPlacing.of(TrackerList list) : _epics = _epicsOf(list);
+  TrackerPlacing.of(TrackerList list, {this._waits}) : _epics = _epicsOf(list);
+
+  /// Which tasks In progress holds besides those at work ([holds]); none
+  /// when not said.
+  final TrackerWaits? _waits;
 
   /// The live epics by number: two folders may carry one.
   final Map<int, List<TrackerItem>> _epics;
@@ -178,19 +192,29 @@ final class TrackerPlacing {
       item.isTask && (shelfOf(item) == null || apart(item));
 
   /// Whether [shelf]'s block holds the live task [item]: the Archive
-  /// holds a closed one of a live epic not closed too ([apartInArchive]).
+  /// holds a closed one of a live epic not closed too ([apartInArchive]),
+  /// In progress one waiting for the owner too.
   bool holds(TrackerShelf shelf, TrackerItem item) =>
       item.isTask &&
-      (shelfOf(item) == shelf ||
-          shelf == TrackerShelf.archive && apartInArchive(item));
+      switch (shelf) {
+        TrackerShelf.working => atWork(item) || (_waits?.call(item) ?? false),
+        TrackerShelf.archive => shelfOf(item) == shelf || apartInArchive(item),
+        TrackerShelf.backlog || TrackerShelf.deferred => shelfOf(item) == shelf,
+      };
 
   /// Whether [shelf]'s block holds the archived task [row]: the Archive
-  /// holds one of a live epic not closed too ([apartInArchiveRow]).
+  /// holds one of a live epic not closed too ([apartInArchiveRow]), In
+  /// progress those of its epics.
   bool holdsArchived(TrackerShelf shelf, TrackerArchiveRow row) =>
       !row.isEpic &&
       !row.isRelease &&
-      (shelfOfArchived(row) == shelf ||
-          shelf == TrackerShelf.archive && apartInArchiveRow(row));
+      switch (shelf) {
+        TrackerShelf.working => shelfOfArchived(row) == null,
+        TrackerShelf.archive =>
+          shelfOfArchived(row) == shelf || apartInArchiveRow(row),
+        TrackerShelf.backlog ||
+        TrackerShelf.deferred => shelfOfArchived(row) == shelf,
+      };
 }
 
 /// What a block of the tracker shows of its tasks (tasks 82 and 125): every
@@ -317,7 +341,9 @@ final class TrackerFilter {
 /// does not have live, each as its kind, its tags and whether [filter]
 /// shows it, and its day by a date field's key as [filter]'s [dates] read
 /// it. The headings count the live ones and the Archive's archived ones;
-/// the funnel's menus offer what any of them carries.
+/// the funnel's menus offer what any of them carries. [waits] says which
+/// tasks In progress holds as waiting for the owner; the other blocks need
+/// none.
 Iterable<
   ({
     TrackerTypeKey? type,
@@ -332,8 +358,9 @@ _held(
   TrackerShelf shelf,
   TrackerFilter filter, {
   required bool archived,
+  TrackerWaits? waits,
 }) sync* {
-  final placing = TrackerPlacing.of(list);
+  final placing = TrackerPlacing.of(list, waits: waits);
   final live = <int>{};
   for (final item in list.items) {
     if (item.isEpic || item.isRelease) continue;
@@ -379,19 +406,21 @@ int trackerShelfCount(
 ).length;
 
 /// How many tasks of [shelf]'s block [filter] keeps out of sight: «· скрыто
-/// M» in the block's heading, of those [trackerShelfCount] counts. Epics
-/// and releases are not counted.
+/// M» in the block's heading, by the funnel in In progress, of those
+/// [trackerShelfCount] counts. Epics and releases are not counted.
 int trackerHiddenCount(
   TrackerList list,
   List<TrackerArchiveRow> archive,
   TrackerShelf shelf,
-  TrackerFilter filter,
-) => _held(
+  TrackerFilter filter, {
+  TrackerWaits? waits,
+}) => _held(
   list,
   archive,
   shelf,
   filter,
   archived: shelf == TrackerShelf.archive,
+  waits: waits,
 ).where((task) => !task.shown).length;
 
 /// The tags of the tasks of [shelf]'s block in [list] and [archive], each
@@ -445,6 +474,7 @@ Map<TrackerDatePeriod, int> trackerPeriodCounts(
   String key, {
   required TrackerDateFields dates,
   DateTime? today,
+  TrackerWaits? waits,
 }) {
   final now = today ?? clock.now();
   final counts = {for (final period in TrackerDatePeriod.values) period: 0};
@@ -454,6 +484,7 @@ Map<TrackerDatePeriod, int> trackerPeriodCounts(
     shelf,
     TrackerFilter(dates: dates),
     archived: true,
+    waits: waits,
   )) {
     final period = trackerDatePeriod(day(key), now);
     counts[period] = counts[period]! + 1;
@@ -482,14 +513,16 @@ bool trackerTypelessAmong(
 Set<TrackerTypeKey?> trackerTypesAmong(
   TrackerList list,
   List<TrackerArchiveRow> archive,
-  TrackerShelf shelf,
-) => {
+  TrackerShelf shelf, {
+  TrackerWaits? waits,
+}) => {
   for (final task in _held(
     list,
     archive,
     shelf,
     const TrackerFilter(),
     archived: true,
+    waits: waits,
   ))
     task.type,
 };

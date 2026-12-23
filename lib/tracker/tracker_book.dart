@@ -754,6 +754,21 @@ final class TrackerBook extends ChangeNotifier {
     if (!_disposed) _spots[tab] = spot;
   }
 
+  /// The tabs whose feed shows the owner's words to the session's console
+  /// among its entries: see [wordsShown].
+  final Set<String> _wordsShown = {};
+
+  /// Whether the feed of the tracker tab [tab] shows the owner's words to
+  /// the session's console, kept beside its entries (task 447): as the
+  /// button of its bar left it, till the tab is closed.
+  bool wordsShown(String tab) => _wordsShown.contains(tab);
+
+  /// Keeps whether [tab] shows them.
+  void showWords(String tab, {required bool shown}) {
+    if (_disposed) return;
+    shown ? _wordsShown.add(tab) : _wordsShown.remove(tab);
+  }
+
   /// The tabs to show their first open offer once their feed is up: an
   /// offers pill pressed on a row or a card (task 167); by tab, the
   /// question a card's «Answer first» named, else null (codex review of
@@ -818,7 +833,9 @@ final class TrackerBook extends ChangeNotifier {
     bool Function(String tab) open, {
     bool Function(String tab)? read,
   }) {
-    _spots.removeWhere((tab, _) => !open(tab) && !(read?.call(tab) ?? false));
+    bool gone(String tab) => !open(tab) && !(read?.call(tab) ?? false);
+    _spots.removeWhere((tab, _) => gone(tab));
+    _wordsShown.removeWhere(gone);
     for (final tab in {..._newDrafts.keys, ..._newChanged}) {
       if (!open(tab)) dropNewDraft(tab);
     }
@@ -2174,6 +2191,8 @@ final class TrackerBook extends ChangeNotifier {
   static int? _toldAbout(TrackerChange change) => switch (change) {
     // A routine's comment is no session's to hear: its runs read its feed.
     TrackerComment(:final ref) => ref.number,
+    // What it was sent and may have read already (task 447).
+    TrackerEditEntry(:final ref, sent: true) => ref.number,
     TrackerSetStatus(
       :final number,
       status: TrackerStatus.done ||
@@ -2294,6 +2313,18 @@ final class TrackerBook extends ChangeNotifier {
       reply: change.reply,
       delivered: false,
     ),
+    TrackerEditEntry() => TrackerEditEntry(
+      ref: change.ref,
+      entry: change.entry,
+      at: change.at,
+      author: change.author,
+      text: change.text,
+      keep: change.keep,
+      images: change.images,
+      files: change.files,
+      sent: change.sent,
+      delivered: false,
+    ),
     TrackerSetStatus() => TrackerSetStatus(
       number: change.number,
       status: change.status,
@@ -2375,6 +2406,14 @@ final class TrackerBook extends ChangeNotifier {
         final told = item(number);
         if (told == null) return null;
         return words.trackerToldComment(_toldKind(told), number, told.title);
+      case TrackerEditEntry(ref: TrackerNumber(value: final number)):
+        final told = item(number);
+        if (told == null) return null;
+        return words.trackerToldCommentChanged(
+          _toldKind(told),
+          number,
+          told.title,
+        );
       case TrackerSetStatus(:final number, :final status):
         final told = item(number);
         if (told == null) return null;

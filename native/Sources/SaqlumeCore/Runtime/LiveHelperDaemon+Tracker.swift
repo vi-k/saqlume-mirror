@@ -723,7 +723,8 @@ extension LiveHelperDaemon {
     /// answer lists its own with the rest (task 76).
     func describeTracker(
         epic: Int?, task: Int?, archive: String?, release: Int? = nil, deferred: String? = nil,
-        feed: Bool = false, routine: RoutineKey? = nil, routineArchive: String? = nil, context: RequestContext
+        feed: Bool = false, routine: RoutineKey? = nil, routineArchive: String? = nil, words: Bool = false,
+        context: RequestContext
     ) async throws -> HelperRouteResponse {
         let place = try await callerFolderPlace(context)
         if place?.ofThreadServer == true { throw TrackerAgentRefusal.threadFolderUnknown }
@@ -754,7 +755,8 @@ extension LiveHelperDaemon {
                 "rows": .array(found.map { Self.compact($0, in: index, choice: choice) }), "notes": notes,
             ])
         }
-        if let release { return try await describeRelease(release, index: index, notes: notes) }
+        if let release { return try await describeRelease(
+                release, index: index, notes: notes, words: words, context: context) }
         // The routines' archive, by key and title (task 426).
         if let routineArchive {
             guard let archive = index.routineArchive else { throw TrackerRefusal.archiveBroken }
@@ -768,7 +770,7 @@ extension LiveHelperDaemon {
         }
         if let number = epic ?? task {
             if index.item(number) == nil, let row = index.archive?.row(number) {
-                return try await describeArchived(row, asEpic: epic != nil, index: index, notes: notes)
+                return try await describeArchived(row, asEpic: epic != nil, index: index, notes: notes, words: words)
             }
             // A release is read as a release, never as a task or an epic.
             if index.item(number)?.isRelease == true { throw TrackerRefusal.noSuchItem(number) }
@@ -778,7 +780,9 @@ extension LiveHelperDaemon {
             let view = try TrackerTaskView.read(index: index, number: number)
             // Which of two folders is meant is for the owner to say.
             if view.item.duplicate { throw TrackerRefusal.duplicate(number) }
-            let read = await markRead(project: project, number: number, entries: view.entries.count)
+            let addressee = await readsAsAddressee(view, in: index, context: context)
+            let read = await markRead(
+                project: project, number: number, entries: view.entries.count, addressee: addressee)
             // A session woken about the item read it: it may be woken again
             // (task 277).
             if !receipts.isEmpty || !trackerState.wokenByBridge.isEmpty || !trackerState.wokenByLoan.isEmpty {
@@ -787,7 +791,8 @@ extension LiveHelperDaemon {
             // The mode it works in, as the desk goes by: a task of an epic,
             // the epic's.
             var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
-            payload["entries"] = Self.markingNew(payload["entries"], of: view)
+            payload["entries"] = Self.markingNew(payload["entries"], of: view, addressee: addressee)
+            Self.sessionFeed(&payload, words: words)
             // The answer says what the file says now, this reading counted.
             if let read { payload["read"] = .number(Double(read)) }
             payload["notes"] = notes
@@ -924,7 +929,7 @@ extension LiveHelperDaemon {
     /// keeps nor sets: nobody answers there. An epic lists the rows of its
     /// archived tasks.
     private func describeArchived(
-        _ row: TrackerArchiveRow, asEpic: Bool, index: TrackerIndex, notes: JSONValue
+        _ row: TrackerArchiveRow, asEpic: Bool, index: TrackerIndex, notes: JSONValue, words: Bool
     ) async throws -> HelperRouteResponse {
         if row.kind == .release { throw TrackerRefusal.noSuchItem(row.number) }
         if asEpic, row.kind != .epic { throw TrackerRefusal.notAnEpic(row.number) }
@@ -933,8 +938,9 @@ extension LiveHelperDaemon {
         let view = try TrackerTaskView.read(archived: row, folder: folder)
         let unmarked = TrackerTaskView(
             item: view.item, folder: view.folder, body: view.body, entries: view.entries, read: 0, edited: [],
-            foreign: view.foreign, files: view.files)
+            foreign: view.foreign, typed: view.typed, files: view.files)
         var payload = try Self.taskAnswer(unmarked, mode: Self.workingMode(of: view.item, in: index)).payload
+        Self.sessionFeed(&payload, words: words)
         payload["read"] = nil
         payload["archived"] = .bool(true)
         payload["notes"] = notes
@@ -958,7 +964,7 @@ extension LiveHelperDaemon {
     /// release is read from its snapshot, without the marks of reading, as
     /// an archived epic is. A task or an epic is no release (`noSuchItem`).
     private func describeRelease(
-        _ number: Int, index: TrackerIndex, notes: JSONValue
+        _ number: Int, index: TrackerIndex, notes: JSONValue, words: Bool, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let workflow = trackerWorkflow(project: index.project)
         guard let item = index.item(number) else {
@@ -969,8 +975,9 @@ extension LiveHelperDaemon {
             let view = try TrackerTaskView.read(archived: row, folder: folder)
             let unmarked = TrackerTaskView(
                 item: view.item, folder: view.folder, body: view.body, entries: view.entries, read: 0, edited: [],
-                foreign: view.foreign, files: view.files)
+                foreign: view.foreign, typed: view.typed, files: view.files)
             var payload = try Self.taskAnswer(unmarked).payload
+            Self.sessionFeed(&payload, words: words)
             payload["read"] = nil
             payload["archived"] = .bool(true)
             payload["notes"] = notes
@@ -982,9 +989,12 @@ extension LiveHelperDaemon {
         guard item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
         let view = try TrackerTaskView.read(index: index, number: number)
         if view.item.duplicate { throw TrackerRefusal.duplicate(number) }
-        let read = await markRead(project: index.project, number: number, entries: view.entries.count)
+        let addressee = await readsAsAddressee(view, in: index, context: context)
+        let read = await markRead(
+            project: index.project, number: number, entries: view.entries.count, addressee: addressee)
         var payload = try Self.taskAnswer(view).payload
-        payload["entries"] = Self.markingNew(payload["entries"], of: view)
+        payload["entries"] = Self.markingNew(payload["entries"], of: view, addressee: addressee)
+        Self.sessionFeed(&payload, words: words)
         if let read { payload["read"] = .number(Double(read)) }
         payload["notes"] = notes
         payload.merge(Self.stageFields(of: view.item, by: workflow)) { $1 }
@@ -1039,18 +1049,61 @@ extension LiveHelperDaemon {
     /// read before this reading (`view.read`, as the file said) marked
     /// `new: true`: the words a session told of a comment is to answer,
     /// which it would otherwise take for history (live probe 2026-11-23).
-    /// The window's answer has no such mark.
-    static func markingNew(_ entries: JSONValue?, of view: TrackerTaskView) -> JSONValue? {
+    /// The window's answer has no such mark. What the owner sent to the
+    /// session that reads, [addressee], is new till it has read it as it
+    /// stands, whoever read the feed before it (task 447).
+    static func markingNew(
+        _ entries: JSONValue?, of view: TrackerTaskView, addressee: Bool = false
+    ) -> JSONValue? {
         guard case let .array(list)? = entries else { return entries }
-        let foreign = Set(view.foreign)
+        let foreign = Set(view.foreign), unseen = Set(view.sent).subtracting(view.seen)
         return .array(list.enumerated().map { place, entry in
             // Another session's words are new as the owner's are: the item's
             // own session was told of them to read them (task 252).
-            guard place >= view.read, view.entries[place].author == "owner" || foreign.contains(place),
+            guard (place >= view.read && (view.entries[place].author == "owner" || foreign.contains(place)))
+                    || (addressee && unseen.contains(place)),
                   case var .object(fields) = entry else { return entry }
             fields["new"] = .bool(true)
             return .object(fields)
         })
+    }
+
+    /// [payload] of an answer about one item as a session reads it (task
+    /// 447): the owner's words to the session, which the feed does not show,
+    /// left out unless it asked for them with `words`, and counted in
+    /// `owner_words`; the window's `seen` is not said.
+    static func sessionFeed(_ payload: inout [String: JSONValue], words: Bool) {
+        guard case let .array(list)? = payload["entries"] else { return }
+        var kept: [JSONValue] = [], typed = 0
+        for entry in list {
+            guard case var .object(fields) = entry else { kept.append(entry); continue }
+            if fields["typed"] != nil {
+                typed += 1
+                if !words { continue }
+            }
+            fields["seen"] = nil
+            kept.append(.object(fields))
+        }
+        payload["entries"] = .array(kept)
+        if typed > 0 { payload["owner_words"] = .number(Double(typed)) }
+    }
+
+    /// Whether the caller is the session the owner's comments on item
+    /// [view] go to (`trackerOwnSession`). It then owes an answer in that
+    /// feed to what it had not read of them (`FeedDue`), but for words that
+    /// only decide: the tracker writes their line itself.
+    func readsAsAddressee(_ view: TrackerTaskView, in index: TrackerIndex, context: RequestContext) async -> Bool {
+        guard let own = trackerOwnSession(of: view.item.number, in: index),
+              let agent = try? await trackerAgent(context), isCaller(own, agent)
+        else { return false }
+        let workflow = trackerWorkflow(project: index.project), language = trackerLanguage()()
+        let unanswered = Set(view.sent).subtracting(view.seen).contains {
+            !Self.onlyDecides(view.entries[$0].text, in: workflow, language: language)
+        }
+        if unanswered, let holder = Self.trackerHolder(agent.holder) {
+            owesTheFeed(Self.answerDue(view.item), holder: holder)
+        }
+        return true
     }
 
     /// The offer or question [change] decides with the owner's press, and
@@ -1176,9 +1229,9 @@ extension LiveHelperDaemon {
     /// desk. A failed write leaves the answer as it was: the reading is what
     /// was asked.
     /// The count the header holds after it, or nil when the write failed.
-    private func markRead(project: String, number: Int, entries: Int) async -> Int? {
+    private func markRead(project: String, number: Int, entries: Int, addressee: Bool = false) async -> Int? {
         await markRead(
-            project: project, change: .markRead(number: number, entries: entries),
+            project: project, change: .markRead(number: number, entries: entries, addressee: addressee),
             reread: { try await $0.task(number).read })
     }
 
@@ -1696,6 +1749,11 @@ extension LiveHelperDaemon {
                 if task.edited.contains(place) { fields["edited"] = .bool(true) }
                 // Another session's words (task 252), drawn as theirs.
                 if task.foreign.contains(place) { fields["foreign"] = .bool(true) }
+                // The owner's words to the session (task 447): not shown, or
+                // shown till it answers, and whether it has read them.
+                if task.typed.contains(place) { fields["typed"] = .bool(true) }
+                if task.sent.contains(place) { fields["sent"] = .bool(true) }
+                if task.seen.contains(place) { fields["seen"] = .bool(true) }
                 return .object(fields)
             }),
             "files": .array(task.files.map(JSONValue.string)),
@@ -1783,8 +1841,9 @@ extension LiveHelperDaemon {
         // still for it. Read apart, a session that took the item between the
         // two never heard of the change (tool/delivery_model, world desk).
         let (before, outcome, events, standing) = await desk.attempting(
-            withTrackerWorkflow(change, project: deskProject))
+            Self.sending(withTrackerWorkflow(change, project: deskProject), typing: typing))
         let answered = await Self.answerSaid(by: change, on: desk)
+        let sentAgain = await Self.changesWhatWasSent(change, on: desk)
         let applied: (index: TrackerIndex, revision: Int, archived: TrackerArchived?)
         do {
             applied = try outcome.get()
@@ -1813,12 +1872,19 @@ extension LiveHelperDaemon {
                Self.offerState(offer, of: number, in: standing) == decision,
                let note = trackerNote(
                    for: change, before: before, after: standing, archived: nil, typing: typing,
-                   answered: answered) {
+                   answered: answered, sentAgain: sentAgain) {
                 tellTracker(note.holder, note.text, process: note.process, about: Self.noteNumber(of: change))
             }
             throw error
         }
         let (index, revision, archived) = applied
+        forgetAnswersDue(before: before, after: index)
+        // Taken back, the words want no answer (task 447).
+        if case let .deleteEntry(number, _, _, _) = change, let item = index.item(number),
+           let holder = trackerOwnSession(of: number, in: index).flatMap({ Self.trackerHolder($0.id) }),
+           let view = try? await desk.task(number), view.sent.isEmpty {
+            paidTheFeed(Self.answerDue(item), holder: holder)
+        }
         // At once, not when the feed hears it: the window that made the change
         // reads the snapshot next.
         await noteTrackerRevision(project: index.project, revision: revision)
@@ -1841,7 +1907,7 @@ extension LiveHelperDaemon {
             index == before
             ? nil
             : trackerNote(
-                for: change, before: before, after: index, archived: archived, typing: typing, answered: answered)
+                for: change, before: before, after: index, archived: archived, typing: typing, answered: answered, sentAgain: sentAgain)
         // The console's session is the holder by `heldBy`: another running
         // process under its id is not (task 179). When it is, the note is
         // for the console's process.
@@ -1893,13 +1959,14 @@ extension LiveHelperDaemon {
             // The window types nothing of a move: the helper tells the
             // holder and the leads of both epics (task 106).
             tellTrackerMove(of: number, before: before, after: index)
-        case let .comment(number, text, _, _, _), let .reply(number, text, _, _, _, _, _, _):
+        case let .comment(number, text, _, _, _, _), let .reply(number, text, _, _, _, _, _, _, _):
             if index != before, index.item(number)?.isEpic == true {
                 let workflow = trackerWorkflow(project: index.project)
                 let named = TrackerDesk.ownersNamedTasks(in: text)
+                let at = await Self.lastSaid(in: number, on: desk)
                 let open = index.items.filter { $0.epic == number && $0.closed == nil }
                 for task in open where named.contains(task.number) {
-                    tellTheHolder(of: task, named: "in a comment on epic \(number)", in: index)
+                    tellTheHolder(of: task, named: "in a comment on epic \(number)", at: at, in: index)
                 }
                 // A line naming no task is said to it, though another
                 // names one (task 170, the codex review, round 4).
@@ -1908,7 +1975,7 @@ extension LiveHelperDaemon {
                        of: epic, in: before.items, workflow: workflow, text: text, language: trackerLanguage()()),
                    one != number,
                    let task = index.item(one) {
-                    tellTheHolder(of: task, saidTo: "in a comment on epic \(number)", in: index)
+                    tellTheHolder(of: task, saidTo: "in a comment on epic \(number)", at: at, in: index)
                 }
             }
         case let .releaseHolder(holder, _):
@@ -2291,11 +2358,11 @@ extension LiveHelperDaemon {
             .remove(number: number, withTasks: withTasks, workflow: trackerWorkflow(project: project))
         // Whom a comment on an epic naming no task is said to: whether the
         // epic waits where the owner's words pass it (task 213).
-        case let .comment(number, text, images, files, nil):
+        case let .comment(number, text, images, files, nil, _):
             .comment(
                 number: number, text: text, images: images, files: files,
                 workflow: trackerWorkflow(project: project))
-        case let .reply(number, text, images, entry, at, author, files, nil):
+        case let .reply(number, text, images, entry, at, author, files, nil, _):
             .reply(
                 number: number, text: text, images: images, entry: entry, at: at, author: author,
                 files: files, workflow: trackerWorkflow(project: project))
@@ -2563,7 +2630,8 @@ extension LiveHelperDaemon {
     /// (`trackerNote`): the item itself, or the epic a task went into.
     static func noteNumber(of change: TrackerChange) -> Int? {
         switch change {
-        case let .comment(number, _, _, _, _), let .reply(number, _, _, _, _, _, _, _),
+        case let .comment(number, _, _, _, _, _), let .reply(number, _, _, _, _, _, _, _, _),
+            let .editEntry(number, _, _, _, _, _, _, _, _),
             let .setStatus(number, _, _, _), let .setMode(number, _, _), let .setWaits(number, _),
             let .decideOffer(number, _, _, _, _, _), let .answerQuestion(number, _, _),
             let .deleteEntry(number, _, _, _), let .remove(number, _, _), let .reopen(number):
@@ -2591,6 +2659,37 @@ extension LiveHelperDaemon {
     /// What a decided offer leaves [item]'s holder to do: nothing (task 181).
     private static func offerLetsGo(_ item: TrackerItem) -> String {
         "Nothing to do here: it no longer holds the \(item.isEpic ? "epic" : "task") open."
+    }
+
+    /// [change] as the desk is to make it: the owner's comment goes to the
+    /// live session at work on its item, if any (task 447).
+    private static func sending(_ change: TrackerChange, typing: LeaseHolder?) -> TrackerChange {
+        let to = TrackerSentTo(typing: typing)
+        return switch change {
+        case let .comment(number, text, images, files, workflow, _):
+            .comment(number: number, text: text, images: images, files: files, workflow: workflow, to: to)
+        case let .reply(number, text, images, entry, at, author, files, workflow, _):
+            .reply(
+                number: number, text: text, images: images, entry: entry, at: at, author: author, files: files,
+                workflow: workflow, to: to)
+        case let .editEntry(number, entry, at, author, text, keep, images, files, _):
+            .editEntry(
+                number: number, entry: entry, at: at, author: author, text: text, keep: keep, images: images,
+                files: files, to: to)
+        default:
+            change
+        }
+    }
+
+    /// Whether [change], made on [desk], left other words in an entry sent
+    /// to a session that has not answered it (task 447): one it answered
+    /// while the owner was changing it is sent to it again by then, and one
+    /// saved as it was is not.
+    private static func changesWhatWasSent(_ change: TrackerChange, on desk: TrackerDesk) async -> Bool {
+        guard case let .editEntry(number, entry, at, author, _, _, _, _, _) = change,
+              let view = try? await desk.task(number), view.sent.contains(entry)
+        else { return false }
+        return view.entries[entry].at == at && view.entries[entry].author == author
     }
 
     /// The longest answer a note says itself, in characters.
@@ -2627,7 +2726,7 @@ extension LiveHelperDaemon {
     /// session the window types into, is live (`trackerRecipient`).
     private func trackerNote(
         for change: TrackerChange, before: TrackerIndex, after: TrackerIndex, archived: TrackerArchived?,
-        typing: LeaseHolder? = nil, answered: String? = nil
+        typing: LeaseHolder? = nil, answered: String? = nil, sentAgain: Bool = false
     ) -> (holder: LeaseHolder, text: String, process: ProcessIdentity?)? {
         func recipient(_ number: Int, in index: TrackerIndex) -> (holder: LeaseHolder, process: ProcessIdentity?)? {
             trackerRecipient(of: number, in: index, typing: typing)
@@ -2648,14 +2747,22 @@ extension LiveHelperDaemon {
             "\(kind(item)) \(item.number) \"\(item.title)\""
         }
         switch change {
-        case let .comment(number, _, _, _, _), let .reply(number, _, _, _, _, _, _, _):
+        case let .comment(number, _, _, _, _, _), let .reply(number, _, _, _, _, _, _, _, _):
             // The words are not in the note: the session reads them with the
             // tool, which marks them read for the owner and says which are
             // new (the owner's word of 2026-11-27 on a comment answered with
             // no check by it).
             return note(number) { item in
-                "Saqlume: the owner commented on \(label(item)). Read it with describe_tracker, "
-                    + "\(kind(item)) \(item.number)."
+                "Saqlume: the owner wrote to you from the feed of \(label(item)). Read it with describe_tracker, "
+                    + "\(kind(item)) \(item.number), and answer in that feed with post_task."
+            }
+        case let .editEntry(number, _, _, _, _, _, _, _, _):
+            // Read before, it would be answered as it stood (task 447).
+            guard sentAgain else { return nil }
+            return note(number) { item in
+                "Saqlume: the owner changed what they wrote to you from the feed of \(label(item)). "
+                    + "Read it again with describe_tracker, \(kind(item)) \(item.number), "
+                    + "and answer in that feed with post_task."
             }
         case let .setStatus(number, status, _, _):
             // Back from deferred, the task is free to take (task 76).
@@ -3230,6 +3337,12 @@ struct TrackerTaskView: Sendable {
     let edited: [Int]
     /// Which of them another session wrote: see `TrackerDocument.foreign`.
     var foreign: [Int] = []
+    /// Which of them the feed does not show, which it shows as sent to the
+    /// session, and which of these it has read: see `TrackerDocument.typed`,
+    /// `sent` and `seen` (task 447).
+    var typed: [Int] = []
+    var sent: [Int] = []
+    var seen: [Int] = []
     /// What else is in the folder, by name: pictures and documents.
     let files: [String]
     /// The item's file as read, for what the window's answer reads of it
@@ -3256,7 +3369,7 @@ struct TrackerTaskView: Sendable {
         var item = TrackerItem(
             number: 0, folder: RoutineScan.folder(of: row.key), isEpic: false, isRelease: false, isRoutine: true,
             routine: routine, epic: nil, title: row.title, status: nil, order: 0, created: row.created,
-            closed: row.closed, entries: doc.entries.count, images: files.filter(TrackerScan.isImageName).count,
+            closed: row.closed, entries: doc.entries.count - doc.typed.count, images: files.filter(TrackerScan.isImageName).count,
             headerBroken: doc.headerBroken, duplicate: false, session: nil, mode: doc.mode, tags: [], type: nil)
         item.routineKey = row.key
         return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
@@ -3287,7 +3400,7 @@ struct TrackerTaskView: Sendable {
             title: row.title,
             status: row.kind == .task ? TrackerStatus(rawValue: row.status.rawValue) : nil,
             order: doc.order ?? row.number * 1024, created: row.created, closed: row.closed,
-            entries: doc.entries.count, images: files.filter(TrackerScan.isImageName).count,
+            entries: doc.entries.count - doc.typed.count, images: files.filter(TrackerScan.isImageName).count,
             headerBroken: doc.headerBroken, duplicate: false, session: nil, mode: doc.mode,
             tags: row.kind == .task ? doc.tags : [], type: row.kind == .task ? doc.taskType : nil,
             stage: doc.stage, entered: doc.entered,
@@ -3345,8 +3458,8 @@ extension TrackerTaskView {
     fileprivate init(item: TrackerItem, folder: String, doc: TrackerDocument, files: [String]) {
         self.init(
             item: item, folder: folder, body: doc.body, entries: doc.entries,
-            read: min(doc.read, doc.entries.count), edited: doc.edited, foreign: doc.foreign, files: files,
-            doc: doc
+            read: min(doc.read, doc.entries.count), edited: doc.edited, foreign: doc.foreign,
+            typed: doc.typed, sent: doc.sent, seen: doc.seen, files: files, doc: doc
         )
     }
 }

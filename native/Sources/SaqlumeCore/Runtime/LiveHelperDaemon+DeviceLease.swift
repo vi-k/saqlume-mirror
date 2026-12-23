@@ -1554,6 +1554,11 @@ extension LiveHelperDaemon {
         foundation.map { LeaseNoticeBox(boxes: $0.paths.runURL, folder: LeaseNoticeBox.summaryDueFolder) }
     }
 
+    /// The box of what sessions owe the tracker's feeds (`FeedDue`).
+    var feedDueBox: LeaseNoticeBox? {
+        foundation.map { LeaseNoticeBox(boxes: $0.paths.runURL, folder: LeaseNoticeBox.feedDueFolder) }
+    }
+
     /// What a session is told of its line «Сейчас» standing still
     /// (`SessionSummaryBook.staleStep`): in its own words, as the reminder
     /// of the owner's message is, in the language of the window.

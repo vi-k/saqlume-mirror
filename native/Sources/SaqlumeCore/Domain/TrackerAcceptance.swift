@@ -355,6 +355,26 @@ enum TrackerAcceptance {
         }
     }
 
+    /// Whether every line of [entry], already without a reply's quote and
+    /// pictures, only accepts a gate of [workflow] or lets a task go on
+    /// (task 447): the tracker writes what such words decided itself, and
+    /// the session owes the feed nothing of them. A remark beside the word
+    /// is more than that.
+    static func onlyDecides(_ entry: String, language: AppLanguage.Resolved, workflow: TrackerWorkflow) -> Bool {
+        let read = languages(for: language).map(words)
+        let all = lines(of: entry)
+        return !all.isEmpty && all.allSatisfy { line in
+            continuesAlone(line, language: language)
+                || workflow.cycles.contains { kind, cycle in
+                    cycle.stages.indices.contains { at in
+                        let gate = Gate(cycle.stages[at].id, of: cycle, kind: kind)
+                        return parse(line: line, read: read, gate: gate, ahead: Array(cycle.stages[(at + 1)...]))?
+                            .remarks.isEmpty ?? false
+                    }
+                }
+        }
+    }
+
     /// Every word of going on of every language, for a session to name:
     /// it names to the owner the one of their language.
     static var everyContinueWord: [String] {

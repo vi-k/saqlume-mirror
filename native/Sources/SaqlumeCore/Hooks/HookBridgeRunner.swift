@@ -178,6 +178,7 @@ public struct HookBridgeRunner {
             stopGuard: SummaryStopGuard(
                 due: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.summaryDueFolder),
                 owners: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.ownerScriptFolder),
+                feeds: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.feedDueFolder),
                 language: AgentNotices.read(boxes: boxes),
                 answer: MidTurnAnswerGuard(language: AgentNotices.read(boxes: boxes))
             ),

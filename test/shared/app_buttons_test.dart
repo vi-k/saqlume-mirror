@@ -67,6 +67,33 @@ void main() {
     );
   });
 
+  testWidgets('a control with a count is as wide as the two, as tall as any', (
+    tester,
+  ) async {
+    var pressed = 0;
+    await tester.pumpWidget(
+      app(
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            BlockAction.sign(
+              act: null,
+              sign: const SizedBox(width: 12, height: 12),
+              tooltip: 'filter',
+              count: 12,
+              onPressed: () => pressed++,
+            ),
+          ],
+        ),
+      ),
+    );
+    final size = tester.getSize(find.byType(BlockAction));
+    expect(size.height, BlockAction.size.height);
+    expect(size.width, greaterThan(BlockAction.size.width));
+    await tester.tap(find.text('12'));
+    expect(pressed, 1);
+  });
+
   testWidgets('a plain press takes a press with the hand over it', (
     tester,
   ) async {

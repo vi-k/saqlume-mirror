@@ -33,12 +33,19 @@ import Foundation
 /// the session has no suggestions: the owner's word of 2026-12-01 (task
 /// 57). Such a turn is sent back only when its last message tells the owner
 /// something ([fewestNoticeTurnLetters]); a quiet one ends as it is.
+///
+/// And it reminds the session of what it owes the tracker's feeds
+/// (`FeedDue`, task 447), once, as of its suggestions.
 struct SummaryStopGuard: Sendable {
     /// The box of the summaries due; nil says nothing.
     let due: LeaseNoticeBox?
 
     /// The box of the owner's writing systems; nil holds no answer to one.
     var owners: LeaseNoticeBox? = nil
+
+    /// The box of what the session owes the tracker's feeds; nil asks
+    /// nothing of it.
+    var feeds: LeaseNoticeBox? = nil
 
     /// The language the session is told in.
     var language: AppLanguage.Resolved = .en
@@ -86,6 +93,10 @@ struct SummaryStopGuard: Sendable {
         }
         if drifted(stop, vendor: vendor, sessionID: sessionID) {
             reasons.append(AgentNotices.languageDrift(in: language))
+        }
+        let owed = feeds?.take(vendor: vendor, sessionID: sessionID).map(FeedDue.read) ?? []
+        if !owed.isEmpty {
+            reasons.append(AgentNotices.feedDue(owed, answered: answered, in: language))
         }
         if let due, let mark = due.take(vendor: vendor, sessionID: sessionID) {
             if !answered {

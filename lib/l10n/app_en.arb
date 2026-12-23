@@ -4917,6 +4917,16 @@
     "description": "Linux: the helper's program did not finish `install`; reason is its own word, such as no_answer (task 429).",
     "placeholders": {"reason": {"type": "String"}}
   },
+  "failureHelperUninstallFailedAt": "The helper's program did not finish uninstall ({reason}). Left: {path}",
+  "@failureHelperUninstallFailedAt": {
+    "description": "Linux: the helper's uninstall stopped halfway, the service already off; {reason} is its own word, {path} what it was taking away (task 431).",
+    "placeholders": {"reason": {"type": "String"}, "path": {"type": "String"}}
+  },
+  "failureTrashFailedAt": "saqlume could not move to the Trash: {paths}",
+  "@failureTrashFailedAt": {
+    "description": "Linux: the data folders that stayed where they were when «move the data to the Trash» did not take them all, joined with commas (task 431).",
+    "placeholders": {"paths": {"type": "String"}}
+  },
   "failureHelperCommandFailed": "The helper's program did not finish {command} ({reason}).",
   "@failureHelperCommandFailed": {
     "description": "Linux: the helper's program did not finish a command other than install; both are its own words (task 429).",
@@ -8355,6 +8365,39 @@
   "@trackerNewDiscardBody": {
     "description": "Under the question asked when the tab of a new task or epic of the task tracker that holds words is closed, before it is made."
   },
+  "trackerOwnerWords": "Your words: {count}",
+  "@trackerOwnerWords": {
+    "description": "Button of a tracker task's bar: shows or hides, among the entries of its feed, what the owner told the session at work on it. The feed leaves those words out.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "trackerWordsShowTip": "Show in the feed what you told the session",
+  "@trackerWordsShowTip": {
+    "description": "Tooltip of trackerOwnerWords while the words are hidden."
+  },
+  "trackerWordsHideTip": "Hide what you told the session",
+  "@trackerWordsHideTip": {
+    "description": "Tooltip of trackerOwnerWords while the words are shown."
+  },
+  "trackerEntryTyped": "said to the session · {when}",
+  "@trackerEntryTyped": {
+    "description": "At the right of the owner's words shown by trackerOwnerWords, in place of the time alone.",
+    "placeholders": {
+      "when": {"type": "String", "example": "16:21"}
+    }
+  },
+  "trackerEntrySent": "sent to the session · {when}",
+  "@trackerEntrySent": {
+    "description": "At the right of the owner's comment on a tracker task that a live session works on, until the session answers it in the feed.",
+    "placeholders": {
+      "when": {"type": "String", "example": "17:20"}
+    }
+  },
+  "trackerSessionHint": "Message to the session: Enter sends, Shift-Enter breaks the line",
+  "@trackerSessionHint": {
+    "description": "Hint of the comment field of a tracker task's tab, in place of todoTrackerCommentHint, while a live session works on the task: what is written goes to that session."
+  },
   "trackerReplies": "{count, plural, =1{1 reply} other{{count} replies}}",
   "@trackerReplies": {
     "description": "Under a comment of a tracker task's feed that others answered: how many replies quote it. A click goes to the first.",
@@ -9112,9 +9155,18 @@
   "@trackerModeAutoTip": {
     "description": "Tooltip of the word «on its own» on the row of a tracker epic or of a task outside an epic."
   },
-  "trackerToldComment": "The owner commented on {kind, select, epic{epic} release{release} other{task}} {number} “{title}”. Read it with describe_tracker, {kind, select, epic{epic} release{release} other{task}} {number}.",
+  "trackerToldComment": "The owner wrote to you from the feed of {kind, select, epic{epic} release{release} other{task}} {number} “{title}”. Read it with describe_tracker, {kind, select, epic{epic} release{release} other{task}} {number}, and answer in that feed with post_task.",
   "@trackerToldComment": {
     "description": "Typed into the console of the session holding a tracker task, epic or release when the owner comments on it. The comment's words are not in it: the session reads them with the describe_tracker tool, which marks them read for the owner. describe_tracker, epic, release and task are the tool's own names and stay as they are.",
+    "placeholders": {
+      "kind": {"type": "String"},
+      "number": {"type": "int"},
+      "title": {"type": "String"}
+    }
+  },
+  "trackerToldCommentChanged": "The owner changed what they wrote to you from the feed of {kind, select, epic{epic} release{release} other{task}} {number} “{title}”. Read it again with describe_tracker, {kind, select, epic{epic} release{release} other{task}} {number}, and answer in that feed with post_task.",
+  "@trackerToldCommentChanged": {
+    "description": "Typed into the console of the session holding a tracker task, epic or release when the owner changes a comment it has not answered yet. describe_tracker, post_task, epic, release and task are the tools' own names and stay as they are.",
     "placeholders": {
       "kind": {"type": "String"},
       "number": {"type": "int"},

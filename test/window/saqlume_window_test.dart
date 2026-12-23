@@ -6958,6 +6958,28 @@ void main() {
     expect(Directory(drafts.directory).existsSync(), isFalse);
   });
 
+  /// The Trash refused the data after the window let go of it: the folder
+  /// is where it was, and the window, staying open, keeps its drafts at the
+  /// quit again (review of the design of task 431, round 2, finding 5).
+  testWidgets('a quit after the Trash refused the data writes the prompt '
+      'drafts again', (tester) async {
+    host.fail(
+      'trashLocalData',
+      PlatformException(code: 'trash_failed', message: 'another volume'),
+    );
+    addTearDown(conversationPromptDrafts.clear);
+    final opened = await openWindow(tester, helper);
+    final drafts = opened.consoles.conductor.promptDrafts;
+
+    expect(await opened.controller.trashLocalDataAndQuit(), isFalse);
+    await tester.pumpAndSettle();
+    conversationPromptDrafts.put('abc', PromptDraft.atEnd('почини'));
+    expect(await hostAsks(tester, 'beforeQuit'), isNull);
+
+    expect(host.calls.map((call) => call.method), isNot(contains('quit')));
+    expect(drafts.of('abc'), PromptDraft.atEnd('почини'));
+  });
+
   /// `2026-10-22-terminals-without-an-agent-design.md`.
   group('a terminal with no agent', () {
     /// A world whose shells' places go with the case.

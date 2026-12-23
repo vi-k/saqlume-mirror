@@ -70,21 +70,69 @@ extension LiveHelperDaemon {
         let addressee =
             TrackerDesk.everyLineNamesATask(words)
             ? nil : await addressee(of: mine, in: held.map(\.desk), continuing: continuing, words: words)
+        var owed = false
         for (desk, number) in held {
             do {
                 let project = await desk.index().project
+                let workflow = trackerWorkflow(project: project)
                 let (index, revision) = try await desk.applying(
                     .ownerSaid(
                         number: number, holder: holder, text: words,
                         addressee: addressee.map { $0.desk === desk ? $0.number : 0 } ?? 0,
-                        process: process, workflow: trackerWorkflow(project: project), pictures: pictures))
+                        process: process, workflow: workflow, pictures: pictures))
+                if !Self.onlyDecides(words, in: workflow, language: trackerLanguage()()) { owed = true }
                 await noteTrackerRevision(project: index.project, revision: revision)
                 guard let epic = index.item(number), epic.isEpic, mine(epic) else { continue }
+                let at = await Self.lastSaid(in: number, on: desk)
                 for task in index.items where task.epic == number && task.closed == nil && named.contains(task.number) {
-                    tellTheHolder(of: task, named: "in words to the lead of epic \(number)", in: index)
+                    tellTheHolder(of: task, named: "in words to the lead of epic \(number)", at: at, in: index)
                 }
             } catch {
                 logFailure(component: "tracker", operation: "owners_words", error: error)
+            }
+        }
+        if owed { owesTheFeed(.words, holder: .session(vendor: vendor, sessionID: sessionID)) }
+    }
+
+    /// Whether the owner's [words] only accept a gate or let a task go on
+    /// (`TrackerAcceptance.onlyDecides`): the tracker writes the line itself.
+    nonisolated static func onlyDecides(
+        _ words: String, in workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved
+    ) -> Bool {
+        TrackerAcceptance.onlyDecides(
+            TrackerFormat.withoutPictures(TrackerDesk.unquoted(words)), language: language,
+            workflow: workflow.workflow)
+    }
+
+    /// Leaves [holder] what it owes a feed, once however often it is said
+    /// (task 447). Nothing stands at the end of agy's turn to ask for it.
+    func owesTheFeed(_ due: FeedDue, holder: LeaseHolder) {
+        guard case let .session(vendor, sessionID) = holder, vendor != .agy else { return }
+        paidTheFeed(due, holder: holder)
+        _ = try? feedDueBox?.post(due.notice, vendor: vendor, sessionID: sessionID)
+    }
+
+    /// Takes away what [holder] owed a feed: it wrote, or cannot any more.
+    func paidTheFeed(_ due: FeedDue, holder: LeaseHolder) {
+        guard case let .session(vendor, sessionID) = holder else { return }
+        _ = feedDueBox?.withdraw(due.notice, vendor: vendor, sessionID: sessionID)
+    }
+
+    /// What a session owes the feed of [item] for what the owner sent it.
+    nonisolated static func answerDue(_ item: TrackerItem) -> FeedDue {
+        .answer("\(item.isEpic ? "epic" : item.isRelease ? "release" : "task") \(item.number)")
+    }
+
+    /// Takes away the answers owed on the items that a change from [before]
+    /// to [after] closed, or took from the session at work on them: the
+    /// session cannot answer in the archive, and what waited is a comment to
+    /// whoever takes the item (task 447).
+    func forgetAnswersDue(before: TrackerIndex, after: TrackerIndex) {
+        for item in before.items {
+            guard let holder = item.session.flatMap(Self.trackerHolder) else { continue }
+            let now = after.item(item.number)
+            if now?.session != item.session || now?.closed != nil {
+                paidTheFeed(Self.answerDue(item), holder: holder)
             }
         }
     }
@@ -211,25 +259,34 @@ extension LiveHelperDaemon {
         return fit.count == 1 ? found[fit[0]] : nil
     }
 
+    /// When the owner's last entry in item [number]'s feed was written, as
+    /// the feed says it.
+    static func lastSaid(in number: Int, on desk: TrackerDesk) async -> String? {
+        try? await desk.task(number).entries.last { $0.author == "owner" }?.at
+    }
+
     /// Tells the live session holding [task], when it is not the one the
     /// words were said to, that the owner named the task [where]: words it
     /// reads in the epic's feed, where they count for it (task 63).
-    func tellTheHolder(of task: TrackerItem, named place: String, in index: TrackerIndex) {
-        tellTheHolder(of: task, "the owner named task \(task.number) \"\(task.title)\" \(place)", in: index)
+    func tellTheHolder(of task: TrackerItem, named place: String, at: String?, in index: TrackerIndex) {
+        tellTheHolder(of: task, "the owner named task \(task.number) \"\(task.title)\" \(place)", at: at, in: index)
     }
 
     /// The same for words naming no task, said to [task] as the epic's one
     /// task on review: they count for it as well (the codex review of task
     /// 65, finding 3).
-    func tellTheHolder(of task: TrackerItem, saidTo place: String, in index: TrackerIndex) {
+    func tellTheHolder(of task: TrackerItem, saidTo place: String, at: String?, in index: TrackerIndex) {
         tellTheHolder(
             of: task,
             "the owner's words \(place), naming no task, are said to task \(task.number) "
                 + "\"\(task.title)\", the epic's one task on review",
-            in: index)
+            at: at, in: index)
     }
 
-    private func tellTheHolder(of task: TrackerItem, _ what: String, in index: TrackerIndex) {
+    /// [at] is the entry's moment, by which the holder finds it: `words` asks
+    /// for the owner's words to the lead, which the feed does not show and
+    /// which may be many (task 447).
+    private func tellTheHolder(of task: TrackerItem, _ what: String, at: String?, in index: TrackerIndex) {
         guard let epic = task.epic, let value = task.session,
               !Self.oneSession(task.held, index.item(epic)?.held),
               let holder = Self.trackerHolder(value), trackerLive(holder)
@@ -237,8 +294,10 @@ extension LiveHelperDaemon {
         // About the epic, which the note bids it read: its reading lets the
         // holder woken go (finding 5 of the review of task 277).
         tellTracker(
-            holder, "Saqlume: \(what). Read it with describe_tracker, epic \(epic).", process: task.sessionProcess,
-            about: epic)
+            holder,
+            "Saqlume: \(what). Read it with describe_tracker, epic \(epic) and words true"
+                + (at.map { ": the owner's entry at \($0)." } ?? "."),
+            process: task.sessionProcess, about: epic)
     }
 
     /// Whether [a] and [b] are one session: the same id, and the same

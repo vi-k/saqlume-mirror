@@ -34,7 +34,7 @@ extension LiveHelperDaemon {
                 .routineFeed(
                     key: key,
                     change: .post(number: TrackerDesk.routineFeedNumber, by: agent, text: text, foreign: foreign)),
-                number: nil, routine: key, place: place)
+                number: nil, routine: key, place: place, by: agent)
             return HelperRouteResponse(type: "tracker_posted", payload: [
                 "routine": .string(key.value),
                 "folder": .string(written.folder),
@@ -46,7 +46,7 @@ extension LiveHelperDaemon {
         let foreign = own.map { !isCaller($0, agent) } ?? true
         let written = try await agentWrite(
             .post(number: number, by: agent, text: text, foreign: foreign), number: number,
-            place: place
+            place: place, by: agent
         )
         if foreign, let own {
             holdSessionWord(
@@ -97,7 +97,7 @@ extension LiveHelperDaemon {
                     number: number, by: agent, status: status, slug: slug, expecting: held, workflow: workflow,
                     quote: quote, waits: waits, reason: reason, advice: advice, outcome: outcome,
                     files: files, composition: composition),
-            number: number, place: place, answering: agent
+            number: number, place: place, by: agent, answering: agent
         )
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
@@ -197,7 +197,7 @@ extension LiveHelperDaemon {
             .agentStage(
                 number: number, by: agent, stage: stage, skip: skip, workflow: workflow, expecting: held,
                 rework: rework, outcome: outcome, files: files),
-            number: number, place: place
+            number: number, place: place, by: agent
         )
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
@@ -273,7 +273,7 @@ extension LiveHelperDaemon {
         let workflow = trackerWorkflow(project: place.index.project)
         let written = try await agentWrite(
             .agentReview(number: number, by: agent, review: review, workflow: workflow, expecting: held),
-            number: number, place: place
+            number: number, place: place, by: agent
         )
         var payload: [String: JSONValue] = ["number": .number(Double(written.item.number))]
         if let status = written.item.status { payload["status"] = .string(status.rawValue) }
@@ -316,7 +316,7 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .startReview(
                 number: number, by: agent, start: start, workflow: workflow, language: briefLanguage, expecting: held),
-            number: number, place: place)
+            number: number, place: place, by: agent)
         guard let run = written.doc.reviewRun else { throw TrackerRefusal.writeFailed("no review was begun") }
         // Its program starts now, not at the revision's echo.
         await noteReviewChange(project: place.index.project)
@@ -399,7 +399,7 @@ extension LiveHelperDaemon {
         let workflow = trackerWorkflow(project: place.index.project)
         let written = try await agentWrite(
             .takeRelease(number: number, by: agent, expecting: held, workflow: workflow),
-            number: number, place: place
+            number: number, place: place, by: agent
         )
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
@@ -430,7 +430,7 @@ extension LiveHelperDaemon {
         case .close:
             change = .closeRelease(number: number, by: agent, workflow: workflow)
         }
-        let written = try await agentWrite(change, number: number, place: place)
+        let written = try await agentWrite(change, number: number, place: place, by: agent)
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
             "title": .string(written.item.title),
@@ -554,7 +554,7 @@ extension LiveHelperDaemon {
                 epic: epic, title: title, body: text, slug: slug, type: type, tags: tags, deferred: deferred,
                 by: agent, from: place.from, quote: quote, heard: heard, routine: routine, fields: fields,
                 workflow: trackerWorkflow(project: place.index.project)),
-            number: nil, place: place
+            number: nil, place: place, by: agent
         )
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
@@ -592,7 +592,7 @@ extension LiveHelperDaemon {
             .agentAddRoutine(
                 key: key, title: title, body: text, settings: settings, by: agent, quote: quote,
                 heard: heard, script: script),
-            number: nil, routine: RoutineKey(key), place: place)
+            number: nil, routine: RoutineKey(key), place: place, by: agent)
         let made = written.item.routineKey ?? RoutineKey(key)
         if let made { dropFormerLogs(project: written.index.project, routineKey: made) }
         if settings.runner != .agent, let made {
@@ -613,12 +613,12 @@ extension LiveHelperDaemon {
     func setTaskType(_ number: Int, type: TrackerTaskType, context: RequestContext) async throws
         -> HelperRouteResponse
     {
-        _ = try await trackerAgent(context)
+        let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(.task(number), in: place.index)
         let written = try await agentWrite(
             .setType(number: number, type: type, workflow: trackerWorkflow(project: place.index.project)),
-            number: number, place: place)
+            number: number, place: place, by: agent)
         return HelperRouteResponse(type: "tracker_type_set", payload: [
             "number": .number(Double(written.item.number)),
             "folder": .string(written.folder),
@@ -636,7 +636,7 @@ extension LiveHelperDaemon {
         let place = try await agentTrackerDesk(context)
         // The new epic is the number the desk made (`lastMade`).
         let written = try await agentWrite(
-            .agentAddEpic(title: title, body: text, slug: slug, by: agent), number: nil, place: place)
+            .agentAddEpic(title: title, body: text, slug: slug, by: agent), number: nil, place: place, by: agent)
         return HelperRouteResponse(type: "tracker_epic_added", payload: [
             "number": .number(Double(written.item.number)),
             "folder": .string(written.folder),
@@ -660,7 +660,7 @@ extension LiveHelperDaemon {
         // on the disk, and is told all the same.
         let mover = Self.trackerHolder(agent.holder)
         let written = try await agentWrite(
-            .agentPlace(number: number, epic: epic, after: after, by: agent), number: number, place: place
+            .agentPlace(number: number, epic: epic, after: after, by: agent), number: number, place: place, by: agent
         ) { before, after in
             let notes = self.trackerMoveNotes(
                 of: number, before: before, after: after, by: agent.author, mover: mover,
@@ -683,7 +683,7 @@ extension LiveHelperDaemon {
         let place = try await agentTrackerDesk(context)
         let workflow = trackerWorkflow(project: place.index.project)
         let written = try await agentWrite(
-            .newRelease(title: title, workflow: workflow, by: agent), number: nil, place: place)
+            .newRelease(title: title, workflow: workflow, by: agent), number: nil, place: place, by: agent)
         return HelperRouteResponse(type: "tracker_release_added", payload: [
             "number": .number(Double(written.item.number)),
             "folder": .string(written.folder),
@@ -761,7 +761,7 @@ extension LiveHelperDaemon {
         let held = try await heldElsewhere(number, by: agent, place: place)
         let written = try await agentWrite(
             .agentEditRequest(number: number, by: agent, text: text, reason: reason, expecting: held),
-            number: number, place: place
+            number: number, place: place, by: agent
         )
         // The desk's own word, not the feed read before: another session's
         // edit between would be this one's (codex review of task 155,
@@ -791,7 +791,7 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .setFields(
                 number: number, values: fields, expected: expected, by: agent, expecting: held, workflow: choice),
-            number: number, place: place
+            number: number, place: place, by: agent
         )
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
@@ -842,7 +842,7 @@ extension LiveHelperDaemon {
             .agentOffer(
                 number: number, by: agent, title: title, text: text, project: into, advice: advice,
                 verdict: verdict, finding: finding, asked: asked, expecting: held),
-            number: number, place: place
+            number: number, place: place, by: agent
         )
         return HelperRouteResponse(type: "tracker_offered", payload: [
             "number": .number(Double(written.item.number)),
@@ -890,7 +890,7 @@ extension LiveHelperDaemon {
         let held = try await heldElsewhere(number, by: agent, place: place)
         let written = try await agentWrite(
             .agentAsk(number: number, by: agent, question: question, optional: optional, expecting: held),
-            number: number, place: place)
+            number: number, place: place, by: agent)
         return HelperRouteResponse(type: "tracker_asked", payload: [
             "number": .number(Double(written.item.number)),
             "question": .number(Double(written.doc.offers.keys.max() ?? 0)),
@@ -923,7 +923,7 @@ extension LiveHelperDaemon {
         let held = try await heldElsewhere(number, by: agent, place: place)
         let written = try await agentWrite(
             .agentEndQuestion(number: number, by: agent, offer: question, end: end, expecting: held),
-            number: number, place: place)
+            number: number, place: place, by: agent)
         return HelperRouteResponse(type: "tracker_question", payload: [
             "number": .number(Double(written.item.number)),
             "question": .number(Double(question)),
@@ -955,7 +955,7 @@ extension LiveHelperDaemon {
             .agentDecideOffer(
                 number: number, by: agent, offer: offer, task: added, quote: quote, expecting: held,
                 workflow: trackerWorkflow(project: place.index.project)),
-            number: number, place: place)
+            number: number, place: place, by: agent)
         let decision = written.doc.entries.compactMap(TrackerFormat.offerDecision(in:)).last { $0.offer == offer }
         return HelperRouteResponse(type: "tracker_offer", payload: [
             "number": .number(Double(written.item.number)),
@@ -979,7 +979,7 @@ extension LiveHelperDaemon {
         let place = try await agentTrackerDesk(context)
         try Self.check(.routine(key), in: place.index, routine: true)
         let written = try await agentWrite(
-            .agentProposeEdit(key: key, by: agent, proposal: proposal), number: nil, routine: key, place: place)
+            .agentProposeEdit(key: key, by: agent, proposal: proposal), number: nil, routine: key, place: place, by: agent)
         let edit = written.doc.openEdit ?? 0
         var payload: [String: JSONValue] = [
             "routine": .string(key.value), "edit": .number(Double(edit)),
@@ -1006,7 +1006,7 @@ extension LiveHelperDaemon {
             .agentSetEdit(
                 key: key, by: agent, edit: edit, decision: decision, quote: quote,
                 heard: heardPrompts(heardBy: agent.holder, process: agent.process)),
-            number: nil, routine: key, place: place)
+            number: nil, routine: key, place: place, by: agent)
         // No runner, command or script is accepted on words: the schedule
         // alone is read again.
         if decision == .accept { await routineDesk()?.rearm(project: place.index.project, routineKey: key) }
@@ -1048,7 +1048,7 @@ extension LiveHelperDaemon {
             fromAnotherProject: place.from != nil)
         let written = try await agentWrite(
             key.map { .routineFeed(key: $0, change: put) } ?? put, number: target.number, routine: key,
-            place: place)
+            place: place, by: agent)
         // The name the file got: the last the header lists.
         let given = written.doc.agentFiles.last ?? name
         var payload: [String: JSONValue] = ["path": .string(written.folder + "/" + given)]
@@ -1295,12 +1295,13 @@ extension LiveHelperDaemon {
     /// told.
     private func agentWrite(
         _ change: TrackerChange, number: Int?, routine: RoutineKey? = nil, place: AgentTrackerPlace,
-        answering: TrackerAgent? = nil, standing: ((_ before: TrackerIndex, _ after: TrackerIndex) -> Void)? = nil
+        by agent: TrackerAgent, answering: TrackerAgent? = nil, standing: ((_ before: TrackerIndex, _ after: TrackerIndex) -> Void)? = nil
     ) async throws -> TrackerAgentWrite {
         await trackerState.beforeAgentWrite?()
         let (outcome, events, before, after) = await place.desk.attemptingForAgent(
             change, number: number, routine: routine)
         standing?(before, after)
+        forgetAnswersDue(before: before, after: after)
         let written: TrackerAgentWrite
         do {
             written = try outcome.get()
@@ -1322,6 +1323,12 @@ extension LiveHelperDaemon {
                 oneSession: { oneSession($0, $1) })
         }
         tellTrackerEvents(written.events.filter { $0.id != answered.answer?.id })
+        // What the owner said is in the tracker by the session's own word
+        // (task 447); an answer they wait for in a feed, by its entry there.
+        if let holder = Self.trackerHolder(agent.holder) {
+            paidTheFeed(.words, holder: holder)
+            if case .post(_, _, _, foreign: false) = change { paidTheFeed(Self.answerDue(written.item), holder: holder) }
+        }
         await noteTrackerRevision(project: written.index.project, revision: written.revision)
         return answered
     }

@@ -90,6 +90,9 @@ public actor MCPServer {
     /// And the eighth, of task 425 (`TrackerFields.typeFields`): the fields
     /// of a task's type.
     private var typeFieldsKnown = false
+    /// And the ninth, of task 447 (`TrackerFields.ownersWords`): the owner's
+    /// words the feed does not show.
+    private var ownersWordsKnown = false
     private var initialized = false
 
     /// The question `initialize` asked, until it is answered: a `tools/list`
@@ -154,6 +157,7 @@ public actor MCPServer {
         routinesKnown = heard.routinesKnown
         releaseSetsKnown = heard.releaseSetsKnown
         typeFieldsKnown = heard.typeFieldsKnown
+        ownersWordsKnown = heard.ownersWordsKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -189,7 +193,8 @@ public actor MCPServer {
         let released = releasesKnown ? judged : SaqlumeTools.withoutReleaseFields(judged)
         let sets = releaseSetsKnown && releasesKnown ? released : SaqlumeTools.withoutReleaseSetFields(released)
         let keyed = routinesKnown ? sets : SaqlumeTools.beforeRoutineKeys(sets)
-        return typeFieldsKnown ? keyed : SaqlumeTools.withoutTypeFields(keyed)
+        let typed = typeFieldsKnown ? keyed : SaqlumeTools.withoutTypeFields(keyed)
+        return ownersWordsKnown ? typed : SaqlumeTools.withoutOwnersWords(typed)
     }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
@@ -245,6 +250,7 @@ public actor MCPServer {
                     known: briefsKnown, judgesKnown: judgesKnown, reviewsKnown: reviewsKnown),
                 known: releasesKnown)
             arguments = SaqlumeTools.typeFieldArguments(of: name, arguments, known: typeFieldsKnown)
+            arguments = SaqlumeTools.ownersWordsArguments(of: name, arguments, known: ownersWordsKnown)
             if forThreads, case let .object(meta)? = params["_meta"],
                case let .string(thread)? = meta["threadId"] {
                 arguments["thread"] = .string(thread)
@@ -304,6 +310,7 @@ public actor MCPServer {
         routinesKnown = heard?.routinesKnown ?? false
         releaseSetsKnown = heard?.releaseSetsKnown ?? false
         typeFieldsKnown = heard?.typeFieldsKnown ?? false
+        ownersWordsKnown = heard?.ownersWordsKnown ?? false
     }
 
     /// Whether the helper says the caller is in an own session, whether it
@@ -313,7 +320,7 @@ public actor MCPServer {
     private func callerStanding() async -> (
         own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool, briefsKnown: Bool,
         judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool, releaseSetsKnown: Bool,
-        typeFieldsKnown: Bool
+        typeFieldsKnown: Bool, ownersWordsKnown: Bool
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -333,7 +340,8 @@ public actor MCPServer {
             named.isSuperset(of: TrackerFields.releases),
             named.isSuperset(of: TrackerFields.routines),
             named.isSuperset(of: TrackerFields.releaseSets),
-            named.isSuperset(of: TrackerFields.typeFields)
+            named.isSuperset(of: TrackerFields.typeFields),
+            named.isSuperset(of: TrackerFields.ownersWords)
         )
     }
 

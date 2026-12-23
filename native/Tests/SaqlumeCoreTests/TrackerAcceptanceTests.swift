@@ -5,6 +5,23 @@ import XCTest
 /// The form of an entry that accepts a stage (task 170): the tables of the
 /// requirements, row by row, and the edges around them.
 final class TrackerAcceptanceTests: XCTestCase {
+    /// Task 447: words that only accept a gate or let a task go on owe the
+    /// feed nothing: the tracker writes their line; anything beside does.
+    func testWhichWordsOnlyDecide() {
+        let workflow = TrackerWorkflowChoice.standard(.ru).workflow
+        func only(_ words: String) -> Bool {
+            TrackerAcceptance.onlyDecides(words, language: .ru, workflow: workflow)
+        }
+        for words in [
+            "#447 требования принимаю", "требования принимаю, пропусти проектирование", "#4 продолжай",
+            "задачу принимаю", "#4 требования принимаю\n#5 продолжай", "accept requirements",
+        ] { XCTAssertTrue(only(words), words) }
+        for words in [
+            "вариант Б, требования принимаю", "требования принимаю\nкнопку сделай синей", "сделай синей", "принимаю",
+            "требования не принимаю", "",
+        ] { XCTAssertFalse(only(words), words) }
+    }
+
     private let ahead = [
         TrackerStage(id: "design", name: "Проектирование", gate: true, optional: true, text: "", line: 1),
         TrackerStage(id: "plan", name: "План", gate: false, optional: true, text: "", line: 2),

@@ -104,7 +104,7 @@ import 'tracker_row_parts.dart'
         trackerOpenEpics;
 import 'tracker_rows.dart' show TrackerCardsScope;
 import 'tracker_search.dart' show trackerArchiveMoment;
-import 'tracker_sessions.dart' show trackerHeardLive;
+import 'tracker_sessions.dart' show trackerHeardLive, trackerRecipient;
 import 'tracker_slug.dart';
 import 'tracker_stage_actions.dart';
 import 'tracker_stage_card.dart' show TrackerStageHover;
@@ -2385,6 +2385,23 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   TrackerWorkflowRef? get _workflow =>
       widget.book.list(widget.project)?.workflow;
 
+  /// Whether the feed shows the owner's words to the session's console, kept
+  /// beside its entries (task 447): the button of the bar. The book keeps
+  /// it, as the view goes with every turn to another tab.
+  bool get _typedShown => widget.book.wordsShown(_tab);
+
+  /// Whether a comment on [task] goes to a live session: its holder, or its
+  /// epic's lead for a task none holds ([trackerRecipient], the rule the
+  /// helper delivers by).
+  bool _toSession(TrackerTask task) {
+    if (task.archived || task.item.isRoutine) return false;
+    final list = widget.book.list(widget.project);
+    final sessions = widget.book.sessions;
+    return list != null &&
+        sessions != null &&
+        trackerRecipient(list, task.item.number, sessions.live) != null;
+  }
+
   /// Whether the press of «Accept» under the owner's words is on its way
   /// (task 256).
   var _acceptingNear = false;
@@ -3064,6 +3081,16 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     _keepDraft();
   }
 
+  /// Whether the edit of entry [named] drops none of the pictures the
+  /// entry shows; false when the feed has no such entry.
+  bool _keepsAllPictures(TrackerEntryName named) {
+    final entries = _task?.entries ?? const <TrackerEntry>[];
+    if (named.entry < 0 || named.entry >= entries.length) return false;
+    return trackerPictureLink
+        .allMatches(entries[named.entry].text)
+        .every((link) => _kept.contains(link[1]));
+  }
+
   /// Sends the entry edited: its new words, the pictures it keeps and the
   /// ones pasted. With nothing left it is deleted, once asked.
   Future<void> _saveEdit() async {
@@ -3104,6 +3131,15 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       if (await _deleteEntry(editing) && mounted) _stopEdit();
       return;
     }
+    // Left as it was, nothing goes, as with the request: a session it was
+    // sent to is not told to read it again (codex review of task 447, round
+    // 2, finding 3).
+    if (text == _editBase.trim() &&
+        pasted.isEmpty &&
+        attached.isEmpty &&
+        _keepsAllPictures(editing)) {
+      return _stopEdit();
+    }
     setState(() => _sending = true);
     final tab = _tab;
     final keep = _kept;
@@ -3129,6 +3165,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         keep: keep,
         images: pasted,
         files: attached,
+        sent: _isSent(editing),
       ),
     );
     if (!mounted) {
@@ -3348,6 +3385,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                     TrackerAnswerTyped.of(widget.book, _tab, question),
                 acceptNear: readOnly ? const {} : _acceptNears(task),
                 acceptingNear: _acceptingNear,
+                typedShown: _typedShown,
+                toSession: _toSession(task),
                 request: _requestShown(task),
                 requestEdits: _writable && !_requestLocked,
                 fileRows: task.files.isEmpty
@@ -4836,6 +4875,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       // nothing one could change.
       if (!closed && _writable && !item.isRelease)
         ?_modeGroup(words, item, look),
+      ?_wordsButton(words, task, look),
     ];
     return Row(
       key: const ValueKey('tracker-task-bar'),
@@ -5353,6 +5393,33 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               narrow: narrow,
             ),
           ),
+      ],
+    );
+  }
+
+  /// The button that shows the owner's words to the session's console among
+  /// the feed's entries, with their number; none for an item with none (task
+  /// 447).
+  Widget? _wordsButton(
+    AppLocalizations words,
+    TrackerTask task,
+    TrackerBarLook look,
+  ) {
+    final count = task.entries.where((entry) => entry.typed).length;
+    if (count == 0) return null;
+    return TrackerBarButton(
+      key: const ValueKey('tracker-owner-words'),
+      tip: _typedShown ? words.trackerWordsHideTip : words.trackerWordsShowTip,
+      lit: _typedShown,
+      onTap: acted(
+        Act(OwnerAction.trackerView, what: ActOf.words, on: !_typedShown),
+        () => setState(() => widget.book.showWords(_tab, shown: !_typedShown)),
+      ),
+      children: [
+        Text(
+          words.trackerOwnerWords(count),
+          style: look.value.copyWith(color: look.quiet),
+        ),
       ],
     );
   }
@@ -6198,8 +6265,22 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           for (final picture in pictures)
             if (picture != name) picture,
         ],
+        sent: _isSent(named),
       ),
     );
+  }
+
+  /// Whether the session is to hear that entry [named] changed: one that
+  /// waits for its answer ([TrackerEntry.sent]), or one it answered while
+  /// the owner was changing it ([TrackerEntry.typed], which the feed lets
+  /// nobody change), sent to it again.
+  bool _isSent(TrackerEntryName named) {
+    final entries = _task?.entries ?? const <TrackerEntry>[];
+    if (named.entry < 0 || named.entry >= entries.length) return false;
+    final entry = entries[named.entry];
+    return (entry.sent || entry.typed) &&
+        entry.at == named.at &&
+        entry.author == named.author;
   }
 
   /// Whether the owner says yes to [title]: «Delete» or «Cancel».
@@ -6568,7 +6649,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 maxLines: _commentLines,
                 keyboardType: TextInputType.multiline,
                 style: grid.text.copyWith(color: foreground),
-                hint: words.todoTrackerCommentHint,
+                hint: _toSession(task)
+                    ? words.trackerSessionHint
+                    : words.todoTrackerCommentHint,
                 hintStyle: quiet,
                 ground: consoleTheme(brightness).background,
                 maintainHintSize: false,

@@ -126,6 +126,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/ClaudeHookAdapter.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/CodexHookAdapter.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/DeviceCommandParser.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/DeviceGuard.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/FeedDue.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/HookBridgeRunner.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/HookConfigurationEditor.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/HookSanitizer.swift

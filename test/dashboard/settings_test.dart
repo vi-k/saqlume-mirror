@@ -2018,6 +2018,245 @@ void main() {
     );
   });
 
+  /// Task 431: a helper set up under another XDG_DATA_HOME keeps its data
+  /// there; the dialog names that folder under the window's, and «move the
+  /// data» takes both to the Trash.
+  testWidgets('on Linux the removal names the helper\'s other data folder '
+      'and takes it to the Trash', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    final home = Directory.systemTemp.createTempSync('settings_linux');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final environment = {'HOME': home.path};
+    final other = '${home.path}/elsewhere/saqlume';
+    final window = '${home.path}/Applications/saqlume/saqlume';
+    final linux = NativeControl.linux = LinuxHost(
+      places: Places.of(
+        environment: environment,
+        system: PlacesSystem.linux,
+        placesJson: '',
+        uid: 1000,
+      ),
+      environment: environment,
+      memory: WindowMemoryFile('${home.path}/window.json'),
+      windowProgram: window,
+      run: (program, arguments) async {
+        final answer = switch (arguments.first) {
+          'status' => {'state': 'running', 'window': window},
+          'uninstall' => {'result': 'uninstalled', 'data': other},
+          _ => <String, Object?>{},
+        };
+        return ProcessResult(1, 0, jsonEncode(answer), '');
+      },
+    );
+    addTearDown(() => NativeControl.linux = null);
+    File(linux.bundledHelper)
+      ..createSync(recursive: true)
+      ..writeAsStringSync('elf');
+    for (final folder in [linux.places.data, other]) {
+      File('$folder/places.json').createSync(recursive: true);
+    }
+    helper.reply('prepare_uninstall', {
+      'integrations': ['telegram'],
+      'data_directory_basename': 'saqlume',
+      'data_directory': other,
+      'service_management_owned_by_ui': true,
+    });
+    helper.reply('remove_integrations', <String, Object?>{});
+    final controller = await openSettings(tester);
+    controller.beforeLocalDataGoes(() async {});
+
+    await reveal(tester, find.text('Remove saqlume from this computer'));
+    await tester.tap(find.text('Remove saqlume from this computer'));
+    await tester.pumpAndSettle();
+    expect(find.text('~/.local/share/saqlume'), findsOneWidget);
+    expect(find.text('~/elsewhere/saqlume'), findsOneWidget);
+
+    await tester.tap(find.text('Move local data to the Trash'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    await helper.breakConnection();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+
+    expect(Directory(other).existsSync(), isFalse);
+    expect(Directory(linux.places.data).existsSync(), isFalse);
+    expect(host.calls.map((call) => call.method), contains('quit'));
+  });
+
+  /// Task 431: what stayed is named, the helper's folder on another volume
+  /// before the window lets go, and an uninstall stopped halfway where.
+  testWidgets('on Linux a refusal of the removal names the folder that '
+      'stayed', (tester) async {
+    final home = Directory.systemTemp.createTempSync('settings_linux');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final environment = {'HOME': home.path};
+    final other = '${home.path}/elsewhere/saqlume';
+    var uninstall = <String, Object?>{'result': 'uninstalled'};
+    final linux = NativeControl.linux = LinuxHost(
+      places: Places.of(
+        environment: environment,
+        system: PlacesSystem.linux,
+        placesJson: '',
+        uid: 1000,
+      ),
+      environment: environment,
+      memory: WindowMemoryFile('${home.path}/window.json'),
+      windowProgram: '${home.path}/bundle/saqlume',
+      run: (program, arguments) async => program == 'stat'
+          ? ProcessResult(
+              1,
+              0,
+              [for (final path in arguments.skip(4)) path == other ? 9 : 1]
+                  .join('\n'),
+              '',
+            )
+          : ProcessResult(1, 0, jsonEncode(uninstall), ''),
+    );
+    addTearDown(() => NativeControl.linux = null);
+    for (final folder in [linux.places.data, other]) {
+      File('$folder/places.json').createSync(recursive: true);
+    }
+    final controller = await openSettings(tester);
+    var letGo = false;
+    controller.beforeLocalDataGoes(() async => letGo = true);
+
+    expect(await controller.trashLocalDataAndQuit(extra: [other]), isFalse);
+    expect(letGo, isFalse);
+    expect(
+      controller.operationError,
+      'saqlume could not move to the Trash: ~/elsewhere/saqlume',
+    );
+    expect(Directory(other).existsSync(), isTrue);
+
+    File(linux.bundledHelper).createSync(recursive: true);
+    uninstall = {
+      'result': 'failed',
+      'reason': 'remove_failed',
+      'path': '$other/bin',
+    };
+    expect(await controller.removeHelper(), isFalse);
+    expect(
+      controller.operationError,
+      "The helper's program did not finish uninstall (remove_failed). "
+      'Left: ~/elsewhere/saqlume/bin',
+    );
+  });
+
+  /// After a refusal of the Trash the service is gone, and the next removal
+  /// sets the helper up under the window's folder: the folder the first one
+  /// left is named in the dialog and goes too (review of task 431, finding
+  /// 2).
+  testWidgets('on Linux the removal again takes the folder an earlier one '
+      'left', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    final home = Directory.systemTemp.createTempSync('settings_linux');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final environment = {'HOME': home.path};
+    final other = '${home.path}/elsewhere/saqlume';
+    final window = '${home.path}/Applications/saqlume/saqlume';
+    late final LinuxHost linux;
+    linux = NativeControl.linux = LinuxHost(
+      places: Places.of(
+        environment: environment,
+        system: PlacesSystem.linux,
+        placesJson: '',
+        uid: 1000,
+      ),
+      environment: environment,
+      memory: WindowMemoryFile('${home.path}/window.json'),
+      windowProgram: window,
+      run: (program, arguments) async {
+        final answer = switch (arguments.first) {
+          'status' => {'state': 'running', 'window': window},
+          'uninstall' => {'result': 'uninstalled', 'data': linux.places.data},
+          _ => <String, Object?>{},
+        };
+        return ProcessResult(1, 0, jsonEncode(answer), '');
+      },
+    );
+    addTearDown(() => NativeControl.linux = null);
+    linux.removedData = other;
+    File(linux.bundledHelper)
+      ..createSync(recursive: true)
+      ..writeAsStringSync('elf');
+    for (final folder in [linux.places.data, other]) {
+      File('$folder/places.json').createSync(recursive: true);
+    }
+    helper.reply('prepare_uninstall', {
+      'integrations': ['telegram'],
+      'data_directory_basename': 'saqlume',
+      'data_directory': linux.places.data,
+      'service_management_owned_by_ui': true,
+    });
+    helper.reply('remove_integrations', <String, Object?>{});
+    final controller = await openSettings(tester);
+    controller.beforeLocalDataGoes(() async {});
+
+    await reveal(tester, find.text('Remove saqlume from this computer'));
+    await tester.tap(find.text('Remove saqlume from this computer'));
+    await tester.pumpAndSettle();
+    expect(find.text('~/elsewhere/saqlume'), findsOneWidget);
+    await tester.tap(find.text('Move local data to the Trash'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    await helper.breakConnection();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+
+    expect(Directory(other).existsSync(), isFalse);
+    expect(Directory(linux.places.data).existsSync(), isFalse);
+  });
+
+  /// One folder, the window's and the helper's: the dialog is as it was.
+  testWidgets('on Linux a helper with the window\'s data folder adds no '
+      'line', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    final home = Directory.systemTemp.createTempSync('settings_linux');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final environment = {'HOME': home.path};
+    final linux = NativeControl.linux = LinuxHost(
+      places: Places.of(
+        environment: environment,
+        system: PlacesSystem.linux,
+        placesJson: '',
+        uid: 1000,
+      ),
+      environment: environment,
+      memory: WindowMemoryFile('${home.path}/window.json'),
+      windowProgram: '${home.path}/bundle/saqlume',
+      run: (_, _) async => ProcessResult(1, 0, '{}', ''),
+    );
+    addTearDown(() => NativeControl.linux = null);
+    helper.reply('prepare_uninstall', {
+      'integrations': ['telegram'],
+      'data_directory_basename': 'saqlume',
+      'data_directory': linux.places.data,
+      'service_management_owned_by_ui': true,
+    });
+    await openSettings(tester);
+
+    await reveal(tester, find.text('Remove saqlume from this computer'));
+    await tester.tap(find.text('Remove saqlume from this computer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Move local data to the Trash'), findsOneWidget);
+    expect(find.text('~/.local/share/saqlume'), findsOneWidget);
+    final lines = tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byType(CheckboxListTile),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((text) => text.data)
+        .where((data) => data != null && data.startsWith('~/'));
+    expect(lines, ['~/.local/share/saqlume']);
+  });
+
   /// Linux: the token's word comes with remove_integrations; the uninstall
   /// after it reads the channel already off and says none (review of task
   /// 111, finding 4).

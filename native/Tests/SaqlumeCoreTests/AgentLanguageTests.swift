@@ -259,6 +259,7 @@ final class AgentLanguageTests: XCTestCase {
             let notices = [
                 AgentNotices.summaryReminder(in: language),
                 AgentNotices.summaryDue(in: language),
+                AgentNotices.feedDue([.words, .answer("task 1")], answered: true, in: language),
                 AgentNotices.summaryDueAfterNotice(in: language),
                 AgentNotices.summaryDueWithAnswer(in: language),
                 AgentNotices.languageDrift(in: language),

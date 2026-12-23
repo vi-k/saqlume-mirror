@@ -3206,9 +3206,38 @@ void main() {
       );
       expect(
         en.trackerToldComment('release', 4, '0.6'),
-        'The owner commented on release 4 “0.6”. Read it with '
-        'describe_tracker, release 4.',
+        'The owner wrote to you from the feed of release 4 “0.6”. Read it '
+        'with describe_tracker, release 4, and answer in that feed with '
+        'post_task.',
       );
+    });
+
+    test('a changed comment is told to the session that has it to answer, '
+        'typed or left to the helper (task 447)', () async {
+      final console = FakeSessionInput();
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}));
+      TrackerEditEntry edit({required bool sent}) => TrackerEditEntry(
+        ref: const TrackerNumber(2),
+        entry: 3,
+        at: '2026-12-22 17:20',
+        author: 'owner',
+        text: 'On Thursday',
+        sent: sent,
+      );
+
+      await book.change(project, edit(sent: false), words: en);
+      expect(console.sent, isEmpty, reason: 'nobody waits to answer it');
+      expect(lastChange(), isNot(contains('delivered')));
+      await book.change(project, edit(sent: true), words: en);
+      expect(console.sent, [
+        told(en.trackerToldCommentChanged('task', 2, 'Pay')),
+      ]);
+      expect(lastChange(), isNot(contains('delivered')));
+      // Not typed, the helper is told to leave its note.
+      await book.change(project, edit(sent: true));
+      expect(lastChange()['delivered'], isFalse);
     });
 
     test('a second change to a holder whose words are not typed yet goes as '
@@ -3778,7 +3807,7 @@ void main() {
 
         expect(own.sent, hasLength(2));
         expect(own.sent.first, contains('[event 2-1]'));
-        expect(own.sent.last, contains('commented on task 2'));
+        expect(own.sent.last, contains('wrote to you from the feed of task 2'));
         expect(resumed.sent, isEmpty);
         expect(resumed.putIn, isEmpty);
       });

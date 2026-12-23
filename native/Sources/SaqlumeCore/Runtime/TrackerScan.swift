@@ -340,7 +340,7 @@ enum TrackerScan {
             epic: epic, title: doc.title ?? fallbackTitle,
             status: other ? nil : doc.status,
             order: doc.order ?? number * 1024, created: doc.created, closed: doc.closed,
-            entries: doc.entries.count, images: images, headerBroken: doc.headerBroken,
+            entries: doc.entries.count - doc.typed.count, images: images, headerBroken: doc.headerBroken,
             duplicate: false, session: doc.session, mode: doc.mode,
             tags: other ? [] : doc.tags, type: other ? nil : doc.taskType,
             stage: isRoutine ? nil : doc.stage, entered: isRoutine ? [] : doc.entered,

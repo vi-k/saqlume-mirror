@@ -3143,15 +3143,18 @@ void main() {
       final byDay = WindowLayout.initial
           .withTrackerRowOrder('/a', 'day')
           .withTrackerRowOrder('/a@archive', 'linkedin-day')
+          .withTrackerRowOrder('/a@working', 'linkedin-day')
           .withTrackerRowOrder('/b', 'day');
       expect(byDay.trackerRowOrder, {
         '/a': 'day',
         '/a@archive': 'linkedin-day',
+        '/a@working': 'linkedin-day',
         '/b': 'day',
       });
       expect(byDay.withTrackerRowOrder('/b', null).trackerRowOrder, {
         '/a': 'day',
         '/a@archive': 'linkedin-day',
+        '/a@working': 'linkedin-day',
       });
       for (final next in [
         byDay,
@@ -3168,6 +3171,7 @@ void main() {
         expect(WindowLayout.decode(next.encode())!.trackerRowOrder, {
           '/a': 'day',
           '/a@archive': 'linkedin-day',
+          '/a@working': 'linkedin-day',
           '/b': 'day',
         });
       }

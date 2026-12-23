@@ -106,6 +106,11 @@ token out of KWallet, the helper's service, the autostart entry and the menu
 entry, and moves the data to the Trash if you ask for it. If KWallet is locked
 or missing, saqlume says what is left and how to remove it.
 
+A helper you installed with another `XDG_DATA_HOME` than the window's is
+removed too: saqlume finds it by its service. Its data folder is named in the
+dialog under the window's and goes to the Trash with it. A folder on another
+disk than your Trash is not moved: saqlume names it and leaves the window open.
+
 The program folder stays where you put it: delete `~/Applications/saqlume`
 yourself.
 

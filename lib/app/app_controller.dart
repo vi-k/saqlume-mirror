@@ -9,6 +9,7 @@ import '../agents/desk/privacy_prompt.dart';
 import '../agents/desk/run_book.dart';
 import '../console/claude_theme.dart';
 import '../console/console_launch.dart';
+import '../console/console_link.dart' show homeAsTilde;
 import '../console/terminal_row.dart';
 import '../core/ipc/helper_client.dart';
 import '../core/ipc/protocol_codec.dart';
@@ -4749,26 +4750,45 @@ final class AppController extends ChangeNotifier {
 
   /// Moves the data directory to the Trash. The host refuses while the helper
   /// is still answering, so this belongs after a shutdown, not before it.
-  Future<bool> trashLocalData() => _command(_native.trashLocalData);
+  /// [extra]: the helper's data folders its plan named, on Linux (task 431).
+  Future<bool> trashLocalData({List<String> extra = const []}) =>
+      _command(() => _native.trashLocalData(extra: extra));
 
   /// What the window lets go of before the data directory goes: whatever of
   /// it writes there. Set by the window as it comes up.
   Future<void> Function()? _letGoOfLocalData;
 
-  /// [letGo] is what the window does before its data goes to the Trash.
-  void beforeLocalDataGoes(Future<void> Function() letGo) =>
-      _letGoOfLocalData = letGo;
+  /// What the window takes back when the data stayed after it let go.
+  void Function()? _localDataKept;
+
+  /// [letGo] is what the window does before its data goes to the Trash,
+  /// [kept] what it does when the data stayed all the same.
+  void beforeLocalDataGoes(
+    Future<void> Function() letGo, {
+    void Function()? kept,
+  }) {
+    _letGoOfLocalData = letGo;
+    _localDataKept = kept;
+  }
 
   /// The data directory to the Trash, and the app quits: the window first
   /// lets go of its terminals and its world, which write there, and once the
   /// data is gone nothing is left to come back to. False, with the app
-  /// staying, when the host refused to move the data.
+  /// staying, when the host refused to move the data: before the window lets
+  /// go when it can tell, a folder on another file system than the Trash
+  /// (task 431), and the window writing its drafts again when it could not.
   ///
   /// The owner's word of 2026-11-01: the terminals close first, then the
   /// window.
-  Future<bool> trashLocalDataAndQuit() async {
+  Future<bool> trashLocalDataAndQuit({List<String> extra = const []}) async {
+    if (!await _command(() => _native.checkLocalData(extra: extra))) {
+      return false;
+    }
     await _letGoOfLocalData?.call();
-    if (!await trashLocalData()) return false;
+    if (!await trashLocalData(extra: extra)) {
+      _localDataKept?.call();
+      return false;
+    }
     await _attempt(_native.quit);
     return true;
   }
@@ -6228,6 +6248,24 @@ final class AppController extends ChangeNotifier {
       // removal gets what to do (task 429).
       HelperCommandFailed(command: 'install', :final reason) =>
         words.failureHelperInstallFailed(reason ?? '—'),
+      // Stopped halfway, the service already off: the next removal would not
+      // find the installation, so the owner is told where it stayed (task
+      // 431).
+      HelperCommandFailed(command: 'uninstall', :final reason, :final path?) =>
+        words.failureHelperUninstallFailedAt(
+          reason ?? '—',
+          homeAsTilde(path, NativeControl.linux?.environment['HOME'] ?? ''),
+        ),
+      LocalDataNotTrashed(:final paths) => words.failureTrashFailedAt(
+        paths
+            .map(
+              (path) => homeAsTilde(
+                path,
+                NativeControl.linux?.environment['HOME'] ?? '',
+              ),
+            )
+            .join(', '),
+      ),
       HelperCommandFailed(:final command, :final reason) =>
         words.failureHelperCommandFailed(command, reason ?? '—'),
       // The host says what it could not do in the language it was written in;

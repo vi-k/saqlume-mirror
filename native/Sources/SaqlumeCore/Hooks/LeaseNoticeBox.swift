@@ -43,6 +43,11 @@ public struct LeaseNoticeBox: Sendable {
     /// message and gone with the session's next suggestions.
     public static let summaryDueFolder = "summary-due"
 
+    /// The folder of what a session owes the tracker's feeds at the end of
+    /// its turn (`FeedDue`, task 447): a notice a debt, left as the owner's
+    /// words reach the session and gone as it writes.
+    public static let feedDueFolder = "feed-due"
+
     /// The folder of the writing systems of the owner's last messages
     /// (`WritingScript`): one word a session, left at the owner's message and
     /// read, not taken, at the end of each of the session's turns

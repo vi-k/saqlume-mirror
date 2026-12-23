@@ -3,6 +3,31 @@ import XCTest
 @testable import SaqlumeCore
 
 final class TrackerFormatTests: XCTestCase {
+    /// Task 447: the owner's words the feed does not show, and those sent to
+    /// a session, by place; one is not both, and only what was sent is seen.
+    func testThePlacesOfTheOwnersWordsToTheSession() {
+        let entries = (0..<4).map { "\n## 2026-12-23 10:0\($0) · owner\n\nслово \($0)\n" }.joined()
+        func doc(_ keys: String) -> TrackerDocument {
+            TrackerFormat.parse("---\ntitle: Лента\nstatus: working\n\(keys)---\n\(entries)")
+        }
+        var words = doc("typed: 0,2,9,x\nsent: 1, 2, 3\nseen: 0,3\n")
+        XCTAssertEqual(words.entries.count, 4)
+        XCTAssertEqual(words.typed, [0, 2])
+        XCTAssertEqual(words.sent, [1, 3])
+        XCTAssertEqual(words.seen, [3])
+
+        // Only what was sent is answered; the last answered takes the keys.
+        words.answer([0, 3])
+        XCTAssertEqual([words.typed, words.sent, words.seen], [[0, 2, 3], [1], []])
+        words.answer([1])
+        XCTAssertEqual(words.typed, [0, 1, 2, 3])
+        XCTAssertFalse(words.header.contains { ["sent", "seen"].contains($0.key) })
+
+        var back = doc("sent: 1\nseen: 1\n")
+        back.unsend()
+        XCTAssertEqual([back.typed, back.sent, back.seen], [[], [], []])
+    }
+
     private let sample = """
         ---
         title: Лента: картинки

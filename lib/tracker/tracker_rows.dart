@@ -67,13 +67,14 @@ enum TrackerRowsView {
   /// The open releases, each a section of its heading alone.
   releases;
 
-  /// The block of the tracker these rows stand in by the tasks' status; none
-  /// for In progress and the releases.
+  /// The block of the tracker these rows stand in, whose filter and order
+  /// they take; none for the releases.
   TrackerShelf? get shelf => switch (this) {
     backlog => TrackerShelf.backlog,
     deferred => TrackerShelf.deferred,
     archive => TrackerShelf.archive,
-    working || releases => null,
+    working => TrackerShelf.working,
+    releases => null,
   };
 
   /// The block of the panel the rows stand in, on whose ground in its
@@ -91,6 +92,7 @@ enum TrackerRowsView {
     TrackerShelf.backlog => backlog,
     TrackerShelf.deferred => deferred,
     TrackerShelf.archive => archive,
+    TrackerShelf.working => working,
   };
 }
 
@@ -2109,25 +2111,26 @@ class _TrackerRowsState extends State<TrackerRows>
   static String _prefix(String kind, TrackerRowsView view) =>
       view == TrackerRowsView.backlog ? '$kind:' : '$kind@${view.name}:';
 
-  /// The block these rows stand in by the tasks' status, the Backlog for
-  /// In progress and the releases, whose rows have no filter.
+  /// The block these rows stand in ([TrackerRowsView.shelf]), the Backlog
+  /// for the releases, whose rows have no filter.
   TrackerShelf get _shelf => widget.view.shelf ?? TrackerShelf.backlog;
 
   @override
   TrackerShelf? get _drawnIn => widget.view.shelf;
 
-  /// The key the folds and kinds of [_shelf]'s block of [project] are kept
-  /// by ([TrackerShelf.keyOf]).
-  String _block(String project) => _shelf.keyOf(project);
+  /// The key the folds of the epics in this block of [project] are kept by
+  /// ([TrackerShelf.keyOf]): In progress shares the Backlog's (task 168).
+  String _block(String project) =>
+      (_shelf == TrackerShelf.working ? TrackerShelf.backlog : _shelf).keyOf(
+        project,
+      );
 
   /// The key the folds of the groups of an epic's tasks in this block of
-  /// [project] are kept by: the Backlog's for its own, and one of In
-  /// progress for its own, which [_block] would share with the Backlog
+  /// [project] are kept by: In progress has its own, though its epics fold
+  /// with the Backlog's ([_block])
   /// («Свёртку каждой группы окно помнит отдельно для каждого эпика
   /// и блока», the requirements of task 245).
-  String _groupBlock(String project) => widget.view == TrackerRowsView.working
-      ? '$project@${TrackerRowsView.working.name}'
-      : _block(project);
+  String _groupBlock(String project) => _shelf.keyOf(project);
 
   String get _cardPrefix => _prefix('tracker', widget.view);
   String get _epicCardPrefix => _prefix('tracker-epic', widget.view);
@@ -2515,8 +2518,9 @@ class _TrackerRowsState extends State<TrackerRows>
     ];
   }
 
-  /// The rows of the In progress block ([trackerWorkingPlaces]), those
-  /// waiting for the owner first: a task's row, a release's heading, and an
+  /// The rows of the In progress block ([trackerWorkingPlaces]) under its
+  /// filter and in its order (task 448), by number those waiting for the
+  /// owner first: a task's row, a release's heading, and an
   /// epic's section as the Backlog's: its heading folds as there, the fold
   /// kept with the Backlog's (task 168), and under it its tasks by group,
   /// each folding under its own row ([TrackerGroupFoldEntry], task 245).
@@ -2533,6 +2537,14 @@ class _TrackerRowsState extends State<TrackerRows>
           archive: widget.book.archive(widget.project)?.rows ?? const [],
           folds: folds,
           here: _shownHere(list.project),
+          filter: trackerFilterOf(
+            widget.window.layout,
+            widget.book,
+            list,
+            shelf: _shelf,
+          ),
+          order: trackerRowOrderOf(widget.window.layout, list.project, _shelf),
+          today: clock.now(),
         );
     final folds = _epicFolds(list.project);
     final shown = places(folds);

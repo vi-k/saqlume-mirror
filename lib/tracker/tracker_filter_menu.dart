@@ -21,13 +21,15 @@ import 'tracker_rows.dart' show trackerRowOrderOf;
 /// the block's tasks it holds ([trackerPeriodCounts]), none in the Archive:
 /// one field's group under its name in the menu itself, two and more each
 /// its own submenu by its name, «и воронка не растёт на пять галочек на
-/// поле». A field's key that no type has now keeps its group, by its key,
-/// while it hides a period. A press ticks or unticks and leaves the menu
+/// поле». A field no task of the block has now keeps its group while it
+/// hides a period ([_withChosen]). In progress has the periods alone (task
+/// 448). A press ticks or unticks and leaves the menu
 /// open, so that several are ticked at once.
 /// The kinds are the window's to keep ([WindowController]), the tags the
 /// book's till the window quits ([TrackerBook.setTags]). The funnel is lit
 /// while the menu hides a task; the words searched are the search line's to
-/// show.
+/// show. With [hidden] the sign carries how many tasks the filter hides, the
+/// words in its tooltip: In progress's heading has no room for them.
 class TrackerFilterMenu extends StatelessWidget {
   const TrackerFilterMenu({
     super.key,
@@ -37,6 +39,8 @@ class TrackerFilterMenu extends StatelessWidget {
     required this.filter,
     required this.window,
     required this.book,
+    this.waits,
+    this.hidden = 0,
     this.onOpen,
   });
 
@@ -47,8 +51,25 @@ class TrackerFilterMenu extends StatelessWidget {
   final WindowController window;
   final TrackerBook book;
 
+  /// Which tasks In progress holds as waiting for the owner.
+  final TrackerWaits? waits;
+
+  /// How many tasks the filter hides, when the sign is to say it.
+  final int hidden;
+
   /// The menu opens: a card beside the panel closes.
   final VoidCallback? onOpen;
+
+  /// Whether In progress has the funnel: with no kinds and no tags, only
+  /// while its tasks have a date field or it hides a period.
+  static bool showsInProgress(
+    TrackerList list,
+    List<TrackerArchiveRow> archive,
+    TrackerFilter filter, {
+    required TrackerWaits waits,
+  }) =>
+      lit(filter) ||
+      _dateFields(list, archive, TrackerShelf.working, waits).isNotEmpty;
 
   /// Whether the menu hides a task.
   static bool lit(TrackerFilter filter) =>
@@ -93,8 +114,9 @@ class TrackerFilterMenu extends StatelessWidget {
       onPressed: onPressed,
       child: Text(label),
     );
+    final daysOnly = shelf == TrackerShelf.working;
     final ticked = {for (final tag in filter.tags) tag.toLowerCase()};
-    final tags = [...trackerTagCounts(list, archive, shelf)];
+    final tags = [if (!daysOnly) ...trackerTagCounts(list, archive, shelf)];
     // A tag ticked that no task of the block carries stays, to be unticked.
     for (final tag in filter.tags) {
       if (!tags.any((shown) => shown.$1.toLowerCase() == tag.toLowerCase())) {
@@ -106,25 +128,23 @@ class TrackerFilterMenu extends StatelessWidget {
     // would not come back (task 424).
     final offered = trackerTypeChoices(list.workflow);
     final kinds = <TrackerTypeKey?>[
-      ...offered,
-      for (final type in filter.hiddenTypes)
-        if (type != null && !offered.contains(type)) type,
-      if (filter.hiddenTypes.contains(null) ||
-          trackerTypelessAmong(list, archive, shelf))
-        null,
+      if (!daysOnly) ...[
+        ...offered,
+        for (final type in filter.hiddenTypes)
+          if (type != null && !offered.contains(type)) type,
+        if (filter.hiddenTypes.contains(null) ||
+            trackerTypelessAmong(list, archive, shelf))
+          null,
+      ],
     ];
     // The Archive has no periods ([trackerPeriodsOf]).
     final fields = shelf == TrackerShelf.archive
         ? const <({String key, String name})>[]
-        : [
-            ...TrackerDateFields.of(list.workflow)
-                .inBlock(trackerTypesAmong(list, archive, shelf)),
-          ];
-    for (final MapEntry(:key, value: hidden) in filter.hiddenPeriods.entries) {
-      if (hidden.isNotEmpty && !fields.any((field) => field.key == key)) {
-        fields.add((key: key, name: key));
-      }
-    }
+        : _withChosen(list, _dateFields(list, archive, shelf, waits), [
+            for (final MapEntry(:key, value: hidden)
+                in filter.hiddenPeriods.entries)
+              if (hidden.isNotEmpty) key,
+          ]);
     Widget period(
       String field,
       TrackerDatePeriod period,
@@ -162,6 +182,7 @@ class TrackerFilterMenu extends StatelessWidget {
         field,
         dates: filter.dates,
         today: filter.today,
+        waits: waits,
       );
       return [
         for (final each in TrackerDatePeriod.values)
@@ -217,7 +238,7 @@ class TrackerFilterMenu extends StatelessWidget {
             ),
         ],
         if (fields case [final field]) ...[
-          panelMenuDivider(theme),
+          if (!daysOnly) panelMenuDivider(theme),
           MenuItemButton(
             key: ValueKey('tracker-filter-periods-${field.key}'),
             style: style,
@@ -226,7 +247,7 @@ class TrackerFilterMenu extends StatelessWidget {
           ),
           ...periods(field.key),
         ] else if (fields.isNotEmpty) ...[
-          panelMenuDivider(theme),
+          if (!daysOnly) panelMenuDivider(theme),
           for (final field in fields)
             SubmenuButton(
               key: ValueKey('tracker-filter-periods-${field.key}'),
@@ -245,7 +266,10 @@ class TrackerFilterMenu extends StatelessWidget {
           size: 12,
           color: lit(filter) ? theme.colorScheme.primary : null,
         ),
-        tooltip: words.trackerFilterTip,
+        count: hidden > 0 ? hidden : null,
+        tooltip: hidden > 0
+            ? '${words.trackerFilterTip} ${words.trackerBlockHidden(hidden)}'
+            : words.trackerFilterTip,
         act: null,
         onPressed: () {
           if (menu.isOpen) return menu.close();
@@ -257,6 +281,35 @@ class TrackerFilterMenu extends StatelessWidget {
   }
 }
 
+/// The date fields of the tasks of [shelf]'s block ([trackerTypesAmong]), by
+/// their keys and names.
+List<({String key, String name})> _dateFields(
+  TrackerList list,
+  List<TrackerArchiveRow> archive,
+  TrackerShelf shelf,
+  TrackerWaits? waits,
+) =>
+    TrackerDateFields.of(list.workflow)
+        .inBlock(trackerTypesAmong(list, archive, shelf, waits: waits));
+
+/// [fields] and after them those of the keys [chosen] they lack, which the
+/// block hides or stands by though none of its tasks has them now: else the
+/// owner could not take the choice back. Each by its name in the project
+/// (task 448), by its key when no type has it.
+List<({String key, String name})> _withChosen(
+  TrackerList list,
+  List<({String key, String name})> fields,
+  Iterable<String> chosen,
+) {
+  final dates = TrackerDateFields.of(list.workflow);
+  return [
+    ...fields,
+    for (final key in chosen)
+      if (!fields.any((field) => field.key == key))
+        (key: key, name: dates.nameOf(key) ?? key),
+  ];
+}
+
 /// The order of the rows of [shelf]'s block of [list] (tasks 136 and 425):
 /// its own button in the heading, before the funnel («надо сделать
 /// отдельную кнопку для сортировки»), whose menu names each order, the one
@@ -264,8 +317,8 @@ class TrackerFilterMenu extends StatelessWidget {
 /// включается», the owner's words of 2026-12-14): by number; in the Archive
 /// by the time closed too; and by each date field of the block's tasks'
 /// types, named as the type file names it ([TrackerDateFields.inBlock]). A
-/// key chosen that no type has now keeps its item, by its key, else the
-/// block would stand by it unseen. A press on one stands the rows so and
+/// field chosen that no task of the block has now keeps its item
+/// ([_withChosen]), else the block would stand by it unseen. A press on one stands the rows so and
 /// closes the menu; the window keeps it ([WindowLayout.trackerRowOrder],
 /// [WindowLayout.trackerArchiveByNumber]). The button is lit while the
 /// order is not the block's usual one, as the funnel is while its choice is
@@ -278,6 +331,7 @@ class TrackerRowOrderButton extends StatelessWidget {
     required this.archive,
     required this.shelf,
     required this.window,
+    this.waits,
     this.onOpen,
   });
 
@@ -286,28 +340,23 @@ class TrackerRowOrderButton extends StatelessWidget {
   final TrackerShelf shelf;
   final WindowController window;
 
+  /// Which tasks In progress holds as waiting for the owner.
+  final TrackerWaits? waits;
+
   /// The menu opens: a card beside the panel closes.
   final VoidCallback? onOpen;
-
-  /// The date fields the menu offers, by their keys and names.
-  static List<({String key, String name})> _fields(
-    TrackerList list,
-    List<TrackerArchiveRow> archive,
-    TrackerShelf shelf,
-  ) =>
-      TrackerDateFields.of(list.workflow)
-          .inBlock(trackerTypesAmong(list, archive, shelf));
 
   /// Whether [shelf]'s block of [list] has the button.
   static bool shows(
     WindowLayout layout,
     TrackerList list,
     List<TrackerArchiveRow> archive,
-    TrackerShelf shelf,
-  ) =>
+    TrackerShelf shelf, {
+    TrackerWaits? waits,
+  }) =>
       shelf == TrackerShelf.archive ||
       layout.trackerRowOrder.containsKey(shelf.keyOf(list.project)) ||
-      _fields(list, archive, shelf).isNotEmpty;
+      _dateFields(list, archive, shelf, waits).isNotEmpty;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
@@ -321,11 +370,11 @@ class TrackerRowOrderButton extends StatelessWidget {
       final project = list.project;
       final block = shelf.keyOf(project);
       final archived = shelf == TrackerShelf.archive;
-      final fields = _fields(list, archive, shelf);
-      if (order case TrackerRowOrderByDay(:final key)
-          when !fields.any((field) => field.key == key)) {
-        fields.add((key: key, name: key));
-      }
+      final fields = _withChosen(
+        list,
+        _dateFields(list, archive, shelf, waits),
+        [if (order case TrackerRowOrderByDay(:final key)) key],
+      );
       final usual = archived
           ? TrackerRowOrder.byClosed
           : TrackerRowOrder.byNumber;

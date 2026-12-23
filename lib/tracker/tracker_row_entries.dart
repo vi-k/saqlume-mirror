@@ -121,24 +121,8 @@ final class TrackerEpicFolds {
 /// shown. A folded group, and the epic folded in [folds], keep the tasks
 /// of [here] alone, the ones whose tab is on screen: «можно показывать
 /// не все задачи свёрнутого списка, а только этот открытый» (the owner);
-/// a folded epic has no rows of the groups.
-List<TrackerRowEntry> trackerEpicInside({
-  required TrackerItem epic,
-  required List<TrackerItem> items,
-  List<TrackerArchiveRow> archived = const [],
-  required TrackerEpicFolds folds,
-  Set<int> here = const {},
-}) => _epicInside(
-  epic: epic,
-  items: items,
-  archived: archived,
-  folds: folds,
-  here: here,
-  byDay: null,
-);
-
-/// [trackerEpicInside], each group by [byDay] when given (task 425), else by
-/// number.
+/// a folded epic has no rows of the groups. Each group stands by [byDay]
+/// when given (task 425), else by number.
 List<TrackerRowEntry> _epicInside({
   required TrackerItem epic,
   required List<TrackerItem> items,
@@ -331,7 +315,7 @@ _ByDay? _byDayOf(
 /// stands in the block of its own state ([trackerEpicShelf]) with all its
 /// tasks, the archived ones of [archive] too; in the Backlog its tasks
 /// stand by group, each folding under a row of its own
-/// ([trackerEpicInside], [folds]). The Deferred has no epic. The Archive
+/// ([_epicInside], [folds]). The Deferred has no epic. The Archive
 /// stands its rows as [order] says ([_archiveEntries]), by the time closed
 /// with none; the other blocks by number with none, or by a day of
 /// [order] from [today], the machine's moment ([TrackerRowOrderByDay]). An
@@ -722,8 +706,9 @@ bool trackerMayGoOn(TrackerItem item) =>
 /// releases waiting at a gate. Those waiting for the owner
 /// ([trackerWaitsForOwner]) first, then the rest, each part by number. The
 /// list cannot say since when one waits: `wait_since` counts the waits.
-/// [waitingOnly], only those waiting. The tracker block's filter is not
-/// this block's: a kind hidden there stands here. [heardLive] says whether
+/// [waitingOnly], only those waiting. No filter is asked: the heading
+/// counts the tasks the block's own hides too ([trackerWorkingPlaces]), and
+/// the tracker block's is not this block's. [heardLive] says whether
 /// the session that heard the owner accept a task lives; so taken without
 /// it.
 List<TrackerItem> trackerWorkingItems(
@@ -753,7 +738,7 @@ List<TrackerItem> trackerWorkingItems(
 /// One place of the In progress block: a task in no epic of the block or a
 /// release at a gate, [entries] empty; or an epic's section, its heading
 /// [item], under it [entries], the rows of its tasks by group as the
-/// Backlog lays them ([trackerEpicInside], task 245).
+/// Backlog lays them ([_epicInside], task 245).
 typedef TrackerWorkingPlace = ({
   TrackerItem item,
   List<TrackerRowEntry> entries,
@@ -765,12 +750,19 @@ typedef TrackerWorkingPlace = ({
 /// ([trackerEpicShelf]) standing, with its tasks or none. A task under way
 /// of an epic in the Backlog stands here alone ([TrackerPlacing.apart]).
 /// The places waiting for the owner ([trackerWaitsForOwner]) go first, a
-/// section waiting with its epic or any task of its; then the rest, each
-/// part by number; in a section its tasks by group, folded as [folds]
-/// says, the tasks of [here] under a fold ([trackerEpicInside]).
+/// section waiting with its epic or any task of its shown; then the rest,
+/// each part by number. By a day of [order] from [today], the machine's
+/// moment when null, all stand together, those waiting not first: «Нет: все
+/// вместе, только по дню» (the owner, task 448); a section by the days of
+/// its live tasks shown, a release with those of no day. In a section its
+/// tasks by group, folded as [folds] says, the tasks of [here] under a fold
+/// ([_epicInside]).
 /// [waitingOnly] keeps those waiting, a section only with its epic or a
-/// task of its waiting, and no closed task. The closed ones of a section
-/// are its closed live tasks and the archived ones of [archive].
+/// task of its waiting, and no closed task. [filter] hides a task waiting as
+/// any other, «Да, как любую другую задачу» (the owner, task 448), but no
+/// release; an epic left with no task while it narrows goes, unless it waits
+/// itself. The closed ones of a section are its closed live tasks and the
+/// archived ones of [archive].
 List<TrackerWorkingPlace> trackerWorkingPlaces(
   TrackerList list, {
   required bool waitingOnly,
@@ -778,7 +770,11 @@ List<TrackerWorkingPlace> trackerWorkingPlaces(
   List<TrackerArchiveRow> archive = const [],
   TrackerEpicFolds folds = const TrackerEpicFolds(),
   Set<int> here = const {},
+  TrackerFilter filter = const TrackerFilter(),
+  TrackerRowOrder? order,
+  DateTime? today,
 }) {
+  final byDay = _byDayOf(order, list, today, down: false);
   bool waits(TrackerItem item) => trackerWaitsForOwner(
     item,
     list.workflow,
@@ -802,12 +798,17 @@ List<TrackerWorkingPlace> trackerWorkingPlaces(
   };
   final inSection = <String, List<TrackerItem>>{};
   final archived = <String, List<TrackerArchiveRow>>{};
-  final places = <({TrackerWorkingPlace place, bool waits})>[];
+  final places =
+      <({TrackerWorkingPlace place, bool waits, TrackerFieldDay? day})>[];
   for (final item in shown) {
-    if (item.isEpic) continue;
+    if (item.isEpic || !item.isRelease && !filter.shows(item)) continue;
     final epic = item.isRelease ? null : sectionOf(item);
     if (epic == null) {
-      places.add((place: (item: item, entries: const []), waits: waits(item)));
+      places.add((
+        place: (item: item, entries: const []),
+        waits: waits(item),
+        day: byDay?.ofItem(item),
+      ));
     } else {
       (inSection[epic.folder] ??= []).add(item);
     }
@@ -821,6 +822,7 @@ List<TrackerWorkingPlace> trackerWorkingPlaces(
       if (row.isEpic || row.isRelease || liveTasks.contains(row.number)) {
         continue;
       }
+      if (!filter.showsArchived(row)) continue;
       final epic = placing.epicOfArchived(row);
       if (epic == null || !epics.containsKey(epic.folder)) continue;
       (archived[epic.folder] ??= []).add(row);
@@ -828,24 +830,34 @@ List<TrackerWorkingPlace> trackerWorkingPlaces(
   }
   for (final epic in epics.values) {
     final tasks = inSection[epic.folder] ?? const <TrackerItem>[];
-    final waiting = waits(epic) || tasks.any(waits);
+    final closed = archived[epic.folder] ?? const <TrackerArchiveRow>[];
+    final itself = waits(epic);
+    final waiting = itself || tasks.any(waits);
     if (waitingOnly && !waiting) continue;
+    if (filter.narrows && !itself && tasks.isEmpty && closed.isEmpty) continue;
     places.add((
       place: (
         item: epic,
-        entries: trackerEpicInside(
+        entries: _epicInside(
           epic: epic,
           items: tasks,
-          archived: archived[epic.folder] ?? const [],
+          archived: closed,
           folds: folds,
           here: here,
+          byDay: byDay,
         ),
       ),
       waits: waiting,
+      day: byDay?.ofEpic(tasks.map(byDay.ofItem)),
     ));
   }
   places.sort((a, b) {
-    if (a.waits != b.waits) return a.waits ? -1 : 1;
+    if (byDay != null) {
+      final days = byDay.days(a.day, b.day);
+      if (days != 0) return days;
+    } else if (a.waits != b.waits) {
+      return a.waits ? -1 : 1;
+    }
     final byNumber = a.place.item.number.compareTo(b.place.item.number);
     return byNumber != 0
         ? byNumber

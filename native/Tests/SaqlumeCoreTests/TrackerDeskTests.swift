@@ -525,7 +525,8 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertEqual(doc.entries.last?.author, "owner")
         XCTAssertEqual(doc.entries.last?.text, "сделай шапку\n")
         XCTAssertEqual(doc.read, doc.entries.count)
-        XCTAssertEqual(index.item(1)?.entries, doc.entries.count)
+        XCTAssertEqual(doc.typed, [doc.entries.count - 1])
+        XCTAssertEqual(index.item(1)?.entries, doc.entries.count - 1, "the feed does not show them")
 
         // A comment the session has not read: it and the words after it wait.
         _ = try await desk.apply(.comment(number: 1, text: "Вопрос", images: []))
@@ -786,6 +787,196 @@ final class TrackerDeskTests: XCTestCase {
         let entry = TrackerFormat.parse(read(file)).entries[1]
         _ = try await desk.apply(.deleteEntry(number: 1, entry: 1, at: entry.at, author: entry.author))
         XCTAssertEqual(TrackerFormat.parse(read(file)).commented, [1])
+    }
+
+    /// Task 447: the owner's words to the session are kept in the feed's
+    /// file and named `typed`; a comment to a live session is `sent` until
+    /// it answers what it read as it stands, and a deletion moves the names.
+    func testTheOwnersWordsToTheSessionAreNamed() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Сдвиг")
+        let file = "1-sdvig/task.md"
+        func doc() -> TrackerDocument { TrackerFormat.parse(read(file)) }
+        func places() -> [[Int]] { [doc().typed, doc().sent, doc().seen] }
+        let to = TrackerSentTo()
+
+        // Nobody at work: a comment like any other.
+        _ = try await desk.apply(.comment(number: 1, text: "Без сессии", images: [], to: to))
+        XCTAssertEqual(places(), [[], [], []])
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
+        let first = doc().entries.count
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "из консоли"))
+        _ = try await desk.apply(.comment(number: 1, text: "из ленты", images: [], to: to))
+        XCTAssertEqual(places(), [[first], [first + 1], []])
+        let listed = await desk.index().item(1)
+        XCTAssertEqual(listed?.entries, first + 1, "the words to the session are not counted")
+
+        // Another session's reading is not the one it was sent to.
+        _ = try await desk.apply(.markRead(number: 1, entries: 99))
+        _ = try await desk.apply(.post(number: 1, by: agent, text: "О другом."))
+        XCTAssertEqual(places(), [[first], [first + 1], []])
+
+        // Read, then changed: the answer was to what it said before.
+        _ = try await desk.apply(.markRead(number: 1, entries: 99, addressee: true))
+        XCTAssertEqual(doc().seen, [first + 1])
+        let sent = doc().entries[first + 1]
+        _ = try await desk.apply(.editEntry(
+            number: 1, entry: first + 1, at: sent.at, author: "owner", text: "иначе", keep: [], images: []))
+        XCTAssertEqual(places(), [[first], [first + 1], []])
+        _ = try await desk.apply(.post(number: 1, by: agent, text: "По-старому."))
+        XCTAssertEqual(doc().sent, [first + 1])
+
+        // The place moves with a deletion before it, and the answer hides it.
+        _ = try await desk.apply(.markRead(number: 1, entries: 99, addressee: true))
+        let gone = doc().entries[1]
+        _ = try await desk.apply(.deleteEntry(number: 1, entry: 1, at: gone.at, author: gone.author))
+        XCTAssertEqual(places(), [[first - 1], [first], [first]])
+        _ = try await desk.apply(.post(number: 1, by: agent, text: "Чужая.", foreign: true))
+        XCTAssertEqual(doc().sent, [first], "another session answers nothing")
+        _ = try await desk.apply(.post(number: 1, by: agent, text: "Сделал."))
+        XCTAssertEqual(places(), [[first - 1, first], [], []])
+    }
+
+    /// Task 447: what the session did not answer is a comment again once
+    /// another holds the item, or nobody; the words to it stay its.
+    func testWhatWasSentGoesBackIntoTheFeedWithItsSession() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Смена")
+        let file = "1-smena/task.md"
+        func doc() -> TrackerDocument { TrackerFormat.parse(read(file)) }
+        func hold(_ by: TrackerAgent) async throws {
+            _ = try await desk.apply(.agentStatus(number: 1, by: by, status: .working, slug: nil, expecting: nil))
+        }
+        try await hold(agent)
+        _ = try await desk.apply(.comment(number: 1, text: "раз", images: [], to: TrackerSentTo()))
+        let place = doc().entries.count - 1
+        _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude next"))
+        XCTAssertEqual(doc().sent, [place], "the same session under another id")
+        _ = try await desk.apply(.setStatus(number: 1, status: .open, seen: nil, workflow: nil))
+        XCTAssertEqual([doc().typed, doc().sent], [[], []])
+        XCTAssertEqual(doc().entries[place].text, "раз\n")
+    }
+
+    /// Task 447: a comment the session answered while the owner was changing
+    /// it goes to the session again, changed; with none live it is a comment
+    /// in the feed. The same words saved again change nothing (codex review,
+    /// round 1, finding 1).
+    func testACommentChangedAfterItsAnswerIsSentAgain() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Правка")
+        let file = "1-pravka/task.md"
+        func doc() -> TrackerDocument { TrackerFormat.parse(read(file)) }
+        func places() -> [[Int]] { [doc().typed, doc().sent, doc().seen] }
+        _ = try await desk.apply(.agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.comment(number: 1, text: "в пятницу", images: [], to: TrackerSentTo()))
+        let place = doc().entries.count - 1, at = doc().entries[place].at
+        func change(_ text: String, to: TrackerSentTo?) async throws {
+            _ = try await desk.apply(.editEntry(
+                number: 1, entry: place, at: at, author: "owner", text: text, keep: [], images: [], to: to))
+        }
+        func answered() async throws {
+            _ = try await desk.apply(.markRead(number: 1, entries: 99, addressee: true))
+            _ = try await desk.apply(.post(number: 1, by: agent, text: "Хорошо."))
+            XCTAssertEqual(places(), [[place], [], []])
+        }
+        try await answered()
+        try await change("в пятницу", to: TrackerSentTo())
+        XCTAssertEqual(places(), [[place], [], []], "nothing changed")
+        XCTAssertEqual(doc().edited, [], "nor to be read again")
+        try await change("в четверг", to: TrackerSentTo())
+        XCTAssertEqual(places(), [[], [place], []])
+        XCTAssertEqual(doc().edited, [place])
+
+        try await answered()
+        try await change("в среду", to: nil)
+        XCTAssertEqual(places(), [[], [], []], "nobody to send it to")
+        XCTAssertEqual(doc().entries[place].text, "в среду\n")
+    }
+
+    /// Task 447: an epic's lead who takes a task none held takes what the
+    /// owner sent it there; another session does not (codex review, round 1,
+    /// finding 6).
+    func testTheLeadTakesWhatWasSentToItWithTheTask() async throws {
+        let desk = try await createdDesk()
+        _ = try await desk.apply(.addEpic(title: "Эпик", after: nil))
+        try await addTask(desk, "Своя", epic: 1)
+        try await addTask(desk, "Чужая", epic: 1)
+        func doc(_ file: String) -> TrackerDocument { TrackerFormat.parse(read(file)) }
+        func hold(_ number: Int, _ by: TrackerAgent) async throws {
+            _ = try await desk.apply(.agentStatus(number: number, by: by, status: .working, slug: nil, expecting: nil))
+        }
+        try await hold(1, agent)
+        for number in [2, 3] {
+            _ = try await desk.apply(.comment(number: number, text: "когда?", images: [], to: TrackerSentTo()))
+            _ = try await desk.apply(.markRead(number: number, entries: 99, addressee: true))
+        }
+        let (own, other) = try await (folder(2, desk), folder(3, desk))
+        let place = doc(own).entries.count - 1
+        XCTAssertEqual([doc(own).sent, doc(own).seen], [[place], [place]])
+
+        try await hold(2, agent)
+        XCTAssertEqual([doc(own).sent, doc(own).seen], [[place], [place]])
+        _ = try await desk.apply(.post(number: 2, by: agent, text: "Завтра."))
+        XCTAssertEqual([doc(own).typed, doc(own).sent], [[place], []])
+
+        try await hold(3, TrackerAgent(holder: "claude other", author: "session other"))
+        XCTAssertEqual([doc(other).typed, doc(other).sent, doc(other).seen], [[], [], []])
+    }
+
+    /// Task 447: what a holder read and left unanswered is not the lead's
+    /// who takes the task after it: the lead's first entry there answers it
+    /// not (codex review, round 2, finding 1).
+    func testTheLeadDoesNotTakeWhatWasSentToAHolderGone() async throws {
+        let gone = TrackerAgent(holder: "claude gone", author: "session gone")
+        let clock = self.clock
+        let desk = TrackerDesk(
+            project: project, clock: { clock.now }, zone: zone, isLive: { $0 != "claude gone" })
+        _ = try await desk.apply(.create)
+        _ = try await desk.apply(.addEpic(title: "Эпик", after: nil))
+        try await addTask(desk, "Чужая", epic: 1)
+        func hold(_ number: Int, _ by: TrackerAgent, expecting: TrackerHeld? = nil) async throws {
+            _ = try await desk.apply(
+                .agentStatus(number: number, by: by, status: .working, slug: nil, expecting: expecting))
+        }
+        try await hold(1, agent)
+        try await hold(2, gone)
+        // Sent while the holder was live, as the window said it.
+        _ = try await desk.apply(.comment(
+            number: 2, text: "когда?", images: [],
+            to: TrackerSentTo(typing: LiveHelperDaemon.trackerHolder("claude gone"))))
+        _ = try await desk.apply(.markRead(number: 2, entries: 99, addressee: true))
+        let file = try await folder(2, desk)
+        func doc() -> TrackerDocument { TrackerFormat.parse(read(file)) }
+        XCTAssertEqual(doc().seen, [doc().entries.count - 1])
+
+        try await hold(2, agent, expecting: TrackerHeld(id: "claude gone"))
+        _ = try await desk.apply(.post(number: 2, by: agent, text: "Взяла."))
+        XCTAssertEqual([doc().typed, doc().sent, doc().seen], [[], [], []])
+    }
+
+    /// The task file of item `number`, under the tracker.
+    private func folder(_ number: Int, _ desk: TrackerDesk) async throws -> String {
+        let item = await desk.index().item(number)
+        return try XCTUnwrap(item).folder + "/task.md"
+    }
+
+    /// Task 447: a line of the tracker saying what the owner's words decided
+    /// answers the one it quotes, whole, and no other.
+    func testTheLineTheWordsDecidedAnswersThem() {
+        func file(_ said: String) -> String {
+            "---\ntitle: Л\nstatus: working\nsent: 0,1\nseen: 0\n---\n"
+                + "\n## 2026-12-23 10:00 · owner\n\n#1 план\nпринимаю\n"
+                + "\n## 2026-12-23 10:01 · owner\n\nпринимаю\n"
+                + "\n## 2026-12-23 10:02 · note\n\nstage plan accepted by a on the owner's word: \(said)\n"
+        }
+        func places(_ said: String) -> [[Int]] {
+            let doc = TrackerFormat.parse(TrackerDesk.answeringByWord(file(said)))
+            return [doc.typed, doc.sent, doc.seen]
+        }
+        XCTAssertEqual(places("#1 план принимаю"), [[0], [1], []])
+        XCTAssertEqual(places("да: принимаю"), [[], [0, 1], [0]])
+        XCTAssertEqual(places("принимаю"), [[1], [0], [0]])
     }
 
     /// Task 252: another session's entry is named in `foreign`, its own

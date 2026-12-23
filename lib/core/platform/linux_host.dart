@@ -200,13 +200,155 @@ class LinuxHost {
     _trash.move(folder);
   }
 
-  /// The helper's data folder to the Trash, refused while the helper still
-  /// answers, as on the Mac: it would go on writing into the Trash.
-  Future<void> trashLocalData() async {
+  /// The helper's data folders to the Trash, refused while the helper still
+  /// answers, as on the Mac: it would go on writing into the Trash. The
+  /// installation's go first and the window's last; one already gone is
+  /// passed over. [LocalDataNotTrashed] names what stayed: every folder
+  /// when one is no folder to trash, the one the Trash refused and those
+  /// after it when it did (task 431).
+  Future<void> trashLocalData({List<String> extra = const []}) async {
     if (await (helperAnswers?.call() ?? Future.value(false))) {
       throw FileSystemException('the helper is running', places.data);
     }
-    _trash.move(places.data);
+    final (:taken, :left) = localDataFolders(extra: extra);
+    final order = taken.reversed.toList();
+    final refused = [
+      ...left,
+      for (final path in order)
+        if (!_trashableFolder(path)) path,
+    ];
+    if (refused.isNotEmpty) throw LocalDataNotTrashed(refused);
+    for (var at = 0; at < order.length; at++) {
+      if (!_present(order[at])) continue;
+      try {
+        _trash.move(order[at]);
+      } on FileSystemException {
+        throw LocalDataNotTrashed([
+          for (final path in order.skip(at))
+            if (_present(path)) path,
+        ]);
+      }
+    }
+  }
+
+  /// What [trashLocalData] would refuse, asked before the window lets go
+  /// of its files: a folder that is none to trash, or one on another file
+  /// system than the Trash, which takes nothing across. The volumes are
+  /// `stat`'s; when it does not answer the move itself says.
+  Future<void> checkLocalData({List<String> extra = const []}) async {
+    final (:taken, :left) = localDataFolders(extra: extra);
+    final refused = [
+      ...left,
+      for (final path in taken)
+        if (!_trashableFolder(path)) path,
+    ];
+    final present = [
+      for (final path in taken)
+        if (_present(path) && !refused.contains(path)) path,
+    ];
+    if (present.isNotEmpty) {
+      final devices = await _devices([
+        _nearestPresent(_trash.root),
+        ...present,
+      ]);
+      if (devices != null) {
+        for (var at = 0; at < present.length; at++) {
+          if (devices[at + 1] != devices.first) refused.add(present[at]);
+        }
+      }
+    }
+    if (refused.isNotEmpty) throw LocalDataNotTrashed(refused);
+  }
+
+  /// The data folders «move the data to the Trash» takes, the window's
+  /// first: [extra], the folder the helper's plan named, and the one the
+  /// last uninstall named, when another than the window's — a helper set
+  /// up under another `XDG_DATA_HOME` (task 431). A repeat, after links,
+  /// and a folder inside one taken are left out, the taken one carrying
+  /// it; one holding a taken one is [left], as it would carry that.
+  ({List<String> taken, List<String> left}) localDataFolders({
+    List<String> extra = const [],
+  }) {
+    final taken = <String>[];
+    final keys = <String>[];
+    final left = <String>[];
+    bool inside(String inner, String outer) =>
+        inner.startsWith(outer.endsWith('/') ? outer : '$outer/');
+    for (final path in [places.data, ...extra, ?removedData]) {
+      final key = _resolved(path);
+      if (keys.contains(key) || keys.any((outer) => inside(key, outer))) {
+        continue;
+      }
+      if (keys.any((inner) => inside(inner, key))) {
+        left.add(path);
+        continue;
+      }
+      keys.add(key);
+      taken.add(path);
+    }
+    return (taken: taken, left: left);
+  }
+
+  /// A folder the Trash may take as [trashFile] does, and no link: not the
+  /// root, the home folder or one above it, given whole. One that is gone
+  /// passes: there is nothing to take.
+  bool _trashableFolder(String path) {
+    final home = environment['HOME'];
+    if (!path.startsWith('/') ||
+        path == '/' ||
+        path == home ||
+        (home != null && home.startsWith('$path/'))) {
+      return false;
+    }
+    return switch (FileSystemEntity.typeSync(path, followLinks: false)) {
+      FileSystemEntityType.notFound || FileSystemEntityType.directory => true,
+      _ => false,
+    };
+  }
+
+  static bool _present(String path) =>
+      FileSystemEntity.typeSync(path, followLinks: false) !=
+      FileSystemEntityType.notFound;
+
+  /// [path] without links, the part that is not there yet kept as it is.
+  static String _resolved(String path) {
+    if (!path.startsWith('/')) return path;
+    final present = _nearestPresent(path);
+    try {
+      final resolved = Directory(present).resolveSymbolicLinksSync();
+      var rest = path.substring(present.length);
+      if (rest.startsWith('/')) rest = rest.substring(1);
+      if (rest.isEmpty) return resolved;
+      return resolved.endsWith('/') ? '$resolved$rest' : '$resolved/$rest';
+    } on FileSystemException {
+      return path;
+    }
+  }
+
+  /// [path], or the nearest folder above it that is there: the Trash is
+  /// made on its first use.
+  static String _nearestPresent(String path) {
+    var at = path;
+    while (at.length > 1 && !_present(at)) {
+      at = at.substring(0, at.lastIndexOf('/'));
+      if (at.isEmpty) at = '/';
+    }
+    return at;
+  }
+
+  /// The device numbers of [paths], one each, as `stat` says them of what
+  /// they lead to; none when it could not say.
+  Future<List<String>?> _devices(List<String> paths) async {
+    try {
+      // Through links: `$XDG_DATA_HOME` may be one, and the Trash is made
+      // where it leads (review of task 431, finding 3).
+      final result = await _run('stat', ['-L', '-c', '%d', '--', ...paths]);
+      final lines = '${result.stdout}'.trim().split('\n');
+      if (result.exitCode != 0 || lines.length != paths.length) return null;
+      return lines;
+    } on ProcessException {
+      return null;
+    }
   }
 
   // MARK: Memory
@@ -1016,6 +1158,11 @@ class LinuxHost {
   /// What the last `uninstall` left behind for the owner to remove.
   HelperLeftovers? lastLeftovers;
 
+  /// The data folder the last `uninstall` named for its installation,
+  /// another than the window's when that was set up under another
+  /// `XDG_DATA_HOME`: [trashLocalData] takes it too (task 431).
+  String? removedData;
+
   /// How the service stands, asked of this build's program first: `status`
   /// finds the service through systemd, not by this window's
   /// `XDG_DATA_HOME`, so a window started with another one sees a service
@@ -1091,20 +1238,38 @@ class LinuxHost {
     };
   }
 
-  /// Removes the helper with Saqlume, by its installed copy: hooks, the
-  /// Telegram token, the MCP entry and the service; the data stays.
+  /// Removes the helper with Saqlume: hooks, the Telegram token, the MCP
+  /// entry and the service; the data stays. By its installed copy, which
+  /// knows its installation best; when this window's `XDG_DATA_HOME` holds
+  /// none, by this build's program, which finds the installation by the
+  /// service systemd has loaded (task 431).
   Future<NativeServiceStatus> removeHelper() async {
     lastLeftovers = null;
-    if (!File(installedHelper).existsSync()) {
-      return NativeServiceStatus.notRegistered;
-    }
-    final said = await _helper(installedHelper, [
+    removedData = null;
+    final program = [
+      installedHelper,
+      bundledHelper,
+    ].where((path) => File(path).existsSync()).firstOrNull;
+    if (program == null) return NativeServiceStatus.notRegistered;
+    final said = await _helper(program, [
       'uninstall',
       '--json',
     ], patience: const Duration(seconds: 120));
     final result = said?['result'];
     if (result != 'uninstalled' && result != 'not_installed') {
-      throw HelperCommandFailed('uninstall', said?['reason'] as String?);
+      throw HelperCommandFailed(
+        'uninstall',
+        said?['reason'] as String?,
+        path: switch (said?['path']) {
+          final String path when path.startsWith('/') => path,
+          _ => null,
+        },
+      );
+    }
+    if (result == 'uninstalled') {
+      if (said?['data'] case final String data when data.startsWith('/')) {
+        removedData = data;
+      }
     }
     final telegram = said?['telegram_left'];
     final claude = said?['claude_server_left'] == true;
@@ -1155,17 +1320,31 @@ class HelperLeftovers {
   static const claudeRemoval = 'claude mcp remove --scope user saqlume';
 }
 
-/// A helper command that ended without its answer: [reason] is its own word.
+/// A helper command that ended without its answer: [reason] is its own word,
+/// [path] what it was taking away when it stopped.
 class HelperCommandFailed implements Exception {
-  const HelperCommandFailed(this.command, this.reason);
+  const HelperCommandFailed(this.command, this.reason, {this.path});
 
   final String command;
   final String? reason;
+  final String? path;
 
   @override
   String toString() =>
       'saqlume-helper $command did not finish'
-      '${reason == null ? '' : ': $reason'}.';
+      '${reason == null ? '' : ': $reason'}'
+      '${path == null ? '' : ' at $path'}.';
+}
+
+/// The data folders that stayed where they were when «move the data to the
+/// Trash» did not take them all (task 431).
+class LocalDataNotTrashed implements Exception {
+  const LocalDataNotTrashed(this.paths);
+
+  final List<String> paths;
+
+  @override
+  String toString() => 'not moved to the Trash: ${paths.join(', ')}';
 }
 
 /// Whether something answers on the helper's socket at [path] now.

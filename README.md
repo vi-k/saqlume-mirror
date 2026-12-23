@@ -144,23 +144,22 @@ inside `.tracker/`, where a deleted or archived item stays. The folder is yours
 to keep out of a public git repository: the window offers to add it to
 `.gitignore`, and **Untrack** where the project's git has it. Agents read the
 tracker with the `describe_tracker` tool and write to it through saqlume with
-twenty-four more: `post_task` answers in a task's conversation, `take_task`
-and `set_task` take a task up and say it is ready for you to look at,
-`set_stage` moves it from stage to stage, `offer_task` offers you a task for a
-finding beyond the task the agent holds, `set_offer` makes such an offer a task
-for later when you ask for it in words, `ask_owner` asks you a question and
+twenty-four more: `post_task` answers in a task's conversation, `take_task` and
+`set_task` take a task up and say it is ready for you to look at, `set_stage`
+moves it from stage to stage, `offer_task` offers you a task for a finding
+beyond the task the agent holds, `set_offer` makes such an offer a task for
+later when you ask for it in words, `ask_owner` asks you a question and
 `set_question` closes it on your words or takes it back, `add_task` adds a task
 (one put off for later, or one in another project, only on your words, which
 the agent quotes), `add_epic` adds an epic, `add_release` adds a release,
-`move_task` moves a task into an epic or out of one, or into a release or out of
-one, `set_type` sets a task's kind, `set_fields` the values of its fields
-(**A type's fields**, below), `set_request` corrects the
-request of a task or an epic, with a note in its conversation of who changed
-it, why and which words went and came, `put_file` puts a design, plan or report
-into a task's folder, `start_review` has the app review a design or a round of
-review (**Limits of a stage**, below), `post_review` says why the session
-decides a finding otherwise than the judge advised, `take_release` and
-`set_release` lead a release
+`move_task` moves a task into an epic or out of one, or into a release or out
+of one, `set_type` sets a task's kind, `set_fields` the values of its fields
+(**A type's fields**, below), `set_request` corrects the request of a task or
+an epic, with a note in its conversation of who changed it, why and which words
+went and came, `put_file` puts a design, plan or report into a task's folder,
+`start_review` has the app review a design or a round of review (**Limits of a
+stage**, below), `post_review` says why the session decides a finding otherwise
+than the judge advised, `take_release` and `set_release` lead a release
 (**Releases**, below), `finish_run` and `run_routine` end a run of a routine
 and ask for one, and `propose_edit` and `set_edit` propose an edit of a routine
 and decide it on your words (**Routines**, below). A task's tab reads like a
@@ -188,14 +187,20 @@ link to the task, the number alone, and ⌘-click opens it at its place. A task
 that another live session works on is not taken a second time, and `dropped`
 stays yours. So does `done`, except that a task on review you have approved, in
 its conversation or in its session's console, is closed by the session holding
-it or by the lead of its epic. What you wrote in a conversation that no session
-has answered yet, such as a comment made while a session was starting, reaches
-the session that takes the task. A session of saqlume's that holds a task and
-was unloaded still holds it: what you or another session write in its feed
-wakes it unseen, in the background, and its notes are typed in once its prompt
-is up; its ▶ opens it. While the window is closed nothing wakes it, and on
-opening the window wakes every such session at once. One woken is not woken
-again until it reads the task it was woken for.
+it or by the lead of its epic. The feed keeps the story of the task, so what
+you tell a session in its console does not stand there: the session writes a
+short entry where your words changed something. Your words themselves lie
+beside the task as you said them, and **Your words** in the bar shows them
+among the entries. While a live session works on the task, the field at the
+bottom writes to that session and says so. What you send stands in the feed as
+sent to the session until it answers there, and then its answer stays. With no
+live session it is a comment, and it reaches the session that takes the task. A
+session of saqlume's that holds a task and was unloaded still holds it: what
+you or another session write in its feed wakes it unseen, in the background,
+and its notes are typed in once its prompt is up; its ▶ opens it. While the
+window is closed nothing wakes it, and on opening the window wakes every such
+session at once. One woken is not woken again until it reads the task it was
+woken for.
 
 **Saving the tracker.** The tracker's history stays on your Mac until you give
 it a remote. Make an empty **private** repository for it: the tracker holds
@@ -350,26 +355,26 @@ does, the current one's name after them, and **on its own** after that; a
 release shows its count of tasks after its cells. The session holding a task or
 leading an epic is named in its card, not on its row. The + of the Backlog
 makes an open task, the + of the Deferred a deferred one; the Archive has none.
-The funnel in each heading ticks which tasks it shows: by tag, each with its
-count, and by kind. The magnifier opens a line that finds a task by its number
-or the words of its title. While the filter hides tasks the heading says how
-many, and an × in the heading shows them all again. A tag pressed on a row, in
-a card or in a tab keeps only that tag's tasks. The tasks are not dragged: the
-**Epic** line in a task's card and tab moves it into another epic or out of
-any. A task you create scrolls into view; if the filter hides it, a line under
-the heading says so and **Show** brings the usual filter back. Every block
-wears the band and the ground of a section of the Agents panel in the same
-colour. An epic stands in its block as a section inside another there: in the
-block's colour a step on, its ground a step stronger, no line round it; its
-tasks are rows on that ground, one right under another, as sessions in a
-section. A release stands in the **Releases** block the same way. A line round
-anything in the tracker's blocks is the blue frame of where you are. The words
-of a row lean toward the colour of what it stands on, as a row's in a section
-of the Agents panel: its block's colour, its epic's, or, in a release's
-section, that of the **Releases** block. Nothing quiet on a coloured plate
-keeps the grey: the pills **OPEN**, **WAITS**, **DEFERRED** and **CANCELLED**,
-the cards and their buttons lean to the plate's colour too, here, in a task's
-tab and at the top of the Conversation.
+The funnel in the heading of these three ticks which tasks it shows: by tag,
+each with its count, and by kind. The magnifier opens a line that finds a task
+by its number or the words of its title. While the filter hides tasks the
+heading says how many, and an × in the heading shows them all again. A tag
+pressed on a row, in a card or in a tab keeps only that tag's tasks. The tasks
+are not dragged: the **Epic** line in a task's card and tab moves it into
+another epic or out of any. A task you create scrolls into view; if the filter
+hides it, a line under the heading says so and **Show** brings the usual filter
+back. Every block wears the band and the ground of a section of the Agents
+panel in the same colour. An epic stands in its block as a section inside
+another there: in the block's colour a step on, its ground a step stronger, no
+line round it; its tasks are rows on that ground, one right under another, as
+sessions in a section. A release stands in the **Releases** block the same way.
+A line round anything in the tracker's blocks is the blue frame of where you
+are. The words of a row lean toward the colour of what it stands on, as a row's
+in a section of the Agents panel: its block's colour, its epic's, or, in a
+release's section, that of the **Releases** block. Nothing quiet on a coloured
+plate keeps the grey: the pills **OPEN**, **WAITS**, **DEFERRED** and
+**CANCELLED**, the cards and their buttons lean to the plate's colour too,
+here, in a task's tab and at the top of the Conversation.
 
 **A task's page.** A click on a task, an epic or a release in any block, or on
 its banner, opens it at its one place in the centre. One a session in
@@ -747,6 +752,14 @@ its time zone. Date fields of different types with the same key are one field
 for the order and the funnel, named by the first type in the project's list
 that has it. The window remembers each block's order and periods.
 
+By a day, In Progress stands all its tasks together, those waiting for you not
+first; a release waiting at a gate stands with the tasks of no day. **By
+number**, the block's usual order, keeps those waiting first. Its funnel has
+the periods alone, no kinds or tags, and hides a task waiting for you as any
+other, but not an epic or a release that waits itself. The number by the funnel
+says how many tasks it hides; the heading still counts them all and how many
+wait.
+
 A session reads the fields in `describe_tracker`: each type with its fields,
 and each task with the values it has, a value that does not do also under
 `field_problems`. It sets them with `set_fields` on a task that it or no
@@ -843,37 +856,37 @@ they are on again.
 ▶ on an epic starts a session in the project's folder that leads the epic, and
 asks how it works: **With me** (it waits for your word at every gate of the
 workflow, see **Stages** above) or **On its own** (it passes the gates in
-between, and each task's work still waits for you). What you type into the
-lead's console, other than its `/` and `!` commands, goes into the epic's feed
-as your entry, and the lead writes there what it decided or is doing, so the
-epic keeps the story once the session is gone. The epic's ⋯ switches between
-the two and releases the session. **Close the epic** in the same menu waits
-until none of its tasks is open or at work, and closes the tasks still on
-review with the epic. At the epic's Summary your verdict is **Accept** or the
-phrase its lead names ("#12 accept epic"), as on a task: the lead closes the
-epic, its tasks on review with it, and then cleans up after itself and its
-tasks; with no lead live the epic closes at once. The lead's work ends with the epic's close, not
-before: until then it keeps its session and offers you no command that ends or
-clears it. Once the epic is closed, by you or by its lead on
-your verdict, or you press **End the session** in its ⋯, the window waits for
-the lead's turn to be over and tells it to wrap up: to clean up after itself as
-its project's rules say and then call saqlume's `ready_to_end`. Once it has and
-its turn is over, the window ends it. A Claude Code lead is deleted the way the
-red bin on its row deletes it; one whose worktree holds work on no remote is
-unloaded instead, the way the red stop square unloads it. A codex lead loses
-the terminal the window opened for it, and codex unloads the conversation
-itself. A lead that does not say so keeps going: while it wraps up, the ⋯
-offers **End the session now**, which unloads it at once and keeps its
-conversation. A lead already open in the window is opened instead. ▶ on a task
-outside an epic sends it **To the current session** or **To a new session…**,
-which asks how it works, as ▶ on an epic does; the ⋯ of the task's card
-switches between the two, and a task of an epic works the way its epic does. An
-epic or a task outside an epic working on its own says **on its own** on its
-row, after its stages. A session started on a task or an epic is named after
-the project's folder and the number, as `saqlume#12`. What you write in a
-task's or an epic's conversation reaches the session that works on it: typed
-into its console when the window shows it, otherwise as a note the session gets
-before its next command.
+between, and each task's work still waits for you). The lead writes into the
+epic's feed what it decided or is doing, so the epic keeps the story once the
+session is gone. What you type into its console, other than its `/` and `!`
+commands, is kept beside the epic, and **Your words** in the bar shows it. The
+epic's ⋯ switches between the two and releases the session. **Close the epic**
+in the same menu waits until none of its tasks is open or at work, and closes
+the tasks still on review with the epic. At the epic's Summary your verdict is
+**Accept** or the phrase its lead names ("#12 accept epic"), as on a task: the
+lead closes the epic, its tasks on review with it, and then cleans up after
+itself and its tasks; with no lead live the epic closes at once. The lead's
+work ends with the epic's close, not before: until then it keeps its session
+and offers you no command that ends or clears it. Once the epic is closed, by
+you or by its lead on your verdict, or you press **End the session** in its ⋯,
+the window waits for the lead's turn to be over and tells it to wrap up: to
+clean up after itself as its project's rules say and then call saqlume's
+`ready_to_end`. Once it has and its turn is over, the window ends it. A Claude
+Code lead is deleted the way the red bin on its row deletes it; one whose
+worktree holds work on no remote is unloaded instead, the way the red stop
+square unloads it. A codex lead loses the terminal the window opened for it,
+and codex unloads the conversation itself. A lead that does not say so keeps
+going: while it wraps up, the ⋯ offers **End the session now**, which unloads
+it at once and keeps its conversation. A lead already open in the window is
+opened instead. ▶ on a task outside an epic sends it **To the current session**
+or **To a new session…**, which asks how it works, as ▶ on an epic does; the ⋯
+of the task's card switches between the two, and a task of an epic works the
+way its epic does. An epic or a task outside an epic working on its own says
+**on its own** on its row, after its stages. A session started on a task or an
+epic is named after the project's folder and the number, as `saqlume#12`. What
+you write in a task's or an epic's conversation reaches the session that works
+on it: typed into its console when the window shows it, otherwise as a note the
+session gets before its next command.
 
 **Routines.** A routine is a task the tracker runs on a schedule, or once at a
 time you pick: a look at the mail for new issues every half hour, the models

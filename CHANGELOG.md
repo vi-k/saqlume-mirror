@@ -10,6 +10,12 @@ and this project uses
 
 ### Added
 
+- **In Progress by a day.** In a project whose types of task have a date field,
+  the In Progress block has the order button and the funnel of the Backlog:
+  every task by its day, the nearest first, whether it waits for you or not,
+  and the periods to hide, **No date** among them. The number by the funnel
+  says how many tasks it hides, and the × shows them again. The block keeps its
+  own choice, apart from the Backlog's.
 - **Limits asked for, not only heard.** While the window is in sight, saqlume
   asks your own `claude` and `codex` how much of the limits is used, for every
   login shown and with no session at work: at launch, once in 14 minutes and
@@ -23,10 +29,10 @@ and this project uses
   your answer stops the call; a later question calls again, and the end of the
   turn hands the call to the wait.
 - **Pictures from Claude Code's console in the tracker.** A picture sent with a
-  message to a session goes into the feeds the words go to, the task's and the
-  epic's, as a comment's picture does. Only its mark, `[Image #1]`, stood there
-  before. It takes Claude Code 2.1.348 or later; a picture that cannot be
-  copied is left out, and the words stay.
+  message to a session is kept with the words, beside the task and the epic
+  they are kept for. Only its mark, `[Image #1]`, stood there before. It takes
+  Claude Code 2.1.348 or later; a picture that cannot be copied is left out,
+  and the words stay.
 - **A message's pictures in the Conversation.** A picture sent with a message
   stands on the Conversation's page over its words, as in a task's feed,
   whether it went from the window or from the agent's own console, Claude
@@ -582,6 +588,15 @@ and this project uses
 
 ### Changed
 
+- **A task's feed is its history.** What you tell a session in its console no
+  longer stands in the feeds of its tasks and epic: the session writes a short
+  entry where your words changed something, and is reminded once if it did not.
+  Your words are kept beside the task as you said them, **Your words** in the
+  tab's bar shows them, and they accept a gate as before. While a live session
+  works on the task, the comment field writes to that session and says so; what
+  you sent leaves the feed when the session answers it there, and a message you
+  change is told to it again. Feeds written before stay as they are.
+
 - **One Esc brings back everything still waiting in a Conversation.**
   Decide an offer and the next tab opens immediately. Answer a picker and
   its card disappears. Each pending decision, picker answer and prompt
@@ -977,6 +992,13 @@ and this project uses
   window offers beside «The helper is unregistered», and no longer calls the
   quiet helper a fault. On Linux a status systemd did not give no longer reads
   as nothing installed.
+- **Removing saqlume on Linux takes a helper set up elsewhere.** A helper
+  installed from an environment with another `XDG_DATA_HOME` stayed after the
+  removal said it was done, and its service came back with the next session.
+  The removal now finds it by its service, and **Move local data to the Trash**
+  takes its data folder too, named in the dialog under the window's. A folder
+  the Trash cannot take is said before the window closes its terminals, and
+  what stayed is named.
 - **Removing saqlume with the helper unregistered.** The removal stopped at
   its first step with «repeat the action in a few seconds», and repeating did
   not help. It now asks whether to register the helper for the time being,

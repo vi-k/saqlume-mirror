@@ -73,7 +73,7 @@ SectionPaint trackerItemPaint(
 ) => blockPaint(context, trackerItemBlock(book, path));
 
 CompactBlockKind _blockOf(TrackerShelf? shelf) => switch (shelf) {
-  null => CompactBlockKind.trackerWorking,
+  null || TrackerShelf.working => CompactBlockKind.trackerWorking,
   TrackerShelf.backlog => CompactBlockKind.todo,
   TrackerShelf.deferred => CompactBlockKind.trackerDeferred,
   TrackerShelf.archive => CompactBlockKind.trackerArchive,

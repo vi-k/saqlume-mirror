@@ -87,6 +87,7 @@ extension TrackerDocument {
     /// Takes the holder out, its process with it.
     mutating func dropHolder() {
         header.removeAll { ["session", "session_process"].contains($0.key) }
+        unsend()
     }
 
     private mutating func setProcess(_ key: String, _ process: ProcessIdentity?) {
@@ -184,9 +185,12 @@ enum TrackerChange: Equatable, Sendable {
     /// whether an epic waits where the owner's words pass it, for whom a
     /// comment on it naming no task is said to (`epicAddressee`, task 213);
     /// nil is the standard in English.
+    /// With [to], the helper's to give, a comment on an item at work in a
+    /// live session goes to that session, and is named so until it answers
+    /// it (task 447).
     case comment(
         number: Int, text: String, images: [String], files: [String] = [],
-        workflow: TrackerWorkflowChoice? = nil)
+        workflow: TrackerWorkflowChoice? = nil, to: TrackerSentTo? = nil)
     /// Order and epic: `after` nil puts the item first in its list; another
     /// `epic` moves its folder.
     case place(number: Int, epic: Int?, after: Int?)
@@ -205,7 +209,9 @@ enum TrackerChange: Equatable, Sendable {
     /// A session read the item's first `entries` entries: the header's
     /// `read` grows to that, when an entry of the owner's is among those
     /// it adds. Nothing is written otherwise, nor for a broken header.
-    case markRead(number: Int, entries: Int)
+    /// By the session the owner's comments go to, [addressee], the ones sent
+    /// to it are seen (`TrackerDocument.seen`, task 447).
+    case markRead(number: Int, entries: Int, addressee: Bool = false)
     /// Removes entry `entry` of the item's feed, counted from 0, with the
     /// pictures only it showed. `at` and `author` are its heading as the
     /// window read it: a feed changed since is refused, not guessed at.
@@ -215,10 +221,11 @@ enum TrackerChange: Equatable, Sendable {
     /// pictures of `keep` it showed and the copies of `images`; without,
     /// only the pictures not in `keep` leave it. An entry left with nothing
     /// goes. A reply keeps its quote. `files` go as a comment's do, and only
-    /// with `text`.
+    /// with `text`. `to` as a comment's: an entry the session answered while
+    /// the owner was changing it is sent to it again (task 447).
     case editEntry(
         number: Int, entry: Int, at: String, author: String, text: String?, keep: [String],
-        images: [String], files: [String] = [])
+        images: [String], files: [String] = [], to: TrackerSentTo? = nil)
     /// Deletes file `name` from the item's folder, with its name from the
     /// header's `agent_files` and every note `file <name> by …` from the
     /// feed: «а как удалить файл из задачи?» (the owner, 2026-11-30). A file
@@ -229,7 +236,7 @@ enum TrackerChange: Equatable, Sendable {
     /// it: it starts with a quote of it. `workflow` as a comment's.
     case reply(
         number: Int, text: String, images: [String], entry: Int, at: String, author: String,
-        files: [String] = [], workflow: TrackerWorkflowChoice? = nil)
+        files: [String] = [], workflow: TrackerWorkflowChoice? = nil, to: TrackerSentTo? = nil)
     /// The work mode of an epic or of a task started on its own. The same
     /// mode again writes nothing.
     /// A change to auto lets the waits at intermediate gates in its reach
@@ -651,19 +658,19 @@ extension TrackerChange {
     /// any other.
     func madeOut(to number: Int) -> TrackerChange? {
         switch self {
-        case let .comment(_, text, images, files, workflow):
-            .comment(number: number, text: text, images: images, files: files, workflow: workflow)
-        case let .markRead(_, entries): .markRead(number: number, entries: entries)
+        case let .comment(_, text, images, files, workflow, to):
+            .comment(number: number, text: text, images: images, files: files, workflow: workflow, to: to)
+        case let .markRead(_, entries, addressee): .markRead(number: number, entries: entries, addressee: addressee)
         case let .deleteEntry(_, entry, at, author): .deleteEntry(number: number, entry: entry, at: at, author: author)
         case let .deleteFile(_, name): .deleteFile(number: number, name: name)
-        case let .editEntry(_, entry, at, author, text, keep, images, files):
+        case let .editEntry(_, entry, at, author, text, keep, images, files, to):
             .editEntry(
                 number: number, entry: entry, at: at, author: author, text: text, keep: keep, images: images,
-                files: files)
-        case let .reply(_, text, images, entry, at, author, files, workflow):
+                files: files, to: to)
+        case let .reply(_, text, images, entry, at, author, files, workflow, to):
             .reply(
                 number: number, text: text, images: images, entry: entry, at: at, author: author, files: files,
-                workflow: workflow)
+                workflow: workflow, to: to)
         case let .post(_, by, text, foreign): .post(number: number, by: by, text: text, foreign: foreign)
         case let .putFile(_, by, name, source, fromAnotherProject):
             .putFile(number: number, by: by, name: name, source: source, fromAnotherProject: fromAnotherProject)
@@ -677,8 +684,8 @@ extension TrackerChange {
     var isRoutineFeed: Bool {
         let number: Int
         switch self {
-        case let .comment(one, _, _, _, _), let .markRead(one, _), let .deleteEntry(one, _, _, _),
-            let .deleteFile(one, _), let .editEntry(one, _, _, _, _, _, _, _), let .reply(one, _, _, _, _, _, _, _),
+        case let .comment(one, _, _, _, _, _), let .markRead(one, _, _), let .deleteEntry(one, _, _, _),
+            let .deleteFile(one, _), let .editEntry(one, _, _, _, _, _, _, _, _), let .reply(one, _, _, _, _, _, _, _, _),
             let .post(one, _, _, _), let .putFile(one, _, _, _, _), let .edit(one, _, _):
             number = one
         default: return false
@@ -704,16 +711,16 @@ extension TrackerChange {
         case let .setWaits(number, waits):
             "#\(number) waits on \(waits.map { "#\($0)" }.joined(separator: ", "))"
         case let .lookedAt(number): "The owner looked at #\(number)"
-        case let .comment(number, _, _, _, _): "Comment on #\(number)"
+        case let .comment(number, _, _, _, _, _): "Comment on #\(number)"
         case let .place(number, _, _): "Move #\(number)"
         case let .renameFolder(number, _): "Rename the folder of #\(number)"
         case .importTodo: "Import tasks from To Do"
         case .fillArchive: "Fill the archive index"
-        case let .markRead(number, _): "A session read #\(number)"
+        case let .markRead(number, _, _): "A session read #\(number)"
         case let .deleteEntry(number, _, _, _): "Delete a comment on #\(number)"
         case let .deleteFile(number, name): "Delete \(name) of #\(number)"
-        case let .editEntry(number, _, _, _, _, _, _, _): "Edit a comment on #\(number)"
-        case let .reply(number, _, _, _, _, _, _, _): "Reply on #\(number)"
+        case let .editEntry(number, _, _, _, _, _, _, _, _): "Edit a comment on #\(number)"
+        case let .reply(number, _, _, _, _, _, _, _, _): "Reply on #\(number)"
         case let .setMode(number, mode, _): "#\(number) works \(mode.rawValue)"
         case let .setTags(number, _): "Tags of #\(number)"
         case let .setType(number, _, _): "Type of #\(number)"
@@ -3032,22 +3039,22 @@ actor TrackerDesk {
         case let .deleteFile(number, name):
             try deleteFile(number: number, name: name)
             return true
-        case let .editEntry(number, entry, at, author, text, keep, images, files):
+        case let .editEntry(number, entry, at, author, text, keep, images, files, to):
             try editEntry(
                 number: number, entry: entry, at: at, author: author, text: text, keep: keep,
-                images: images, files: files)
+                images: images, files: files, to: to)
             return true
-        case let .reply(number, text, images, entry, at, author, files, workflow):
+        case let .reply(number, text, images, entry, at, author, files, workflow, to):
             let quoted = try entryNamed(number: number, entry: entry, at: at, author: author)
             try comment(
                 number: number, text: text, images: images, files: files,
-                quote: TrackerFormat.quoting(quoted), workflow: workflow)
+                quote: TrackerFormat.quoting(quoted), workflow: workflow, to: to)
             return true
         case let .setStatus(number, status, seen, workflow):
             try setStatus(number: number, status: status, seen: seen, workflow: workflow)
             return true
-        case let .comment(number, text, images, files, workflow):
-            try comment(number: number, text: text, images: images, files: files, workflow: workflow)
+        case let .comment(number, text, images, files, workflow, to):
+            try comment(number: number, text: text, images: images, files: files, workflow: workflow, to: to)
             return true
         case let .place(number, epic, after):
             return try place(number: number, epic: epic, after: after)
@@ -3058,8 +3065,8 @@ actor TrackerDesk {
             return !epics.isEmpty || !tasks.isEmpty
         case let .fillArchive(workflow):
             return try fillOldArchiveRows(workflow: workflow) > 0
-        case let .markRead(number, entries):
-            return try markRead(number: number, entries: entries)
+        case let .markRead(number, entries, addressee):
+            return try markRead(number: number, entries: entries, addressee: addressee)
         case let .setMode(number, mode, workflow):
             return try setMode(number: number, mode: mode, workflow: workflow)
         case let .setType(number, type, workflow):
@@ -4322,11 +4329,22 @@ actor TrackerDesk {
         return events
     }
 
+    /// Whether the owner's words in the feed of [item] go to a live session
+    /// at work on it, in the turn that writes: the rule of the note that
+    /// tells it of them (`LiveHelperDaemon.trackerRecipient`), so that the
+    /// two agree (task 447).
+    private func isSent(_ to: TrackerSentTo?, of item: TrackerItem) -> Bool {
+        guard let to else { return false }
+        return [item.session, item.isEpic || item.isRelease ? nil : item.epic.flatMap { current.item($0)?.session }]
+            .contains { $0.map { isLive($0) || (to.typing != nil && LiveHelperDaemon.trackerHolder($0) == to.typing) } ?? false }
+    }
+
     private func comment(
         number: Int, text: String, images: [String], files: [String] = [], quote: String = "",
-        workflow: TrackerWorkflowChoice? = nil
+        workflow: TrackerWorkflowChoice? = nil, to: TrackerSentTo? = nil
     ) throws {
         let item = try item(number)
+        let sent = isSent(to, of: item)
         var sources: [(path: String, ext: String)] = []
         for image in images { sources.append(try checkImage(image)) }
         let others = try files.map(checkFile)
@@ -4358,11 +4376,12 @@ actor TrackerDesk {
                 // A comment on a task is said to it whole (task 156): its
                 // feed keeps that it was one. An epic's comment names the
                 // task of the epic it is said to, as before.
-                if !item.isEpic {
+                if !item.isEpic || sent {
                     let doc = TrackerFormat.parse(source)
                     var after = TrackerFormat.parse(written)
                     if !doc.headerBroken, !after.headerBroken {
-                        after.setCommented(doc.commented + [doc.entries.count])
+                        if !item.isEpic { after.setCommented(doc.commented + [doc.entries.count]) }
+                        if sent { after.setSent(doc.sent + [doc.entries.count]) }
                         written = TrackerFormat.replacingHeader(in: written, with: after)
                     }
                 }
@@ -4555,9 +4574,10 @@ actor TrackerDesk {
     /// комментарий», «удалять картинки из сообщения».
     private func editEntry(
         number: Int, entry index: Int, at: String, author: String, text: String?,
-        keep: [String], images: [String], files: [String] = []
+        keep: [String], images: [String], files: [String] = [], to: TrackerSentTo? = nil
     ) throws {
         let item = try item(number)
+        let sent = isSent(to, of: item)
         var sources: [(path: String, ext: String)] = []
         for image in images { sources.append(try checkImage(image)) }
         let others = try (text == nil ? [] : files).map(checkFile)
@@ -4599,7 +4619,7 @@ actor TrackerDesk {
                 let text =
                     words.isEmpty
                     ? Self.counting(removalOf: index, from: doc, in: changed)
-                    : Self.counting(editOf: index, from: doc, in: changed)
+                    : Self.counting(editOf: index, from: doc, in: changed, sent: sent)
                 try commit(text, file: file, folder: item.folder)
                 unlinkUnshown(gone, of: text, in: item.folder)
             } catch {
@@ -4892,6 +4912,9 @@ actor TrackerDesk {
         counted.setEdited(moved(doc.edited))
         counted.setCommented(moved(doc.commented))
         counted.setForeign(moved(doc.foreign))
+        counted.setTyped(moved(doc.typed))
+        counted.setSent(moved(doc.sent))
+        counted.setSeen(moved(doc.seen))
         counted.setAddressed(Dictionary(uniqueKeysWithValues: doc.addressed.compactMap { place, task in
             place == index ? nil : (place > index ? place - 1 : place, task)
         }))
@@ -4899,19 +4922,34 @@ actor TrackerDesk {
     }
 
     /// `text`, entry `index` of `doc` changed in it, with a header that names
-    /// it edited when a session had read it.
+    /// it edited when a session had read it, and seen no more when it was
+    /// sent to one (task 447). The feed lets no entry of `typed` be changed:
+    /// one that is was answered while the owner was changing it, and the
+    /// answer is to the words before. It is back in the feed, [sent] to the
+    /// session again, or a comment when none is live (codex review of task
+    /// 447, round 1, finding 1).
     private static func counting(
-        editOf index: Int, from doc: TrackerDocument, in text: String
+        editOf index: Int, from doc: TrackerDocument, in text: String, sent: Bool
     ) -> String {
-        guard index < doc.read, !doc.edited.contains(index) else { return text }
+        let read = index < doc.read && !doc.edited.contains(index), seen = doc.seen.contains(index)
+        let answered = doc.typed.contains(index)
+        guard read || seen || answered else { return text }
         var counted = TrackerFormat.parse(text)
-        counted.setEdited(doc.edited + [index])
+        // Saved as it was, there is nothing to read again (round 2, finding 3).
+        guard counted.entries.indices.contains(index), counted.entries[index].text != doc.entries[index].text
+        else { return text }
+        if read { counted.setEdited(doc.edited + [index]) }
+        if seen { counted.setSeen(doc.seen.filter { $0 != index }) }
+        if answered {
+            counted.setTyped(doc.typed.filter { $0 != index })
+            if sent { counted.setSent(doc.sent + [index]) }
+        }
         return TrackerFormat.replacingHeader(in: text, with: counted)
     }
 
     /// The owner's entries up to `entries` are read, and every entry edited
     /// is read again.
-    private func markRead(number: Int, entries: Int) throws -> Bool {
+    private func markRead(number: Int, entries: Int, addressee: Bool = false) throws -> Bool {
         let item = try item(number)
         let file = fileOf(item)
         let text = try read(file)
@@ -4923,8 +4961,11 @@ actor TrackerDesk {
         let fresh =
             upTo > doc.read
             && (doc.read..<upTo).contains(where: { doc.entries[$0].author == "owner" || foreign.contains($0) })
-        guard fresh || !doc.edited.isEmpty else { return false }
+        // Those sent to the session that reads, up to what it read.
+        let seen = addressee ? doc.sent.filter { $0 < upTo } : doc.seen
+        guard fresh || !doc.edited.isEmpty || seen != doc.seen else { return false }
         var changed = doc
+        if seen != doc.seen { changed.setSeen(seen) }
         if fresh { changed.set("read", String(upTo)) }
         changed.setEdited([])
         try commit(
@@ -4981,9 +5022,18 @@ actor TrackerDesk {
     /// one (`rekeyHolder`), and a call under the id before a `/clear`, late
     /// after it, would name the holder by an id no conversation goes by any
     /// more — one a `/resume` after the process is gone could not take up.
-    private func take(_ doc: inout TrackerDocument, by: TrackerAgent) {
+    /// [epic] is the one of the task taken, if any.
+    private func take(_ doc: inout TrackerDocument, by: TrackerAgent, epic: Int? = nil) {
         guard !Self.sameProcess(doc.held, by) else { return }
-        doc.setHolder(TrackerHeld(id: currentId(of: by), process: by.process))
+        let id = currentId(of: by)
+        // What the owner sent to the session before goes back into the feed
+        // as a comment (task 447). What they sent to a task nobody held went
+        // to its epic's lead, who takes it with them (codex review of task
+        // 447, round 1, finding 6); under a holder's name, though gone, it
+        // may have been that one's to read (round 2, finding 1).
+        let wasTheLeads = doc.held == nil && epic.map { isHeld(current.item($0)?.held, by: by) } ?? false
+        if doc.session != id, !wasTheLeads { doc.unsend() }
+        doc.setHolder(TrackerHeld(id: id, process: by.process))
     }
 
     /// The id [by]'s process goes by now: the one `rekeyHolder` gave it
@@ -5002,12 +5052,13 @@ actor TrackerDesk {
             var written = TrackerFormat.appending(entry(author: by.author, text: text), to: source)
             // Another session's words: the feed keeps that they were, for the
             // window to draw them so and the item's own session to read them
-            // as new (task 252).
-            if foreign {
-                let doc = TrackerFormat.parse(source)
+            // as new (task 252). The item's own session's answer what the
+            // owner sent it and it has read (task 447).
+            let doc = TrackerFormat.parse(source)
+            if foreign || !doc.seen.isEmpty {
                 var after = TrackerFormat.parse(written)
                 if !doc.headerBroken, !after.headerBroken {
-                    after.setForeign(doc.foreign + [doc.entries.count])
+                    if foreign { after.setForeign(doc.foreign + [doc.entries.count]) } else { after.answer(doc.seen) }
                     written = TrackerFormat.replacingHeader(in: written, with: after)
                 }
             }
@@ -5063,14 +5114,17 @@ actor TrackerDesk {
                     TrackerFormat.appending(
                         entry(author: "owner", text: Self.said(words, pictures: copied)), to: source),
                     after: source, to: said)
+                // The session's, not the feed's: kept there for what the
+                // tracker decides by them, and not shown (task 447).
+                var after = TrackerFormat.parse(written)
+                after.setTyped(doc.typed + [doc.entries.count])
                 // Read when no word of the owner's before it waits for the
                 // session: the count says nothing of anyone else's entries.
                 let unread = doc.entries[min(doc.read, doc.entries.count)...]
                 if !unread.contains(where: { $0.author == "owner" }) {
-                    var after = TrackerFormat.parse(written)
                     after.set("read", String(after.entries.count))
-                    written = TrackerFormat.replacingHeader(in: written, with: after)
                 }
+                written = TrackerFormat.replacingHeader(in: written, with: after)
                 try commit(written, file: file, folder: item.folder)
             } catch {
                 takeBack()
@@ -5274,7 +5328,7 @@ actor TrackerDesk {
             if let held = doc.session, held != by.holder, !Self.sameProcess(doc.held, by) {
                 changed.rememberHolder(held)
             }
-            take(&changed, by: by)
+            take(&changed, by: by, epic: isTask ? item.epic : nil)
             // Taken, its wait's end is heard (task 135).
             changed.header.removeAll { $0.key == "woke" }
             note = item.isEpic ? .led(by: by.name) : .taken(by: by.name)
@@ -5980,6 +6034,29 @@ actor TrackerDesk {
             return [mine.lowerBound > theirs.lowerBound ? last[0] : last[1]]
         }
         return last
+    }
+
+    /// [text], a tracker's file about to be written, with the owner's
+    /// comments sent to a session that the tracker went on by answered: the
+    /// line saying what they decided quotes them, whichever of the steps on
+    /// the owner's words wrote it (task 447).
+    static func answeringByWord(_ text: String) -> String {
+        guard text.contains("\nsent:"), text.contains(" on the owner's word") else { return text }
+        var doc = TrackerFormat.parse(text)
+        guard !doc.headerBroken else { return text }
+        let answered = doc.sent.filter { place in
+            let words = oneLine(TrackerFormat.withoutPictures(unquoted(doc.entries[place].text)))
+            guard !words.isEmpty else { return false }
+            return doc.entries[(place + 1)...].contains { entry in
+                guard entry.author == "note", let word = entry.text.range(of: " on the owner's word") else { return false }
+                // `: <words>`, or after how the stop stood, ` (was …): <words>`.
+                let said = oneLine(String(entry.text[word.upperBound...]))
+                return said == ": " + words || (said.hasPrefix("(was ") && said.hasSuffix("): " + words))
+            }
+        }
+        guard !answered.isEmpty else { return text }
+        doc.answer(answered)
+        return TrackerFormat.replacingHeader(in: text, with: doc)
     }
 
     /// The owner's entry whole on one line, as a note of the tracker shows
@@ -9559,6 +9636,7 @@ actor TrackerDesk {
     /// Writes `text` to `file` (relative to `.tracker/`) through a temporary
     /// file in the same folder and `rename(2)`; the file's mode is kept.
     func commit(_ text: String, file: String, folder: String) throws {
+        let text = Self.answeringByWord(text)
         try writing(into: folder) {
             hooks.beforeCommit?(self, folder)
             let path = absolute(file)
@@ -9721,6 +9799,13 @@ actor TrackerDesk {
     static func parseStamp(_ text: String) -> Date? {
         ISO8601DateFormatter().date(from: text)
     }
+}
+
+/// That a comment of the owner's goes to the live session at work on its
+/// item (task 447). [typing] is the session the window types into, live as
+/// the window has its console, whatever the registry knows of it yet.
+struct TrackerSentTo: Equatable, Sendable {
+    var typing: LeaseHolder? = nil
 }
 
 /// One move of `TrackerChange.rekeyHolders`: the process [process] went on

@@ -757,9 +757,11 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// entries (task 84).
     /// `routine` reads a routine, live or closed, and `routineArchive` finds
     /// rows of the routines' archive (task 426).
+    /// `words`, with an epic, a task or a release, asks the owner's words to
+    /// the session as well, which the feed does not show (task 447).
     case describeTracker(
         epic: Int?, task: Int?, archive: String?, release: Int? = nil, deferred: String? = nil, feed: Bool = false,
-        routine: RoutineKey? = nil, routineArchive: String? = nil)
+        routine: RoutineKey? = nil, routineArchive: String? = nil, words: Bool = false)
     /// A session's entry in the feed of a task, an epic or a release of its project's
     /// tracker, signed with its name. `text` is trimmed, 1 to 20 000
     /// characters.

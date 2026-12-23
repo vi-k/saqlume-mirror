@@ -937,7 +937,7 @@ final class TrackerRouteTests: XCTestCase {
                 ]),
             ])
         }
-        guard case let .trackerChange(_, .comment(_, _, images, _, _), _, _, _) = try comment(64) else {
+        guard case let .trackerChange(_, .comment(_, _, images, _, _, _), _, _, _) = try comment(64) else {
             return XCTFail("not a comment")
         }
         XCTAssertEqual(images.count, 64)
@@ -956,7 +956,7 @@ final class TrackerRouteTests: XCTestCase {
             "kind": .string("comment"), "number": .number(14), "text": .string(""),
         ]
         guard
-            case let .trackerChange(_, .comment(_, _, _, files, _), _, _, _) = try change(
+            case let .trackerChange(_, .comment(_, _, _, files, _, _), _, _, _) = try change(
                 comment.merging(["files": .array([.string("/Users/owner/notes.md")])]) { $1 })
         else { return XCTFail("not a comment") }
         XCTAssertEqual(files, ["/Users/owner/notes.md"])
@@ -975,7 +975,7 @@ final class TrackerRouteTests: XCTestCase {
         ]
         XCTAssertThrowsError(try change(edit))
         guard
-            case let .trackerChange(_, .editEntry(_, _, _, _, text, _, _, files), _, _, _) = try change(
+            case let .trackerChange(_, .editEntry(_, _, _, _, text, _, _, files, _), _, _, _) = try change(
                 edit.merging(["text": .string("Now")]) { $1 })
         else { return XCTFail("not an edit") }
         XCTAssertEqual(text, "Now")
@@ -3134,18 +3134,26 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(feed, before, "no copy in the task's feed")
         let ownFeed = try await desk.task(own).entries.count
         XCTAssertEqual(ownFeed, ownBefore, "words naming a task of the epic are no word on the lead's own")
+        func said() async throws -> String {
+            let view = try await desk.task(epic)
+            return try XCTUnwrap(view.entries.last { $0.author == "owner" }).at
+        }
         var note = await Self.notice(running, session: Self.secondSession)
+        var at = try await said()
         XCTAssertEqual(
             note, "Saqlume: the owner named task 1 \"Fix the login\" in words to the lead of epic \(epic). "
-                + "Read it with describe_tracker, epic \(epic).")
+                + "Read it with describe_tracker, epic \(epic) and words true: "
+                + "the owner's entry at \(at).")
 
         try await Self.owner(project, running, [
             "kind": .string("comment"), "number": .number(Double(epic)), "text": .string("#1 годится"),
         ])
         note = await Self.notice(running, session: Self.secondSession)
+        at = try await said()
         XCTAssertEqual(
             note, "Saqlume: the owner named task 1 \"Fix the login\" in a comment on epic \(epic). "
-                + "Read it with describe_tracker, epic \(epic).")
+                + "Read it with describe_tracker, epic \(epic) and words true: "
+                + "the owner's entry at \(at).")
 
         try await Self.owner(project, running, [
             "kind": .string("comment"), "number": .number(Double(epic)), "text": .string("Годится."),
@@ -3165,20 +3173,24 @@ final class TrackerRouteTests: XCTestCase {
             "kind": .string("comment"), "number": .number(Double(epic)), "text": .string("Годится."),
         ])
         note = await Self.notice(running, session: Self.secondSession)
+        at = try await said()
         XCTAssertEqual(
             note, "Saqlume: the owner's words in a comment on epic \(epic), naming no task, are said to "
                 + "task 1 \"Fix the login\", the epic's one task on review. "
-                + "Read it with describe_tracker, epic \(epic).")
+                + "Read it with describe_tracker, epic \(epic) and words true: "
+                + "the owner's entry at \(at).")
         // A line naming another task beside them (the codex review of task
         // 170, round 4).
         try await Self.owner(project, running, [
             "kind": .string("comment"), "number": .number(Double(epic)), "text": .string("Годится.\nглянь #143"),
         ])
         note = await Self.notice(running, session: Self.secondSession)
+        at = try await said()
         XCTAssertEqual(
             note, "Saqlume: the owner's words in a comment on epic \(epic), naming no task, are said to "
                 + "task 1 \"Fix the login\", the epic's one task on review. "
-                + "Read it with describe_tracker, epic \(epic).")
+                + "Read it with describe_tracker, epic \(epic) and words true: "
+                + "the owner's entry at \(at).")
 
         // The epic waiting at its gate as well: a comment naming none is
         // said to neither, and its holder hears nothing. Words in the lead's
@@ -5965,6 +5977,238 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// Task 447: the owner's words to a session's console are not shown to a
+    /// session that reads the feed, but counted, and given when asked for;
+    /// the window has them all, named.
+    func testTheOwnersWordsToTheSessionAreReadWhenAskedFor() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        try await Self.ownerAsked(running, "make the button blue")
+
+        func entries(_ answer: HelperRouteResponse) throws -> [[String: JSONValue]] {
+            guard case let .array(list)? = answer.payload["entries"] else { throw XCTSkip("no entries") }
+            return list.compactMap { if case let .object(fields) = $0 { fields } else { nil } }
+        }
+        let plain = try await running.daemon.handle(
+            try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+        XCTAssertFalse(try entries(plain).contains { $0["author"] == .string("owner") })
+        XCTAssertEqual(plain.payload["owner_words"], .number(1))
+
+        let asked = try await running.daemon.handle(
+            try Self.describe(["task": .number(1), "words": .bool(true)]), context: Self.sessionCaller)
+        let words = try XCTUnwrap(try entries(asked).last { $0["author"] == .string("owner") })
+        XCTAssertEqual(words["text"], .string("make the button blue\n"))
+        XCTAssertEqual(words["typed"], .bool(true))
+
+        let window = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(1)]),
+            context: Self.windowCaller)
+        XCTAssertEqual(try entries(window).last { $0["author"] == .string("owner") }?["typed"], .bool(true))
+        // Only with an item to read.
+        XCTAssertThrowsError(try Self.describe(["words": .bool(true)]))
+        await running.runtime.shutdown()
+    }
+
+    /// Task 447: a comment on a task at work goes to its session: new to it
+    /// though another read it first, told again when the owner changes it,
+    /// and out of the feed once it answers what it says now.
+    func testACommentGoesToTheSessionAtWorkUntilItAnswers() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        // Nobody at work: a comment as before.
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Before."),
+        ])
+        var view = try await desk.task(1)
+        XCTAssertEqual(view.sent, [])
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        _ = await Self.notice(running)
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("On Friday."),
+        ])
+        view = try await desk.task(1)
+        let place = view.entries.count - 1
+        XCTAssertEqual(view.sent, [place])
+
+        func reads(_ context: RequestContext) async throws -> [String: JSONValue]? {
+            let answer = try await running.daemon.handle(try Self.describe(["task": .number(1)]), context: context)
+            guard case let .array(list)? = answer.payload["entries"] else { return nil }
+            return list.compactMap { entry -> [String: JSONValue]? in
+                guard case let .object(fields) = entry, fields["sent"] == .bool(true) else { return nil }
+                return fields
+            }.last
+        }
+        func posts(_ text: String) async throws {
+            _ = try await running.daemon.handle(
+                try Self.agent(.postTask, ["task": .number(1), "text": .string(text)]), context: Self.sessionCaller)
+        }
+        // Another session first; the holder's word answers nothing it read.
+        _ = try await reads(Self.secondCaller)
+        try await posts("Going on.")
+        view = try await desk.task(1)
+        XCTAssertEqual(view.sent, [place])
+        var read = try await reads(Self.sessionCaller)
+        XCTAssertEqual(read?["new"], .bool(true))
+        read = try await reads(Self.sessionCaller)
+        XCTAssertNil(read?["new"])
+        XCTAssertNil(read?["seen"], "the window's alone")
+
+        // Changed after it was read: told again, new again, still unanswered.
+        _ = await Self.notice(running)
+        try await Self.owner(project, running, [
+            "kind": .string("edit_entry"), "number": .number(1), "entry": .number(Double(place)),
+            "at": .string(view.entries[place].at), "author": .string("owner"), "text": .string("On Thursday."),
+        ])
+        let note = await Self.notice(running)
+        XCTAssertEqual(
+            note, "Saqlume: the owner changed what they wrote to you from the feed of task 1 \"Fix the login\". "
+                + "Read it again with describe_tracker, task 1, and answer in that feed with post_task.")
+        try await posts("Friday it is.")
+        view = try await desk.task(1)
+        XCTAssertEqual(view.sent, [place])
+        read = try await reads(Self.sessionCaller)
+        XCTAssertEqual(read?["new"], .bool(true))
+        try await posts("Thursday, then.")
+        view = try await desk.task(1)
+        XCTAssertEqual([view.sent, view.typed], [[], [place]])
+
+        // Answered while the owner was changing it. Saved as it was, there
+        // is nothing to tell of.
+        _ = await Self.notice(running)
+        try await Self.owner(project, running, [
+            "kind": .string("edit_entry"), "number": .number(1), "entry": .number(Double(place)),
+            "at": .string(view.entries[place].at), "author": .string("owner"), "text": .string("On Thursday."),
+        ])
+        let nothing = await Self.notice(running)
+        XCTAssertNil(nothing)
+
+        // Changed: told, and new again.
+        try await Self.owner(project, running, [
+            "kind": .string("edit_entry"), "number": .number(1), "entry": .number(Double(place)),
+            "at": .string(view.entries[place].at), "author": .string("owner"), "text": .string("On Monday."),
+        ])
+        let again = await Self.notice(running)
+        XCTAssertEqual(again, note)
+        view = try await desk.task(1)
+        XCTAssertEqual([view.sent, view.typed], [[place], []])
+        read = try await reads(Self.sessionCaller)
+        XCTAssertEqual(read?["new"], .bool(true))
+        await running.runtime.shutdown()
+    }
+
+    /// Task 447: the session that heard the owner owes the feed what the
+    /// words changed, till it writes; words that only accept or let it go on
+    /// owe nothing, and a turn the owner cut owes nothing.
+    func testTheOwnersWordsAreOwedToTheFeedUntilTheSessionWrites() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let feeds = await running.daemon.feedDueBox
+        let box = try XCTUnwrap(feeds)
+        func owed() -> [FeedDue] {
+            box.read(vendor: .claude, sessionID: Self.claudeSession).map(FeedDue.read) ?? []
+        }
+        // Holding nothing, it has no feed to write.
+        try await Self.ownerAsked(running, "take the login")
+        XCTAssertEqual(owed(), [])
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        try await Self.ownerAsked(running, "#1 continue")
+        XCTAssertEqual(owed(), [])
+        try await Self.ownerAsked(running, "make it blue")
+        try await Self.ownerAsked(running, "and round")
+        XCTAssertEqual(owed(), [.words], "once")
+        _ = try await running.daemon.handle(
+            try Self.agent(.postTask, ["task": .number(1), "text": .string("Blue and round.")]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(owed(), [])
+
+        try await Self.ownerAsked(running, "make it green")
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "Interrupt", sessionID: Self.claudeSession,
+            cwdBasename: "project", timestamp: Self.now)), context: .unknown)
+        XCTAssertEqual(owed(), [], "a turn the owner cut")
+        await running.runtime.shutdown()
+    }
+
+    /// Task 447: what the owner sent from a feed is owed there from the
+    /// session's reading till its entry in that feed; another write does not
+    /// pay it, and an item closed or let go of asks nothing.
+    func testWhatWasSentFromAFeedIsOwedThere() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let feeds = await running.daemon.feedDueBox
+        let box = try XCTUnwrap(feeds)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        func owed() -> [FeedDue] {
+            box.read(vendor: .claude, sessionID: Self.claudeSession).map(FeedDue.read) ?? []
+        }
+        func takes() async throws {
+            _ = try await running.daemon.handle(
+                try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        }
+        func hears(_ text: String) async throws {
+            try await Self.owner(project, running, [
+                "kind": .string("comment"), "number": .number(1), "text": .string(text),
+            ])
+            _ = try await running.daemon.handle(
+                try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+        }
+        try await takes()
+        try await hears("#1 continue")
+        XCTAssertEqual(owed(), [], "the tracker writes what it decided")
+        try await hears("On Friday?")
+        XCTAssertEqual(owed(), [.answer("task 1")])
+        _ = try await running.daemon.handle(
+            try Self.agent(.offerTask, [
+                "task": .number(1), "title": .string("Later"), "text": .string("Why."),
+                "verdict": .string("A defect."), "recommend": .string("task"), "reason": .string("Small."),
+            ]), context: Self.sessionCaller)
+        XCTAssertEqual(owed(), [.answer("task 1")], "an offer is no answer")
+        _ = try await running.daemon.handle(
+            try Self.agent(.postTask, ["task": .number(1), "text": .string("Friday.")]), context: Self.sessionCaller)
+        XCTAssertEqual(owed(), [])
+
+        // The owner takes the words back, and then the task.
+        try await hears("Or not?")
+        let view = try await desk.task(1)
+        let last = try XCTUnwrap(view.entries.last)
+        try await Self.owner(project, running, [
+            "kind": .string("delete_entry"), "number": .number(1), "entry": .number(Double(view.entries.count - 1)),
+            "at": .string(last.at), "author": .string(last.author),
+        ], delivered: nil)
+        XCTAssertEqual(owed(), [], "nothing to answer")
+        try await hears("Stop?")
+        XCTAssertEqual(owed(), [.answer("task 1")])
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(1), "status": .string("open"),
+        ])
+        XCTAssertEqual(owed(), [], "it is not the session's any more")
+        await running.runtime.shutdown()
+    }
+
     func testAnUndeliveredCommentLeavesTheHolderANote() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -5982,7 +6226,8 @@ final class TrackerRouteTests: XCTestCase {
 
         let note = await Self.notice(running)
         XCTAssertEqual(
-            note, "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.")
+            note, "Saqlume: the owner wrote to you from the feed of task 1 \"Fix the login\". "
+                + "Read it with describe_tracker, task 1, and answer in that feed with post_task.")
         // Taken once: the next command finds none.
         let again = await Self.notice(running)
         XCTAssertNil(again)
@@ -5996,7 +6241,8 @@ final class TrackerRouteTests: XCTestCase {
         ])
         let withPicture = await Self.notice(running)
         XCTAssertEqual(
-            withPicture, "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.")
+            withPicture, "Saqlume: the owner wrote to you from the feed of task 1 \"Fix the login\". "
+                + "Read it with describe_tracker, task 1, and answer in that feed with post_task.")
         await running.runtime.shutdown()
     }
 
@@ -6023,7 +6269,8 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(TrackerFormat.parse(try Self.taskFile(project)).session, "claude \(Self.claudeSession)")
         let note = await Self.notice(running)
         XCTAssertEqual(
-            note, "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.")
+            note, "Saqlume: the owner wrote to you from the feed of task 1 \"Fix the login\". "
+                + "Read it with describe_tracker, task 1, and answer in that feed with post_task.")
         await running.runtime.shutdown()
     }
 
@@ -6048,7 +6295,8 @@ final class TrackerRouteTests: XCTestCase {
         }
 
         let taken = await Self.notice(running)
-        let told = "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1."
+        let told = "Saqlume: the owner wrote to you from the feed of task 1 \"Fix the login\". "
+                + "Read it with describe_tracker, task 1, and answer in that feed with post_task."
         XCTAssertEqual(try XCTUnwrap(taken).components(separatedBy: "\n\n"), [told, told])
         await running.runtime.shutdown()
     }
@@ -6145,7 +6393,8 @@ final class TrackerRouteTests: XCTestCase {
 
         let note = await Self.notice(running)
         XCTAssertEqual(
-            note, "Saqlume: the owner commented on task 2 \"Refunds\". Read it with describe_tracker, task 2.")
+            note, "Saqlume: the owner wrote to you from the feed of task 2 \"Refunds\". "
+                + "Read it with describe_tracker, task 2, and answer in that feed with post_task.")
         await running.runtime.shutdown()
     }
 
@@ -6174,7 +6423,8 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(answer.payload["recipient"], .string("claude \(Self.secondSession)"))
         let held = await Self.notice(running, session: Self.secondSession)
         XCTAssertEqual(
-            held, "Saqlume: the owner commented on task 2 \"Refunds\". Read it with describe_tracker, task 2.")
+            held, "Saqlume: the owner wrote to you from the feed of task 2 \"Refunds\". "
+                + "Read it with describe_tracker, task 2, and answer in that feed with post_task.")
         let lead = await Self.notice(running)
         XCTAssertNil(lead)
         await running.runtime.shutdown()
@@ -6652,7 +6902,8 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(toOther.payload["recipient"], .string(console))
         XCTAssertNil(toOther.payload["word"])
         XCTAssertEqual(
-            note, "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.")
+            note, "Saqlume: the owner wrote to you from the feed of task 1 \"Fix the login\". "
+                + "Read it with describe_tracker, task 1, and answer in that feed with post_task.")
         XCTAssertNil(toHolder.payload["recipient"])
         XCTAssertNotNil(toHolder.payload["word"])
         await running.runtime.shutdown()
@@ -8961,6 +9212,8 @@ final class TrackerRouteTests: XCTestCase {
             ["release": .number(5), "epic": .number(1)],
             ["release": .number(5), "archive": .string("")],
             ["release": .number(0)],
+            ["words": .bool(true)],
+            ["archive": .string("login"), "words": .bool(true)],
         ] {
             XCTAssertThrowsError(try Self.describe(payload), "\(payload)") { error in
                 XCTAssertEqual(error as? HelperRouteValidationError, .invalidPayload, "\(payload)")
@@ -8979,6 +9232,7 @@ final class TrackerRouteTests: XCTestCase {
             .describeTracker(epic: nil, task: nil, archive: "login"),
             .describeTracker(epic: nil, task: nil, archive: nil, release: 5),
             .describeTracker(epic: nil, task: nil, archive: nil, deferred: "parser"),
+            .describeTracker(epic: nil, task: 14, archive: nil, words: true),
         ])
     }
 
@@ -11170,7 +11424,8 @@ extension TrackerRouteTests {
     // the text went with Enter or did not (tool/delivery_model, `held`).
 
     private static let refundsNote =
-        "Saqlume: the owner commented on task 2 \"Refunds\". Read it with describe_tracker, task 2."
+        "Saqlume: the owner wrote to you from the feed of task 2 \"Refunds\". "
+                + "Read it with describe_tracker, task 2, and answer in that feed with post_task."
 
     /// Task 2 of epic 1 held by the session `claude`, and the owner's
     /// comment on it the window types into that session's console; the
@@ -12827,8 +13082,8 @@ extension TrackerRouteTests {
         ])
         let told = await Self.notice(running)
         let note = try XCTUnwrap(told)
-        XCTAssertTrue(note.hasPrefix("Saqlume: the owner commented on release 3 "), note)
-        XCTAssertTrue(note.hasSuffix(". Read it with describe_tracker, release 3."), note)
+        XCTAssertTrue(note.hasPrefix("Saqlume: the owner wrote to you from the feed of release 3 "), note)
+        XCTAssertTrue(note.hasSuffix(". Read it with describe_tracker, release 3, and answer in that feed with post_task."), note)
         await running.runtime.shutdown()
     }
 

@@ -1697,6 +1697,10 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
             response.payload["data_directory_basename"],
             .string(fixture.root.lastPathComponent)
         )
+        XCTAssertEqual(
+            response.payload["data_directory"],
+            .string(fixture.root.resolvingSymlinksInPath().path)
+        )
         XCTAssertEqual(response.payload["service_management_owned_by_ui"], .bool(true))
         await running.runtime.shutdown()
     }

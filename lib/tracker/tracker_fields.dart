@@ -383,6 +383,19 @@ final class TrackerDateFields {
     ];
   }
 
+  /// The name of the date field [key], as [inBlock] names it, whichever
+  /// types the block has now; none when no type of the project declares it.
+  String? nameOf(String key) {
+    for (final type in _workflow?.types ?? const []) {
+      for (final field in type.fields) {
+        if (field.key == key && field.kind == TrackerFieldKind.date) {
+          return field.name;
+        }
+      }
+    }
+    return null;
+  }
+
   /// The day of [item]'s field [key]; none for an epic, a release or a
   /// routine, for a type that declares no date of the key, and for no
   /// value or one that does not do.

@@ -87,6 +87,15 @@ enum TrackerFields {
     /// The tools whose calls carry a field of the eighth group, by field.
     static let typeFieldFields: [String: Set<String>] = ["fields": ["add_task"]]
 
+    /// The ninth group (task 447), the owner's words the feed does not show:
+    /// `words` of `describe_tracker`. A server shows it only when the helper
+    /// names it, and drops it otherwise: an older helper refuses the key, and
+    /// gives those words with the others.
+    static let ownersWords = ["owner_words"]
+
+    /// The tools whose calls carry a field of the ninth group, by field.
+    static let ownersWordsFields: [String: Set<String>] = ["words": ["describe_tracker"]]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

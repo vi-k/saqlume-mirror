@@ -617,7 +617,7 @@ final class MCPServerTests: XCTestCase {
     /// коммиты», and the epic's session writes there what it does (the
     /// owner's words of 2026-11-28).
     func testEverySessionIsToldToWriteTheFeedForTheOwner() async throws {
-        XCTAssertTrue(SaqlumeTools.leadInstructions.contains("after a turn that answered the owner"))
+        XCTAssertTrue(SaqlumeTools.leadInstructions.contains("the feeds do not show your console"))
         let helper = FakeHelperLine()
         helper.answer("describe_caller", ownCaller)
         let server = MCPServer(helper: helper, clock: StillClock())
@@ -1440,7 +1440,7 @@ final class MCPServerTests: XCTestCase {
             .string("judge_brief"),
             .string("start_review"), .string("fates"), .string("finding"),
             .string("add_release"), .string("release_moves"), .string("composition"),
-            .string("routine_key"), .string("release_sets"), .string("type_fields"),
+            .string("routine_key"), .string("release_sets"), .string("type_fields"), .string("owner_words"),
         ]))
     }
 
@@ -1502,6 +1502,33 @@ final class MCPServerTests: XCTestCase {
             + TrackerFields.releaseSets + (typeFields ? TrackerFields.typeFields : [])
         fields["tracker_fields"] = .array(named + groups.map(JSONValue.string))
         return .object(fields)
+    }
+
+    /// The ninth group (task 447): `words` of describe_tracker is listed and
+    /// passed on only when the helper names it, which an older one refuses.
+    func testTheOwnersWordsAreAskedOnlyOfAHelperThatKnowsThem() async throws {
+        for known in [false, true] {
+            let helper = FakeHelperLine()
+            guard case var .object(caller) = typeFieldsCaller(ownCaller, typeFields: true),
+                  case let .array(named)? = caller["tracker_fields"] else { return XCTFail("no fields") }
+            if known { caller["tracker_fields"] = .array(named + TrackerFields.ownersWords.map(JSONValue.string)) }
+            helper.answer("describe_caller", .object(caller))
+            helper.answer("describe_tracker", .object(["number": .number(4)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+            let listed = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
+            let tracker = try XCTUnwrap(tools.first { $0["name"] as? String == "describe_tracker" })
+            let schema = try XCTUnwrap(tracker["inputSchema"] as? [String: Any])
+            XCTAssertEqual((schema["properties"] as? [String: Any])?["words"] != nil, known)
+            // Whose a comment sent is: any session reads it, one answers
+            // (codex review of task 447, round 1, finding 8).
+            let said = try XCTUnwrap(tracker["description"] as? String)
+            XCTAssertFalse(said.contains("to you, at work on it"))
+            XCTAssertTrue(said.contains("to the session at work on the item, its holder or, with none, its epic's lead"))
+            _ = await server.handle(call(3, "describe_tracker", ["task": .number(4), "words": .bool(true)]))
+            XCTAssertEqual(helper.asked.last?.arguments["words"], known ? .bool(true) : nil)
+        }
     }
 
     /// The eighth group (task 425): set_fields and fields of add_task are

@@ -1136,5 +1136,121 @@ void main() {
         'archived 3',
       ], reason: 'each at its own day, the undated the greater first');
     });
+
+    // «В работе» (task 448).
+    group('in progress', () {
+      final working = [
+        _item(1, type: 'post', status: 'review'),
+        _item(2, type: 'post', status: 'review', day: '2026-12-28'),
+        _item(3, type: 'post', status: 'working', day: '2026-12-24'),
+        _item(4, type: 'post', status: 'working', day: '2026-12-20'),
+        _item(5, isRelease: true, more: {'at_gate': 'publish'}),
+        _item(10, isEpic: true, more: _led),
+        _item(11, epic: 10, type: 'post', day: '2026-12-30'),
+        _item(12, epic: 10, type: 'post', status: 'working', day: '2026-12-26'),
+        _item(13, epic: 10, type: 'post'),
+      ];
+      List<String> places(
+        List<TrackerItem> items, {
+        bool waitingOnly = false,
+        List<TrackerArchiveRow> archive = const [],
+        Set<TrackerDatePeriod> hidden = const {},
+        TrackerRowOrder? order = byDay,
+      }) => [
+        for (final (:item, :entries) in trackerWorkingPlaces(
+          _list(items, workflow: workflow),
+          waitingOnly: waitingOnly,
+          archive: archive,
+          filter: TrackerFilter(
+            hiddenPeriods: {'day': hidden},
+            dates: TrackerDateFields.of(workflow),
+            today: today,
+          ),
+          order: order,
+          today: today,
+        ))
+          '${item.isEpic
+                  ? 'epic'
+                  : item.isRelease
+                  ? 'release'
+                  : 'task'} ${item.number}'
+              '${entries.isEmpty ? '' : ': ${_said(entries).join(', ')}'}',
+      ];
+
+      test('by day all stand together, those waiting not first', () {
+        // «Нет: все вместе, только по дню» (the owner, 2026-12-23).
+        expect(places(working), [
+          'task 3',
+          'epic 10: open 3 of 10, task 12 of 10, task 11 of 10, task 13 of 10',
+          'task 2',
+          'task 4',
+          'task 1',
+          'release 5',
+        ]);
+        expect(places(working, order: TrackerRowOrder.byNumber), [
+          'task 1',
+          'task 2',
+          'release 5',
+          'task 3',
+          'task 4',
+          'epic 10: open 3 of 10, task 11 of 10, task 12 of 10, task 13 of 10',
+        ], reason: 'by number those waiting stay first');
+        expect(places(working, waitingOnly: true), [
+          'task 2',
+          'task 1',
+          'release 5',
+        ]);
+      });
+
+      test('a period unticked hides a task waiting too, and no release', () {
+        // «Да, как любую другую задачу» (the owner, 2026-12-23).
+        expect(places(working, hidden: {TrackerDatePeriod.none}), [
+          'task 3',
+          'epic 10: open 2 of 10, task 12 of 10, task 11 of 10',
+          'task 2',
+          'task 4',
+          'release 5',
+        ]);
+        // The epic stands by the days of its tasks shown.
+        expect(
+          places(
+            [...working, _item(14, epic: 10, type: 'post', day: '2026-12-23')],
+            hidden: {TrackerDatePeriod.today, TrackerDatePeriod.none},
+          ).take(2),
+          ['task 3', 'epic 10: open 2 of 10, task 12 of 10, task 11 of 10'],
+        );
+      });
+
+      test('an epic with no task shown goes, one waiting itself stays', () {
+        final items = [
+          _item(10, isEpic: true, more: _led),
+          _item(11, epic: 10, type: 'post', status: 'review'),
+          _item(20, isEpic: true, more: {'at_gate': 'plan'}),
+          _item(21, epic: 20, type: 'post'),
+          _item(30, isEpic: true, more: _led),
+          _item(40, isEpic: true, more: _led),
+        ];
+        final archive = [
+          _row(41, epic: 40, type: 'post', day: '2026-12-01'),
+          _row(42, epic: 40, type: 'post'),
+        ];
+        const none = {TrackerDatePeriod.none};
+        expect(places(items, archive: archive, hidden: none), [
+          'epic 20',
+          'epic 40: closed 1 of 40 folded',
+        ]);
+        expect(
+          places(items, archive: archive, hidden: none, waitingOnly: true),
+          ['epic 20'],
+          reason: 'a task hidden does not keep its section among the waiting',
+        );
+        expect(places(items, archive: archive), [
+          'epic 10: open 1 of 10, task 11 of 10',
+          'epic 20: open 1 of 20, task 21 of 20',
+          'epic 30',
+          'epic 40: closed 2 of 40 folded',
+        ], reason: 'nothing hidden: an epic stands with none');
+      });
+    });
   });
 }

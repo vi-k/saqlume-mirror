@@ -868,7 +868,10 @@ extension HelperRouteRequest {
         case .describeTracker:
             try requireKeys(
                 payload, kind: kind, required: [],
-                optional: ["epic", "task", "archive", "release", "deferred", "feed", "routine", "routine_archive"])
+                optional: [
+                    "epic", "task", "archive", "release", "deferred", "feed", "routine", "routine_archive",
+                    "words",
+                ])
             let epic = try payload["epic"].map(itemNumber)
             let task = try payload["task"].map(itemNumber)
             let archive = try payload["archive"].map(archiveQuery)
@@ -886,9 +889,11 @@ extension HelperRouteRequest {
             guard given.filter({ $0 }).count <= 1 else { throw HelperRouteValidationError.invalidPayload }
             let feed = try nullable(payload["feed"], flag) ?? false
             if feed, task == nil, routine == nil { throw HelperRouteValidationError.invalidPayload }
+            let words = try nullable(payload["words"], flag) ?? false
+            if words, epic == nil, task == nil, release == nil { throw HelperRouteValidationError.invalidPayload }
             return .describeTracker(
                 epic: epic, task: task, archive: archive, release: release, deferred: deferred, feed: feed,
-                routine: routine, routineArchive: routineArchive)
+                routine: routine, routineArchive: routineArchive, words: words)
         case .postTask:
             try requireKeys(payload, kind: kind, required: ["text"], optional: ["task", "epic", "release", "routine"])
             return .postTask(try trackerTarget(payload), text: try postText(payload["text"]))
@@ -2267,7 +2272,7 @@ extension HelperRouteRequest {
         case "edit_entry":
             try requireKeys(
                 change, kind: kind, required: ["kind", "number", "entry", "at", "author"],
-                optional: ["text", "keep", "images", "files"])
+                optional: ["text", "keep", "images", "files", "delivered"])
             let named = try entryName(change)
             let text = try nullable(change["text"], trackerText)
             let files = try nullable(change["files"], commentImages) ?? []

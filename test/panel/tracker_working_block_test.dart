@@ -12,8 +12,15 @@ import 'package:saqlume/panel/blocks/tracker_working_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_filter_menu.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerNumber, trackerNewTabOf, trackerTabPath;
+    show
+        TrackerAddTask,
+        TrackerDatePeriod,
+        TrackerNumber,
+        TrackerTypeKey,
+        trackerNewTabOf,
+        trackerTabPath;
 import 'package:saqlume/tracker/tracker_rows.dart';
 import 'package:saqlume/window/window_controller.dart';
 
@@ -22,6 +29,7 @@ import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/todo_io.dart';
+import '../support/tracker_workflow_fixture.dart';
 import '../support/window_consoles.dart';
 
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
@@ -98,8 +106,10 @@ void main() {
     WidgetTester tester,
     List<Map<String, Object?>> items, {
     bool connect = true,
+    Map<String, Object?>? workflow,
+    FakeHelper? by,
   }) async {
-    final helper = FakeHelper();
+    final helper = by ?? FakeHelper();
     final list = {
       'project': project,
       'exists': true,
@@ -107,6 +117,7 @@ void main() {
       'items': items,
       'aliases': <String, Object?>{},
       'notes': null,
+      'workflow': ?workflow,
     };
     helper
       ..reply('tracker_list', list)
@@ -187,9 +198,11 @@ void main() {
     List<Map<String, Object?>> items, {
     ConsoleLinks? links,
     void Function(String? id)? onHover,
+    Map<String, Object?>? workflow,
+    FakeHelper? by,
   }) async {
     Directory('$project/.tracker').createSync();
-    final tracker = await trackerOf(tester, items);
+    final tracker = await trackerOf(tester, items, workflow: workflow, by: by);
     book.showProject(project);
     await pumpBlock(tester, tracker: tracker, links: links, onHover: onHover);
     return tracker;
@@ -435,5 +448,289 @@ void main() {
     Directory('$project/.tracker').createSync();
     await pumpBlock(tester);
     expect(find.text(words.todoTrackerNeedsHelper), findsOneWidget);
+  });
+
+  // The order and the funnel by a date field (task 448).
+  group('by a date field', () {
+    Map<String, Object?> workflow({bool one = false}) => {
+      'origin': 'project',
+      'cycles': {'task': <Object?>[], 'epic': <Object?>[]},
+      'types': [
+        trackerTypeJson(
+          'post',
+          name: 'Post',
+          fields: [
+            trackerFieldJson('day', 'date', name: 'Day out'),
+            if (!one)
+              trackerFieldJson('linkedin-day', 'date', name: 'LinkedIn'),
+          ],
+        ),
+        trackerTypeJson('feature', name: 'Feature'),
+      ],
+      'default_type': 'feature',
+    };
+    Map<String, Object?> post(
+      int number,
+      String title, {
+      String status = 'working',
+      int? epic,
+      String? day,
+    }) => task(
+      number,
+      title,
+      status: status,
+      epic: epic,
+      more: {
+        'type': 'post',
+        'fields': {'day': ?day},
+      },
+    );
+    // Far days and gone ones: the machine's own day is the block's.
+    List<Map<String, Object?>> posts() => [
+      post(2, 'Undated waits', status: 'review'),
+      post(3, 'Late waits', status: 'review', day: '2099-01-02'),
+      post(4, 'Soon', day: '2099-01-01'),
+      post(5, 'Gone', day: '2020-01-01'),
+      task(6, 'Open', more: {'type': 'post'}),
+    ];
+
+    Future<void> press(WidgetTester tester, String name) async {
+      await tester.tap(key(name));
+      await tester.pumpAndSettle();
+    }
+
+    List<int> rows(WidgetTester tester, List<int> numbers) =>
+        [
+          for (final number in numbers)
+            if (key('tracker-row-$number').evaluate().isNotEmpty) number,
+        ]..sort(
+          (a, b) => tester
+              .getTopLeft(key('tracker-row-$a'))
+              .dy
+              .compareTo(tester.getTopLeft(key('tracker-row-$b')).dy),
+        );
+    const all = [2, 3, 4, 5];
+    Finder within(String name, Finder what) =>
+        find.descendant(of: key(name), matching: what);
+
+    blockTest('no date field, no order and no funnel', (tester) async {
+      await shown(tester, [
+        task(2, 'Working', status: 'working'),
+        post(6, 'Open', status: 'open'),
+      ], workflow: workflow());
+      expect(key('tracker-row-2'), findsOneWidget);
+      expect(find.byType(TrackerRowOrderButton), findsNothing);
+      expect(find.byType(TrackerFilterMenu), findsNothing);
+      expect(key('tracker-working-waiting'), findsOneWidget);
+    });
+
+    blockTest('the order stands all together by the day, the choice its own', (
+      tester,
+    ) async {
+      window.setTrackerRowOrder(project, 'linkedin-day');
+      await shown(tester, posts(), workflow: workflow());
+      expect(rows(tester, all), [2, 3, 4, 5], reason: 'those waiting first');
+      double at(String name) => tester.getCenter(key(name)).dx;
+      expect(
+        at('tracker-row-order@working'),
+        lessThan(at('tracker-filter@working')),
+      );
+      expect(
+        at('tracker-filter@working'),
+        lessThan(at('tracker-working-waiting')),
+        reason: 'the person keeps its place',
+      );
+
+      await press(tester, 'tracker-row-order@working');
+      expect(
+        within('tracker-row-order-day-day', find.text('Day out')),
+        findsOneWidget,
+      );
+      await press(tester, 'tracker-row-order-day-day');
+      expect(rows(tester, all), [4, 3, 5, 2]);
+      expect(window.layout.trackerRowOrder, {
+        project: 'linkedin-day',
+        '$project@working': 'day',
+      }, reason: "the Backlog's stays");
+
+      await press(tester, 'tracker-working-waiting');
+      expect(rows(tester, all), [3, 2]);
+      await press(tester, 'tracker-working-waiting');
+      await press(tester, 'tracker-row-order@working');
+      await press(tester, 'tracker-row-order-number');
+      expect(rows(tester, all), [2, 3, 4, 5]);
+    });
+
+    blockTest('the funnel hides by the days alone, says how many, and its '
+        'cross leaves the order and the person', (tester) async {
+      await shown(tester, posts(), workflow: workflow(one: true));
+      window.setTrackerRowOrder('$project@working', 'day');
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(words.trackerFilterTip), findsOneWidget);
+      expect(key('tracker-filter-reset@working'), findsNothing);
+
+      await press(tester, 'tracker-filter@working');
+      expect(
+        find.byKey(const ValueKey('tracker-filter-type-post')),
+        findsNothing,
+        reason: 'the periods alone',
+      );
+      expect(find.byType(SubmenuButton), findsNothing);
+      String count(TrackerDatePeriod period) => tester
+          .widget<Text>(key('tracker-filter-period-day-${period.name}-count'))
+          .data!;
+      expect(
+        [for (final period in TrackerDatePeriod.values) count(period)],
+        ['1', '0', '0', '2', '1'],
+        reason: 'the open one is not of the block',
+      );
+      await press(tester, 'tracker-filter-period-day-none');
+      await press(tester, 'tracker-filter-period-day-before');
+      expect(rows(tester, all), [4, 3], reason: 'one waiting is hidden too');
+      expect(window.layout.trackerHiddenPeriods, {
+        '$project@working': {
+          'day': {TrackerDatePeriod.before, TrackerDatePeriod.none},
+        },
+      });
+      await tester.tapAt(const Offset(1, 1));
+      await tester.pumpAndSettle();
+      expect(within('tracker-filter@working', find.text('2')), findsOneWidget);
+      expect(
+        find.byTooltip(
+          '${words.trackerFilterTip} ${words.trackerBlockHidden(2)}',
+        ),
+        findsOneWidget,
+      );
+      // The heading counts them all, hidden or not.
+      expect(head(tester).title, words.trackerWorkingBlock(4));
+      expect(head(tester).titleEnd, words.trackerWorkingWaiting(2));
+
+      await press(tester, 'tracker-working-waiting');
+      expect(rows(tester, all), [3]);
+      expect(
+        within('tracker-filter@working', find.text('2')),
+        findsOneWidget,
+        reason: 'the funnel counts its own, not what the person hides',
+      );
+      await press(tester, 'tracker-filter-reset@working');
+      expect(window.layout.trackerHiddenPeriods, isEmpty);
+      expect(window.layout.trackerRowOrder, {'$project@working': 'day'});
+      expect(window.layout.trackerWaitingOnly, isTrue);
+      expect(rows(tester, all), [3, 2]);
+      expect(key('tracker-filter-reset@working'), findsNothing);
+      expect(within('tracker-filter@working', find.byType(Text)), findsNothing);
+    });
+
+    blockTest('a choice outlives the tasks it was made for, by its name', (
+      tester,
+    ) async {
+      const later = TrackerDatePeriod.later;
+      window
+        ..setTrackerRowOrder('$project@working', 'day')
+        ..setTrackerPeriodHidden('$project@working', 'day', later, hidden: true)
+        ..setTrackerPeriodHidden(
+          '$project@working',
+          'gone',
+          later,
+          hidden: true,
+        );
+      await shown(tester, [
+        task(2, 'Working', status: 'working'),
+      ], workflow: workflow());
+      await press(tester, 'tracker-row-order@working');
+      expect(
+        within('tracker-row-order-day-day', find.text('Day out')),
+        findsOneWidget,
+      );
+      await press(tester, 'tracker-row-order-number');
+      expect(find.byType(TrackerRowOrderButton), findsNothing);
+
+      await press(tester, 'tracker-filter@working');
+      expect(
+        within('tracker-filter-periods-day', find.text('Day out')),
+        findsOneWidget,
+      );
+      expect(
+        within('tracker-filter-periods-gone', find.text('gone')),
+        findsOneWidget,
+        reason: 'a key no type has: by the key',
+      );
+      await tester.tapAt(const Offset(1, 1));
+      await tester.pumpAndSettle();
+      await press(tester, 'tracker-filter-reset@working');
+      expect(find.byType(TrackerFilterMenu), findsNothing);
+    });
+
+    blockTest('every row hidden says the filter hides them', (tester) async {
+      await shown(tester, [
+        post(5, 'Gone', day: '2020-01-01'),
+      ], workflow: workflow());
+      void hide(TrackerDatePeriod period) => window.setTrackerPeriodHidden(
+        '$project@working',
+        'day',
+        period,
+        hidden: true,
+      );
+      hide(TrackerDatePeriod.before);
+      await tester.pumpAndSettle();
+      expect(find.text(words.trackerAllHidden), findsOneWidget);
+      // None waits, the funnel or not.
+      await press(tester, 'tracker-working-waiting');
+      expect(find.text(words.trackerWorkingNoneWaiting), findsOneWidget);
+      expect(find.text(words.trackerAllHidden), findsNothing);
+    });
+
+    blockTest('a new task the funnel hides is said, and Show brings it under '
+        'the person too', (tester) async {
+      final helper = FakeHelper();
+      final items = [
+        epic(8, 'Big work', session: 'claude abc'),
+        post(11, 'Part', status: 'review', epic: 8, day: '2099-01-01'),
+      ];
+      final tracker = await shown(
+        tester,
+        items,
+        workflow: workflow(),
+        by: helper,
+      );
+      window
+        ..setTrackerWaitingOnly(true)
+        ..setTrackerPeriodHidden(
+          '$project@working',
+          'day',
+          TrackerDatePeriod.none,
+          hidden: true,
+        );
+      await tester.pumpAndSettle();
+      helper.reply('tracker_change', {
+        'project': project,
+        'exists': true,
+        'revision': 2,
+        'items': [...items, post(12, 'Fresh', status: 'open', epic: 8)],
+        'aliases': <String, Object?>{},
+        'notes': null,
+        'workflow': workflow(),
+        'made': 12,
+      });
+      await tester.runAsync(
+        () => tracker.add(
+          project,
+          TrackerAddTask(
+            title: 'Fresh',
+            type: TrackerTypeKey.fromWire('post'),
+            epic: 8,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(words.trackerNewHidden(12)), findsOneWidget);
+      expect(key('tracker-row-8/12'), findsNothing);
+
+      await press(tester, 'tracker-new-show@working');
+      expect(key('tracker-new-hidden@working'), findsNothing);
+      expect(key('tracker-row-8/12'), findsOneWidget);
+      expect(window.layout.trackerWaitingOnly, isFalse);
+      expect(window.layout.trackerHiddenPeriods, isEmpty);
+    });
   });
 }

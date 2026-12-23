@@ -124,13 +124,14 @@ final class TrackerPageEntry {
 }
 
 /// A task's feed as a page: its [text] and [frames] for [MdGridView], and
-/// its [entries], one for each of the task's; before them its [request]
-/// and the frame of its [files].
+/// its [entries], one for each of the task's it shows; before them its
+/// [request] and the frame of its [files].
 final class TrackerPage {
   const TrackerPage({
     required this.text,
     required this.frames,
     required this.entries,
+    required this.count,
     this.request,
     this.files,
   });
@@ -138,6 +139,10 @@ final class TrackerPage {
   final String text;
   final List<MdFrame> frames;
   final List<TrackerPageEntry> entries;
+
+  /// How many entries the task has, the ones not shown among them: the
+  /// place after the last ([TrackerPageEntry.index]).
+  final int count;
 
   /// The task's request, its first entry by the owner, its
   /// [TrackerPageEntry.index] [trackerRequestEntry]; none when it has no
@@ -153,12 +158,26 @@ final class TrackerPage {
   int get before => (request == null ? 0 : 1) + (files == null ? 0 : 1);
 
   /// The entry [index] names, the request's for [trackerRequestEntry];
-  /// none past them.
-  TrackerPageEntry? entry(int index) => index == trackerRequestEntry
-      ? request
-      : index >= 0 && index < entries.length
-      ? entries[index]
-      : null;
+  /// none past them, or for one not shown.
+  TrackerPageEntry? entry(int index) {
+    if (index == trackerRequestEntry) return request;
+    final shown = _shownTo(index);
+    return shown?.index == index ? shown : null;
+  }
+
+  /// The last entry shown whose place is [index] or before it.
+  TrackerPageEntry? _shownTo(int index) {
+    var from = 0, to = entries.length;
+    while (from < to) {
+      final middle = (from + to) >> 1;
+      if (entries[middle].index <= index) {
+        from = middle + 1;
+      } else {
+        to = middle;
+      }
+    }
+    return from == 0 ? null : entries[from - 1];
+  }
 
   /// The entry frame [frame] is of; none for the files': under them the
   /// request's words were offered (codex review of task 115, finding 7).
@@ -167,7 +186,8 @@ final class TrackerPage {
       return request;
     }
     if (files?.frame == frame) return null;
-    return entry(frame - before);
+    final at = frame - before;
+    return at >= 0 && at < entries.length ? entries[at] : null;
   }
 
   /// The place among the entries [frame] stands at, as a reading spot
@@ -176,18 +196,48 @@ final class TrackerPage {
   int placeOfFrame(int frame) {
     if (request?.frame == frame) return trackerRequestEntry;
     if (files?.frame == frame) return trackerFilesEntry;
-    return frame - before;
+    return entryOfFrame(frame)?.index ?? count;
   }
 
   /// The frame of the place [place] names, as [placeOfFrame] gives it: the
   /// request's and the files' by their own, whatever stands before them now,
   /// a file come or gone moving no spot (codex review of task 115,
-  /// finding 5); the first frame for one the page has no more.
+  /// finding 5); the nearest entry shown before it for one not shown (task
+  /// 447); the first frame for one the page has no more.
   int frameOfPlace(int place) => switch (place) {
     trackerRequestEntry => request?.frame ?? 0,
     trackerFilesEntry => files?.frame ?? request?.frame ?? 0,
-    _ => place >= 0 && place < entries.length ? entries[place].frame : 0,
+    _ =>
+      place >= 0 && place < count
+          ? _shownTo(place)?.frame ?? files?.frame ?? request?.frame ?? 0
+          : 0,
   };
+
+  /// The source offset [offset] into the place [place]: no further than its
+  /// frame; the end of the frame before it for an entry not shown.
+  int sourceOf(int place, int offset) {
+    final frame = frameOfPlace(place);
+    final start = frames[frame].start, end = endOf(frame);
+    final gone = place >= 0 && entry(place) == null;
+    return gone ? end : (start + offset).clamp(start, end);
+  }
+
+  /// Where the words of [frame] end in the [text].
+  int endOf(int frame) => frame + 1 < frames.length
+      ? math.max(frames[frame].start, frames[frame + 1].start - 2)
+      : text.length;
+
+  /// Where [source] of this page stands on [next], the same feed made anew:
+  /// as far into the same entry, though entries before it came or went.
+  int sourceOn(TrackerPage next, int source) {
+    if (frames.isEmpty || next.frames.isEmpty) return source;
+    var at = 0;
+    for (final (index, frame) in frames.indexed) {
+      if (frame.start > source) break;
+      at = index;
+    }
+    return next.sourceOf(placeOfFrame(at), source - frames[at].start);
+  }
 }
 
 /// The request's place among a feed's entries ([TrackerPageEntry.index],
@@ -301,6 +351,11 @@ const trackerPictureFill = '⠀';
 /// offers «Accept» (task 256, [TrackerTask.nearAccepts]): a blank line is
 /// left under their words for it. The request, which is no entry after a
 /// handing over, never has one.
+///
+/// The owner's words to the session's console ([TrackerEntry.typed]) are
+/// left out unless [typedShown], but for one of [acceptNear]: «Accept» needs
+/// the words it stands under. A comment sent to the session at work says so
+/// while there is one to answer it ([toSession], task 447).
 TrackerPage trackerPage(
   TrackerTask task, {
   required AppLocalizations words,
@@ -314,7 +369,14 @@ TrackerPage trackerPage(
   bool requestEdits = false,
   int fileRows = 0,
   Set<int> acceptNear = const {},
+  bool typedShown = false,
+  bool toSession = false,
 }) {
+  bool shows(int index) =>
+      index < 0 ||
+      !task.entries[index].typed ||
+      typedShown ||
+      acceptNear.contains(index);
   final open = !task.item.duplicate && !task.item.headerBroken && !readOnly;
   final replies = trackerRepliesOf(task);
   // The owner's decisions on the offers, by offer (task 167).
@@ -409,11 +471,18 @@ TrackerPage trackerPage(
     };
     // Another session's words (task 252): its name before the time.
     final foreign = entry.foreign && !note && !mine && verdict == null;
+    // On its way to the session at work: what it says is answered in this
+    // feed, and goes from it then (task 447).
+    final sent = entry.sent && toSession && open;
     // The request's time is the task's, when it says one.
     final aside = asked && entry.at.isEmpty
         ? ''
         : foreign
         ? '${trackerSessionName(entry.author)} · ${when(entry.at)} '
+        : entry.typed
+        ? '${words.trackerEntryTyped(when(entry.at))} '
+        : sent
+        ? '${words.trackerEntrySent(when(entry.at))} '
         : '${when(entry.at)} ';
     final pictureLines = pictures.isEmpty
         ? 0
@@ -428,7 +497,8 @@ TrackerPage trackerPage(
     ({int start, int end})? quoteAt;
     int? quoted;
     if (split.quote case final quote?) {
-      quoted = trackerQuotedBy(task, index, quote);
+      final of = trackerQuotedBy(task, index, quote);
+      quoted = of != null && shows(of) ? of : null;
       final gist = quote.text == '(picture)'
           ? words.todoTrackerPicture
           : quote.text.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -559,6 +629,14 @@ TrackerPage trackerPage(
           ));
         }
       }
+      // Among the feed's entries, not one of them: quieter (task 447).
+      if (entry.typed) {
+        spans.add((
+          start: text.length,
+          end: text.length + body.length,
+          ink: MdInk.quiet,
+        ));
+      }
       text.write(body);
       // A fence left open closes, or it takes the entries after it.
       if (_fence.allMatches(body).length.isOdd) text.write('\n```');
@@ -617,7 +695,9 @@ TrackerPage trackerPage(
         // The owner's words on the summary's ground, as the
         // Conversation's prompts: «промптам добавь фон как у сводки» (the
         // owner, 2026-11-29).
-        ground: entry.author == 'owner' ? MdGround.said : MdGround.none,
+        ground: entry.author == 'owner' && !entry.typed
+            ? MdGround.said
+            : MdGround.none,
         aside: aside.isEmpty ? null : aside,
         room: rows,
         spans: spans,
@@ -630,11 +710,13 @@ TrackerPage trackerPage(
       pictureRows: pictureLines,
       // The request is answered once it says something, changed while it
       // can be, and never deleted.
+      // The words the tracker judged the work by stay as they were said
+      // (task 447).
       canReply: asked
           ? open && (said.isNotEmpty || pictures.isNotEmpty)
-          : !note && open,
-      canEdit: asked ? open && requestEdits : mine && open,
-      canDelete: !asked && open,
+          : !note && !entry.typed && open,
+      canEdit: asked ? open && requestEdits : mine && !entry.typed && open,
+      canDelete: !asked && !entry.typed && open,
       mine: mine,
       note: note,
       caption: said,
@@ -643,7 +725,11 @@ TrackerPage trackerPage(
       quote: quoteAt,
       repliesMark: repliesAt,
       replyLines: List.unmodifiable(replyAt),
-      read: !asked && mine && trackerReadByAgent(task, index),
+      read:
+          !asked &&
+          mine &&
+          !entry.typed &&
+          (sent ? entry.seen : trackerReadByAgent(task, index)),
       offer: offer?.number,
       offerOpen: offerOpen,
       offerAdvice: offer?.advice,
@@ -674,12 +760,13 @@ TrackerPage trackerPage(
     filesFrame = (frame: frames.length - 1, rows: fileRows);
   }
   for (final (index, entry) in task.entries.indexed) {
-    add(index, entry);
+    if (shows(index)) add(index, entry);
   }
   return TrackerPage(
     text: '$text',
     frames: List.unmodifiable(frames),
     entries: List.unmodifiable(entries),
+    count: task.entries.length,
     request: requestEntry,
     files: filesFrame,
   );
@@ -738,11 +825,12 @@ String _plain(String words) =>
     words.replaceAllMapped(RegExp(r'[\\`*_\[\]<>#~|!]'), (m) => '\\${m[0]}');
 
 /// The replies of [task]'s entries, by the place of the entry they answer,
-/// each list oldest first.
+/// each list oldest first; the owner's words the feed does not show are
+/// none ([TrackerEntry.typed]).
 Map<int, List<int>> trackerRepliesOf(TrackerTask task) {
   final replies = <int, List<int>>{};
   for (final (index, entry) in task.entries.indexed) {
-    if (entry.author == 'note') continue;
+    if (entry.author == 'note' || entry.typed) continue;
     final quote = trackerSplitQuote(entry.text).quote;
     // [trackerRequestEntry] for the request's.
     if (quote == null) continue;

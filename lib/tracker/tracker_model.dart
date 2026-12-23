@@ -2224,6 +2224,9 @@ final class TrackerEntry {
     required this.text,
     this.edited = false,
     this.foreign = false,
+    this.typed = false,
+    this.sent = false,
+    this.seen = false,
   });
 
   factory TrackerEntry.fromJson(Map<String, Object?> json) => TrackerEntry(
@@ -2232,6 +2235,9 @@ final class TrackerEntry {
     text: json['text']! as String,
     edited: json['edited'] == true,
     foreign: json['foreign'] == true,
+    typed: json['typed'] == true,
+    sent: json['sent'] == true,
+    seen: json['seen'] == true,
   );
 
   final String at;
@@ -2244,6 +2250,16 @@ final class TrackerEntry {
   /// Written by a session other than the one that held the item then: not
   /// its holder, nor the lead of the epic it was (task 252).
   final bool foreign;
+
+  /// The owner's words to the session at work on the item, typed into its
+  /// console or sent from the feed and answered there: kept, and shown only
+  /// when asked for (task 447).
+  final bool typed;
+
+  /// The owner's comment sent to the session at work, not answered yet; and
+  /// whether that session has read it as it stands.
+  final bool sent;
+  final bool seen;
 }
 
 /// One task or epic as its folder holds it now.
@@ -3243,6 +3259,8 @@ final class TrackerEditEntry extends TrackerChange {
     this.keep = const [],
     this.images = const [],
     this.files = const [],
+    this.sent = false,
+    this.delivered = true,
   });
 
   /// The item it is of: a routine by its key (task 426).
@@ -3258,6 +3276,14 @@ final class TrackerEditEntry extends TrackerChange {
   /// [text].
   final List<String> files;
 
+  /// Whether the entry was sent to the session at work on the item and
+  /// waits for its answer ([TrackerEntry.sent]), or was answered while the
+  /// owner was changing it: the session hears that it changed (task 447).
+  final bool sent;
+
+  /// See [TrackerAddTask.delivered]; said of an entry [sent] alone.
+  final bool delivered;
+
   @override
   Map<String, Object?> toJson() => {
     'kind': 'edit_entry',
@@ -3269,6 +3295,7 @@ final class TrackerEditEntry extends TrackerChange {
     'keep': keep,
     if (images.isNotEmpty) 'images': images,
     if (files.isNotEmpty && text != null) 'files': files,
+    if (sent && !delivered) 'delivered': false,
   };
 }
 

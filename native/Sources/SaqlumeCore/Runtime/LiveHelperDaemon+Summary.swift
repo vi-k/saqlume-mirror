@@ -85,6 +85,7 @@ extension LiveHelperDaemon {
         }
         guard case let .session(vendor, sessionID) = holder else { throw SessionSummaryRefusal.notInASession }
         summaryDueBox?.remove(vendor: vendor, sessionID: sessionID)
+        feedDueBox?.remove(vendor: vendor, sessionID: sessionID)
         let moment = dependencies.clock()
         var saved = true
         let summary: SessionSummary

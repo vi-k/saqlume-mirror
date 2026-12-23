@@ -306,6 +306,43 @@ final class HookBridgeRunnerTests: XCTestCase {
         XCTAssertNil(try stop(.agy))
     }
 
+    /// Task 447: what the session owes the tracker's feeds comes in the same
+    /// one word as its suggestions, once; a turn of the vendor's second round
+    /// leaves it.
+    func testTheStopGuardAsksOnceForWhatTheFeedIsOwed() throws {
+        let run = FileManager.default.temporaryDirectory
+            .appendingPathComponent("feed-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: run) }
+        let socket = run.appendingPathComponent("helper.sock")
+        let feeds = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.feedDueFolder)
+        let due = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.summaryDueFolder)
+        let input = try JSONSerialization.data(withJSONObject: [
+            "session_id": "session-1", "cwd": "/tmp/project", "hook_event_name": "Stop", "stop_hook_active": false,
+        ] as [String: Any])
+        for vendor in [AgentVendor.claude, .codex] {
+            func stop() throws -> String? {
+                let answer = HookBridgeRunner().guardAnswer(
+                    arguments: ["--guard", "--vendor", vendor.rawValue], input: input, socketURL: socket)
+                guard let answer else { return nil }
+                return (try JSONSerialization.jsonObject(with: answer) as? [String: Any])?["reason"] as? String
+            }
+            try feeds.post(FeedDue.words.notice, vendor: vendor, sessionID: "session-1")
+            var reason = try XCTUnwrap(try stop())
+            XCTAssertTrue(reason.contains("If the owner's words to you changed a decision"), reason)
+            XCTAssertFalse(reason.contains("from the tracker's feed"), reason)
+            XCTAssertNil(try stop(), "once")
+
+            try feeds.post(FeedDue.answer("task 7").notice, vendor: vendor, sessionID: "session-1")
+            try feeds.post(FeedDue.words.notice, vendor: vendor, sessionID: "session-1")
+            try due.put("due", vendor: vendor, sessionID: "session-1")
+            reason = try XCTUnwrap(try stop())
+            XCTAssertTrue(reason.contains("from the tracker's feed (task 7)"), reason)
+            XCTAssertTrue(reason.contains("If the owner's words to you changed a decision"), reason)
+            XCTAssertTrue(reason.contains("you have not passed suggestions"), reason)
+            XCTAssertNil(try stop(), "one word for all")
+        }
+    }
+
     /// A turn the stop guard sends back is told to the helper
     /// (`HookEvent.stopSentBack`): the `Stop` the event sender says beside it
     /// is not the turn's end. A turn the guard lets end says nothing, and the

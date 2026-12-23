@@ -221,6 +221,7 @@ struct TrackerDocument: Equatable, Sendable {
     mutating func letGoOfHolder() {
         let holder = session
         header.removeAll { ["session", "session_process"].contains($0.key) }
+        unsend()
         if let holder { rememberHolder(holder) }
     }
 
@@ -497,10 +498,7 @@ struct TrackerDocument: Equatable, Sendable {
     /// owner's word of 2026-11-20). In order, each once, every one in the
     /// feed; a value that is no place is passed over.
     var edited: [Int] {
-        let places = (nonEmpty("edited") ?? "").split(separator: ",").compactMap {
-            Int($0.trimmingCharacters(in: .whitespaces))
-        }
-        return Array(Set(places.filter { $0 >= 0 && $0 < entries.count })).sorted()
+        places("edited")
     }
 
     /// Names `places` in `edited`; none takes the key away.
@@ -537,10 +535,7 @@ struct TrackerDocument: Equatable, Sendable {
     /// value that is no place is passed over. An entry written before the
     /// key is not named, and reads as console words do.
     var commented: [Int] {
-        let places = (nonEmpty("commented") ?? "").split(separator: ",").compactMap {
-            Int($0.trimmingCharacters(in: .whitespaces))
-        }
-        return Array(Set(places.filter { $0 >= 0 && $0 < entries.count })).sorted()
+        places("commented")
     }
 
     /// Names `places` in `commented`; none takes the key away.
@@ -554,15 +549,77 @@ struct TrackerDocument: Equatable, Sendable {
     /// 252). In order, each once; a value that is no place is passed over.
     /// An entry written before the key is not named: its writer's own.
     var foreign: [Int] {
-        let places = (nonEmpty("foreign") ?? "").split(separator: ",").compactMap {
-            Int($0.trimmingCharacters(in: .whitespaces))
-        }
-        return Array(Set(places.filter { $0 >= 0 && $0 < entries.count })).sorted()
+        places("foreign")
     }
 
     /// Names `places` in `foreign`; none takes the key away.
     mutating func setForeign(_ places: [Int]) {
         setPlaces("foreign", places)
+    }
+
+    /// The owner's words typed into a session's console, or sent to it from
+    /// the feed and answered there, by their place: the feed keeps them for
+    /// what the tracker decides by them, and shows them only when asked
+    /// (task 447, the owner's word of 2026-12-23: «я хочу, чтобы лента стала
+    /// историей»). In order, each once; a value that is no place is passed
+    /// over. An entry written before the key is not named, and is shown.
+    var typed: [Int] { places("typed") }
+
+    /// Names `places` in `typed`; none takes the key away.
+    mutating func setTyped(_ places: [Int]) {
+        setPlaces("typed", places)
+    }
+
+    /// The owner's comments sent to the live session at work on the item,
+    /// which it has not answered there yet (task 447): shown until it does,
+    /// then `typed`. One in both is `typed`.
+    var sent: [Int] {
+        let typed = Set(self.typed)
+        return places("sent").filter { !typed.contains($0) }
+    }
+
+    /// Names `places` in `sent`; none takes the key away.
+    mutating func setSent(_ places: [Int]) {
+        setPlaces("sent", places)
+    }
+
+    /// Those of `sent` that the session they were sent to has read as they
+    /// stand: `read` is anyone's reading, and a change of the owner's after
+    /// it asks another (task 447). Its entry answers these alone.
+    var seen: [Int] {
+        let sent = Set(self.sent)
+        return places("seen").filter(sent.contains)
+    }
+
+    /// Names `places` in `seen`; none takes the key away.
+    mutating func setSeen(_ places: [Int]) {
+        setPlaces("seen", places)
+    }
+
+    /// The entries at `places` of `sent` are answered: the feed shows them
+    /// no more.
+    mutating func answer(_ places: [Int]) {
+        let answered = Set(places).intersection(sent)
+        guard !answered.isEmpty else { return }
+        let (left, unread) = (sent, seen)
+        setTyped(typed + answered)
+        setSent(left.filter { !answered.contains($0) })
+        setSeen(unread.filter { !answered.contains($0) })
+    }
+
+    /// The session the comments were sent to is at work on the item no more:
+    /// those it did not answer are comments like any other.
+    mutating func unsend() {
+        header.removeAll { ["sent", "seen"].contains($0.key) }
+    }
+
+    /// The places the header's `key` names, in order, each once, every one
+    /// in the feed.
+    private func places(_ key: String) -> [Int] {
+        let places = (nonEmpty(key) ?? "").split(separator: ",").compactMap {
+            Int($0.trimmingCharacters(in: .whitespaces))
+        }
+        return Array(Set(places.filter { $0 >= 0 && $0 < entries.count })).sorted()
     }
 
     /// Names `pairs` in `addressed`; none takes the key away.

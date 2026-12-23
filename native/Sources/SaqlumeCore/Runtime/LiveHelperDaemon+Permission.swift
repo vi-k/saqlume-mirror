@@ -109,6 +109,7 @@ extension LiveHelperDaemon {
     func endTheTurn(_ key: PermissionDesk.Key) {
         sessionSummaries.turnEnded(vendor: key.vendor, sessionID: key.sessionID)
         summaryDueBox?.remove(vendor: key.vendor, sessionID: key.sessionID)
+        feedDueBox?.remove(vendor: key.vendor, sessionID: key.sessionID)
     }
 
     /// The bridge gone with [key]'s question unanswered. Mostly No or Esc in

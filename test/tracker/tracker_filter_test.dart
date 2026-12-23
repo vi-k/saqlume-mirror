@@ -615,6 +615,91 @@ void main() {
       );
     });
 
+    // «В работе» (task 448): the tasks at work, those waiting for the owner
+    // whatever their status, and every one of its epics.
+    test('in progress counts the tasks it holds', () {
+      final post = TrackerTypeKey.fromWire('post');
+      final list = _list([
+        _item(1, type: 'post', fields: {'day': '2026-12-23'}),
+        _item(
+          2,
+          type: 'post',
+          status: 'working',
+          fields: {'day': '2026-12-23'},
+        ),
+        _item(3, type: 'feature', status: 'review'),
+        _item(20, isEpic: true, type: null, more: {'session': 'claude abc'}),
+        _item(21, epic: 20, type: 'post', fields: {'day': '2027-02-01'}),
+        _item(30, isEpic: true, type: null),
+        _item(31, epic: 30, type: 'post'),
+        _item(40, isRelease: true, type: null, more: {'at_gate': 'publish'}),
+      ]);
+      final archive = [_row(22, type: 'post', epic: 20), _row(32, epic: 30)];
+      Map<TrackerDatePeriod, int> counts({TrackerWaits? waits}) =>
+          trackerPeriodCounts(
+            list,
+            archive,
+            TrackerShelf.working,
+            'day',
+            dates: dates,
+            today: today,
+            waits: waits,
+          );
+      expect(counts(), {
+        TrackerDatePeriod.before: 0,
+        TrackerDatePeriod.today: 1,
+        TrackerDatePeriod.week: 0,
+        TrackerDatePeriod.later: 1,
+        TrackerDatePeriod.none: 2,
+      }, reason: '2, 21, then 3 and the archived 22');
+      bool waits(TrackerItem item) => item.number == 1 || item.number == 40;
+      expect(
+        counts(waits: waits)[TrackerDatePeriod.today],
+        2,
+        reason: 'the open one that waits too',
+      );
+      expect(trackerTypesAmong(list, archive, TrackerShelf.working), {
+        post,
+        TrackerTypeKey.feature,
+      });
+      final undated = TrackerFilter(
+        hiddenPeriods: const {
+          'day': {TrackerDatePeriod.none, TrackerDatePeriod.today},
+        },
+        dates: dates,
+        today: today,
+      );
+      expect(
+        trackerHiddenCount(
+          list,
+          archive,
+          TrackerShelf.working,
+          undated,
+          waits: waits,
+        ),
+        3,
+        reason: '1, 2 and 3: no release, no archived one',
+      );
+      expect(
+        trackerHiddenCount(list, archive, TrackerShelf.backlog, undated),
+        2,
+        reason: "1 and 31: the Backlog's own",
+      );
+    });
+
+    test("in progress keeps its choice apart from the Backlog's", () {
+      expect(TrackerShelf.working.keyOf('/dev/a'), '/dev/a@working');
+      final hidden = {
+        '/dev/a@working': {
+          'day': {TrackerDatePeriod.before},
+        },
+      };
+      expect(trackerPeriodsOf(hidden, '/dev/a', TrackerShelf.working), {
+        'day': {TrackerDatePeriod.before},
+      });
+      expect(trackerPeriodsOf(hidden, '/dev/a', TrackerShelf.backlog), isEmpty);
+    });
+
     test('the archive has no period groups', () {
       final hidden = {
         '/dev/a': {

@@ -3028,6 +3028,28 @@ void main() {
       expect(ticked('tracker-row-order-day-gone'), isTrue);
     });
 
+    // Task 448: the last post gone to another block, its field is named, not
+    // keyed.
+    blockTest('a field chosen that no task here has keeps its name', (
+      tester,
+    ) async {
+      window.setTrackerRowOrder(project, 'linkedin-day');
+      await trackerShown(
+        tester,
+        [task(3, 'Plain', type: 'feature')],
+        links: tabLinks([]),
+        workflow: posts,
+      );
+      await press(tester, 'tracker-row-order');
+      expect(
+        find.descendant(
+          of: key('tracker-row-order-day-linkedin-day'),
+          matching: find.text('День LinkedIn'),
+        ),
+        findsOneWidget,
+      );
+    });
+
     // The filter by a date field (task 425): «группа на каждое поле даты
     // типов блока, под названием поля».
     blockTest('one date field is a group', (tester) async {

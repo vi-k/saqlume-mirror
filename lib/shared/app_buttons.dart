@@ -178,7 +178,8 @@ class BlockAction extends StatelessWidget {
     required this.tooltip,
     required this.act,
     required this.onPressed,
-  }) : sign = null;
+  }) : sign = null,
+       count = null;
 
   /// A control that wears a sign its block draws itself rather than a glyph
   /// of the icon font. The sign takes its colour and size from the icon theme
@@ -189,13 +190,20 @@ class BlockAction extends StatelessWidget {
     required this.tooltip,
     required this.act,
     required this.onPressed,
+    this.count,
   }) : icon = null;
 
-  /// The cell every control takes, whatever its sign.
+  /// The cell every control takes, whatever its sign; one with a [count] is
+  /// as wide as the two need.
   static const size = Size(18, 14);
 
   final IconData? icon;
   final Widget? sign;
+
+  /// A number beside the sign, in the colour of a sign lit: how many tasks
+  /// the funnel of In progress hides, whose heading has no room for the
+  /// words (task 448). None without it.
+  final int? count;
 
   /// What the press does, in the owner's language: the icon is 12 points, and
   /// twelve points of arrow cannot say «half the height» on its own.
@@ -209,20 +217,45 @@ class BlockAction extends StatelessWidget {
   Widget build(BuildContext context) {
     // The block behind it opens a section; a press on the button is not a
     // press on the block.
+    final theme = Theme.of(context);
+    final glyph = sign ?? Icon(icon);
     return SmallButton(
-      size: size,
+      size: count == null ? size : null,
       tooltip: tooltip,
       act: act,
       onPressed: onPressed,
       child: IconTheme(
         data: IconThemeData(size: 12, color: blockActionColour(context)),
-        child: Center(child: sign ?? Icon(icon)),
+        child: count == null
+            ? Center(child: glyph)
+            : SizedBox(
+                height: size.height,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 2,
+                    children: [
+                      glyph,
+                      Text(
+                        '$count',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                          height: 1,
+                          letterSpacing: 0,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
       ),
     );
   }
 }
 
-/// A small button of ink: [child] in a cell of [size], the ink in
+/// A small button of ink: [child] in a cell of [size], or as large as it is
+/// with none, the ink in
 /// [smallButtonCorners], and its [tooltip] after [buttonTooltipWait]. A
 /// control on a heading is one ([BlockAction]); a sign on a row of To Do
 /// that a press opens is another.
@@ -236,7 +269,7 @@ class SmallButton extends StatelessWidget {
     required this.child,
   });
 
-  final Size size;
+  final Size? size;
   final String tooltip;
 
   /// What a press is in the journal ([acted]).
@@ -251,7 +284,7 @@ class SmallButton extends StatelessWidget {
     child: InkWell(
       onTap: acted(act, onPressed),
       borderRadius: smallButtonCorners,
-      child: SizedBox.fromSize(size: size, child: child),
+      child: size == null ? child : SizedBox.fromSize(size: size, child: child),
     ),
   );
 }

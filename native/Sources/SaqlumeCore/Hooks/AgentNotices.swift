@@ -161,6 +161,47 @@ enum AgentNotices {
         }
     }
 
+    /// At the end of a turn that owes the tracker's feeds something
+    /// (`FeedDue`, task 447). A turn that has not [answered] the owner has
+    /// its answer to say yet, and is not told to end without a word.
+    static func feedDue(_ owed: [FeedDue], answered: Bool, in language: AppLanguage.Resolved) -> String {
+        var items: [String] = []
+        for case let .answer(item) in owed where !items.contains(item) { items.append(item) }
+        let named = items.joined(separator: ", ")
+        var said: [String] = []
+        switch language {
+        case .en:
+            if !items.isEmpty {
+                said.append("The owner wrote to you from the tracker's feed (\(named)) and has no answer there: "
+                    + "answer with post_task in that feed.")
+            }
+            if owed.contains(.words) {
+                said.append("If the owner's words to you changed a decision, the requirements or the course of "
+                    + "the work, write it with post_task into the item they were about: what is decided and "
+                    + "what changed, with a short quote. If they changed nothing, write nothing.")
+            }
+            said.append("If post_task is deferred, load it through tool search first.")
+            if answered {
+                said.append("Then end the turn again without a word more to the owner: what you said before stands.")
+            }
+        case .ru:
+            if !items.isEmpty {
+                said.append("Владелец написал тебе из ленты трекера (\(named)), и ответа там нет: "
+                    + "ответь записью post_task в этой ленте.")
+            }
+            if owed.contains(.words) {
+                said.append("Если слова владельца изменили решение, требования или ход работы, запиши это "
+                    + "post_task в тот пункт, о котором они были: что решено и что изменилось, с короткой "
+                    + "цитатой. Если не изменили ничего, не пиши.")
+            }
+            said.append("Если post_task отложен, сперва загрузи его через поиск инструментов.")
+            if answered {
+                said.append("Затем снова закончи ход, не добавляя владельцу ни слова: сказанное остаётся в силе.")
+            }
+        }
+        return "Saqlume: " + said.joined(separator: " ")
+    }
+
     /// At the end of a turn whose last message is in another writing system
     /// than the owner's last message (`SummaryStopGuard`).
     static func languageDrift(in language: AppLanguage.Resolved) -> String {

@@ -272,6 +272,7 @@ extension LiveHelperDaemon {
             // on its `StopFailure` to take the notice (task 130).
             if event.event == "Interrupt" || event.event == "StopFailure", event.subagentID == nil {
                 summaryDueBox?.remove(vendor: event.vendor, sessionID: event.sessionID)
+                feedDueBox?.remove(vendor: event.vendor, sessionID: event.sessionID)
             }
             if let armed = event.scheduledPrompt {
                 sessionSummaries.armed(armed, vendor: event.vendor, sessionID: event.sessionID, at: moment)
@@ -613,14 +614,14 @@ extension LiveHelperDaemon {
             return try await trackerNotesReturn(holder: holder, ids: ids, context: context)
         case let .trackerWorkflow(project, action):
             return try await trackerWorkflowFiles(project: project, action: action, context: context)
-        case let .describeTracker(epic, task, archive, release, deferred, feed, routine, routineArchive):
+        case let .describeTracker(epic, task, archive, release, deferred, feed, routine, routineArchive, words):
             // A run launched before the move apart reads its routine by the
             // number it had (task 426, «Идущий запуск»).
             var former: RoutineKey?
             if let task { former = try await formerRoutine(task, context: context) }
             return try await describeTracker(
                 epic: epic, task: former == nil ? task : nil, archive: archive, release: release, deferred: deferred,
-                feed: feed, routine: former ?? routine, routineArchive: routineArchive, context: context)
+                feed: feed, routine: former ?? routine, routineArchive: routineArchive, words: words, context: context)
         case let .takeRelease(release):
             return try await takeRelease(release, context: context)
         case let .setRelease(release, edit):
@@ -915,6 +916,10 @@ extension LiveHelperDaemon {
             return HelperRouteResponse(type: "uninstall_plan", payload: [
                 "integrations": .array([.string("codex_hook"), .string("claude_hook"), .string("telegram")]),
                 "data_directory_basename": .string(baseDirectory.lastPathComponent),
+                // The whole folder, links resolved: on Linux the window takes
+                // it to the Trash too when it is not its own, a helper set up
+                // under another XDG_DATA_HOME (task 431).
+                "data_directory": .string(baseDirectory.resolvingSymlinksInPath().path),
                 "service_management_owned_by_ui": .bool(true),
             ])
         case .removeIntegrations:

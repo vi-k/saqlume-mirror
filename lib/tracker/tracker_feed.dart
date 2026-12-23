@@ -138,6 +138,8 @@ class TrackerFeed extends StatefulWidget {
     this.answerTyped,
     this.acceptNear = const {},
     this.acceptingNear = false,
+    this.typedShown = false,
+    this.toSession = false,
   });
 
   final TrackerTask task;
@@ -173,6 +175,12 @@ class TrackerFeed extends StatefulWidget {
   /// Whether that press is on its way: «Accept» stays, quiet, and takes no
   /// second press.
   final bool acceptingNear;
+
+  /// Whether the owner's words to the session's console are shown among the
+  /// entries, and whether a comment goes to a live session now, as
+  /// [trackerPage] says both (task 447).
+  final bool typedShown;
+  final bool toSession;
 
   /// The task's request as the feed shows it first, the owner's first
   /// entry: answered as an entry is, changed while [requestEdits], never
@@ -305,6 +313,10 @@ class TrackerFeedState extends State<TrackerFeed> {
   TrackerPage? _page;
   Object? _pageOf;
 
+  /// The page before [_page]: what the grid has at the top is found on the
+  /// new one by it, though entries above came or went (task 447).
+  TrackerPage? _was;
+
   /// The cell of the page's grid, and its columns, as last laid out.
   Size _cell = Size.zero;
   int _columns = 0;
@@ -354,7 +366,7 @@ class TrackerFeedState extends State<TrackerFeed> {
     final grid = _grid.currentState;
     final frame = page?.entry(index)?.frame;
     if (page == null || grid == null || frame == null) return;
-    grid.bring((start: page.frames[frame].start, end: _endOf(page, frame)));
+    grid.bring((start: page.frames[frame].start, end: page.endOf(frame)));
   }
 
   /// Takes the feed to question [number], lit up, its answers under it:
@@ -407,11 +419,6 @@ class TrackerFeedState extends State<TrackerFeed> {
     grid.scrollTo(map.top + shift);
   }
 
-  static int _endOf(TrackerPage page, int frame) =>
-      frame + 1 < page.frames.length
-      ? page.frames[frame + 1].start - 2
-      : page.text.length;
-
   /// The page as last made. For the tests to read.
   @visibleForTesting
   TrackerPage? get page => _page;
@@ -462,9 +469,12 @@ class TrackerFeedState extends State<TrackerFeed> {
       widget.readOnly,
       widget.stages,
       widget.acceptNear.keys.join(','),
+      widget.typedShown,
+      widget.toSession,
     );
     if (_page case final page? when of == _pageOf) return page;
     _pageOf = of;
+    _was = _page;
     return _page = trackerPage(
       widget.task,
       words: words,
@@ -477,6 +487,8 @@ class TrackerFeedState extends State<TrackerFeed> {
       requestEdits: widget.requestEdits,
       fileRows: fileRows,
       acceptNear: widget.acceptNear.keys.toSet(),
+      typedShown: widget.typedShown,
+      toSession: widget.toSession,
       stageName: switch (widget.stages) {
         final stages? => (
           key,
@@ -491,13 +503,15 @@ class TrackerFeedState extends State<TrackerFeed> {
   /// first entry's under 0: the request's and the files'.
   static int? _placeOf(TrackerPage page, TrackerSpot? spot) {
     final entry = spot?.entry;
-    if (spot == null || entry == null || entry >= page.entries.length) {
-      return null;
-    }
-    final frame = page.frameOfPlace(entry);
-    final start = page.frames[frame].start;
-    return (start + spot.offset.round()).clamp(start, _endOf(page, frame));
+    if (spot == null || entry == null || entry >= page.count) return null;
+    return page.sourceOf(entry, spot.offset.round());
   }
+
+  /// Where [source] of the page before stands on the one shown.
+  int _moveTo(int source) => switch ((_was, _page)) {
+    (final was?, final page?) => was.sourceOn(page, source),
+    _ => source,
+  };
 
   /// The entry whose frame holds source offset [source].
   static int? _entryAt(TrackerPage page, int source) {
@@ -649,7 +663,7 @@ class TrackerFeedState extends State<TrackerFeed> {
     final grid = _grid.currentState;
     if (page == null || grid == null) return;
     if (grid.atEnd) {
-      widget.onSpot?.call((entry: page.entries.length, offset: 0, lines: 0));
+      widget.onSpot?.call((entry: page.count, offset: 0, lines: 0));
       return;
     }
     final index = _entryAt(page, source);
@@ -853,6 +867,7 @@ class TrackerFeedState extends State<TrackerFeed> {
     // (the owner's task 87).
     onRoomEnd: (atEnd) => _atEnd.value = atEnd,
     onPlace: _placed,
+    moved: _moveTo,
   );
 
   /// [child], standing over the page, passing the wheel and the trackpad
