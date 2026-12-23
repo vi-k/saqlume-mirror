@@ -647,7 +647,9 @@ class TrackerFeedState extends State<TrackerFeed> {
 
   void _down(PointerDownEvent event) {
     _downAt = event.buttons & kPrimaryMouseButton != 0 ? event.position : null;
-    _from = _plain(event) ? event.position : null;
+    // The scrollbar's press drags or pages the feed, and opens nothing.
+    final bar = _grid.currentState?.onScrollbar(event.position) ?? false;
+    _from = _plain(event) && !bar ? event.position : null;
   }
 
   // Only a drag hides the actions: a press on one of their words must find
@@ -683,7 +685,8 @@ class TrackerFeedState extends State<TrackerFeed> {
 
   void _hovered(PointerHoverEvent event) {
     _hover.value = event.position;
-    _onPressable.value = _pressAt(event.position) != null;
+    final bar = _grid.currentState?.onScrollbar(event.position) ?? false;
+    _onPressable.value = !bar && _pressAt(event.position) != null;
   }
 
   void _placed(int source) {

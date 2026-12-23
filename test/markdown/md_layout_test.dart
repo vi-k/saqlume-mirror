@@ -264,7 +264,8 @@ void main() {
       );
       expect(doc.sideways(0), isFalse);
       expect(cellsOf(doc, 0).first, 'administration');
-      expect(linesOf(doc).first.width, 32, reason: 'as wide as the view');
+      expect(cellsOf(doc, 1), ['one two', 'three four', 'five six']);
+      expect(linesOf(doc).first.width, 31, reason: 'to its longest line');
     });
 
     test('cuts a path after its signs before it scrolls sideways', () {
@@ -290,10 +291,92 @@ void main() {
       final columns = linesOf(doc).first.table!.columns;
       expect(
         [for (final column in columns) column.textEnd - column.textStart],
-        [word.length, word.length, 8, 20],
+        // «слово за словом», of the 20 it may take.
+        [word.length, word.length, 8, 15],
       );
       expect(cellsOf(doc, 2).first, 'по одной');
       expect(doc.widthOf(0), linesOf(doc).first.width);
+    });
+
+    // «в тестовой таблице последняя колонка шире, чем содержимое» (the
+    // owner, 2026-12-23): the third of the view it was given.
+    for (final (kind, columns, row) in [
+      ('scrolled sideways', 60, '| ${'достопримечательность | ' * 3}'),
+      ('that fits', 80, '| ${'one | ' * 3}'),
+    ]) {
+      test('$kind, has no column wider than its longest line', () {
+        for (final long in [
+          'длинный текст переносится в своём столбце, а короткие ячейки '
+              'стоят в одну строку, и так до самого конца',
+          'lib/markdown/md_layout.dart и `packages/xterm2/lib/src/ui.dart` '
+              'рядом  с двумя пробелами',
+          '中文表格的单元格在汉字之间换行，这里有很长的一段文字用来检查列的宽度是否合适'
+              '中文表格的单元格在汉字之间换行，这里有很长的一段文字用来检查列的宽度',
+        ]) {
+          final doc = layout(
+            '| a | b | c | d |\n|---|---|---|---|\n$row$long |',
+            columns: columns,
+          );
+          expect(doc.sideways(0), kind == 'scrolled sideways');
+          final last = linesOf(doc).first.table!.columns.last;
+          final cells = cellsOf(doc, 3);
+          expect(cells.length, greaterThan(1), reason: 'it wraps');
+          expect(
+            last.textEnd - last.textStart,
+            [
+              for (final cell in cells)
+                cell.runes.fold(
+                  0,
+                  (sum, rune) => sum + (rune < 0x2E80 ? 1 : 2),
+                ),
+            ].reduce(max),
+            reason: long,
+          );
+        }
+      });
+    }
+
+    // The lines are counted in the room a column may take and drawn in the
+    // width of the longest: cut elsewhere, they would be more or fewer.
+    test('draws as many lines as it counts', () {
+      final random = Random(445);
+      const pieces = [
+        'a',
+        'word ',
+        ' ',
+        'достопримечательность',
+        'lib/markdown/',
+        'md_layout.dart ',
+        '中文表格',
+        '，',
+        '😀 ',
+        '`code  here` ',
+        '**bold**',
+        '-',
+        '<br>',
+        'ภาษาไทยไม่มี',
+      ];
+      String cell() => [
+        for (var i = random.nextInt(14); i >= 0; i--)
+          pieces[random.nextInt(pieces.length)],
+      ].join();
+      for (var n = 0; n < 200; n++) {
+        String row() => '| ${cell()} | ${cell()} | ${cell()} |';
+        final text = '${row()}\n|---|:-:|--:|\n${row()}\n${row()}';
+        for (final columns in [12, 30, 60, 100]) {
+          final doc = layout(text, columns: columns);
+          final lines = linesOf(doc);
+          expect(
+            [
+              for (final (index, line) in lines.indexed)
+                if (line.table?.edge == MdTableEdge.bottom) index,
+            ],
+            [lines.length - 1],
+            reason: '$columns: $text',
+          );
+          expect({for (final line in lines) line.width}, hasLength(1));
+        }
+      }
     });
 
     // The column was the word's width, and the word could not be seen whole

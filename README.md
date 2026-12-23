@@ -195,16 +195,16 @@ among the entries. What only tells how the work goes, such as a stage taken up
 or a file put, is folded into one row for each stage, «▸ Design · 24 service
 entries»: a press on it opens the entries at their places, and another folds
 them. A question you answered stands as the question and your answer, and a
-press opens its text and options. While a live session works on the task, the
-field at the bottom writes to that session and says so. What you send stands in
-the feed as sent to the session until it answers there, and then its answer
-stays. With no live session it is a comment, and it reaches the session that
-takes the task. A session of saqlume's that holds a task and was unloaded still
-holds it: what you or another session write in its feed wakes it unseen, in the
-background, and its notes are typed in once its prompt is up; its ▶ opens it.
-While the window is closed nothing wakes it, and on opening the window wakes
-every such session at once. One woken is not woken again until it reads the
-task it was woken for.
+press opens its text and what the judge said. While a live session works on the
+task, the field at the bottom writes to that session and says so. What you send
+stands in the feed as sent to the session until it answers there, and then its
+answer stays. With no live session it is a comment, and it reaches the session
+that takes the task. A session of saqlume's that holds a task and was unloaded
+still holds it: what you or another session write in its feed wakes it unseen,
+in the background, and its notes are typed in once its prompt is up; its ▶
+opens it. While the window is closed nothing wakes it, and on opening the
+window wakes every such session at once. One woken is not woken again until it
+reads the task it was woken for.
 
 **Saving the tracker.** The tracker's history stays on your Mac until you give
 it a remote. Make an empty **private** repository for it: the tracker holds

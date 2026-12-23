@@ -560,7 +560,7 @@ class MdGridView extends StatefulWidget {
   /// as they are now, and the place kept at the same offset went off by
   /// what they changed above it. Left
   /// null, the offset is kept. [onPlace] is told the place in the new text
-  /// once it is laid out.
+  /// once it is laid out. What is selected goes the same way.
   final int Function(int source)? moved;
 
   /// Told whether the view is at its end whenever a scroll changes it,
@@ -1487,11 +1487,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
         _cellsNode = null;
         _tellBusy();
       }
-      final selection = _selection;
-      if (selection != null && selection.end > widget.text.length) {
-        _selection = null;
-        _tellBusy();
-      }
+      if (old.text != widget.text) _carrySelection();
     }
     if (_finding &&
         (old.text != widget.text ||
@@ -1788,6 +1784,22 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     return true;
   }
 
+  /// The selection goes with its words into a new text ([MdGridView.moved]),
+  /// and where a drag of it began: what is copied is what was chosen, though
+  /// the text above it grew. One whose words are gone is let go.
+  void _carrySelection() {
+    final length = widget.text.length;
+    final moved = widget.moved;
+    int at(int source) => moved?.call(source) ?? source;
+    if (_anchor case final anchor?) _anchor = at(anchor).clamp(0, length);
+    final selection = _selection;
+    if (selection == null) return;
+    final now = MdSelection(at(selection.base), at(selection.extent));
+    final gone = now.isEmpty && !selection.isEmpty;
+    _selection = gone || now.end > length ? null : now;
+    if (_selection == null) _tellBusy();
+  }
+
   void _down(PointerDownEvent event) {
     _pan.stop();
     if (widget.chosen == null && !_focus.hasFocus) _focus.requestFocus();
@@ -1844,6 +1856,10 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     });
     _tellBusy();
   }
+
+  /// Whether a press at [global] is the scrollbar's, not the text's: for one
+  /// around the view that takes presses on its words.
+  bool onScrollbar(Offset global) => _onScrollbar(global);
 
   /// Whether [global] is on the scrollbar the scroll behavior stands at the
   /// view's side, by the rule its own box keeps presses from the text with
@@ -4116,18 +4132,28 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// The strip under a table scrolled sideways, how much of it is in sight
   /// and where: of the owner's three signs that a table goes on past the
   /// edge, «В. Тонкая полоска под таблицей» (2026-12-23, task 445), between
-  /// none and the edge fading out. In the lower half of the line of its
-  /// bottom frame, at [top], so the table takes no line for it. It is not dragged.
-  void _paintStrip(Canvas canvas, double left, double top, int node) {
-    final whole = widthOf(node);
+  /// none and the edge fading out. In the lower half of [frame], the line of
+  /// its bottom frame, at [top], so the table takes no line for it. It goes
+  /// from the table's left frame, not from the view's edge, which an entry's
+  /// table stands off («полоса начинается раньше таблицы. сделай, чтобы
+  /// начиналась ровно под таблицей», the owner, 2026-12-23), and at the
+  /// table's end comes to its right one. It is not dragged.
+  void _paintStrip(Canvas canvas, double left, double top, MdScreenLine frame) {
+    final whole = widthOf(frame.node);
     final room = textWidth;
     if (whole <= room) return;
     const thick = 4.0;
-    final width = math.max(thick, room * room / whole);
+    // A frame's line goes through the middle of its cell, a point thick.
+    double corner(String glyph) =>
+        (frame.columns[frame.text.indexOf(glyph)] + 0.5) * cellSize.width;
+    final from = corner('└') - 0.5;
+    final to = room - (whole - corner('┘')) + 0.5;
+    final way = math.max(thick, to - from);
+    final width = math.max(thick, way * room / whole);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(
-          left + (room - width) * sidewaysOf(node) / (whole - room),
+          left + from + (way - width) * sidewaysOf(frame.node) / (whole - room),
           top + cellSize.height - thick - 1,
           width,
           thick,
@@ -4462,7 +4488,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       if (_look == MdLook.text &&
           line.table?.edge == MdTableEdge.bottom &&
           layout.sideways(line.node)) {
-        _paintStrip(canvas, offset.dx + left, y, line.node);
+        _paintStrip(canvas, offset.dx + left, y, line);
       }
     }
     if (gutter > 0) {

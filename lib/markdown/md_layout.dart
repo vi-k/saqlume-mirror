@@ -1348,25 +1348,26 @@ final class _TableShape {
     }
 
     var sideways = false;
+    final List<int> room;
     if (total(natural) <= columns) {
-      widths = natural;
+      room = natural;
     } else {
       final words = [
         for (var c = 0; c < count; c++)
           widest(c, (cell) => cell.longest(parts: false)),
       ];
       if (total(words) <= columns) {
-        widths = narrowed(natural, words);
+        room = narrowed(natural, words);
       } else {
         // A part wider than the view is cut to it: a column is never
         // wider than what is seen at once.
-        final room = math.max(3, columns - 4);
+        final view = math.max(3, columns - 4);
         final parts = [
           for (var c = 0; c < count; c++)
-            math.min(room, widest(c, (cell) => cell.longest(parts: true))),
+            math.min(view, widest(c, (cell) => cell.longest(parts: true))),
         ];
         sideways = total(parts) > columns;
-        widths = !sideways
+        room = !sideways
             ? narrowed(natural, parts)
             : [
                 for (var c = 0; c < count; c++)
@@ -1377,17 +1378,30 @@ final class _TableShape {
     this.sideways = sideways;
     var lines = 3;
     var wraps = false;
+    // Wrapped, a text seldom fills the room its column has: the column is
+    // as wide as its longest line, and wraps there as in all of the room
+    // («в тестовой таблице последняя колонка шире, чем содержимое», the
+    // owner, 2026-12-23).
+    final longest = List.filled(count, 3);
     for (final (r, row) in cells.indexed) {
       var height = 1;
-      for (var c = 0; c < widths.length; c++) {
+      for (var c = 0; c < count; c++) {
         height = math.max(
           height,
-          _wrap(row[c], widths[c], words: true, cell: true),
+          _wrap(
+            row[c],
+            room[c],
+            words: true,
+            cell: true,
+            emit: (from, to, _) =>
+                longest[c] = math.max(longest[c], row[c].widthOf(from, to)),
+          ),
         );
       }
       lines += height;
       if (r > 0 && height > 1) wraps = true;
     }
+    widths = longest;
     ruled = wraps;
     if (ruled) lines += math.max(0, cells.length - 2);
     lineCount = lines;

@@ -5982,6 +5982,100 @@ void main() {
       expect(wordsOf(tester, 35).bottom, lessThanOrEqualTo(feed.bottom));
     });
 
+    // The review of 2026-12-23: a tenth note made the row a character longer,
+    // and ⌘C took the words beside the ones chosen.
+    testWidgets('what is selected stays so as the row above it grows', (
+      tester,
+    ) async {
+      List<Map<String, String>> feed(int notes) => [
+        note('stage build by app', minute: 10),
+        {
+          'at': '2026-11-19 15:30',
+          'author': 'session app',
+          'text': 'ABCDE is done',
+        },
+        for (var n = 1; n <= notes; n++) note('file f$n.md by app'),
+      ];
+      await pumpTab(tester, answer: task(entries: feed(9)));
+      expect(feedText(tester), contains('9 service entries'));
+      final words = wordsOf(tester, 1);
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize.width;
+      final from = Offset(words.left + 1, words.top + 5);
+      final mouse = await tester.startGesture(
+        from,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await mouse.moveTo(from + Offset(cell * 3, 0));
+      await mouse.moveTo(from + Offset(cell * 5, 0));
+      await tester.pump();
+
+      Future<void> grown(int notes, int revision) async {
+        helper
+          ..reply('tracker_task', task(entries: feed(notes)))
+          ..reply('tracker_list', _list(revision: revision));
+        await answered(tester, () async => helper.publish(_snapshot(revision)));
+      }
+
+      // While the button is still down, and once it is let go.
+      await grown(10, 5);
+      expect(feedText(tester), contains('10 service entries'));
+      await mouse.moveTo(from + Offset(cell * 4, 0));
+      await mouse.moveTo(from + Offset(cell * 5, 0));
+      await mouse.up();
+      await tester.pumpAndSettle();
+      await grown(100, 6);
+
+      final texts = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          texts.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.sendKeyDownEvent(
+        LogicalKeyboardKey.metaLeft,
+        platform: 'macos',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC, platform: 'macos');
+      await tester.sendKeyUpEvent(
+        LogicalKeyboardKey.metaLeft,
+        platform: 'macos',
+      );
+      await tester.pumpAndSettle();
+      expect(texts, ['ABCDE']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets("a press on the feed's scrollbar opens no row under it", (
+      tester,
+    ) async {
+      final tab = await pumpTab(tester, answer: task(entries: long));
+      final feed = tester.getRect(_key('tracker-feed'));
+      final line = wordsOf(tester, row);
+      final bar = Offset(feed.right - 4, line.center.dy);
+      final mouse = await mouseOf(tester);
+      // The bar comes in under the pointer, and is there as it moves on.
+      await mouse.moveTo(bar - const Offset(0, 2));
+      await tester.pumpAndSettle();
+      await mouse.moveTo(bar);
+      await tester.pumpAndSettle();
+      final grid = tester.state<MdGridViewState>(find.byType(MdGridView));
+      expect(grid.onScrollbar(bar), isTrue);
+      expect(
+        tester.binding.mouseTracker.debugDeviceActiveCursor(1),
+        isNot(SystemMouseCursors.click),
+      );
+      await clickAt(tester, bar);
+      expect(tab.book.opened(_tabOf13), isEmpty);
+      // Beside the bar the line opens as ever.
+      await clickAt(tester, lineOf(tester, row));
+      expect(tab.book.opened(_tabOf13), hasLength(1));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     testWidgets('what was open is open as the tab comes back', (tester) async {
       final tab = await pumpTab(tester, answer: task(entries: long));
       await clickAt(tester, lineOf(tester, row));

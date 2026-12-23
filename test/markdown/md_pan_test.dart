@@ -372,43 +372,72 @@ void main() {
     await pad.panZoomEnd(timeStamp: time);
   });
 
-  testWidgets('a strip under it says how much is in sight and where', (
+  for (final (where, frames) in [
+    ('', <MdFrame>[]),
+    (
+      ' of an entry',
+      const [MdFrame(start: 0, mark: '⏺', aside: '10:00', room: 4)],
+    ),
+  ]) {
+    testWidgets('a strip under a table$where goes from its left frame to its '
+        'right one', (tester) async {
+      await show(tester, '${table(rows: 1)}\n\nmore', frames: frames);
+      final render = mdGridUnder(tester, grid);
+      final layout = render.mdLayout!;
+      const node = 0;
+      final row = [
+        for (var i = 0; i < layout.firstLineOf(node + 1); i++)
+          if (layout.line(i).text.contains('└')) i,
+      ].single;
+      final line = layout.line(row);
+      final cell = render.cellSize;
+      double corner(String glyph) =>
+          render.left -
+          render.sidewaysOf(node) +
+          (line.columns[line.text.indexOf(glyph)] + 0.5) * cell.width;
+      final strip = _strips(render).single;
+      expect(strip.left, moreOrLessEquals(corner('└'), epsilon: 0.51));
+      expect(strip.height, 4);
+      expect(strip.bottom, moreOrLessEquals((row + 1) * cell.height - 1));
+      final way = most(tester, node);
+      final pad = await pan(tester, const [Offset(-90, 0), Offset(-9000, 0)]);
+      expect(at(tester, node), way);
+      final end = _strips(render).single;
+      expect(end.right, moreOrLessEquals(corner('┘'), epsilon: 0.51));
+      // As much of its way as the view shows of the table.
+      expect(
+        end.width / (end.right - strip.left),
+        moreOrLessEquals(render.textWidth / render.widthOf(node)),
+      );
+      await pad.panZoomEnd(timeStamp: time);
+    });
+  }
+
+  testWidgets('no strip under a table that fits, nor in the source', (
     tester,
   ) async {
-    await show(tester, '${table(rows: 1)}\n\nmore');
-    final render = mdGridUnder(tester, grid);
-    final room = render.textWidth;
-    final long = room * room / render.widthOf(0);
-    // The frame's last line: top, header, rule, row, bottom.
-    final bottom = 5 * render.cellSize.height - 1;
-    Rect strip() {
-      final found = <Rect>[];
-      expect(
-        render,
-        paints..everything((method, arguments) {
-          if (method == #drawRRect) {
-            found.add((arguments.first as RRect).outerRect);
-          }
-          return true;
-        }),
-      );
-      return found.single;
-    }
-
-    final from = strip();
-    expect(from.width, moreOrLessEquals(long));
-    expect(from.height, 4);
-    expect(from.bottom, moreOrLessEquals(bottom));
-    final pad = await pan(tester, const [Offset(-9000, 0)]);
-    expect(strip().right, moreOrLessEquals(from.left + room));
-    await pad.panZoomEnd(timeStamp: time);
-
     await show(tester, table(columns: 3));
-    expect(render, isNot(paints..rrect()), reason: 'the table fits');
+    final render = mdGridUnder(tester, grid);
+    expect(_strips(render), isEmpty, reason: 'the table fits');
     await show(tester, table(), look: MdLook.source);
     expect(render.mdLayout!.sideways(0), isTrue);
-    expect(render, isNot(paints..rrect()), reason: 'the source');
+    expect(_strips(render), isEmpty, reason: 'the source');
   });
+}
+
+/// The strips [render] paints.
+List<Rect> _strips(RenderMdGrid render) {
+  final found = <Rect>[];
+  expect(
+    render,
+    paints..everything((method, arguments) {
+      if (method == #drawRRect) {
+        found.add((arguments.first as RRect).outerRect);
+      }
+      return true;
+    }),
+  );
+  return found;
 }
 
 class _Opener implements LinkOpener {
