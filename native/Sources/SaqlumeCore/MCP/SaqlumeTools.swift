@@ -1786,8 +1786,10 @@ enum SaqlumeTools {
             + "handing the stage over are open. One question is one decision: ask each on its own. At "
             + "a gate ask what the owner is to choose, then set_task review: they answer, then accept. "
             + "The answers come one by one, typed into your console or left as a note, each saying which "
-            + "still wait: wait for the last, take them in together, and withdraw your handover (set_stage "
-            + "to the gate) only if they change what you handed over. "
+            + "still wait: wait for the last and take them in together. At a gate handed over with its "
+            + "documents the owner's answer to a question that is not optional makes the handing over "
+            + "stale: the task is at work again, and no acceptance counts until you take the answers in and "
+            + "hand the stage over again with set_task review and the same files. "
             + "Every question is judged first (tracker_question_no_verdict), as a finding is: see whether the "
             + "rules, the request or the design decide it, and if not give a fresh agent, neither you nor "
             + "whoever asked it, the question, its options and text, the rules, the code and the project's "
@@ -1868,7 +1870,8 @@ enum SaqlumeTools {
         "Closes a question you asked with ask_owner without a press of the owner's. Give answer and quote "
             + "when they answered in words, in the feed or in your console: the words must stand in an entry "
             + "of theirs after the question (tracker_owner_word). Or give withdraw, why the question is no "
-            + "longer needed. Give exactly one of task and epic.",
+            + "longer needed. An answer that made the gate's handing over stale says so in handover_stale: "
+            + "hand the stage over again. Give exactly one of task and epic.",
         properties: [
             "task": taskNumber,
             "epic": epicNumber,

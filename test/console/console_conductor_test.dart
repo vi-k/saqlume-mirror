@@ -21,6 +21,7 @@ import 'package:saqlume/core/model/agent_session.dart';
 
 import '../support/codex_editor.dart';
 import '../support/fake_console_pty.dart';
+import '../support/linux_helper_elsewhere.dart';
 
 final _start = DateTime.utc(2026, 10, 17, 9);
 
@@ -1119,6 +1120,33 @@ void main() {
           world.spawns.last.environment.containsKey('SAQLUME_RUN_BIN'),
           isFalse,
         );
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
+
+    /// Task 456: the first launch may come before the first word of where
+    /// the helper is installed.
+    test("a launch waits to name the installed helper's saqlume-run", () {
+      final home = Directory.systemTemp.createTempSync('saqlume-run-bin');
+      addTearDown(() => home.deleteSync(recursive: true));
+      fakeAsync((async) {
+        final helper = LinuxHelperElsewhere(home.path);
+        final world = FakeConsoleWorld()..home = home.path;
+        final conductor = _conductor(async, world);
+        unawaited(helper.host.helperStatus());
+
+        _launch(async, conductor);
+        expect(world.spawns, isEmpty);
+        helper.answer();
+        async.flushMicrotasks();
+
+        expect(world.spawns.single.arguments, [
+          '--bg',
+          '--settings',
+          jsonEncode({
+            'env': {'SAQLUME_RUN_BIN': helper.runBin},
+          }),
+        ]);
         async.elapse(const Duration(seconds: 3));
       });
     });

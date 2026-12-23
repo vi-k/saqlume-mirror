@@ -5,6 +5,10 @@ import 'dart:ui' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/console_launch.dart';
 import 'package:saqlume/console/saqlume_run_bin.dart';
+import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/core/platform/linux_host.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/window_memory_file.dart';
 
 import '../support/real_shell.dart';
 
@@ -826,6 +830,28 @@ exit 1
   test('a runnable saqlume-run is named by its path', () {
     final path = runBin('700');
     expect(saqlumeRunBin(room.path), path);
+  });
+
+  /// Task 456: the helper stands under another `XDG_DATA_HOME` than the
+  /// window's.
+  test("on Linux it is the installed helper's, never the window's own", () {
+    final own = runBin('755');
+    final linux = NativeControl.linux = LinuxHost(
+      places: Places.forHome(room.path),
+      environment: {'HOME': room.path},
+      memory: WindowMemoryFile('${room.path}/window.json'),
+    );
+    addTearDown(() => NativeControl.linux = null);
+    expect(saqlumeRunBin(room.path), own, reason: 'no helper installed');
+
+    linux.helperFolders = HelperFolders(
+      data: '${room.path}/alt/saqlume',
+      logs: '${room.path}/alt-state/saqlume',
+    );
+    expect(saqlumeRunBin(room.path), isNull, reason: 'not laid out there');
+    final theirs = runBin('755');
+    expect(theirs, '${room.path}/alt/saqlume/bin/saqlume-run');
+    expect(saqlumeRunBin(room.path), theirs);
   });
 
   /// Decision 149, р1.8: a `claude --bg` that starts the shared daemon hands

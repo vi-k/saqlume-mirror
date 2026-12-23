@@ -35,6 +35,11 @@ enum TrackerNote: Equatable, Sendable {
     /// [composition] is the tasks of a release handed over, nil for an epic.
     case atGate(String, by: String, composition: [Int]? = nil)
     case reviewWithdrawn(by: String, forRework: Bool = false)
+    /// The owner answered question [question] of the gate [stage] the task
+    /// was handed over at with its documents: the handing over is stale,
+    /// and the gate waits for the session to hand it over again with the
+    /// answers in (task 435).
+    case handoverStale(stage: String, question: Int)
 
     // It closes and opens.
     case done(by: String, said: String? = nil)
@@ -179,7 +184,7 @@ enum TrackerNote: Equatable, Sendable {
     enum Kind: String, CaseIterable, Sendable {
         case created, added, addedFromOffer
         case taken, led, released, releasedByOwner, sessionRemoved
-        case readyForReview, roundsReached, atGate, reviewWithdrawn
+        case readyForReview, roundsReached, atGate, reviewWithdrawn, handoverStale
         case done, closedByOwner, closed, droppedByOwner, closedAtStage, closedWithEpic, reopened, deferred
         case planned, plannedOnWord
         case waits, waitLifted, waitedClosed, waitOver
@@ -211,6 +216,7 @@ enum TrackerNote: Equatable, Sendable {
         case .roundsReached: .roundsReached
         case .atGate: .atGate
         case .reviewWithdrawn: .reviewWithdrawn
+        case .handoverStale: .handoverStale
         case .done: .done
         case .closedByOwner: .closedByOwner
         case .closed: .closed
@@ -314,6 +320,8 @@ enum TrackerNote: Equatable, Sendable {
         case let .atGate(gate, by, composition):
             "at gate \(gate) by \(by)" + (composition.map { "\n" + TrackerDesk.compositionLine($0) } ?? "")
         case let .reviewWithdrawn(by, forRework): "review withdrawn \(forRework ? "for rework " : "")by \(by)"
+        case let .handoverStale(stage, question):
+            "\(TrackerDesk.staleHandover)\(stage) stale: question \(question) answered by the owner"
         case let .done(by, said): "done by \(by)" + Self.onWord(said)
         case .closedByOwner: "closed by the owner"
         case let .closed(by): "closed by \(by)"

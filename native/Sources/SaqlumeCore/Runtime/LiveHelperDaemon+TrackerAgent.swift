@@ -933,13 +933,22 @@ extension LiveHelperDaemon {
         let number = try Self.numbered(target)
         let held = try await heldElsewhere(number, by: agent, place: place)
         let written = try await agentWrite(
-            .agentEndQuestion(number: number, by: agent, offer: question, end: end, expecting: held),
+            .agentEndQuestion(
+                number: number, by: agent, offer: question, end: end, expecting: held,
+                workflow: trackerWorkflow(project: place.index.project)),
             number: number, place: place, by: agent)
-        return HelperRouteResponse(type: "tracker_question", payload: [
+        var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
             "question": .number(Double(question)),
             "open_offers": .array(Self.openOfferObjects(of: written.doc)),
-        ])
+        ]
+        // The owner's words took the handing over away (task 435): what to
+        // do now, as the window's note says it.
+        if let stale = TrackerDesk.staleHandover(of: written.doc) {
+            payload["handover_stale"] = .string(
+                TrackerDesk.handOverAgainText(files: stale.files, left: written.doc.openQuestions))
+        }
+        return HelperRouteResponse(type: "tracker_question", payload: payload)
     }
 
     /// `set_offer`: the session marks its offer a task for later on the

@@ -279,14 +279,16 @@ final class FakeConsoleWorld {
       shell: shell,
       root: shellRoot,
       history: HistoryBook(root: shellRoot),
-      environment: () => shellEnvironment(
-        home: '/Users/owner',
-        user: 'owner',
-        shell: '/bin/zsh',
-        path: '/usr/bin:/bin',
-        language: 'en_US.UTF-8',
-        temporary: '/var/folders/xy/T/',
-        runBin: saqlumeRunBin(home),
+      environment: () => withSaqlumeRunBinKnown(
+        () => shellEnvironment(
+          home: '/Users/owner',
+          user: 'owner',
+          shell: '/bin/zsh',
+          path: '/usr/bin:/bin',
+          language: 'en_US.UTF-8',
+          temporary: '/var/folders/xy/T/',
+          runBin: saqlumeRunBin(home),
+        ),
       ),
       children: (pid) async {
         askedChildren.add(pid);

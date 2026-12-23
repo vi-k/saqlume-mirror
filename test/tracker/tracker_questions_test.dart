@@ -674,6 +674,39 @@ void main() {
       ]);
     });
 
+    // Task 435: the answer made the gate's handing over stale, the task
+    // back at work on it; the session hears to hand the stage over again.
+    testWidgets('an answer that sends the task back to work at its gate asks '
+        'the session to hand the stage over again', (tester) async {
+      final console = FakeSessionInput();
+      final book = await pumpTab(
+        tester,
+        item: _item(13, more: {'session': 'claude a1'}),
+      );
+      book.sessions = fakeSessions(inputs: {'claude a1': console});
+      helper.reply(
+        'tracker_change',
+        _list([
+          _item(
+            13,
+            status: 'working',
+            offers: const [(2, 'answered')],
+            more: {'session': 'claude a1'},
+          ),
+        ], rev: 2),
+      );
+
+      await tester.tap(_key('tracker-question-2-1'));
+      await settle(tester);
+
+      expect(console.sent, [
+        '$trackerToldMark'
+            '${en.trackerToldAnswer('task', 2, 13, 'Task 13', 'Tabs')} '
+            '${en.trackerToldAnswersAll} '
+            '${en.trackerToldHandoverStale}',
+      ]);
+    });
+
     // The rows of service notes over it are no entries (task 449).
     testWidgets('the answers stand in their card under the rows of a stage', (
       tester,

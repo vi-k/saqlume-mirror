@@ -1043,6 +1043,12 @@ and this project uses
   removing the hook nor removing saqlume took the server away. The window now
   writes the path the helper published the program at, and adds no server
   while the helper has none.
+- **The run queue on Linux with a helper set up elsewhere.** A window that saw
+  another `XDG_DATA_HOME` than the helper's gave its terminals and the agents
+  it starts no `SAQLUME_RUN_BIN`, so scripts that go by it ran past the queue.
+  **Save Log…** left the helper's log out in the same way when
+  `XDG_STATE_HOME` differed. The window now takes both folders from the
+  helper's service.
 - **Removing saqlume with the helper unregistered.** The removal stopped at
   its first step with «repeat the action in a few seconds», and repeating did
   not help. It now asks whether to register the helper for the time being,

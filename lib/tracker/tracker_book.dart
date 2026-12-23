@@ -2506,6 +2506,14 @@ final class TrackerBook extends ChangeNotifier {
         // As the helper's note says it: an answer of one short line whole.
         final long = said.contains('\n') || said.length > _longestAnswerSaid;
         final left = told.openQuestions;
+        // The answer made the gate's handing over stale (task 435): the
+        // task went back to work at the stage it waited at.
+        final was = _numbered(before, number);
+        final stale =
+            was != null &&
+            was.status == TrackerStatus.review &&
+            told.status == TrackerStatus.working &&
+            was.stage == told.stage;
         return [
           long
               ? words.trackerToldAnswerLong(kind, offer, number, told.title)
@@ -2513,6 +2521,10 @@ final class TrackerBook extends ChangeNotifier {
           left.isEmpty
               ? words.trackerToldAnswersAll
               : words.trackerToldAnswersLeft(left.join(', ')),
+          if (stale)
+            left.isEmpty
+                ? words.trackerToldHandoverStale
+                : words.trackerToldHandoverStaleLeft,
         ].join(' ');
       case TrackerLetGo(:final epic):
         final told = _numbered(before, epic);

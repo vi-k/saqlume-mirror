@@ -18,6 +18,9 @@ void main() {
   late String bin;
   late String calls;
 
+  /// Written by a fake that hangs, once it does.
+  late String hung;
+
   const cases = [
     'SaqlumeCoreTests.ATests/testOne',
     'SaqlumeCoreTests.ATests/testTwo',
@@ -72,6 +75,7 @@ void main() {
     root = Directory.systemTemp.createTempSync('shards-');
     bin = '${root.path}/native/.build/debug';
     calls = '${root.path}/calls';
+    hung = '${root.path}/hung';
     Directory('$bin/SaqlumeNativePackageTests.xctest')
         .createSync(recursive: true);
     Directory(calls).createSync();
@@ -124,6 +128,7 @@ case " \$* " in
       if [[ -n "\${FAKE_TESTING_HANGS:-}" ]]; then
         echo "\$\$" >"$calls/hung-swift-testing"
         echo '◇ Test "A case with a title" started.'
+        : >"$hung"
         sleep 30
       fi
     fi
@@ -135,7 +140,11 @@ case " \$* " in
       first=\$(head -n 1 "\$list")
       echo "Test Case '-[\${first/\\// }]' started."
       # A child deaf to TERM, holding the output the serial run tees.
-      [[ -n "\${FAKE_DEAF_CHILD:-}" ]] && bash -c 'trap "" TERM; sleep 30' &
+      if [[ -n "\${FAKE_DEAF_CHILD:-}" ]]; then
+        bash -c 'trap "" TERM; : >"$hung"; sleep 30' &
+      else
+        : >"$hung"
+      fi
       sleep 30
     fi
     xctest_ends
@@ -158,7 +167,7 @@ spec="\$3"
 if [[ -n "\${SAQLUME_TEST_INVENTORY_PROBE:-}" ]]; then
   echo "\$spec" >"$calls/probe-\$\$"
   for c in \${spec//,/ }; do echo "Test Case '-[\${c/\\// }]' skipped (0.000 seconds)."; done
-  [[ -n "\${FAKE_PROBE_HANGS:-}" ]] && sleep 30
+  [[ -n "\${FAKE_PROBE_HANGS:-}" ]] && { : >"$hung"; sleep 30; }
   exit 0
 fi
 printf '%s\\n%s\\n%s\\n' "\$spec" "\${LLVM_PROFILE_FILE:-unset}" "\$4" >"$calls/.part-\$\$"
@@ -168,7 +177,7 @@ echo "start \$spec" >>"$calls/order"
 if [[ -n "\${FAKE_HANG_CASE:-}" && "\$spec" == *"\$FAKE_HANG_CASE"* ]]; then
   for c in \${spec//,/ }; do
     echo "Test Case '-[\${c/\\// }]' started."
-    [[ "\$c" == *"\$FAKE_HANG_CASE" ]] && sleep 30
+    [[ "\$c" == *"\$FAKE_HANG_CASE" ]] && { : >"$hung"; sleep 30; }
     echo "Test Case '-[\${c/\\// }]' passed (0.001 seconds)."
   done
 fi
@@ -190,7 +199,25 @@ echo "end \$spec" >>"$calls/order"
 echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds"
 ''')
       ..createSync();
-    for (final fake in ['swift', 'xcrun']) {
+    // sleep: a step's watcher counts its limit in sleeps of a second, from
+    // the start of the process. Under a whole check the fakes took longer
+    // than the limit's two seconds to start, and every shard was stopped
+    // before it reached a case (task 456). The count waits here till a fake
+    // says it hangs: ten seconds at most, and no longer than the case's
+    // folder is there.
+    File('${fakes.path}/sleep')
+      ..writeAsStringSync('''
+#!/bin/bash
+if [[ "\$1" == 1 && -n "\${SAQLUME_SWIFT_STEP_LIMIT:-}" ]]; then
+  for ((i = 0; i < 200; i++)); do
+    [[ -e "$hung" || ! -d "$calls" ]] && break
+    /bin/sleep 0.05
+  done
+fi
+exec /bin/sleep "\$@"
+''')
+      ..createSync();
+    for (final fake in ['swift', 'xcrun', 'sleep']) {
       Process.runSync('chmod', ['+x', '${fakes.path}/$fake']);
     }
   });

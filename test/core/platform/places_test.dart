@@ -63,6 +63,31 @@ void main() {
     );
   });
 
+  /// Review of task 456: a case writes `saqlume-run` under a home of its own,
+  /// and through the link there the installed helper itself.
+  test("another home than the user's own leaves their XDG folders alone", () {
+    const environment = {
+      'HOME': '/nowhere/a',
+      'XDG_DATA_HOME': '/nowhere/data',
+      'XDG_STATE_HOME': '/nowhere/state',
+    };
+    Places under(String home) => Places.forHome(
+      home,
+      environment: environment,
+      system: PlacesSystem.linux,
+    );
+
+    final own = under('/nowhere/a');
+    expect(own.runBin, '/nowhere/data/saqlume/bin/saqlume-run');
+    expect(own.helperLogs, '/nowhere/state/saqlume');
+
+    final other = under('/nowhere/case');
+    expect(other.runBin, '/nowhere/case/.local/share/saqlume/bin/saqlume-run');
+    expect(other.actions, '/nowhere/case/.local/share/saqlume/actions');
+    expect(other.helperLogs, '/nowhere/case/.local/state/saqlume');
+    expect(other.windowLog, '/nowhere/case/.local/state/saqlume/window');
+  });
+
   test('Linux without places.json takes the XDG defaults the helper takes', () {
     final places = Places.of(
       environment: {'HOME': '/home/a', 'XDG_STATE_HOME': 'relative'},

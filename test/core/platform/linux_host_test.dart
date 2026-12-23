@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/core/platform/linux_host.dart';
@@ -1020,6 +1022,92 @@ void main() {
       answers[bundled] = (_) => said('not json', 1);
       expect(await linux.helperStatus(), NativeServiceStatus.unknown);
       expect(linux.helperKnowsThisWindow, isTrue);
+    });
+
+    /// Task 456: the window's `XDG_DATA_HOME` and `XDG_STATE_HOME` are not
+    /// the ones the helper was installed with.
+    group('its folders are the ones its service names', () {
+      Map<String, Object?> standing(String state) => {
+        'state': state,
+        'data': '/alt/share/saqlume',
+        'logs': '/alt/state/saqlume',
+      };
+
+      test('running, stopped, failed or taken off', () async {
+        lay(bundled);
+        for (final state in ['running', 'stopped', 'failed', 'unregistered']) {
+          answers[bundled] = (_) => said(jsonEncode(standing(state)));
+          final linux = host();
+          expect(linux.helperFolders, isNull);
+          await linux.helperStatus();
+          expect(
+            linux.helperFolders?.runBin,
+            '/alt/share/saqlume/bin/saqlume-run',
+            reason: state,
+          );
+          expect(linux.helperFolders?.logs, '/alt/state/saqlume');
+        }
+      });
+
+      test('kept while systemd does not say, gone with the helper', () async {
+        lay(bundled);
+        answers[bundled] = (_) => said(jsonEncode(standing('running')));
+        final linux = host();
+        await linux.helperStatus();
+
+        answers[bundled] = (_) => said(jsonEncode({'state': 'unknown'}));
+        await linux.helperStatus();
+        expect(linux.helperFolders?.data, '/alt/share/saqlume');
+        answers[bundled] = (_) => said('not json', 1);
+        await linux.helperStatus();
+        expect(linux.helperFolders?.data, '/alt/share/saqlume');
+
+        answers[bundled] = (_) => said(jsonEncode({'state': 'not_installed'}));
+        await linux.helperStatus();
+        expect(linux.helperFolders, isNull);
+      });
+
+      test('gone once it is removed', () async {
+        lay(bundled);
+        answers[bundled] = (arguments) => said(
+          jsonEncode(
+            arguments.first == 'status'
+                ? standing('running')
+                : {'result': 'uninstalled', 'data': '/alt/share/saqlume'},
+          ),
+        );
+        final linux = host();
+        await linux.helperStatus();
+        await linux.removeHelper();
+        expect(linux.helperFolders, isNull);
+      });
+
+      test('a folder that is no whole path names none', () async {
+        lay(bundled);
+        answers[bundled] = (_) =>
+            said(jsonEncode({...standing('running'), 'data': 'share/saqlume'}));
+        final linux = host();
+        await linux.helperStatus();
+        expect(linux.helperFolders, isNull);
+      });
+    });
+
+    test('the first status is waited for, and not for ever', () {
+      fakeAsync((async) {
+        final linux = host();
+        var over = 0;
+        unawaited(linux.firstHelperStatus!.then((_) => over++));
+        async.elapse(LinuxHost.firstStatusPatience ~/ 2);
+        expect(over, 0);
+        async.elapse(LinuxHost.firstStatusPatience);
+        expect(over, 1, reason: 'a status that hangs holds no shell');
+
+        unawaited(linux.firstHelperStatus!.then((_) => over++));
+        unawaited(linux.helperStatus());
+        async.flushMicrotasks();
+        expect(over, 2);
+        expect(linux.firstHelperStatus, isNull, reason: 'over already');
+      });
     });
   });
 }

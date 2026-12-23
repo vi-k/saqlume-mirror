@@ -54,12 +54,17 @@ extension TrackerDesk {
     /// forward from it in auto: `gate_files` and a note the owner sees at
     /// the gate. On design none named are the files the stage's last brief
     /// reviewed; elsewhere none named takes the list away: no gate keeps
-    /// another's.
+    /// another's. A handing over again after the owner's answer made the
+    /// gate's stale (task 435) keeps the list it had: the documents are the
+    /// ones the answers went into.
     func nameGateFiles(
         _ files: [String]?, of item: TrackerItem, stage: String, in doc: inout TrackerDocument, by name: String,
         notes: inout [TrackerNote]
     ) throws {
         var files = files ?? []
+        if files.isEmpty, let stale = Self.staleHandover(of: doc), stale.stage == stage {
+            files = stale.files.filter { exists(absolute(item.folder + "/" + $0)) }
+        }
         if files.isEmpty, stage == Self.designStage, let last = doc.briefs.last(where: { $0.stage == "design" }) {
             files = packageFiles(item, last.number).keys.filter { $0.hasPrefix("subject/") }
                 .map { String($0.dropFirst("subject/".count)) }.sorted()

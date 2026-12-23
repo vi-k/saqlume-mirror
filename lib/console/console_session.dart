@@ -687,6 +687,11 @@ final class ConsoleSession extends ChangeNotifier {
     final theme = await _runtime.claudeTheme?.call(_runtime.brightness());
     if (_leaving || _disposed) return;
     if (_cancelled) return _closedLaunch(null);
+    if (saqlumeRunBinKnown() case final known?) {
+      await known;
+      if (_leaving || _disposed) return;
+      if (_cancelled) return _closedLaunch(null);
+    }
     final reader = LaunchReader();
     final outputEnded = Completer<void>();
     final pty = await _goLive(

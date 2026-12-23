@@ -61,7 +61,9 @@ extension TrackerDesk {
 
     /// The owner's answer to question [offer] of item [number]: only an
     /// open one, once. One whose note is gone takes the owner's own words.
-    func answerQuestion(number: Int, offer: Int, answer: TrackerOwnersAnswer) throws {
+    func answerQuestion(
+        number: Int, offer: Int, answer: TrackerOwnersAnswer, workflow: TrackerWorkflowChoice? = nil
+    ) throws {
         let item = try item(number)
         let (file, text, doc) = try readHeader(of: item)
         try requireOpenQuestion(offer, of: item, doc)
@@ -81,7 +83,7 @@ extension TrackerDesk {
         case .words(let words):
             end = .words(words)
         }
-        try endQuestion(offer, of: item, file: file, text: text, doc: doc, end, correction)
+        try endQuestion(offer, of: item, file: file, text: text, doc: doc, end, correction, workflow: workflow)
     }
 
     /// `set_question`: the session closes question [offer] with the owner's
@@ -91,7 +93,8 @@ extension TrackerDesk {
     /// times to the second, and words of the question's own second may stand
     /// before it (codex review of task 267, finding 2).
     func agentEndQuestion(
-        number: Int, by: TrackerAgent, offer: Int, end: TrackerSessionsEnd, expecting: TrackerHeld?
+        number: Int, by: TrackerAgent, offer: Int, end: TrackerSessionsEnd, expecting: TrackerHeld?,
+        workflow: TrackerWorkflowChoice? = nil
     ) throws {
         let item = try item(number)
         guard !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
@@ -107,7 +110,8 @@ extension TrackerDesk {
             let said = ownersSaid(after: asked, in: item, doc)
             guard let quoted = Self.quoted(quote, in: said) else { throw TrackerRefusal.ownerAnswer(number, offer) }
             try endQuestion(
-                offer, of: item, file: file, text: text, doc: doc, .onWord(by: by.name, answer: answer, quote: quoted))
+                offer, of: item, file: file, text: text, doc: doc, .onWord(by: by.name, answer: answer, quote: quoted),
+                workflow: workflow)
         }
     }
 
@@ -198,16 +202,100 @@ extension TrackerDesk {
 
     private func endQuestion(
         _ offer: Int, of item: TrackerItem, file: String, text: String, doc: TrackerDocument, _ end: TrackerQuestionEnd,
-        _ correction: TrackerReviewResult? = nil
+        _ correction: TrackerReviewResult? = nil, workflow: TrackerWorkflowChoice? = nil
     ) throws {
         var changed = doc
         var states = doc.offers
         states[offer] = end.state
         changed.setOffers(states)
+        // The owner's answer to a question the gate waits on makes its
+        // handing over stale (task 435): the documents do not carry it yet.
+        let stale = Self.goesStale(item, doc, question: offer, end, workflow: workflow ?? Self.standardWorkflow)
+        if stale != nil {
+            changed.set("status", TrackerStatus.working.rawValue)
+            // The acceptance and the advice belong to the wait that ends,
+            // and so does a stop of the gate's: it held that handing over.
+            // `gate_files` stays: the next handing over names them again.
+            changed.dropAcceptance()
+            if changed.over != nil { changed.setOver(nil) }
+        }
         let note = TrackerNote.questionEnded(TrackerQuestionOutcome(question: offer, end: end))
         var out = TrackerFormat.appending(entry(note: note), to: TrackerFormat.replacingHeader(in: text, with: changed))
+        if let stale { out = TrackerFormat.appending(entry(note: .handoverStale(stage: stale, question: offer)), to: out) }
         if let correction { out = TrackerFormat.appending(entry(note: .review(correction)), to: out) }
         try commit(out, file: file, folder: item.folder)
+        if stale != nil { workResumes(item.number) }
+    }
+
+    // MARK: A handing over the owner's answer made stale (task 435)
+
+    /// The start of the note that a task's handing over at a gate is stale:
+    /// the owner answered a question of the gate after it.
+    static let staleHandover = "handing over of stage "
+
+    /// Whether [entry] is the note that the handing over before it is
+    /// stale (task 435).
+    static func isStaleHandover(_ entry: TrackerEntry) -> Bool {
+        entry.author == "note" && entry.text.hasPrefix(staleHandover)
+            && entry.text.contains(" stale: question ") && entry.text.contains(" answered by the owner")
+    }
+
+    /// The gate whose handing over the owner's answer [end] to question
+    /// [question] of task [item], [doc] its file, makes stale; nil when it
+    /// makes none. Only a task waiting at a gate before its last stage,
+    /// handed over with its documents, or answered there after the owner's
+    /// Continue (`resumedOnGate`), and only a question it has to answer,
+    /// not one on the bar, answered by the owner: one taken back or lapsed
+    /// changes nothing the documents say. A stop of the stage ahead (the
+    /// gate accepted on the way) is not this wait.
+    static func goesStale(
+        _ item: TrackerItem, _ doc: TrackerDocument, question: Int, _ end: TrackerQuestionEnd,
+        workflow: TrackerWorkflowChoice
+    ) -> String? {
+        switch end {
+        case .option, .words, .onWord: break
+        case .withdrawn, .lapsed: return nil
+        }
+        guard !item.isEpic, !item.isRelease, doc.offers[question] == .ask, !isOnTheBar(question, doc),
+              !doc.gateFiles.isEmpty, let stage = doc.stage, let cycle = cycle(of: item, in: workflow),
+              TrackerStageRules.isGate(stage, in: cycle), stage != cycle.last.id,
+              doc.over.map({ $0.stage == stage }) ?? true
+        else { return nil }
+        guard doc.status == .review || resumedOnGate(doc, stage) != nil else { return nil }
+        return stage
+    }
+
+    /// The gate and its documents, when the last step of [doc] is the note
+    /// that its handing over went stale (task 435): the task waits for the
+    /// session to hand it over again.
+    static func staleHandover(of doc: TrackerDocument) -> (stage: String, files: [String])? {
+        guard let last = doc.entries.last(where: { isStepOfTheTask($0) || isHandingOver($0) }),
+              isStaleHandover(last)
+        else { return nil }
+        let text = last.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stage = text.dropFirst(staleHandover.count).prefix { $0 != " " }
+        return (String(stage), doc.gateFiles)
+    }
+
+    /// The documents of task [number]'s handing over the owner's answer
+    /// made stale (task 435), while it waits to be handed over again.
+    func staleHandoverFiles(_ number: Int) -> [String]? {
+        guard let item = try? item(number), let doc = try? readHeader(of: item).doc else { return nil }
+        return Self.staleHandover(of: doc)?.files
+    }
+
+    /// What a session hears when the owner's answer made its handing over
+    /// of [files] stale (task 435), [left] the questions still open: as the
+    /// window says it in English.
+    static func handOverAgainText(files: [String], left: [Int]) -> String {
+        let named = files.isEmpty ? "the gate's documents" : files.joined(separator: ", ")
+        if left.isEmpty {
+            return "The handing over of the stage is stale: take the answers into its documents and hand the "
+                + "stage over again with set_task review and files: \(named). Words of acceptance said before "
+                + "that do not count: ask the owner to accept again."
+        }
+        return "The handing over of the stage is stale: wait for the last answer, take them all into its "
+            + "documents and hand the stage over again with set_task review and files: \(named)."
     }
 
     /// Refuses a way on from a question the owner has to answer: a stage

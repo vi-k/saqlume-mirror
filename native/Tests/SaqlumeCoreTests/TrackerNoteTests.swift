@@ -52,7 +52,7 @@ final class TrackerNoteTests: XCTestCase {
         case .resultWithoutBrief, .handedWithoutBrief, .resultWithoutJudgeBrief, .handedWithoutJudgeBrief: .shown
         case .reviewStopped, .offer, .offerDecided, .offerDecidedOnWord, .offerNotDecided, .question: .shown
         case .edit, .editEnded, .requestEdited, .fieldSet, .title, .oldNameTaken: .shown
-        case .handingStale, .acceptanceWithdrawn, .run, .nextRunOnce, .workflowText: .shown
+        case .handoverStale, .handingStale, .acceptanceWithdrawn, .run, .nextRunOnce, .workflowText: .shown
         }
     }
 
@@ -223,6 +223,7 @@ final class TrackerNoteTests: XCTestCase {
                 Sample(.goesOnOnWord(stage: "review", $0, by: who, was: "1h5m of 1h", said: word)),
             ]
         }
+        samples.append(Sample(.handoverStale(stage: "review", question: 2)))
         samples += TrackerReleaseLeaving.allCases.flatMap {
             [Sample(.handingStale(14, $0), on: "release"), Sample(.acceptanceWithdrawn(14, $0), on: "release")]
         }

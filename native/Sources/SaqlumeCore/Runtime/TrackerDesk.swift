@@ -512,12 +512,16 @@ enum TrackerChange: Equatable, Sendable {
     case agentAsk(
         number: Int, by: TrackerAgent, question: TrackerQuestion, optional: Bool, expecting: TrackerHeld? = nil)
     /// The owner's answer to question `offer` of item `number` (task 267).
-    /// Only an open one is answered (`questionEnded`).
-    case answerQuestion(number: Int, offer: Int, answer: TrackerOwnersAnswer)
+    /// Only an open one is answered (`questionEnded`). [workflow] says
+    /// whether the task stands on a gate, whose handing over the answer
+    /// makes stale (task 435).
+    case answerQuestion(
+        number: Int, offer: Int, answer: TrackerOwnersAnswer, workflow: TrackerWorkflowChoice? = nil)
     /// `set_question` of a session: it closes its question with the owner's
     /// words, or takes it back (task 267).
     case agentEndQuestion(
-        number: Int, by: TrackerAgent, offer: Int, end: TrackerSessionsEnd, expecting: TrackerHeld? = nil)
+        number: Int, by: TrackerAgent, offer: Int, end: TrackerSessionsEnd, expecting: TrackerHeld? = nil,
+        workflow: TrackerWorkflowChoice? = nil)
     /// A deferred task at the top level, made of another project's offer
     /// by the owner's decision (task 167), its feed starting with `note`.
     /// The helper's own; no route makes it. Of the first type that applies
@@ -760,8 +764,8 @@ extension TrackerChange {
         case let .agentDecideOffer(number, _, offer, _, _, _, _):
             "Offer \(offer) of #\(number) decided: task, on the owner's word to a session"
         case let .agentAsk(number, _, question, _, _): "Question on #\(number) by a session: \(question.title)"
-        case let .answerQuestion(number, offer, _): "Question \(offer) of #\(number) answered"
-        case let .agentEndQuestion(number, _, offer, _, _): "Question \(offer) of #\(number) ended by a session"
+        case let .answerQuestion(number, offer, _, _): "Question \(offer) of #\(number) answered"
+        case let .agentEndQuestion(number, _, offer, _, _, _): "Question \(offer) of #\(number) ended by a session"
         case let .offeredTask(title, _, _, _): "Add task from an offer: \(title)"
         case let .helperNote(number, _): "Helper's note on #\(number)"
         case let .agentAddEpic(title, _, _, _): "Add epic by a session: \(title)"
@@ -2290,6 +2294,10 @@ actor TrackerDesk {
     /// tick counts its time from there, not from the desk's last tick (the
     /// codex review of task 72, round 2).
     private var clockStart: [Int: Date] = [:]
+
+    /// Task [number] is back at work from now on a change of the owner's
+    /// (task 435): the next tick counts from here.
+    func workResumes(_ number: Int) { clockStart[number] = clock() }
     /// The longest stretch one tick counts: the daemon ticks every minute,
     /// and a longer gap is the Mac asleep, which is no work: none of it
     /// counts (the codex review of task 72, round 2).
@@ -3230,11 +3238,12 @@ actor TrackerDesk {
         case let .agentAsk(number, by, question, optional, expecting):
             try agentAsk(number: number, by: by, question: question, optional: optional, expecting: expecting)
             return true
-        case let .answerQuestion(number, offer, answer):
-            try answerQuestion(number: number, offer: offer, answer: answer)
+        case let .answerQuestion(number, offer, answer, workflow):
+            try answerQuestion(number: number, offer: offer, answer: answer, workflow: workflow)
             return true
-        case let .agentEndQuestion(number, by, offer, end, expecting):
-            try agentEndQuestion(number: number, by: by, offer: offer, end: end, expecting: expecting)
+        case let .agentEndQuestion(number, by, offer, end, expecting, workflow):
+            try agentEndQuestion(
+                number: number, by: by, offer: offer, end: end, expecting: expecting, workflow: workflow)
             return true
         case let .offeredTask(title, body, note, workflow):
             let type = try Self.newTaskType(nil, in: workflow)
@@ -6089,7 +6098,9 @@ actor TrackerDesk {
             "review withdrawn for rework by ", "done by ", "closed ", "dropped by ", "deferred by ",
             "put back in the plan ", "reopened by ",
         ]
-        return steps.contains { text.hasPrefix($0) }
+        // A handing over the owner's answer made stale ends the wait as a
+        // withdrawal does (task 435).
+        return steps.contains { text.hasPrefix($0) } || isStaleHandover(entry)
     }
 
     /// Whether [entry] is the task's handing over to the owner.

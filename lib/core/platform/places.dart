@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:meta/meta.dart' show visibleForTesting;
+
 /// The system the window runs on, as far as where things live goes.
 enum PlacesSystem {
   macos,
@@ -86,9 +88,27 @@ class Places {
   static Places get current => Places.of();
 
   /// The places of this window's user with [home] for `HOME`: the tests give
-  /// a folder of their own.
-  factory Places.forHome(String home) =>
-      Places.of(environment: {...Platform.environment, 'HOME': home});
+  /// a folder of their own. The user's `XDG_DATA_HOME` and `XDG_STATE_HOME`
+  /// are of their own `HOME`: under another one they are left out, or a case
+  /// would write over the programs of the helper installed on the machine
+  /// (review of task 456).
+  factory Places.forHome(
+    String home, {
+    @visibleForTesting Map<String, String>? environment,
+    @visibleForTesting PlacesSystem? system,
+  }) {
+    final env = environment ?? Platform.environment;
+    return Places.of(
+      environment: {
+        for (final MapEntry(:key, :value) in env.entries)
+          if (home == env['HOME'] ||
+              (key != 'XDG_DATA_HOME' && key != 'XDG_STATE_HOME'))
+            key: value,
+        'HOME': home,
+      },
+      system: system,
+    );
+  }
 
   /// The folder name under the XDG folders, as the helper names it
   /// (`HelperPlaces.linuxFolderName`).
@@ -189,6 +209,32 @@ class Places {
     }
     return 0;
   }
+}
+
+/// The folders of the helper installed on Linux, as `saqlume-helper status`
+/// names them. The status finds the installation by its service, so they are
+/// the helper's own even where this window's XDG folders are others (task
+/// 456).
+class HelperFolders {
+  const HelperFolders({required this.data, required this.logs});
+
+  /// The folders [status], the answer of `status --json`, names; null when
+  /// it names none, as with nothing installed.
+  static HelperFolders? of(Map<String, Object?> status) =>
+      switch ((status['data'], status['logs'])) {
+        (final String data, final String logs)
+            when data.startsWith('/') && logs.startsWith('/') =>
+          HelperFolders(data: data, logs: logs),
+        _ => null,
+      };
+
+  /// The helper's data, its programs in `bin` there.
+  final String data;
+
+  /// The helper's journal, as [Places.helperLogs].
+  final String logs;
+
+  String get runBin => '$data/bin/saqlume-run';
 }
 
 /// What the helper's `places.json` says (format 1): the folders outside the

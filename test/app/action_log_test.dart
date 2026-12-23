@@ -289,7 +289,7 @@ void main() {
       final journal = ErrorLog.open(
         directory: errorLogPath(home),
         home: home,
-        helperLogs: helperLogPath(home),
+        helperLogs: () => helperLogPath(home),
         actionLogs: actions ?? actionLogPath(home),
         crashReports: crashReportPath(home),
       );

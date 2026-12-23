@@ -89,6 +89,24 @@ final class HelperCommandTests: XCTestCase {
             "{\"state\":\"not_installed\"}\n")
     }
 
+    /// The window on Linux finds `saqlume-run` and the helper's journal by
+    /// these two (`HelperFolders.of`, task 456), with the helper answering or
+    /// not.
+    func testStatusNamesTheFoldersTheWindowGoesBy() throws {
+        let places = HelperPlaces.fromEnvironment(
+            ["XDG_DATA_HOME": "/alt/share", "XDG_STATE_HOME": "/alt/state"],
+            home: URL(fileURLWithPath: "/home/a"), uid: 1000)
+        for state in [HelperInstaller.State.running, .stopped, .failed, .unregistered] {
+            let said = HelperCommand.said(
+                HelperInstaller.Status(state: state, version: nil, pid: nil, places: places, reason: nil),
+                json: true).out
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(said.utf8)) as? [String: Any])
+            XCTAssertEqual(object["state"] as? String, state.rawValue)
+            XCTAssertEqual(object["data"] as? String, "/alt/share/saqlume")
+            XCTAssertEqual(object["logs"] as? String, "/alt/state/saqlume")
+        }
+    }
+
     func testWhatARemovalSays() throws {
         let home = URL(fileURLWithPath: "/home/a")
         let places = HelperPlaces.fromEnvironment([:], home: home, uid: 1000)

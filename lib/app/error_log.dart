@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:team_logger/team_logger_io.dart';
 
 import '../core/ipc/helper_client.dart';
+import '../core/native/native_control.dart';
 import '../core/platform/places.dart';
 import 'action_log.dart';
 
@@ -16,8 +17,11 @@ String errorLogPath(String home) => Places.forHome(home).windowLog;
 
 /// Where the helper keeps its own journal, `saqlume.log` and the older
 /// `saqlume.log.1` to `.4`: one JSON object a line, written by its
-/// `DiagnosticsLogger`.
-String helperLogPath(String home) => Places.forHome(home).helperLogs;
+/// `DiagnosticsLogger`. On Linux the folder the installed helper's service
+/// names, answering or not, which this window's `XDG_STATE_HOME` may not
+/// name (task 456).
+String helperLogPath(String home) =>
+    NativeControl.linux?.helperFolders?.logs ?? Places.forHome(home).helperLogs;
 
 /// Where macOS puts the report of a program of the user's that crashed;
 /// null on Linux, which keeps none in files.
@@ -65,12 +69,12 @@ final class ErrorLog {
   /// [helperLogs], [actionLogs] and [crashReports] are the folders [saveTo]
   /// adds to the file the user sends: the helper's journal, that of the
   /// owner's actions and macOS's reports of saqlume's programs that crashed.
-  /// None is read before then.
+  /// None is read before then, and the helper's is asked for only then.
   factory ErrorLog.open({
     required String directory,
     required String home,
     Map<String, Object?> meta = const {},
-    String? helperLogs,
+    String Function()? helperLogs,
     String? actionLogs,
     String? crashReports,
     DateTime Function() clock = DateTime.now,
@@ -116,7 +120,7 @@ final class ErrorLog {
 
   final FileLogStorage _storage;
   final String _home;
-  final String? _helperLogs;
+  final String Function()? _helperLogs;
   final String? _actionLogs;
   final String? _crashReports;
   final DateTime Function() _clock;
@@ -247,7 +251,7 @@ final class ErrorLog {
       }
       if (!endsWithNewline) yield const [0x0A];
     }
-    if (_helperLogs case final folder?) {
+    if (_helperLogs?.call() case final folder?) {
       yield* _linesOf(_helperFiles(folder), helperLine);
     }
     if (_actionLogs case final folder?) {

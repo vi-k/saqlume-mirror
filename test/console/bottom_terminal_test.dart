@@ -12,6 +12,7 @@ import 'package:saqlume/console/saqlume_run_bin.dart';
 import 'package:saqlume/console/shell_place.dart';
 
 import '../support/fake_console_pty.dart';
+import '../support/linux_helper_elsewhere.dart';
 
 void main() {
   late FakeConsoleWorld world;
@@ -117,6 +118,48 @@ void main() {
       expect(world.spawns.last.environment['SAQLUME_RUN_BIN'], bin.path);
       first.dispose();
       second.dispose();
+    });
+  });
+
+  /// Task 456: a terminal the window brings back at its start comes before
+  /// the first word of where the helper is installed.
+  test("a shell waits to be told the installed helper's saqlume-run", () {
+    final home = Directory.systemTemp.createTempSync('saqlume-run-bin');
+    addTearDown(() => home.deleteSync(recursive: true));
+    fakeAsync((async) {
+      final helper = LinuxHelperElsewhere(home.path);
+      world.home = home.path;
+      final runtime = world.runtime();
+      final kept = BottomTerminal(job: 'aaaaaaaa', runtime: runtime);
+      final closed = BottomTerminal(job: 'bbbbbbbb', runtime: runtime);
+      unawaited(helper.host.helperStatus());
+      for (final each in [kept, closed]) {
+        unawaited(each.start(folder: project.path, columns: 100, rows: 20));
+      }
+      async.flushMicrotasks();
+      expect(world.spawns, isEmpty);
+
+      closed.dispose();
+      helper.answer();
+      async.flushMicrotasks();
+      expect(world.spawns.single.environment['SAQLUME_RUN_BIN'], helper.runBin);
+      expect(kept.state, isA<BottomLive>());
+      kept.dispose();
+    });
+  });
+
+  test('a shell starts though the helper\'s service never answers', () {
+    final home = Directory.systemTemp.createTempSync('saqlume-run-bin');
+    addTearDown(() => home.deleteSync(recursive: true));
+    fakeAsync((async) {
+      LinuxHelperElsewhere(home.path);
+      world.home = home.path;
+      final terminal = bottom();
+      unawaited(terminal.start(folder: project.path, columns: 100, rows: 20));
+      async.elapse(const Duration(seconds: 3));
+      expect(terminal.state, isA<BottomLive>());
+      expect(world.spawns.single.environment['SAQLUME_RUN_BIN'], isNull);
+      terminal.dispose();
     });
   });
 

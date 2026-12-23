@@ -1155,6 +1155,24 @@ class LinuxHost {
   /// as for another release. Null until the status was asked.
   bool? helperKnowsThisWindow;
 
+  /// The installed helper's folders, by the last status that said how the
+  /// service stands; null before one, and with no helper installed: the
+  /// window's own [places] are all there is then (task 456).
+  HelperFolders? helperFolders;
+
+  final _firstStatus = Completer<void>();
+
+  /// How long a shell waits for [firstHelperStatus].
+  static const firstStatusPatience = Duration(seconds: 3);
+
+  /// Done once the first [helperStatus] is over, whatever it said, or after
+  /// [firstStatusPatience]; null when it is over already. A terminal the
+  /// window brings back at its start would otherwise be told
+  /// `SAQLUME_RUN_BIN` before [helperFolders] is known, for all its life.
+  Future<void>? get firstHelperStatus => _firstStatus.isCompleted
+      ? null
+      : _firstStatus.future.timeout(firstStatusPatience, onTimeout: () {});
+
   /// What the last `uninstall` left behind for the owner to remove.
   HelperLeftovers? lastLeftovers;
 
@@ -1174,18 +1192,29 @@ class LinuxHost {
   /// the service down. A status not read, or one systemd did not give,
   /// leaves [helperKnowsThisWindow] as it was: «installed by another
   /// window» would install over the owner's unregistering (finding 3).
+  /// [helperFolders] stay then too.
   Future<NativeServiceStatus> helperStatus() async {
+    try {
+      return await _askStatus();
+    } finally {
+      if (!_firstStatus.isCompleted) _firstStatus.complete();
+    }
+  }
+
+  Future<NativeServiceStatus> _askStatus() async {
     final program = File(bundledHelper).existsSync()
         ? bundledHelper
         : installedHelper;
     if (!File(program).existsSync()) {
       helperKnowsThisWindow = false;
+      helperFolders = null;
       return NativeServiceStatus.notRegistered;
     }
     final said = await _helper(program, ['status', '--json']);
     final state = said?['state'];
     if (said != null && state != 'unknown') {
       helperKnowsThisWindow = said['window'] == windowProgram;
+      helperFolders = HelperFolders.of(said);
     }
     return switch (state) {
       'not_installed' => NativeServiceStatus.notRegistered,
@@ -1266,6 +1295,7 @@ class LinuxHost {
         },
       );
     }
+    helperFolders = null;
     if (result == 'uninstalled') {
       if (said?['data'] case final String data when data.startsWith('/')) {
         removedData = data;

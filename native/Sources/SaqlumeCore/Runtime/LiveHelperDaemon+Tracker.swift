@@ -1114,7 +1114,7 @@ extension LiveHelperDaemon {
     static func decided(by change: TrackerChange) -> (number: Int, offer: Int, state: TrackerOfferState)? {
         switch change {
         case let .decideOffer(number, offer, decision, _, _, _): (number, offer, decision)
-        case let .answerQuestion(number, offer, _): (number, offer, .answered)
+        case let .answerQuestion(number, offer, _, _): (number, offer, .answered)
         default: nil
         }
     }
@@ -1882,6 +1882,10 @@ extension LiveHelperDaemon {
             throw error
         }
         let (index, revision, archived) = applied
+        // The documents of a handing over the owner's answer made stale
+        // (task 435), which the note asks the session to hand over again.
+        let staleFiles: [String]? =
+            if case let .answerQuestion(number, _, _, _) = change { await desk.staleHandoverFiles(number) } else { nil }
         // Before the holder hears of it and goes on (task 452).
         await keepChanges(
             Self.changeSteps(before: before, after: index, change: change), before: before, after: index, desk: desk)
@@ -1914,7 +1918,8 @@ extension LiveHelperDaemon {
             index == before
             ? nil
             : trackerNote(
-                for: change, before: before, after: index, archived: archived, typing: typing, answered: answered, sentAgain: sentAgain)
+                for: change, before: before, after: index, archived: archived, typing: typing, answered: answered,
+                sentAgain: sentAgain, staleFiles: staleFiles)
         // The console's session is the holder by `heldBy`: another running
         // process under its id is not (task 179). When it is, the note is
         // for the console's process.
@@ -2333,6 +2338,13 @@ extension LiveHelperDaemon {
 
     func withTrackerWorkflow(_ change: TrackerChange, project: String) -> TrackerChange {
         switch change {
+        // Whether the task stands on a gate its answer makes stale (task 435).
+        case let .answerQuestion(number, offer, answer, nil):
+            .answerQuestion(number: number, offer: offer, answer: answer, workflow: trackerWorkflow(project: project))
+        case let .agentEndQuestion(number, by, offer, end, expecting, nil):
+            .agentEndQuestion(
+                number: number, by: by, offer: offer, end: end, expecting: expecting,
+                workflow: trackerWorkflow(project: project))
         case let .setStatus(number, status, seen, nil):
             .setStatus(number: number, status: status, seen: seen, workflow: trackerWorkflow(project: project))
         case let .setMode(number, mode, nil):
@@ -2640,7 +2652,7 @@ extension LiveHelperDaemon {
         case let .comment(number, _, _, _, _, _), let .reply(number, _, _, _, _, _, _, _, _),
             let .editEntry(number, _, _, _, _, _, _, _, _),
             let .setStatus(number, _, _, _), let .setMode(number, _, _), let .setWaits(number, _),
-            let .decideOffer(number, _, _, _, _, _), let .answerQuestion(number, _, _),
+            let .decideOffer(number, _, _, _, _, _), let .answerQuestion(number, _, _, _),
             let .deleteEntry(number, _, _, _), let .remove(number, _, _), let .reopen(number):
             number
         case let .letGo(epic):
@@ -2707,7 +2719,7 @@ extension LiveHelperDaemon {
     /// `longestAnswerSaid`; nil for a longer one, which the session reads
     /// with describe_tracker, and for any other change (task 267).
     private static func answerSaid(by change: TrackerChange, on desk: TrackerDesk) async -> String? {
-        guard case let .answerQuestion(number, offer, answer) = change else { return nil }
+        guard case let .answerQuestion(number, offer, answer, _) = change else { return nil }
         switch answer {
         case .words(let words):
             return words.contains("\n") || words.count > longestAnswerSaid ? nil : words
@@ -2733,7 +2745,7 @@ extension LiveHelperDaemon {
     /// session the window types into, is live (`trackerRecipient`).
     private func trackerNote(
         for change: TrackerChange, before: TrackerIndex, after: TrackerIndex, archived: TrackerArchived?,
-        typing: LeaseHolder? = nil, answered: String? = nil, sentAgain: Bool = false
+        typing: LeaseHolder? = nil, answered: String? = nil, sentAgain: Bool = false, staleFiles: [String]? = nil
     ) -> (holder: LeaseHolder, text: String, process: ProcessIdentity?)? {
         func recipient(_ number: Int, in index: TrackerIndex) -> (holder: LeaseHolder, process: ProcessIdentity?)? {
             trackerRecipient(of: number, in: index, typing: typing)
@@ -2855,14 +2867,21 @@ extension LiveHelperDaemon {
                 "Saqlume: the owner \(decision == .accept ? "accepted" : "rejected") edit \(edit) of routine "
                     + "@\(key) \"\(item.title)\".",
                 nil)
-        case let .answerQuestion(number, offer, _):
+        case let .answerQuestion(number, offer, _, _):
             guard let item = after.item(number), let holder = recipient(number, in: after) else { return nil }
+            // The gate's handing over is stale after the answer (task 435):
+            // the session hands it over again.
+            let stale = staleFiles
             return (
                 holder.holder,
                 "Saqlume: the owner answered question \(offer) of \(label(item))"
                     + (answered.map { ": \"\($0)\"." }
                         ?? ". Read the answer with describe_tracker, \(item.isEpic ? "epic" : "task") \(number).")
-                    + Self.questionsLeft(item),
+                    + Self.questionsLeft(item)
+                    + (stale.map {
+                        " " + TrackerDesk.handOverAgainText(
+                            files: $0, left: (item.offers ?? []).filter { $0.state == .ask }.map(\.number))
+                    } ?? ""),
                 holder.process)
         case let .deleteEntry(number, _, _, _):
             // Only a question that went with its entry: the session may be

@@ -314,6 +314,10 @@ struct TrackerStageJourney: Equatable, Sendable {
                 enter(key, at: at, byOwner: true)
             } else if text.hasPrefix("ready for review by ") {
                 handOver(at)
+            } else if TrackerDesk.isStaleHandover(entry) {
+                // The owner's answer made the handing over stale (task 435):
+                // the session is at work on it again.
+                endWait(at, .word)
             } else if text.hasPrefix("stopped at the stage limit by owner") {
                 // The owner's Stop at the stage's time (`ownersStopNote`):
                 // the task waits for their word on review.

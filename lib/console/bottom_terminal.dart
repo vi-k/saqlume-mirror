@@ -45,8 +45,9 @@ final class ShellRuntime {
   /// `shellEnvironment(...)`: the shell's whole environment before its
   /// history's variable, built anew for every shell: `SAQLUME_RUN_BIN`
   /// comes once the helper has laid out its `saqlume-run`, which may be
-  /// after the window started.
-  final Map<String, String> Function() environment;
+  /// after the window started. A future where the path has to be waited
+  /// for (`withSaqlumeRunBinKnown`).
+  final FutureOr<Map<String, String>> Function() environment;
 
   /// `NativeControl.shellChildren`: what the shell under a pid runs, by name.
   final Future<List<String>?> Function(int pid) children;
@@ -554,6 +555,10 @@ final class BottomTerminal extends ChangeNotifier {
     final int spawnedColumns;
     final int spawnedRows;
     try {
+      final asked = _shells.environment();
+      final base = asked is Future<Map<String, String>> ? await asked : asked;
+      // Let go while the environment was waited for: nothing was started.
+      if (_leaving || _disposed) return;
       final place = prepareShellPlace(
         root: _shells.root,
         folder: there,
@@ -565,7 +570,7 @@ final class BottomTerminal extends ChangeNotifier {
         own: _own,
         token: _token = _newToken(),
         home: _runtime.home,
-        base: _shells.environment(),
+        base: base,
         columns: terminal.viewWidth,
         rows: terminal.viewHeight,
       );

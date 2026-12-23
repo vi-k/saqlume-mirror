@@ -14671,6 +14671,72 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    /// The owner's answer to a question of the gate handed over with its
+    /// documents makes the handing over stale (task 435): the helper's note,
+    /// with no console to type into, and set_question's answer both ask the
+    /// session to hand the stage over again with the same documents.
+    func testAnAnswerThatMakesTheHandingOverStaleAsksForItAgain() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+        let entered = try await running.daemon.handle(
+            try Self.agent(.setStage, ["task": .number(1), "stage": .string("requirements")]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(entered.type, "tracker_stage", "\(entered.payload)")
+        let folder = try XCTUnwrap(
+            try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").first { $0.hasPrefix("1-") })
+        try "требования".write(
+            toFile: project + "/.tracker/" + folder + "/requirements.md", atomically: false, encoding: .utf8)
+        for question in ["Which look?", "What name?"] {
+            _ = try await running.daemon.handle(
+                try Self.agent(.askOwner, [
+                    "task": .number(1), "question": .string(question),
+                    "options": .array([.string("Tabs"), .string("One list")]), "recommend": .number(1),
+                    "verdict": .string("The owner's: the rules leave it open."),
+                ]),
+                context: Self.sessionCaller)
+        }
+        let handed = try await running.daemon.handle(
+            try Self.agent(.setTask, [
+                "task": .number(1), "status": .string("review"), "outcome": .string("Requirements."),
+                "files": .array([.string("requirements.md")]),
+            ]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(handed.type, "tracker_task_status", "\(handed.payload)")
+        let laid = try Self.taskFile(project)
+        XCTAssertTrue(laid.contains("stage: requirements\n"), laid)
+        _ = try await Self.owner(
+            project, running,
+            ["kind": .string("answer_question"), "number": .number(1), "offer": .number(2), "option": .number(2)],
+            delivered: false)
+        let told = await Self.notice(running)
+        XCTAssertTrue(told?.contains("Still waiting for an answer: 3;") == true, told ?? "nil")
+        XCTAssertTrue(
+            told?.contains(
+                "The handing over of the stage is stale: wait for the last answer, take them all into its documents "
+                    + "and hand the stage over again with set_task review and files: requirements.md.") == true,
+            told ?? "nil")
+        XCTAssertTrue(try Self.taskFile(project).contains("status: working\n"))
+        // The last one in the owner's words, closed by the session.
+        _ = try await Self.owner(
+            project, running, ["kind": .string("comment"), "number": .number(1), "text": .string("one list")],
+            delivered: false)
+        _ = await Self.notice(running)
+        let closed = try await running.daemon.handle(
+            try Self.agent(.setQuestion, [
+                "task": .number(1), "question": .number(3), "answer": .string("One list"),
+                "quote": .string("one list"),
+            ]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(closed.type, "tracker_question")
+        XCTAssertEqual(
+            closed.payload["handover_stale"],
+            .string(TrackerDesk.handOverAgainText(files: ["requirements.md"], left: [])))
+        await running.runtime.shutdown()
+    }
+
     /// A question the owner deletes answers nothing: the holder, who may
     /// wait for it, is told (task 267).
     func testADeletedQuestionReachesTheHolder() async throws {

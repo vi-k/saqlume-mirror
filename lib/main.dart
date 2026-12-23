@@ -86,7 +86,9 @@ Future<void> main() async {
           directory: errorLogPath(home),
           home: home,
           meta: errorLogMeta(version: version, builtAt: builtAt),
-          helperLogs: helperLogPath(home),
+          // Asked as the journal is saved: on Linux the helper's service
+          // names the folder, and is asked later than this.
+          helperLogs: () => helperLogPath(home),
           actionLogs: actionLogPath(home),
           crashReports: crashReportPath(home),
         )
@@ -169,16 +171,18 @@ Future<void> main() async {
     shell: ownerShell,
     root: shellRoot,
     history: HistoryBook(root: shellRoot, fishData: fishData),
-    environment: () => shellEnvironment(
-      home: home,
-      user: environment['USER'] ?? '',
-      shell: ownerShell,
-      path: consoleVariables['PATH'] ?? '',
-      language: consoleVariables['LANG'] ?? '',
-      temporary: environment['TMPDIR'] ?? '/tmp/',
-      sshAgent: sshAgent,
-      runBin: saqlumeRunBin(home),
-      session: session,
+    environment: () => withSaqlumeRunBinKnown(
+      () => shellEnvironment(
+        home: home,
+        user: environment['USER'] ?? '',
+        shell: ownerShell,
+        path: consoleVariables['PATH'] ?? '',
+        language: consoleVariables['LANG'] ?? '',
+        temporary: environment['TMPDIR'] ?? '/tmp/',
+        sshAgent: sshAgent,
+        runBin: saqlumeRunBin(home),
+        session: session,
+      ),
     ),
     children: native.shellChildren,
     standsIn: native.shellFolder,

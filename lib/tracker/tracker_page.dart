@@ -1642,6 +1642,11 @@ final _stageAcceptedQuoting = RegExp(
 );
 final _stageReturned = RegExp('^returned to stage $_stageKey by owner\$');
 final _reviewWithdrawn = RegExp(r'^review withdrawn by (.+)$');
+// The owner's answer made the task's handing over at a gate stale (task
+// 435): Accept stage waits for the session to hand the stage over again.
+final _handoverStale = RegExp(
+  '^handing over of stage $_stageKey stale: question (\\d+) answered by the owner\$',
+);
 // At a gate the task waited at, the session took the task back to make the
 // change the owner asked for there (task 269).
 final _reviewWithdrawnForRework = RegExp(
@@ -1822,6 +1827,9 @@ String? _stageNoted(
   }
   if (_reviewWithdrawn.firstMatch(said) case final m?) {
     return words.trackerNoteReviewWithdrawn(m[1]!);
+  }
+  if (_handoverStale.firstMatch(said) case final m?) {
+    return words.trackerNoteHandoverStale(int.parse(m[2]!), name(m[1]!));
   }
   if (_reviewWithdrawnForRework.firstMatch(said) case final m?) {
     return words.trackerNoteReviewWithdrawnForRework(m[1]!);

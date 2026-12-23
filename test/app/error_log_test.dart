@@ -7,6 +7,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/error_log.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/core/platform/linux_host.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/window_memory_file.dart';
 import 'package:team_logger/team_logger_io.dart';
 
 void main() {
@@ -156,7 +160,7 @@ void main() {
       full = ErrorLog.open(
         directory: '${root.path}/full',
         home: home,
-        helperLogs: helperLogs.path,
+        helperLogs: () => helperLogs.path,
         crashReports: crashes.path,
         clock: () => now,
       );
@@ -173,6 +177,36 @@ void main() {
           if (line.isNotEmpty) jsonDecode(line) as Map<String, Object?>,
       ];
     }
+
+    /// Task 456: known only once the service was asked, after the journal
+    /// was opened, and with the helper answering or not.
+    test('takes the helper\'s journal from where its service names it', () async {
+      final linux = NativeControl.linux = LinuxHost(
+        places: Places.forHome(root.path),
+        environment: {'HOME': root.path},
+        memory: WindowMemoryFile('${root.path}/window.json'),
+      );
+      addTearDown(() => NativeControl.linux = null);
+      final journal = ErrorLog.open(
+        directory: '${root.path}/theirs',
+        home: home,
+        helperLogs: () => helperLogPath(root.path),
+      );
+      addTearDown(() => journal.close().onError((_, _) {}));
+      linux.helperFolders = HelperFolders(
+        data: '${root.path}/alt/saqlume',
+        logs: helperLogs.path,
+      );
+      File('${helperLogs.path}/saqlume.log').writeAsStringSync(
+        '${jsonEncode({'timestamp': '2026-12-23', 'level': 'error', 'event': 'theirs', 'component': 'ipc'})}\n',
+      );
+      final target = File('${root.path}/theirs.jsonl.gz');
+      await journal.saveTo(target);
+      expect(
+        utf8.decode(gzip.decode(target.readAsBytesSync())),
+        contains('"event":"theirs"'),
+      );
+    });
 
     test(
       'carries the helper\'s journal, oldest first, after the window\'s',

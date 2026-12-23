@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import '../core/native/native_control.dart';
 import '../core/platform/places.dart';
 
 /// `SAQLUME_RUN_BIN`: the variable that names the helper's `saqlume-run`
@@ -7,8 +9,25 @@ import '../core/platform/places.dart';
 /// any project can queue its heavy runs through it.
 const saqlumeRunBinVariable = 'SAQLUME_RUN_BIN';
 
-/// Where the helper lays out its `saqlume-run`, under [home].
-String saqlumeRunBinPath(String home) => Places.forHome(home).runBin;
+/// Where the helper lays out its `saqlume-run`: on Linux in the folder of
+/// the installed helper, which this window's `XDG_DATA_HOME` may not name
+/// (task 456); else under [home].
+String saqlumeRunBinPath(String home) =>
+    NativeControl.linux?.helperFolders?.runBin ?? Places.forHome(home).runBin;
+
+/// What to wait for before the first [saqlumeRunBin]: on Linux the first
+/// word of where the helper is installed; null when there is nothing to
+/// wait for.
+Future<void>? saqlumeRunBinKnown() => NativeControl.linux?.firstHelperStatus;
+
+/// [build], a shell's environment with [saqlumeRunBin] in it, once
+/// [saqlumeRunBinKnown] is over; at once when there is nothing to wait for.
+FutureOr<Map<String, String>> withSaqlumeRunBinKnown(
+  Map<String, String> Function() build,
+) {
+  final known = saqlumeRunBinKnown();
+  return known == null ? build() : known.then((_) => build());
+}
 
 /// [saqlumeRunBinPath] while it is a regular file its owner may run, through
 /// any links on the way, and null otherwise.

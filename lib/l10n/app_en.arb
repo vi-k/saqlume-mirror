@@ -3216,6 +3216,14 @@
   "@trackerToldAnswersAll": {
     "description": "After trackerToldAnswer: it was the last."
   },
+  "trackerToldHandoverStale": "The handing over of the stage is stale: take the answers into its documents and hand the stage over again with set_task review and the same documents in files. Words of acceptance said before that do not count: ask the owner to accept again.",
+  "@trackerToldHandoverStale": {
+    "description": "After trackerToldAnswersAll, when the owner's answer made the task's handing over at a gate stale (task 435): the session hands it over again with the answers in."
+  },
+  "trackerToldHandoverStaleLeft": "The handing over of the stage is stale: wait for the last answer, take them all into its documents and hand the stage over again with set_task review and the same documents in files.",
+  "@trackerToldHandoverStaleLeft": {
+    "description": "After trackerToldAnswersLeft, when the owner's answer made the task's handing over at a gate stale (task 435)."
+  },
   "trackerToldOfferFix": "The owner decided offer {offer} of {kind, select, epic{epic} other{task}} {number} “{title}”: fix it in this {kind, select, epic{epic} other{task}} before you hand it over.",
   "@trackerToldOfferFix": {
     "description": "Typed into the session that holds a tracker task, or leads an epic, when the owner presses Fix it here under one of its offers: the finding it offered is to be fixed in this very task or epic (tasks 167, 181). kind is task or epic.",
@@ -9993,6 +10001,14 @@
   "@trackerNoteReturnedToStage": {
     "description": "A service entry of a tracker feed (note returned to stage <key> by owner in the file): the owner sent the item back to the stage {stage}.",
     "placeholders": {
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteHandoverStale": "answer to question {question}: the handing over of stage “{stage}” is stale, waiting for it again",
+  "@trackerNoteHandoverStale": {
+    "description": "An entry of a tracker task's feed (note handing over of stage <key> stale: question <N> answered by the owner in the file, task 435): the owner answered question {question} of the gate {stage} the task waited at, and Accept stage waits until the session takes the answer into the documents and hands the stage over again.",
+    "placeholders": {
+      "question": {"type": "int"},
       "stage": {"type": "String"}
     }
   },

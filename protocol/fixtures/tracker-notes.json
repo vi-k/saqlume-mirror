@@ -143,6 +143,7 @@
   {"note": "goesOn", "on": "task", "text": "stage review one more round by owner", "feed": "shown"},
   {"note": "goesOnOnWord", "on": "task", "text": "stage review one more round by Оля on the owner's word: продолжай: так и надо", "feed": "shown"},
   {"note": "goesOnOnWord", "on": "task", "text": "stage review one more round by Оля on the owner's word (was 1h5m of 1h): продолжай: так и надо", "feed": "shown"},
+  {"note": "handoverStale", "on": "task", "text": "handing over of stage review stale: question 2 answered by the owner", "feed": "shown"},
   {"note": "handingStale", "on": "release", "text": "handing stale: #14 moved", "feed": "shown"},
   {"note": "acceptanceWithdrawn", "on": "release", "text": "acceptance withdrawn: #14 moved", "feed": "shown"},
   {"note": "handingStale", "on": "release", "text": "handing stale: #14 dropped", "feed": "shown"},
