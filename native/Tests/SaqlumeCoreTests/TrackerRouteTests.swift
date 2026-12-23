@@ -17575,6 +17575,89 @@ extension TrackerRouteTests {
         await second.runtime.shutdown()
     }
 
+    /// A desk whose helper stopped writes nothing more, whoever still holds
+    /// it: a watch's last «changed» late on its way moved the folders of the
+    /// case above under it (task 458).
+    func testADeskOfAStoppedHelperLeavesTheDiskAlone() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.routineWithARun(
+            project, running, phase: "agent", holder: "claude \(Self.claudeSession)", run: "84-4")
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        await running.runtime.shutdown()
+        // What a desk at work would move apart and commit.
+        let tracker = project + "/.tracker", fm = FileManager.default
+        try fm.moveItem(atPath: tracker + "/routines/mail", toPath: tracker + "/84-mail")
+        try fm.moveItem(atPath: tracker + "/84-mail/routine.md", toPath: tracker + "/84-mail/periodic.md")
+        try fm.removeItem(atPath: tracker + "/routines")
+        let head = try String(contentsOfFile: Self.headFile(tracker), encoding: .utf8)
+
+        await desk.rescan()
+        await desk.ready()
+        await desk.sweepAliases(now: Date.distantFuture)
+        do {
+            _ = try await desk.apply(.addTask(epic: nil, title: "Late", body: nil, after: nil))
+            XCTFail("a change after the stop is refused")
+        } catch {
+            XCTAssertEqual(error as? LiveHelperDaemonError, .stageUnavailable)
+        }
+
+        XCTAssertTrue(fm.fileExists(atPath: tracker + "/84-mail/periodic.md"), "the folder is not moved")
+        XCTAssertFalse(fm.fileExists(atPath: tracker + "/routines"))
+        XCTAssertEqual(try String(contentsOfFile: Self.headFile(tracker), encoding: .utf8), head, "nothing is committed")
+        XCTAssertFalse(try fm.contentsOfDirectory(atPath: tracker).contains { $0.hasSuffix("-late") })
+    }
+
+    /// The file of the commit the history of [tracker] stands on.
+    private static func headFile(_ tracker: String) throws -> String {
+        let head = try String(contentsOfFile: tracker + "/.git/HEAD", encoding: .utf8)
+        let ref = try XCTUnwrap(head.split(separator: " ").last).trimmingCharacters(in: .whitespacesAndNewlines)
+        return tracker + "/.git/" + ref
+    }
+
+    /// The helper's stop waits for the change a desk is making: what comes
+    /// after the stop finds the disk at rest (task 458).
+    func testTheStopWaitsForTheChangeADeskIsMaking() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let gate = DispatchSemaphore(value: 0)
+        // A case that fails before it opens the gate must not hold the desk.
+        defer { gate.signal() }
+        let writing = expectation(description: "the desk is writing")
+        writing.assertForOverFulfill = false
+        await desk.setHooks(TrackerDesk.Hooks(beforeCommit: { _, _ in
+            writing.fulfill()
+            gate.wait()
+            gate.signal()
+        }))
+        let change = Task { try await desk.apply(.comment(number: 1, text: "The last word", images: [])) }
+        await fulfillment(of: [writing], timeout: 10)
+
+        let stopped = expectation(description: "the helper stopped")
+        let early = expectation(description: "the helper stopped under the change")
+        early.isInverted = true
+        let stopping = Task {
+            await running.runtime.shutdown()
+            early.fulfill()
+            stopped.fulfill()
+        }
+        await fulfillment(of: [early], timeout: 1)
+        gate.signal()
+        await fulfillment(of: [stopped], timeout: 30)
+        await stopping.value
+
+        XCTAssertTrue(try Self.taskFile(project).contains("The last word"))
+        _ = try await change.value
+    }
+
     /// Such a session not yet in its run takes it by the number (Т23).
     func testARunLaunchedBeforeTheMoveApartIsTakenByItsNumber() async throws {
         let project = try Self.projectPath()

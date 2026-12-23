@@ -3079,8 +3079,10 @@ extension LiveHelperDaemon {
         await sweepChanges(project: project)
     }
 
-    /// Stops every watch, which nothing else frees, and every feed.
-    func stopTrackers() {
+    /// Stops every watch, which nothing else frees, every feed and every
+    /// desk, and returns once no desk is at work: the folders are the next
+    /// helper's from then on (`TrackerDesk.stop`, task 458).
+    func stopTrackers() async {
         // What the window has not said it printed is told now, not lost:
         // the box outlives the helper's run.
         for (project, events) in trackerState.unseenEvents {
@@ -3095,6 +3097,7 @@ extension LiveHelperDaemon {
         trackerState.sweep?.cancel()
         trackerState.watches = [:]
         trackerState.feeds = [:]
+        let desks = trackerState.desks.values
         trackerState.desks = [:]
         if isStoppingForUninstall, let desk = trackerState.routine { removedDesk = desk }
         trackerState.routine = nil
@@ -3102,6 +3105,9 @@ extension LiveHelperDaemon {
         trackerState.revisions = [:]
         trackerState.projectWorkflowStamps = [:]
         trackerState.sweep = nil
+        // Last, after all the state is gone: nobody finds a desk while this
+        // waits.
+        for desk in desks { await desk.stop() }
     }
 
     /// The window's list. Each row says the mode its item works in (a task

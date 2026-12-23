@@ -1409,19 +1409,25 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         // that starts next mends it.
         initialHookSetup?.cancel()
         await initialHookSetup?.value
-        // The tracker's routes come through the socket, so its watches end
-        // with it, a socket that failed to stop included: a started watch is
-        // freed by nothing else.
-        defer { stopTrackers() }
         await stopPrivacyPrompts()
-        // After the socket, whatever its stop threw: the connections it
-        // drained have left the desk by then.
-        defer { stopLoadDesk() }
         // Before it: every connection ends with the socket, and a run woken
         // then would go on without its place (task 152).
         await loadDeskWiring.freezer?.close()
-        try await socket?.server.stop()
-        socket = nil
+        var failure: (any Error)?
+        do {
+            try await socket?.server.stop()
+            socket = nil
+        } catch {
+            failure = error
+        }
+        // After the socket, whatever its stop threw: the connections it
+        // drained have left the desk by then.
+        stopLoadDesk()
+        // The tracker's routes come through the socket, so its watches end
+        // with it, a socket that failed to stop included: a started watch is
+        // freed by nothing else.
+        await stopTrackers()
+        if let failure { throw failure }
     }
 
     func stopSampling() async {

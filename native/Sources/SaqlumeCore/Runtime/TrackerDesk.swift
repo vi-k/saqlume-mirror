@@ -2228,6 +2228,8 @@ actor TrackerDesk {
     private var imageSeen: [String: Int] = [:]
     /// Grows on every write and on every scan that changed the index.
     private(set) var revision = 0
+    /// The helper stopped (`stop`): the desk writes into the folder no more.
+    private var stopped = false
     private var changeContinuation: AsyncStream<Void>.Continuation?
     /// Writes under way, by folder relative to `.tracker/`. While every write
     /// runs synchronously on the actor, no other change can see a count above
@@ -2413,6 +2415,19 @@ actor TrackerDesk {
 
     func index() -> TrackerIndex { current }
 
+    /// The helper stops: returns once the turn under way is over, and the
+    /// folder is another helper's from then on. Whoever still holds the
+    /// desk — a watch's last «changed» on its way, a routine's end —
+    /// changes nothing by it: a reading goes by the index the last scan
+    /// left and writes nothing, and a change is refused as one asked of a
+    /// stopped helper is (`sessionTrackerDesk`). A late reading moved
+    /// folders apart under the next helper (task 458).
+    func stop() {
+        stopped = true
+        changeContinuation?.finish()
+        changeContinuation = nil
+    }
+
     /// The workflow that applies changed outside the folder — the owner's
     /// own file, or the language of the standard — which no scan of it
     /// sees: a new revision, so the window reads the list, and the workflow
@@ -2422,8 +2437,9 @@ actor TrackerDesk {
     }
 
     /// Reads the folder again and readies the tracker (`prepare`); a changed
-    /// index is a new revision.
+    /// index is a new revision. Nothing once the desk stopped (`stop`).
     func rescan() {
+        guard !stopped else { return }
         let before = current
         current = scanned()
         let outside = current != before
@@ -2483,6 +2499,7 @@ actor TrackerDesk {
     /// `prepare` for a reading: a failure is logged, and the reading goes
     /// on with what there is. A changed index is a new revision.
     func ready() {
+        guard !stopped else { return }
         let before = current
         prepareLogged()
         if current != before { announce() }
@@ -2515,6 +2532,7 @@ actor TrackerDesk {
     }
 
     func apply(_ change: TrackerChange) throws -> TrackerIndex {
+        guard !stopped else { throw LiveHelperDaemonError.stageUnavailable }
         lastArchived = nil
         lastEvents = []
         lastMade = nil
@@ -2952,6 +2970,7 @@ actor TrackerDesk {
     /// the project's tree before the owner untracks it (codex review
     /// 2026-12-01, finding 12).
     func sweepAliases(now: Date) {
+        guard !stopped else { return }
         rescan()
         guard current.exists, current.git == .ok else { return }
         var itemsByPath: [String: TrackerItem] = [:]
