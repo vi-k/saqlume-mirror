@@ -3665,6 +3665,43 @@ void main() {
       expect(line(5) - line(4), 2, reason: 'and the next task');
     });
 
+    // A turn the owner did not start ended on a report the session gave
+    // other ways or none for: the ways above it are spent, unless they are
+    // the field's still, as after a quiet turn (task 437, the review's
+    // finding 1).
+    test(
+      'an answer after the ways spends them unless the field keeps them',
+      () {
+        final said = [
+          entry(ConversationEntryKind.answer, 'ревью идёт', 0),
+          entry(ConversationEntryKind.suggestions, 'что там с ревью?', 1),
+          entry(ConversationEntryKind.answer, 'ревью чистое. запушить?', 2),
+        ];
+        bool spent({List<String>? latest}) =>
+            waysSpent(said, 1, working: false, latest: latest);
+        expect(spent(latest: const []), isTrue, reason: 'none now');
+        expect(spent(latest: const ['запушь']), isTrue, reason: 'others now');
+        expect(
+          spent(latest: const [' что там с ревью? ']),
+          isFalse,
+          reason: 'a quiet turn kept them',
+        );
+        expect(spent(), isFalse, reason: 'no list given: as before');
+        final page = conversationPage(
+          said,
+          time: (_) => '10:00',
+          latestWays: const ['запушь'],
+        );
+        expect(page.frames[1].ink & MdInk.quiet, isNot(0));
+        final kept = conversationPage(
+          said,
+          time: (_) => '10:00',
+          latestWays: const ['что там с ревью?'],
+        );
+        expect(kept.frames[1].ink & MdInk.quiet, 0);
+      },
+    );
+
     // «добавь подсказки в историю. после выбора подсказки помечай тусклым.
     // когда агент уйдёт работать, все помечай тусклым, но не удаляй из
     // истории» (the owner, 2026-11-26).

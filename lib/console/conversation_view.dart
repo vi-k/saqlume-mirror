@@ -701,6 +701,7 @@ class _ConversationViewState extends State<ConversationView> {
   bool? _pageWorking;
   List<String>? _pageRecommended;
   List<String>? _pageDrafts;
+  List<String>? _pageLatest;
 
   /// The tasks' [ConversationTasks.revision] the grid was last given.
   Object? _gridTasks;
@@ -1254,7 +1255,12 @@ class _ConversationViewState extends State<ConversationView> {
     final entry = shown[index];
     if (entry.kind != ConversationEntryKind.suggestions) return null;
     if (!spent &&
-        waysSpent(shown, index, working: agentAtWork(widget.session))) {
+        waysSpent(
+          shown,
+          index,
+          working: agentAtWork(widget.session),
+          latest: widget.session.summary?.suggestions ?? const [],
+        )) {
       return null;
     }
     var at = page.frames[index].start;
@@ -1961,6 +1967,7 @@ class _ConversationViewState extends State<ConversationView> {
     final inTurn = _inTurn(widget.session);
     final recommended = widget.session.summary?.recommended ?? const [];
     final drafts = widget.session.summary?.drafts ?? const [];
+    final latest = widget.session.summary?.suggestions ?? const <String>[];
     final sentKey = _sentKey;
     final sent = _book.of(sentKey);
     // Lost only once the page has read what the helper keeps now: one opened
@@ -1989,6 +1996,7 @@ class _ConversationViewState extends State<ConversationView> {
             _pageWorking == working &&
             identical(_pageRecommended, recommended) &&
             identical(_pageDrafts, drafts) &&
+            listEquals(_pageLatest, latest) &&
             mapEquals(_pageHeld, heldAside) &&
             listEquals(_pageLost, lost) &&
             _pageFit == _pictureFit
@@ -2011,6 +2019,7 @@ class _ConversationViewState extends State<ConversationView> {
             working: working,
             recommended: recommended,
             drafts: drafts,
+            latestWays: latest,
             windowWays: _given.windowWays,
             answerLooks: _answersLooks,
           );
@@ -2041,6 +2050,7 @@ class _ConversationViewState extends State<ConversationView> {
     _pageWorking = working;
     _pageRecommended = recommended;
     _pageDrafts = drafts;
+    _pageLatest = latest;
     _pageFit = _pictureFit;
     // The marks of the map: the session's task and steps, the prompts, and
     // the errors that ended a turn, as `marked` below picks them. A step
@@ -3264,6 +3274,7 @@ class ConversationToEnd extends StatelessWidget {
   bool working = false,
   List<String> recommended = const [],
   List<String> drafts = const [],
+  List<String>? latestWays,
   Map<ConversationEntry, List<String>> windowWays = const {},
   Map<ConversationEntry, PermissionAnswersLook> answerLooks = const {},
   bool ways = true,
@@ -3627,7 +3638,12 @@ class ConversationToEnd extends StatelessWidget {
         // сделай их все приглушёнными. сейчас они всё ещё слабо
         // отличаются от промптов» (2026-11-29).
         final ways = entry.text.split('\n');
-        final spent = waysSpent(entries, index, working: working);
+        final spent = waysSpent(
+          entries,
+          index,
+          working: working,
+          latest: latestWays,
+        );
         final signs = waySigns(
           entry,
           windowWays: windowWays,
@@ -4372,15 +4388,30 @@ Object _sessionWaysList(DateTime at) => (sessionWaysAt: at);
 /// [working], or the owner's prompt or the session's next ways come after
 /// them. Spent, they are quiet and take only a press with Command, which
 /// puts one into the prompt.
+///
+/// Given the session's [latest] list, the field's under the console, an
+/// answer after them spends them too unless they say [latest]: a turn the
+/// owner did not start ended on a report the session gave other ways or
+/// none for (task 437, the review's finding 1). A quiet turn that kept its
+/// ways keeps them.
 bool waysSpent(
   List<ConversationEntry> entries,
   int index, {
   required bool working,
+  List<String>? latest,
 }) {
   if (working) return true;
+  List<String> said(Iterable<String> lines) => [
+    for (final line in lines)
+      if (line.trim().isNotEmpty) line.trim(),
+  ];
   for (var after = index + 1; after < entries.length; after++) {
     switch (entries[after].kind) {
       case ConversationEntryKind.prompt || ConversationEntryKind.suggestions:
+        return true;
+      case ConversationEntryKind.answer
+          when latest != null &&
+              !listEquals(said(entries[index].text.split('\n')), said(latest)):
         return true;
       default:
     }

@@ -67,14 +67,19 @@ actor StalledDeliverySender: TelegramDeliverySending {
 }
 
 actor ScriptedDeliverySender: TelegramDeliverySending {
-    enum Result { case success, failure }
+    /// `failure` is Telegram's own no; `unavailable` is no answer from it.
+    enum Result { case success, failure, unavailable }
     private var results: [Result]
     private var sent: [String] = []
     init(results: [Result]) { self.results = results }
     func send(_ item: TelegramDeliveryItem) throws {
         sent.append(item.stableID)
         guard !results.isEmpty else { return }
-        if results.removeFirst() == .failure { throw QueueFixtureError.network }
+        switch results.removeFirst() {
+        case .success: return
+        case .failure: throw TelegramAPIError.httpFailure
+        case .unavailable: throw TelegramAPIError.unavailable
+        }
     }
     func sentIDs() -> [String] { sent }
 }

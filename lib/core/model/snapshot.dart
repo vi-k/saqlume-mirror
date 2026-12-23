@@ -3,6 +3,7 @@ import 'agent_session.dart';
 import 'device_lease.dart';
 import 'host_sample.dart';
 import 'incident.dart';
+import 'limit_call.dart';
 import 'load_desk.dart';
 import 'protocol_values.dart';
 import 'rate_limits.dart';
@@ -291,6 +292,7 @@ class Snapshot {
 
     this.rateLimits = const [],
     this.codexRateLimits,
+    this.limitCalls = const [],
     this.loadDesk,
     this.presence,
   });
@@ -426,6 +428,11 @@ class Snapshot {
   /// before any codex thread said them, from a helper that predates them,
   /// and when this build cannot read them.
   final LoginRateLimits? codexRateLimits;
+
+  /// What there is to tell the owner about those limits (task 446): the
+  /// thresholds that stand, and the resets of the last day. Empty from a
+  /// helper that predates them; an entry this build cannot read is left out.
+  final List<LimitCall> limitCalls;
 
   /// The heavy runs' desk: who holds its places, who waits, whether the
   /// owner holds the queue. None from a helper that keeps no desk, before
@@ -588,6 +595,13 @@ class Snapshot {
       null => null,
       final Object entry => LoginRateLimits.tryFromJson(entry),
     },
+    limitCalls: List.unmodifiable([
+      for (final item in switch (json['limit_calls']) {
+        final List<Object?> list => list,
+        _ => const <Object?>[],
+      })
+        ?LimitCall.tryFromJson(item),
+    ]),
     loadDesk: LoadDesk.tryFromJson(json['load_desk']),
     presence: OwnerPresence.tryFromJson(json['presence']),
   );

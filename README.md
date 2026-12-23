@@ -128,14 +128,18 @@ on your return, opens the stretch after it, and the first row of the
 **Changes** block opens the tab of the task at work in the console shown. The
 arrows over the file, or N and P, go from edit to edit and on to the next file.
 The strip at the right of the file is a map of the whole of it: red where lines
-were removed, green where they were added, and a click goes there. A picture is
-shown as it was beside what it is, both at one scale. The task's documents
-stand in a group of their own. Commits that others brought in meanwhile, a
-rebase among them, are left out; where others' edits fell on the same lines,
-the file wears a warning sign. The tab follows the work as it goes and stays
-once the task is closed and its branch is gone. saqlume keeps the snapshots in
-its own folder and writes nothing into your project's git. A task begun before
-this version shows what can still be put together.
+were removed, green where they were added, and a click goes there. A changed
+picture has what differs outlined and the rest quieted, and a click or the
+space bar shows it as it was and back. The words over it choose another way:
+**Side by side**, **Swipe** with an edge to drag across, **In place**, where a
+click turns one into the other, and **Overlay** with a slider. A pinch and a
+drag keep the place from one way to another. The task's documents stand in a
+group of their own. Commits that others brought in meanwhile, a rebase among
+them, are left out; where others' edits fell on the same lines, the file wears
+a warning sign. The tab follows the work as it goes and stays once the task is
+closed and its branch is gone. saqlume keeps the snapshots in its own folder
+and writes nothing into your project's git. A task begun before this version
+shows what can still be put together.
 
 **Task tracker.** A project can keep its tasks in a `.tracker/` folder instead
 of a to-do file: each task is a folder with a `task.md` that holds the request
@@ -1434,7 +1438,8 @@ the session that has shown it the longest.
   sleep at all, and only `sudo pmset -a disablesleep 0` brings it back.
 - **Warns** through Telegram when a rule fires: a burst of processes, sustained
   CPU, a tree of identical descendants, an agent that looks stuck in a loop,
-  memory pressure, thermal pressure, swap growth or a disk running out.
+  memory pressure, thermal pressure, swap growth, a disk running out or a limit
+  of Claude or Codex running out.
 - **Stops a tree** only on your explicit confirmation, and re-checks the target
   at the moment of the stop rather than trusting what it saw earlier.
 - **Unloads or deletes a Claude Code background conversation** from its row's
@@ -1680,6 +1685,15 @@ your credits and how many times Codex lets you reset a limit, when the server
 names them. Numbers not confirmed for over an hour are faded, those not
 confirmed for over a day are not shown, and what only the asking brings goes
 after an hour.
+
+saqlume also calls you about the limits: when one is 90% used and again when it
+is used up, as in "c1: the weekly limit is 91% used, resets tomorrow at 14:00".
+It says once when a weekly limit has reset, a model's own or one reset ahead of
+time included; about the five hours only if you had used them up. The call is a
+banner and, with a chat linked, a Telegram message; a limit running out also
+stands among the alerts until it resets. With the window closed, Telegram says
+it at once and the banner waits for the window. **Settings → Alerts** moves the
+marks to 95 and 100% or to 80 and 95%, or turns the calls off.
 
 For Claude Code and Codex saqlume also hooks the end of a turn: a session that
 has not passed its suggestions to `set_summary` since your last message is sent
@@ -2261,8 +2275,9 @@ you send it.
 
 ## Telegram
 
-Telegram sends rule alerts and is entirely optional. macOS notifications
-separately tell you when an agent is waiting for you.
+Telegram sends rule alerts and says when a limit of Claude or Codex runs out or
+resets. It is entirely optional. macOS notifications separately tell you when
+an agent is waiting for you, and say the same about the limits.
 
 1. Create a bot with [@BotFather](https://t.me/botfather) and copy its token.
 2. **Settings → Telegram → Save token**. The token goes to the Keychain.
@@ -2271,7 +2286,9 @@ separately tell you when an agent is waiting for you.
 
 Only the chat you linked can command saqlume, and every message it receives is
 checked against that binding. Notifications are short: what fired, on what, and
-when. A stop still has to be confirmed.
+when. A stop still has to be confirmed. With no network, or while Telegram is
+down, alerts wait and go out in order once it answers again. At most a hundred
+wait; past that the oldest incident is dropped with every message about it.
 
 ## Language
 

@@ -367,6 +367,8 @@ extension LiveHelperDaemon {
 
 protocol NotificationChannel: Sendable {
     func announce(_ transition: RuleTransition) async throws
+    /// A call about a limit of Claude or codex (task 446).
+    func announce(_ call: LimitCall) async throws
 }
 
 /// Announcing through the Telegram session the daemon currently owns. A missing
@@ -381,5 +383,10 @@ struct TelegramNotificationChannel: NotificationChannel {
     func announce(_ transition: RuleTransition) async throws {
         guard let session else { throw LiveHelperDaemonError.telegramTransitionFailed }
         try await session.accept(transition: transition, language: language)
+    }
+
+    func announce(_ call: LimitCall) async throws {
+        guard let session else { throw LiveHelperDaemonError.telegramTransitionFailed }
+        try await session.accept(limitCall: call, language: language)
     }
 }

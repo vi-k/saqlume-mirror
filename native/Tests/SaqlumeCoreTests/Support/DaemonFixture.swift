@@ -1309,6 +1309,13 @@ final class FixtureTelegramSession: LiveTelegramRuntimeSession, @unchecked Senda
                 + "\(language.rawValue):\(transition.stableID)"
         )
     }
+    func accept(limitCall: LimitCall, language: AppLanguage.Resolved) async throws {
+        if lock.withLock({ failingAccept }) {
+            events.append("session:\(token):limit-failed:\(limitCall.kind.rawValue)")
+            throw LiveHelperDaemonError.telegramTransitionFailed
+        }
+        events.append("session:\(token):limit:\(limitCall.kind.rawValue):\(language.rawValue):\(limitCall.id)")
+    }
     func shutdown() async {
         lock.withLock { active = false }
         events.append("session:\(token):shutdown")

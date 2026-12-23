@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../app/dashboard_section.dart';
+import '../changes/picture_view.dart';
 import '../console/drawer_colour.dart';
 import '../console/held_view.dart';
 import '../console/offers_place.dart';
@@ -434,6 +435,10 @@ final class WindowController extends ChangeNotifier {
       ),
     ),
   );
+
+  /// Shows the changed pictures of every tab of changes as [view].
+  void setPictureView(PictureView view) =>
+      _change(_layout.copyWith(pictureView: view));
 
   void _drag(WindowLayout next) {
     if (next.encode() == _layout.encode()) return;

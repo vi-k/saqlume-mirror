@@ -101,6 +101,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerEventsWait = "tracker_events_wait"
     case routineRun = "routine_run"
     case routineAnnounced = "routine_announced"
+    case limitCallsAnnounced = "limit_calls_announced"
     case reviewStop = "review_stop"
     case reviewAgain = "review_again"
     case trackerNotesTake = "tracker_notes_take"
@@ -731,6 +732,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// The owner's "Again" on a review that waits or was stopped: its step
     /// begins anew with the first agent free.
     case reviewAgain(project: String, number: Int)
+    /// The window showed the banners of the calls `ids` about limits
+    /// (task 446). Refused to any caller but the window.
+    case limitCallsAnnounced([String])
     /// The window announced the ends `ids` of routine `routine`
     /// (task 84): their lines say so, and the summary no longer brings them.
     /// Refused to any caller but the window.
@@ -1024,6 +1028,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .reviewStop: .reviewStop
         case .reviewAgain: .reviewAgain
         case .routineAnnounced: .routineAnnounced
+        case .limitCallsAnnounced: .limitCallsAnnounced
         case .trackerNotesTake: .trackerNotesTake
         case .trackerNotesDone: .trackerNotesDone
         case .trackerNotesReturn: .trackerNotesReturn

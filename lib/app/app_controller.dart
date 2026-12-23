@@ -30,6 +30,7 @@ import '../core/model/host_series.dart';
 import '../core/model/incident.dart';
 import '../core/model/ios_facts.dart';
 import '../core/model/lid_display_state.dart';
+import '../core/model/limit_call.dart';
 import '../core/model/load_desk.dart';
 import '../core/model/load_pause.dart';
 import '../core/model/own_rules.dart';
@@ -56,6 +57,7 @@ import 'dashboard_section.dart';
 import 'fallback_agents.dart';
 import 'formatting.dart';
 import 'helper_absence_said.dart';
+import 'phrases.dart';
 
 /// Everything the windows read, and the only thing that talks to the helper.
 ///
@@ -5261,6 +5263,7 @@ final class AppController extends ChangeNotifier {
     captures?.followPolicy(snapshot.settings.agentCapturePolicy);
     _announceWaiting(snapshot);
     _announceRoutine(snapshot);
+    _announceLimits(snapshot);
     _liveSamples.add(snapshot.host);
     if (_liveSamples.length > _liveSampleCapacity) {
       _liveSamples.removeRange(0, _liveSamples.length - _liveSampleCapacity);
@@ -5514,6 +5517,10 @@ final class AppController extends ChangeNotifier {
       // `id@since`; the hooks' banners are named without one.
       if (id.startsWith(_stopPrefix)) {
         _announcedStops.add(id);
+        continue;
+      }
+      if (id.startsWith(_limitPrefix) || id.startsWith(_limitResetPrefix)) {
+        _shownLimits.add(id);
         continue;
       }
       if (id.startsWith(_routinePrefix)) {
@@ -5798,6 +5805,77 @@ final class AppController extends ChangeNotifier {
       if (asks && !_standingAsks.remove(id)) continue;
       unawaited(_native.withdrawNotification(id).catchError((Object _) {}));
     }
+  }
+
+  /// The banners about limits this window has shown or found in the centre
+  /// (task 446).
+  final Set<String> _shownLimits = {};
+
+  /// The calls being shown, by the helper's id: the next snapshot comes
+  /// before the helper has heard that the banner is up.
+  final Set<String> _limitsInHand = {};
+
+  static const _limitPrefix = 'limit:';
+  static const _limitResetPrefix = 'limit-reset:';
+
+  /// Shows what [snapshot] has to tell about the limits of Claude and codex
+  /// (task 446), and says to the helper that it was shown: the helper keeps
+  /// that, so neither a restart of the window nor one of the helper calls a
+  /// second time. A warning is taken back once its limit has reset or it
+  /// stands no more; a reset stays for the owner to put away.
+  void _announceLimits(Snapshot snapshot) {
+    if (!speaksToHost || _disposed || !isConnected) return;
+    final standing = {
+      for (final call in snapshot.limitCalls) _limitBanner(call),
+    };
+    for (final id in _shownLimits.toList()) {
+      if (!id.startsWith(_limitPrefix) || standing.contains(id)) continue;
+      _shownLimits.remove(id);
+      unawaited(_native.withdrawNotification(id).catchError((Object _) {}));
+    }
+    for (final call in snapshot.limitCalls) {
+      if (call.announced || !_limitsInHand.add(call.id)) continue;
+      unawaited(
+        _showLimitCall(call).whenComplete(() => _limitsInHand.remove(call.id)),
+      );
+    }
+  }
+
+  static String _limitBanner(LimitCall call) =>
+      '${call.kind == LimitCallKind.reset ? _limitResetPrefix : _limitPrefix}'
+      '${call.id}';
+
+  /// A banner or an answer that did not go through is tried again with the
+  /// next snapshot, which has the call still.
+  Future<void> _showLimitCall(LimitCall call) async {
+    final id = _limitBanner(call);
+    try {
+      final show = call.quiet
+          ? (await _native.deliveredNotifications().timeout(
+              const Duration(seconds: 2),
+            )).contains(id)
+          : !_shownLimits.contains(id);
+      if (show) {
+        final words = lookupAppLocalizations(resolvedLocale);
+        await _native.postNotification(
+          id: id,
+          title: limitCallTitle(words, call),
+          body: limitCallBody(words, call, now: _clock()),
+          // What a reset was about has left the incidents.
+          section: call.kind == LimitCallKind.reset
+              ? null
+              : DashboardSection.alerts.name,
+          quiet: call.quiet,
+        );
+      }
+      _shownLimits.add(id);
+      await _client.request<Map<String, Object?>>(
+        type: 'limit_calls_announced',
+        payload: {
+          'ids': [call.id],
+        },
+      );
+    } on Object catch (_) {}
   }
 
   /// Between the task's tab and the run's id in the banner of a run that

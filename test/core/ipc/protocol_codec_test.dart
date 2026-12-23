@@ -9,6 +9,7 @@ import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/device_lease.dart';
 import 'package:saqlume/core/model/host_sample.dart';
 import 'package:saqlume/core/model/incident.dart';
+import 'package:saqlume/core/model/limit_call.dart';
 import 'package:saqlume/core/model/load_desk.dart';
 import 'package:saqlume/core/model/rate_limits.dart';
 import 'package:saqlume/core/model/settings.dart';
@@ -46,7 +47,7 @@ void main() {
         .whereType<File>()
         .where((file) => file.path.endsWith('.jsonl'))
         .toList();
-    expect(files.length, 135);
+    expect(files.length, 136);
 
     // A route whose payload has several shapes (`tracker_change`) has a line
     // for each.
@@ -111,6 +112,18 @@ void main() {
           .previousThreadId,
       isNull,
     );
+
+    // A reset of a login's week and of the week of its model, told already.
+    final call = snapshot.limitCalls.single;
+    expect(call.id, 'claude:c1@reset@1787184000');
+    expect(call.kind, LimitCallKind.reset);
+    expect(call.announced, isTrue);
+    expect(call.quiet, isFalse);
+    expect(call.used, 97);
+    expect(call.facts.map((fact) => fact.reason.limit), [
+      'seven_day',
+      'model:Fable',
+    ]);
 
     // The limits of two logins: the shared one heard only the week, and `c1`
     // both windows.

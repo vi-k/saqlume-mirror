@@ -186,6 +186,8 @@ class _IncidentRow extends StatelessWidget {
             incident.reason,
             incident.measurements,
             incident.message,
+            // The clock [age] is counted by.
+            now: controller.snapshot?.capturedAt,
           );
     // Built once: it is read on the card and carried off it, and those must not
     // be allowed to drift into two different sentences.

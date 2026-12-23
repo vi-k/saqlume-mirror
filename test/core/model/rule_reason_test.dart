@@ -123,4 +123,19 @@ void main() {
     expect(named?.session, 'kj');
     expect(older?.session, isNull);
   });
+
+  /// Which limit an incident is about and when it resets (task 446).
+  test('a reason reads its limit and its reset, and compares by them', () {
+    RuleReason read(Object? until) => RuleReason.fromJson(<String, Object?>{
+      'code': 'limitLow',
+      'program': 'c1',
+      'limit': 'seven_day',
+      'until': until,
+    })!;
+
+    expect(read(1798102800.0).limit, 'seven_day');
+    expect(read(1798102800.0).until, DateTime.utc(2026, 12, 24, 9));
+    expect(read(1798102800), read(1798102800.0));
+    expect(read(1798102800), isNot(read(null)));
+  });
 }

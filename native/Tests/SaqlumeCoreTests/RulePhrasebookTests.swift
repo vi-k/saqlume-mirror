@@ -432,6 +432,31 @@ final class RulePhrasebookTests: XCTestCase {
                 english: "Low Power Mode is off",
                 russian: "Режим энергосбережения выключен"
             )
+        case .limitLow:
+            Sample(
+                reason: .limitLow(.sevenDay, of: "c1", until: nil),
+                measurements: [
+                    RuleMeasurement(subject: .limitUsed, unit: .percentOfLimit, number: 90),
+                ],
+                english: "c1: the weekly limit is 90% used",
+                russian: "c1: неделя занята на 90%"
+            )
+        case .limitReset:
+            Sample(
+                reason: .limitReset(.fiveHour, of: "Claude"),
+                measurements: [
+                    RuleMeasurement(subject: .limitUsed, unit: .percentOfLimit, number: 100),
+                ],
+                english: "Claude: the five-hour limit has reset, it was 100% used",
+                russian: "Claude: пять часов сброшены, было занято 100%"
+            )
+        case .limitEased:
+            Sample(
+                reason: .limitEased(.model("Fable"), of: nil),
+                measurements: [],
+                english: "Claude (shared login): the weekly limit of Fable is no longer near its end",
+                russian: "Claude (общий вход): недельный лимит Fable больше не на исходе"
+            )
         case .alertTurnedOff:
             Sample(
                 reason: .alertTurnedOff,
@@ -870,5 +895,53 @@ final class RulePhrasebookTests: XCTestCase {
         XCTAssertEqual(reason.held(forMinutes: 3).sleeps, false)
         XCTAssertEqual(reason.styled(.telegramHTML).sleeps, false)
         XCTAssertEqual(RuleReason.lidHoldReleased(.lidHoldReleasedOnTime, sleeps: nil), .lidHoldReleasedOnTime)
+    }
+
+    /// The day of a reset is said unless it is the reader's own day, and the
+    /// record's sentence, which nobody reads at a known moment, always says it
+    /// (task 446).
+    func testAResetIsSaidByTheReadersDay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Yekaterinburg"))
+        // 24 December 2026, 14:00 there.
+        let reset = Date(timeIntervalSince1970: 1_798_102_800)
+        let used = [RuleMeasurement(subject: .limitUsed, unit: .percentOfLimit, number: 91)]
+        func said(_ kind: LimitKind, _ language: AppLanguage.Resolved, now: Date?) -> String {
+            RulePhrasebook.sentence(
+                .limitLow(kind, of: "Codex", until: reset), measurements: used, language: language,
+                now: now, calendar: calendar)
+        }
+        let dayBefore = reset.addingTimeInterval(-15 * 3_600)
+        let sameDay = reset.addingTimeInterval(-13 * 3_600)
+
+        XCTAssertEqual(
+            said(.sevenDay, .ru, now: dayBefore), "Codex: неделя занята на 91%, сброс 24 декабря в 14:00")
+        XCTAssertEqual(said(.fiveHour, .ru, now: sameDay), "Codex: пять часов заняты на 91%, сброс в 14:00")
+        XCTAssertEqual(
+            said(.model("Fable"), .ru, now: nil),
+            "Codex: недельный лимит Fable занят на 91%, сброс 24 декабря в 14:00")
+        XCTAssertEqual(
+            said(.sevenDay, .en, now: dayBefore), "Codex: the weekly limit is 91% used, resets Dec 24 at 14:00")
+        XCTAssertEqual(
+            said(.fiveHour, .en, now: sameDay), "Codex: the five-hour limit is 91% used, resets at 14:00")
+    }
+
+    /// Which limit and when it resets go wherever the reason goes: through the
+    /// base, and through each of the copies the engine and Telegram make.
+    func testTheLimitTravelsWithTheReason() throws {
+        let reason = RuleReason.limitLow(
+            .model("A<b"), of: "c1", until: Date(timeIntervalSince1970: 1_798_102_800))
+        let decoded = try JSONDecoder().decode(RuleReason.self, from: JSONEncoder().encode(reason))
+        XCTAssertEqual(decoded, reason)
+        XCTAssertEqual(reason.held(forMinutes: 3), reason)
+        XCTAssertEqual(reason.after(.networkGone).naming("x"), reason)
+        XCTAssertEqual(reason.styled(.telegramHTML).limit, "model:A&lt;b")
+        XCTAssertEqual(reason.styled(.telegramHTML).until, 1_798_102_800)
+        XCTAssertEqual(
+            RuleReason.limitEased(.sevenDay, of: nil).naming("c2").limit, LimitKind.sevenDay.wire)
+        for kind in [LimitKind.fiveHour, .sevenDay, .model("Fable")] {
+            XCTAssertEqual(LimitKind(wire: kind.wire), kind)
+        }
+        XCTAssertNil(LimitKind(wire: "model:"))
     }
 }

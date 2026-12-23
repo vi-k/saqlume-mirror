@@ -120,21 +120,24 @@ enum AgentNotices {
 
     /// At the end of a turn the owner did not start, a background task's
     /// notice or a line of the window, in which the session told the owner
-    /// something and has no suggestions (`SummaryStopGuard`).
+    /// something and passed no suggestions in it: those of before were for
+    /// what it said before (task 437) (`SummaryStopGuard`).
     static func summaryDueAfterNotice(in language: AppLanguage.Resolved) -> String {
         switch language {
         case .en:
             "Saqlume: you told the owner something in a turn they did not start (a background "
-                + "task's notice or a line of the window), and you have no suggestions in set_summary. "
-                + "Pass suggestions: what the owner might send you next, or an empty list if there is "
-                + "nothing to suggest. If set_summary is deferred, load it through tool search first. "
+                + "task's notice or a line of the window), and passed no suggestions to set_summary "
+                + "in it: the ones from before, if any, were for what you said before. Pass "
+                + "suggestions for what you said now: what the owner might send you next, the same "
+                + "ones if they still fit, or an empty list if there is nothing to suggest. If set_summary is deferred, load it through tool search first. "
                 + "Then end the turn again without a word more to the owner: what you said "
                 + "before stands, and no line about the suggestions is needed."
         case .ru:
             "Saqlume: ты сказал владельцу что-то в ходе, который начал не он (уведомление фоновой "
-                + "задачи или строка окна), а suggestions в set_summary у тебя нет. Передай "
-                + "suggestions: что владелец может прислать тебе дальше, или пустой список, если "
-                + "предложить нечего. Если set_summary отложен, сперва загрузи его через поиск "
+                + "задачи или строка окна), а suggestions в set_summary в этом ходе не передал: "
+                + "прежние, если есть, — к сказанному раньше. Передай suggestions к сказанному "
+                + "сейчас: что владелец может прислать тебе дальше, те же, если они ещё подходят, "
+                + "или пустой список, если предложить нечего. Если set_summary отложен, сперва загрузи его через поиск "
                 + "инструментов. Затем снова закончи ход, не добавляя владельцу ни слова: сказанное "
                 + "остаётся в силе, строка о предложениях не нужна."
         }

@@ -215,6 +215,7 @@ extension LiveHelperDaemon {
         // low disk are exactly the rules that matter when a machine is degraded
         // enough for the scan to fail, so they still run against this sample.
         let measured = stamped(host)
+        let limits = stepLimitCalls(at: host.capturedAt)
         await supervisor.accept(
             sample: measured,
             ruleInput: RuleInput(
@@ -228,10 +229,12 @@ extension LiveHelperDaemon {
                 sleepGap: gap,
                 helperStall: pendingHelperStall,
                 lowPowerMode: dependencies.lowPowerMode(),
+                limits: limits,
                 monotonicTime: dependencies.monotonicClock(),
                 sensitivities: shared.settings().ruleSensitivities
             )
         )
+        await tellTelegramOfLimits()
         pendingHelperStall = nil
         // The rules have looked. Whatever the charger did before this is theirs
         // now, and the next attach is a new one.
@@ -1272,6 +1275,7 @@ extension LiveHelperDaemon {
         // leaves the helper as it is said (task 109).
         let mayName = sessionsRulesMayName(
             referenced: Set(delta.sessions.map(\.id)).union(descendants.map(\.sessionID)))
+        let limits = stepLimitCalls(at: host.capturedAt)
         await supervisor.accept(
             sample: measured,
             ruleInput: RuleInput(
@@ -1289,10 +1293,12 @@ extension LiveHelperDaemon {
                 sleepGap: gap,
                 helperStall: pendingHelperStall,
                 lowPowerMode: dependencies.lowPowerMode(),
+                limits: limits,
                 monotonicTime: dependencies.monotonicClock(),
                 sensitivities: shared.settings().ruleSensitivities
             )
         )
+        await tellTelegramOfLimits()
         pendingHelperStall = nil
         // The rules have looked. Whatever the charger did before this is theirs
         // now, and the next attach is a new one.
@@ -2403,7 +2409,8 @@ extension LiveHelperDaemon {
         // judges a holder by both, as the desk judges one (`trackerLive`).
         let (sessions, shape) = sessionRegistry.sessionsAndShape()
         // And the load desk as it last changed (`showLoadDesk`), and codex's
-        // limits as their book has them, whichever path built the rest.
+        // limits as their book has them, whichever path built the rest, and
+        // what there is to tell about them.
         let snapshot = snapshot.naming(
             live: Self.liveHolders(sessions: sessions, shape: shape, rows: snapshot.agents),
             sleeping: Self.sleepingHolders(snapshot.unloadedSessions),
@@ -2416,6 +2423,7 @@ extension LiveHelperDaemon {
             SnapshotPresence(away: $0.away, why: $0.why, since: $0.since, hold: lastAwayGate?.hold)
         })
         .showing(codexRateLimits: codexRateLimitBook.entry)
+        .showing(limitCalls: limitCallBook.calls)
         let generation = shared.set(snapshot: snapshot)
         // The helper keeps the whole snapshot; the window gets what may leave
         // it (on Linux, the owner's own sessions alone).

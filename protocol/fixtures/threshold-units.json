@@ -5,6 +5,7 @@
     "percentOfDisk",
     "percentOfCharge",
     "percentOfPtyPool",
+    "percentOfLimit",
     "bytes",
     "count",
     "cores",

@@ -29,10 +29,12 @@ import Foundation
 /// one word, so that neither is lost to the second round's silence.
 ///
 /// A turn the owner did not start — a background task's notice, a line the
-/// window typed — leaves a notice of its own kind ([noticeTurnMark]) when
-/// the session has no suggestions: the owner's word of 2026-12-01 (task
-/// 57). Such a turn is sent back only when its last message tells the owner
-/// something ([fewestNoticeTurnLetters]); a quiet one ends as it is.
+/// window typed — leaves a notice of its own kind ([noticeTurnMark]): the
+/// owner's word of 2026-12-01 (task 57); its suggestions of the turn before
+/// owe again, for they were for the report before (task 437). Such a turn
+/// is sent back only when its last message tells the owner something
+/// ([fewestNoticeTurnLetters]) and it passed none; a quiet one ends as it
+/// is.
 ///
 /// And it reminds the session of what it owes the tracker's feeds
 /// (`FeedDue`, task 447), once, as of its suggestions.
@@ -104,7 +106,7 @@ struct SummaryStopGuard: Sendable {
                 reasons.append(AgentNotices.summaryDueWithAnswer(in: language))
             } else if mark != Self.noticeTurnMark {
                 reasons.append(AgentNotices.summaryDue(in: language))
-            } else if Self.letters(in: stop.lastAssistantMessage) >= Self.fewestNoticeTurnLetters {
+            } else if !Self.quiet(stop.lastAssistantMessage) {
                 reasons.append(AgentNotices.summaryDueAfterNotice(in: language))
             }
         }
@@ -122,6 +124,12 @@ struct SummaryStopGuard: Sendable {
         else { return false }
         let (share, letters) = WritingScript.share(of: script, in: said)
         return letters >= Self.fewestAnswerLetters && share < Self.leastShare
+    }
+
+    /// Whether [message] tells the owner nothing a turn the owner did not
+    /// start owes suggestions for ([fewestNoticeTurnLetters]).
+    static func quiet(_ message: String?) -> Bool {
+        letters(in: message) < fewestNoticeTurnLetters
     }
 
     /// The letters of [message], code and quotes left out as the writing

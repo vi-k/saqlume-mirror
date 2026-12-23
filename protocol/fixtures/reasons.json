@@ -40,6 +40,9 @@
     "batteryOnCharger",
     "lowPowerModeOn",
     "lowPowerModeOff",
+    "limitLow",
+    "limitReset",
+    "limitEased",
     "alertTurnedOff"
   ]
 }

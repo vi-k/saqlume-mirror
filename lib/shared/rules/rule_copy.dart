@@ -129,6 +129,10 @@ Map<String, RuleCopy> _ruleCopy(AppLocalizations words) => {
     title: words.ruleLowPowerModeTitle,
     watches: words.ruleLowPowerModeWatches,
   ),
+  'limit_low': RuleCopy(
+    title: words.ruleLimitLowTitle,
+    watches: words.ruleLimitLowWatches,
+  ),
 };
 
 /// What each setting is called where the owner chooses it.
@@ -214,6 +218,7 @@ String? _thresholdValue(AppLocalizations words, RuleThreshold threshold) {
     RuleThresholdUnit.percentOfDisk => words.thresholdOfTheDisk(value),
     RuleThresholdUnit.percentOfCharge => words.thresholdOfTheCharge(value),
     RuleThresholdUnit.percentOfPtyPool => words.thresholdOfThePtyPool(value),
+    RuleThresholdUnit.percentOfLimit => words.thresholdOfTheLimit(value),
     _ => value,
   };
 }
@@ -238,6 +243,7 @@ String? measurementValue(
     // A share of the charge, rounded the way every other percentage here rounds.
     RuleThresholdUnit.percentOfCharge => formatMachineCPU(number),
     RuleThresholdUnit.percentOfPtyPool => formatMachineCPU(number),
+    RuleThresholdUnit.percentOfLimit => formatMachineCPU(number),
     RuleThresholdUnit.bytes => formatBytes(words, number.round()),
     RuleThresholdUnit.count => number.round().toString(),
     // A share of one core, as the alert says it and as `top` prints it. Stated as
@@ -343,6 +349,7 @@ String? _subjectSentence(
   ),
   RuleMeasurementSubject.sleepLength => words.subjectSleepLength(value),
   RuleMeasurementSubject.helperStall => words.subjectHelperStall(value),
+  RuleMeasurementSubject.limitUsed => words.subjectLimitUsed(value),
   // A subject this build cannot name is left out rather than rendered as a
   // token: a sentence with a raw word in it reads as a bug.
   RuleMeasurementSubject.unknown => null,

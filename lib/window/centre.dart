@@ -10,6 +10,7 @@ import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../app/dashboard_section.dart';
 import '../app/formatting.dart';
+import '../changes/picture_view.dart';
 import '../changes/task_changes.dart';
 import '../changes/task_changes_book.dart';
 import '../changes/task_changes_view.dart';
@@ -201,6 +202,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// ([WindowLayout.trackerEpicViewOf], task 261).
   late ValueListenable<Map<String, Map<int, HeldView>>> _epicViews;
   late ValueListenable<double> _changesWidth;
+  late ValueListenable<PictureView> _pictureView;
 
   /// Around the console, the terminal or the page: what had the keys in it
   /// when a file was shown over it has them again when it comes back.
@@ -579,6 +581,7 @@ class _CentrePagesState extends State<CentrePages> {
     _drawerColours = widget.window.watch((layout) => layout.drawerColours);
     _epicViews = widget.window.watch((layout) => layout.trackerEpicViews);
     _changesWidth = widget.window.watch((layout) => layout.changesWidth);
+    _pictureView = widget.window.watch((layout) => layout.pictureView);
   }
 
   void _holdLinks(ConsoleLinks links) {
@@ -1685,6 +1688,8 @@ class _CentrePagesState extends State<CentrePages> {
                               side: _changesWidth,
                               onSide: widget.window.resizeChanges,
                               onSideEnd: widget.window.resizeEnded,
+                              pictureView: _pictureView,
+                              onPictureView: widget.window.setPictureView,
                               onSpot: files == null
                                   ? null
                                   : (spot) => _pagePlaced(

@@ -1551,6 +1551,53 @@ enum DefaultRules {
         )]
     }
 
+    /// The marks a limit is called about at. 90 and 100% are the owner's own
+    /// (2026-12-23), the other two steps stand beside them.
+    static func limitBand(_ sensitivity: RuleSensitivity.Active) -> LimitBand {
+        switch sensitivity {
+        case .low: LimitBand(low: 95, critical: 100)
+        case .medium: LimitBand(low: 90, critical: 100)
+        case .high: LimitBand(low: 80, critical: 95)
+        }
+    }
+
+    /// A limit of a login of Claude, or of codex, is running out (task 446).
+    ///
+    /// The rule judges nothing: `LimitCallBook` did, and remembers through a
+    /// restart what it told, so the owner hears of each mark once by the
+    /// banner and Telegram both. Here its warnings become incidents, for the
+    /// panel and the history, and none of their transitions is announced.
+    static let limitLow = RuleDefinition(
+        id: "limit_low",
+        duration: 0,
+        cooldown: 0,
+        announces: .nothing,
+        thresholds: { sensitivity, _ in
+            let band = limitBand(sensitivity)
+            return [
+                RuleThreshold(role: .opensCritical, unit: .percentOfLimit, number: Double(band.critical)),
+                RuleThreshold(role: .opens, unit: .percentOfLimit, number: Double(band.low)),
+            ]
+        }
+    ) { input, dateOverride, targetPhases, _ in
+        guard let limits = input.limits else { return [] }
+        let observedAt = hostObservationDate(input, override: dateOverride)
+        func observation(
+            _ target: String, _ disposition: RuleDisposition, _ fact: LimitFact?, since: Date? = nil
+        ) -> RuleObservation {
+            RuleObservation(
+                targetIdentity: target, observedAt: observedAt, disposition: disposition,
+                reason: fact?.reason ?? .limitEased(LimitReading.kind(ofTarget: target), of: nil),
+                continuityToken: nil, measurements: fact?.measurements ?? [], troubleSince: since)
+        }
+        let standing = limits.standing.filter { $0.moved || !isActive($0.target, in: targetPhases) }
+        let known = Set(limits.standing.map(\.target) + limits.closed.map(\.target))
+        let lost = targetPhases.keys.filter { isActive($0, in: targetPhases) && !known.contains($0) }
+        return standing.map { observation($0.target, .triggered($0.severity), $0.fact, since: $0.since) }
+            + limits.closed.map { observation($0.target, .clear, $0.fact) }
+            + lost.map { observation($0, .clear, nil) }
+    }
+
     static let all: [RuleDefinition] = [
         sustainedHostCPU,
         memoryPressure,
@@ -1570,6 +1617,7 @@ enum DefaultRules {
         helperStalled,
         batteryLow,
         lowPowerMode,
+        limitLow,
     ]
 
     /// The two rules whose condition is a state the kernel names report the states

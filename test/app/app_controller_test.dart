@@ -4073,6 +4073,201 @@ void main() {
       expect(_banners(host), hasLength(1));
     });
 
+    // The calls about the limits of Claude and codex (task 446).
+    Map<String, Object?> limitFact(
+      String code,
+      String limit,
+      int used, {
+      num? until,
+    }) => {
+      'reason': {
+        'code': code,
+        'program': 'c1',
+        'limit': limit,
+        'until': ?until,
+      },
+      'measurements': [
+        {'subject': 'limitUsed', 'unit': 'percentOfLimit', 'number': used},
+      ],
+    };
+    Map<String, Object?> limitCall(
+      String id,
+      String kind,
+      List<Object?> facts, {
+      bool announced = false,
+      bool quiet = false,
+    }) => {
+      'id': id,
+      'kind': kind,
+      'facts': facts,
+      'announced': announced,
+      'quiet': quiet,
+    };
+    const low = 'claude:c1/seven_day@1@1787560200';
+    const reset = 'claude:c1@reset@1787560200';
+    List<Object?> shownLimits() => [
+      for (final request in helper.requests)
+        if (request.type == 'limit_calls_announced') request.payload['ids'],
+    ];
+
+    waitingTest('a limit running out is said once, opens the incidents, and is '
+        'taken back when it stands no more', (time, _) {
+      helper.reply('limit_calls_announced', const <String, Object?>{});
+      final call = limitCall(low, 'low', [
+        limitFact('limitLow', 'seven_day', 91),
+      ]);
+      helper.publish(snapshotJson(limitCalls: [call]));
+      helper.publish(snapshotJson(limitCalls: [call]));
+      time.flushMicrotasks();
+      helper.publish(snapshotJson(limitCalls: [call]));
+      time.flushMicrotasks();
+
+      final banner = _banners(host).single;
+      expect(banner['id'], 'limit:$low');
+      expect(banner['title'], 'Limit running out');
+      expect(banner['body'], 'c1: the weekly limit is 91% used');
+      expect(banner['section'], DashboardSection.alerts.name);
+      expect(banner['quiet'], isNull);
+      expect(shownLimits(), isNotEmpty);
+      expect(shownLimits(), everyElement([low]));
+      expect(_withdrawn(host), isEmpty);
+
+      helper.publish(snapshotJson(limitCalls: const []));
+      time.flushMicrotasks();
+      expect(_withdrawn(host), ['limit:$low']);
+    });
+
+    waitingTest('a limit used up says so, and one short of it does not', (
+      time,
+      _,
+    ) {
+      helper.reply('limit_calls_announced', const <String, Object?>{});
+      helper.publish(
+        snapshotJson(
+          limitCalls: [
+            limitCall('a@2@1', 'critical', [
+              limitFact('limitLow', 'five_hour', 100),
+            ]),
+            limitCall('b@2@1', 'critical', [
+              limitFact('limitLow', 'five_hour', 95),
+            ]),
+          ],
+        ),
+      );
+      time.flushMicrotasks();
+      expect(
+        [for (final banner in _banners(host)) banner['title']],
+        ['Limit used up', 'Limit almost used up'],
+      );
+    });
+
+    waitingTest('a reset says each limit on its line and stays', (time, _) {
+      helper.reply('limit_calls_announced', const <String, Object?>{});
+      helper.publish(
+        snapshotJson(
+          limitCalls: [
+            limitCall(reset, 'reset', [
+              limitFact('limitReset', 'seven_day', 97),
+              limitFact('limitReset', 'model:Fable', 82),
+            ]),
+          ],
+        ),
+      );
+      time.flushMicrotasks();
+      helper.publish(snapshotJson(limitCalls: const []));
+      time.flushMicrotasks();
+
+      final banner = _banners(host).single;
+      expect(banner['id'], 'limit-reset:$reset');
+      expect(banner['title'], 'Limit reset');
+      expect((banner['body'] as String).split('\n'), hasLength(2));
+      expect(banner['section'], isNull);
+      expect(_withdrawn(host), isEmpty);
+    });
+
+    waitingTest(
+      'a banner of the window before is not said again, only reported',
+      (time, _) {
+        helper.reply('limit_calls_announced', const <String, Object?>{});
+        helper.publish(
+          snapshotJson(
+            limitCalls: [
+              limitCall(low, 'low', [limitFact('limitLow', 'seven_day', 91)]),
+            ],
+          ),
+        );
+        time.flushMicrotasks();
+        expect(_banners(host), isEmpty);
+        expect(shownLimits(), [
+          [low],
+        ]);
+        expect(_withdrawn(host), ['limit:gone']);
+      },
+      delivered: ['limit:$low', 'limit:gone', 'limit-reset:old'],
+    );
+
+    waitingTest('what the helper knows as shown is not shown again', (time, _) {
+      helper.publish(
+        snapshotJson(
+          limitCalls: [
+            limitCall(low, 'low', [
+              limitFact('limitLow', 'seven_day', 91),
+            ], announced: true),
+          ],
+        ),
+      );
+      time.flushMicrotasks();
+      expect(_banners(host), isEmpty);
+      expect(shownLimits(), isEmpty);
+    });
+
+    for (final standing in [true, false]) {
+      waitingTest(
+        'a line added to a reset ${standing ? 'takes the place of the banner '
+                  'without a sound' : 'does not bring back a banner put away'}',
+        (time, _) {
+          helper.reply('limit_calls_announced', const <String, Object?>{});
+          helper.publish(
+            snapshotJson(
+              limitCalls: [
+                limitCall(reset, 'reset', [
+                  limitFact('limitReset', 'seven_day', 97),
+                  limitFact('limitReset', 'model:Fable', 82),
+                ], quiet: true),
+              ],
+            ),
+          );
+          time.flushMicrotasks();
+          expect([
+            for (final banner in _banners(host)) banner['quiet'],
+          ], standing ? [true] : isEmpty);
+          expect(shownLimits(), [
+            [reset],
+          ]);
+        },
+        delivered: [if (standing) 'limit-reset:$reset'],
+      );
+    }
+
+    waitingTest('a banner the host refused is tried again', (time, _) {
+      helper.reply('limit_calls_announced', const <String, Object?>{});
+      host.fail('postNotification', PlatformException(code: 'refused'));
+      final call = limitCall(low, 'low', [
+        limitFact('limitLow', 'seven_day', 91),
+      ]);
+      helper.publish(snapshotJson(limitCalls: [call]));
+      time.flushMicrotasks();
+      expect(shownLimits(), isEmpty);
+
+      host.worksAgain('postNotification');
+      helper.publish(snapshotJson(limitCalls: [call]));
+      time.flushMicrotasks();
+      expect(_banners(host), hasLength(2));
+      expect(shownLimits(), [
+        [low],
+      ]);
+    });
+
     // The periodic tasks of the helper's summary (task 84): one banner a
     // task, its most important end with how many more, then all marked.
     Map<String, Object?> routine({

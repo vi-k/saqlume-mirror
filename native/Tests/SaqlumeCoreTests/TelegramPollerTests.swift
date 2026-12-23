@@ -93,7 +93,8 @@ final class TelegramPollerTests: XCTestCase {
             (try telegramFixture("api-error"), 200, .apiFailure),
             (try telegramFixture("malformed-update"), 200, .malformedResponse),
             (Data(repeating: 0x41, count: TelegramAPI.maximumResponseByteCount + 1), 200, .responseTooLarge),
-            (Data("TAINT_MESSAGE_TEXT".utf8), 503, .httpFailure),
+            (Data("TAINT_MESSAGE_TEXT".utf8), 403, .httpFailure),
+            (Data("TAINT_MESSAGE_TEXT".utf8), 503, .unavailable),
         ]
 
         for (data, status, expected) in cases {
@@ -114,6 +115,64 @@ final class TelegramPollerTests: XCTestCase {
             }
         }
     }
+
+    /// Which failures of a send are Telegram's no to the message, and which say
+    /// nothing about it: the queue gives up on the first and waits out the
+    /// second (task 460).
+    func testASendTellsARefusalFromNoAnswer() async throws {
+        let refusals = [400, 401, 403, 404]
+        let outages = [429, 500, 502, 503, 504]
+        for status in refusals + outages {
+            let sender = TelegramAPIDeliverySender(api: try TelegramAPI(
+                token: "123456:fixture_token_ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                transport: RecordingTelegramTransport(data: Data("{}".utf8), status: status)
+            ))
+            do {
+                try await sender.send(Self.alert)
+                XCTFail("Expected \(status) to fail the send")
+            } catch {
+                XCTAssertEqual(
+                    error as? TelegramAPIError,
+                    refusals.contains(status) ? .httpFailure : .unavailable,
+                    "status \(status)"
+                )
+            }
+        }
+    }
+
+    /// The whole seam at once: the transport's own error, the API over it, the
+    /// sender and the queue, as the helper puts them together.
+    func testAnAlertOutlivesALostNetworkAndGoesOutOnceItIsBack() async throws {
+        let codes: [URLError.Code] = [
+            .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .timedOut,
+            .networkConnectionLost, .cannotConnectToHost, .secureConnectionFailed,
+        ]
+        let transport = OutageTelegramTransport(outage: codes)
+        let sender = TelegramAPIDeliverySender(api: try TelegramAPI(
+            token: "123456:fixture_token_ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            transport: transport
+        ))
+        let queue = TelegramDeliveryQueue(persistence: MemoryTelegramStateStore())
+        _ = try await queue.enqueue(Self.alert)
+
+        for _ in codes { try await queue.deliver(using: sender) }
+        let waiting = try await queue.pending()
+        try await queue.deliver(using: sender)
+        let left = try await queue.pending()
+
+        XCTAssertEqual(waiting, [Self.alert])
+        XCTAssertEqual(left, [])
+        let answered = await transport.answeredCount()
+        XCTAssertEqual(answered, 1)
+    }
+
+    private static let alert = TelegramDeliveryItem(
+        stableID: "alert",
+        kind: .opening,
+        incidentID: "incident-1",
+        chatID: 1,
+        text: "Fixture alert"
+    )
 
     func testProductionTransportRejectsOversizedContentLengthBeforeReadingBody() async throws {
         let response = HTTPURLResponse(
@@ -440,6 +499,22 @@ private actor RecordingTelegramTransport: TelegramTransport {
         return (data, response)
     }
     func requests() -> [URLRequest] { recorded }
+}
+
+/// No network for as many sends as it is given errors, then Telegram.
+private actor OutageTelegramTransport: TelegramTransport {
+    private var outage: [URLError.Code]
+    private var answered = 0
+    init(outage: [URLError.Code]) { self.outage = outage }
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if !outage.isEmpty { throw URLError(outage.removeFirst()) }
+        answered += 1
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil
+        )!
+        return (Data(#"{"ok":true,"result":{}}"#.utf8), response)
+    }
+    func answeredCount() -> Int { answered }
 }
 
 private actor ScriptedPollingAPI: TelegramPollingAPI {

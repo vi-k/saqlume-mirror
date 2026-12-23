@@ -136,7 +136,12 @@ class _AlertExplanationDialog extends StatelessWidget {
         ...sentences,
         if (rule.hold > Duration.zero)
           words.explanationHold(formatDuration(words, rule.hold)),
-        words.explanationCooldown(formatDuration(words, rule.cooldown)),
+        // A rule that repeats nothing by itself, or an owner who wants no
+        // repeats: each mark is called about once.
+        if (rule.cooldown == Duration.zero)
+          words.explanationEachMarkOnce
+        else
+          words.explanationCooldown(formatDuration(words, rule.cooldown)),
       ].join(' '),
     ];
   }

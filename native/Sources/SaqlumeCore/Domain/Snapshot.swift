@@ -259,6 +259,11 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// thread said them, and from a helper that predates them.
     private(set) var codexRateLimits: LoginRateLimits?
 
+    /// What there is to tell about the limits (`LimitCallBook.calls`), for
+    /// the window's banners. Set where the snapshot is published; empty from
+    /// a helper that predates it.
+    private(set) var limitCalls: [LimitCall] = []
+
     /// The load desk (task 148): who holds the two places of heavy runs, who
     /// waits, which places runs outside the desk hold, whether the owner
     /// holds the queue. Set where the snapshot is published, from the desk
@@ -338,6 +343,13 @@ struct Snapshot: Codable, Equatable, Sendable {
         return shown
     }
 
+    /// The same snapshot with [limitCalls] to tell.
+    func showing(limitCalls: [LimitCall]) -> Snapshot {
+        var shown = self
+        shown.limitCalls = limitCalls
+        return shown
+    }
+
     /// The same snapshot showing the load desk as [loadDesk]; nil shows none.
     func showing(loadDesk: LoadDeskState?) -> Snapshot {
         var shown = self
@@ -400,6 +412,7 @@ struct Snapshot: Codable, Equatable, Sendable {
 
         case rateLimits
         case codexRateLimits
+        case limitCalls
         case loadDesk
         case presence
     }
@@ -461,6 +474,7 @@ struct Snapshot: Codable, Equatable, Sendable {
 
         rateLimits = try container.decodeIfPresent([LoginRateLimits].self, forKey: .rateLimits) ?? []
         codexRateLimits = try container.decodeIfPresent(LoginRateLimits.self, forKey: .codexRateLimits)
+        limitCalls = try container.decodeIfPresent([LimitCall].self, forKey: .limitCalls) ?? []
         loadDesk = try container.decodeIfPresent(LoadDeskState.self, forKey: .loadDesk)
         presence = try? container.decodeIfPresent(SnapshotPresence.self, forKey: .presence)
     }

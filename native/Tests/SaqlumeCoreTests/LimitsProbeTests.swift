@@ -17,6 +17,10 @@ final class LimitsProbeTests: XCTestCase {
 
     private static let answered =
         #"{"type":"control_response","response":{"subtype":"success","request_id":"saqlume-limits","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":7,"resets_at":null}}}}}"#
+    /// The answer of a script, which reads the question first, as the programs
+    /// do: one gone before it was asked leaves nobody to write to, and under
+    /// load that came first (2026-12-23, task 446).
+    private static let answers = "read -r asked; echo '\(answered)'"
     private static let seven = LimitsAnswer.limits(
         LimitsNumbers(windows: [.fiveHour: RateLimitWindow(usedPercentage: 7, resetsAt: nil)]))
 
@@ -112,7 +116,7 @@ final class LimitsProbeTests: XCTestCase {
     /// Of the owner's variables only the network's are told, and the login
     /// is the one asked for, the shared one by an empty name.
     func testTheEnvironmentNamesTheLoginAndNoKeys() async throws {
-        try script("env > '\(root.path)/env'; echo '\(Self.answered)'")
+        try script("env > '\(root.path)/env'; \(Self.answers)")
         try Data(#"{"env":{"HTTPS_PROXY":"http://proxy:1","ANTHROPIC_API_KEY":"set","OTHER":"x"}}"#.utf8)
             .write(to: root.appendingPathComponent("settings.json"))
         _ = await probe(environment: [
@@ -155,7 +159,7 @@ final class LimitsProbeTests: XCTestCase {
     }
 
     func testAFolderUnusedForAMonthGoes() async throws {
-        try script("echo '\(Self.answered)'")
+        try script("\(Self.answers)")
         let probe = probe()
         _ = await probe.ask(.claude(storage: "/x/c2"))
         let old = try XCTUnwrap(try FileManager.default.contentsOfDirectory(atPath: polls.path).first)
@@ -178,7 +182,7 @@ final class LimitsProbeTests: XCTestCase {
     func testTheInstallersLinkIsFoundBeforeThePath() async throws {
         let local = root.appendingPathComponent(".local/bin")
         try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
-        try script("echo '\(Self.answered)'")
+        try script("\(Self.answers)")
         try FileManager.default.moveItem(
             at: bin.appendingPathComponent("claude"), to: local.appendingPathComponent("claude"))
         let alone = await probe().ask(.claude(storage: ""))
@@ -191,7 +195,7 @@ final class LimitsProbeTests: XCTestCase {
     /// A scan begun during the poll and ended after it still leaves the
     /// program and its child out, and nothing else.
     func testAScanLeavesOutTheProgramAndItsChildren() async throws {
-        try script("echo $$ > '\(root.path)/self'; echo '\(Self.answered)'")
+        try script("echo $$ > '\(root.path)/self'; \(Self.answers)")
         let probe = probe()
         func process(_ pid: Int32, parent: Int32) -> ProcessSnapshot {
             ProcessSnapshot(

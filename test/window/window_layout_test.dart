@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/changes/picture_view.dart';
 import 'package:saqlume/console/console_link.dart' show linuxPagesInTabs;
 import 'package:saqlume/console/held_sends.dart' show heldSendDelay;
 import 'package:saqlume/console/held_view.dart';
@@ -581,6 +582,20 @@ void main() {
       expect(odd.explorerOpen, {
         '/dev/c': ['lib'],
       });
+    });
+
+    test('how changed pictures are shown is kept', () {
+      expect(layout().pictureView, PictureView.diff);
+      expect(layout().toJson(), isNot(contains('picture_view')));
+      final read = WindowLayout.decode(
+        layout().copyWith(pictureView: PictureView.curtain).encode(),
+      )!;
+      expect(read.pictureView, PictureView.curtain);
+      // One of a later Saqlume.
+      final odd = WindowLayout.decode(
+        jsonEncode({...layout().toJson(), 'picture_view': 'hologram'}),
+      )!;
+      expect(odd.pictureView, PictureView.diff);
     });
 
     test("the width of a tab of changes' files is kept", () {

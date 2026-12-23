@@ -138,11 +138,12 @@ final class TrackerWorkflowSourceTests: XCTestCase {
     // and a task with no type the stages and texts the task cycle of
     // version 38 gave them, in either language, as the source chooses it,
     // as the standard choice has it and as the desk takes it with no
-    // workflow given. Its epic and release are those of 38, but for the
-    // release's Changes of 40.
+    // workflow given, but for the texts of 40 and 41
+    // (`TrackerWorkflowStandard38.asToday`). Its epic and release are those
+    // of 38, but for the release's Changes of 40.
     func testTheStandardsTypesGoAsTheTaskCycleOfVersion38() throws {
         for language in AppLanguage.Resolved.allCases {
-            let old = try TrackerWorkflow.parse(standard38As40(language)).get()
+            let old = try TrackerWorkflow.parse(TrackerWorkflowStandard38.asToday(language)).get()
             let before = try XCTUnwrap(old.cycles[.task])
             var choices = [
                 ("source", TrackerWorkflowSource(userFile: userFile).choose(project: project, language: language)),
@@ -178,7 +179,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
     // own: the feature's full, with its sign and colour, the bug's and the
     // tech debt's over the feature.
     func testTheStandardsWorkflowFileListsItsTypesAndEachHasAFile() throws {
-        XCTAssertEqual(TrackerWorkflowStandard.version, 40)
+        XCTAssertEqual(TrackerWorkflowStandard.version, 41)
         for language in AppLanguage.Resolved.allCases {
             let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
             XCTAssertNil(workflow.cycles[.task], "\(language)")
@@ -206,15 +207,16 @@ final class TrackerWorkflowSourceTests: XCTestCase {
 
     // A copy of the standard is one full file, the feature's of its level:
     // version 38's word for word but for its version, the list on its task
-    // heading and the release's Changes of 40. As the user's file it applies, is not old, and gives
-    // the types the standard's cycles.
+    // heading and the texts of 40 and 41 (`TrackerWorkflowStandard38.asToday`).
+    // As the user's file it applies, is not old, and gives the types the
+    // standard's cycles.
     func testACopyOfTheStandardIsTheFeaturesFullFile() throws {
         for language in AppLanguage.Resolved.allCases {
             let source = TrackerWorkflowSource(userFile: userFile)
             let copy = try String(contentsOf: try source.materializeStandard(language), encoding: .utf8)
             let heading = language == .en ? "# Task" : "# Задача"
-            let old = standard38As40(language)
-                .replacingOccurrences(of: "<!-- saqlume-workflow: 38 -->", with: "<!-- saqlume-workflow: 40 -->")
+            let old = TrackerWorkflowStandard38.asToday(language)
+                .replacingOccurrences(of: "<!-- saqlume-workflow: 38 -->", with: "<!-- saqlume-workflow: 41 -->")
                 .replacingOccurrences(of: "\n\(heading)\n", with: "\n\(heading) {types: feature bug debt}\n")
             XCTAssertEqual(copy, old, "\(language)")
 
@@ -645,61 +647,5 @@ final class TrackerWorkflowSourceTests: XCTestCase {
             source.choose(project: project, language: .en).workflow.cycles[.task]?.reviewAgents.writes, ["~/fvm"])
         try fm.removeItem(at: userFile)
         XCTAssertNil(source.choose(project: project, language: .en).workflow.cycles[.task]?.reviewAgents.writes)
-    }
-
-    /// Version 38 as version 40 has it (task 420, review 1, finding 8): the
-    /// release's Changes name add and checking a task's releases before the
-    /// release is handed over; all else as 38.
-    private func standard38As40(_ language: AppLanguage.Resolved) -> String {
-        let (old, new) = switch language {
-        case .en: (
-            """
-            Gather what goes into the release: describe_tracker gives its tasks. Make
-            sure each of them is done and sum up the changes for users. If the project's
-            rules split releases, by package or by date, sort the tasks yourself: add a
-            missing release with add_release, move a task with move_task {task, release}.
-            A task whose change ships in several packages goes into the release of each,
-            never into two releases of one package; the changes of a package say its part
-            of it. The owner accepts the composition that ships at the gate.
-            """,
-            """
-            Gather what goes into the release: describe_tracker gives its tasks. Make
-            sure each of them is done and sum up the changes for users. If the project's
-            rules split releases, by package or by date, sort the tasks yourself: add a
-            missing release with add_release, move a task with move_task {task, release},
-            and put it into one more beside its releases with
-            move_task {task, release, add: true}. A task whose change ships in several
-            packages goes into the release of each, never into two releases of one
-            package; the changes of a package say its part of it. Before you hand the
-            release over, check the releases of each of its tasks. The owner accepts the
-            composition that ships at the gate.
-            """)
-        case .ru: (
-            """
-            Собери, что входит в выпуск: его задачи отдаёт describe_tracker. Убедись,
-            что каждая сделана, и сведи изменения в список для пользователей. Если
-            правила проекта делят выпуски — по пакетам, по срокам, — разложи задачи сама:
-            недостающий выпуск заведи add_release, задачу перенеси
-            move_task {task, release}. Задачу, правка которой выходит в нескольких
-            пакетах, положи в выпуск каждого из них, но не в два выпуска одного пакета;
-            в изменениях пакета напиши её часть для него. Состав, который выйдет, владелец
-            примет на воротах.
-            """,
-            """
-            Собери, что входит в выпуск: его задачи отдаёт describe_tracker. Убедись,
-            что каждая сделана, и сведи изменения в список для пользователей. Если
-            правила проекта делят выпуски — по пакетам, по срокам, — разложи задачи сама:
-            недостающий выпуск заведи add_release, задачу перенеси
-            move_task {task, release}, а в ещё один выпуск рядом с её выпусками положи
-            move_task {task, release, add: true}. Задачу, правка которой выходит
-            в нескольких пакетах, положи в выпуск каждого из них, но не в два выпуска
-            одного пакета; в изменениях пакета напиши её часть для него. Перед сдачей
-            проверь выпуски каждой задачи. Состав, который выйдет, владелец примет
-            на воротах.
-            """)
-        }
-        let text = TrackerWorkflowStandard38.text(language)
-        XCTAssertTrue(text.contains(old), "\(language): 38 changed")
-        return text.replacingOccurrences(of: old, with: new)
     }
 }

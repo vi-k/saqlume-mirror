@@ -36,8 +36,8 @@ final class RuleEngine {
                 // What the owner chose, not what the rule declared: the panel says
                 // this number back to him as «repeats no more than once in X», and
                 // a rule's own cooldown stopped deciding that when the setting
-                // arrived.
-                cooldownSeconds: settings.telegramUpdateSeconds,
+                // arrived. A rule that announces nothing repeats nothing.
+                cooldownSeconds: rule.announces == .nothing ? 0 : settings.telegramUpdateSeconds,
                 thresholds: chosen.active.map { rule.thresholds($0, settings) } ?? []
             )
         }

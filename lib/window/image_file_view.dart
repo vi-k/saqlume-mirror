@@ -589,7 +589,7 @@ class PictureCheckerboard extends CustomPainter {
 
   final Brightness brightness;
 
-  static const _side = 8.0;
+  static const side = 8.0;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -602,9 +602,9 @@ class PictureCheckerboard extends CustomPainter {
       ..color = dark ? const Color(0xFF3A3A3A) : const Color(0xFFE6E6E6);
     canvas.save();
     canvas.clipRect(Offset.zero & size);
-    for (var y = 0.0, row = 0; y < size.height; y += _side, row++) {
-      for (var x = (row.isOdd ? _side : 0.0); x < size.width; x += 2 * _side) {
-        canvas.drawRect(Rect.fromLTWH(x, y, _side, _side), square);
+    for (var y = 0.0, row = 0; y < size.height; y += side, row++) {
+      for (var x = (row.isOdd ? side : 0.0); x < size.width; x += 2 * side) {
+        canvas.drawRect(Rect.fromLTWH(x, y, side, side), square);
       }
     }
     canvas.restore();

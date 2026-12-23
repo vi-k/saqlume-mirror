@@ -117,6 +117,14 @@ enum RuleReasonCode: String, Codable, Equatable, Sendable, CaseIterable {
     case lowPowerModeOn
     /// It is off again.
     case lowPowerModeOff
+    /// A limit of a login of Claude, or of codex, is nearly used up or is used
+    /// up (task 446).
+    case limitLow
+    /// It reset, at its term or ahead of it.
+    case limitReset
+    /// It is no longer near its end with no reset: a change of plan, or
+    /// thresholds moved by the owner.
+    case limitEased
     /// Said by the engine rather than by a rule: a rule that has been turned off
     /// will never notice anything again, so what it left open is closed for it.
     case alertTurnedOff
@@ -169,6 +177,13 @@ struct RuleReason: Codable, Equatable, Sendable {
     /// sentence then says the machine stays up. Absent where nobody says,
     /// the Mac's case, and the sentence is the one it always was.
     let sleeps: Bool?
+    /// Which limit the sentence is about, for the reasons about limits:
+    /// `five_hour`, `seven_day` or `model:<name>` (`LimitKind`). Whose limit
+    /// it is goes in `program`: a login's word, «Claude» or «Codex»; none for
+    /// Claude's shared login beside others, whose word depends on the language.
+    let limit: String?
+    /// When that limit resets, in Unix seconds, where the source says.
+    let until: Double?
 
     private init(
         code: RuleReasonCode,
@@ -177,7 +192,9 @@ struct RuleReason: Codable, Equatable, Sendable {
         session: String? = nil,
         watch: DescendantWatch? = nil,
         minutes: Int? = nil,
-        sleeps: Bool? = nil
+        sleeps: Bool? = nil,
+        limit: String? = nil,
+        until: Double? = nil
     ) {
         self.code = code
         self.program = program
@@ -186,6 +203,8 @@ struct RuleReason: Codable, Equatable, Sendable {
         self.watch = watch
         self.minutes = minutes
         self.sleeps = sleeps
+        self.limit = limit
+        self.until = until
     }
 
     /// A reason written before a field existed reads as a reason without it,
@@ -200,6 +219,8 @@ struct RuleReason: Codable, Equatable, Sendable {
         watch = try container.decodeIfPresent(DescendantWatch.self, forKey: .watch)
         minutes = try container.decodeIfPresent(Int.self, forKey: .minutes)
         sleeps = try container.decodeIfPresent(Bool.self, forKey: .sleeps)
+        limit = try container.decodeIfPresent(String.self, forKey: .limit)
+        until = try container.decodeIfPresent(Double.self, forKey: .until)
     }
 }
 
@@ -217,7 +238,9 @@ extension RuleReason {
             session: session,
             watch: watch,
             minutes: forMinutes,
-            sleeps: sleeps
+            sleeps: sleeps,
+            limit: limit,
+            until: until
         )
     }
 
@@ -241,12 +264,14 @@ extension RuleReason {
                 session: session.map(Self.escapedForHTML),
                 watch: watch,
                 minutes: minutes,
-                sleeps: sleeps
+                sleeps: sleeps,
+                limit: limit.map(Self.escapedForHTML),
+                until: until
             )
         }
     }
 
-    private static func escapedForHTML(_ text: String) -> String {
+    static func escapedForHTML(_ text: String) -> String {
         // Ampersand first, or the escapes escape each other.
         text.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
@@ -282,7 +307,9 @@ extension RuleReason {
             session: session,
             watch: watch,
             minutes: minutes,
-            sleeps: sleeps
+            sleeps: sleeps,
+            limit: limit,
+            until: until
         )
     }
 
@@ -295,7 +322,9 @@ extension RuleReason {
             session: session,
             watch: watch,
             minutes: minutes,
-            sleeps: sleeps
+            sleeps: sleeps,
+            limit: limit,
+            until: until
         )
     }
 
@@ -378,6 +407,21 @@ extension RuleReason {
 
     static let lowPowerModeOn = RuleReason(code: .lowPowerModeOn)
     static let lowPowerModeOff = RuleReason(code: .lowPowerModeOff)
+
+    /// The share used travels as a measurement, `limitUsed`.
+    static func limitLow(_ kind: LimitKind, of login: String?, until: Date?) -> RuleReason {
+        RuleReason(
+            code: .limitLow, program: login, limit: kind.wire, until: until?.timeIntervalSince1970)
+    }
+
+    /// How much was used before the reset travels the same way.
+    static func limitReset(_ kind: LimitKind, of login: String?) -> RuleReason {
+        RuleReason(code: .limitReset, program: login, limit: kind.wire)
+    }
+
+    static func limitEased(_ kind: LimitKind?, of login: String?) -> RuleReason {
+        RuleReason(code: .limitEased, program: login, limit: kind?.wire)
+    }
 
     static func forgottenDescendant(
         program: String,

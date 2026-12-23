@@ -6,6 +6,9 @@ protocol LiveTelegramRuntimeSession: Sendable {
     /// holds the settings, and reading them at delivery time instead would phrase
     /// a queued notification in whatever language the owner had moved to since.
     func accept(transition: RuleTransition, language: AppLanguage.Resolved) async throws
+    /// Queues a call about a limit. With no chat bound there is nobody to
+    /// tell, now or later, and it returns as if told.
+    func accept(limitCall: LimitCall, language: AppLanguage.Resolved) async throws
     func stopAccepting() async
     func flushAccepted() async throws
     func shutdown() async
@@ -116,6 +119,11 @@ actor DefaultLiveTelegramRuntimeSession: LiveTelegramRuntimeSession {
                 transition.heldSince ?? transition.openedAt
             )
         ))
+    }
+
+    func accept(limitCall: LimitCall, language: AppLanguage.Resolved) async throws {
+        guard let owner = try await binding() else { return }
+        _ = try await queue.enqueue(.limitCall(limitCall, chatID: owner.chatID, language: language))
     }
 
     /// The stage between "stop listening" and "stop existing", and it delivers what

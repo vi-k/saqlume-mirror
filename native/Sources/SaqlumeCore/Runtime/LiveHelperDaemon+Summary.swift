@@ -54,6 +54,16 @@ extension LiveHelperDaemon {
         if let now {
             sessionConversations.addUnlessSaid(.now, text: now, vendor: vendor, sessionID: sessionID, at: moment)
         }
+        // A turn the guard sent back has its answer in History already, and
+        // its next `Stop` brings none when the session ends without a word,
+        // as it is told to: the ways go under the answer now (task 437, the
+        // review's finding 1).
+        if let suggestions, !suggestions.isEmpty, turnAnswers["\(vendor.rawValue):\(sessionID)"]?.sentBack == true {
+            sessionConversations.addUnlessSaid(
+                .suggestions, text: suggestions.joined(separator: "\n"), vendor: vendor, sessionID: sessionID,
+                at: moment, sinceAnswer: true
+            )
+        }
         let rowID = await show(summary, of: holder)
         var payload: [String: JSONValue] = ["shown": .bool(rowID != nil)]
         if let overall = summary.overall { payload["overall"] = .string(overall) }
@@ -154,16 +164,18 @@ extension LiveHelperDaemon {
     /// as well, but a line of the window is not the owner's message, and
     /// clears neither the session's suggestions nor its field.
     ///
-    /// So the summary is left as it is, and only a session that has said a
-    /// line and has no suggestions now is told to pass them, by a notice of
-    /// its own kind (`SummaryStopGuard.noticeTurnMark`): the stop guard sends the turn back
-    /// for it only if the session told the owner something in it. A notice
-    /// of the owner's message still waiting is kept.
+    /// So the summary is left as it is, and a session that has said a line
+    /// is told to pass them, by a notice of its own kind
+    /// (`SummaryStopGuard.noticeTurnMark`): the stop guard sends the turn back
+    /// for it only if the session told the owner something in it. Its
+    /// suggestions of the turn before do not stand for the report of this
+    /// one (task 437: under «push the branch and open an MR?» stood «how is
+    /// the review going?»), so they owe again too. A notice of the owner's
+    /// message still waiting is kept.
     func noteNoticeTurn(vendor: AgentVendor, sessionID: String) {
         guard vendor != .agy,
               let summary = sessionSummaries.summary(vendor: vendor, ids: [sessionID]),
               summary.overallAt != nil || summary.nowAt != nil,
-              summary.suggestions?.isEmpty ?? true,
               // A session that said it may be ended owes nothing more.
               summary.readyToEndAt == nil,
               summaryDueBox?.read(vendor: vendor, sessionID: sessionID) == nil
@@ -213,7 +225,8 @@ extension LiveHelperDaemon {
         if turnAnswers.count >= Self.turnAnswersKept, before == nil { turnAnswers = [:] }
         turnAnswers[key] = TurnAnswer(
             stopAt: stoppedAt, text: whole,
-            sentBack: stoppedAt.flatMap { stop in before?.sentBackAt.map { Self.pairs($0, stop) } } ?? false
+            sentBack: stoppedAt.flatMap { stop in before?.sentBackAt.map { Self.pairs($0, stop) } } ?? false,
+            startedAt: before?.startedAt
         )
         await show(summary, of: .session(vendor: vendor, sessionID: sessionID))
     }
@@ -239,6 +252,21 @@ extension LiveHelperDaemon {
         turnAnswers.removeValue(forKey: "\(vendor.rawValue):\(sessionID)")
     }
 
+    /// A message began a turn of the session, the owner's or a notice's, at
+    /// [at] as its hook stamped it.
+    func noteTurnStart(at: Date, vendor: AgentVendor, sessionID: String) {
+        let key = "\(vendor.rawValue):\(sessionID)"
+        if turnAnswers.count >= Self.turnAnswersKept, turnAnswers[key] == nil { turnAnswers = [:] }
+        turnAnswers[key] = TurnAnswer(startedAt: at)
+    }
+
+    /// Whether [summary]'s ways were passed in the turn going on: true when
+    /// the helper did not hear it begin.
+    func passedThisTurn(_ summary: SessionSummary, vendor: AgentVendor, sessionID: String) -> Bool {
+        guard let started = turnAnswers["\(vendor.rawValue):\(sessionID)"]?.startedAt else { return true }
+        return (summary.suggestionsAt ?? .distantPast) >= started
+    }
+
     /// The last answer of a session's turn as the summary keeps it, and
     /// whether the guard sent that turn back.
     struct TurnAnswer {
@@ -250,6 +278,8 @@ extension LiveHelperDaemon {
         /// The stamp of the `Stop` the guard said it sent back before that
         /// `Stop` came.
         var sentBackAt: Date?
+        /// The hook's stamp of the message that began the turn.
+        var startedAt: Date?
     }
 
     /// Where the turn of [event]'s session stands, for the texts read at it

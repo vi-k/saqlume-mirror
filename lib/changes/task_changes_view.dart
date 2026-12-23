@@ -22,7 +22,9 @@ import '../panel/blocks/files_block.dart' show GitSign;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart';
 import '../shared/side_divider.dart';
+import 'changes_row.dart';
 import 'picture_change.dart';
+import 'picture_view.dart';
 import 'task_changes.dart';
 import 'task_changes_book.dart';
 
@@ -88,6 +90,8 @@ class TaskChangesView extends StatefulWidget {
     this.side = const AlwaysStoppedAnimation(320),
     this.onSide,
     this.onSideEnd,
+    this.pictureView = const AlwaysStoppedAnimation(PictureView.diff),
+    this.onPictureView,
     this.tonesOf = codeTonesAway,
   });
 
@@ -105,6 +109,10 @@ class TaskChangesView extends StatefulWidget {
   final ValueChanged<double>? onSide;
   final VoidCallback? onSideEnd;
 
+  /// How a changed picture is shown, and what the owner chose instead.
+  final ValueListenable<PictureView> pictureView;
+  final ValueChanged<PictureView>? onPictureView;
+
   /// See [MarkdownView.tonesOf].
   final Future<Uint8List?> Function(String code, String language) tonesOf;
 
@@ -118,12 +126,16 @@ class TaskChangesView extends StatefulWidget {
   State<TaskChangesView> createState() => _TaskChangesViewState();
 }
 
-const _rowHeight = 20.0;
+const _rowHeight = ChangesRow.height;
 const _headHeight = 24.0;
 const _ruleHeight = 7.0;
 
 class _TaskChangesViewState extends State<TaskChangesView> {
   final _files = ScrollController();
+
+  /// The tab's own place for the keys: a picture has no text to hold them,
+  /// and this one stays whichever layout and file is on.
+  final _keys = FocusNode(debugLabel: 'task changes', skipTraversal: true);
   final _partsMenu = MenuController(), _filesMenu = MenuController();
   String? _seenFile;
   String? _told;
@@ -158,6 +170,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       ..removeListener(_moved)
       ..leave();
     _files.dispose();
+    _keys.dispose();
     super.dispose();
   }
 
@@ -196,17 +209,31 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     }
   }
 
-  /// N and P go to the next edit and the one before, whatever layout is on;
-  /// not while a field is typed in.
+  /// The owner opened a picture: the space and N and P are for it now. One
+  /// that came by itself leaves the keys where the owner types.
+  void _keysToPicture() {
+    final file = _book.files
+        ?.where((file) => file.key == _book.chosenFile)
+        .firstOrNull;
+    if (file != null && consoleLinkIsImage(file.path)) _keys.requestFocus();
+  }
+
+  /// N and P go to the next edit and the one before, whatever layout is on,
+  /// and the space shows the other side of a picture; not while a field is
+  /// typed in.
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final turns =
+        event.physicalKey == PhysicalKeyboardKey.space &&
+        _book.shown?.picture != null &&
+        widget.pictureView.value.turns;
     final forward = switch (event.physicalKey) {
       PhysicalKeyboardKey.keyN => true,
       PhysicalKeyboardKey.keyP => false,
       _ => null,
     };
     final held = heldModifiers();
-    if (forward == null ||
+    if ((forward == null && !turns) ||
         held.control ||
         held.alt ||
         held.meta ||
@@ -217,15 +244,26 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     if (typed?.findAncestorStateOfType<EditableTextState>() != null) {
       return KeyEventResult.ignored;
     }
-    if (_book.canStep(forward: forward)) {
+    if (forward == null) {
+      // Held, it would flicker.
+      if (event is KeyDownEvent) {
+        act(_act(ActOf.pictureSide, by: ActBy.key));
+        _book.stand.turn();
+      }
+    } else if (_book.canStep(forward: forward)) {
       act(_stepAct(forward, by: ActBy.key));
-      _book.step(forward: forward);
+      _step(forward: forward);
     }
     return KeyEventResult.handled;
   }
 
-  Act _act(ActOf what) =>
-      Act(OwnerAction.changesPress, what: what, item: _book.number);
+  void _step({required bool forward}) {
+    _book.step(forward: forward);
+    _keysToPicture();
+  }
+
+  Act _act(ActOf what, {ActBy? by}) =>
+      Act(OwnerAction.changesPress, by: by, what: what, item: _book.number);
 
   Act _stepAct(bool forward, {ActBy? by}) => Act(
     OwnerAction.changesPress,
@@ -246,13 +284,12 @@ class _TaskChangesViewState extends State<TaskChangesView> {
   void _chooseFile(ChangedFile file) {
     _book.open(file);
     _filesMenu.close();
+    _keysToPicture();
   }
 
   @override
   Widget build(BuildContext context) => Focus(
-    debugLabel: 'task changes',
-    skipTraversal: true,
-    canRequestFocus: false,
+    focusNode: _keys,
     onKeyEvent: _key,
     child: ListenableBuilder(
       listenable: _book,
@@ -425,7 +462,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
             ),
           ),
         ],
-        child: _Row(
+        child: ChangesRow(
           key: key,
           act: _act(what),
           onTap: () =>
@@ -569,7 +606,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       required bool on,
     }) {
       final empty = count.files == 0;
-      return _Row(
+      return ChangesRow(
         key: ValueKey('changes-part-$key'),
         act: _act(ActOf.changes),
         chosen: on,
@@ -818,7 +855,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     final quiet = quietIn(theme, small, null);
     final loud = loudIn(theme, small, null);
     final cut = file.path.lastIndexOf('/');
-    final row = _Row(
+    final row = ChangesRow(
       key: ValueKey('changes-file-${file.key}'),
       act: _act(ActOf.file),
       chosen: file.key == _book.chosenFile,
@@ -965,10 +1002,10 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       return Tooltip(
         message: forward ? words.changesNext : words.changesPrevious,
         waitDuration: const Duration(milliseconds: 500),
-        child: _Row(
+        child: ChangesRow(
           key: ValueKey(forward ? 'changes-next' : 'changes-previous'),
           act: _stepAct(forward),
-          onTap: can ? () => _book.step(forward: forward) : null,
+          onTap: can ? () => _step(forward: forward) : null,
           child: Icon(
             forward ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up,
             size: 16,
@@ -1036,9 +1073,17 @@ class _TaskChangesViewState extends State<TaskChangesView> {
           ),
         Expanded(
           child: shown.picture != null
-              ? PictureChangeView(
+              ? ValueListenableBuilder(
                   key: ValueKey(file.key),
-                  picture: shown.picture!,
+                  valueListenable: widget.pictureView,
+                  builder: (context, view, _) => PictureChangeView(
+                    picture: shown.picture!,
+                    stand: _book.stand,
+                    view: view,
+                    onView: widget.onPictureView,
+                    onTouched: _keys.requestFocus,
+                    actOf: _act,
+                  ),
                 )
               : document == null
               ? _Said(switch (shown.gap) {
@@ -1116,64 +1161,6 @@ class _Said extends StatelessWidget {
                 ),
               ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A row that takes a press, lit under the pointer and while [chosen].
-class _Row extends StatefulWidget {
-  const _Row({
-    super.key,
-    required this.act,
-    required this.onTap,
-    required this.child,
-    this.chosen = false,
-  });
-
-  final Act act;
-  final VoidCallback? onTap;
-  final bool chosen;
-  final Widget child;
-
-  @override
-  State<_Row> createState() => _RowState();
-}
-
-class _RowState extends State<_Row> {
-  var _over = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final on = Theme.of(context).colorScheme.onSurface;
-    final takes = widget.onTap != null;
-    return Semantics(
-      button: takes,
-      selected: widget.chosen,
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _over = true),
-        onExit: (_) => setState(() => _over = false),
-        child: PlainPress(
-          act: widget.act,
-          onPressed: widget.onTap,
-          child: Container(
-            height: _rowHeight,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            decoration: BoxDecoration(
-              color: widget.chosen
-                  ? on.withValues(alpha: 0.12)
-                  : _over && takes
-                  ? on.withValues(alpha: 0.06)
-                  : null,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              widthFactor: 1,
-              child: widget.child,
-            ),
-          ),
         ),
       ),
     );

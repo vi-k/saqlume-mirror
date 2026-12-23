@@ -298,6 +298,85 @@ void main() {
     );
   });
 
+  /// The limits of Claude and codex (task 446): whose, which, how much is
+  /// used and when it resets, by the day the card is read on; a finished card
+  /// leaves the reset out.
+  test('a limit is said by its login, its window and its reset', () {
+    final now = DateTime(2026, 12, 23, 20);
+    RuleReason low(String? limit, {String? login = 'c1', DateTime? until}) =>
+        RuleReason(
+          code: RuleReasonCode.limitLow,
+          program: login,
+          limit: limit,
+          until: until,
+        );
+    String card(
+      AppLocalizations words,
+      RuleReason reason,
+      double percent, {
+      bool past = false,
+    }) => incidentSentence(
+      words,
+      reason,
+      _limitUsed(percent),
+      'stored',
+      past: past,
+      now: now,
+    );
+    final tomorrow = DateTime(2026, 12, 24, 14);
+    final tonight = DateTime(2026, 12, 23, 22, 20);
+
+    expect(
+      card(ru, low('seven_day', until: tomorrow), 90),
+      'c1: неделя занята на 90%, сброс завтра в 14:00',
+    );
+    expect(
+      card(ru, low('five_hour', until: tonight), 100),
+      'c1: пять часов заняты на 100%, сброс сегодня в 22:20',
+    );
+    expect(
+      card(ru, low('model:Fable', login: null), 82),
+      'Claude (общий вход): недельный лимит Fable занят на 82%',
+    );
+    expect(
+      card(en, low('model:Fable', login: 'Codex', until: tomorrow), 82),
+      'Codex: the weekly limit of Fable is 82% used, resets tomorrow at 14:00',
+    );
+    expect(
+      card(ru, low('seven_day', until: tomorrow), 100, past: true),
+      'c1: неделя была занята на 100%',
+    );
+    expect(
+      card(ru, low('five_hour'), 91, past: true),
+      'c1: пять часов были заняты на 91%',
+    );
+    expect(card(ru, low('month'), 91), 'c1: лимит занят на 91%');
+    expect(
+      card(
+        ru,
+        const RuleReason(
+          code: RuleReasonCode.limitReset,
+          program: 'c1',
+          limit: 'seven_day',
+        ),
+        97,
+      ),
+      'c1: неделя сброшена, было занято 97%',
+    );
+    expect(
+      card(
+        ru,
+        const RuleReason(
+          code: RuleReasonCode.limitEased,
+          program: 'c2',
+          limit: 'model:Fable',
+        ),
+        0,
+      ),
+      'c2: недельный лимит Fable больше не на исходе',
+    );
+  });
+
   test('Low Power Mode is said in the tense the card is read in', () {
     const on = RuleReason(code: RuleReasonCode.lowPowerModeOn);
     expect(
@@ -665,4 +744,12 @@ List<RuleMeasurement> _stall(double seconds, {double? charge}) => [
       unit: RuleThresholdUnit.percentOfCharge,
       number: charge,
     ),
+];
+
+List<RuleMeasurement> _limitUsed(double percent) => [
+  RuleMeasurement(
+    subject: RuleMeasurementSubject.limitUsed,
+    unit: RuleThresholdUnit.percentOfLimit,
+    number: percent,
+  ),
 ];

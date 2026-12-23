@@ -2,6 +2,9 @@
 import CryptoKit
 #endif
 import Foundation
+#if canImport(os)
+import os
+#endif
 
 enum TelegramDeliveryKind: String, Codable, Equatable, Sendable {
     case opening
@@ -110,6 +113,39 @@ struct TelegramDeliveryItem: Codable, Equatable, Sendable {
         guard SQLiteTelegramStateStore.isValid(item) else {
             throw TelegramPersistenceError.invalidState
         }
+        return item
+    }
+
+    /// A call about the limits of Claude or codex (task 446): the mark and
+    /// the heading, then a line for each limit. Named by the call, so a call
+    /// queued twice — the helper fell between the queue and its book — is one
+    /// message.
+    static func limitCall(
+        _ call: LimitCall,
+        chatID: Int64,
+        language: AppLanguage.Resolved,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) throws -> TelegramDeliveryItem {
+        let mark = switch call.kind {
+        case .low: "🟠"
+        case .critical: "🔴"
+        case .reset: "🟢"
+        }
+        let lines = call.facts.map {
+            RuleReason.escapedForHTML(RulePhrasebook.sentence(
+                $0.reason, measurements: $0.measurements, language: language, now: now, calendar: calendar))
+        }
+        let digest = SHA256.hash(data: Data(call.id.utf8)).prefix(16)
+        let item = TelegramDeliveryItem(
+            stableID: "telegram.limit.v1." + digest.map { String(format: "%02x", $0) }.joined(),
+            kind: .message,
+            incidentID: nil,
+            chatID: chatID,
+            text: (["\(mark) <b>\(LimitPhrases.title(call, language: language))</b>"] + lines).joined(separator: "\n"),
+            parseMode: "HTML"
+        )
+        guard SQLiteTelegramStateStore.isValid(item) else { throw TelegramPersistenceError.invalidState }
         return item
     }
 
@@ -447,17 +483,25 @@ actor TelegramDeliveryQueue {
     static let capacity = 100
     /// A head the API keeps rejecting — a blocked bot, a chat the new bot cannot
     /// reach — would otherwise be retried forever and hold everything behind it.
+    /// Only a refusal counts: while there is no word from Telegram
+    /// (`TelegramAPIError.unavailable`) the head waits, however long it takes.
     static let maximumDeliveryAttempts = 5
     // Recovery can safely union one full persistent set with one full bounded-memory set.
     // Tombstones are never evicted before their update offset commits.
     static let deliveredUpdateCapacity = capacity * 2
+
+    private static let log = Logger(subsystem: "com.saqlume.Saqlume", category: "telegram")
 
     private let persistence: any TelegramStatePersisting
     private var outbox: [TelegramDeliveryItem] = []
     private var nextOffset: Int64 = 0
     private var deliveredUpdateIDs: Set<Int64> = []
     private var isLoaded = false
+    /// Failures of either sort since a send last got through; the pause before
+    /// the next one grows with it.
     private var consecutiveDeliveryFailures = 0
+    /// How many times Telegram refused the item `failingHeadID` names.
+    private var headRefusals = 0
     private var droppedCount = 0
     private var failingHeadID: String?
     private var loadedPersistenceGeneration: UInt64?
@@ -485,20 +529,24 @@ actor TelegramDeliveryQueue {
             if outbox.contains(where: { $0.stableID == item.stableID }) { return false }
             if let sourceUpdateID = item.sourceUpdateID,
                deliveredUpdateIDs.contains(sourceUpdateID) { return false }
+            // The same words again are a repeat only right after themselves: an
+            // incident that ended and came back says what it said the first
+            // time, and the all-clear between them must not be the last word.
             if item.kind != .message,
-               outbox.contains(where: {
-                   $0.kind == item.kind
+               let latest = outbox.last(where: {
+                   $0.kind != .message
                        && $0.incidentID == item.incidentID
                        && $0.chatID == item.chatID
-                       && $0.text == item.text
-               }) {
+               }),
+               latest.kind == item.kind, latest.text == item.text {
                 return false
             }
             var candidate = outbox
             candidate.append(item)
             let beforeCompaction = candidate.count
             Self.compactToCapacity(&candidate)
-            droppedCount += beforeCompaction - candidate.count
+            let evicted = beforeCompaction - candidate.count
+            droppedCount += evicted
             let persisted = try await persistence.replaceDeliveryState(
                 outbox: candidate,
                 deliveredUpdateIDs: deliveredUpdateIDs.sorted(),
@@ -509,6 +557,9 @@ actor TelegramDeliveryQueue {
                 continue
             }
             outbox = candidate
+            if evicted > 0 {
+                Self.log.error("queue full, dropped \(evicted, privacy: .public) unsent")
+            }
             guard candidate.contains(where: { $0.stableID == item.stableID }) else {
                 // Compaction can evict the very item just appended, together with the
                 // rest of its incident chain. Saying "accepted" would let the caller
@@ -526,14 +577,16 @@ actor TelegramDeliveryQueue {
     /// Notifications discarded by capacity compaction or by the attempt limit.
     func droppedUnderPressure() -> Int { droppedCount }
 
-    private func recordDeliveryFailure(of head: TelegramDeliveryItem) async {
+    private func recordRefusal(of head: TelegramDeliveryItem) async {
         if failingHeadID == head.stableID {
-            consecutiveDeliveryFailures += 1
+            headRefusals += 1
         } else {
             failingHeadID = head.stableID
-            consecutiveDeliveryFailures = 1
+            headRefusals = 1
         }
-        guard consecutiveDeliveryFailures >= Self.maximumDeliveryAttempts else { return }
+        // Telegram answers, so an outage before this no longer sets the pause.
+        consecutiveDeliveryFailures = headRefusals
+        guard headRefusals >= Self.maximumDeliveryAttempts else { return }
         await acquirePersistenceGate()
         defer { releasePersistenceGate() }
         guard let generation = loadedPersistenceGeneration,
@@ -553,7 +606,11 @@ actor TelegramDeliveryQueue {
         outbox = remaining
         droppedCount += 1
         failingHeadID = nil
+        headRefusals = 0
         consecutiveDeliveryFailures = 0
+        Self.log.error(
+            "dropped \(head.kind.rawValue, privacy: .public): refused \(Self.maximumDeliveryAttempts, privacy: .public) times"
+        )
     }
 
     func requestedOffset() async throws -> Int64 {
@@ -660,8 +717,11 @@ actor TelegramDeliveryQueue {
                 consecutiveDeliveryFailures = 0
             } catch is CancellationError {
                 throw CancellationError()
+            } catch TelegramAPIError.unavailable {
+                consecutiveDeliveryFailures += 1
+                return
             } catch {
-                await recordDeliveryFailure(of: head)
+                await recordRefusal(of: head)
                 return
             }
             var reconciledGeneration = false

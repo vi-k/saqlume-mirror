@@ -1,0 +1,65 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app/action_log.dart';
+import '../shared/app_buttons.dart';
+
+/// A row that takes a press, lit under the pointer and while [chosen].
+class ChangesRow extends StatefulWidget {
+  const ChangesRow({
+    super.key,
+    required this.act,
+    required this.onTap,
+    required this.child,
+    this.chosen = false,
+  });
+
+  static const height = 20.0;
+  static const padding = 6.0;
+
+  final Act act;
+  final VoidCallback? onTap;
+  final bool chosen;
+  final Widget child;
+
+  @override
+  State<ChangesRow> createState() => _ChangesRowState();
+}
+
+class _ChangesRowState extends State<ChangesRow> {
+  var _over = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = Theme.of(context).colorScheme.onSurface;
+    final takes = widget.onTap != null;
+    return Semantics(
+      button: takes,
+      selected: widget.chosen,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _over = true),
+        onExit: (_) => setState(() => _over = false),
+        child: PlainPress(
+          act: widget.act,
+          onPressed: widget.onTap,
+          child: Container(
+            height: ChangesRow.height,
+            padding: const EdgeInsets.symmetric(horizontal: ChangesRow.padding),
+            decoration: BoxDecoration(
+              color: widget.chosen
+                  ? on.withValues(alpha: 0.12)
+                  : _over && takes
+                  ? on.withValues(alpha: 0.06)
+                  : null,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1,
+              child: widget.child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

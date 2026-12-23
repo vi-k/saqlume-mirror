@@ -1,4 +1,5 @@
 import '../core/model/incident.dart';
+import '../core/model/limit_call.dart';
 import '../core/model/rule_catalogue.dart';
 import '../core/model/rule_reason.dart';
 import '../core/platform/platform_keys.dart';
@@ -136,11 +137,7 @@ String? incidentPeriod(
   if (now != null && sameDay(from, now.toLocal())) {
     return words.alertsPeriod(opened, closed);
   }
-  return words.alertsPeriodOnDay(
-    formatDay(words, began),
-    opened,
-    closed,
-  );
+  return words.alertsPeriodOnDay(formatDay(words, began), opened, closed);
 }
 
 /// The share of a core a rule opens at, when it is judged by one.
@@ -160,9 +157,10 @@ String incidentSentence(
   List<RuleMeasurement> measurements,
   String stored, {
   bool past = false,
+  DateTime? now,
 }) {
   if (reason == null) return stored;
-  return _sentence(words, reason, measurements, past: past);
+  return _sentence(words, reason, measurements, past: past, now: now);
 }
 
 /// How many copies of one program an incident about forgotten processes
@@ -189,6 +187,7 @@ String _sentence(
   RuleReason reason,
   List<RuleMeasurement> measurements, {
   required bool past,
+  required DateTime? now,
 }) {
   String value(RuleMeasurementSubject subject, RuleThresholdUnit unit) =>
       _value(words, measurements, subject, unit);
@@ -460,7 +459,76 @@ String _sentence(
     RuleReasonCode.lowPowerModeOn =>
       past ? words.reasonLowPowerModeOnPast : words.reasonLowPowerModeOn,
     RuleReasonCode.lowPowerModeOff => words.reasonLowPowerModeOff,
+    RuleReasonCode.limitLow ||
+    RuleReasonCode.limitReset ||
+    RuleReasonCode.limitEased => _limitSentence(
+      words,
+      reason,
+      value(RuleMeasurementSubject.limitUsed, RuleThresholdUnit.percentOfLimit),
+      past: past,
+      now: now ?? DateTime.now(),
+    ),
     RuleReasonCode.alertTurnedOff => words.reasonAlertTurnedOff,
+  };
+}
+
+/// The heading of a call about a limit, as Telegram's message has it.
+String limitCallTitle(AppLocalizations words, LimitCall call) =>
+    switch (call.kind) {
+      LimitCallKind.low => words.limitCallLow,
+      LimitCallKind.critical when call.used < 100 => words.limitCallAlmost,
+      LimitCallKind.critical => words.limitCallCritical,
+      LimitCallKind.reset => words.limitCallReset,
+    };
+
+/// What a call about a limit says, a line for each limit, read at [now].
+String limitCallBody(
+  AppLocalizations words,
+  LimitCall call, {
+  required DateTime now,
+}) => [
+  for (final fact in call.facts)
+    incidentSentence(words, fact.reason, fact.measurements, '', now: now),
+].join('\n');
+
+/// A limit of Claude or codex: whose, which, how much of it is used, and when
+/// it resets, read at [now]. A finished card leaves the reset out: it is over.
+String _limitSentence(
+  AppLocalizations words,
+  RuleReason reason,
+  String percent, {
+  required bool past,
+  required DateTime now,
+}) {
+  final login = reason.program ?? words.limitLoginShared;
+  const modelPrefix = 'model:';
+  // The names the sentences choose by; a limit this build has never heard of
+  // is said as «the limit».
+  final (limit, model) = switch (reason.limit) {
+    'five_hour' => ('fiveHour', ''),
+    'seven_day' => ('sevenDay', ''),
+    final named? when named.startsWith(modelPrefix) => (
+      'model',
+      named.substring(modelPrefix.length),
+    ),
+    _ => ('other', ''),
+  };
+  return switch (reason.code) {
+    RuleReasonCode.limitReset => words.reasonLimitReset(
+      login,
+      limit,
+      model,
+      percent,
+    ),
+    RuleReasonCode.limitEased => words.reasonLimitEased(login, limit, model),
+    _ when past => words.reasonLimitLowPast(login, limit, model, percent),
+    _ => switch (reason.until) {
+      final reset? => words.reasonLimitLowResets(
+        words.reasonLimitLow(login, limit, model, percent),
+        formatTimeAhead(words, reset, now: now),
+      ),
+      null => words.reasonLimitLow(login, limit, model, percent),
+    },
   };
 }
 

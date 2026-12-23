@@ -59,6 +59,8 @@ enum RuleMeasurementSubject: String, Codable, Equatable, Sendable, CaseIterable 
     /// measurement for the reason `sleepLength` is one: the stretch was over
     /// before the cycle that saw it began.
     case helperStall
+    /// How much of a limit of Claude or codex is used (task 446).
+    case limitUsed
 }
 
 /// One quantity behind an observation, as a fact rather than a sentence.
@@ -122,7 +124,7 @@ extension RuleMeasurement {
         switch unit {
         case .bytes:
             return Self.bytes(number, in: language)
-        case .percentOfMachine, .percentOfDisk, .percentOfCharge, .percentOfPtyPool:
+        case .percentOfMachine, .percentOfDisk, .percentOfCharge, .percentOfPtyPool, .percentOfLimit:
             return Self.decimals(number, digits: 0, in: language) + "%"
         case .cores:
             // A share of one core, the way `top` and Activity Monitor say what a

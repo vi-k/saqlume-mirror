@@ -50,6 +50,9 @@ enum RuleReasonCode {
   batteryOnCharger,
   lowPowerModeOn,
   lowPowerModeOff,
+  limitLow,
+  limitReset,
+  limitEased,
   alertTurnedOff,
 }
 
@@ -70,6 +73,8 @@ class RuleReason {
     this.watch,
     this.minutes,
     this.sleeps,
+    this.limit,
+    this.until,
   });
 
   final RuleReasonCode code;
@@ -88,6 +93,15 @@ class RuleReason {
   /// helper does not say, the Mac's case.
   final bool? sleeps;
 
+  /// Which limit the sentence is about, for the reasons about limits of
+  /// Claude and codex (task 446): `five_hour`, `seven_day` or
+  /// `model:<name>`. Whose it is stands in [program]: a login's word, Claude
+  /// or Codex; nobody for Claude's shared login beside others.
+  final String? limit;
+
+  /// When that limit resets, where the helper knows.
+  final DateTime? until;
+
   /// A reason from a later build reads as no reason rather than failing the
   /// snapshot: the incident then shows the sentence the helper stored with it,
   /// which is what an incident written before reasons existed shows too.
@@ -103,6 +117,14 @@ class RuleReason {
       watch: _watch(value['watch']),
       minutes: (value['minutes'] as num?)?.toInt(),
       sleeps: value['sleeps'] as bool?,
+      limit: value['limit'] as String?,
+      until: switch (value['until']) {
+        final num seconds => DateTime.fromMillisecondsSinceEpoch(
+          (seconds * 1000).round(),
+          isUtc: true,
+        ),
+        _ => null,
+      },
     );
   }
 
@@ -121,9 +143,20 @@ class RuleReason {
       other.session == session &&
       other.watch == watch &&
       other.minutes == minutes &&
-      other.sleeps == sleeps;
+      other.sleeps == sleeps &&
+      other.limit == limit &&
+      other.until == until;
 
   @override
-  int get hashCode =>
-      Object.hash(code, program, directory, session, watch, minutes, sleeps);
+  int get hashCode => Object.hash(
+    code,
+    program,
+    directory,
+    session,
+    watch,
+    minutes,
+    sleeps,
+    limit,
+    until,
+  );
 }

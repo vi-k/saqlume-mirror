@@ -49,10 +49,10 @@ final class TrackerTypeChoiceTests: XCTestCase {
 
     private func ids(_ cycle: TrackerCycle?) -> [String]? { cycle?.stages.map(\.id) }
 
-    /// The standard of version 38, the last with one task cycle: what the
-    /// cycles of today are held to.
+    /// The standard of version 38, the last with one task cycle, as today
+    /// has it: what the cycles of today are held to.
     private func standard(_ language: AppLanguage.Resolved = .ru) throws -> TrackerWorkflow {
-        try TrackerWorkflow.parse(TrackerWorkflowStandard38.text(language)).get()
+        try TrackerWorkflow.parse(TrackerWorkflowStandard38.asToday(language)).get()
     }
 
     private static let extends = "<!-- saqlume-workflow: extends -->\n"

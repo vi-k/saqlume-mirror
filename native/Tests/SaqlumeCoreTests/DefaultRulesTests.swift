@@ -458,7 +458,15 @@ final class DefaultRulesTests: XCTestCase {
                 // is what happened on 2026-11-04.
                 helperStall: HelperStallRuleInput(seconds: 698, battery: nil),
                 // And Low Power Mode is on, which the owner thought it was.
-                lowPowerMode: true
+                lowPowerMode: true,
+                // And a week of Claude is at 92%, as the book of calls has it.
+                limits: LimitStandings(standing: [.init(
+                    target: "claude/seven_day",
+                    severity: .warning,
+                    since: base,
+                    fact: LimitFact(.limitLow(.sevenDay, of: "Claude", until: nil), used: 92),
+                    moved: true
+                )])
             )
         }
 
@@ -502,7 +510,7 @@ final class DefaultRulesTests: XCTestCase {
             .map(\.ruleID))
 
         XCTAssertEqual(openedRuleIDs, Set(DefaultRules.all.map(\.id)))
-        XCTAssertEqual(openedRuleIDs.count, 18)
+        XCTAssertEqual(openedRuleIDs.count, 19)
     }
 
     // MARK: - Forgotten descendant
@@ -1218,7 +1226,8 @@ final class DefaultRulesTests: XCTestCase {
         ptyPool: PtyPoolRuleInput? = nil,
         sleepGap: SleepGapRuleInput? = nil,
         helperStall: HelperStallRuleInput? = nil,
-        lowPowerMode: Bool? = nil
+        lowPowerMode: Bool? = nil,
+        limits: LimitStandings? = nil
     ) throws -> RuleInput {
         RuleInput(
             host: try HostSample(
@@ -1243,7 +1252,8 @@ final class DefaultRulesTests: XCTestCase {
             ptyPool: ptyPool,
             sleepGap: sleepGap,
             helperStall: helperStall,
-            lowPowerMode: lowPowerMode
+            lowPowerMode: lowPowerMode,
+            limits: limits
         )
     }
 }

@@ -290,6 +290,7 @@ Map<String, Object?> snapshotJson({
 
   List<Object?>? rateLimits,
   Map<String, Object?>? codexRateLimits,
+  List<Object?>? limitCalls,
   Map<String, Object?>? loadDesk,
 }) => {
   'captured_at': capturedAt,
@@ -312,6 +313,7 @@ Map<String, Object?> snapshotJson({
 
   'rate_limits': ?rateLimits,
   'codex_rate_limits': ?codexRateLimits,
+  'limit_calls': ?limitCalls,
   'load_desk': ?loadDesk,
 };
 

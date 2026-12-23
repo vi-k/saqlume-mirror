@@ -187,7 +187,11 @@ enum TelegramAPIError: Error, Equatable, LocalizedError, Sendable {
     case invalidToken
     case requestTooLarge
     case responseTooLarge
+    /// Telegram answered no. Asking again with the same message will not help.
     case httpFailure
+    /// No word from Telegram on the request itself: no network, no route to it,
+    /// no answer in time, or a server that said it takes nothing now (429, 5xx).
+    case unavailable
     case apiFailure
     case malformedResponse
 
@@ -203,6 +207,8 @@ enum TelegramAPIError: Error, Equatable, LocalizedError, Sendable {
             "The Telegram API response is too large."
         case .httpFailure:
             "The Telegram API request failed."
+        case .unavailable:
+            "The Telegram API is unavailable."
         case .apiFailure:
             "The Telegram API rejected the request."
         case .malformedResponse:
@@ -337,13 +343,16 @@ final class TelegramAPI: TelegramPollingAPI, @unchecked Sendable {
         } catch let error as TelegramAPIError where error == .responseTooLarge {
             throw error
         } catch {
-            throw TelegramAPIError.httpFailure
+            // The transport's own error: the request met no HTTP answer at all.
+            throw TelegramAPIError.unavailable
         }
         guard data.count <= Self.maximumResponseByteCount else {
             throw TelegramAPIError.responseTooLarge
         }
         guard (200..<300).contains(response.statusCode) else {
-            throw TelegramAPIError.httpFailure
+            throw response.statusCode == 429 || response.statusCode >= 500
+                ? TelegramAPIError.unavailable
+                : TelegramAPIError.httpFailure
         }
         return data
     }

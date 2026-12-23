@@ -21,19 +21,30 @@ enum RulePhrasebook {
         case telegramHTML
     }
 
+    /// When and by whose calendar a sentence is read, for the ones that name
+    /// a moment ahead. No [now] is the record's own sentence, which is read at
+    /// any time.
+    struct ReadingMoment {
+        let now: Date?
+        let calendar: Calendar
+    }
+
     static func sentence(
         _ reason: RuleReason,
         measurements: [RuleMeasurement],
         language: AppLanguage.Resolved,
         style: Style = .plain,
-        host: HostWords = .current
+        host: HostWords = .current,
+        now: Date? = nil,
+        calendar: Calendar = .current
     ) -> String {
         let reason = reason.styled(style)
+        let read = ReadingMoment(now: now, calendar: calendar)
         switch language {
         case .en:
-            return english(reason, measurements: measurements, style: style, host: host)
+            return english(reason, measurements: measurements, style: style, host: host, read: read)
         case .ru:
-            return russian(reason, measurements: measurements, style: style, host: host)
+            return russian(reason, measurements: measurements, style: style, host: host, read: read)
         }
     }
 
@@ -79,7 +90,8 @@ enum RulePhrasebook {
         _ reason: RuleReason,
         measurements: [RuleMeasurement],
         style: Style = .plain,
-        host: HostWords
+        host: HostWords,
+        read: ReadingMoment
     ) -> String {
         let laptop = host.theLaptop
         return switch reason.code {
@@ -199,6 +211,8 @@ enum RulePhrasebook {
             "Low Power Mode is on: the processor runs slower, and the agents with it"
         case .lowPowerModeOff:
             "Low Power Mode is off"
+        case .limitLow, .limitReset, .limitEased:
+            LimitPhrases.sentence(reason, measurements: measurements, language: .en, read: read)
         case .alertTurnedOff:
             "This alert was turned off"
         }
@@ -213,7 +227,8 @@ enum RulePhrasebook {
         _ reason: RuleReason,
         measurements: [RuleMeasurement],
         style: Style = .plain,
-        host: HostWords
+        host: HostWords,
+        read: ReadingMoment
     ) -> String {
         let laptop = host.theLaptopRu
         return switch reason.code {
@@ -333,6 +348,8 @@ enum RulePhrasebook {
             "Включён режим энергосбережения: процессор работает медленнее, а с ним и агенты"
         case .lowPowerModeOff:
             "Режим энергосбережения выключен"
+        case .limitLow, .limitReset, .limitEased:
+            LimitPhrases.sentence(reason, measurements: measurements, language: .ru, read: read)
         case .alertTurnedOff:
             "Это правило выключено"
         }

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
 
 import '../support/centre_app.dart';
 import '../support/fake_helper.dart';
@@ -26,7 +27,10 @@ void main() {
       ..reply('setMenuWords', null);
   });
 
-  Future<void> openAlerts(WidgetTester tester) async {
+  Future<void> openAlerts(
+    WidgetTester tester, {
+    Map<String, Object?>? incident,
+  }) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -43,11 +47,12 @@ void main() {
     helper.publish(
       snapshotJson(
         incidents: [
-          incidentJson(
-            ruleId: 'suspected_agent_loop',
-            message: 'Agent is using 1.05 cores; '
-                'last hook progress was 1 seconds ago.',
-          ),
+          incident ??
+              incidentJson(
+                ruleId: 'suspected_agent_loop',
+                message: 'Agent is using 1.05 cores; '
+                    'last hook progress was 1 seconds ago.',
+              ),
         ],
       ),
     );
@@ -538,6 +543,69 @@ void main() {
       find.textContaining('had already been true since'),
       findsOneWidget,
     );
+  });
+
+  /// The day of a reset is read by the clock the card's age is counted by.
+  testWidgets('a limit running out says today for a reset of today', (
+    tester,
+  ) async {
+    final until = DateTime.parse(
+      fixedCapturedAt,
+    ).add(const Duration(minutes: 5));
+    await openAlerts(
+      tester,
+      incident: incidentJson(
+        ruleId: 'limit_low',
+        message: '',
+        reason: {
+          'code': 'limitLow',
+          'program': 'c1',
+          'limit': 'five_hour',
+          'until': until.millisecondsSinceEpoch / 1000,
+        },
+        measurements: [
+          {'subject': 'limitUsed', 'unit': 'percentOfLimit', 'number': 100},
+        ],
+      ),
+    );
+    expect(
+      find.textContaining(
+        'c1: the five-hour limit is 100% used, resets today at',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  /// The rule about limits has no pause between two calls: each threshold
+  /// calls once (task 446).
+  testWidgets('a rule with no pause says that each threshold calls once', (
+    tester,
+  ) async {
+    helper.reply('describe_rules', {
+      'rules': [
+        {
+          'id': 'limit_low',
+          'sensitivities': ['off', 'low', 'medium', 'high'],
+          'sensitivity': 'medium',
+          'hold_seconds': 0,
+          'cooldown_seconds': 0,
+          'thresholds': [
+            {'role': 'opens', 'unit': 'percentOfLimit', 'number': 90},
+          ],
+        },
+      ],
+    });
+    await openRecovered(
+      tester,
+      incident: incidentJson(ruleId: 'limit_low', status: 'recovered'),
+    );
+
+    await tester.tap(find.byTooltip('What this means'));
+    await tester.pumpAndSettle();
+
+    final words = lookupAppLocalizations(const Locale('en'));
+    expect(find.text(words.ruleLimitLowTitle), findsOneWidget);
+    expect(find.textContaining(words.explanationEachMarkOnce), findsOneWidget);
   });
 
   /// The dialog whose whole job is to explain used to invent the one fact it

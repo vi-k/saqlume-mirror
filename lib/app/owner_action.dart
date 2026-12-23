@@ -503,6 +503,8 @@ enum ActOf {
   paused,
   pauseRun,
   period,
+  pictureSide,
+  pictureView,
   routine,
   routineAllow,
   routineNext,

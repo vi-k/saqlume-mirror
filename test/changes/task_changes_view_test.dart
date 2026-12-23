@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/changes/picture_place.dart';
+import 'package:saqlume/changes/picture_view.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_book.dart';
 import 'package:saqlume/changes/task_changes_view.dart';
@@ -26,6 +28,7 @@ void main() {
   late TaskChangesBook book;
   late ValueNotifier<double> sideWidth;
   late int sideEnds;
+  late ValueNotifier<PictureView> pictureView;
   final grid = find.byType(MdGridView);
   Finder key(String name) => find.byKey(ValueKey('changes-$name'));
 
@@ -34,6 +37,7 @@ void main() {
     spots = [];
     sideWidth = ValueNotifier(320);
     sideEnds = 0;
+    pictureView = ValueNotifier(PictureView.diff);
   });
 
   Future<void> show(
@@ -73,6 +77,8 @@ void main() {
             side: sideWidth,
             onSide: (width) => sideWidth.value = width,
             onSideEnd: () => sideEnds++,
+            pictureView: pictureView,
+            onPictureView: (view) => pictureView.value = view,
           ),
         ),
       );
@@ -195,6 +201,9 @@ void main() {
   });
 
   group('a picture', () {
+    String worded(WidgetTester tester, String name) =>
+        tester.widget<Text>(key(name)).data!;
+
     /// A picture [width] by [height] of one colour.
     Future<List<int>> png(int width, int height) async {
       final recorder = ui.PictureRecorder();
@@ -202,6 +211,16 @@ void main() {
       final image = await recorder.endRecording().toImage(width, height);
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
       return bytes!.buffer.asUint8List();
+    }
+
+    /// Lets the engine read the pictures, and the isolate compare them.
+    Future<void> answered(WidgetTester tester) async {
+      for (var i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump();
+      }
     }
 
     Future<void> open(
@@ -221,14 +240,14 @@ void main() {
       helper.texts['p1'] = old;
       helper.texts['p2'] = now;
       await show(tester, size: size);
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
+      await answered(tester);
     }
 
     Size drawn(WidgetTester tester, String side) => tester.getSize(
-      find.descendant(of: key('picture-$side'), matching: find.byType(Image)),
+      find.descendant(
+        of: key('picture-$side'),
+        matching: find.byType(RawImage),
+      ),
     );
 
     testWidgets('stands as it was beside what it is, at one scale', (
@@ -237,9 +256,14 @@ void main() {
       final (old, now) = (await tester.runAsync(
         () async => (await png(1200, 100), await png(600, 200)),
       ))!;
+      pictureView.value = PictureView.side;
       await open(tester, old: old, now: now);
-      expect(said(tester, 'picture-old'), startsWith('Before · 1200 × 100 · '));
-      expect(said(tester, 'picture-now'), startsWith('After · 600 × 200 · '));
+      expect(
+        worded(tester, 'picture-sizes'),
+        startsWith('1200 × 100 → 600 × 200 · '),
+      );
+      expect(worded(tester, 'picture-name-old'), 'Before');
+      expect(worded(tester, 'picture-name-now'), 'After');
       final was = drawn(tester, 'old'), then = drawn(tester, 'now');
       expect(was.width, lessThan(400));
       expect(was.width, moreOrLessEquals(then.width * 2, epsilon: 0.01));
@@ -262,6 +286,7 @@ void main() {
 
     testWidgets('one over the other in a narrow place', (tester) async {
       final bytes = (await tester.runAsync(() => png(40, 20)))!;
+      pictureView.value = PictureView.side;
       await open(tester, old: bytes, now: bytes, size: const Size(440, 500));
       expect(
         tester.getTopLeft(key('picture-old')).dy,
@@ -277,10 +302,124 @@ void main() {
       final bytes = (await tester.runAsync(() => png(40, 20)))!;
       await open(tester, now: bytes);
       expect(key('picture-old'), findsNothing);
-      expect(said(tester, 'picture-now'), startsWith('40 × 20 · '));
+      expect(worded(tester, 'picture-sizes'), startsWith('40 × 20 · '));
+      expect(key('picture-view-diff'), findsNothing);
 
       await open(tester, now: [1, 2, 3]);
-      expect(said(tester, 'picture-now'), contains('cannot be shown'));
+      expect(
+        find.descendant(
+          of: key('picture-now'),
+          matching: find.textContaining('cannot be shown'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    group('and the keys', () {
+      late List<int> was, then;
+      setUp(() {
+        helper.rows['1-null'] = [
+          changedFile('a.dart', old: 'v1', now: 'v2'),
+          changedFile('b.png', old: 'p1', now: 'p2')..['binary'] = true,
+          changedFile('c.dart', old: 'v1', now: 'v2'),
+        ];
+      });
+
+      Future<void> open(WidgetTester tester, {ChangesSpot? spot}) async {
+        (was, then) = (await tester.runAsync(
+          () async => (await png(40, 20), await png(40, 30)),
+        ))!;
+        helper.texts['p1'] = was;
+        helper.texts['p2'] = then;
+        await show(tester, spot: spot ?? const ChangesSpot());
+        await answered(tester);
+      }
+
+      Future<void> space(WidgetTester tester) async {
+        await tester.sendKeyEvent(
+          LogicalKeyboardKey.space,
+          physicalKey: PhysicalKeyboardKey.space,
+        );
+        await tester.pump();
+      }
+
+      testWidgets('the space turns one opened from the list, and N goes on '
+          'from it', (tester) async {
+        await open(tester);
+        await press(tester, 'file-b.png');
+        await answered(tester);
+        expect(worded(tester, 'picture-said'), startsWith('After · '));
+        await space(tester);
+        expect(worded(tester, 'picture-said'), startsWith('Before · '));
+        await space(tester);
+        expect(worded(tester, 'picture-said'), startsWith('After · '));
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+        await answered(tester);
+        expect(worded(tester, 'path'), 'c.dart');
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+        await answered(tester);
+        expect(worded(tester, 'path'), 'b.png');
+      });
+
+      testWidgets('one that came by itself takes no keys, till it is pressed', (
+        tester,
+      ) async {
+        await open(tester, spot: ChangesSpot.parse('?part=whole&file=b.png'));
+        expect(worded(tester, 'path'), 'b.png');
+        final before = FocusManager.instance.primaryFocus;
+        await space(tester);
+        expect(worded(tester, 'picture-said'), startsWith('After · '));
+        expect(FocusManager.instance.primaryFocus, before);
+
+        await tester.tap(key('picture-shown'));
+        await tester.pump();
+        expect(worded(tester, 'picture-said'), startsWith('Before · '));
+        await space(tester);
+        expect(worded(tester, 'picture-said'), startsWith('After · '));
+      });
+
+      testWidgets('one moved with two fingers takes the keys', (tester) async {
+        await open(tester, spot: ChangesSpot.parse('?part=whole&file=b.png'));
+        await tester.drag(
+          key('picture-shown'),
+          const Offset(40, 0),
+          kind: PointerDeviceKind.trackpad,
+        );
+        await tester.pump();
+        expect(book.stand.place, isNotNull);
+        expect(worded(tester, 'picture-said'), startsWith('After · '));
+        await space(tester);
+        expect(worded(tester, 'picture-said'), startsWith('Before · '));
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('what the reader left stays where the tab folds, and is '
+          'gone with the file', (tester) async {
+        await open(tester);
+        await press(tester, 'file-b.png');
+        await answered(tester);
+        await space(tester);
+        book.stand.place = const PicturePlace(scale: 4, centre: Offset(10, 9));
+        for (final width in [600.0, 1000.0]) {
+          tester.view.physicalSize = Size(width, 600);
+          await tester.pump();
+          await answered(tester);
+          expect(worded(tester, 'picture-said'), startsWith('Before · '));
+          expect(book.stand.place!.scale, closeTo(4, 1e-6));
+          expect(book.stand.place!.centre.dx, closeTo(10, 1e-6));
+        }
+        // The keys too.
+        await space(tester);
+        expect(worded(tester, 'picture-said'), startsWith('After · '));
+
+        await press(tester, 'file-a.dart');
+        await answered(tester);
+        await press(tester, 'file-b.png');
+        await answered(tester);
+        expect(book.stand.place, isNull);
+        expect(tester.takeException(), isNull);
+      });
     });
   });
 

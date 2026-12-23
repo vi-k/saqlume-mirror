@@ -40,6 +40,8 @@ enum RuleThresholdUnit: String, CaseIterable, Codable, Equatable, Sendable {
     /// A share of the machine's pseudo-terminals, for the same reason: said as
     /// `percentOfMachine` it would read as a share of the processor.
     case percentOfPtyPool
+    /// A share of a limit of a subscription.
+    case percentOfLimit
     case bytes
     case count
     case cores

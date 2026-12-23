@@ -1019,6 +1019,54 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
+    // What an accepted document named to do the moment it is accepted the
+    // session does at once and the plan puts first (task 436: task 426's
+    // design asked the owner to rename two folders on its acceptance, and
+    // the request waited two days, held by nothing but the session's
+    // memory); the stages it reads on the way say so, and the answer to a
+    // gate's question takes the hand-over back by itself since task 435. A
+    // copy hears of it by version 41.
+    func testWhatAnAcceptanceNamesIsDoneAtOnceAndPlannedFirst() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 41)
+        let words: [AppLanguage.Resolved: [String: (said: [String], gone: [String])]] = [
+            .en: [
+                "design": ([
+                    "First do what the accepted requirements named to do the moment they were accepted: a request to the owner, some preparation.",
+                    "Wait for the last answer, then put them all in and hand the stage over again: an answer takes the hand-over back by itself;",
+                ], ["take the hand-over back (set_stage to this stage)"]),
+                "plan": ([
+                    "First do what the accepted documents named to do the moment they were accepted and that is not done yet.",
+                    "The plan's first step is those actions, with a check that they were done.",
+                ], []),
+                "build": ([
+                    "When the plan was skipped, begin with what the accepted documents named to do the moment they were accepted and that is not done yet, and check it was done.",
+                ], []),
+            ],
+            .ru: [
+                "design": ([
+                    "Сначала сделай действия, которые принятые требования назначили на миг своего принятия: просьбу владельцу, подготовку.",
+                    "Дождись последнего ответа, внеси все разом и сдай этап снова: ответ сам снимает сдачу;",
+                ], ["сдачу отзывай (set_stage на этот же этап)"]),
+                "plan": ([
+                    "Сначала сделай ещё не сделанные действия, которые принятые документы назначили на миг своего принятия.",
+                    "Первый шаг плана — эти действия с проверкой, что они сделаны.",
+                ], []),
+                "build": ([
+                    "Если план пропущен, начни с ещё не сделанных действий, которые принятые документы назначили на миг своего принятия, и проверь, что они сделаны.",
+                ], []),
+            ],
+        ]
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
+            for (stage, expected) in try XCTUnwrap(words[language]) {
+                let text = try XCTUnwrap(workflow.cycles[.task]?.stage(stage)).text
+                let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                for said in expected.said { XCTAssertTrue(flat.contains(said), "\(language), \(stage): \(said)") }
+                for gone in expected.gone { XCTAssertFalse(flat.contains(gone), "\(language), \(stage): \(gone)") }
+            }
+        }
+    }
+
     // A critical or important defect's fix is checked by a round, however
     // few its lines, and the tracker holds the stage till it is (task 332:
     // task 280 passed review with such a fix of its last round unchecked);

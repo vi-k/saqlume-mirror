@@ -11,6 +11,7 @@ import '../project/worktree_facts.dart' show findGit;
 import '../project/worktree_watch.dart' show FolderWatch;
 import '../todo/todo_book.dart' show TodoDocument;
 import '../todo/todo_text.dart' show readTodoBytes;
+import 'picture_place.dart';
 import 'task_changes.dart';
 
 /// Reads the blob [id] where [where] says the texts are; null when git has
@@ -177,6 +178,11 @@ class TaskChangesBook extends ChangeNotifier {
 
   /// The file open, once its texts are read; null with none.
   ShownChange? get shown => _shown;
+
+  /// How the reader left the picture of [shown], if it is one: kept here, as
+  /// the view of it is made anew where the tab folds.
+  PictureStand get stand => _stand;
+  var _stand = PictureStand();
 
   /// The [ChangedFile.key] of the file chosen, read already or not.
   String? get chosenFile => _file;
@@ -534,6 +540,7 @@ class TaskChangesBook extends ChangeNotifier {
       final shown = await _read(file);
       if (_disposed || number != _opens) return;
       _reading = false;
+      if (_shown?.file.key != file.key) _stand = PictureStand();
       _shown = shown;
       _notify();
     }());

@@ -1406,11 +1406,13 @@ final class SessionSummaryTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    /// A turn the owner did not start leaves the suggestions due only from a
-    /// session that has said a line and has none now, and in a notice of its
-    /// own kind; a line of the window clears neither the suggestions nor the
-    /// owner's message on the field (task 57).
-    func testATurnTheOwnerDidNotStartLeavesSuggestionsDueOnlyWithoutThem() async throws {
+    /// A turn the owner did not start leaves the suggestions due from a
+    /// session that has said a line, in a notice of its own kind, and with
+    /// suggestions of the turn before too: they were for the report before
+    /// (task 437, after task 57 asked them only of a session with none). A
+    /// line of the window clears neither the suggestions nor the owner's
+    /// message on the field (task 57).
+    func testATurnTheOwnerDidNotStartLeavesSuggestionsDue() async throws {
         let fixture = try Self.fixture()
         defer { fixture.remove() }
         let running = try await fixture.start()
@@ -1446,11 +1448,17 @@ final class SessionSummaryTests: XCTestCase {
         try await event(prompt: "почини")
         try await say(suggestions: ["покажи"])
         try await event(notice: true)
-        XCTAssertNil(due.read(vendor: .codex, sessionID: Self.sessionA), "the suggestions stand")
+        XCTAssertEqual(
+            due.take(vendor: .codex, sessionID: Self.sessionA), SummaryStopGuard.noticeTurnMark,
+            "the suggestions were for the report before")
         try await event(prompt: window)
-        XCTAssertNil(due.read(vendor: .codex, sessionID: Self.sessionA), "the window's line is no message")
+        XCTAssertEqual(
+            due.take(vendor: .codex, sessionID: Self.sessionA), SummaryStopGuard.noticeTurnMark,
+            "the window's line is no message")
         try await event(prompt: stageEvent)
-        XCTAssertNil(due.read(vendor: .codex, sessionID: Self.sessionA), "an event of the stages is no message")
+        XCTAssertEqual(
+            due.take(vendor: .codex, sessionID: Self.sessionA), SummaryStopGuard.noticeTurnMark,
+            "an event of the stages is no message")
         let kept = try await Self.summary(of: running)
         XCTAssertEqual(kept?.suggestions, ["покажи"])
         XCTAssertEqual(kept?.ask, "почини")
@@ -1608,6 +1616,80 @@ final class SessionSummaryTests: XCTestCase {
             [.string("suggestions"), .string("да, собери\nпочини тесты")],
             [.string("answer"), .string("Проверил.")],
             [.string("suggestions"), .string("закоммить")],
+        ])
+        await running.runtime.shutdown()
+    }
+
+    /// A turn a notice began writes no ways of the turn before under its
+    /// answer: they were for the report before. The ways the session passes
+    /// once the guard sent the turn back go under the answer at once, for
+    /// the next `Stop` brings none when it ends without a word (task 437,
+    /// the review's finding 1: under the new report stood the old ways).
+    func testTheWaysOfAnotherTurnStayOffANoticeTurnsAnswer() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        func event(_ name: String, notice: Bool = false, answer: String? = nil) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .codex, event: name, sessionID: Self.sessionA,
+                cwdBasename: "project", timestamp: fixture.clock.now(), answer: answer,
+                startedByNotice: notice
+            )), context: .unknown)
+        }
+        func say(_ ways: [String]) async throws {
+            _ = try await running.daemon.handle(
+                .setSummary(overall: "Чиню панель", now: nil, suggestions: ways), context: Self.callerA
+            )
+        }
+
+        try await say(["что там с ревью?"])
+        try await event("Stop", answer: "Ревью идёт.")
+        fixture.clock.advance(by: 60)
+        try await event("UserPromptSubmit", notice: true)
+        fixture.clock.advance(by: 1)
+        try await event("Stop", answer: "Ревью чистое, находок нет, ветка готова к вливанию. Запушить ветку?")
+        try await event(HookEvent.stopSentBack)
+        fixture.clock.advance(by: 1)
+        try await say(["запушь"])
+        // The session ends as it is told, without a word: no answer.
+        try await event("Stop")
+
+        // A notice's turn whose ways come before its end has them under it.
+        fixture.clock.advance(by: 60)
+        try await event("UserPromptSubmit", notice: true)
+        fixture.clock.advance(by: 1)
+        try await say(["влей"])
+        try await event("Stop", answer: "Запушено.")
+
+        // A quiet turn of a line of the window keeps the ways under its
+        // answer: its prompt spends those above (round 2, finding 1).
+        fixture.clock.advance(by: 60)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .codex, event: "UserPromptSubmit", sessionID: Self.sessionA,
+            cwdBasename: "project", timestamp: fixture.clock.now(),
+            prompt: "Saqlume: Владелец закрыл задачу 56 «Сессии не видят инструкцию»."
+        )), context: .unknown)
+        fixture.clock.advance(by: 1)
+        try await event("Stop", answer: "Принято.")
+
+        let key = "codex:\(Self.sessionA.lowercased())"
+        let answer = try await running.daemon.handle(.describeConversation(key: key))
+        guard case let .array(entries)? = answer.payload["entries"] else { return XCTFail("no entries") }
+        let said = entries.compactMap { entry -> [JSONValue?]? in
+            guard case let .object(fields) = entry, fields["kind"] != .string("task") else { return nil }
+            return [fields["kind"], fields["text"]]
+        }
+        XCTAssertEqual(said, [
+            [.string("answer"), .string("Ревью идёт.")],
+            [.string("suggestions"), .string("что там с ревью?")],
+            [.string("answer"), .string("Ревью чистое, находок нет, ветка готова к вливанию. Запушить ветку?")],
+            [.string("suggestions"), .string("запушь")],
+            [.string("answer"), .string("Запушено.")],
+            [.string("suggestions"), .string("влей")],
+            [.string("prompt"), .string("Saqlume: Владелец закрыл задачу 56 «Сессии не видят инструкцию».")],
+            [.string("answer"), .string("Принято.")],
+            [.string("suggestions"), .string("влей")],
         ])
         await running.runtime.shutdown()
     }

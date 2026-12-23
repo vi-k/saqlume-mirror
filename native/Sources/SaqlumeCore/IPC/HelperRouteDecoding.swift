@@ -69,7 +69,7 @@ extension HelperRouteKind {
              .trackerEventsSeen, .trackerEventsMissed, .trackerEventsWait,
              // The owner's presses on a periodic task: a field this build
              // cannot name is a run started or an end announced misread.
-             .routineRun, .routineAnnounced,
+             .routineRun, .routineAnnounced, .limitCallsAnnounced,
              // The owner's presses on a review the app runs (task 390).
              .reviewStop, .reviewAgain,
              // The window's taking of a session's notes and giving them back:
@@ -855,6 +855,9 @@ extension HelperRouteRequest {
             try requireKeys(payload, kind: kind, required: ["project", "routine"])
             return .routineRun(
                 project: try projectPath(payload["project"]), routine: try routineKey(payload["routine"]))
+        case .limitCallsAnnounced:
+            try requireKeys(payload, kind: kind, required: ["ids"])
+            return .limitCallsAnnounced(try limitCallIDs(payload["ids"]))
         case .routineAnnounced:
             try requireKeys(payload, kind: kind, required: ["project", "routine", "ids"], optional: ["through"])
             let through: String?
@@ -1654,6 +1657,14 @@ extension HelperRouteRequest {
             }
             return id
         }
+    }
+
+    /// The ids of calls about limits, as `LimitCallBook` makes them.
+    private static func limitCallIDs(_ value: JSONValue?) throws -> [String] {
+        guard case let .array(values)? = value, values.count <= 1_000 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try values.map { try string($0, maximum: 1_024) }
     }
 
     /// The ids of a tracker's events the window printed: `<number>-<count>`,

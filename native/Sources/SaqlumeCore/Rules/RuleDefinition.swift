@@ -366,6 +366,9 @@ struct RuleInput: Equatable, Sendable {
     /// Whether macOS has Low Power Mode on. `nil` is a cycle that could not
     /// tell, and it means what it means above: nothing to say.
     let lowPowerMode: Bool?
+    /// The warnings about the limits of Claude and codex that stand, and the
+    /// ones this cycle ended. `nil` is a cycle that did not step the book.
+    let limits: LimitStandings?
     /// Monotonic reading taken when the sample was captured. Rule durations are
     /// measured against it, and reading it at drain time instead would compress a
     /// backlog into a few milliseconds — a five-minute rule would never open while
@@ -392,6 +395,7 @@ struct RuleInput: Equatable, Sendable {
         sleepGap: SleepGapRuleInput? = nil,
         helperStall: HelperStallRuleInput? = nil,
         lowPowerMode: Bool? = nil,
+        limits: LimitStandings? = nil,
         monotonicTime: TimeInterval? = nil,
         sensitivities: [String: RuleSensitivity] = [:]
     ) {
@@ -409,6 +413,7 @@ struct RuleInput: Equatable, Sendable {
         self.sleepGap = sleepGap
         self.helperStall = helperStall
         self.lowPowerMode = lowPowerMode
+        self.limits = limits
         self.monotonicTime = monotonicTime
         self.sensitivities = sensitivities
     }
@@ -695,12 +700,16 @@ enum RuleAnnouncement: Sendable {
     /// a second later tells the owner nothing he did not just read. See
     /// `docs/records/2026-09-09-lid-hold-break-design.md`.
     case openingOnly
+    /// None of them: another speaks for the rule, once for each thing it has
+    /// to say, and repeats nothing (`LimitCallBook`, task 446).
+    case nothing
 
     func carries(_ kind: RuleTransitionKind) -> Bool {
         switch self {
         case .everyTransition: true
         case .recoveryOnly: kind == .recovered
         case .openingOnly: kind == .opened
+        case .nothing: false
         }
     }
 }

@@ -11,13 +11,17 @@ and this project uses
 ### Added
 
 - **What a task changed.** **Changes** in the bar of a task's tab opens a tab
-  of every file the task changed, each with its lines added and removed, a
-  picture as it was beside what it is, and of the stretches of its work: before
-  the review, after each round of it, after each return of yours; several taken
-  together have one count of files and lines. What others brought in meanwhile
-  is left out. It opens from the feed and from the **Changes** block too,
-  follows the work as it goes, and stays once the task is closed and its branch
-  is gone.
+  of every file the task changed, each with its lines added and removed, and of
+  the stretches of its work: before the review, after each round of it, after
+  each return of yours; several taken together have one count of files and
+  lines. What others brought in meanwhile is left out. It opens from the feed
+  and from the **Changes** block too, follows the work as it goes, and stays
+  once the task is closed and its branch is gone.
+- **Where a picture changed.** A changed picture in a task's **Changes** has
+  what differs outlined and the rest quieted; a click or the space bar shows it
+  as it was. **Side by side**, **Swipe**, **In place** and **Overlay** are the
+  other ways to compare, and saqlume remembers the one you chose. A pinch and a
+  drag keep the place from one way to another.
 - **In Progress by a day.** In a project whose types of task have a date field,
   the In Progress block has the order button and the funnel of the Backlog:
   every task by its day, the nearest first, whether it waits for you or not,
@@ -30,6 +34,12 @@ and this project uses
   right after a reset. The status bar also says a model's own weekly limit from
   75%, and the card says it always, with the credits left. saqlume reads no
   login's token. **Settings → Launch** turns it off.
+- **A limit running out calls you.** saqlume says when a limit of Claude or
+  Codex is 90% used and again when it is used up, and once when it has reset,
+  ahead of time included: by a banner and, with a chat linked, in Telegram. The
+  five hours' reset is told only if they had been used up. A limit running out
+  stands among the alerts until it resets, and **Settings → Alerts** moves the
+  marks or turns the calls off.
 - **A question codex asks while it works calls you.** When codex asks you
   something with its ways (`request_user_input_async`) and goes on with the
   turn, its row calls as a waiting one does, the robot ringing, and a banner
@@ -1008,6 +1018,13 @@ and this project uses
 
 ### Fixed
 
+- **A Telegram alert waits out a lost network.** With no network for about a
+  minute saqlume gave up on the alert and nobody ever saw it. It now waits,
+  however long that takes, and goes out once Telegram answers; the same while
+  Telegram itself is down. An incident that ended and came back meanwhile is
+  announced again, not left at its all-clear. A message Telegram refuses is
+  still dropped after five tries, so that it does not hold up the ones behind
+  it, and the system log now says so.
 - **A path with spaces opens without backticks too.** A Command-click on a path
   with spaces or `—` in its name opened it only when it was written in
   backticks. Now it opens from a code block, from a command's output and from

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../app/dashboard_section.dart';
+import '../changes/picture_view.dart';
 import '../console/console_launch.dart';
 import '../console/console_link.dart' show consoleLinkInTab;
 import '../console/drawer_colour.dart';
@@ -252,6 +253,7 @@ final class WindowLayout {
     Map<CompactBlockKind, DrawerColour> blockColours = const {},
     Map<String, List<String>> explorerOpen = const {},
     double changesWidth = defaultChangesWidth,
+    PictureView pictureView = PictureView.diff,
   }) {
     final blocks = arrangedBlocks(left, tabs.entries);
     return WindowLayout._(
@@ -308,6 +310,7 @@ final class WindowLayout {
       blockColours: blockColours,
       explorerOpen: explorerOpen,
       changesWidth: changesWidth,
+      pictureView: pictureView,
     );
   }
 
@@ -360,6 +363,7 @@ final class WindowLayout {
     required this.blockColours,
     required this.explorerOpen,
     required this.changesWidth,
+    required this.pictureView,
   });
 
   // The limits the spec sets. The centre's is what keeps eighty columns of a
@@ -488,6 +492,9 @@ final class WindowLayout {
   /// every such tab (the owner at the trial of task 452: «нужно дать
   /// возможность менять ширину панели с файлами»).
   final double changesWidth;
+
+  /// How a changed picture is shown in such a tab, one for them all.
+  final PictureView pictureView;
 
   static const defaultChangesWidth = 320.0;
   static const minChangesWidth = 200.0;
@@ -977,6 +984,7 @@ final class WindowLayout {
     blockColours: blockColours,
     explorerOpen: explorerOpen,
     changesWidth: changesWidth,
+    pictureView: pictureView,
   );
 
   /// The window's terminals as they are now; the centre's one stays only if
@@ -1036,6 +1044,7 @@ final class WindowLayout {
     blockColours: blockColours,
     explorerOpen: explorerOpen,
     changesWidth: changesWidth,
+    pictureView: pictureView,
   );
 
   WindowLayout withSignsMove(bool signsMove) => copyWith(signsMove: signsMove);
@@ -1240,6 +1249,7 @@ final class WindowLayout {
     blockColours: blockColours,
     explorerOpen: explorerOpen,
     changesWidth: changesWidth,
+    pictureView: pictureView,
   );
 
   /// [weight] as the consoles' text weight, or nothing for regular.
@@ -1292,6 +1302,7 @@ final class WindowLayout {
     blockColours: blockColours,
     explorerOpen: explorerOpen,
     changesWidth: changesWidth,
+    pictureView: pictureView,
   );
 
   /// [weight] as the consoles' bold weight, or nothing for three steps
@@ -1345,6 +1356,7 @@ final class WindowLayout {
     blockColours: blockColours,
     explorerOpen: explorerOpen,
     changesWidth: changesWidth,
+    pictureView: pictureView,
   );
 
   /// [id] remembered as the editor to open with, or nothing to be asked.
@@ -1397,6 +1409,7 @@ final class WindowLayout {
     blockColours: blockColours,
     explorerOpen: explorerOpen,
     changesWidth: changesWidth,
+    pictureView: pictureView,
   );
 
   /// [file] remembered as [project]'s task file; null is «no todo for this
@@ -2348,6 +2361,7 @@ final class WindowLayout {
     Map<CompactBlockKind, DrawerColour>? blockColours,
     Map<String, List<String>>? explorerOpen,
     double? changesWidth,
+    PictureView? pictureView,
   }) {
     final blocks = left == null && tabs == null
         ? (left: this.left, tabs: this.tabs)
@@ -2404,6 +2418,7 @@ final class WindowLayout {
       blockColours: blockColours ?? this.blockColours,
       explorerOpen: explorerOpen ?? this.explorerOpen,
       changesWidth: changesWidth ?? this.changesWidth,
+      pictureView: pictureView ?? this.pictureView,
     );
   }
 
@@ -2517,6 +2532,7 @@ final class WindowLayout {
       'block_colours': blockColoursToJson(blockColours),
     if (explorerOpen.isNotEmpty) 'explorer_open': explorerOpen,
     if (changesWidth != defaultChangesWidth) 'changes_width': changesWidth,
+    if (pictureView != PictureView.diff) 'picture_view': pictureView.name,
     if (fileTabs.isNotEmpty)
       'file_tabs': {
         for (final MapEntry(key: row, value: tabs) in fileTabs.entries)
@@ -2711,6 +2727,10 @@ final class WindowLayout {
         ),
         _ => defaultChangesWidth,
       },
+      pictureView: PictureView.values.firstWhere(
+        (view) => view.name == value['picture_view'],
+        orElse: () => PictureView.diff,
+      ),
       chartRows: arrangedChartRows([
         if (rows is List)
           for (final row in rows) ?CompactBlockChoice.fromJson(row),

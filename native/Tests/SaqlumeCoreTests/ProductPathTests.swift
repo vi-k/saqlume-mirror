@@ -585,6 +585,21 @@ private struct ProductPathScenario: Sendable {
                 await running.daemon.runSamplingCycle()
             }
         ),
+        // A week of codex at 92%. The rule sends nothing: the book of calls
+        // tells of it (`LiveHelperDaemonLimitCallTests`).
+        ProductPathScenario(
+            ruleID: "limit_low",
+            announcesItsOpening: false,
+            makeFixture: { try DaemonFixture() },
+            drive: { fixture, running in
+                fixture.limits.say(.limits(LimitsNumbers(
+                    windows: [.sevenDay: RateLimitWindow(
+                        usedPercentage: 92, resetsAt: fixture.clock.now().addingTimeInterval(86_400))],
+                    models: [])))
+                _ = try await running.daemon.handle(.pollLimits(.codex), context: .inProcess)
+                await running.daemon.runSamplingCycle()
+            }
+        ),
         // The low charge opens beside it, as it did that day.
         ProductPathScenario(
             ruleID: "helper_stalled",

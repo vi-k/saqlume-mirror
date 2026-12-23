@@ -209,6 +209,9 @@ extension LiveHelperDaemon {
                 noteSentBack(stoppedAt: event.timestamp, vendor: event.vendor, sessionID: event.sessionID)
             } else if event.subagentID == nil, ["UserPromptSubmit", "Interrupt", "StopFailure"].contains(event.event) {
                 forgetTurnAnswer(vendor: event.vendor, sessionID: event.sessionID)
+                if event.event == "UserPromptSubmit" {
+                    noteTurnStart(at: event.timestamp, vendor: event.vendor, sessionID: event.sessionID)
+                }
             }
             if let answer = event.answer {
                 // The text right before the turn's last, read just now, is
@@ -229,7 +232,18 @@ extension LiveHelperDaemon {
                 // the whole agent History is where they are seen, «не вижу
                 // подсказок» (the owner, 2026-11-27, after two answers
                 // with the same ways had them under the first alone).
-                if let ways = sessionSummaries.summary(vendor: event.vendor, ids: [event.sessionID])?.suggestions {
+                // Under a report only ways passed since the turn began:
+                // those of the turn before were for its report, and a turn
+                // the owner did not start keeps them (task 437, the review's
+                // finding 1: under the new report stood the old ways). A
+                // quiet answer, which the guard does not send back for ways,
+                // keeps them under it: after a line of the window, whose
+                // prompt spends the ways above, History had none to press
+                // (round 2, finding 1).
+                if let summary = sessionSummaries.summary(vendor: event.vendor, ids: [event.sessionID]),
+                   let ways = summary.suggestions,
+                   passedThisTurn(summary, vendor: event.vendor, sessionID: event.sessionID)
+                       || SummaryStopGuard.quiet(answer) {
                     sessionConversations.addUnlessSaid(
                         .suggestions, text: ways.joined(separator: "\n"), vendor: event.vendor,
                         sessionID: event.sessionID, at: moment, sinceAnswer: true
@@ -611,6 +625,8 @@ extension LiveHelperDaemon {
             return try await ownersReview(project: project, number: number, again: false, context: context)
         case let .reviewAgain(project, number):
             return try await ownersReview(project: project, number: number, again: true, context: context)
+        case let .limitCallsAnnounced(ids):
+            return try await limitCallsAnnounced(ids, context: context)
         case let .routineAnnounced(project, routine, ids, through):
             return try await routineAnnounced(
                 project: project, routine: routine, ids: ids, through: through, context: context)

@@ -39,6 +39,7 @@ enum RuleThresholdUnit {
   percentOfDisk,
   percentOfCharge,
   percentOfPtyPool,
+  percentOfLimit,
   bytes,
   count,
   cores,
@@ -105,6 +106,7 @@ enum RuleMeasurementSubject {
   lidHoldRemaining,
   sleepLength,
   helperStall,
+  limitUsed,
   unknown,
 }
 

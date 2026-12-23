@@ -16,7 +16,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 40
+    static let version = 41
 
     /// The standard's `workflow.md`: its first thing, the task heading with
     /// the list of types and no stages, the epic and the release.
@@ -152,13 +152,14 @@ review; in auto, in files of set_stage stepping forward: a reviewer's brief
 takes it once the owner accepts.
 
 ## Design {id: design, gate, optional, except: bug}
-Work out how to do it: the approach, what it touches, the options and why
-this one. A check of the design the project's rules ask for is the review
-below. Put the design into the task with put_file: it is for agents. The
-stage ends with a design the owner approved. When there is nothing to
-design: in interactive mode enter the stage, propose to the owner to skip it
-with ask_owner, optional, the reason and the judge's verdict, and hand over;
-in auto skip the stage and give the reason.
+First do what the accepted requirements named to do the moment they were
+accepted: a request to the owner, some preparation. Work out how to do it: the
+approach, what it touches, the options and why this one. A check of the design
+the project's rules ask for is the review below. Put the design into the task
+with put_file: it is for agents. The stage ends with a design the owner
+approved. When there is nothing to design: in interactive mode enter the stage,
+propose to the owner to skip it with ask_owner, optional, the reason and the
+judge's verdict, and hand over; in auto skip the stage and give the reason.
 
 Before the gate, have the design reviewed. Commit the work, put the
 design's documents into the task with put_file and call start_review with
@@ -185,9 +186,9 @@ mistake may be, top to bottom:
   why; many questions go in a table. In interactive mode ask each with
   ask_owner too, the same options, the judge's verdict and its advice as recommend, then
   hand over: the owner presses an answer, and the stage is not accepted
-  until each is answered. Wait for the last answer, then put them all in;
-  take the hand-over back (set_stage to this stage) only when an answer
-  changes what you handed over;
+  until each is answered. Wait for the last answer, then put them all in
+  and hand the stage over again: an answer takes the hand-over back by
+  itself;
 - "Decided without you": a line for each decision you made;
 - "What cannot be undone later", or "nothing" and why;
 - the mockup, when the task changes what a user sees: the scene the
@@ -221,19 +222,22 @@ the same letters as in "Your choice". For such a task the stage ends with a
 mockup the owner approved, and Build makes what was approved.
 
 ## Plan {id: plan, optional}
-Break the work into small steps and say how each one will be checked. Put
-the plan into the task with put_file. When the work is a single step, skip
-the stage and give the reason.
+First do what the accepted documents named to do the moment they were accepted
+and that is not done yet. The plan's first step is those actions, with a check
+that they were done. Break the work into small steps and say how each one will
+be checked. Put the plan into the task with put_file. When the work is a single
+step, skip the stage and give the reason.
 
 ## Build {id: build}
-Do the work by the plan and by the project's rules: code, tests,
-documentation. The stage ends with the change made and working, and the tests
-of what changed green. Here cover with tests how it behaves; what the owner
-will look at on the trial and may ask to redo (the look, the layout, the
-texts) gets its tests at the end of the trial. The project's full checks are
-not run here: they come last, after the trial and the review. After fixing failed tests, run
-those tests by name; run all the tests of what changed once, when they are
-green.
+Do the work by the plan and by the project's rules: code, tests, documentation.
+When the plan was skipped, begin with what the accepted documents named to do
+the moment they were accepted and that is not done yet, and check it was done.
+The stage ends with the change made and working, and the tests of what changed
+green. Here cover with tests how it behaves; what the owner will look at on the
+trial and may ask to redo (the look, the layout, the texts) gets its tests at
+the end of the trial. The project's full checks are not run here: they come
+last, after the trial and the review. After fixing failed tests, run those
+tests by name; run all the tests of what changed once, when they are green.
 
 A finding on the way, in the code the task touches or in what it changed,
 you fix here. One beyond the task (another part of the system, its own
@@ -546,13 +550,15 @@ ask_owner. Если в запросе уже всё сказано
 возьмёт задание ревьюеру.
 
 ## Проектирование {id: design, gate, optional, except: bug}
-Продумай, как это сделать: подход, что он затрагивает, какие были варианты
-и почему выбран этот. Проверка проектного решения, которой просят правила
-проекта, — это ревью ниже. Положи проектное решение в задачу через
-put_file: оно для агентов. Итог этапа — проектное решение, одобренное
-владельцем. Если проектировать нечего: в интерактивном режиме войди на этап,
-предложи владельцу пропустить его через ask_owner с optional, причиной
-и вердиктом судьи, и сдай; в авто пропусти этап и назови причину.
+Сначала сделай действия, которые принятые требования назначили на миг своего
+принятия: просьбу владельцу, подготовку. Продумай, как это сделать: подход, что
+он затрагивает, какие были варианты и почему выбран этот. Проверка проектного
+решения, которой просят правила проекта, — это ревью ниже. Положи проектное
+решение в задачу через put_file: оно для агентов. Итог этапа — проектное
+решение, одобренное владельцем. Если проектировать нечего: в интерактивном
+режиме войди на этап, предложи владельцу пропустить его через ask_owner
+с optional, причиной и вердиктом судьи, и сдай; в авто пропусти этап и назови
+причину.
 
 До ворот отдай проектное решение на ревью. Закоммить работу, положи
 документы решения в задачу через put_file и позови start_review с folder —
@@ -577,8 +583,8 @@ put_file: оно для агентов. Итог этапа — проектно
   много вопросов — таблицей. В интерактивном режиме каждый задай ещё
   и через ask_owner, с теми же вариантами, вердиктом судьи и его советом в recommend,
   и сдай этап: владелец отвечает кнопкой, а принять этап, пока не ответит
-  на все, не может. Дождись последнего ответа и внеси все разом; сдачу
-  отзывай (set_stage на этот же этап), только если ответ меняет сданное;
+  на все, не может. Дождись последнего ответа, внеси все разом и сдай этап
+  снова: ответ сам снимает сдачу;
 - «Решено без тебя» — по строке на решение, принятое тобой;
 - «Что потом не отменить» — или «ничего» и почему;
 - макет, если задача меняет то, что видит пользователь: сцена, о которой
@@ -612,18 +618,22 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 одобренное.
 
 ## План {id: plan, optional}
-Разбей работу на небольшие шаги и для каждого скажи, как его проверить.
-Положи план в задачу через put_file. Если работа в один шаг, пропусти этап
-и назови причину.
+Сначала сделай ещё не сделанные действия, которые принятые документы назначили
+на миг своего принятия. Первый шаг плана — эти действия с проверкой, что они
+сделаны. Разбей работу на небольшие шаги и для каждого скажи, как его
+проверить. Положи план в задачу через put_file. Если работа в один шаг,
+пропусти этап и назови причину.
 
 ## Реализация {id: build}
-Сделай работу по плану и по правилам проекта: код, тесты, документацию.
-Итог этапа — изменение сделано и работает, тесты изменённого зелёные.
-Здесь покрой тестами поведение; то, что владелец будет смотреть на пробе
-и может попросить переделать (вид, расположение, тексты), покрывай тестами
-в конце пробы. Полные проверки проекта здесь не гоняют: они идут
-последними, после пробы и ревью. Упавшие тесты после правки гоняй поимённо; все тесты
-изменённого — один раз, когда они зелёные.
+Сделай работу по плану и по правилам проекта: код, тесты, документацию. Если
+план пропущен, начни с ещё не сделанных действий, которые принятые документы
+назначили на миг своего принятия, и проверь, что они сделаны. Итог этапа —
+изменение сделано и работает, тесты изменённого зелёные. Здесь покрой тестами
+поведение; то, что владелец будет смотреть на пробе и может попросить
+переделать (вид, расположение, тексты), покрывай тестами в конце пробы. Полные
+проверки проекта здесь не гоняют: они идут последними, после пробы и ревью.
+Упавшие тесты после правки гоняй поимённо; все тесты изменённого — один раз,
+когда они зелёные.
 
 Находку по ходу работы в коде, который задача трогает или изменила,
 исправь здесь. Находку вне рамок задачи (другая часть системы, свои

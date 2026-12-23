@@ -1241,6 +1241,7 @@
       }
     }
   },
+  "explanationEachMarkOnce": "It calls once about each mark.",
   "explanationCooldown": "It speaks again at most once every {duration}.",
   "@explanationCooldown": {
     "placeholders": {
@@ -4534,11 +4535,122 @@
       }
     }
   },
+  "ruleLimitLowTitle": "Claude or Codex limit running out",
+  "ruleLimitLowWatches": "Watches the limits of every login: the five hours, the week, and the weekly limit of a single model. Calls you once when a limit is nearly used up, once when it is used up and once when it resets, by a banner and in Telegram.",
   "ruleLowPowerModeTitle": "Low Power Mode",
   "ruleLowPowerModeWatches": "Whether macOS has Low Power Mode on. The processor runs slower in it, and every agent with it. Tells your phone when it comes on, and closes quietly when it goes off.",
   "reasonLowPowerModeOn": "Low Power Mode is on: the processor runs slower, and the agents with it",
   "reasonLowPowerModeOnPast": "Low Power Mode was on: the processor ran slower, and the agents with it",
   "reasonLowPowerModeOff": "Low Power Mode is off",
+  "thresholdOfTheLimit": "{value} of the limit",
+  "@thresholdOfTheLimit": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "subjectLimitUsed": "{value} used",
+  "@subjectLimitUsed": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "limitCallLow": "Limit running out",
+  "@limitCallLow": {
+    "description": "Title of the banner calling the owner when a limit of Claude or codex reaches the first threshold, 90% by default. Telegram's heading says the same (LimitPhrases.title in the helper)."
+  },
+  "limitCallAlmost": "Limit almost used up",
+  "@limitCallAlmost": {
+    "description": "The same title at the second threshold while a part of the limit is left: 95% at the high sensitivity."
+  },
+  "limitCallCritical": "Limit used up",
+  "@limitCallCritical": {
+    "description": "The same title when the limit is used up."
+  },
+  "limitCallReset": "Limit reset",
+  "@limitCallReset": {
+    "description": "Title of the banner saying that a limit of Claude or codex has reset."
+  },
+  "limitLoginShared": "Claude (shared login)",
+  "reasonLimitLow": "{login}: {limit, select, fiveHour{the five-hour limit} sevenDay{the weekly limit} model{the weekly limit of {model}} other{the limit}} is {percent} used",
+  "@reasonLimitLow": {
+    "placeholders": {
+      "login": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      },
+      "model": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "reasonLimitLowResets": "{sentence}, resets {when}",
+  "@reasonLimitLowResets": {
+    "placeholders": {
+      "sentence": {
+        "type": "String"
+      },
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "reasonLimitLowPast": "{login}: {limit, select, fiveHour{the five-hour limit} sevenDay{the weekly limit} model{the weekly limit of {model}} other{the limit}} was {percent} used",
+  "@reasonLimitLowPast": {
+    "placeholders": {
+      "login": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      },
+      "model": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "reasonLimitReset": "{login}: {limit, select, fiveHour{the five-hour limit} sevenDay{the weekly limit} model{the weekly limit of {model}} other{the limit}} has reset, it was {percent} used",
+  "@reasonLimitReset": {
+    "placeholders": {
+      "login": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      },
+      "model": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "reasonLimitEased": "{login}: {limit, select, fiveHour{the five-hour limit} sevenDay{the weekly limit} model{the weekly limit of {model}} other{the limit}} is no longer near its end",
+  "@reasonLimitEased": {
+    "placeholders": {
+      "login": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      },
+      "model": {
+        "type": "String"
+      }
+    }
+  },
   "reasonBatteryOnCharger": "On the charger again at {charge}",
   "@reasonBatteryOnCharger": {
     "placeholders": {
@@ -12835,9 +12947,23 @@
   "changesFileIs": "{change, select, added{new} deleted{deleted} renamed{renamed} other{}}",
   "@changesFileIs": {"description": "Beside a file in the tab of a task's changes: what became of the whole file. An edited one has no word.", "placeholders": {"change": {"type": "String"}}},
   "changesPictureBefore": "Before",
-  "@changesPictureBefore": {"description": "Over a changed picture in the tab of a task's changes: how it was. Its size follows after a dot."},
+  "@changesPictureBefore": {"description": "Over a changed picture in the tab of a task's changes: how it was. What was found of the two may follow after a dot."},
   "changesPictureAfter": "After",
-  "@changesPictureAfter": {"description": "Over a changed picture in the tab of a task's changes: how it is now. Its size follows after a dot."},
+  "@changesPictureAfter": {"description": "Over a changed picture in the tab of a task's changes: how it is now. What was found of the two may follow after a dot."},
+  "changesPictureView": "{view, select, diff{Differences} side{Side by side} curtain{Swipe} swap{In place} other{Overlay}}",
+  "@changesPictureView": {"description": "How a changed picture is shown, a word of a row of five: what differs outlined, the two beside each other, one over the other with an edge to drag, one in the place of the other at a click, one through the other.", "placeholders": {"view": {"type": "String"}}},
+  "changesPicturePlaces": "differences: {count}",
+  "@changesPicturePlaces": {"description": "After «Before · » or «After · » over a changed picture: how many places of it are outlined.", "placeholders": {"count": {"type": "int"}}},
+  "changesPictureLooking": "looking for differences…",
+  "@changesPictureLooking": {"description": "After «After · » over a changed picture while its two versions are compared."},
+  "changesPictureSame": "the same picture, only the file changed",
+  "@changesPictureSame": {"description": "After «After · » over a changed picture whose every point is as it was."},
+  "changesPictureWeak": "slight differences, as after compression",
+  "@changesPictureWeak": {"description": "After «After · » over a changed picture whose points differ a little all over, so that nothing is outlined."},
+  "changesPictureLarge": "too large to look for differences",
+  "@changesPictureLarge": {"description": "After «After · » over a changed picture of too many points."},
+  "changesPictureFrame": "first frame",
+  "@changesPictureFrame": {"description": "After «After · » over a changed picture that is animated, where it stands still."},
   "changesRenamed": "Was {path}",
   "@changesRenamed": {"description": "The tip of a file that was moved: the path it had.", "placeholders": {"path": {"type": "String"}}},
   "changesShared": "Other sessions worked in this folder: their edits are here too.",

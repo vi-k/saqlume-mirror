@@ -44,6 +44,24 @@ final class LiveTelegramRuntimeTests: XCTestCase {
         )
     }
 
+    /// While nothing goes out, all that happens to an incident stands in one
+    /// queue. One that came back with the same words was taken for a repeat of
+    /// its first opening, and the all-clear between them was the last word the
+    /// owner got (task 460).
+    func testAnIncidentThatComesBackWhileNothingGoesOutIsAnnouncedAgain() async throws {
+        let queue = TelegramDeliveryQueue(persistence: MemoryTelegramStateStore())
+        let session = makeSession(queue: queue)
+        let again = transition(kind: .opened, openedAfter: 600)
+
+        try await session.accept(transition: transition(kind: .opened), language: .en)
+        try await session.accept(transition: transition(kind: .recovered), language: .en)
+        try await session.accept(transition: again, language: .en)
+        try await session.accept(transition: again, language: .en)
+
+        let pending = try await queue.pending()
+        XCTAssertEqual(pending.map(\.kind), [.opening, .recovery, .opening])
+    }
+
     /// Found on the live machine: `yes` held a whole core for fifteen minutes and
     /// the owner was sent «yes держит 0 ядер». The reason travelled and the numbers
     /// did not — this rebuilt the incident field by field and forgot the
@@ -485,7 +503,10 @@ final class LiveTelegramRuntimeTests: XCTestCase {
         XCTAssertTrue(sent.contains("lasted 47 min"), sent)
     }
 
-    private func transition(kind: RuleTransitionKind) -> RuleTransition {
+    private func transition(
+        kind: RuleTransitionKind,
+        openedAfter delay: TimeInterval = 0
+    ) -> RuleTransition {
         RuleTransition(
             kind: kind,
             incidentID: "incident-1",
@@ -493,8 +514,8 @@ final class LiveTelegramRuntimeTests: XCTestCase {
             targetIdentity: "tree-42",
             severity: .warning,
             message: "Agent tree has 21 identical descendants",
-            occurredAt: Date(timeIntervalSince1970: 1_777_000_000),
-            openedAt: Date(timeIntervalSince1970: 1_777_000_000),
+            occurredAt: Date(timeIntervalSince1970: 1_777_000_000 + delay),
+            openedAt: Date(timeIntervalSince1970: 1_777_000_000 + delay),
             cooldown: 900
         )
     }

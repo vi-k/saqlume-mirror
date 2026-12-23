@@ -41,6 +41,56 @@ final class TelegramDeliveryQueueTests: XCTestCase {
         XCTAssertTrue(sent.contains("next"))
     }
 
+    /// Task 460: with the network gone for longer than a minute the queue took
+    /// five silences for five refusals and threw the alert away.
+    func testAnAlertWaitsOutAnOutageOfAnyLength() async throws {
+        let persistence = MemoryTelegramStateStore()
+        let queue = TelegramDeliveryQueue(persistence: persistence)
+        let first = lifecycle("first", incident: "incident-1", kind: .opening)
+        let second = lifecycle("second", incident: "incident-1", kind: .recovery)
+        _ = try await queue.enqueue(first)
+        _ = try await queue.enqueue(second)
+        let outage = TelegramDeliveryQueue.maximumDeliveryAttempts * 10
+        let sender = ScriptedDeliverySender(
+            results: Array(repeating: .unavailable, count: outage)
+        )
+
+        for _ in 0..<outage { try await queue.deliver(using: sender) }
+        let waiting = try await queue.pending()
+        let stored = try await persistence.load().outbox
+        let streak = await queue.deliveryFailureStreak()
+        try await queue.deliver(using: sender)
+
+        XCTAssertEqual(waiting, [first, second])
+        XCTAssertEqual(stored, [first, second])
+        XCTAssertEqual(streak, outage, "The pauses still have to grow.")
+        let sent = await sender.sentIDs()
+        XCTAssertEqual(Array(sent.suffix(2)), ["first", "second"])
+        let pending = try await queue.pending()
+        XCTAssertEqual(pending, [])
+    }
+
+    /// An outage neither spends the attempts of a refused message nor gives
+    /// them back: a network that comes and goes must not keep one for ever.
+    func testAnOutageBetweenRefusalsLeavesTheirCountAlone() async throws {
+        let queue = TelegramDeliveryQueue(persistence: MemoryTelegramStateStore())
+        _ = try await queue.enqueue(lifecycle("stuck", incident: "incident-1", kind: .opening))
+        let limit = TelegramDeliveryQueue.maximumDeliveryAttempts
+        let script: [ScriptedDeliverySender.Result] =
+            Array(repeating: .failure, count: limit - 1)
+            + Array(repeating: .unavailable, count: limit)
+            + [.failure]
+        let sender = ScriptedDeliverySender(results: script)
+
+        for _ in 0..<(script.count - 1) { try await queue.deliver(using: sender) }
+        let beforeLast = try await queue.pending()
+        try await queue.deliver(using: sender)
+        let afterLast = try await queue.pending()
+
+        XCTAssertEqual(beforeLast.map(\.stableID), ["stuck"])
+        XCTAssertEqual(afterLast, [])
+    }
+
     func testDeliveryFailureStreakGrowsWhileSendingFailsAndResetsOnSuccess() async throws {
         let persistence = MemoryTelegramStateStore()
         let queue = TelegramDeliveryQueue(persistence: persistence)

@@ -852,6 +852,10 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// Read from its file when the paths are known and written back by the
     /// cycle after a change. See `takeCodexTokenCounts(of:)`.
     var codexRateLimitBook = CodexRateLimitBook()
+    /// What the owner was told about those limits. Read from its file when
+    /// the paths are known and written back as it changes. See
+    /// `stepLimitCalls(at:)`.
+    var limitCallBook = LimitCallBook()
 
     /// Made on first use by `limitsProbe()`.
     var madeLimitsProbe: (any LimitsAsking)?
@@ -1230,6 +1234,10 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         baseDirectory.appendingPathComponent("codex-limits.json")
     }
 
+    static func limitCallsURL(in baseDirectory: URL) -> URL {
+        baseDirectory.appendingPathComponent("limit-calls.json")
+    }
+
     func requireStopCoordinator() throws -> StopCoordinator {
         guard let stopCoordinator else { throw LiveHelperDaemonError.stageUnavailable }
         return stopCoordinator
@@ -1269,6 +1277,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         })
         sessionLimitsBook = SessionLimitsBook.load(from: Self.sessionLimitsURL(in: paths.baseDirectory))
         codexRateLimitBook = CodexRateLimitBook.load(from: Self.codexLimitsURL(in: paths.baseDirectory))
+        limitCallBook = LimitCallBook.load(from: Self.limitCallsURL(in: paths.baseDirectory))
         let bridge = paths.binURL.appendingPathComponent("saqlume-hook")
         #if os(Linux)
         // One file and the links of its roles (task 110): the bridge is the

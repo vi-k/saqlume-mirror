@@ -1,4 +1,7 @@
 {
+  "lib/changes/picture_change.dart": [
+    "Slider.onChanged: (mix) => widget.stand.mix = mix"
+  ],
   "lib/console/agent_frame.dart": [
     "SessionSuggestions.onPressed: suggest == null ? null : (text, {required send}) => suggest(text, send…",
     "GestureDetector.onTap: _closeHistory",

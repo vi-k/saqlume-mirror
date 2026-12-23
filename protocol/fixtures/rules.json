@@ -18,6 +18,7 @@
     "lid_hold_at_risk",
     "helper_stalled",
     "battery_low",
-    "low_power_mode"
+    "low_power_mode",
+    "limit_low"
   ]
 }

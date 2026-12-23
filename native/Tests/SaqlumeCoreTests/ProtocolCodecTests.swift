@@ -299,6 +299,18 @@ final class ProtocolCodecTests: XCTestCase {
             decodedSnapshot.agents.first { $0.vendor == .codex }?.previousThreadId,
             "019a5f3b-11c4-7a20-8e6d-2f4c9b0a7e15")
         XCTAssertNil(decodedSnapshot.agents.first { $0.vendor == .claude }?.previousThreadId)
+        // A reset of a login's week and of the week of its model, told already.
+        XCTAssertEqual(decodedSnapshot.limitCalls, [LimitCall(
+            id: "claude:c1@reset@1787184000",
+            kind: .reset,
+            at: Date(timeIntervalSince1970: 1_787_184_000),
+            facts: [
+                LimitFact(.limitReset(.sevenDay, of: "c1"), used: 97),
+                LimitFact(.limitReset(.model("Fable"), of: "c1"), used: 82),
+            ],
+            announced: true,
+            telegram: true
+        )])
         // A conversation Claude Code unloaded, beside the rows that are processes.
         XCTAssertEqual(decodedSnapshot.unloadedSessions, [UnloadedSession(
             id: "job-claude-501-bb0b8993",
