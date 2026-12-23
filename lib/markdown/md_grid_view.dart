@@ -26,6 +26,7 @@ import 'md_glyphs.dart';
 import 'md_grid_selection.dart';
 import 'md_inline.dart';
 import 'md_layout.dart';
+import 'md_pan.dart';
 import 'md_text.dart' show MdTable, mdCellRanges, mdSlug;
 
 export '../console/task_files.dart' show MdTaskFolder, taskFoldersWaitLimit;
@@ -273,6 +274,7 @@ class MdGridView extends StatefulWidget {
     this.flash,
     this.onPlace,
     this.moved,
+    this.panLock,
     this.onEnd,
     this.onRoomEnd,
     this.accentHeadings = false,
@@ -543,6 +545,11 @@ class MdGridView extends StatefulWidget {
   /// строку, чтобы подсветка постепенно гасла?».
   final MdRange? flash;
 
+  /// What a sideways gesture over the view holds still, for a scroll view
+  /// around it that takes the gestures its own has no way for: its physics
+  /// is [MdPanPhysics] with the same one. The same for the view's whole life.
+  final MdPanLock? panLock;
+
   /// Told the source offset at the top whenever the view is scrolled: a
   /// place in the text, which another width or look shows again at the top.
   final ValueChanged<int>? onPlace;
@@ -643,8 +650,7 @@ final class MdGridChosen extends ChangeNotifier {
   void _told() => notifyListeners();
 }
 
-class MdGridViewState extends State<MdGridView>
-    with SingleTickerProviderStateMixin {
+class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   late MdDoc _doc = _parse();
 
   MdDoc _parse() => mdParsed(
@@ -665,7 +671,14 @@ class MdGridViewState extends State<MdGridView>
   /// The fling in flight, told by the view's physics to the grid, which
   /// counts the lines it will go over ([RenderMdGrid._countAhead]).
   final _fling = MdFling();
-  late final _flingPhysics = _FlingPhysics(_fling);
+  late final _flingPhysics = _FlingPhysics(
+    _fling,
+    parent: MdPanPhysics(_panLock),
+  );
+  late final _panLock = widget.panLock ?? MdPanLock();
+
+  /// A trackpad's gestures over the sideways nodes.
+  late final MdSidewaysPan _pan;
 
   final _gridKey = GlobalKey();
   final _menu = MenuController();
@@ -769,6 +782,12 @@ class MdGridViewState extends State<MdGridView>
   @override
   void initState() {
     super.initState();
+    _pan = MdSidewaysPan(
+      vsync: this,
+      lock: _panLock,
+      placeOf: _placeOf,
+      slideTo: _slideTo,
+    );
     widget.chosen?._view = this;
     _scroll.addListener(_scrolled);
     _query.addListener(_queried);
@@ -974,18 +993,28 @@ class MdGridViewState extends State<MdGridView>
       if (place == null) return;
       final line = layout.line(place.line);
       if (!layout.sideways(line.node)) return;
-      final cell = grid.cellSize.width;
-      final from = line.columns[place.unit] * cell;
+      // All the lines it takes: in a wrapped cell a match goes over to the
+      // next one.
       final last = layout.placeOf(math.max(range.start, range.end - 1));
-      final to = last == null || last.line != place.line
-          ? from + cell
-          : _columnAfter(line, last.unit) * cell;
-      final shown = grid.sidewaysOf(line.node);
+      var from = line.columns[place.unit];
+      var to = _columnAfter(line, place.unit);
+      for (var at = place.line; at <= (last?.line ?? place.line); at++) {
+        final line = layout.line(at);
+        for (final (unit, source) in line.sources.indexed) {
+          if (source < range.start || source >= range.end) continue;
+          from = math.min(from, line.columns[unit]);
+          to = math.max(to, _columnAfter(line, unit));
+        }
+      }
+      final cell = grid.cellSize.width;
+      final node = layout.sidewaysKey(line.node);
+      final shown = _placeOf(node) ?? 0;
       final room = grid.textWidth;
-      if (from < shown) {
-        _slide(line.node, from - shown);
-      } else if (to > shown + room) {
-        _slide(line.node, math.min(from - shown, to - shown - room));
+      _pan.stop();
+      if (from * cell < shown) {
+        _slideTo(node, from * cell);
+      } else if (to * cell > shown + room) {
+        _slideTo(node, math.min(from * cell, to * cell - room));
       }
     });
   }
@@ -1337,6 +1366,19 @@ class MdGridViewState extends State<MdGridView>
     });
   }
 
+  /// Whether the next text holds the line at the top ([holdNextText]).
+  var _holdsNext = false;
+
+  /// The next text keeps the line at the top though the view follows its end
+  /// ([MdGridView.followEnd]): it is the reader who opens or folds words on
+  /// the page, and what they pressed stays under the pointer. For a text
+  /// given in this frame's build; one that comes later follows the end
+  /// again.
+  void holdNextText() {
+    _holdsNext = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _holdsNext = false);
+  }
+
   /// To the end once the frame has laid the text out.
   void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!mounted || !_scroll.hasClients) return;
@@ -1427,12 +1469,17 @@ class MdGridViewState extends State<MdGridView>
         old.plain != widget.plain ||
         old.language != widget.language ||
         !listEquals(old.frames, widget.frames)) {
-      if (widget.followEnd && _atEnd) _toEnd();
+      if (_holdsNext) {
+        _grid?.keepTopWhole();
+      } else if (widget.followEnd && _atEnd) {
+        _toEnd();
+      }
+      final was = _doc;
       _doc = _parse();
       // The place carried into the new text ([MdGridView.moved]) is another
       // offset: told, it is where the view opens again.
       if (widget.moved != null && old.text != widget.text) _tellAfterFrame();
-      _sideways = {};
+      _carrySideways(was, moved: old.text != widget.text);
       // A press over the old table would choose cells it no longer has.
       _press = null;
       if (_cells.isNotEmpty) {
@@ -1472,6 +1519,7 @@ class MdGridViewState extends State<MdGridView>
     _clickTimer?.cancel();
     _edge?.cancel();
     _flashing?.dispose();
+    _pan.dispose();
     _focus.dispose();
     _query.dispose();
     _queryFocus.dispose();
@@ -1741,6 +1789,7 @@ class MdGridViewState extends State<MdGridView>
   }
 
   void _down(PointerDownEvent event) {
+    _pan.stop();
     if (widget.chosen == null && !_focus.hasFocus) _focus.requestFocus();
     if (event.kind != PointerDeviceKind.mouse) return;
     // The menu goes at a press anywhere else, as the owner said on
@@ -2530,6 +2579,8 @@ class MdGridViewState extends State<MdGridView>
   /// A wheel turned sideways, or with Shift, over a sideways node scrolls
   /// that node alone.
   void _signal(PointerSignalEvent event) {
+    // A wheel, or fingers put on the trackpad to stop what coasts.
+    _pan.stop();
     if (event is! PointerScrollEvent) return;
     var by = event.scrollDelta.dx;
     if (by == 0 && HardwareKeyboard.instance.isShiftPressed) {
@@ -2544,13 +2595,12 @@ class MdGridViewState extends State<MdGridView>
     );
   }
 
-  /// A trackpad moved more sideways than down over a sideways node.
-  void _pan(PointerPanZoomUpdateEvent event) {
-    final delta = event.panDelta;
-    if (delta.dx.abs() <= delta.dy.abs()) return;
-    final node = _sidewaysAt(event.position);
-    if (node != null) _slide(node, -delta.dx);
-  }
+  void _panStart(PointerPanZoomStartEvent event) => _pan.start(
+    event,
+    _sidewaysAt(event.position),
+    behavior: ScrollConfiguration.of(context),
+    context: context,
+  );
 
   int? _sidewaysAt(Offset global) {
     final grid = _grid;
@@ -2562,17 +2612,69 @@ class MdGridViewState extends State<MdGridView>
   }
 
   void _slide(int node, double by) {
+    if (_placeOf(node) case final at?) _slideTo(node, at + by);
+  }
+
+  /// How far [node], a [MdLayout.sidewaysKey], can be scrolled; null for
+  /// one not sideways, or not counted yet, which is not counted for it.
+  double? _mostOf(int node) {
     final grid = _grid;
-    if (grid == null) return;
-    final most = math.max(0.0, grid.widthOf(node) - grid.textWidth);
-    final from = grid.sidewaysOf(node);
-    final to = (from + by).clamp(0.0, most);
-    if (to == from) return;
-    final key = grid.mdLayout?.sidewaysKey(node) ?? node;
-    setState(() => _sideways = {..._sideways, key: to});
-    // The words under a menu slid away from it as a scroll takes them (the
-    // fourth review of task 86, finding 2).
-    _movedUnderMenus();
+    final layout = grid?.mdLayout;
+    if (grid == null ||
+        layout == null ||
+        !layout.counted(node) ||
+        !layout.sideways(node)) {
+      return null;
+    }
+    return math.max(0, grid.widthOf(node) - grid.textWidth);
+  }
+
+  /// How far [node] is scrolled, by what it was told and not by what is
+  /// drawn: of two steps between two frames the second is counted from the
+  /// first.
+  double? _placeOf(int node) => switch (_mostOf(node)) {
+    final most? => (_sideways[node] ?? 0).clamp(0, most),
+    null => null,
+  };
+
+  /// Scrolls [node] [to], no further than its ends; whether it stands there.
+  bool _slideTo(int node, double to) {
+    final most = _mostOf(node);
+    if (most == null) return false;
+    final place = to.clamp(0.0, most);
+    if (place != _placeOf(node)) {
+      setState(() => _sideways = {..._sideways, node: place});
+      // The words under a menu slid away from it as a scroll takes them (the
+      // fourth review of task 86, finding 2).
+      _movedUnderMenus();
+    }
+    return place == to;
+  }
+
+  /// Takes the sideways scrolls from the text [was] to the same nodes of the
+  /// new one: those of their kind that begin with the same line where it
+  /// went, a table with its header. A table written on, or one with an entry
+  /// come over it, stays where its reader has it; let go at every new text,
+  /// it went back to its start while it was read (task 445).
+  void _carrySideways(MdDoc was, {required bool moved}) {
+    int? now(int node) {
+      if (node >= was.nodes.length) return null;
+      final old = was.nodes[node];
+      final start = moved ? widget.moved?.call(old.start) : null;
+      final found = _doc.nodeFrom(start ?? old.start);
+      if (found == null) return null;
+      final same = _doc.nodes[found];
+      return same.kind == old.kind &&
+              _doc.sourceLines[same.firstLine] == was.sourceLines[old.firstLine]
+          ? found
+          : null;
+    }
+
+    _sideways = {
+      for (final MapEntry(key: node, value: by) in _sideways.entries)
+        ?now(node): by,
+    };
+    _pan.carry(now);
   }
 
   /// The keys of the view. Under the menu's anchor: it takes Esc for
@@ -2749,7 +2851,9 @@ class MdGridViewState extends State<MdGridView>
               : ScrollConfiguration.of(context).copyWith(scrollbars: false),
           viewportBuilder: (context, offset) => Listener(
             onPointerSignal: _signal,
-            onPointerPanZoomUpdate: _pan,
+            onPointerPanZoomStart: _panStart,
+            onPointerPanZoomUpdate: _pan.update,
+            onPointerPanZoomEnd: _pan.end,
             child: _Grid(
               key: _gridKey,
               doc: _doc,
@@ -3073,6 +3177,10 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// entry over it, comes back at the top rather than the words under it.
   int _holdLines;
 
+  /// How far into the line at the top the view stands, in points, when it is
+  /// kept so ([keepTopWhole]).
+  double _holdPart = 0;
+
   /// Whether [_hold] is the place the grid was made with, given without
   /// [_holdLines]: a place at the text's start then is the top, its
   /// [startLines] in sight. A conversation keeps its place so, and one
@@ -3086,6 +3194,15 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     _holdPlaced = false;
     _holdLines = topLines;
     _hold = topSource;
+  }
+
+  /// Keeps what is at the top for the next layout to the point, not to a
+  /// whole line: a view at its end stands between two, and what the reader
+  /// pressed would move ([MdGridViewState.holdNextText]).
+  void keepTopWhole() {
+    if (_hold != null) return;
+    _keepTop();
+    _holdPart = math.max(0, viewTop) % cellSize.height;
   }
 
   /// Lines from [topSource]'s own line up to the line at the top: below
@@ -3363,7 +3480,10 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     }
     _shown = {
       for (final MapEntry(key: node, value: by) in _sideways.entries)
-        if (node < layout.doc.nodes.length && layout.sideways(node))
+        // One not counted yet waits for its count: asked now, its table would
+        // keep its width without its frame's aside, and count all the text
+        // up to it at every entry come.
+        if (layout.counted(node) && layout.sideways(node))
           node: math.min(by, math.max(0.0, widthOf(node) - textWidth)),
     };
   }
@@ -3591,21 +3711,12 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// The width text takes inside the insets.
   double get textWidth => math.max(0, size.width - 2 * side - gutter);
 
-  /// The widest of [node]'s lines.
+  /// The widest of the lines of [node], counted already.
   double widthOf(int node) {
     final layout = _layout;
     if (layout == null) return 0;
     if (layout.doc.language != null) return layout.widest * cellSize.width;
-    var widest = 0;
-    final end = node + 1 < layout.doc.nodes.length
-        ? layout.firstLineOf(node + 1)
-        : layout.lineCount;
-    for (var i = layout.firstLineOf(node); i < end; i++) {
-      final line = layout.line(i);
-      if (line.node != node) break;
-      widest = math.max(widest, line.width);
-    }
-    return widest * cellSize.width;
+    return layout.widthOf(node) * cellSize.width;
   }
 
   /// The line under [local], a point in the view.
@@ -3845,7 +3956,8 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           : math.max(0, layout.lineNear(hold) + _holdLines);
       _holdLines = 0;
       _holdPlaced = false;
-      final target = math.min(line * cellSize.height, most);
+      final target = math.min(line * cellSize.height + _holdPart, most);
+      _holdPart = 0;
       _offset.correctBy(target - _offset.pixels);
     } else if (first && startsAtEnd && _offset.hasPixels) {
       _offset.correctBy(_textEnd.clamp(0.0, most) - _offset.pixels);
@@ -3999,6 +4111,31 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       }
     }
     _numbers = numbers;
+  }
+
+  /// The strip under a table scrolled sideways, how much of it is in sight
+  /// and where: of the owner's three signs that a table goes on past the
+  /// edge, «В. Тонкая полоска под таблицей» (2026-12-23, task 445), between
+  /// none and the edge fading out. In the lower half of the line of its
+  /// bottom frame, at [top], so the table takes no line for it. It is not dragged.
+  void _paintStrip(Canvas canvas, double left, double top, int node) {
+    final whole = widthOf(node);
+    final room = textWidth;
+    if (whole <= room) return;
+    const thick = 4.0;
+    final width = math.max(thick, room * room / whole);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          left + (room - width) * sidewaysOf(node) / (whole - room),
+          top + cellSize.height - thick - 1,
+          width,
+          thick,
+        ),
+        const Radius.circular(thick / 2),
+      ),
+      Paint()..color = _glyphs.paint.strip,
+    );
   }
 
   @override
@@ -4321,6 +4458,11 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           continue;
         }
         canvas.drawParagraph(paragraph, at);
+      }
+      if (_look == MdLook.text &&
+          line.table?.edge == MdTableEdge.bottom &&
+          layout.sideways(line.node)) {
+        _paintStrip(canvas, offset.dx + left, y, line.node);
       }
     }
     if (gutter > 0) {

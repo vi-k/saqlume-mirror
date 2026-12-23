@@ -8405,6 +8405,13 @@
       "count": {"type": "int"}
     }
   },
+  "trackerServiceNotes": "{count, plural, =1{1 service entry} other{{count} service entries}}",
+  "@trackerServiceNotes": {
+    "description": "A row of a tracker task's feed the entries that only say how the work goes (taken, a file put, handed over) are folded into: how many a click opens. After the stage's name and « · » when they belong to one.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
   "trackerGoToReply": "Go to reply",
   "@trackerGoToReply": {
     "description": "The menu item of a comment answered once that scrolls the feed to the reply."
@@ -9569,10 +9576,34 @@
   "@trackerQuestionAnsweredBare": {
     "description": "trackerQuestionAnswered when the note with the answer is gone from the feed."
   },
-  "trackerQuestionWithdrawn": "Withdrawn: {reason}",
-  "@trackerQuestionWithdrawn": {
-    "description": "The last line of a question in a tracker task's feed its session took back, for {reason} in its own words.",
+  "trackerQuestionAnsweredBy": "Closed by session {name} on your words",
+  "@trackerQuestionAnsweredBy": {
+    "description": "Under trackerQuestionAnswered on the open card of a question of a tracker task's feed: session {name} closed it on the owner's words, said in the feed or a console.",
     "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "trackerQuestionAnsweredByQuoting": "Closed by session {name} on your words: “{quote}”",
+  "@trackerQuestionAnsweredByQuoting": {
+    "description": "trackerQuestionAnsweredBy with {quote}, the owner's own words the session closed the question on, so the owner can check what it took them for.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "quote": {"type": "String"}
+    }
+  },
+  "trackerQuestionShort": "Question {number}. {title}",
+  "@trackerQuestionShort": {
+    "description": "The first line of an answered question in a tracker task's feed while its card is folded: its number and the question itself. trackerQuestionAnswered stands under it.",
+    "placeholders": {
+      "number": {"type": "int"},
+      "title": {"type": "String"}
+    }
+  },
+  "trackerQuestionWithdrawn": "Withdrawn by session {name}: {reason}",
+  "@trackerQuestionWithdrawn": {
+    "description": "The last line of a question in a tracker task's feed session {name} took back, for {reason} in its own words.",
+    "placeholders": {
+      "name": {"type": "String"},
       "reason": {"type": "String"}
     }
   },
@@ -10205,6 +10236,34 @@
       "count": {
         "type": "int"
       }
+    }
+  },
+  "trackerNoteReviewCritical": "{count} critical",
+  "@trackerNoteReviewCritical": {
+    "description": "How many of a round's defects are critical, after trackerNoteReviewDefects and a colon.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "trackerNoteReviewImportant": "{count} important",
+  "@trackerNoteReviewImportant": {
+    "description": "How many of a round's defects are important, as trackerNoteReviewCritical.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "trackerNoteReviewMinor": "{count} minor",
+  "@trackerNoteReviewMinor": {
+    "description": "How many of a round's defects are minor, as trackerNoteReviewCritical.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "trackerNoteReviewUnrated": "{count} of no severity",
+  "@trackerNoteReviewUnrated": {
+    "description": "How many of a round's defects were given no severity while others were, as trackerNoteReviewCritical.",
+    "placeholders": {
+      "count": {"type": "int"}
     }
   },
   "trackerNoteReviewNotDefects": "{count, plural, one{{count} not a defect} other{{count} not defects}}",

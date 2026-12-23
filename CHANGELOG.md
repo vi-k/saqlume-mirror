@@ -588,6 +588,13 @@ and this project uses
 
 ### Changed
 
+- **Wide tables keep their words whole.** In the Conversation, a task's feed
+  and Markdown files a table's columns no longer shrink to scraps of words, in
+  any language: a path or a name made of parts is cut after its signs when room
+  runs short, and a table still too wide scrolls sideways under the trackpad,
+  level with your fingers and coasting after them, one axis a gesture. A thin
+  strip under it says how much of it you see and where, and a new entry no
+  longer takes it back to its start.
 - **A task's feed is its history.** What you tell a session in its console no
   longer stands in the feeds of its tasks and epic: the session writes a short
   entry where your words changed something, and is reminded once if it did not.
@@ -596,6 +603,13 @@ and this project uses
   works on the task, the comment field writes to that session and says so; what
   you sent leaves the feed when the session answers it there, and a message you
   change is told to it again. Feeds written before stay as they are.
+- **A task's feed folds its service entries.** A session taking the task,
+  going on to a stage or putting a file no longer fills the feed: one row for
+  each stage says how many such entries there are, and a press opens them at
+  their places. What you decided and what the sessions reported stay in sight.
+  A question you answered shows the question and your answer, and a round of
+  review its count with how grave the defects are; a press opens the rest. It
+  is so in the feeds written before too.
 
 - **One Esc brings back everything still waiting in a Conversation.**
   Decide an offer and the next tab opens immediately. Answer a picker and

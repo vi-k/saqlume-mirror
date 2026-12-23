@@ -91,6 +91,7 @@ void main() {
     VoidCallback? onConsole,
     Future<bool?> Function(PermissionAsk ask, int option)? onAnswerPermission,
     void Function(String path)? onOpenFile,
+    Widget? tabs,
   }) async {
     tester.view
       ..physicalSize = Size(width, height)
@@ -114,6 +115,7 @@ void main() {
       onConsole: onConsole,
       onAnswerPermission: onAnswerPermission,
       onOpenFile: onOpenFile,
+      tabs: tabs,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -3479,6 +3481,49 @@ void main() {
       await stop.panZoomEnd(timeStamp: at += const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    });
+
+    // The tabs hand a gesture to what is under them: task 445's follows the
+    // same table to its end, over the tabs or not.
+    testWidgets('a wide table under the tabs follows the trackpad over '
+        'them, the page still', (tester) async {
+      const tabs = ValueKey('the tabs');
+      final wide = [
+        '| ${[for (var i = 0; i < 40; i++) 'c$i'].join(' | ')} |',
+        '|${List.filled(40, '---').join('|')}|',
+        for (var r = 0; r < 60; r++)
+          '| ${[for (var i = 0; i < 40; i++) 'v$i'].join(' | ')} |',
+      ].join('\n');
+      final said = [
+        entries.first,
+        ConversationEntry(
+          kind: ConversationEntryKind.answer,
+          text: wide,
+          at: DateTime.utc(2026, 11, 12, 11),
+        ),
+      ];
+      await show(
+        tester,
+        said: said,
+        tabs: const SizedBox(key: tabs, width: 200, height: 40),
+      );
+      final position = scrolled(tester)..jumpTo(200);
+      await tester.pump();
+      final render = mdGridUnder(tester, find.byType(MdGridView));
+      final table = render.mdLayout!.line(12).node;
+      expect(render.mdLayout!.sideways(table), isTrue);
+      final over = tester.getCenter(find.byKey(tabs));
+      final pad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      await pad.panZoomStart(over);
+      await pad.panZoomUpdate(over, pan: const Offset(-30, 9));
+      await pad.panZoomUpdate(over, pan: const Offset(-60, 40));
+      await tester.pump();
+      expect(render.sidewaysOf(table), 60);
+      expect(position.pixels, 200);
+      await pad.panZoomEnd();
+      await tester.pumpAndSettle();
+      expect(render.sidewaysOf(table), 60);
+      expect(position.pixels, 200);
     });
 
     testWidgets('the view taken away under the trackpad over the map lets '

@@ -12,6 +12,7 @@ import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdLook;
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../markdown/md_grid_view.dart';
+import '../markdown/md_pan.dart';
 import '../markdown/md_text.dart' show consoleWrap, mdColumns;
 import '../tracker/tracker_answer.dart';
 import '../tracker/tracker_edits.dart';
@@ -434,6 +435,10 @@ class _ConversationOffersState extends State<ConversationOffers> {
   /// The tab higher than its room, scrolled: a press the keys light is
   /// brought into sight with its foot (codex review of task 267, round 2).
   final _scroll = ScrollController();
+
+  /// A sideways gesture over a wide table of a tab's text holds what
+  /// scrolls the tab: the text itself, or, short of room, the tab.
+  final _panLock = MdPanLock();
 
   /// Lights the press at [to] in sight: Enter presses what is seen.
   void _light(int to) {
@@ -1406,6 +1411,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
               links: widget.links,
               autofocus: false,
               chosen: _chosen,
+              panLock: _panLock,
             ),
           );
     final height = lines * cell.height;
@@ -1438,7 +1444,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
           controller: _scroll,
           reverse: true,
           physics: whole > height
-              ? const ClampingScrollPhysics()
+              ? MdPanPhysics(_panLock, parent: const ClampingScrollPhysics())
               : const NeverScrollableScrollPhysics(),
           child: SizedBox(
             height: math.max(height, whole),

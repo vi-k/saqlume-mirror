@@ -37,6 +37,7 @@ import '../shared/entry_pictures.dart';
 import 'tracker_answer.dart';
 import 'tracker_book.dart' show TrackerSpot;
 import 'tracker_edits.dart';
+import 'tracker_folds.dart';
 import 'tracker_grid.dart';
 import 'tracker_image_scale.dart';
 import 'tracker_model.dart';
@@ -121,6 +122,8 @@ class TrackerFeed extends StatefulWidget {
     required this.onRemovePicture,
     this.spot,
     this.onSpot,
+    this.opened = const {},
+    this.onOpened,
     this.numbers,
     this.onOpenFile,
     this.onOpenTask,
@@ -231,6 +234,12 @@ class TrackerFeed extends StatefulWidget {
 
   final TrackerSpot? spot;
   final ValueChanged<TrackerSpot>? onSpot;
+
+  /// The rows of service entries and the short cards that are open
+  /// ([trackerPage]), and a click on one, which opens it or folds it again
+  /// (task 449): kept by the feed's owner, as [spot] is.
+  final Set<TrackerFoldKey> opened;
+  final ValueChanged<TrackerFoldKey>? onOpened;
 
   /// Which `#N` in the feed's words is a link to a task, read by the
   /// page's Markdown: another value draws the same page anew, where it
@@ -423,18 +432,19 @@ class TrackerFeedState extends State<TrackerFeed> {
   @visibleForTesting
   TrackerPage? get page => _page;
 
-  /// Where the words of entry [index] stand on the screen, under its
-  /// pictures' room, from the column of the words to the page's right;
-  /// null while the entry is not laid out. For the tests to point at.
+  /// Where the words of the entry or the row of [place]
+  /// ([TrackerPage.named]) stand on the screen, under its pictures' room,
+  /// from the column of the words to the page's right; null while it is not
+  /// laid out. For the tests to point at.
   @visibleForTesting
-  Rect? wordsOf(int index) {
+  Rect? wordsOf(int place) {
     final page = _page;
     final pitch = _grid.currentState?.linePitch;
     final box = _box.currentContext?.findRenderObject();
     if (page == null || pitch == null || box is! RenderBox || !box.hasSize) {
       return null;
     }
-    final entry = page.entry(index);
+    final entry = page.named(place);
     if (entry == null) return null;
     final span = _spanOf(page, entry.frame);
     if (span == null) return null;
@@ -450,6 +460,10 @@ class TrackerFeedState extends State<TrackerFeed> {
   /// How many lines the pictures at [paths] stand in, [columns] wide.
   int _rowsOf(List<String> paths, int columns) =>
       _layout.rowsOf(paths, columns);
+
+  /// What [TrackerFeed.opened] holds, as one value to tell pages apart by.
+  String get _openedOf =>
+      [for (final (at, text) in widget.opened) '$at $text'].join('\n');
 
   TrackerPage _pageFor(AppLocalizations words) {
     final unfolded = _unfoldedIndices;
@@ -471,6 +485,7 @@ class TrackerFeedState extends State<TrackerFeed> {
       widget.acceptNear.keys.join(','),
       widget.typedShown,
       widget.toSession,
+      _openedOf,
     );
     if (_page case final page? when of == _pageOf) return page;
     _pageOf = of;
@@ -489,6 +504,7 @@ class TrackerFeedState extends State<TrackerFeed> {
       acceptNear: widget.acceptNear.keys.toSet(),
       typedShown: widget.typedShown,
       toSession: widget.toSession,
+      opened: widget.opened,
       stageName: switch (widget.stages) {
         final stages? => (
           key,
@@ -570,8 +586,8 @@ class TrackerFeedState extends State<TrackerFeed> {
   }
 
   /// What a click at [global] takes: the entry a quote names, the replies
-  /// to fold or unfold, a reply to go to.
-  ({int? goTo, int? fold})? _pressAt(Offset global) {
+  /// to fold or unfold, a reply to go to, a row or a card to open.
+  ({int? goTo, int? fold, TrackerFoldKey? open})? _pressAt(Offset global) {
     final page = _page;
     final grid = _grid.currentState;
     final pitch = grid?.linePitch;
@@ -592,13 +608,22 @@ class TrackerFeedState extends State<TrackerFeed> {
     bool inside(({int start, int end})? range) =>
         range != null && source >= range.start && source < range.end;
     if (inside(entry.quote) && entry.quoted != null) {
-      return (goTo: entry.quoted, fold: null);
+      return (goTo: entry.quoted, fold: null, open: null);
     }
-    if (inside(entry.repliesMark)) return (goTo: null, fold: entry.index);
+    if (inside(entry.repliesMark)) {
+      return (goTo: null, fold: entry.index, open: null);
+    }
     for (final line in entry.replyLines) {
       if (inside((start: line.start, end: line.end))) {
-        return (goTo: line.reply, fold: null);
+        return (goTo: line.reply, fold: null, open: null);
       }
+    }
+    // The whole line: right of its last word the caret stands at the end.
+    if (entry.opens case final opens?
+        when widget.onOpened != null &&
+            source >= opens.start &&
+            source <= opens.end) {
+      return (goTo: null, fold: null, open: opens.key);
     }
     return null;
   }
@@ -642,8 +667,12 @@ class TrackerFeedState extends State<TrackerFeed> {
     if (from == null || _farFrom(from, event.position)) return;
     final press = _pressAt(from);
     if (press == null) return;
-    if (press.fold case final index?) {
+    if (press.open case final key?) {
+      _grid.currentState?.holdNextText();
+      widget.onOpened?.call(key);
+    } else if (press.fold case final index?) {
       final key = _keyOf(index);
+      _grid.currentState?.holdNextText();
       setState(() {
         if (!_unfolded.remove(key)) _unfolded.add(key);
       });

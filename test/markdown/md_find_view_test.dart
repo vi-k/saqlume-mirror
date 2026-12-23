@@ -645,6 +645,71 @@ void main() {
     );
   });
 
+  // The review of task 445's design: the cells of a table scrolled sideways
+  // wrap, and only the first letter of a match gone over to the next line
+  // was brought into sight.
+  for (final (side, slid) in [('right', 0.0), ('left', 9000.0)]) {
+    testWidgets('a match over two lines of a cell slides in whole from the '
+        '$side', (tester) async {
+      final filler = [for (var i = 0; i < 12; i++) 'column$i'].join(' | ');
+      const text = 'some words before the found phrase and after it';
+      String row(String filler, String text) =>
+          slid == 0 ? '| $filler | $text |' : '| $text | $filler |';
+      final table =
+          'para\n\n${row(filler, 'text')}\n'
+          '|${List.filled(13, '---').join('|')}|\n'
+          '${row(filler, text)}';
+      await show(tester, table);
+      final layout = render(tester).mdLayout!;
+      final cellAt = table.indexOf(text);
+      final first = layout.placeOf(cellAt)!.line;
+      final node = layout.line(first).node;
+      if (slid > 0) {
+        final pad = TestPointer(1, PointerDeviceKind.trackpad);
+        final over = tester.getTopLeft(find.byType(MdGridView));
+        final at = over + Offset(100, 4.5 * render(tester).cellSize.height);
+        await tester.sendEventToBinding(pad.panZoomStart(at));
+        await tester.sendEventToBinding(
+          pad.panZoomUpdate(at, pan: Offset(-slid, 0)),
+        );
+        await tester.sendEventToBinding(pad.panZoomEnd());
+        await tester.pump();
+        expect(render(tester).sidewaysOf(node), greaterThan(0));
+      }
+      final before = render(tester).sidewaysOf(node);
+      await chord(tester, LogicalKeyboardKey.keyF);
+      // From the last word of the cell's first line to the first of the next.
+      var cut = cellAt;
+      while (table.codeUnitAt(cut + 1) == 0x20 ||
+          layout.placeOf(cut + 1)?.line == first) {
+        cut++;
+      }
+      final word = table.lastIndexOf(' ', cut - 1) + 1;
+      final match = table.substring(word, table.indexOf(' ', cut + 1));
+      expect(match, contains(' '), reason: 'on two lines');
+      await tester.enterText(field, match);
+      for (var frame = 0; frame < 4; frame++) {
+        await tester.pump();
+      }
+      expect(count(tester), '1 of 1');
+      final shown = render(tester);
+      final cell = shown.cellSize.width;
+      final from = shown.sidewaysOf(node);
+      expect(from, isNot(before), reason: 'slid to it');
+      for (var at = word; at < word + match.length; at++) {
+        final place = layout.placeOf(at);
+        if (place == null) continue;
+        final column = layout.line(place.line).columns[place.unit];
+        expect(column * cell, greaterThanOrEqualTo(from - 0.01));
+        expect(
+          (column + 1) * cell,
+          lessThanOrEqualTo(from + shown.textWidth + 0.01),
+          reason: '«${table[at]}» of «$match»',
+        );
+      }
+    });
+  }
+
   testWidgets('a view that does not find leaves ⌘F alone', (tester) async {
     await show(tester, text, findable: false);
     await chord(tester, LogicalKeyboardKey.keyF);

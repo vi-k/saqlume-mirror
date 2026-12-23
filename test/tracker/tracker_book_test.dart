@@ -423,6 +423,25 @@ void main() {
       expect(book.draft(commented), isNull);
     });
 
+    test('what is open in a feed goes with its tab (task 449)', () async {
+      final (controller, _) = await connected();
+      final book = TrackerBook(controller);
+      addTearDown(book.dispose);
+      const row = ('2026-12-23 10:00', 'stage build by a');
+      book
+        ..toggleOpened('a', row)
+        ..toggleOpened('b', row)
+        ..toggleOpened('c', row)
+        ..toggleOpened('c', row);
+      expect(book.opened('a'), {row});
+      expect(book.opened('c'), isEmpty);
+
+      // One read elsewhere keeps it, as it keeps its place.
+      book.keepDraftsOf((_) => false, read: (tab) => tab == 'b');
+      expect(book.opened('a'), isEmpty);
+      expect(book.opened('b'), {row});
+    });
+
     test('a closed tab\'s draft goes to the disk, not away; emptied, it '
         'leaves the disk', () async {
       final store = TrackerDrafts('${dir.path}/tracker-drafts');

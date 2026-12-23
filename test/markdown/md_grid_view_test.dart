@@ -1130,6 +1130,27 @@ void main() {
     expect(ends, [false, true]);
   });
 
+  // The reader opens a row of the tracker's feed there (task 449): it stays
+  // under the pointer, and the next words that come are followed again.
+  testWidgets('a view at its end holds its place through one text when told '
+      'to', (tester) async {
+    await show(tester, paragraphs(100, 'x'), followEnd: true);
+    await tester.pump();
+    final position = scrolled(tester);
+    final end = position.pixels;
+    tester.state<MdGridViewState>(grid).holdNextText();
+    await show(tester, paragraphs(120, 'x'), followEnd: true);
+    await tester.pump();
+    expect(position.pixels, end);
+    expect(position.maxScrollExtent, greaterThan(end));
+
+    tester.state<MdGridViewState>(grid).toEnd();
+    await tester.pump();
+    await show(tester, paragraphs(140, 'x'), followEnd: true);
+    await tester.pump();
+    expect(position.pixels, position.maxScrollExtent);
+  });
+
   // «не показывать кнопку "Перейти вниз" на последних пустых строках»
   // (the owner's task 87): History's room under its agent's state, the
   // feed's under its actions.

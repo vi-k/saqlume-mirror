@@ -230,26 +230,84 @@ void main() {
     expect(between(header, columns[1].textStart, columns[1].textEnd), 'Строк');
   });
 
-  test('a narrow table wraps inside its cells', () {
-    final doc = layout(
-      '| Файл | Строк |\n|---|--:|\n| main.dart | 120 |',
-      columns: 16,
-    );
-    final lines = linesOf(doc);
-    expect(lines.every((line) => line.width <= 16), isTrue);
-    expect(doc.sideways(0), isFalse);
-    final body = lines.where((line) => line.table?.edge == MdTableEdge.body);
-    final first = [
-      for (final line in body)
+  /// What the cells of [column] in the body's rows draw, a string a line.
+  List<String> cellsOf(MdLayout doc, int column) => [
+    for (final line in linesOf(doc))
+      if (line.table?.edge == MdTableEdge.body)
         between(
           line,
-          line.table!.columns[0].textStart,
-          line.table!.columns[0].textEnd,
+          line.table!.columns[column].textStart,
+          line.table!.columns[column].textEnd,
         ).trim(),
-    ].join();
-    expect(first, 'main.dart');
-    expect(body.first.text, endsWith('120 │'));
-    expect(body.skip(1).every((line) => line.continues), isTrue);
+  ];
+
+  group('a narrow table', () {
+    test('wraps inside its cells, its words whole', () {
+      final doc = layout(
+        '| Файл | Строк |\n|---|--:|\n| один достопримечательность | 120 |',
+        columns: 34,
+      );
+      expect(doc.sideways(0), isFalse);
+      expect(linesOf(doc).every((line) => line.width <= 34), isTrue);
+      expect(cellsOf(doc, 0), ['один', 'достопримечательность']);
+      expect(cellsOf(doc, 1), ['120', '']);
+      final body = linesOf(doc)
+          .where((line) => line.table?.edge == MdTableEdge.body);
+      expect(body.skip(1).every((line) => line.continues), isTrue);
+    });
+
+    test('takes from its widest column first, none under its longest word', () {
+      final doc = layout(
+        '| a | b |\n|---|---|\n'
+        '| administration | one two three four five six |',
+        columns: 32,
+      );
+      expect(doc.sideways(0), isFalse);
+      expect(cellsOf(doc, 0).first, 'administration');
+      expect(linesOf(doc).first.width, 32, reason: 'as wide as the view');
+    });
+
+    test('cuts a path after its signs before it scrolls sideways', () {
+      const text =
+          '| Файл | Слово |\n|---|---|\n'
+          '| lib/markdown/md_layout.dart | достопримечательность |';
+      final doc = layout(text, columns: 40);
+      expect(doc.sideways(0), isFalse);
+      expect(cellsOf(doc, 0), ['lib/', 'markdown/md_', 'layout.dart']);
+      expect(cellsOf(doc, 1).first, 'достопримечательность');
+      expect(layout(text, columns: 34).sideways(0), isTrue);
+    });
+
+    test('scrolled sideways, keeps short cells on a line and wraps long text '
+        'at a third of the view', () {
+      final word = 'достопримечательность';
+      final doc = layout(
+        '| a | b | c | d |\n|---|---|---|---|\n'
+        '| $word | $word | по одной | ${'слово за словом ' * 8}|',
+        columns: 60,
+      );
+      expect(doc.sideways(0), isTrue);
+      final columns = linesOf(doc).first.table!.columns;
+      expect(
+        [for (final column in columns) column.textEnd - column.textStart],
+        [word.length, word.length, 8, 20],
+      );
+      expect(cellsOf(doc, 2).first, 'по одной');
+      expect(doc.widthOf(0), linesOf(doc).first.width);
+    });
+
+    // The column was the word's width, and the word could not be seen whole
+    // at any scroll.
+    test('never draws a column wider than the view', () {
+      final doc = layout(
+        '| a | b |\n|---|---|\n| ${'x' * 100} | y |',
+        columns: 40,
+      );
+      expect(doc.sideways(0), isTrue);
+      final column = linesOf(doc).first.table!.columns.first;
+      expect(column.end - column.start + 1, 40);
+      expect(cellsOf(doc, 0).join(), 'x' * 100);
+    });
   });
 
   group('rules between rows', () {
@@ -335,22 +393,19 @@ void main() {
       );
     });
 
-    test('a table scrolled sideways wraps nothing and draws no rule', () {
-      final doc = layout(
-        '| a | b | c |\n|---|---|---|\n| long long long | x | y |\n'
-        '| z | w | v |',
-        columns: 10,
-      );
-      expect(doc.sideways(0), isTrue);
-      final lines = linesOf(doc);
-      expect(
-        lines.where((line) => line.table?.edge == MdTableEdge.rule),
-        hasLength(1),
-      );
-      expect(
-        lines.where((line) => line.table?.edge == MdTableEdge.body),
-        hasLength(2),
-      );
+    test('a table scrolled sideways draws a rule too once a row wraps', () {
+      Iterable<MdScreenLine> rules(String cell) {
+        final doc = layout(
+          '| a | b | c |\n|---|---|---|\n| $cell | x | y |\n| z | w | v |',
+          columns: 10,
+        );
+        expect(doc.sideways(0), isTrue);
+        return linesOf(doc)
+            .where((line) => line.table?.edge == MdTableEdge.rule);
+      }
+
+      expect(rules('long'), hasLength(1));
+      expect(rules('long long'), hasLength(2));
     });
   });
 

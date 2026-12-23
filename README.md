@@ -191,16 +191,20 @@ it or by the lead of its epic. The feed keeps the story of the task, so what
 you tell a session in its console does not stand there: the session writes a
 short entry where your words changed something. Your words themselves lie
 beside the task as you said them, and **Your words** in the bar shows them
-among the entries. While a live session works on the task, the field at the
-bottom writes to that session and says so. What you send stands in the feed as
-sent to the session until it answers there, and then its answer stays. With no
-live session it is a comment, and it reaches the session that takes the task. A
-session of saqlume's that holds a task and was unloaded still holds it: what
-you or another session write in its feed wakes it unseen, in the background,
-and its notes are typed in once its prompt is up; its ▶ opens it. While the
-window is closed nothing wakes it, and on opening the window wakes every such
-session at once. One woken is not woken again until it reads the task it was
-woken for.
+among the entries. What only tells how the work goes, such as a stage taken up
+or a file put, is folded into one row for each stage, «▸ Design · 24 service
+entries»: a press on it opens the entries at their places, and another folds
+them. A question you answered stands as the question and your answer, and a
+press opens its text and options. While a live session works on the task, the
+field at the bottom writes to that session and says so. What you send stands in
+the feed as sent to the session until it answers there, and then its answer
+stays. With no live session it is a comment, and it reaches the session that
+takes the task. A session of saqlume's that holds a task and was unloaded still
+holds it: what you or another session write in its feed wakes it unseen, in the
+background, and its notes are typed in once its prompt is up; its ▶ opens it.
+While the window is closed nothing wakes it, and on opening the window wakes
+every such session at once. One woken is not woken again until it reads the
+task it was woken for.
 
 **Saving the tracker.** The tracker's history stays on your Mac until you give
 it a remote. Make an empty **private** repository for it: the tracker holds
@@ -468,67 +472,68 @@ folder, `briefs/<N>/`, with a fingerprint the reviewer's report begins with.
 The judge's brief holds that report, the reviewer's whole brief, the summary of
 the task and the numbers and titles of the tracker's tasks, and the judge's
 report ends with a table of its verdicts. Both reports go into the task, and
-the result into its feed as «Review, round 2 (codex): 4 defects, 1 not a
-defect», each finding under it with the judge's verdict, the point of the bar,
-its severity and the fate the judge advises. The session hears of the result
-and fixes what is to be fixed; where it decides a fate otherwise than the
-judge, it says why with `post_review`, and the finding shows both. While the
-review goes, the task's tab shows a bar under its stages: who reviews or judges
-and for how long, **Log** and **Stop**. Its row says that the review goes on,
-and the session does not stand as waiting for you. An agent that is not
-installed or not logged in, whose limit is spent, that crashed, gave no answer
-in 90 minutes or wrote a report that does not read, the next one of the list
-stands in for. With nobody left the review waits: it begins again by itself
-when a spent limit resets, and otherwise on your **Try again**, which a banner
-calls you to. Where the bar says nothing of a finding, the app asks you «Is it
-a defect when …?» itself, and the option you press corrects the result. A
-design is reviewed the same way before its gate. Who reviews and who judges a
-stage's `### Who reviews {agents}` section says, a line each, in order:
-`reviewer: codex, claude opus high`, each `<vendor> [model [effort]]`, `-` for
-the program's own model; a reviewer of the author's own vendor is tried last.
-`writes:` in your own file names the folders beside its clone an agent may
-write into, for the tests it runs. A stage may add to the briefs under the
-headings `### Reviewer's brief {brief}` and `### Judge's brief {judge}`; the
-second is the place to name your bar, what counts as a defect in the project.
-Until the result comes, the round stays open: coming back to the stage goes on
-with the same round, and the task leaves the stage forward only on the words
-that accept it, such as "#12 accept review". Nor does it leave, in
-either mode, while the last result has a critical or important defect fixed in
-the task: a round after the fix has to come out clean of such defects, and only
-a minor one is closed by its test. With no round left the session calls you
-with a table of the rounds, and your **Continue** gives one past the limit. If
-the stage's time ran out too, the first **Continue** gives half an hour, the
-second the round. To let the task go with the fix unchecked, write the words
-that accept the stage, such as "#12 accept review": the session does not advise
-it. An acceptance you gave before the defect was found, of the stage or of the
-whole task, does not cover it, nor does leave to skip the stage, and the
-tracker waits for your word again. The time runs while the session holding the
-task is busy, its background jobs included. The app keeps the count, not the
-session: a round past the limit is refused, and the task waits for you on
-review, its card saying the stage used its rounds. When the time runs out, the
-session finishes what it is doing but starts no new round, and the task waits
-for you while it works: **Stop** tells the session to stop and wait, and
-**Continue ▾** gives the stage **One more round** (half an hour more with it
-where the stage has a time limit), **30 more minutes** when its time ran out,
-or counts it **Anew**. The half hour is added to the stage's limit, or, when
-the session finishing what it was doing has already worked past that limit, to
-the time the stage has worked. A notification tells you when a stage's time
-runs out. A session that sees it will not finish within the limits calls you
-itself, and **Continue** lets it go on. Ending a line of your last words in the
-task's feed or the session's console with «continue» (in Russian «продолжай» or
-«продолжи») works as the first item of **Continue ▾**: one more round, 30 more
-minutes, or, when the session called you itself, just going on, as the quiet
-line under **Continue** says. **Anew** is the button's alone, and **Return ▾**
-counts the stage anew too. Accepting a gate and going on past a limit are two
-words. When a session calls you at a gate, they count in either order, even in
-one line («accept trial, continue»). Said before the stage after the gate
-stops, «continue» counts for nothing: a trial you accepted stays accepted when
-the stage after it, one not marked `findings`, is out of rounds, and you say
-«continue» once it stops. Out of rounds, the standard Review lets the task in
-without a stop and begins no round. When a session calls you at a gate,
-**Accept stage** stands beside **Continue**: accepting the stage answers the
-call too. The counts are shown after the current stage in the task's tab and on
-its card, as round 2 of 3 · 40 min of 2 h.
+the result into its feed as «Review, round 2 (codex): 4 defects: 1 important, 3
+minor; 1 not a defect»; a press on it opens each finding with the judge's
+verdict, the point of the bar, its severity and the fate the judge advises. The
+session hears of the result and fixes what is to be fixed; where it decides a
+fate otherwise than the judge, it says why with `post_review`, and the finding
+shows both. While the review goes, the task's tab shows a bar under its stages:
+who reviews or judges and for how long, **Log** and **Stop**. Its row says that
+the review goes on, and the session does not stand as waiting for you. An agent
+that is not installed or not logged in, whose limit is spent, that crashed,
+gave no answer in 90 minutes or wrote a report that does not read, the next one
+of the list stands in for. With nobody left the review waits: it begins again
+by itself when a spent limit resets, and otherwise on your **Try again**, which
+a banner calls you to. Where the bar says nothing of a finding, the app asks
+you «Is it a defect when …?» itself, and the option you press corrects the
+result. A design is reviewed the same way before its gate. Who reviews and who
+judges a stage's `### Who reviews {agents}` section says, a line each, in
+order: `reviewer: codex, claude opus high`, each `<vendor> [model [effort]]`,
+`-` for the program's own model; a reviewer of the author's own vendor is
+tried last. `writes:` in your own file names the folders beside its clone an
+agent may write into, for the tests it runs. A stage may add to the briefs
+under the headings `### Reviewer's brief {brief}` and
+`### Judge's brief {judge}`; the second is the place to name your bar, what
+counts as a defect in the project. Until the result comes, the round stays
+open: coming back to the stage goes on with the same round, and the task leaves
+the stage forward only on the words that accept it, such as "#12 accept
+review". Nor does it leave, in either mode, while the last result has a
+critical or important defect fixed in the task: a round after the fix has to
+come out clean of such defects, and only a minor one is closed by its test.
+With no round left the session calls you with a table of the rounds, and your
+**Continue** gives one past the limit. If the stage's time ran out too, the
+first **Continue** gives half an hour, the second the round. To let the task go
+with the fix unchecked, write the words that accept the stage, such as "#12
+accept review": the session does not advise it. An acceptance you gave before
+the defect was found, of the stage or of the whole task, does not cover it, nor
+does leave to skip the stage, and the tracker waits for your word again. The
+time runs while the session holding the task is busy, its background jobs
+included. The app keeps the count, not the session: a round past the limit is
+refused, and the task waits for you on review, its card saying the stage used
+its rounds. When the time runs out, the session finishes what it is doing but
+starts no new round, and the task waits for you while it works: **Stop** tells
+the session to stop and wait, and **Continue ▾** gives the stage **One more
+round** (half an hour more with it where the stage has a time limit), **30 more
+minutes** when its time ran out, or counts it **Anew**. The half hour is added
+to the stage's limit, or, when the session finishing what it was doing has
+already worked past that limit, to the time the stage has worked. A
+notification tells you when a stage's time runs out. A session that sees it
+will not finish within the limits calls you itself, and **Continue** lets it go
+on. Ending a line of your last words in the task's feed or the session's
+console with «continue» (in Russian «продолжай» or «продолжи») works as the
+first item of **Continue ▾**: one more round, 30 more minutes, or, when the
+session called you itself, just going on, as the quiet line under **Continue**
+says. **Anew** is the button's alone, and **Return ▾** counts the stage anew
+too. Accepting a gate and going on past a limit are two words. When a session
+calls you at a gate, they count in either order, even in one line («accept
+trial, continue»). Said before the stage after the gate stops, «continue»
+counts for nothing: a trial you accepted stays accepted when the stage after
+it, one not marked `findings`, is out of rounds, and you say «continue» once it
+stops. Out of rounds, the standard Review lets the task in without a stop and
+begins no round. When a session calls you at a gate, **Accept stage** stands
+beside **Continue**: accepting the stage answers the call too. The counts are
+shown after the current stage in the task's tab and on its card, as round 2 of
+3 · 40 min of 2 h.
 
 **Your own workflow.** **Tracker workflow** in Settings changes the workflow
 for every project, and **Project workflow…** in the ⋯ of In progress for one

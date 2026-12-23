@@ -17,6 +17,7 @@ import '../markdown/md_ansi.dart';
 import '../markdown/md_doc.dart';
 import '../markdown/md_inline.dart';
 import 'tracker_edits.dart';
+import 'tracker_folds.dart';
 import 'tracker_model.dart';
 import 'tracker_offers.dart';
 import 'tracker_questions.dart';
@@ -24,7 +25,8 @@ import 'tracker_routine_words.dart' show routineWhyWords;
 import 'tracker_search.dart' show trackerArchiveMoment;
 
 /// An entry of a [TrackerPage]: where it stands in the page's text and what
-/// its view puts over it.
+/// its view puts over it; or a row its service notes are folded into
+/// ([fold]), which is no entry and takes nothing but its press.
 final class TrackerPageEntry {
   const TrackerPageEntry({
     required this.index,
@@ -50,10 +52,53 @@ final class TrackerPageEntry {
     this.acceptNear = false,
     this.edit,
     this.editStale = false,
+    this.fold,
+    this.opens,
   });
+
+  /// A row of service notes folded away, standing at entry [index]; the
+  /// notes stand under it once it is open.
+  const TrackerPageEntry.row(
+    TrackerFold this.fold, {
+    required this.index,
+    required this.frame,
+    required this.opens,
+  }) : pictures = const [],
+       pictureRows = 0,
+       canReply = false,
+       canEdit = false,
+       canDelete = false,
+       mine = false,
+       note = false,
+       caption = '',
+       replies = const [],
+       quoted = null,
+       quote = null,
+       repliesMark = null,
+       replyLines = const [],
+       read = false,
+       offer = null,
+       offerOpen = false,
+       offerAdvice = null,
+       question = null,
+       acceptNear = false,
+       edit = null,
+       editStale = false;
 
   /// Its place in the task's entries.
   final int index;
+
+  /// What a [TrackerPageEntry.row] folds; null for an entry.
+  final TrackerFold? fold;
+
+  /// The words a click on which opens or folds it, [start, end] in the
+  /// page's text, and what it is known by while open: a row's, a short
+  /// card's (an answered question, a round's result), the first line of an
+  /// open one. Null for one with nothing to open.
+  final ({int start, int end, TrackerFoldKey key})? opens;
+
+  /// Its place among the feed's places ([TrackerPage.placeOfFrame]).
+  int get place => fold == null ? index : trackerFoldPlace(index);
 
   /// Its frame's place in [TrackerPage.frames].
   final int frame;
@@ -158,15 +203,25 @@ final class TrackerPage {
   int get before => (request == null ? 0 : 1) + (files == null ? 0 : 1);
 
   /// The entry [index] names, the request's for [trackerRequestEntry];
-  /// none past them, or for one not shown.
-  TrackerPageEntry? entry(int index) {
-    if (index == trackerRequestEntry) return request;
-    final shown = _shownTo(index);
-    return shown?.index == index ? shown : null;
+  /// none past them, or for one not shown. Never a row.
+  TrackerPageEntry? entry(int index) => index == trackerRequestEntry
+      ? request
+      : _at(index, (entry) => entry.fold == null);
+
+  /// The row standing at entry [index]; none when the feed has none there.
+  TrackerPageEntry? row(int index) => _at(index, (entry) => entry.fold != null);
+
+  /// What of entry [index] is [wanted]: it and its row share the index.
+  TrackerPageEntry? _at(int index, bool Function(TrackerPageEntry) wanted) {
+    for (var at = _shownTo(index) - 1; at >= 0; at--) {
+      if (entries[at].index != index) return null;
+      if (wanted(entries[at])) return entries[at];
+    }
+    return null;
   }
 
-  /// The last entry shown whose place is [index] or before it.
-  TrackerPageEntry? _shownTo(int index) {
+  /// How many of [entries] stand at entry [index] or before it.
+  int _shownTo(int index) {
     var from = 0, to = entries.length;
     while (from < to) {
       final middle = (from + to) >> 1;
@@ -176,7 +231,7 @@ final class TrackerPage {
         to = middle;
       }
     }
-    return from == 0 ? null : entries[from - 1];
+    return from;
   }
 
   /// The entry frame [frame] is of; none for the files': under them the
@@ -192,33 +247,48 @@ final class TrackerPage {
 
   /// The place among the entries [frame] stands at, as a reading spot
   /// keeps it: [trackerRequestEntry] for the request's,
-  /// [trackerFilesEntry] for the files', the entry's index for an entry's.
+  /// [trackerFilesEntry] for the files', the entry's index for an entry's,
+  /// [trackerFoldPlace] for a row's.
   int placeOfFrame(int frame) {
     if (request?.frame == frame) return trackerRequestEntry;
     if (files?.frame == frame) return trackerFilesEntry;
-    return entryOfFrame(frame)?.index ?? count;
+    return entryOfFrame(frame)?.place ?? count;
   }
 
   /// The frame of the place [place] names, as [placeOfFrame] gives it: the
   /// request's and the files' by their own, whatever stands before them now,
   /// a file come or gone moving no spot (codex review of task 115,
-  /// finding 5); the nearest entry shown before it for one not shown (task
-  /// 447); the first frame for one the page has no more.
-  int frameOfPlace(int place) => switch (place) {
-    trackerRequestEntry => request?.frame ?? 0,
-    trackerFilesEntry => files?.frame ?? request?.frame ?? 0,
-    _ =>
-      place >= 0 && place < count
-          ? _shownTo(place)?.frame ?? files?.frame ?? request?.frame ?? 0
-          : 0,
+  /// finding 5); the nearest entry or row shown before it for one not shown
+  /// (tasks 447 and 449); the first frame for one the page has no more.
+  int frameOfPlace(int place) {
+    if (place == trackerRequestEntry) return request?.frame ?? 0;
+    final first = files?.frame ?? request?.frame ?? 0;
+    if (place == trackerFilesEntry) return first;
+    if (named(place) case final named?) return named.frame;
+    // A row's place says its entry the same way back.
+    final index = place >= 0 ? place : trackerFoldPlace(place);
+    if (index >= count) return 0;
+    final before = _shownTo(index);
+    return before == 0 ? first : entries[before - 1].frame;
+  }
+
+  /// The entry or the row of [place], as [placeOfFrame] gives it, the
+  /// request's among them; none for one not shown and for the files'.
+  TrackerPageEntry? named(int place) => switch (place) {
+    trackerFilesEntry => null,
+    >= trackerRequestEntry => entry(place),
+    _ => row(trackerFoldPlace(place)),
   };
 
   /// The source offset [offset] into the place [place]: no further than its
-  /// frame; the end of the frame before it for an entry not shown.
+  /// frame; the end of the frame before it for an entry or a row not shown.
   int sourceOf(int place, int offset) {
     final frame = frameOfPlace(place);
     final start = frames[frame].start, end = endOf(frame);
-    final gone = place >= 0 && entry(place) == null;
+    final gone =
+        place != trackerRequestEntry &&
+        place != trackerFilesEntry &&
+        named(place) == null;
     return gone ? end : (start + offset).clamp(start, end);
   }
 
@@ -251,6 +321,10 @@ const trackerRequestEntry = -1;
 /// places ([TrackerPage.placeOfFrame]): no entry, but a reading spot may
 /// stand on them.
 const trackerFilesEntry = -2;
+
+/// The place of the row standing at entry [index] among a feed's places,
+/// under the request's and the files'; and of such a place, its entry.
+int trackerFoldPlace(int index) => -3 - index;
 
 /// The writer a reply's quote names the request by: its head is
 /// `> request` ([trackerRequestQuote]).
@@ -356,6 +430,11 @@ const trackerPictureFill = '⠀';
 /// left out unless [typedShown], but for one of [acceptNear]: «Accept» needs
 /// the words it stands under. A comment sent to the session at work says so
 /// while there is one to answer it ([toSession], task 447).
+///
+/// The notes that only say how the work goes are folded into a row for each
+/// stay on a stage, and an answered question and a round's result stand
+/// short ([trackerFoldsOf], task 449): but for those [opened] names, by the
+/// entry a row or a card stands at.
 TrackerPage trackerPage(
   TrackerTask task, {
   required AppLocalizations words,
@@ -371,6 +450,7 @@ TrackerPage trackerPage(
   Set<int> acceptNear = const {},
   bool typedShown = false,
   bool toSession = false,
+  Set<TrackerFoldKey> opened = const {},
 }) {
   bool shows(int index) =>
       index < 0 ||
@@ -383,8 +463,13 @@ TrackerPage trackerPage(
   final decisions = trackerOfferDecisionsOf(task);
   // How the sessions' questions ended, by question (task 267).
   final ends = trackerQuestionEndsOf(task);
+  final folds = trackerFoldsOf(task);
   // How the sessions' edits of a periodic task ended, by edit (task 334).
   final editEnds = trackerEditEndsOf(task);
+  String? endedAt(int question) => switch (folds.ended[question]) {
+    final at? => when(at),
+    null => null,
+  };
   final text = StringBuffer();
   final frames = <MdFrame>[];
   final entries = <TrackerPageEntry>[];
@@ -422,6 +507,12 @@ TrackerPage trackerPage(
         ? null
         : trackerQuestionStateOf(task.item, question.number, ends);
     final asks = open && (questionState?.waits ?? false);
+    // What stands short till it is opened (task 449).
+    final folding =
+        questionState == TrackerOfferState.answered ||
+        (note && _reviewFolds(entry.text));
+    final foldKey = trackerFoldKey(entry);
+    final unfoldedCard = folding && opened.contains(foldKey);
     // A session's edit of a periodic task, a card as an offer is, its
     // presses over its last line while it waits (task 334).
     final routineEdit = note ? trackerRoutineEditOf(entry.text) : null;
@@ -563,19 +654,27 @@ TrackerPage trackerPage(
                   ).lines
                 : 0,
           )
+        : question != null && folding && !unfoldedCard
+        ? _questionShort(
+            words,
+            question,
+            ends[question.number],
+            at: endedAt(question.number),
+          )
         : question != null
         ? _questionBody(
             words,
             question,
             questionState!,
             ends[question.number],
+            at: endedAt(question.number),
             stageName: stageName,
             answerLines: asks
                 ? trackerQuestionPresses(question, columns - MdFrame.lead).lines
                 : 0,
           )
         : null;
-    final body = hint
+    var body = hint
         ? _plain(words.todoTrackerRequestHint)
         : edited != null
         ? edited.text
@@ -610,8 +709,33 @@ TrackerPage trackerPage(
         : verdict != null
         ? _plain(shown)
         : conversationLinesBroken(_goneFilesPlain(words, shown, task.files));
+    // A finding and a question are the session's words to the owner, though
+    // the tracker writes them down as its notes: drawn as a session's, or
+    // what waits for the owner is the dimmest of the feed (task 267). A
+    // stage's outcome is the session's too (task 449).
+    final says =
+        offer != null ||
+        question != null ||
+        routineEdit != null ||
+        (note && _outcome.hasMatch(entry.text.trim()));
+    if (folding && question == null) {
+      final head = body.split('\n').first.trimRight();
+      body = unfoldedCard ? '$_unfoldedSign $body' : '$_foldedSign $head';
+    } else if (folds.of.containsKey(index) && !says) {
+      // An item under its row.
+      body = '· $body';
+    }
+    ({int start, int end, TrackerFoldKey key})? opens;
     if (body.isNotEmpty) {
       if (quoteAt != null) text.write('\n\n');
+      if (folding) {
+        final head = unfoldedCard ? body.split('\n').first.trimRight() : body;
+        opens = (
+          start: text.length,
+          end: text.length + head.length,
+          key: foldKey,
+        );
+      }
       if (hint) {
         spans.add((
           start: text.length,
@@ -674,10 +798,6 @@ TrackerPage trackerPage(
       }
     }
 
-    // A finding and a question are the session's words to the owner, though
-    // the tracker writes them down as its notes: drawn as a session's, or
-    // what waits for the owner is the dimmest of the feed (task 267).
-    final says = offer != null || question != null || routineEdit != null;
     frames.add(
       MdFrame(
         start: start,
@@ -737,12 +857,44 @@ TrackerPage trackerPage(
       acceptNear: near && body.isNotEmpty,
       edit: editOpen ? routineEdit : null,
       editStale: editStale,
+      opens: opens,
     );
     if (asked) {
       requestEntry = made;
     } else {
       entries.add(made);
     }
+  }
+
+  // The row of [fold]: the stage's name, and how many notes a click opens.
+  void addRow(TrackerFold fold) {
+    if (frames.isNotEmpty) text.write('\n\n');
+    final start = text.length;
+    final stage = fold.stage;
+    final said = [
+      if (stage != null) stageName?.call(stage) ?? stage,
+      if (fold.count > 0) words.trackerServiceNotes(fold.count),
+    ].join(' · ');
+    final sign = opened.contains(fold.key) ? _unfoldedSign : _foldedSign;
+    text.write(fold.count > 0 ? '$sign ${_plain(said)}' : _plain(said));
+    frames.add(
+      MdFrame(
+        start: start,
+        mark: trackerSignOf('note'),
+        ink: trackerInkOf('note'),
+        aside: '${when(fold.at)} ',
+      ),
+    );
+    entries.add(
+      TrackerPageEntry.row(
+        fold,
+        index: fold.index,
+        frame: frames.length - 1,
+        opens: fold.count > 0
+            ? (start: start, end: text.length, key: fold.key)
+            : null,
+      ),
+    );
   }
 
   if (request != null) {
@@ -760,7 +912,20 @@ TrackerPage trackerPage(
     filesFrame = (frame: frames.length - 1, rows: fileRows);
   }
   for (final (index, entry) in task.entries.indexed) {
-    if (shows(index)) add(index, entry);
+    // Its card says it.
+    if (folds.told.contains(index)) continue;
+    final row = folds.rows[index];
+    if (row != null && row.stage == null) addRow(row);
+    final folded = folds.of[index];
+    final hidden = folded != null && !opened.contains(folded.key);
+    // A session's step onto a stage is the stage's row; the owner's return
+    // to one stands over it.
+    final step =
+        entry.author == 'note' &&
+        row != null &&
+        trackerNoteStage(entry.text) != null;
+    if (shows(index) && !hidden && !step) add(index, entry);
+    if (row != null && row.stage != null) addRow(row);
   }
   return TrackerPage(
     text: '$text',
@@ -771,6 +936,9 @@ TrackerPage trackerPage(
     files: filesFrame,
   );
 }
+
+/// What a row or a card that a click opens starts with, folded and open.
+const _foldedSign = '▸', _unfoldedSign = '▾';
 
 final _fence = RegExp(r'^ {0,3}(```|~~~)', multiLine: true);
 
@@ -921,6 +1089,92 @@ String trackerGist(AppLocalizations words, TrackerEntry reply) {
   final line = said.split('\n').first.trim();
   return line == said ? line : '$line…';
 }
+
+/// Where the feed has a service entry (task 449): folded into the row of its
+/// stage, that row itself, or on show.
+enum TrackerNotePart { service, stage, shown }
+
+/// The part of the feed the helper's note [text] is of. A step of the work
+/// that decides nothing is [TrackerNotePart.service]; what the owner did, or
+/// a session on their words, is on show, and so is all that turns the work,
+/// a picture put into the folder, and a note this build does not know.
+///
+/// `feed` of each sample in `protocol/fixtures/tracker-notes.json` says the
+/// same: a new note of the helper chooses its part there.
+TrackerNotePart trackerNotePart(String text) {
+  final said = text.trim();
+  if (trackerNoteStage(said) != null) return TrackerNotePart.stage;
+  if (trackerPutFile(said) case final put?) {
+    return trackerIsPicture(put.file)
+        ? TrackerNotePart.shown
+        : TrackerNotePart.service;
+  }
+  if (trackerQuestionEndOf(said) case (question: _, :final end)?) {
+    return end is TrackerQuestionAnswered
+        ? TrackerNotePart.shown
+        : TrackerNotePart.service;
+  }
+  return _isServiceNote(said) ? TrackerNotePart.service : TrackerNotePart.shown;
+}
+
+/// The key of the stage the note [text] says a session moved the item onto,
+/// `stage <key> by <session>`; null for any other note.
+String? trackerNoteStage(String text) => _stageBy.firstMatch(text.trim())?[1];
+
+/// The key of the stage the note [text] says the owner returned the item to;
+/// null for any other note.
+String? trackerNoteReturned(String text) =>
+    _stageReturned.firstMatch(text.trim())?[1];
+
+/// Whether [said] is a step of the work alone, [trackerNotePart]'s stages,
+/// files and ends of questions aside.
+bool _isServiceNote(String said) {
+  // On the owner's words, or by the owner: theirs, whatever the step.
+  if (_addedOnTheOwnersWord.hasMatch(said) ||
+      _reviewAskedOnWord.hasMatch(said) ||
+      said == 'released by owner') {
+    return false;
+  }
+  if (_intoRelease.firstMatch(said) ?? _outOfRelease.firstMatch(said)
+      case final m?) {
+    return m[2] != 'owner';
+  }
+  if (_reviewWaits.firstMatch(said) case final m?) return m[2] != null;
+  if (_sessionNote.firstMatch(said) case final m?) {
+    return switch (m[1]) {
+      'taken' || 'led' || 'released' || 'added' => true,
+      // With a reason after the name, it calls the owner.
+      'ready for review' => !_callsYou.hasMatch(said),
+      _ => false,
+    };
+  }
+  if (said == 'next by saqlume' || said == 'next taken off: started') {
+    return true;
+  }
+  return _serviceNotes.any((note) => note.hasMatch(said));
+}
+
+final _serviceNotes = [
+  _addedFrom,
+  _atGate,
+  _atGateWith,
+  _reviewWithdrawn,
+  _reviewWithdrawnForRework,
+  _gatePassed,
+  _roundBegun,
+  _gateFiles,
+  _briefGiven,
+  _judgeBriefGiven,
+  _reviewGoes,
+  _reviewOut,
+  _reviewAskedWhy,
+  _movedInto,
+  _movedOut,
+  _movedBetween,
+  _releaseTask,
+  _nextTakenOff,
+  _waitedClosed,
+];
 
 /// What a service entry says, in the window's words when the helper wrote
 /// one it knows: the file keeps the English word of its format. A text is
@@ -1813,6 +2067,13 @@ final _escapedBriefLink = RegExp(
   multiLine: true,
 );
 
+/// Whether the note [text] is a round's result with more to say than its
+/// first line, which the feed shows alone till it is opened (task 449).
+bool _reviewFolds(String text) {
+  final lines = text.replaceAll('\r', '').trim().split('\n');
+  return lines.length > 1 && _reviewHead.hasMatch(lines.first.trimRight());
+}
+
 /// What a note of a round's result says (task 269), in [words]: a line
 /// with what the findings came to, the models under it, and the findings
 /// one a line, each with its verdict, the point of the bar that decided
@@ -1826,6 +2087,7 @@ String? _reviewNoted(AppLocalizations words, String said) {
   final head = _reviewHead.firstMatch(lines.first.trimRight());
   if (head == null) return null;
   var defects = 0, notDefects = 0, unconfirmed = 0;
+  var critical = 0, important = 0, minor = 0;
   String? models;
   String? brief, judge;
   final findings = <String>[];
@@ -1863,6 +2125,14 @@ String? _reviewNoted(AppLocalizations words, String said) {
     switch (m[1]!) {
       case 'defect':
         defects++;
+        switch (m[4]) {
+          case 'critical' || 'P1':
+            critical++;
+          case 'important' || 'P2':
+            important++;
+          case 'minor' || 'Minor':
+            minor++;
+        }
       case 'not_defect':
         notDefects++;
       case 'unconfirmed':
@@ -1908,14 +2178,26 @@ String? _reviewNoted(AppLocalizations words, String said) {
           '  \n  ${words.trackerNoteFindingOtherwise(fate, task, why)}';
     }
   }
+  // How grave the defects are, the ones of no severity, from before task
+  // 322, by themselves; none of any, and their count alone is said.
+  final rated = critical + important + minor;
+  final graves = [
+    if (critical > 0) words.trackerNoteReviewCritical(critical),
+    if (important > 0) words.trackerNoteReviewImportant(important),
+    if (minor > 0) words.trackerNoteReviewMinor(minor),
+    if (defects > rated) words.trackerNoteReviewUnrated(defects - rated),
+  ].join(', ');
   final counts = [
-    if (defects > 0) words.trackerNoteReviewDefects(defects),
+    if (defects > 0)
+      rated == 0
+          ? words.trackerNoteReviewDefects(defects)
+          : '${words.trackerNoteReviewDefects(defects)}: $graves',
     if (notDefects > 0) words.trackerNoteReviewNotDefects(notDefects),
     if (unconfirmed > 0) words.trackerNoteReviewUnconfirmed(unconfirmed),
   ];
   final found = counts.isEmpty
       ? words.trackerNoteReviewNone
-      : counts.join(', ');
+      : counts.join(rated == 0 ? ', ' : '; ');
   final round = int.parse(head[2]!);
   final reviewer = head[5]!;
   final title = head[1] != null
@@ -2311,16 +2593,58 @@ const _consoleGreen = 2;
   return (text: out.toString(), spans: spans);
 }
 
+/// What the owner answered a question, bold, and when, [at], as both forms
+/// of its card end.
+void _writeAnswer(
+  AppLocalizations words,
+  TrackerQuestionEnd? end,
+  String? at,
+  StringBuffer out,
+  List<({int start, int end, int ink})> spans,
+) {
+  final said = switch (end) {
+    TrackerQuestionAnswered(:final answer) when answer.isNotEmpty =>
+      words.trackerQuestionAnswered(answer),
+    _ => words.trackerQuestionAnsweredBare,
+  };
+  out.write('\n\n');
+  final start = out.length;
+  out.write(conversationLinesBroken(_plain(said)));
+  spans.add((start: start, end: out.length, ink: MdInk.bold));
+  if (at != null) out.write(' · $at');
+}
+
+/// The page's words for the answered [question] till its card is opened
+/// (task 449): the question and what the owner answered, whole, however
+/// long, for the words are theirs.
+({String text, List<({int start, int end, int ink})> spans}) _questionShort(
+  AppLocalizations words,
+  TrackerQuestion question,
+  TrackerQuestionEnd? end, {
+  required String? at,
+}) {
+  final out = StringBuffer(
+    '$_foldedSign '
+    '${_plain(words.trackerQuestionShort(question.number, question.title))}',
+  );
+  final spans = <({int start, int end, int ink})>[];
+  _writeAnswer(words, end, at, out, spans);
+  return (text: out.toString(), spans: spans);
+}
+
 /// The page's words for [question], a session's question to the owner (task
 /// 267), as a card: who asks, and whether it may be left, quieter, the
 /// question in bold, the session's text, and last [answerLines] blank lines
-/// for the feed to put the answers over while it waits, or how it ended:
-/// the owner's answer in the accent, any other end quieter.
+/// for the feed to put the answers over while it waits, or how it ended,
+/// [at] when: the owner's answer in bold, and which session closed it on
+/// which words of theirs; any other end quieter. The note of the end is not
+/// shown, so the card says all it does (task 449).
 ({String text, List<({int start, int end, int ink})> spans}) _questionBody(
   AppLocalizations words,
   TrackerQuestion question,
   TrackerOfferState state,
   TrackerQuestionEnd? end, {
+  required String? at,
   required String? Function(String key)? stageName,
   required int answerLines,
 }) {
@@ -2332,6 +2656,8 @@ const _consoleGreen = 2;
     spans.add((start: at, end: out.length, ink: ink));
   }
 
+  final answered = state == TrackerOfferState.answered;
+  if (answered) out.write('$_unfoldedSign ');
   final heading = words.trackerQuestionHeading(question.number, question.by);
   inked(
     _plain(
@@ -2365,16 +2691,27 @@ const _consoleGreen = 2;
     }
     return (text: out.toString(), spans: spans);
   }
+  if (answered) {
+    _writeAnswer(words, end, at, out, spans);
+    if (end case TrackerQuestionAnswered(by: final by?, :final quote)) {
+      out.write('\n\n');
+      inked(
+        conversationLinesBroken(
+          _plain(
+            quote == null
+                ? words.trackerQuestionAnsweredBy(by)
+                : words.trackerQuestionAnsweredByQuoting(by, quote),
+          ),
+        ),
+        MdInk.quiet,
+      );
+    }
+    return (text: out.toString(), spans: spans);
+  }
   final said = switch (state) {
-    TrackerOfferState.answered => switch (end) {
-      TrackerQuestionAnswered(:final answer) when answer.isNotEmpty =>
-        words.trackerQuestionAnswered(answer),
-      _ => words.trackerQuestionAnsweredBare,
-    },
     TrackerOfferState.withdrawn => switch (end) {
-      TrackerQuestionWithdrawn(:final reason) => words.trackerQuestionWithdrawn(
-        reason,
-      ),
+      TrackerQuestionWithdrawn(:final by, :final reason) =>
+        words.trackerQuestionWithdrawn(by, reason),
       _ => words.trackerQuestionWithdrawnBare,
     },
     _ => switch (end) {
@@ -2386,8 +2723,8 @@ const _consoleGreen = 2;
   };
   out.write('\n\n');
   inked(
-    conversationLinesBroken(_plain(said)),
-    state == TrackerOfferState.answered ? MdInk.accent : MdInk.quiet,
+    conversationLinesBroken(_plain(at == null ? said : '$said · $at')),
+    MdInk.quiet,
   );
   return (text: out.toString(), spans: spans);
 }

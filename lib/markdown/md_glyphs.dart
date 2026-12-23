@@ -228,6 +228,12 @@ final class MdPaint {
     _ => frameInks?.saidGround ?? this.ground,
   };
 
+  /// The strip under a table scrolled sideways.
+  late final strip =
+      (brightness == Brightness.dark ? Colors.white : Colors.black).withValues(
+        alpha: 0.35,
+      );
+
   /// What a lit line is lit with at its brightest ([RenderMdGrid.flash]):
   /// the console's bright yellow, a highlighter's, half through on the
   /// light ground and a third on the dark. The window's green was lost

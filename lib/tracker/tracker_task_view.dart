@@ -3336,6 +3336,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 pictures: _sizes,
                 spot: widget.book.spot(_tab),
                 onSpot: (spot) => widget.book.keepSpot(_tab, spot),
+                opened: widget.book.opened(_tab),
+                onOpened: (key) =>
+                    setState(() => widget.book.toggleOpened(_tab, key)),
                 numbers: switch (widget.book.list(widget.project)) {
                   final list? => trackerKnownNumbers(
                     list,

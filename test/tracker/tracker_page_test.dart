@@ -8,6 +8,7 @@ import 'package:saqlume/markdown/md_ansi.dart';
 import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/markdown/md_inline.dart';
 import 'package:saqlume/markdown/md_layout.dart';
+import 'package:saqlume/tracker/tracker_folds.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_page.dart';
 
@@ -65,6 +66,7 @@ void main() {
     int columns = 40,
     int rows = 3,
     Set<int> unfolded = const {},
+    bool opened = false,
   }) => trackerPage(
     of,
     words: words,
@@ -72,6 +74,8 @@ void main() {
     pictureRows: (_, _) => rows,
     when: (at) => at.substring(11),
     unfolded: unfolded,
+    // Every row and card open: what the entries themselves say.
+    opened: {if (opened) ...of.entries.map(trackerFoldKey)},
   );
 
   List<String> drawn(TrackerPage page, {int columns = 40}) {
@@ -252,6 +256,240 @@ void main() {
     expect(feed(ru, task([said('owner', plain)])), contains(plain));
   });
 
+  group('the service notes fold (task 449)', () {
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    const asked = 'question 1 by a: Which?\noption: A\noption: B\n\nPick one.';
+    TrackerPage made(
+      TrackerTask of, {
+      AppLocalizations? inWords,
+      Set<int> open = const {},
+      String? request,
+      bool typed = false,
+    }) => trackerPage(
+      of,
+      words: inWords ?? words,
+      columns: 80,
+      pictureRows: (_, _) => 0,
+      when: (at) => at.substring(11),
+      stageName: (key) => key == 'build' ? 'Build' : null,
+      request: request,
+      typedShown: typed,
+      opened: {for (final at in open) trackerFoldKey(of.entries[at])},
+    );
+    List<String> frames(TrackerPage page) => [
+      for (final (at, frame) in page.frames.indexed)
+        page.text.substring(frame.start, page.endOf(at)),
+    ];
+
+    final feed = task(
+      [
+        said('note', 'taken by a'),
+        said('note', 'file r.md by a', at: '15:11'),
+        said('session a', 'Read it.', at: '15:12'),
+        said('note', 'stage build by a', at: '15:13'),
+        said('note', 'file p.md by a', at: '15:14'),
+        said('session a', 'Half.', at: '15:15'),
+        said('note', 'ready for review by a', at: '15:16'),
+        said('note', 'returned to stage build by owner', at: '15:17'),
+        said('note', 'stage gone by a', at: '15:18'),
+      ],
+      files: ['p.md', 'r.md'],
+    );
+
+    test('into a row for a stay on a stage, one for a run before it', () {
+      final page = made(feed);
+      expect(frames(page), [
+        '▸ 2 service entries',
+        'Read it.',
+        '▸ Build · 2 service entries',
+        'Half.',
+        'the owner returned it to stage “Build”',
+        'Build',
+        'gone',
+      ]);
+      expect(page.frames.first.aside, '15:10 ');
+      expect(page.frames[2].aside, '15:13 ');
+      expect(page.frames[2].mark, trackerSignOf('note'));
+      // A row takes nothing but its press, and one with none no press.
+      final row = page.row(3)!;
+      expect([row.canReply, row.canEdit, row.canDelete], [false, false, false]);
+      expect(row.opens, isNotNull);
+      expect(page.row(7)!.opens, isNull);
+      expect(frames(made(feed, inWords: ru)), [
+        '▸ 2 служебные записи',
+        'Read it.',
+        '▸ Build · 2 служебные записи',
+        'Half.',
+        ru.trackerNoteReturnedToStage('Build'),
+        'Build',
+        'gone',
+      ]);
+    });
+
+    test('and stand where they were once a row is open', () {
+      expect(frames(made(feed, open: {3})), [
+        '▸ 2 service entries',
+        'Read it.',
+        '▾ Build · 2 service entries',
+        '· session a put the file [p.md](p.md)',
+        'Half.',
+        startsWith('· session a handed'),
+        startsWith('the owner returned'),
+        'Build',
+        'gone',
+      ]);
+      // Its note is as it was: deleted from the feed still.
+      expect(made(feed, open: {3}).entry(4)!.canDelete, isTrue);
+    });
+
+    test('a place names a row or an entry, though both stand at one', () {
+      final page = made(feed, open: {0}, request: 'Do it');
+      final row = page.row(0)!, entry = page.entry(0)!;
+      expect(row.frame + 1, entry.frame);
+      expect(page.placeOfFrame(row.frame), -3);
+      expect(page.placeOfFrame(entry.frame), 0);
+      expect(page.frameOfPlace(-3), row.frame);
+      expect(page.frameOfPlace(0), entry.frame);
+      // The owner's return, and the row under it.
+      expect(page.entry(7)!.frame + 1, page.row(7)!.frame);
+      expect(page.frameOfPlace(-10), page.row(7)!.frame);
+
+      // At the top as rows open and fold: the same words, and for a note
+      // folded away the end of what is shown before it.
+      final folded = made(feed, request: 'Do it');
+      final at = page.frames[page.row(3)!.frame].start + 3;
+      final there = page.sourceOn(folded, at);
+      expect(there, folded.frames[folded.row(3)!.frame].start + 3);
+      expect(folded.sourceOn(page, there), at);
+      final gone = page.frames[page.entry(1)!.frame].start + 3;
+      expect(page.sourceOn(folded, gone), folded.endOf(folded.row(0)!.frame));
+      expect(folded.entry(1), isNull);
+    });
+
+    test("a stage's outcome is the session's words", () {
+      final page = made(
+        task([said('note', 'outcome of stage build by a: It works.')]),
+      );
+      expect(page.frames.single.mark, trackerSessionSign);
+      expect(page.frames.single.ink, 0);
+      expect(page.text, contains('It works.'));
+    });
+
+    test('an answered question is the question and the answer', () {
+      final of = task([
+        said('note', asked),
+        said(
+          'note',
+          'question 1 answered by the owner in words:\nA, *but*\nlater',
+          at: '16:20',
+        ),
+      ]);
+      final page = made(of);
+      expect(
+        page.text,
+        '▸ Question 1. Which?\n\nAnswer: A, \\*but\\*  \nlater · 16:20',
+      );
+      expect(page.frames.single.spans.single.ink, MdInk.bold);
+      // All its words open it.
+      expect(page.entries.single.opens!.start, 0);
+      expect(page.entries.single.opens!.end, page.text.length);
+
+      final open = made(of, open: {0});
+      expect(open.text, startsWith('▾ Question 1 from a  \n**Which?**'));
+      expect(open.text, contains('Pick one.'));
+      expect(open.text, endsWith('later · 16:20'));
+      // Its first line folds it, the rest is read and copied.
+      expect(open.entries.single.opens!.end, '▾ Question 1 from a'.length);
+    });
+
+    test('one closed by a session says so once open', () {
+      final of = task([
+        said('note', asked),
+        said(
+          'note',
+          "question 1 answered by b on the owner's word: A\nthe first",
+          at: '16:20',
+        ),
+      ]);
+      expect(made(of).text, endsWith('Answer: A · 16:20'));
+      expect(
+        made(of, open: {0}).text,
+        endsWith(
+          'Answer: A · 16:20\n\n'
+          'Closed by session b on your words: “the first”',
+        ),
+      );
+    });
+
+    test('one withdrawn is in its row, saying who took it back and when', () {
+      final of = task([
+        said('note', 'stage build by a'),
+        said('note', asked),
+        said('note', 'question 1 withdrawn by b: no need', at: '16:20'),
+      ]);
+      expect(frames(made(of)), ['▸ Build · 1 service entry']);
+      final open = made(of, open: {0});
+      expect(open.frames, hasLength(2));
+      expect(open.text, contains('Question 1 from a  \n**Which?**'));
+      expect(open.text, endsWith('Withdrawn by session b: no need · 16:20'));
+    });
+
+    group("a round's result is its count", () {
+      const head = 'findings of round 2 at stage review by a: codex';
+      String first(List<String> findings, {AppLocalizations? inWords}) => made(
+        task([
+          said('note', [head, 'models: reviewer m', ...findings].join('\n')),
+        ]),
+        inWords: inWords,
+      ).text;
+
+      test('with how grave its defects are', () {
+        const findings = [
+          '- defect - fix important: One',
+          '- defect - fix minor: Two',
+          '- defect - fix minor: Three',
+          '- not_defect Н1 none: Four',
+        ];
+        expect(
+          first(findings),
+          '▸ Review, round 2 (codex): 3 defects: 1 important, 2 minor; '
+          '1 not a defect',
+        );
+        expect(
+          first(findings, inWords: ru),
+          '▸ Ревью, круг 2 (codex): 3 дефекта: 1 важный, 2 мелких; '
+          '1 не дефект',
+        );
+      });
+
+      test('the ones of no severity by themselves, or none said', () {
+        expect(
+          first(['- defect - fix critical: One', '- defect - fix: Two']),
+          endsWith(': 2 defects: 1 critical, 1 of no severity'),
+        );
+        expect(
+          first(['- defect - fix: One', '- not_defect Н1 none: Two']),
+          endsWith(': 1 defect, 1 not a defect'),
+        );
+      });
+
+      test('the rest once open; one with no more to say opens nothing', () {
+        final of = task([
+          said('note', '$head\nmodels: reviewer m\n- defect - fix minor: One'),
+        ]);
+        final open = made(of, open: {0});
+        expect(open.text, startsWith('▾ Review, round 2'));
+        expect(open.text, contains('One'));
+        expect(open.text, contains('models: reviewer m'));
+        expect(open.entries.single.opens!.end, open.text.indexOf('\n') - 2);
+
+        final bare = made(task([said('note', head)]));
+        expect(bare.text, 'Review, round 2 (codex): no findings');
+        expect(bare.entries.single.opens, isNull);
+      });
+    });
+  });
+
   test('a file a session put is its picture or a link to it', () {
     final shown = page(
       task(
@@ -264,18 +502,19 @@ void main() {
         files: ['Shot.JPG', 'design.md', 'my_notes.txt', 'shot.png'],
       ),
       columns: 80,
+      opened: true,
     );
-    expect(shown.entries[0].pictures, ['shot.png']);
+    expect(shown.entry(0)!.pictures, ['shot.png']);
     expect(shown.text, contains('session app put the file shot.png'));
     expect(shown.text, isNot(contains('[shot.png]')));
-    expect(shown.entries[1].pictures, isEmpty);
+    expect(shown.entry(1)!.pictures, isEmpty);
     expect(
       shown.text,
       contains('session app put the file [design.md](design.md)'),
     );
     // The name's own marks stay words; the link leads to the file itself.
     expect(shown.text, contains(r'[my\_notes.txt](my_notes.txt)'));
-    expect(shown.entries[3].pictures, ['Shot.JPG']);
+    expect(shown.entry(3)!.pictures, ['Shot.JPG']);
     // Drawn, the link reads as the name.
     expect(
       drawn(shown, columns: 80),
@@ -289,6 +528,7 @@ void main() {
     final shown = page(
       task([said('note', 'brief 3 of stage review given to app\n')]),
       columns: 100,
+      opened: true,
     );
     expect(
       shown.text,
@@ -319,6 +559,7 @@ void main() {
         ),
       ]),
       columns: 100,
+      opened: true,
     );
     expect(
       result.text,
@@ -336,6 +577,7 @@ void main() {
     final shown = page(
       task([said('note', 'judge brief 4 on brief 3 given to app\n')]),
       columns: 100,
+      opened: true,
     );
     expect(
       shown.text,
@@ -365,6 +607,7 @@ void main() {
         ),
       ]),
       columns: 100,
+      opened: true,
     );
     expect(
       result.text,
@@ -390,6 +633,7 @@ void main() {
         said('note', 'file design.md by app\n', at: '15:11'),
       ]),
       columns: 80,
+      opened: true,
     );
     expect(shown.entries[0].pictures, isEmpty);
     expect(shown.text, contains('session app put the file shot.png (deleted)'));
@@ -1049,14 +1293,21 @@ void main() {
 
     test('the page says them with the names it is given', () {
       final shown = trackerPage(
-        task([said('note', 'stage build by claude 1')]),
+        task([
+          said('note', 'stage build by claude 1'),
+          said('note', 'returned to stage build by owner'),
+        ]),
         words: words,
         columns: 80,
         pictureRows: (_, _) => 0,
         when: (at) => at.substring(11),
         stageName: name,
       );
-      expect(shown.text, contains(words.trackerNoteStage('claude 1', 'Build')));
+      // The step is the stage's row; who took it is of no matter to the
+      // story (task 449).
+      expect(shown.text.split('\n\n').first, 'Build');
+      expect(shown.text, isNot(contains('claude 1')));
+      expect(shown.text, contains(words.trackerNoteReturnedToStage('Build')));
     });
   });
 

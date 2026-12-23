@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:xterm2/core.dart' show unicodeV11;
 
 import 'md_ansi.dart';
+import 'md_cuts.dart';
 import 'md_doc.dart';
 import 'md_inline.dart';
 import 'md_text.dart';
@@ -379,6 +380,9 @@ final class MdLayout {
   bool countedAt(int source) =>
       doc.nodes.isEmpty || _counted(_nodeOfSource(source));
 
+  /// Whether [node] is one of the doc's, its lines counted.
+  bool counted(int node) => node < doc.nodes.length && _counted(node);
+
   bool _counted(int node) => _down ? node < _last : node >= _first;
 
   /// The node at source offset [source], or the first after it.
@@ -405,8 +409,8 @@ final class MdLayout {
     return first - _gap(_nodeAt(first));
   }
 
-  /// A node drawn wider than [columns]: scrolled sideways, never wrapped.
-  /// A code file's lines all are once one of them is.
+  /// A node drawn wider than [columns]: scrolled sideways. A code file's
+  /// lines all are once one of them is.
   bool sideways(int node) => look == MdLook.source
       ? (doc.language != null ? _wide.isNotEmpty : _wide.contains(node))
       : doc.nodes[node].kind == MdNodeKind.table && _shape(node).sideways;
@@ -414,6 +418,13 @@ final class MdLayout {
   /// The node whose sideways scroll [node] follows: its own, or a code
   /// file's first, as the file scrolls sideways as one.
   int sidewaysKey(int node) => doc.language != null ? 0 : node;
+
+  /// The widest line of [node], counted already, in columns: how far it
+  /// scrolls sideways. Kept: a table on its way asks at every frame.
+  int widthOf(int node) =>
+      _widths[node] ??= _linesOf(node)
+          .fold(0, (widest, line) => math.max(widest, line.width));
+  final _widths = <int, int>{};
 
   /// The widest line of a code file, in columns: how far it scrolls
   /// sideways.
@@ -918,6 +929,7 @@ final class MdLayout {
       flow,
       width,
       words: true,
+      cell: true,
       emit: (from, to, _) => spans.add((from, to)),
     );
     return spans;
@@ -1298,33 +1310,80 @@ final class _SourceLine {
 }
 
 /// A table's column widths at a width, and how many lines it draws.
+///
+/// A word stays whole while the view has room for it: the widest columns
+/// give way first, each no further than its longest word; words made of
+/// parts, a path or a name, are cut between them next ([MdCut]). A table
+/// still wider than the view is scrolled [sideways], its short cells on a
+/// line and its long text wrapped at a third of the view: of the owner's
+/// three widths on 2026-12-23 «В. Середина», between columns as narrow as
+/// they go and every cell on a line (task 445).
 final class _TableShape {
   _TableShape(this.cells, List<MdAlign> aligns, int columns) {
+    int widest(int column, int Function(_Flow cell) of) =>
+        [3, for (final row in cells) of(row[column])].reduce(math.max);
+    final count = aligns.length;
     final natural = [
-      for (var c = 0; c < aligns.length; c++)
-        [3, for (final row in cells) row[c].width].reduce(math.max),
+      for (var c = 0; c < count; c++) widest(c, (cell) => cell.width),
     ];
     int total(List<int> widths) =>
         1 + widths.fold(0, (sum, width) => sum + width + 3);
-    sideways = total([for (final _ in natural) 3]) > columns;
-    widths = [...natural];
-    if (!sideways) {
-      var excess = total(widths) - columns;
-      while (excess > 0) {
-        var widest = 0;
-        for (var c = 1; c < widths.length; c++) {
-          if (widths[c] > widths[widest]) widest = c;
+
+    /// [from] with the widest columns narrowed first, none under its
+    /// [least], till the table fits.
+    List<int> narrowed(List<int> from, List<int> least) {
+      final widths = [...from];
+      for (var excess = total(widths) - columns; excess > 0; excess--) {
+        int? widest;
+        for (var c = 0; c < count; c++) {
+          if (widths[c] > least[c] &&
+              (widest == null || widths[c] > widths[widest])) {
+            widest = c;
+          }
         }
+        if (widest == null) break;
         widths[widest]--;
-        excess--;
+      }
+      return widths;
+    }
+
+    var sideways = false;
+    if (total(natural) <= columns) {
+      widths = natural;
+    } else {
+      final words = [
+        for (var c = 0; c < count; c++)
+          widest(c, (cell) => cell.longest(parts: false)),
+      ];
+      if (total(words) <= columns) {
+        widths = narrowed(natural, words);
+      } else {
+        // A part wider than the view is cut to it: a column is never
+        // wider than what is seen at once.
+        final room = math.max(3, columns - 4);
+        final parts = [
+          for (var c = 0; c < count; c++)
+            math.min(room, widest(c, (cell) => cell.longest(parts: true))),
+        ];
+        sideways = total(parts) > columns;
+        widths = !sideways
+            ? narrowed(natural, parts)
+            : [
+                for (var c = 0; c < count; c++)
+                  math.max(parts[c], math.min(natural[c], columns ~/ 3)),
+              ];
       }
     }
+    this.sideways = sideways;
     var lines = 3;
     var wraps = false;
     for (final (r, row) in cells.indexed) {
       var height = 1;
       for (var c = 0; c < widths.length; c++) {
-        height = math.max(height, _wrap(row[c], widths[c], words: true));
+        height = math.max(
+          height,
+          _wrap(row[c], widths[c], words: true, cell: true),
+        );
       }
       lines += height;
       if (r > 0 && height > 1) wraps = true;
@@ -1486,6 +1545,20 @@ final class _Flow {
 
   bool isBreak(int c) => text.codeUnitAt(starts[c]) == 0x0A;
 
+  /// Where a line of a table's cell may be cut besides its spaces.
+  late final cuts = mdCuts(text, starts, widths);
+
+  /// The widest run of characters a table's cell keeps together: its words
+  /// whole, or, in [parts], cut after the signs of a path or a name too.
+  int longest({required bool parts}) {
+    var most = 0, run = 0;
+    for (var c = 0; c < length; c++) {
+      if (isSpace(c) || cuts[c] == MdCut.word || parts && cuts[c] != 0) run = 0;
+      if (!isSpace(c)) most = math.max(most, run += widths[c]);
+    }
+    return most;
+  }
+
   /// Characters [from] to [to] into [line].
   void into(_Line line, int from, int to) {
     for (var c = from; c < to; c++) {
@@ -1612,6 +1685,7 @@ int _wrap(
   int narrow = 0,
   int narrowBy = 0,
   int hang = 0,
+  bool cell = false,
 }) {
   int widthAt(int line) =>
       line < narrow ? math.max(1, width - narrowBy) : width;
@@ -1622,7 +1696,17 @@ int _wrap(
     while (to < flow.length && !flow.isBreak(to)) {
       to++;
     }
-    count += _wrapSegment(flow, from, to, widthAt, count, words, emit, hang);
+    count += _wrapSegment(
+      flow,
+      from,
+      to,
+      widthAt,
+      count,
+      words,
+      emit,
+      hang,
+      cell,
+    );
     if (to >= flow.length) return count;
     from = to + 1;
   }
@@ -1639,6 +1723,7 @@ int _wrapSegment(
   bool words,
   void Function(int from, int to, bool continues)? emit, [
   int hang = 0,
+  bool cell = false,
 ]) {
   var count = 0;
   var width = widthAt(before);
@@ -1684,7 +1769,9 @@ int _wrapSegment(
     }
     final wordStart = c;
     var w = 0;
-    while (c < to && !flow.isSpace(c)) {
+    while (c < to &&
+        !flow.isSpace(c) &&
+        !(cell && c > wordStart && flow.cuts[c] == MdCut.word)) {
       w += flow.widths[c];
       c++;
     }
@@ -1703,15 +1790,27 @@ int _wrapSegment(
         column = w;
         end = c;
       } else {
-        for (var k = wordStart; k < c; k++) {
-          final kw = flow.widths[k];
+        for (var k = wordStart; k < c;) {
+          var next = k + 1;
+          var kw = flow.widths[k];
+          if (cell) {
+            // A cell's word goes over in its parts, a part wider than the
+            // column by characters.
+            while (next < c && flow.cuts[next] == MdCut.none) {
+              kw += flow.widths[next++];
+            }
+            if (kw > width) {
+              next = k + 1;
+              kw = flow.widths[k];
+            }
+          }
           if (column + kw > width && column > 0) {
             cut();
             start = k;
             column = 0;
           }
           column += kw;
-          end = k + 1;
+          end = k = next;
         }
       }
     }

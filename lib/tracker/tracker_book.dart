@@ -15,6 +15,7 @@ import 'tracker_acts.dart';
 import 'tracker_analytics.dart';
 import 'tracker_drafts.dart';
 import 'tracker_filter.dart' show TrackerShelf;
+import 'tracker_folds.dart' show TrackerFoldKey;
 import 'tracker_model.dart';
 import 'tracker_sessions.dart';
 
@@ -168,6 +169,9 @@ final class TrackerBook extends ChangeNotifier {
 
   /// Where each tab was read, by tab: see [spot].
   final Map<String, TrackerSpot> _spots = {};
+
+  /// What is open in each tab's feed, by tab: see [opened].
+  final Map<String, Set<TrackerFoldKey>> _opened = {};
 
   /// The tags each project's tracker block is narrowed to, by project: see
   /// [tags].
@@ -825,10 +829,22 @@ final class TrackerBook extends ChangeNotifier {
   /// [showFocus] gave it; null for none. Asked once.
   String? takeRefocus(String tab) => _refocus.remove(tab);
 
-  /// Forgets where every tab [open] does not name was read, unless [read]
-  /// names it, and the draft of a new task or epic there, on the disk too.
-  /// A task's draft is not thrown away: it goes to the disk and waits for
-  /// its tab (the owner's task 209).
+  /// The rows and the cards open in [tab]'s feed (task 449): kept beside
+  /// where it was read, which may be among what they opened.
+  Set<TrackerFoldKey> opened(String tab) => _opened[tab] ?? const {};
+
+  /// Opens [key] in [tab]'s feed, or folds it again.
+  void toggleOpened(String tab, TrackerFoldKey key) {
+    if (_disposed) return;
+    final now = {...opened(tab)};
+    if (!now.remove(key)) now.add(key);
+    now.isEmpty ? _opened.remove(tab) : _opened[tab] = now;
+  }
+
+  /// Forgets where every tab [open] does not name was read and what was
+  /// open there ([opened]), unless [read] names it, and the draft of a new
+  /// task or epic there, on the disk too. A task's draft is not thrown
+  /// away: it goes to the disk and waits for its tab (the owner's task 209).
   void keepDraftsOf(
     bool Function(String tab) open, {
     bool Function(String tab)? read,
@@ -836,6 +852,7 @@ final class TrackerBook extends ChangeNotifier {
     bool gone(String tab) => !open(tab) && !(read?.call(tab) ?? false);
     _spots.removeWhere((tab, _) => gone(tab));
     _wordsShown.removeWhere(gone);
+    _opened.removeWhere((tab, _) => gone(tab));
     for (final tab in {..._newDrafts.keys, ..._newChanged}) {
       if (!open(tab)) dropNewDraft(tab);
     }

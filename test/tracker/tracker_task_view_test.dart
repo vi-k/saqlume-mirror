@@ -210,6 +210,9 @@ Finder _stageTip(String tip) => find.byWidgetPredicate(
   (widget) => widget is Semantics && widget.properties.tooltip == tip,
 );
 
+/// The tab of task 13, as the book keeps it.
+final _tabOf13 = trackerTabPath(_project, const TrackerNumber(13));
+
 /// [count] entries from the owner, `entry 0` the oldest.
 List<Map<String, String>> _entries(int count) => [
   for (var index = 0; index < count; index++)
@@ -667,6 +670,21 @@ void main() {
   Future<void> clickAt(WidgetTester tester, Offset at) async {
     await tester.tapAt(at, kind: PointerDeviceKind.mouse);
     await tester.pumpAndSettle();
+  }
+
+  /// Opens every row of service notes the feed folds, and every short card
+  /// (task 449).
+  Future<void> openAll(WidgetTester tester) async {
+    // Before the clicks: the mouse they add would be a second one.
+    await mouseOf(tester);
+    final opened = <int>{};
+    for (;;) {
+      final next = feedOf(tester).page!.entries
+          .where((entry) => entry.opens != null && opened.add(entry.place))
+          .firstOrNull;
+      if (next == null) return;
+      await clickAt(tester, lineOf(tester, next.place));
+    }
   }
 
   /// Action [action] of entry [index] pressed, the pointer brought over the
@@ -4937,6 +4955,7 @@ void main() {
         ],
       )..['files'] = ['design.md'],
     );
+    await openAll(tester);
     for (final said in [
       'сессия app взяла задачу',
       'сессия app сдала задачу на проверку',
@@ -4975,6 +4994,7 @@ void main() {
     )..['files'] = ['img-1.png', 'plan.md', 'notes.txt'];
     File('$folder/notes.txt').writeAsStringSync('notes');
     await pumpTab(tester, answer: answer);
+    await openAll(tester);
 
     // The picture under the note's words.
     expect(_key('tracker-image-0-img-1.png'), findsOneWidget);
@@ -5044,6 +5064,7 @@ void main() {
     testWidgets('by Delete on the note that a session put it', (tester) async {
       await pumpTab(tester, answer: put());
 
+      await openAll(tester);
       await act(tester, 1, 'delete');
       expect(find.text('Delete plan.md?'), findsOneWidget);
       await confirm(tester);
@@ -5065,6 +5086,7 @@ void main() {
 
     testWidgets('a note of a file gone deletes only itself', (tester) async {
       await pumpTab(tester, answer: put()..['files'] = ['img-1.png']);
+      await openAll(tester);
 
       expect(
         feedText(tester),
@@ -5241,6 +5263,7 @@ void main() {
         ],
       ),
     );
+    await openAll(tester);
     for (final said in [
       'сессия app ведёт эпик',
       'сессия app отпустила эпик',
@@ -5274,7 +5297,10 @@ void main() {
         ],
       ),
     );
+    // Their own is on show, the session's folded (task 449).
     expect(feedText(tester), contains('the owner released the session'));
+    expect(feedText(tester), isNot(contains('put the task back')));
+    await openAll(tester);
     expect(feedText(tester), contains('session app put the task back'));
   });
 
@@ -5296,6 +5322,7 @@ void main() {
         ],
       ),
     );
+    await openAll(tester);
     for (final said in [
       'задача заведена',
       'сессия my app взяла задачу',
@@ -5858,6 +5885,115 @@ void main() {
     final page = feedOf(tester).page!;
     expect(page.entries[0].replyLines, hasLength(1));
     expect(page.entries[1].replyLines, isEmpty);
+  });
+
+  group('the service notes folded (task 449)', () {
+    Map<String, String> note(String text, {int minute = 50}) => {
+      'at': '2026-11-19 15:$minute',
+      'author': 'note',
+      'text': text,
+    };
+    // Longer than the tab, a stage and its notes last.
+    final long = [
+      ..._entries(30),
+      note('stage build by app'),
+      for (var n = 1; n <= 9; n++) note('file f$n.md by app', minute: 50 + n),
+    ];
+    const row = -33;
+
+    testWidgets('a press on their row opens them, another folds them', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        answer: task(entries: [..._entries(1), note('taken by app')]),
+      );
+      expect(feedText(tester), contains('▸ 1 service entry'));
+      expect(feedText(tester), isNot(contains('took the task')));
+
+      // The whole line, right of its words too.
+      final words = wordsOf(tester, -4);
+      final line = Offset(words.right - 40, words.center.dy);
+      final mouse = await mouseOf(tester);
+      await mouse.moveTo(line);
+      await tester.pump();
+      expect(
+        tester.binding.mouseTracker.debugDeviceActiveCursor(1),
+        SystemMouseCursors.click,
+      );
+      await clickAt(tester, line);
+      expect(feedText(tester), contains('▾ 1 service entry'));
+      expect(feedText(tester), contains('· session app took the task'));
+      // The note under it is no press: it folds nothing.
+      await clickAt(tester, lineOf(tester, 1));
+      expect(feedText(tester), contains('▾ 1 service entry'));
+      await clickAt(tester, lineOf(tester, -4));
+      expect(feedText(tester), isNot(contains('took the task')));
+    });
+
+    testWidgets('the row pressed stays under the pointer at the end of the '
+        'feed', (tester) async {
+      await pumpTab(tester, answer: task(entries: long));
+      final at = wordsOf(tester, row).top;
+      await clickAt(tester, lineOf(tester, row));
+      expect(feedOf(tester).page!.entry(31), isNotNull);
+      expect(wordsOf(tester, row).top, moreOrLessEquals(at, epsilon: 1));
+    });
+
+    testWidgets('so does a count of replies pressed there', (tester) async {
+      final entries = _entries(30);
+      for (var index = 24; index < 30; index++) {
+        entries[index] = replyTo(index, 23);
+      }
+      await pumpTab(tester, answer: task(entries: entries));
+      final at = wordsOf(tester, 23).top;
+      await clickAt(tester, lineOf(tester, 23, -1));
+      expect(feedOf(tester).page!.entry(23)!.replyLines, hasLength(6));
+      expect(wordsOf(tester, 23).top, moreOrLessEquals(at, epsilon: 1));
+    });
+
+    testWidgets('what comes after a press is followed to the end again', (
+      tester,
+    ) async {
+      final tab = await pumpTab(
+        tester,
+        answer: task(entries: [..._entries(30), note('taken by app')]),
+      );
+      await clickAt(tester, lineOf(tester, row));
+      await clickAt(tester, lineOf(tester, row));
+      feedOf(tester).toEnd();
+      await tester.pumpAndSettle();
+      final feed = tester.getRect(_key('tracker-feed'));
+      helper
+        ..reply(
+          'tracker_task',
+          task(
+            entries: [
+              ..._entries(30),
+              note('taken by app'),
+              for (var n = 0; n < 5; n++)
+                {'at': '2026-11-19 15:59', 'author': 'owner', 'text': 'new $n'},
+            ],
+          ),
+        )
+        ..reply('tracker_list', _list(revision: 5));
+      await answered(tester, () async => helper.publish(_snapshot(5)));
+      expect(tab.book.opened(_tabOf13), isEmpty);
+      expect(wordsOf(tester, 35).bottom, lessThanOrEqualTo(feed.bottom));
+    });
+
+    testWidgets('what was open is open as the tab comes back', (tester) async {
+      final tab = await pumpTab(tester, answer: task(entries: long));
+      await clickAt(tester, lineOf(tester, row));
+      expect(tab.book.opened(_tabOf13), hasLength(1));
+      final at = wordsOf(tester, row).top;
+      await leaveTab(tester);
+      await showTab(tester, tab.book);
+      expect(feedOf(tester).page!.entry(31), isNotNull);
+      // A tab comes back on a whole line.
+      final line = pitchOf(tester);
+      expect(wordsOf(tester, row).top, moreOrLessEquals(at, epsilon: line));
+    });
   });
 
   testWidgets('the feed scrolls up no further than its first entry', (

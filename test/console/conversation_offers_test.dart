@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,6 +25,8 @@ import 'package:saqlume/tracker/tracker_offers.dart';
 import 'package:saqlume/tracker/tracker_questions.dart';
 import 'package:saqlume/tracker/tracker_session_offers.dart';
 import 'package:saqlume/tracker/tracker_stage_actions.dart';
+
+import '../markdown/md_grid_helpers.dart';
 
 // The offers under the prompt of a session's Conversation (task 219): the
 // line, the tabs, the height, the presses and the keys.
@@ -1765,6 +1768,81 @@ void main() {
         isTrue,
       );
       expect(_key('conversation-accept-accept').hitTestable(), findsOneWidget);
+    });
+
+    // The tab scrolls then, not the text in it, and knew nothing of the
+    // gesture's axis (the review of task 445's design).
+    testWidgets('scrolled, a wide table of its text goes sideways with the '
+        'trackpad, the tab still', (tester) async {
+      final wide = [
+        '| ${[for (var i = 0; i < 30; i++) 'c$i'].join(' | ')} |',
+        '|${List.filled(30, '---').join('|')}|',
+        for (var r = 0; r < 30; r++)
+          '| ${[for (var i = 0; i < 30; i++) 'v$i'].join(' | ')} |',
+      ].join('\n');
+      await show(
+        tester,
+        [
+          _asked(
+            267,
+            2,
+            question: TrackerQuestion(
+              number: 2,
+              by: 'saqlume#207',
+              title: 'How to show the list?',
+              text: wide,
+              options: [
+                for (var i = 1; i <= 6; i++)
+                  '$i. An answer which takes more than one line here',
+              ],
+            ),
+          ),
+          _handed(267),
+        ],
+        start: open,
+        width: 300,
+        room: 200,
+      );
+      final scroll = find.byWidgetPredicate(
+        (widget) =>
+            widget is SingleChildScrollView &&
+            widget.key is ValueKey<(String, SessionOfferKey)>,
+      );
+      final position = tester
+          .state<ScrollableState>(
+            find
+                .descendant(of: scroll, matching: find.byType(Scrollable))
+                .first,
+          )
+          .position;
+      position.jumpTo(position.maxScrollExtent / 2);
+      await tester.pump();
+      final render = mdGridUnder(tester, find.byType(MdGridView));
+      final over = tester.getCenter(scroll);
+      final from = position.pixels;
+      var at = Duration.zero;
+      Future<void> flick(Offset step) async {
+        final pad = await tester.createGesture(
+          kind: PointerDeviceKind.trackpad,
+        );
+        await pad.panZoomStart(over, timeStamp: at);
+        for (var i = 1; i <= 6; i++) {
+          await pad.panZoomUpdate(
+            over,
+            pan: step * i.toDouble(),
+            timeStamp: at += const Duration(milliseconds: 8),
+          );
+          await tester.pump(const Duration(milliseconds: 8));
+        }
+        await pad.panZoomEnd(timeStamp: at += const Duration(milliseconds: 8));
+        await tester.pumpAndSettle();
+      }
+
+      await flick(const Offset(-12, 6));
+      expect(render.sidewaysOf(0), greaterThanOrEqualTo(72));
+      expect(position.pixels, from, reason: 'neither moved nor flung');
+      await flick(const Offset(0, 6));
+      expect(position.pixels, isNot(from), reason: 'the tab takes its own');
     });
 
     testWidgets('each answer the keys light stands in sight, the first high '

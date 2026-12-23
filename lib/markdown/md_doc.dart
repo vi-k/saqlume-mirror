@@ -222,6 +222,23 @@ final class MdDoc {
 
   final List<MdNode> nodes;
 
+  /// The index of the node that begins at source offset [start]; null when
+  /// none does.
+  int? nodeFrom(int start) {
+    var low = 0, high = nodes.length - 1;
+    while (low <= high) {
+      final middle = (low + high) >> 1;
+      final at = nodes[middle].start;
+      if (at == start) return middle;
+      if (at < start) {
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return null;
+  }
+
   /// `[label]: target` definitions by their label lowercased; their lines
   /// make no node.
   final Map<String, String> references;

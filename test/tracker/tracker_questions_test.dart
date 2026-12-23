@@ -8,6 +8,7 @@ import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_feed.dart';
+import 'package:saqlume/tracker/tracker_folds.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_page.dart';
 import 'package:saqlume/tracker/tracker_questions.dart';
@@ -466,8 +467,10 @@ void main() {
       AppLocalizations? words,
       int columns = 60,
       bool readOnly = false,
+      bool opened = false,
     }) => trackerPage(
       task,
+      opened: {if (opened) ...task.entries.map(trackerFoldKey)},
       words: words ?? ru,
       columns: columns,
       pictureRows: (_, _) => 0,
@@ -512,6 +515,7 @@ void main() {
       expect(page.text, contains('Вопрос 3 от claude app · можно не отвечать'));
     });
 
+    // The ones nobody answered stand in the row of their stage (task 449).
     test('answered, taken back or no longer asked, it says how, with nothing '
         'to press', () {
       for (final (state, end, said) in [
@@ -528,7 +532,7 @@ void main() {
         (
           'withdrawn',
           'question 2 withdrawn by claude app: No list',
-          'Отозван: No list',
+          'Отозван сессией claude app: No list · 10:10',
         ),
         (
           'lapsed',
@@ -539,8 +543,9 @@ void main() {
       ]) {
         final page = pageOf(
           _task(_item(13, offers: [(2, state)]), [_question, end]),
+          opened: true,
         );
-        final card = page.entries.first;
+        final card = page.entry(0)!;
         expect(page.text, contains(said));
         expect(card.question, isNull);
         expect(blanks(page), 0);
@@ -667,6 +672,34 @@ void main() {
             '${en.trackerToldAnswer('task', 2, 13, 'Task 13', 'Tabs')} '
             '${en.trackerToldAnswersLeft('2')}',
       ]);
+    });
+
+    // The rows of service notes over it are no entries (task 449).
+    testWidgets('the answers stand in their card under the rows of a stage', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        notes: const [
+          'taken by claude a1',
+          'stage trial by claude a1',
+          'file trial.md by claude a1',
+          _question,
+        ],
+      );
+      final feed = tester.state<TrackerFeedState>(find.byType(TrackerFeed));
+      expect(feed.page!.entries.where((entry) => entry.fold != null), [
+        feed.page!.row(0),
+        feed.page!.row(1),
+      ]);
+      final card = feed.wordsOf(3)!;
+      final answer = tester.getRect(_key('tracker-question-2-1'));
+      final own = tester.getRect(_key('tracker-question-2-own'));
+      expect(answer.top, greaterThan(card.top));
+      expect(own.bottom, lessThanOrEqualTo(card.bottom + 1));
+      await tester.tap(_key('tracker-question-2-1'));
+      await settle(tester);
+      expect(changes().single['option'], 1);
     });
 
     testWidgets('the owner\'s own answer goes with Enter, and its draft '

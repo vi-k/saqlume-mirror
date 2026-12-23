@@ -54,7 +54,7 @@ void main() {
   // Names the window says in either language, a file's name, an exit code as
   // it came, and the system's own word quoted (task 421).
   final names = RegExp(
-    r'saqlume|9\.png|macOS|Mac|Codex|Claude Code|helper|\((?:exit|signal) \d+\)'
+    r'saqlume|9\.(?:png|md)|macOS|Mac|Codex|Claude Code|helper|\((?:exit|signal) \d+\)'
     r'|«Operation not permitted»'
     // The key of a field, as the project's type file names it (task 425).
     r'|«(?:day|channels)»'
@@ -111,6 +111,30 @@ void main() {
       if (shown == text) missed.add('${sample['note']}: $text');
     }
     expect(missed, isEmpty, reason: 'a note shown as the file keeps it');
+  });
+
+  // Task 449: the helper's side names the part of each kind with no default,
+  // and the window has to read the same out of the text.
+  test('every note is of the part of the feed its sample says', () {
+    final wrong = [
+      for (final sample in samples)
+        if (sample['by'] != 'owner')
+          if (trackerNotePart(sample['text']! as String).name != sample['feed'])
+            '${sample['feed']}: ${sample['text']}',
+    ];
+    expect(wrong, isEmpty, reason: 'folded or shown against its sample');
+  });
+
+  test('a note this build does not know stays on show', () {
+    for (final text in [
+      'Задачу закрыли: убери за собой.',
+      'taken away by the wind and by Оля',
+      'stage review sealed by Оля',
+      'reviewed by Оля',
+      '',
+    ]) {
+      expect(trackerNotePart(text), TrackerNotePart.shown, reason: text);
+    }
   });
 
   test('closing, dropping and bringing back', () {

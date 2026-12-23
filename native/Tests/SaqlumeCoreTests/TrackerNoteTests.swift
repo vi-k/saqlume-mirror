@@ -8,8 +8,54 @@ import XCTest
 /// every kind of note and every word one carries stands there with the text
 /// the code writes, and `test/tracker/tracker_notes_test.dart` wants the
 /// window to say each in Russian. A note added without a translation fails
-/// one of the two.
+/// one of the two. Each sample says too where the feed has it ([Part], task
+/// 449), and the window's `trackerNotePart` is to answer the same.
 final class TrackerNoteTests: XCTestCase {
+    /// Where the window's feed has a note: folded into its stage's row, that
+    /// row itself, or on show.
+    private enum Part: String, Codable {
+        case service, stage, shown
+    }
+
+    /// The part of [note] in the feed: folded is a step of the work that
+    /// decides nothing; what the owner did, or a session on their words, is
+    /// on show, and so is all that turns the work. No default: a new note
+    /// says here whether it folds.
+    private static func part(of note: TrackerNote) -> Part {
+        switch note {
+        case .stage: .stage
+        case let .added(_, _, said): said == nil ? .service : .shown
+        case .taken, .led, .released: .service
+        case let .readyForReview(_, reason): reason == nil ? .service : .shown
+        case .atGate, .reviewWithdrawn, .gatePassed, .round: .service
+        case .gateFiles, .briefGiven, .judgeBriefGiven, .reviewGoes, .reviewOut: .service
+        case let .reviewWaits(_, until, _): until == nil ? .shown : .service
+        case let .reviewAsked(by, _, said): by == nil || said != nil ? .shown : .service
+        case let .questionEnded(outcome):
+            switch outcome.end {
+            case .option, .words, .onWord: .shown
+            case .withdrawn, .lapsed: .service
+            }
+        // A picture is what the owner looks at; any other file is a link
+        // that stands under the request too.
+        case let .file(name, _): name.hasSuffix(".png") ? .shown : .service
+        case .movedInto, .movedOut, .movedBetween, .releaseTaskIn, .releaseTaskOut: .service
+        case .nextRelease, .nextTakenOff, .nextStarted, .releaseGathered: .service
+        case let .releaseChosen(_, by), let .releaseLeft(_, by): by == nil ? .shown : .service
+        case .waitedClosed: .service
+        case .created, .addedFromOffer, .releasedByOwner, .sessionRemoved, .roundsReached: .shown
+        case .done, .closedByOwner, .closed, .droppedByOwner, .closedAtStage, .closedWithEpic: .shown
+        case .reopened, .deferred, .planned, .plannedOnWord, .waits, .waitLifted, .waitOver: .shown
+        case .stageSkipped, .stageSkippedAsAccepted, .stageSkippedOnWord, .stageMaySkip: .shown
+        case .stageAccepted, .stageAcceptedOnWord, .returned, .outcome, .mode, .noRound, .review: .shown
+        case .timeReached, .stoppedByOwner, .goesOn, .limitsAnew, .goesOnOnWord, .pastItsTime: .shown
+        case .resultWithoutBrief, .handedWithoutBrief, .resultWithoutJudgeBrief, .handedWithoutJudgeBrief: .shown
+        case .reviewStopped, .offer, .offerDecided, .offerDecidedOnWord, .offerNotDecided, .question: .shown
+        case .edit, .editEnded, .requestEdited, .fieldSet, .title, .oldNameTaken: .shown
+        case .handingStale, .acceptanceWithdrawn, .run, .nextRunOnce, .workflowText: .shown
+        }
+    }
+
     private struct Sample: Codable, Equatable {
         let note: String
         /// The item whose feed it goes into.
@@ -17,11 +63,12 @@ final class TrackerNoteTests: XCTestCase {
         /// Whose entry it is, when not the helper's own.
         let by: String?
         let text: String
+        let feed: Part
         /// What Linux writes instead, when it writes another word (task 421).
         let textLinux: String?
 
         enum CodingKeys: String, CodingKey {
-            case note, on, by, text
+            case note, on, by, text, feed
             case textLinux = "text_linux"
         }
 
@@ -30,6 +77,7 @@ final class TrackerNoteTests: XCTestCase {
             on = item
             by = note.author == "note" ? nil : note.author
             text = note.text
+            feed = TrackerNoteTests.part(of: note)
             textLinux = nil
         }
 
@@ -39,6 +87,7 @@ final class TrackerNoteTests: XCTestCase {
             on = "periodic"
             by = nil
             text = run.text(onLinux: false)
+            feed = TrackerNoteTests.part(of: .run(run))
             let linux = run.text(onLinux: true)
             textLinux = linux == text ? nil : linux
         }
@@ -129,7 +178,7 @@ final class TrackerNoteTests: XCTestCase {
             Sample(.requestEdited(by: who, reason: "по словам владельца", from: "Было.", to: "Стало.")),
             Sample(.fieldSet(key: "day", by: who, value: "2026-12-24")),
             Sample(.fieldSet(key: "channels", by: who, value: nil)),
-            Sample(.file("9.png", by: who)),
+            Sample(.file("9.png", by: who)), Sample(.file("9.md", by: who)),
             Sample(.briefGiven(3, stage: "review", by: who)),
             Sample(.gateFiles(stage: "review", files: ["9.png"], by: who)),
             Sample(.resultWithoutBrief(stage: "review", by: who)),
