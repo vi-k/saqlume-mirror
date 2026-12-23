@@ -222,6 +222,99 @@ void main() {
       expect(changes['| a | b |']![2], MdInk.bold);
     });
 
+    // The owner at the trial of task 452: «у md файлов раскраски сейчас нет
+    // вообще никакой». The stand had a short file alone.
+    viewTest('a long markdown file, read away from the window, has its '
+        'colours too', (tester) async {
+      final text = '# Title\n\n${'some **bold** `code` words\n' * 2000}';
+      final document = await show(tester, text);
+      await again(
+        tester,
+        document,
+        look: MdLook.changes,
+        base: '${text}an old line\n',
+      );
+      for (var i = 0; i < 100; i++) {
+        if (tester.widget<MdGridView>(grid).inks != null) break;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+      }
+      expect(tester.takeException(), isNull);
+      final inks = tester.widget<MdGridView>(grid).inks!;
+      expect(inks[2] & MdInk.heading, isNot(0));
+    });
+
+    // The owner at the trial of task 452: «для диффов нужен minimap, чтобы
+    // сразу было видно, где изменения».
+    group('the map', () {
+      final map = find.byKey(const ValueKey('changes-map'));
+      final lines = [for (var i = 1; i <= 4000; i++) 'line $i'];
+      final base = '${lines.join('\n')}\n';
+      final text =
+          '${[for (final line in lines)
+            if (line == 'line 10' || line == 'line 3990') '$line new' else line].join('\n')}\n';
+
+      viewTest('has each change of a long file, and a press goes there', (
+        tester,
+      ) async {
+        final document = await show(tester, text, plain: true);
+        expect(map, findsNothing);
+        await again(tester, document, look: MdLook.changes, base: base);
+        for (var i = 0; i < 100 && map.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump();
+        }
+        // The lines are counted a part at a time.
+        for (var i = 0; i < 100; i++) {
+          await tester.pump(const Duration(milliseconds: 1));
+        }
+        final box = tester.getRect(map);
+        final view = tester.getRect(find.byType(MarkdownView));
+        expect(box.right, view.right);
+        final painted = find.descendant(
+          of: map,
+          matching: find.byType(CustomPaint),
+        );
+        // Its ground, the four strokes, the window.
+        expect(painted, paintsExactlyCountTimes(#drawRect, 6));
+        expect(drawn(tester), isNot(contains('line 3990 new')));
+        await tester.tapAt(Offset(box.center.dx, box.bottom - 2));
+        await tester.pump();
+        expect(drawn(tester), contains('line 3990 new'));
+        await tester.tapAt(Offset(box.center.dx, box.top + 1));
+        await tester.pump();
+        expect(drawn(tester).first, 'line 1');
+      });
+
+      viewTest('of a short file has its changes beside their lines', (
+        tester,
+      ) async {
+        final document = await show(tester, 'a\nc\n', plain: true);
+        await again(tester, document, look: MdLook.changes, base: 'a\nb\n');
+        final high = mdGridUnder(tester, grid).cellSize.height;
+        final box = tester.getRect(map);
+        final top = tester.getRect(grid).top - box.top;
+        expect(
+          find.descendant(of: map, matching: find.byType(CustomPaint)),
+          paints
+            ..rect()
+            ..rect(rect: Rect.fromLTWH(0, top + high, 5.5, high))
+            ..rect(rect: Rect.fromLTWH(6.5, top + 2 * high, 5.5, high)),
+        );
+      });
+
+      viewTest('is not there with nothing changed', (tester) async {
+        final document = await show(tester, 'a\nb\n', plain: true);
+        await again(tester, document, look: MdLook.changes, base: 'a\nb\n');
+        expect(tester.widget<MdGridView>(grid).diff, isNotNull);
+        expect(map, findsNothing);
+      });
+    });
+
     viewTest('with no base, the source', (tester) async {
       await show(tester, '# Title\n\n**b**\n', look: MdLook.changes);
       expect(drawn(tester), ['# Title', '', '**b**']);

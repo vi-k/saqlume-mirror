@@ -62,6 +62,21 @@ final class CodexWindowThreadsTests: XCTestCase {
             rowMemory.moves(windows: [window, row], shape: shape(["b": window], rows: ["a": row])), [])
     }
 
+    /// A thread left at work has a row of its own before Codex writes the
+    /// window's new one down: it is forgotten at once, and a helper restarted
+    /// meanwhile, whose restored memory moves past a row, hands nothing of it
+    /// on (task 450).
+    func testAThreadLeftAtWorkIsForgottenAtOnce() {
+        var memory = CodexWindowThreads()
+        _ = memory.moves(windows: [window], shape: shape(["a": window]))
+        XCTAssertEqual(memory.moves(windows: [window, row], shape: shape(rows: ["a": row])), [])
+        XCTAssertEqual(memory.remembered, [:])
+
+        var restarted = CodexWindowThreads(restoring: memory.remembered)
+        XCTAssertEqual(
+            restarted.moves(windows: [window, row], shape: shape(["b": window], rows: ["a": row])), [])
+    }
+
     /// A window gone from the cycle is forgotten: back under the same
     /// process identity — which no process gets twice — it would start anew.
     func testAWindowGoneFromTheCycleIsForgotten() {

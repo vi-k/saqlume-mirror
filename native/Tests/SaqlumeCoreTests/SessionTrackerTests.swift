@@ -1306,6 +1306,401 @@ final class SessionTrackerTests: XCTestCase {
         XCTAssertEqual(renamed.agentSessionID, "thread-c")
     }
 
+    /// A window onto the shared server and what its threads' hooks say, for
+    /// the cases of a thread left mid-turn (task 450). `/new` and
+    /// `/resume <id>` work while a turn runs since Codex 0.180.0, and the
+    /// order of the words is the one measured there on 2026-12-23.
+    private final class MidTurn {
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let loaded: ServerThreads
+        let tracker: SessionTracker
+        var processes: [ProcessSnapshot]
+
+        init(_ make: (ServerThreads) -> SessionTracker, processes: [ProcessSnapshot]) {
+            loaded = ServerThreads([])
+            tracker = make(loaded)
+            self.processes = processes
+        }
+
+        func thread(_ id: String, at seconds: TimeInterval, written: Bool = true) -> LoadedAgentThread {
+            LoadedAgentThread(
+                id: id, cwd: written ? "/Users/example/development" : nil,
+                loadedAt: base.addingTimeInterval(seconds), name: written ? id : nil)
+        }
+
+        func event(_ name: String, _ thread: String, at seconds: TimeInterval) -> HookEvent {
+            HookEvent(
+                vendor: .codex, event: name, sessionID: thread, cwdBasename: "development",
+                timestamp: base.addingTimeInterval(seconds))
+        }
+
+        @discardableResult
+        func cycle(at seconds: TimeInterval, _ events: [HookEvent] = [], _ threads: [LoadedAgentThread]? = nil) -> SessionDelta {
+            if let threads { loaded.set(threads) }
+            return tracker.reconcile(processes: processes, events: events, now: base.addingTimeInterval(seconds))
+        }
+    }
+
+    private func midTurn(windows: Set<pid_t> = [42]) -> MidTurn {
+        MidTurn(
+            { self.sharedServerTracker(arguments: CountingArgumentReader(models: [:]), windows: windows, loaded: $0) },
+            processes: sharedServerMachine())
+    }
+
+    private func windowRow(_ delta: SessionDelta) throws -> TrackedAgentSession {
+        try XCTUnwrap(delta.sessions.first { $0.rootIdentity.pid == 42 })
+    }
+
+    private func threadRow(_ thread: String, _ delta: SessionDelta) -> TrackedAgentSession? {
+        delta.sessions.first { $0.rootIdentity.pid == 0 && $0.agentSessionID == thread }
+    }
+
+    /// The thread a window leaves by `/new` while its turn runs is a
+    /// conversation of its own from the first cycle on: a row at work since
+    /// the turn began, its question of permission and its end told there,
+    /// and nothing of it on the window's row (task 450).
+    func testAThreadLeftMidTurnByNewIsARowOfItsOwn() throws {
+        let codex = midTurn()
+        codex.cycle(at: 2, [codex.event("SessionStart", "thread-a", at: 1)], [codex.thread("thread-a", at: 0)])
+        let before = codex.cycle(at: 6, [
+            codex.event("UserPromptSubmit", "thread-a", at: 5), codex.event("PreToolUse", "thread-a", at: 5.1),
+        ])
+        XCTAssertEqual(try windowRow(before).state, .working)
+        XCTAssertNil(threadRow("thread-a", before))
+
+        let unwritten = codex.thread("thread-c", at: 10, written: false)
+        let left = codex.cycle(at: 11, [], [codex.thread("thread-a", at: 0), unwritten])
+        let row = try XCTUnwrap(threadRow("thread-a", left), "the turn goes on with no window on it")
+        XCTAssertEqual(row.state, .working)
+        XCTAssertEqual(row.workingSince, codex.base.addingTimeInterval(5), "since the turn began")
+        XCTAssertNil(try windowRow(left).agentSessionID)
+        XCTAssertNil(try windowRow(left).lastHookEventAt, "the old thread's word is not the window's")
+        XCTAssertNotEqual(try windowRow(left).stateSource, .hook)
+        XCTAssertEqual(left.unnamedThreads[try windowRow(left).id], "thread-c")
+        XCTAssertEqual(left.treeShape.rowByThread, ["thread-a": row.rootIdentity])
+
+        codex.cycle(at: 16, [codex.event("PermissionRequest", "thread-a", at: 15)])
+        let asks = codex.cycle(at: 27)
+        XCTAssertEqual(threadRow("thread-a", asks)?.state, .waitingPermission)
+        XCTAssertEqual(threadRow("thread-a", asks)?.attention, .unseen, "it calls the owner")
+        XCTAssertNotEqual(try windowRow(asks).state, .waitingPermission)
+
+        // The first turn of the new thread writes it down; the old one ends
+        // its own and stays apart for as long as the server holds it.
+        let both = [codex.thread("thread-a", at: 0), codex.thread("thread-c", at: 10)]
+        let two = codex.cycle(at: 31, [
+            codex.event("PostToolUse", "thread-a", at: 28), codex.event("Stop", "thread-a", at: 29),
+            codex.event("SessionStart", "thread-c", at: 30), codex.event("UserPromptSubmit", "thread-c", at: 30.1),
+        ], both)
+        XCTAssertEqual(threadRow("thread-a", two)?.state, .waitingInput)
+        XCTAssertEqual(try windowRow(two).agentSessionID, "thread-c")
+        XCTAssertEqual(try windowRow(two).state, .working)
+        let later = codex.cycle(at: 120, [codex.event("Stop", "thread-c", at: 40)])
+        XCTAssertEqual(threadRow("thread-a", later)?.state, .waitingInput)
+        XCTAssertEqual(later.treeShape.rootByThread["thread-c"]?.pid, 42)
+        XCTAssertNil(later.treeShape.rootByThread["thread-a"])
+    }
+
+    /// The same by `/resume <id>`, into a thread already written down, and
+    /// from a thread that waits for permission (task 450).
+    func testAThreadLeftWaitingForPermissionByResumeIsARowOfItsOwn() throws {
+        let codex = midTurn()
+        codex.cycle(at: 2, [], [codex.thread("thread-a", at: 0)])
+        codex.cycle(at: 6, [
+            codex.event("UserPromptSubmit", "thread-a", at: 4), codex.event("PermissionRequest", "thread-a", at: 5),
+        ])
+        XCTAssertEqual(try windowRow(codex.cycle(at: 17)).state, .waitingPermission)
+
+        let left = codex.cycle(at: 21, [], [codex.thread("thread-a", at: 0), codex.thread("thread-c", at: 20)])
+        XCTAssertEqual(threadRow("thread-a", left)?.state, .waitingPermission)
+        XCTAssertEqual(threadRow("thread-a", left)?.waitingSince, codex.base.addingTimeInterval(5))
+        XCTAssertEqual(try windowRow(left).agentSessionID, "thread-c")
+        XCTAssertNotEqual(try windowRow(left).state, .waitingPermission)
+    }
+
+    /// A thread at rest when the window left it goes on as the window's new
+    /// one, as before (task 308): no row of its own. A turn that ended after
+    /// the window left was running when it did (task 450).
+    func testOnlyAThreadAtWorkWhenItWasLeftIsARowOfItsOwn() throws {
+        for (stop, apart) in [(9.0, false), (10.5, true)] {
+            let codex = midTurn()
+            codex.cycle(at: 2, [], [codex.thread("thread-a", at: 0)])
+            codex.cycle(at: 6, [codex.event("UserPromptSubmit", "thread-a", at: 5)])
+            let left = codex.cycle(
+                at: 11, [codex.event("Stop", "thread-a", at: stop)],
+                [codex.thread("thread-a", at: 0), codex.thread("thread-c", at: 10, written: false)])
+            XCTAssertEqual(threadRow("thread-a", left) != nil, apart, "a turn ended at \(stop), left at 10")
+            let written = codex.cycle(
+                at: 16, [codex.event("UserPromptSubmit", "thread-c", at: 15)],
+                [codex.thread("thread-a", at: 0), codex.thread("thread-c", at: 10)])
+            XCTAssertEqual(threadRow("thread-a", written) != nil, apart)
+            XCTAssertEqual(try windowRow(written).agentSessionID, "thread-c")
+        }
+    }
+
+    /// A message sent into the turn before `/new` begins no turn: Codex says
+    /// `UserPromptSubmit` for it once the running command is over, on the
+    /// thread the window has left. It brings no window back (task 450,
+    /// measured on Codex 0.180.0).
+    func testAMessageSentIntoTheTurnBringsNoWindowBack() throws {
+        let codex = midTurn()
+        codex.cycle(at: 2, [], [codex.thread("thread-a", at: 0)])
+        codex.cycle(at: 6, [codex.event("UserPromptSubmit", "thread-a", at: 5)])
+        let threads = [codex.thread("thread-a", at: 0), codex.thread("thread-c", at: 10, written: false)]
+        // In the very cycle that sees the window gone, and in a later one.
+        codex.cycle(at: 13, [codex.event("UserPromptSubmit", "thread-a", at: 12)], threads)
+        let later = codex.cycle(at: 21, [codex.event("UserPromptSubmit", "thread-a", at: 20)])
+        XCTAssertEqual(threadRow("thread-a", later)?.state, .working)
+        XCTAssertNil(try windowRow(later).agentSessionID)
+    }
+
+    /// The window comes back to the thread it left: nothing says so at once —
+    /// a thread already loaded gets no new lock and no hook. A turn begun
+    /// there does, and so does the window's last other thread let go by the
+    /// server. The row of the thread's own goes, and the window's takes its
+    /// state over (task 450).
+    func testTheWindowComesBackToTheThreadItLeft() throws {
+        for byATurn in [true, false] {
+            let codex = midTurn()
+            let old = codex.thread("thread-a", at: 0)
+            codex.cycle(at: 2, [], [old])
+            codex.cycle(at: 6, [codex.event("UserPromptSubmit", "thread-a", at: 5)])
+            codex.cycle(at: 16, [
+                codex.event("UserPromptSubmit", "thread-c", at: 14), codex.event("Stop", "thread-c", at: 15),
+            ], [old, codex.thread("thread-c", at: 10)])
+            let rests = codex.cycle(at: 21, [codex.event("Stop", "thread-a", at: 20)])
+            let row = try XCTUnwrap(threadRow("thread-a", rests))
+            XCTAssertEqual(try windowRow(rests).agentSessionID, "thread-c")
+
+            let back = byATurn
+                ? codex.cycle(at: 31, [codex.event("UserPromptSubmit", "thread-a", at: 30)])
+                : codex.cycle(at: 81, [], [old])
+            XCTAssertNil(threadRow("thread-a", back), "one row to a conversation")
+            XCTAssertEqual(back.ended.map(\.id), [row.id])
+            XCTAssertEqual(try windowRow(back).agentSessionID, "thread-a")
+            XCTAssertEqual(try windowRow(back).state, byATurn ? .working : .waitingInput)
+            XCTAssertEqual(back.treeShape.rootByThread["thread-a"]?.pid, 42)
+            XCTAssertNil(back.treeShape.rowByThread["thread-a"])
+
+            // Its events are the window's again.
+            let next = codex.cycle(at: 91, [codex.event("PreToolUse", "thread-a", at: 90)])
+            XCTAssertEqual(try windowRow(next).state, .working)
+            XCTAssertNil(threadRow("thread-a", next))
+            // And left again at work, it is a row again.
+            let again = codex.cycle(at: 101, [], [old, codex.thread("thread-d", at: 100, written: false)])
+            XCTAssertEqual(threadRow("thread-a", again)?.state, .working)
+        }
+    }
+
+    /// Left at work, both the thread the window came from and the one it
+    /// went to next: each a row of its own (task 450).
+    func testTwoThreadsLeftMidTurnAreTwoRows() throws {
+        let codex = midTurn()
+        let first = codex.thread("thread-a", at: 0)
+        codex.cycle(at: 2, [], [first])
+        codex.cycle(at: 6, [codex.event("UserPromptSubmit", "thread-a", at: 5)])
+        let second = codex.thread("thread-c", at: 10)
+        codex.cycle(at: 16, [codex.event("UserPromptSubmit", "thread-c", at: 14)], [first, second])
+        let left = codex.cycle(at: 21, [], [first, second, codex.thread("thread-d", at: 20, written: false)])
+        XCTAssertEqual(threadRow("thread-a", left)?.state, .working)
+        XCTAssertEqual(threadRow("thread-c", left)?.state, .working)
+        XCTAssertNil(try windowRow(left).agentSessionID)
+    }
+
+    /// A window started as `codex resume <id>` leaves that thread as any
+    /// other: its command line says where it began, not where it is (task
+    /// 450).
+    func testAWindowStartedToResumeAThreadLeavesItMidTurn() throws {
+        let codex = MidTurn(
+            {
+                self.sharedServerTracker(
+                    arguments: CountingArgumentReader(models: [:], subcommands: [42: ["resume", "thread-a"]]), windows: [42], loaded: $0)
+            },
+            processes: sharedServerMachine())
+        let old = codex.thread("thread-a", at: 0)
+        codex.cycle(at: 2, [], [old])
+        codex.cycle(at: 6, [codex.event("UserPromptSubmit", "thread-a", at: 5)])
+        let threads = [old, codex.thread("thread-c", at: 10, written: false)]
+        codex.cycle(at: 11, [], threads)
+        let left = codex.cycle(at: 16)
+        XCTAssertEqual(threadRow("thread-a", left)?.state, .working)
+        XCTAssertNil(try windowRow(left).agentSessionID)
+    }
+
+    /// A thread's first turn and the window's `/resume` out of it, both
+    /// before a cycle: the thread is a row of its own at once, with what it
+    /// asked meanwhile (task 450, the first review, finding 2).
+    func testAFirstTurnLeftBetweenTwoCyclesIsARowOfItsOwn() throws {
+        for asked in [false, true] {
+            let codex = midTurn()
+            let old = codex.thread("thread-a", at: 0)
+            codex.cycle(at: 2, [], [old])
+            let events = [
+                codex.event("UserPromptSubmit", "thread-a", at: 5), codex.event("SessionStart", "thread-b", at: 8.1),
+            ] + (asked ? [codex.event("PermissionRequest", "thread-a", at: 9)] : [])
+            codex.cycle(at: 11, events, [old, codex.thread("thread-b", at: 8)])
+            let left = codex.cycle(at: 21)
+            XCTAssertEqual(threadRow("thread-a", left)?.state, asked ? .waitingPermission : .working)
+            XCTAssertEqual(try windowRow(left).agentSessionID, "thread-b")
+        }
+    }
+
+    /// The turn's end and the window's `/resume` after it, both before a
+    /// cycle: the thread was left at rest, and stays so on the cycles that
+    /// follow (task 450, the first review, finding 3).
+    func testAThreadEndedAndLeftBetweenTwoCyclesIsNoRow() throws {
+        let codex = midTurn()
+        let old = codex.thread("thread-a", at: 0)
+        codex.cycle(at: 2, [], [old])
+        codex.cycle(at: 6, [codex.event("UserPromptSubmit", "thread-a", at: 5)])
+        let threads = [old, codex.thread("thread-b", at: 10)]
+        for (second, events) in [(11.0, [codex.event("Stop", "thread-a", at: 8)]), (16, []), (21, [])] {
+            let left = codex.cycle(at: second, events, threads)
+            XCTAssertNil(threadRow("thread-a", left), "at \(second)")
+            XCTAssertNotEqual(try windowRow(left).state, .working, "at \(second)")
+            XCTAssertEqual(left.treeShape.rowByThread, [:])
+        }
+        let turned = codex.cycle(at: 26, [codex.event("UserPromptSubmit", "thread-b", at: 25)])
+        XCTAssertNil(threadRow("thread-a", turned))
+        XCTAssertEqual(try windowRow(turned).agentSessionID, "thread-b")
+        XCTAssertEqual(turned.treeShape.rootByThread["thread-b"]?.pid, 42)
+        XCTAssertNil(turned.treeShape.rowByThread["thread-a"])
+    }
+
+    /// A press on the row of a thread left at its question of permission
+    /// opens a window that resumes it: the question is the window's row's at
+    /// once, one that comes with the same cycle too, and the window it was
+    /// left by, itself started to resume it, takes it back neither then nor
+    /// once the new window is gone (task 450, the first review, finding 4).
+    func testAWindowThatResumesAThreadLeftTakesItsQuestion() throws {
+        for asksLater in [false, true] {
+            let codex = MidTurn(
+                {
+                    self.sharedServerTracker(
+                        arguments: CountingArgumentReader(
+                            models: [:],
+                            subcommands: [42: ["resume", "thread-a"], 43: ["resume", "thread-a"]]),
+                        windows: [42, 43], loaded: $0)
+                },
+                processes: sharedServerMachine().filter { $0.identity.pid != 43 })
+            let threads = [codex.thread("thread-a", at: 0), codex.thread("thread-b", at: 10)]
+            codex.cycle(at: 2, [], [threads[0]])
+            codex.cycle(at: 6, [codex.event("UserPromptSubmit", "thread-a", at: 5)])
+            let ask = codex.event("PermissionRequest", "thread-a", at: asksLater ? 29 : 14)
+            codex.cycle(at: 11, [], threads)
+            let left = codex.cycle(at: 25, asksLater ? [] : [ask])
+            XCTAssertEqual(threadRow("thread-a", left)?.state, asksLater ? .working : .waitingPermission)
+
+            let resumer = ProcessSnapshot(
+                identity: ProcessIdentity(
+                    pid: 43, startTime: UInt64(codex.base.addingTimeInterval(28).timeIntervalSince1970 * 1_000_000), uid: 501),
+                parentPID: 1, resolvedExecutablePath: codex.processes[0].resolvedExecutablePath,
+                cwd: "/Users/example/development",
+                cpuPercent: MachineCPUShare(percent: 0), residentBytes: 1, basename: "codex")
+            let without = codex.processes
+            codex.processes.append(resumer)
+            codex.cycle(at: 30, asksLater ? [ask] : [])
+            let resumed = codex.cycle(at: 40)
+            XCTAssertNil(threadRow("thread-a", resumed))
+            let row = try XCTUnwrap(resumed.sessions.first { $0.rootIdentity.pid == 43 })
+            XCTAssertEqual(row.agentSessionID, "thread-a")
+            XCTAssertEqual(row.state, .waitingPermission, "asks later: \(asksLater)")
+            XCTAssertEqual(resumed.treeShape.rootByThread["thread-b"]?.pid, 42)
+
+            codex.processes = without
+            for second in [45.0, 50, 55] { codex.cycle(at: second) }
+            let gone = codex.cycle(at: 60)
+            XCTAssertEqual(threadRow("thread-a", gone)?.state, .waitingPermission)
+            XCTAssertEqual(gone.treeShape.rootByThread["thread-b"]?.pid, 42)
+        }
+    }
+
+    /// The window goes back to the thread it left at work while its second
+    /// one works, and that one ends before the first message there: nothing
+    /// tells when the window went, so the second keeps what it holds, in a
+    /// row of its own (task 450, the second review, finding 1).
+    func testAThreadLeftForOneStillLoadedKeepsItsOwnThoughItEndedSince() throws {
+        let codex = midTurn()
+        let threads = [codex.thread("thread-a", at: 0), codex.thread("thread-b", at: 10)]
+        codex.cycle(at: 2, [], [threads[0]])
+        codex.cycle(at: 6, [codex.event("UserPromptSubmit", "thread-a", at: 5)])
+        codex.cycle(at: 13, [codex.event("UserPromptSubmit", "thread-b", at: 12)], threads)
+        codex.cycle(at: 20, [codex.event("Stop", "thread-a", at: 18)])
+        let ended = codex.cycle(at: 41, [codex.event("Stop", "thread-b", at: 39)])
+        XCTAssertNotNil(threadRow("thread-a", ended))
+        XCTAssertNil(threadRow("thread-b", ended))
+
+        var windows = CodexWindowThreads()
+        let window = try windowRow(ended).rootIdentity
+        XCTAssertEqual(windows.moves(windows: [window], shape: ended.treeShape), [])
+        for (second, events) in [(61.0, [codex.event("UserPromptSubmit", "thread-a", at: 59)]), (66, []), (71, [])] {
+            let back = codex.cycle(at: second, events)
+            XCTAssertEqual(try windowRow(back).agentSessionID, "thread-a", "at \(second)")
+            XCTAssertEqual(threadRow("thread-b", back)?.state, .waitingInput, "at \(second)")
+            XCTAssertNil(threadRow("thread-a", back))
+            XCTAssertEqual(windows.moves(windows: [window], shape: back.treeShape), [], "at \(second)")
+        }
+    }
+
+    /// More unwritten threads than the other window accounts for put this
+    /// one on one of them (task 308), and its thread at work is a row of its
+    /// own meanwhile, the same cycle after cycle, with a turn begun between
+    /// the two too. One of them let go, it is the window's again (task 450).
+    func testAThreadAtWorkTakenForLeftComesBackWithTheCount() throws {
+        for prompted in [5.0, 11.0] {
+            let codex = midTurn(windows: [42, 43])
+            let old = codex.thread("thread-a", at: 0)
+            let other = LoadedAgentThread(
+                id: "thread-b", cwd: "/Users/example/enarche", loadedAt: codex.base.addingTimeInterval(1), name: "b")
+            codex.cycle(at: 2, [], [old, other])
+            let one = codex.thread("thread-x", at: 10, written: false)
+            let two = codex.thread("thread-y", at: 12, written: false)
+            codex.cycle(at: 13, [codex.event("UserPromptSubmit", "thread-a", at: prompted)], [old, other, one, two])
+            for second in [18.0, 23.0] {
+                let taken = codex.cycle(at: second)
+                XCTAssertEqual(threadRow("thread-a", taken)?.state, .working, "prompted at \(prompted)")
+                XCTAssertTrue(taken.ended.isEmpty)
+                XCTAssertNil(try windowRow(taken).agentSessionID)
+            }
+            let back = codex.cycle(at: 75, [], [old, other, two])
+            XCTAssertNil(threadRow("thread-a", back))
+            XCTAssertEqual(try windowRow(back).agentSessionID, "thread-a")
+            XCTAssertEqual(try windowRow(back).state, .working)
+        }
+    }
+
+    /// The main agent's stop with subagents out leaves its work going on:
+    /// the thread left then is a row of its own (task 450).
+    func testAThreadLeftWithSubagentsOutIsARowOfItsOwn() throws {
+        let codex = midTurn()
+        codex.cycle(at: 2, [], [codex.thread("thread-a", at: 0)])
+        codex.cycle(at: 8, [
+            codex.event("UserPromptSubmit", "thread-a", at: 5), codex.event("SubagentStart", "thread-a", at: 6),
+            codex.event("Stop", "thread-a", at: 7),
+        ])
+        let left = codex.cycle(
+            at: 11, [], [codex.thread("thread-a", at: 0), codex.thread("thread-c", at: 10, written: false)])
+        XCTAssertEqual(threadRow("thread-a", left)?.state, .runningSubagents)
+    }
+
+    /// Two windows in two folders: the first turn of the new thread says
+    /// whose it is, and the thread left behind at work then is a row of its
+    /// own, though the word comes late (task 450).
+    func testAThreadLeftMidTurnBesideAnotherWindowIsARowOnceTheNewOneIsWritten() throws {
+        let codex = midTurn(windows: [42, 43])
+        let old = codex.thread("thread-a", at: 0)
+        let other = LoadedAgentThread(
+            id: "thread-b", cwd: "/Users/example/enarche", loadedAt: codex.base.addingTimeInterval(1), name: "b")
+        codex.cycle(at: 2, [], [old, other])
+        codex.cycle(at: 6, [codex.event("UserPromptSubmit", "thread-a", at: 5)])
+        codex.cycle(at: 11, [], [old, other, codex.thread("thread-c", at: 10, written: false)])
+        codex.cycle(at: 21, [codex.event("Stop", "thread-a", at: 20)])
+        let written = codex.cycle(
+            at: 31, [codex.event("UserPromptSubmit", "thread-c", at: 30)], [old, other, codex.thread("thread-c", at: 10)])
+        XCTAssertEqual(threadRow("thread-a", written)?.state, .waitingInput)
+        XCTAssertEqual(try windowRow(written).agentSessionID, "thread-c")
+    }
+
     /// After `/new` the only window on the server is on the thread that came
     /// in while it was alone, and its row says so: the thread the window
     /// shows, though nothing names it yet and the row is bound to none (task

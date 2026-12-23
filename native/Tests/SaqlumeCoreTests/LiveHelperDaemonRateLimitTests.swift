@@ -513,7 +513,8 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
     }
 
     /// A codex window onto its shared server, on [oldThread] by its first
-    /// turn and the cycle after it, with a summary of the thread's.
+    /// turn, over by now, and the cycle after it, with a summary of the
+    /// thread's: a thread left mid-turn goes on without its window (task 450).
     private static func startOnAThread(
         resumed: [Int32: String] = [:]
     ) async throws -> (DaemonFixture, RunningDaemon) {
@@ -529,6 +530,8 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
         try await prompt(oldThread, fixture, running)
         await running.daemon.runSamplingCycle()
         await running.daemon.noteAgentsAnswer("The old answer", vendor: .codex, sessionID: oldThread)
+        fixture.clock.advance(by: 1)
+        try await prompt(oldThread, fixture, running, event: "Stop")
         await running.daemon.runSamplingCycle()
         return (fixture, running)
     }

@@ -424,6 +424,17 @@ final class WindowController extends ChangeNotifier {
     _layout.resized(side, width, windowWidth: windowWidth, column: column),
   );
 
+  /// Draws the files of a tab of changes [width] wide; written by
+  /// [resizeEnded].
+  void resizeChanges(double width) => _drag(
+    _layout.copyWith(
+      changesWidth: width.clamp(
+        WindowLayout.minChangesWidth,
+        WindowLayout.maxChangesWidth,
+      ),
+    ),
+  );
+
   void _drag(WindowLayout next) {
     if (next.encode() == _layout.encode()) return;
     _layout = next;

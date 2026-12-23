@@ -64,6 +64,9 @@ extension TrackedAgentSession {
     /// The process a session's calls are of, and what it holds: its root, or nil
     /// for a row of a Codex thread on a shared server, which the tracker
     /// gives a made-up root (pid 0) and whose calls come from the server,
-    /// not a process of its own (task 179).
-    var ownProcess: ProcessIdentity? { rootIdentity.pid == 0 ? nil : rootIdentity }
+    /// not a process of its own (task 179). Nor for a window onto that
+    /// server: its thread's calls come from the server as well, and by the
+    /// window's process the new thread of `/new` would hold what the thread
+    /// it left at work holds (task 450).
+    var ownProcess: ProcessIdentity? { rootIdentity.pid == 0 || onSharedServer ? nil : rootIdentity }
 }

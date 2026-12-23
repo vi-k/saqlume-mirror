@@ -274,6 +274,12 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
     /// dropped, the compaction gone by between two of its snapshots too.
     let lastCompaction: CompactionSpan?
 
+    /// Whether another process keeps this session's conversations: a Codex
+    /// window onto the shared server. Its calls come from the server, for
+    /// the thread they name, and the window goes from thread to thread while
+    /// a thread it left may go on without it (`ownProcess`, task 450).
+    let onSharedServer: Bool
+
     init(
         id: String,
         agentSessionID: String? = nil,
@@ -306,7 +312,8 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         permissionAsk: PermissionAsk? = nil,
         compactingSince: Date? = nil,
         agentCompactingSince: Date? = nil,
-        lastCompaction: CompactionSpan? = nil
+        lastCompaction: CompactionSpan? = nil,
+        onSharedServer: Bool = false
     ) {
         self.id = id
         self.agentSessionID = agentSessionID
@@ -340,6 +347,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         self.compactingSince = compactingSince
         self.agentCompactingSince = agentCompactingSince
         self.lastCompaction = lastCompaction
+        self.onSharedServer = onSharedServer
     }
 
     /// The same session with its episode marked seen. Nothing else moves: seeing
@@ -647,8 +655,21 @@ final class SessionTracker: @unchecked Sendable {
         /// When the agent's latest turn on this session began
         /// (`UserPromptSubmit`): the owner typed into the window showing it.
         /// A window whose hooks began a turn on its own thread after another
-        /// window's unwritten thread came in is on its own (task 308).
+        /// window's unwritten thread came in is on its own (task 308). A
+        /// message sent into a turn already running begins none: Codex says
+        /// the same word for it once the running command is over, when the
+        /// window may have left the thread by `/new` (task 450).
         var promptedAt: Date? = nil
+
+        /// Whether the main agent's turn runs: it works, or waits for a
+        /// permission. Not once it stopped with subagents out.
+        var isMidTurn: Bool {
+            switch reportedState {
+            case .working, .waitingPermission: true
+            case .runningSubagents: subagentStopAt == nil
+            default: false
+            }
+        }
 
         /// When the main agent said `Stop` with subagents out, which leaves it
         /// `runningSubagents`, until the hooks say anything but bookkeeping
@@ -937,6 +958,16 @@ final class SessionTracker: @unchecked Sendable {
     /// nobody's — not the window left alone (task 308; the same reasoning as
     /// `threadsWindowsStartedWith`).
     private var threadsFirstSeenAlone: [AgentVendor: [String: ProcessIdentity?]] = [:]
+    /// The threads whose turn ran when their window left them, by `/new`,
+    /// `/resume` or `/agents` (Codex 0.180.0 and later, task 450): the window,
+    /// and when it left. Each is nobody's meanwhile, a row of its own, until
+    /// the window comes back to it or the server lets it go.
+    private var threadsLeftMidTurn: [AgentVendor: [String: (window: ProcessIdentity, at: Date)]] = [:]
+    /// When the latest turn on each loaded thread began, as its hooks said
+    /// it: the owner typed there then, and the window is on it.
+    private var turnsBegunOnThreads: [AgentVendor: [String: Date]] = [:]
+    /// The rows whose threads their windows came back to in this cycle.
+    private var rowsTakenBack: [(row: ProcessIdentity, window: ProcessIdentity)] = []
     /// The thread nothing names yet each window onto a shared server is on,
     /// when it is the window's own (`threadsFirstSeenAlone`), and the
     /// vendor's threads nothing places: what a window's row shows after
@@ -1585,15 +1616,31 @@ final class SessionTracker: @unchecked Sendable {
     /// the name it had. The owner met the old name standing on 2026-09-27 at
     /// 19:28, and chose this at 19:39: at once with one window, and with two a
     /// minute of the old name rather than a name lost to the other's `/new`.
+    ///
+    /// A thread the window left while its turn ran is no window's from then
+    /// on, and a row of its own: Codex 0.180.0 lets `/new` and `/resume <id>`
+    /// go through mid-turn, and the turn goes on at the server (task 450). A
+    /// thread at rest is left as before: nothing goes on there. What the turn
+    /// did when the window left is read from the hooks up to that moment,
+    /// which is the new thread's loading.
+    ///
+    /// Nothing says at once that the window came back to a thread the server
+    /// still holds: no lock is taken anew and no hook runs (measured on
+    /// 0.180.0, 2026-12-23). A turn begun there says it, and so does the
+    /// window left with no other thread: the one at rest it went from is let
+    /// go a minute later.
     private func publishThreadsOfWindows(
         _ recognizedProcesses: [RecognizedProcess],
         servers: [AgentVendor: [ProcessIdentity]],
+        events: [HookEvent],
+        now: Date,
         into published: inout [ProcessIdentity: AgentSessionMetadata]
     ) -> [ThreadRow] {
         var rows: [ThreadRow] = []
         var windowsNow = Set<ProcessIdentity>()
         var rowIdentities: [String: ProcessIdentity] = [:]
         var shown = threadsShownByWindows
+        rowsTakenBack = []
         defer {
             windowsLastSeen = windowsNow
             threadRowIdentities = rowIdentities
@@ -1609,6 +1656,8 @@ final class SessionTracker: @unchecked Sendable {
                 threadsLoadedWhileWatched[vendor] = nil
                 threadsWindowsStartedWith[vendor] = nil
                 threadsFirstSeenAlone[vendor] = nil
+                threadsLeftMidTurn[vendor] = nil
+                turnsBegunOnThreads[vendor] = nil
                 unplacedThreads[vendor] = nil
                 windowsOfLastAnswer[vendor] = nil
                 lastThreadRows[vendor] = nil
@@ -1639,10 +1688,26 @@ final class SessionTracker: @unchecked Sendable {
             func windowsIn(_ cwd: String) -> [RecognizedProcess] {
                 windows.filter { $0.process.cwd == cwd }
             }
+            let seen = windowsNow.union(windowsLastSeen)
+            func takeBack(_ thread: String, to window: ProcessIdentity) {
+                owners[thread] = .window(window)
+                left[thread] = nil
+                if let row = threadRowIdentities[thread] { rowsTakenBack.append((row: row, window: window)) }
+            }
+            var left = (threadsLeftMidTurn[vendor] ?? [:]).filter {
+                ids.contains($0.key) && seen.contains($0.value.window)
+            }
             for window in windows {
-                if let id = resumedThread(of: window.process.identity), ids.contains(id) {
-                    owners[id] = .window(window.process.identity)
-                }
+                let identity = window.process.identity
+                // Where it began, not where it is, once it left that thread
+                // or a window started later resumed it.
+                guard let id = resumedThread(of: identity), ids.contains(id),
+                      left[id]?.window != identity, owners[id] != .window(identity) else { continue }
+                if case let .window(other) = owners[id], other.startTime > identity.startTime { continue }
+                // A thread with a row of its own gives the window the
+                // episode it is in: a press on the row of a thread that waits
+                // for permission opens such a window.
+                takeBack(id, to: identity)
             }
             var undecided: [String: [LoadedAgentThread]] = [:]
             for thread in order where owners[thread.id] == nil {
@@ -1710,16 +1775,65 @@ final class SessionTracker: @unchecked Sendable {
                 $0.cwd == nil && owners[$0.id] == nil && !startedWith.contains($0.id)
             }
             unplacedThreads[vendor] = Set(unplaced.map(\.id))
+            let present = Set(answerWindows)
+            var begun = (turnsBegunOnThreads[vendor] ?? [:]).filter { ids.contains($0.key) }
+            for thread in order {
+                let holder: ProcessIdentity? = if left[thread.id] != nil {
+                    threadRowIdentities[thread.id]
+                } else if case let .window(window) = owners[thread.id] {
+                    window
+                } else {
+                    nil
+                }
+                if let holder, let at = hooksWord(
+                    on: thread.id, vendor: vendor, holder: holder, events: events, now: now)?.promptedAt {
+                    begun[thread.id] = at
+                }
+            }
+            turnsBegunOnThreads[vendor] = begun
+            // Since when a window on the thread is on it.
+            func since(_ thread: LoadedAgentThread) -> Date {
+                max(thread.loadedAt, begun[thread.id] ?? thread.loadedAt)
+            }
+            for (thread, leaving) in left where present.contains(leaving.window) {
+                if let at = begun[thread], at > leaving.at { takeBack(thread, to: leaving.window) }
+            }
             for window in windows {
                 let identity = window.process.identity
                 shown[identity] = nil
                 unnamedThreadsOfWindows[identity] = nil
-                let own = order.last { owners[$0.id] == .window(identity) }
+                func ownThread() -> LoadedAgentThread? {
+                    order.filter { owners[$0.id] == .window(identity) }.max { (since($0), $0.id) < (since($1), $1.id) }
+                }
+                var own = ownThread()
+                // The thread it left last, when it is on none of its own that
+                // is written down: on a new one, or back on that one when
+                // nothing loaded since can be the new one — a thread written
+                // down and nobody's, one that is the window's own, or more
+                // unwritten ones than the other windows account for.
+                var lastLeft = own != nil ? nil : left.filter { $0.value.window == identity }
+                    .max { ($0.value.at, $0.key) < ($1.value.at, $1.key) }
+                if let back = lastLeft, let thread = order.first(where: { $0.id == back.key }) {
+                    // Counted from the thread itself, as for one of its own.
+                    let unwritten = unplaced.filter { ($0.loadedAt, $0.id) > (thread.loadedAt, thread.id) }
+                    let elsewhere = unwritten.count > windows.count - 1
+                        || unwritten.contains {
+                            $0.loadedAt >= back.value.at && firstSeen[$0.id].flatMap { $0 } == identity
+                        }
+                        || order.contains {
+                            $0.loadedAt >= back.value.at && left[$0.id] == nil && owners[$0.id] == .nobody
+                        }
+                    if !elsewhere {
+                        takeBack(back.key, to: identity)
+                        own = ownThread()
+                        lastLeft = nil
+                    }
+                }
                 let alone = window.process.cwd.map { windowsIn($0).count == 1 } ?? false
-                guard own != nil || alone else { continue }
+                guard own != nil || lastLeft != nil || alone else { continue }
                 let unplacedAfter = own.map { own in
                     unplaced.filter { ($0.loadedAt, $0.id) > (own.loadedAt, own.id) }
-                }
+                } ?? lastLeft.map { left in unplaced.filter { $0.loadedAt >= left.value.at } }
                 let unplacedSince = unplacedAfter?.count
                 // A window whose hooks began a turn on its own thread after
                 // the newest of those threads came in is on its own thread:
@@ -1728,14 +1842,48 @@ final class SessionTracker: @unchecked Sendable {
                 // The owner's choice of 2026-09-27 the other way round: a
                 // minute of the old name rather than a name lost to another
                 // window's `/new`.
-                let promptedOnOwn = own.flatMap { own in
-                    entries[identity]?.hookBinding.flatMap { binding in
-                        binding.sessionID.lowercased() == own.id.lowercased() ? binding.promptedAt : nil
-                    }
-                }.map { prompted in
+                let promptedOnOwn = own.flatMap { begun[$0.id] }.map { prompted in
                     (unplacedAfter?.last?.loadedAt).map { $0 < prompted } ?? false
                 } ?? false
-                if let own, let unplacedSince, unplacedSince <= windows.count - 1 || promptedOnOwn {
+                let staysOnOwn = own != nil
+                    && (unplacedSince.map { $0 <= windows.count - 1 } == true || promptedOnOwn)
+                // The threads of the window's own it is not on now, and since
+                // when: the one its hooks last spoke of, and any this cycle's
+                // events speak of — a first turn may begin and be left between
+                // two cycles.
+                for from in order where from.cwd != nil && owners[from.id] == .window(identity)
+                    && (!staysOnOwn || own?.id != from.id) {
+                    let to = staysOnOwn ? own : unplacedAfter.flatMap { unplaced in
+                        let later = unplaced.filter { $0.loadedAt > since(from) }
+                        return later.last { firstSeen[$0.id].flatMap { $0 } == identity } ?? later.last
+                    }
+                    guard let to else { continue }
+                    let known = to.loadedAt > since(from)
+                    let at = known ? to.loadedAt : since(to)
+                    // Back on a thread the server held all along, the window
+                    // left this one at a moment nothing tells: some time
+                    // before the turn begun there. A turn run here may have
+                    // been going on then, and what this thread holds is not
+                    // given away on a guess.
+                    let mayHaveRun = !known && begun[from.id] != nil
+                        && entries[identity]?.hookBinding?.sessionID == from.id
+                        && hooksWord(
+                            on: from.id, vendor: vendor, holder: identity, events: events, now: now
+                        )?.reportedState != .ended
+                    if mayHaveRun
+                        || ranATurn(on: from.id, at: at, vendor: vendor, holder: identity, events: events, now: now) {
+                        owners[from.id] = .nobody
+                        left[from.id] = (window: identity, at: at)
+                    } else if staysOnOwn, entries[identity]?.hookBinding?.sessionID == from.id {
+                        // Left at rest, and its end may be in this cycle's
+                        // events: the row, on another thread now, takes none
+                        // of them, and the next cycle would find it at work.
+                        let rested = hooksWord(
+                            on: from.id, vendor: vendor, holder: identity, events: events, now: now)
+                        entries[identity]?.hookBinding = rested
+                    }
+                }
+                if let own, staysOnOwn {
                     shown[identity] = own.id
                     published[identity] = AgentSessionMetadata(
                         name: own.name,
@@ -1758,14 +1906,13 @@ final class SessionTracker: @unchecked Sendable {
                 }
             }
 
-            // A window missing from one scan is not gone, and neither is
-            // what it shows.
-            let present = windowsNow.union(windowsLastSeen)
             var vendorRows: [ThreadRow] = []
             for thread in order where thread.cwd != nil {
                 switch owners[thread.id] {
                 case nil: continue
-                case let .window(window) where present.contains(window): continue
+                // A window missing from one scan is not gone, and neither is
+                // what it shows.
+                case let .window(window) where seen.contains(window): continue
                 case .window, .nobody: break
                 }
                 var identity = threadRowIdentities[thread.id] ?? ProcessIdentity(
@@ -1781,10 +1928,42 @@ final class SessionTracker: @unchecked Sendable {
                 vendorRows.append(ThreadRow(vendor: vendor, thread: thread, identity: identity))
             }
             threadOwners[vendor] = owners
+            threadsLeftMidTurn[vendor] = left
             lastThreadRows[vendor] = vendorRows
             rows += vendorRows
         }
         return rows
+    }
+
+    /// What the hooks say of [thread] with this cycle's [events] read: the
+    /// binding of the row [holder] when it is bound to the thread, and the
+    /// events alone when it is not.
+    private func hooksWord(
+        on thread: String, vendor: AgentVendor, holder: ProcessIdentity, events: [HookEvent], now: Date
+    ) -> HookBinding? {
+        let bound = entries[holder]?.hookBinding.flatMap { $0.sessionID == thread ? $0 : nil }
+        let said = ((deferredHookEvents[holder] ?? []) + events).filter {
+            $0.vendor == vendor && $0.sessionID == thread
+        }
+        guard !said.isEmpty else { return bound }
+        return applyReportedTransitions(
+            to: bound, vendor: vendor, cwdBasename: "", rootIdentity: holder, events: said, now: now,
+            mayBindNewSession: false, publishedSessionIDs: [thread], sessionsKeptElsewhere: true
+        ).binding
+    }
+
+    /// Whether a turn ran on [thread] at [moment], when its window [holder]
+    /// left it, by the hooks: it was running then, its subagents alone
+    /// included, or it ended later. The window may be known to have left a
+    /// few cycles after it did.
+    private func ranATurn(
+        on thread: String, at moment: Date, vendor: AgentVendor, holder: ProcessIdentity, events: [HookEvent], now: Date
+    ) -> Bool {
+        guard let word = hooksWord(
+            on: thread, vendor: vendor, holder: holder, events: events.filter { $0.timestamp <= moment }, now: now)
+        else { return false }
+        return word.isMidTurn || word.reportedState == .runningSubagents
+            || (word.reportedState != .ended && word.saidAt > moment)
     }
 
     /// How long after a window starts the thread it loads for itself is still
@@ -1828,7 +2007,8 @@ final class SessionTracker: @unchecked Sendable {
         serversOfThreads: [ProcessIdentity],
         processes: [ProcessSnapshot],
         rootByThread: [String: ProcessIdentity],
-        rowByThread: [String: ProcessIdentity]
+        rowByThread: [String: ProcessIdentity],
+        rowFolders: [ProcessIdentity: String]
     ) -> ProcessTreeShape {
         guard !sharedServers.isEmpty else {
             threadReadings = [:]
@@ -1872,6 +2052,7 @@ final class SessionTracker: @unchecked Sendable {
             threadServers: Set(serversOfThreads),
             rootByThread: rootByThread,
             rowByThread: rowByThread,
+            rowFolders: rowFolders,
             environments: readings.mapValues(\.environment)
         )
     }
@@ -2158,6 +2339,8 @@ final class SessionTracker: @unchecked Sendable {
         let threadRows = publishThreadsOfWindows(
             recognizedProcesses,
             servers: sharedServersByVendor,
+            events: events,
+            now: now,
             into: &publishedByIdentity
         )
         // A thread no window shows is a row like a process that holds it: it
@@ -2204,6 +2387,16 @@ final class SessionTracker: @unchecked Sendable {
             if !liveNow.contains(shower), entry.session.state.isWaitingForOwner {
                 restsLeftShown.insert(row.identity)
             }
+        }
+        // The other way round: a thread its window came back to is the
+        // window's row again, with the episode the thread's own row was in,
+        // and that row ends at once — an identifier two rows name reaches
+        // neither (task 450). After the rows above, which take the binding of
+        // the thread the window left for it.
+        var takenBack: [ProcessIdentity: Entry] = [:]
+        for back in rowsTakenBack {
+            takenBack[back.window] = entries[back.row] ?? takenBack[back.window]
+            endRow(of: back.row)
         }
         // Which sessions every process the tracker knows says it is — the ones
         // here now and the ones this scan missed. An identifier is proof of a
@@ -2253,7 +2446,8 @@ final class SessionTracker: @unchecked Sendable {
             rowByThread: Dictionary(
                 threadOfRow.map { ($0.value.id, $0.key) },
                 uniquingKeysWith: { first, _ in first }
-            )
+            ),
+            rowFolders: threadOfRow.compactMapValues(\.cwd)
         )
         let treeBuilder = ProcessTreeBuilder(processes: processes, shape: treeShape)
 
@@ -2275,7 +2469,7 @@ final class SessionTracker: @unchecked Sendable {
             let inferredState: AgentSessionState = aggregateCPU.isFinite
                 && aggregateCPU > activeCPUThreshold ? .activeInferred : .idleInferred
             let inherited = inheritedEntries[process.identity]
-            let previousEntry = entries[process.identity] ?? inherited
+            let previousEntry = takenBack[process.identity] ?? entries[process.identity] ?? inherited
             let published = publishedByIdentity[process.identity]
             let ownSessionIDs = knownSessionIDs[process.identity] ?? []
             let sessionsKeptElsewhere = published?.sessionsKeptElsewhere
@@ -2939,7 +3133,8 @@ final class SessionTracker: @unchecked Sendable {
                 // after the hook's hid it on the owner's trial (task 318).
                 compactingSince: currentReportedState == nil ? nil : hookBinding?.compactingSince,
                 agentCompactingSince: currentReportedState == nil ? nil : hookBinding?.agentCompactingSince,
-                lastCompaction: hookBinding?.lastCompaction
+                lastCompaction: hookBinding?.lastCompaction,
+                onSharedServer: sessionsKeptElsewhere
             )
             entries[process.identity] = Entry(
                 session: session,
@@ -3572,7 +3767,7 @@ final class SessionTracker: @unchecked Sendable {
                 compactingSince: compactingSince,
                 agentCompactingSince: agentCompactingSince,
                 lastCompaction: lastCompaction,
-                promptedAt: name == "userpromptsubmit"
+                promptedAt: name == "userpromptsubmit" && sameSessionBinding?.isMidTurn != true
                     ? candidate.event.timestamp
                     : sameSessionBinding?.promptedAt,
                 subagentStopAt: state != .runningSubagents ? nil

@@ -54,6 +54,10 @@ struct ProcessTreeShape: Equatable, Sendable {
     /// it (`CallerSession`).
     let rowByThread: [String: ProcessIdentity]
 
+    /// The folder of each such row, as the server wrote its thread down: the
+    /// row is no process, and has none to be asked for it (task 450).
+    let rowFolders: [ProcessIdentity: String]
+
     /// What the walk down from the servers read of each process it passed:
     /// the direct children of a server and what is under one that names no
     /// thread. The watch of runs tells a command from a service by it
@@ -66,6 +70,7 @@ struct ProcessTreeShape: Equatable, Sendable {
         threadServers: Set<ProcessIdentity> = [],
         rootByThread: [String: ProcessIdentity] = [:],
         rowByThread: [String: ProcessIdentity] = [:],
+        rowFolders: [ProcessIdentity: String] = [:],
         environments: [ProcessIdentity: RunEnvironment] = [:]
     ) {
         self.detached = detached
@@ -73,11 +78,18 @@ struct ProcessTreeShape: Equatable, Sendable {
         self.threadServers = threadServers
         self.rootByThread = rootByThread
         self.rowByThread = rowByThread
+        self.rowFolders = rowFolders
         self.environments = environments
     }
 
     /// The tree as the kernel draws it.
     static let plain = ProcessTreeShape()
+
+    /// The folder a session works in, by its [root]: the process's among
+    /// [processes], or a thread's own row's.
+    func folder(of root: ProcessIdentity, among processes: [ProcessSnapshot]) -> String? {
+        processes.first { $0.identity == root }?.cwd ?? rowFolders[root]
+    }
 }
 
 struct ProcessTreeBuilder: Sendable {

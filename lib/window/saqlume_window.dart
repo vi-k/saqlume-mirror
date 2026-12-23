@@ -4,7 +4,6 @@ import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
-import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -80,6 +79,7 @@ import '../panel/panel_host.dart';
 import '../project/git_watch.dart';
 import '../shared/dialogs/show_session_dialog.dart';
 import '../shared/open_menus.dart';
+import '../shared/side_divider.dart';
 import '../todo/todo_book.dart';
 import '../todo/todo_pane.dart';
 import '../todo/todo_text.dart';
@@ -2731,6 +2731,22 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.controller.reportCentreConsole(job: shown.showing, tty: shown.tty);
   }
 
+  /// Whether codex in [terminal] has left the conversation [thread] at work
+  /// by `/new`: its window is among [rows] and names none, and the
+  /// conversation goes on in a row of its own (task 450). A press on that
+  /// row, and words for it, are not for this terminal.
+  static bool _wentOnWithout(
+    ShellTerminal terminal,
+    String thread,
+    List<AgentSession> rows,
+  ) {
+    final tty = terminal.shell.tty;
+    if (tty == null) return false;
+    final codex = rows.where((row) => row.vendor == AgentVendor.codex);
+    return codex.any((row) => !row.isThreadRow && row.tty == tty) &&
+        codex.any((row) => row.isThreadRow && row.threadId == thread);
+  }
+
   /// The window's terminals with no agent: their rows for the side, the list
   /// for the window's memory, and the terminals they run on for whose
   /// sessions may be made Saqlume's, each said on a change only.
@@ -2750,6 +2766,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       if (!terminal.forCodex) continue;
       if (codexWindowThread(terminal, seen) case final thread?) {
         terminal.threadSeen = thread;
+        if (terminal.resumed != thread) terminal.resumed = null;
+      } else if (terminal.threadSeen case final left?
+          when _wentOnWithout(terminal, left, seen)) {
+        terminal
+          ..resumed = null
+          ..threadSeen = null;
       }
     }
     final names = widget.consoles.shellTerminalNames;
@@ -4215,7 +4237,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
               if (widths.left > 0)
                 grip(
                   widths.left,
-                  _Divider(
+                  SideDivider(
                     key: const Key('divider-left'),
                     width: widths.left,
                     widensRightward: true,
@@ -4234,7 +4256,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                       tabRailWidth -
                       widths.right -
                       WindowLayout.dividerWidth,
-                  _Divider(
+                  SideDivider(
                     key: const Key('divider-right'),
                     width: widths.right,
                     widensRightward: false,
@@ -4384,69 +4406,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 }
 
-/// The line between two areas, five points wide to be caught by the pointer,
-/// one drawn. Dragged, it moves the side's edge; let go, the width is written.
-///
-/// The line stands at the console's edge, not in the middle: the four points
-/// beside it are the window's ground, the panel's, and on the console's side
-/// they were a strip of the panel's colour past the line. By the owner's word
-/// of 2026-10-21, «я бы лучше просто сдвинул яркую полосу к краю».
-class _Divider extends StatefulWidget {
-  const _Divider({
-    super.key,
-    required this.width,
-    required this.widensRightward,
-    required this.onResize,
-    required this.onEnd,
-  });
-
-  /// The side's width as drawn now.
-  final double width;
-
-  /// True for the left side's divider: dragged to the right, the side grows.
-  final bool widensRightward;
-
-  /// The width the drag has brought the side to.
-  final ValueChanged<double> onResize;
-  final VoidCallback onEnd;
-
-  @override
-  State<_Divider> createState() => _DividerState();
-}
-
-class _DividerState extends State<_Divider> {
-  /// Counted from where the drag began rather than added to the width of the
-  /// last frame: two moves can come between two frames, and the second one
-  /// added to a width the first had not yet redrawn would undo the first. And
-  /// a side held at its limit follows the pointer back only once the pointer
-  /// is back, as an edge does.
-  double _from = 0;
-  double _moved = 0;
-
-  @override
-  Widget build(BuildContext context) => MouseRegion(
-    cursor: SystemMouseCursors.resizeColumn,
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      // From the point pressed, not from where the drag was recognised: the
-      // edge must not lag the pointer by the slop.
-      dragStartBehavior: DragStartBehavior.down,
-      onHorizontalDragStart: (_) {
-        _from = widget.width;
-        _moved = 0;
-      },
-      onHorizontalDragUpdate: (details) {
-        _moved += details.delta.dx;
-        widget.onResize(_from + (widget.widensRightward ? _moved : -_moved));
-      },
-      onHorizontalDragEnd: (_) => widget.onEnd(),
-      child: const SizedBox.expand(),
-    ),
-  );
-}
-
 /// What a divider draws in the row: its line, the whole of its width there.
-/// The [_Divider] the pointer takes lies over it.
+/// The [SideDivider] the pointer takes lies over it.
 class _DividerLine extends StatelessWidget {
   const _DividerLine({super.key});
 

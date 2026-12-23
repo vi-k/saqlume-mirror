@@ -9785,6 +9785,71 @@ void main() {
     await terminals.releaseAll();
   });
 
+  /// A terminal opened from a conversation's row, and `/new` in it while the
+  /// conversation works: codex goes on with it at its server, the helper
+  /// gives it a row of its own, and the panel shows that row. A press on it
+  /// opens a terminal of its own, the first one being on another
+  /// conversation (task 450, the first review, finding 1).
+  testWidgets('a codex conversation left at work by the terminal that '
+      'resumed it has its row, and a press on it opens another', (
+    tester,
+  ) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(
+      tester,
+      helper,
+      snapshot: snapshotJson(),
+      world: world,
+    );
+    final side = tester.widget<CompactPanel>(find.byType(CompactPanel).first);
+    final terminals = opened.consoles.conductor;
+    const thread = '01a163dc-9f7e-7c63-b187-b82275ddc239';
+    side.host.resumeThread('~', thread);
+    await tester.pumpAndSettle();
+    final first = terminals.shellTerminals.single;
+    for (var turn = 0; turn < 10 && first.shell.tty == null; turn++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    Map<String, Object?> window({String? threadId}) => agentSessionJson(
+      id: 'window',
+      name: 'kj',
+      tty: first.shell.tty!,
+      threadId: threadId,
+    );
+    final own = agentSessionJson(
+      id: 'own',
+      name: 'left',
+      pid: null,
+      threadId: thread,
+    );
+    Future<List<String>> rows(List<Map<String, Object?>> agents) async {
+      helper.publish(snapshotJson(agents: agents));
+      await tester.pump(const Duration(seconds: 1));
+      return [for (final row in opened.controller.agentRows) row.id];
+    }
+
+    // Till the helper names the window's conversation, they are one row.
+    expect(await rows([window(), own]), ['window']);
+    expect(await rows([window(threadId: thread)]), ['window']);
+    expect(first.resumed, thread);
+
+    expect(await rows([window(), own]), unorderedEquals(['window', 'own']));
+    expect(first.resumed, isNull);
+    expect(first.threadSeen, isNull);
+    side.host.resumeThread('~', thread);
+    await tester.pump(const Duration(seconds: 1));
+    expect(terminals.shellTerminals, hasLength(2));
+    expect(opened.controller.centreTerminal, terminals.shellTerminals.last.id);
+
+    var released = false;
+    unawaited(terminals.releaseAll().then((_) => released = true));
+    for (var turn = 0; turn < 50 && !released; turn++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(released, isTrue);
+  });
+
   /// The owner's word of 2026-10-24: «активная сессия - codex. я нажимаю на
   /// сессию development и получаю Обзор». The console came up and went in
   /// the same millisecond: shown by the conductor before the controller

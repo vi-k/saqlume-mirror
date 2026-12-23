@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/gestures.dart'
     show
         Drag,
-        DragStartBehavior,
         GestureBinding,
         HitTestResult,
         PointerDeviceKind,
@@ -14,8 +13,6 @@ import 'package:flutter/gestures.dart'
         PointerPanZoomStartEvent,
         PointerScrollEvent,
         PointerSignalEvent,
-        TapGestureRecognizer,
-        VerticalDragGestureRecognizer,
         computeHitSlop,
         kPrimaryMouseButton;
 import 'package:flutter/rendering.dart' show BoxHitTestResult, RenderProxyBox;
@@ -39,6 +36,7 @@ import '../markdown/md_find_bar.dart' show MdFindBar;
 import '../markdown/md_glyphs.dart';
 import '../markdown/md_grid_view.dart';
 import '../markdown/md_inline.dart' show MdInk, MdRange;
+import '../markdown/md_map.dart';
 import '../panel/blocks/agents_block.dart'
     show agentStateColour, callingWords, isCalling, sessionMark;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
@@ -2722,9 +2720,7 @@ typedef _Scaled = ({
   List<double> marks,
   List<double> heights,
   List<bool> shown,
-  double top,
-  double view,
-  HistoryMapFrame frame,
+  MdMapFrame frame,
 });
 
 /// The map of History on its right: the session's task and step
@@ -2738,11 +2734,11 @@ typedef _Scaled = ({
 /// on it while the page fits.
 ///
 /// The map draws the page at one scale, two lines of the page a point, as
-/// History 2's map drew its page ([HistoryMapFrame]): «в истории 2 видимая
+/// History 2's map drew its page ([MdMapFrame]): «в истории 2 видимая
 /// часть карты ограничена. давай сделаем также в истории» (the owner,
 /// 2026-11-26). A page drawn shorter than the map stands at its bottom,
 /// a longer one slides under it as the page scrolls.
-class _HistoryMap extends StatefulWidget {
+class _HistoryMap extends StatelessWidget {
   const _HistoryMap({
     required this.grid,
     required this.marks,
@@ -2801,58 +2797,6 @@ class _HistoryMap extends StatefulWidget {
   static Color stepOf(Brightness brightness, Color task) =>
       historyStepGround(brightness, task);
 
-  /// How many times as far the page goes under the wheel or the trackpad
-  /// over the map as over the page itself: «сделай скролл по карте
-  /// быстрее, чем в истории» (the owner, 2026-11-26).
-  static const pace = 4.0;
-
-  @override
-  State<_HistoryMap> createState() => _HistoryMapState();
-}
-
-class _HistoryMapState extends State<_HistoryMap> {
-  /// Where the pointer is on the map, off it null: an outline of the window
-  /// stands there as a press would take it, «на карте на указателе
-  /// не выделяй строку истории, а показывай всё окно ... тултип убери» (the
-  /// owner, 2026-11-26), where the stroke under it was lit and said its
-  /// entry's words beside the map; its middle on the pointer wherever it
-  /// is, «не выравнивай окно на карте» (2026-11-26), where on a stroke it
-  /// took its entry to the top.
-  final _aim = ValueNotifier<Offset?>(null);
-
-  @override
-  void dispose() {
-    // The page the trackpad drags or holds from the map is let go once
-    // the frame is over: a page gone with the map has let go of it itself
-    // by then, and the end of the scroll is told up a tree that stays.
-    if (_pad != null || _hold != null) {
-      SchedulerBinding.instance.addPostFrameCallback((_) => _padCancel());
-    }
-    _aim.dispose();
-    super.dispose();
-  }
-
-  /// Where the pointer holds the window over the part in sight, from the
-  /// window's top, while a drag takes it along: from where it was grabbed,
-  /// as on the map of History 2, gone. A drag that took the part in sight's middle to
-  /// the pointer at every move shook it, the map sliding under the pointer.
-  double? _grab;
-
-  /// The page held by two fingers down on the trackpad over the map, as
-  /// over the page: its fling stops.
-  ScrollHoldController? _hold;
-
-  /// The page dragged by the trackpad over the map, [_HistoryMap.pace]
-  /// times as far, and flung on when the fingers leave it as over the page:
-  /// «сейчас скролл на карте работает рывками, а в истории он плавный,
-  /// не прерывается, когда я перестаю скроллить, а плавно доезжает» (the
-  /// owner, 2026-11-27). Each move jumped the page until then, and it
-  /// stopped dead when the fingers left.
-  Drag? _pad;
-
-  /// How high a line of the page is.
-  var _line = 1.0;
-
   /// How many lines of the page a point of the map takes: «сожми карту
   /// вдвое» (the owner, 2026-11-26), where it took one.
   static const _linesAPoint = 2;
@@ -2860,9 +2804,8 @@ class _HistoryMapState extends State<_HistoryMap> {
   /// The page as the map draws it, [height] high: where each stroke is,
   /// where the part in sight starts and how high it is; null while the page
   /// fits its place or is not laid out.
-  _Scaled? _scaled(double height) {
-    final marks = widget.marks;
-    final map = widget.grid.currentState?.map(
+  _Scaled? _scaled(double height, double line) {
+    final map = grid.currentState?.map(
       [for (final mark in marks) mark.start],
       ends: [
         for (final mark in marks)
@@ -2870,12 +2813,12 @@ class _HistoryMapState extends State<_HistoryMap> {
       ],
     );
     if (map == null || map.whole <= map.view + 1 || height <= 0) return null;
-    final frame = HistoryMapFrame(
+    final frame = MdMapFrame(
       whole: map.whole,
       view: map.view,
       top: map.top,
       height: height,
-      scale: 1 / (_line * _linesAPoint),
+      scale: 1 / (line * _linesAPoint),
     );
     // A mark whose line is not counted yet is left off the map, not put
     // at its top: the layout counts up from the end a bit at a time.
@@ -2884,7 +2827,7 @@ class _HistoryMapState extends State<_HistoryMap> {
     // A mark as high as all its lines: «полоса промпта показывает сейчас
     // только первую строку. сделай все строки промпта» (the owner,
     // 2026-11-26), the task, the steps and the errors too since task 196
-    // ([_HistoryMap.banded]). A point for its first line and the map's
+    // ([banded]). A point for its first line and the map's
     // scale for each line after it, so that an entry of two lines stands
     // taller than one of a line: at the scale alone two lines came to
     // a point, as high as one line's stroke. The stroke so reaches a line
@@ -2901,7 +2844,7 @@ class _HistoryMapState extends State<_HistoryMap> {
             ? 1 +
                   math.max(
                         0.0,
-                        map.till[banded++] - (map.at[index] ?? 0) - _line,
+                        map.till[banded++] - (map.at[index] ?? 0) - line,
                       ) *
                       frame.scale
             : 1.0,
@@ -2964,286 +2907,92 @@ class _HistoryMapState extends State<_HistoryMap> {
     // The part in sight stays on the map when the page goes past its end
     // and springs back: «при скролле вниз за нижнюю границы окно сейчас
     // выходит за пределы окна истории» (the owner, 2026-11-16).
-    return (
-      marks: at,
-      heights: heights,
-      shown: shown,
-      top: frame.windowTop,
-      view: frame.windowHeight,
-      frame: frame,
-    );
+    return (marks: at, heights: heights, shown: shown, frame: frame);
   }
 
-  void _hover(Offset at) => _aim.value = at;
-
-  /// Where down the page a press at [y] on the map takes the part in sight
-  /// to start: the place pressed to its middle, «при нажатии на minimap
-  /// точка пусть становится центром окна, а не верхом» (the owner,
-  /// 2026-11-15), wherever it is: «не выравнивай окно на карте» (the
-  /// owner, 2026-11-26), where a press on a stroke took its entry to the
-  /// top. The part in sight not past the page's last line on the bottom,
-  /// as the window on the map goes.
-  ///
-  /// Its top on a line's: «выравнивай окно так, чтобы при открытии не было
-  /// половинок строк, чтобы все строки помещались целиком» (the owner,
-  /// 2026-11-26). At the page's end it rests as the page does, its last
-  /// line on the bottom.
-  double _goal(double y, _Scaled scaled) {
-    final frame = scaled.frame;
-    final middle = frame.inPage(y) - frame.view / 2;
-    return math.min(
-      math.max(0.0, (middle / _line).round() * _line),
-      math.max(0.0, frame.whole - frame.view),
-    );
-  }
-
-  /// Where on the map the window stands as a press at the pointer would
-  /// take it, while the pointer is on the map and drags nothing.
-  double? _aimed(_Scaled scaled) {
-    final at = _aim.value;
-    return at == null ? null : scaled.frame.mapY(_goal(at.dy, scaled));
-  }
-
-  /// The place pressed to the part in sight's middle; nothing lit on the
-  /// page: «при нажатии ничего не подчеркивай цветом в истории» (the
-  /// owner, 2026-11-26), where the entry of a stroke pressed lit and faded.
-  void _press(Offset at, double height) {
-    final scaled = _scaled(height);
-    if (scaled == null) return;
-    widget.grid.currentState?.scrollTo(_goal(at.dy, scaled));
-  }
-
-  /// The window over the part in sight grabbed at [y]: where the pointer
-  /// is on it, or, off it, brought under the pointer first.
-  void _take(double y, _Scaled scaled) {
-    final frame = scaled.frame;
-    final from = frame.windowTop;
-    if (y >= from && y <= from + frame.windowHeight) {
-      _grab = y - from;
-      return;
-    }
-    final grab = _grab = frame.windowHeight / 2;
-    widget.grid.currentState?.scrollTo(frame.topFor(y - grab));
-  }
-
-  void _dragStart(DragStartDetails details, double height) {
-    // The window goes with the drag: the one a press would take is put
-    // away till the pointer moves again.
-    _aim.value = null;
-    _grab = null;
-    final scaled = _scaled(height);
-    if (scaled == null) return;
-    _take(details.localPosition.dy, scaled);
-  }
-
-  void _dragUpdate(DragUpdateDetails details, double height) {
-    final grid = widget.grid.currentState;
-    final scaled = _scaled(height);
-    if (grid == null || scaled == null) return;
-    final y = details.localPosition.dy;
-    final grab = _grab;
-    if (grab == null) return;
-    grid.scrollTo(scaled.frame.topFor(y - grab));
-  }
-
-  void _padDown(DragDownDetails _) {
-    _hold = widget.grid.currentState?.hold(() => _hold = null);
-  }
-
-  void _padStart(DragStartDetails details) {
-    _aim.value = null;
-    _pad = widget.grid.currentState?.drag(details, () => _pad = null);
-    _hold = null;
-  }
-
-  void _padUpdate(DragUpdateDetails details) => _pad?.update(
-    DragUpdateDetails(
-      sourceTimeStamp: details.sourceTimeStamp,
-      delta: details.delta * _HistoryMap.pace,
-      primaryDelta: details.primaryDelta == null
-          ? null
-          : details.primaryDelta! * _HistoryMap.pace,
-      globalPosition: details.globalPosition,
-      localPosition: details.localPosition,
-    ),
-  );
-
-  void _padEnd(DragEndDetails details) => _pad?.end(
-    DragEndDetails(
-      velocity: Velocity(
-        pixelsPerSecond: details.velocity.pixelsPerSecond * _HistoryMap.pace,
-      ),
-      primaryVelocity: details.primaryVelocity == null
-          ? null
-          : details.primaryVelocity! * _HistoryMap.pace,
-      globalPosition: details.globalPosition,
-      localPosition: details.localPosition,
-    ),
-  );
-
-  void _padCancel() {
-    _hold?.cancel();
-    _pad?.cancel();
-  }
-
-  /// The gestures over the map: a press, a drag of the window by the
-  /// mouse from where it went down, and the trackpad's, set as the page's
-  /// own [Scrollable] sets its drag, so that it flings the same.
-  Map<Type, GestureRecognizerFactory> _gestures(
-    BuildContext context,
-    double height,
-  ) {
-    final scrolling = ScrollConfiguration.of(context);
-    final physics = scrolling.getScrollPhysics(context);
-    final settings = MediaQuery.maybeGestureSettingsOf(context);
-    return {
-      TapGestureRecognizer:
-          GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-            TapGestureRecognizer.new,
-            (tap) => tap.onTapUp = (details) {
-              _press(details.localPosition, height);
-            },
+  /// The strokes on [canvas], a map of [size]: a prompt's and a step's in
+  /// their band's colour on the page ([inks]), a task's in the line down its
+  /// band ([taskLine]), and an error's that ended a turn in the red of its ∷
+  /// on the page ([MdPaint.failure]), as long as a step's and where a step's
+  /// stands, «добавь заодно красную линию в карту Беседы размером как Шаг»
+  /// (the owner's task 196, 2026-12-08), and as high as all its lines, as
+  /// every mark ([banded]).
+  void _strokes(Canvas canvas, Size size, _Scaled map, Color failure) {
+    final stroke = strokeOf(size.width);
+    // «в minimap текущее окно очено плохо видно. сейчас в minimap Задача
+    // и Сейчас не отличить», then «окно выделяй цветом блока истории без
+    // заливки. пункты тонкой линией» (the owner, 2026-11-15): the part in
+    // sight framed in the History's colour, the session's task a thin line
+    // across the map; its step a line on the left, a prompt one on the
+    // right: «добавим туда линии промптов (прижаты вправо, размер у всех
+    // линий одинаковый)», «сейчас прижми к левому краю без отступа» (the
+    // owner, 2026-11-26), where a step was a dot in the middle; each in its
+    // entry's band on the page, «цвета линий приведи в соответствие
+    // с цветами в истории» (2026-11-26), where a task and a step were the
+    // tasks' line's green and a prompt the page's words'.
+    for (final (index, y) in map.marks.indexed) {
+      if (!map.shown[index]) continue;
+      final kind = marks[index].kind;
+      if (kind.brokeATurn) continue;
+      canvas.drawRect(
+        switch (kind) {
+          ConversationEntryKind.now => Rect.fromLTWH(
+            0,
+            y,
+            stroke,
+            map.heights[index],
           ),
-      VerticalDragGestureRecognizer:
-          GestureRecognizerFactoryWithHandlers<VerticalDragGestureRecognizer>(
-            () => VerticalDragGestureRecognizer(supportedDevices: _grabbing),
-            (drag) => drag
-              // Where the drag went down, to take the window there.
-              ..dragStartBehavior = DragStartBehavior.down
-              ..onStart = (details) {
-                _dragStart(details, height);
-              }
-              ..onUpdate = (details) {
-                _dragUpdate(details, height);
-              }
-              ..onEnd = (_) {
-                _grab = null;
-              }
-              ..onCancel = () => _grab = null,
+          ConversationEntryKind.prompt => Rect.fromLTWH(
+            size.width - stroke,
+            y,
+            stroke,
+            map.heights[index],
           ),
-      _PadDrag: GestureRecognizerFactoryWithHandlers<_PadDrag>(
-        _PadDrag.new,
-        (drag) => drag
-          ..onDown = _padDown
-          ..onStart = _padStart
-          ..onUpdate = _padUpdate
-          ..onEnd = _padEnd
-          ..onCancel = _padCancel
-          ..minFlingDistance = physics.minFlingDistance
-          ..minFlingVelocity = physics.minFlingVelocity
-          ..maxFlingVelocity = physics.maxFlingVelocity
-          ..velocityTrackerBuilder = scrolling.velocityTrackerBuilder(context)
-          ..gestureSettings = settings,
-      ),
-    };
-  }
-
-  /// What drags the window over the map: every pointer but the trackpad,
-  /// whose drag scrolls the page.
-  static const _grabbing = {
-    PointerDeviceKind.mouse,
-    PointerDeviceKind.touch,
-    PointerDeviceKind.stylus,
-    PointerDeviceKind.invertedStylus,
-    PointerDeviceKind.unknown,
-  };
-
-  /// The wheel over the map: the page goes as under it over the page,
-  /// [_HistoryMap.pace] times as far.
-  void _wheel(PointerSignalEvent event, double height) {
-    if (event is! PointerScrollEvent) return;
-    final by = event.scrollDelta.dy;
-    if (by == 0) return;
-    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-      final scaled = _scaled(height);
-      if (scaled == null) return;
-      widget.grid.currentState?.scrollTo(
-        scaled.frame.top + by * _HistoryMap.pace,
+          _ => Rect.fromLTWH(0, y, size.width, map.heights[index]),
+        },
+        Paint()
+          ..color = switch (kind) {
+            ConversationEntryKind.prompt => inks.saidGround,
+            ConversationEntryKind.now => inks.stepGround,
+            _ => taskLine,
+          },
       );
-    });
+    }
+    // The errors last, over a step or a task a point by them: a step's
+    // stroke run into one hid its red.
+    final red = Paint()..color = failure;
+    for (final (index, y) in map.marks.indexed) {
+      if (map.shown[index] && marks[index].kind.brokeATurn) {
+        canvas.drawRect(Rect.fromLTWH(0, y, stroke, map.heights[index]), red);
+      }
+    }
   }
+
+  /// How far a step's stroke stands off a prompt's at the least.
+  static const gap = 1.0;
+
+  /// How long a step's and a prompt's stroke are, on a map [width] wide:
+  /// all one length, «размер у всех линий одинаковый» (the owner,
+  /// 2026-11-26).
+  static double strokeOf(double width) => math.max(1.0, (width - gap) / 2);
 
   @override
   Widget build(BuildContext context) {
-    final paint = MdPaint.of(context, claudeLinks: true);
-    final glyph = MdGlyphs.cellFor(paint, MediaQuery.textScalerOf(context));
-    _line = glyph.height;
-    final width = _HistoryMap.widthOf(context);
-    // The line down the map's left, a line of its own beside the map, not
-    // over it: «левая сторона окна в minimap перекрашивается серой
-    // границей. и линии "Сейчас", кажется, смещены влево. ... сделай её
-    // самостоятельной, вне поля minimap» (the owner's TODO.md,
-    // 2026-11-16).
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        LayoutBuilder(
-          builder: (context, box) => CustomPaint(
-            key: const ValueKey('conversation-map-rule'),
-            size: const Size(1, double.infinity),
-            painter: _RulePainter(
-              shown: () => _scaled(box.maxHeight) != null,
-              // The panels' dividers' own, as a [VerticalDivider] draws it
-              // in the window's theme.
-              colour:
-                  DividerTheme.of(context).color ??
-                  Theme.of(context).colorScheme.outlineVariant,
-              repaint: widget.moved,
-            ),
-          ),
+    final failure = MdPaint.of(context, claudeLinks: true).failure;
+    return MdPageMap(
+      name: 'conversation-map',
+      grid: grid,
+      width: widthOf(context),
+      moved: moved,
+      page: (height, line) => switch (_scaled(height, line)) {
+        final map? => (
+          frame: map.frame,
+          strokes: (canvas, size) => _strokes(canvas, size, map, failure),
         ),
-        SizedBox(
-          key: const ValueKey('conversation-map'),
-          width: width,
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final height = box.maxHeight;
-              return Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned.fill(
-                    child: MouseRegion(
-                      onHover: (event) => _hover(event.localPosition),
-                      onExit: (_) => _aim.value = null,
-                      child: Listener(
-                        onPointerSignal: (event) => _wheel(event, height),
-                        child: RawGestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          gestures: _gestures(context, height),
-                          child: CustomPaint(
-                            painter: _MapPainter(
-                              scaled: () => _scaled(height),
-                              kinds: [
-                                for (final mark in widget.marks) mark.kind,
-                              ],
-                              aimed: _aimed,
-                              prompt: widget.inks.saidGround,
-                              task: widget.taskLine,
-                              step: widget.inks.stepGround,
-                              failure: paint.failure,
-                              ground: Theme.of(context).colorScheme.surfaceDim,
-                              repaint: Listenable.merge([widget.moved, _aim]),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-      ],
+        null => null,
+      },
     );
   }
-}
-
-/// The trackpad's drag over History's map, apart from the mouse's: it
-/// starts where the slop is passed, as the page's own drag does, not where
-/// the fingers went down.
-final class _PadDrag extends VerticalDragGestureRecognizer {
-  _PadDrag() : super(supportedDevices: const {PointerDeviceKind.trackpad});
 }
 
 /// A step's stroke on History's map, under its task's [task] one: the
@@ -3386,158 +3135,6 @@ class _LitPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LitPainter old) => old.colour != colour;
-}
-
-/// The line down the map's left, while the map draws.
-class _RulePainter extends CustomPainter {
-  _RulePainter({required this.shown, required this.colour, super.repaint});
-
-  final bool Function() shown;
-  final Color colour;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (shown()) canvas.drawRect(Offset.zero & size, Paint()..color = colour);
-  }
-
-  @override
-  bool shouldRepaint(_RulePainter old) => true;
-}
-
-/// The map's strokes and the part of the page in sight, read when it paints:
-/// the page is laid out by then.
-class _MapPainter extends CustomPainter {
-  _MapPainter({
-    required this.scaled,
-    required this.kinds,
-    required this.aimed,
-    required this.prompt,
-    required this.task,
-    required this.step,
-    required this.failure,
-    required this.ground,
-    super.repaint,
-  });
-
-  final _Scaled? Function() scaled;
-  final List<ConversationEntryKind> kinds;
-
-  /// Where on the map the window stands under the pointer, as a press there
-  /// would take it ([_HistoryMapState._aim]); null off the map.
-  final double? Function(_Scaled map) aimed;
-
-  /// A prompt's, a task's and a step's colour: a prompt's and a step's
-  /// band's on the page ([_HistoryMap.inks]), a task's the line down its
-  /// band ([_HistoryMap.taskLine]).
-  final Color prompt;
-  final Color task;
-
-  final Color step;
-
-  /// The stroke of an error that ended a turn: the red of its ∷ on the page
-  /// ([MdPaint.failure]), as long as a step's and where a step's stands,
-  /// «добавь заодно красную линию в карту Беседы размером как Шаг» (the
-  /// owner's task 196, 2026-12-08), and as high as all its lines, as every
-  /// mark ([_HistoryMap.banded]).
-  final Color failure;
-
-  /// The window status bar's ground (`colorScheme.surfaceDim`): «сделай фон
-  /// minimap таким же как фон статус бара» (the owner, 2026-11-15).
-  final Color ground;
-
-  /// How far a step's stroke stands off a prompt's at the least.
-  static const gap = 1.0;
-
-  /// How long a step's and a prompt's stroke are, on a map [width] wide:
-  /// all one length, «размер у всех линий одинаковый» (the owner,
-  /// 2026-11-26).
-  static double strokeOf(double width) => math.max(1.0, (width - gap) / 2);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final map = scaled();
-    if (map == null) return;
-    canvas
-      ..clipRect(Offset.zero & size)
-      ..drawRect(Offset.zero & size, Paint()..color = ground);
-    final stroke = strokeOf(size.width);
-    // «в minimap текущее окно очено плохо видно. сейчас в minimap Задача
-    // и Сейчас не отличить», then «окно выделяй цветом блока истории без
-    // заливки. пункты тонкой линией» (the owner, 2026-11-15): the part in
-    // sight framed in the History's colour, the session's task a thin line
-    // across the map; its step a line on the left, a prompt one on the
-    // right: «добавим туда линии промптов (прижаты вправо, размер у всех
-    // линий одинаковый)», «сейчас прижми к левому краю без отступа» (the
-    // owner, 2026-11-26), where a step was a dot in the middle; each in its
-    // entry's band on the page, «цвета линий приведи в соответствие
-    // с цветами в истории» (2026-11-26), where a task and a step were the
-    // tasks' line's green and a prompt the page's words'.
-    for (final (index, y) in map.marks.indexed) {
-      if (!map.shown[index]) continue;
-      final kind = kinds[index];
-      if (kind.brokeATurn) continue;
-      canvas.drawRect(
-        switch (kind) {
-          ConversationEntryKind.now => Rect.fromLTWH(
-            0,
-            y,
-            stroke,
-            map.heights[index],
-          ),
-          ConversationEntryKind.prompt => Rect.fromLTWH(
-            size.width - stroke,
-            y,
-            stroke,
-            map.heights[index],
-          ),
-          _ => Rect.fromLTWH(0, y, size.width, map.heights[index]),
-        },
-        Paint()
-          ..color = switch (kind) {
-            ConversationEntryKind.prompt => prompt,
-            ConversationEntryKind.now => step,
-            _ => task,
-          },
-      );
-    }
-    // The errors last, over a step or a task a point by them: a step's
-    // stroke run into one hid its red.
-    final red = Paint()..color = failure;
-    for (final (index, y) in map.marks.indexed) {
-      if (map.shown[index] && kinds[index].brokeATurn) {
-        canvas.drawRect(Rect.fromLTWH(0, y, stroke, map.heights[index]), red);
-      }
-    }
-    // The window over the part in sight, History 2's: a light grey on
-    // a ground it lets through, over the strokes: «окно в карте сделай как
-    // в истории 2» (the owner, 2026-11-26), where it was a frame of
-    // History's colour.
-    // Its ground alone, the map's width: «убери рамку окна, оставь только
-    // фон» (the owner, 2026-11-26).
-    final window = historyMapWindow.withValues(alpha: 0.3);
-    canvas.drawRect(
-      Rect.fromLTWH(0, map.top, size.width, map.view),
-      Paint()..color = window,
-    );
-    // Under the pointer, where a press there takes the part in sight
-    // ([aimed]): an outline of the window's ground, the window kept:
-    // «текущее окно с карты не убирай. окно под указателем показывай
-    // в виде контура без фона. цвета контура - как цвет фона текущего
-    // окна» (the owner, 2026-11-26).
-    final aim = aimed(map);
-    if (aim != null) {
-      canvas.drawRect(
-        Rect.fromLTWH(0, aim, size.width, map.view).deflate(0.5),
-        Paint()
-          ..color = window
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_MapPainter old) => true;
 }
 
 /// [child], hit by the pointer as any other, without standing in the way
@@ -5053,11 +4650,6 @@ String permissionAskText(
 /// A run of backticks.
 final _backticks = RegExp('`+');
 
-/// The window over the part in sight on a page's map, History's, as
-/// History 2's was: «сделай окно светло серым с полупрозрачным фоном» (the owner,
-/// 2026-11-20), «окно в карте сделай как в истории 2» (2026-11-26).
-const historyMapWindow = Color(0xFFC8C8C8);
-
 /// The ground of the agent's messages: a grey over the console's own.
 Color answerGround(Brightness brightness) {
   final console = consoleTheme(brightness);
@@ -5065,71 +4657,6 @@ Color answerGround(Brightness brightness) {
     console.foreground.withValues(alpha: 0.08),
     console.background,
   );
-}
-
-/// Where the page and its part in sight stand on the map, which draws the
-/// page at one scale ([scale]) whatever its length: «mini map
-/// не растягивай на всю область - пусть он будет всегда в одном масштабе.
-/// когда маленький - прижат к низу. а при превышении - показывать только
-/// часть. показывать так, чтобы при скролле чата окно в minimap плавно
-/// поднималось снизу вверх» (the owner, 2026-11-20). A page drawn shorter
-/// than the map stands at its bottom. A longer one slides under it: its end
-/// at the map's bottom while the page shows its end, its start at the map's
-/// top while the page shows its start, so that the window over the part in
-/// sight goes up the map at an even pace as the page scrolls up.
-@immutable
-final class HistoryMapFrame {
-  const HistoryMapFrame({
-    required this.whole,
-    required this.view,
-    required this.top,
-    required this.height,
-    required this.scale,
-  });
-
-  /// How long the page is, how much of it is in sight, and how far down it
-  /// the part in sight starts.
-  final double whole;
-  final double view;
-  final double top;
-
-  /// How high the map is.
-  final double height;
-  final double scale;
-
-  double get _run => math.max(0.0, whole - view);
-
-  /// How far the page's drawing runs past the map; none while it fits.
-  double get _over => math.max(0.0, whole * scale - height);
-
-  /// How far below the map's top the drawing starts: a short page stands at
-  /// the bottom.
-  double get _base => math.max(0.0, height - whole * scale);
-
-  /// How far the drawing is slid up: none at the page's start, all of what
-  /// runs past the map at its end.
-  double get _slid => _run <= 0 ? 0 : _over * (top.clamp(0.0, _run) / _run);
-
-  /// Where on the map a place [inPage] points down the page stands.
-  double mapY(double inPage) => _base + inPage * scale - _slid;
-
-  /// Where on the map the window over the part in sight starts.
-  double get windowTop => mapY(top.clamp(0.0, _run));
-
-  /// How high the window is.
-  double get windowHeight => view * scale;
-
-  /// How far the window goes on the map for a point the page scrolls.
-  double get pace => _over <= 0 || _run <= 0
-      ? scale
-      : math.max((height - view * scale) / _run, 1e-6);
-
-  /// How far down the page the part in sight starts with the window's top
-  /// at [y] on the map.
-  double topFor(double y) => ((y - _base) / pace).clamp(0.0, _run);
-
-  /// The place down the page that stands at [y] on the map.
-  double inPage(double y) => (y - _base + _slid) / scale;
 }
 
 /// Stable entries for each press, including the frame in which a picker

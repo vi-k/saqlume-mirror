@@ -35,6 +35,7 @@ import 'package:saqlume/markdown/md_glyphs.dart' show MdGlyphs, MdPaint;
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk, mdPlain, mdRuns;
 import 'package:saqlume/markdown/md_layout.dart' show MdLayout;
+import 'package:saqlume/markdown/md_map.dart';
 import 'package:saqlume/tracker/tracker_book.dart' show trackerToldMark;
 import 'package:saqlume/tracker/tracker_page.dart' show trackerPictureFill;
 
@@ -2034,10 +2035,10 @@ void main() {
     /// Where the page stands on the map: two lines of the page a point of it,
     /// as History 2's map, «в истории 2 видимая часть карты ограничена.
     /// давай сделаем также в истории» (the owner, 2026-11-26).
-    HistoryMapFrame frameOf(WidgetTester tester) {
+    MdMapFrame frameOf(WidgetTester tester) {
       final grid = tester.state<MdGridViewState>(find.byType(MdGridView));
       final place = grid.map(const [])!;
-      return HistoryMapFrame(
+      return MdMapFrame(
         whole: place.whole,
         view: place.view,
         top: place.top,
@@ -2161,7 +2162,7 @@ void main() {
     /// alone, «убери рамку окна, оставь только фон» (the owner,
     /// 2026-11-26).
     bool isWindow(Color colour) =>
-        colour.toARGB32() & 0xFFFFFF == historyMapWindow.toARGB32() & 0xFFFFFF;
+        colour.toARGB32() & 0xFFFFFF == mdMapWindow.toARGB32() & 0xFFFFFF;
 
     /// An answer's band on the map as it was: the page's words, faint, on
     /// the map's ground.
@@ -2363,7 +2364,7 @@ void main() {
       expect(frame, isNull);
       expect(
         window?.color.toARGB32(),
-        historyMapWindow.withValues(alpha: 0.3).toARGB32(),
+        mdMapWindow.withValues(alpha: 0.3).toARGB32(),
       );
       // As clear under the pointer: it stands where a press takes it then
       // ([_aimed]), not faint over the part in sight.
@@ -2379,11 +2380,11 @@ void main() {
       final over = drawn(tester);
       expect(
         over.frame?.color.toARGB32(),
-        historyMapWindow.withValues(alpha: 0.3).toARGB32(),
+        mdMapWindow.withValues(alpha: 0.3).toARGB32(),
       );
       expect(
         over.window?.color.toARGB32(),
-        historyMapWindow.withValues(alpha: 0.3).toARGB32(),
+        mdMapWindow.withValues(alpha: 0.3).toARGB32(),
       );
       await mouse.moveTo(Offset.zero);
       await tester.pump();

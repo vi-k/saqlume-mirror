@@ -229,6 +229,18 @@ void main() {
     });
   });
 
+  test('its runs are of lines all added or all removed, to the line after', () {
+    final diff = MdDiff.of('a\nb\nc\nd\n', 'a\nX\nY\nc\nd\ne\n');
+    expect(diff.text, 'a\nb\nX\nY\nc\nd\ne\n');
+    expect(diff.runs, [
+      (kind: MdChange.removed, start: 2, next: 4),
+      (kind: MdChange.added, start: 4, next: 8),
+      (kind: MdChange.added, start: 12, next: null),
+    ]);
+    expect(MdDiff.of('a\n', 'a\n').runs, isEmpty);
+    expect(MdDiff.of('', '').runs, isEmpty);
+  });
+
   test("each line takes its own text's tones", () {
     final diff = MdDiff.of('ab\ncd\n', 'ab\nXY\n');
     // Each unit of the file and the base tells its text and its place.

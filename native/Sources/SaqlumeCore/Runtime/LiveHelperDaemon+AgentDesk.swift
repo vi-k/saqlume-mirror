@@ -276,7 +276,7 @@ extension LiveHelperDaemon {
             || job.map { keys.contains(.job($0)) } == true
         // The folder as the snapshot writes it, so the window finds the same
         // row by it and the user name stays off the wire.
-        let folder = processes.first { $0.identity == session.rootIdentity }?.cwd.map {
+        let folder = sessionRegistry.sessionsAndShape().shape.folder(of: session.rootIdentity, among: processes).map {
             Self.homeRelative($0, home: FileManager.default.homeDirectoryForCurrentUser.path)
         }
         return (own ? .own : .foreign, .object([

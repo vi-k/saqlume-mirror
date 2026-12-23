@@ -30,6 +30,12 @@ import Foundation
 /// the shared server — is a conversation still there, and keeps what it
 /// holds. A window gone from the cycle is forgotten.
 ///
+/// So is the thread a window left at work: it has a row of its own from the
+/// first cycle after `/new`, while the window shows none yet (task 450).
+/// Remembered on, it would be handed over by a helper restarted before Codex
+/// wrote the new thread down: read back from disk, a window moves even from a
+/// thread with a row.
+///
 /// The memory is kept on disk too (`022_codex_window_threads.sql`): a helper
 /// restarted after Codex wrote the new thread down and before a cycle saw it
 /// there would otherwise know the new thread only, and leave what the old
@@ -86,6 +92,7 @@ struct CodexWindowThreads: Equatable, Sendable {
         var stillRestored: Set<ProcessIdentity> = []
         for window in windows where !rows.contains(window) {
             guard let now = shown[window], now.count == 1, let thread = now.first else {
+                if let old = threads[window], rowThreads.contains(old), !restored.contains(window) { continue }
                 next[window] = threads[window]
                 if restored.contains(window) { stillRestored.insert(window) }
                 continue

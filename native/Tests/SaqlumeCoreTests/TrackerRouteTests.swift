@@ -12807,6 +12807,58 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    /// A thread its window left by `/new` while its turn ran keeps its epic:
+    /// it goes on at the server, writes in its own epic, and the window's new
+    /// thread is refused it as another session is (task 450).
+    func testACodexThreadLeftMidTurnKeepsItsEpic() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running, epic) = try await Self.startOntoTheSharedServer(
+            project, hooks: true, midTurn: true)
+        defer { fixture.remove() }
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        fixture.sessionMetadataNow.set(loaded: [
+            Self.loaded(Self.oldThread, project, ago: 300),
+            LoadedAgentThread(id: Self.newThread, cwd: nil, loadedAt: Self.now.addingTimeInterval(-30), name: nil),
+        ])
+        await running.daemon.runSamplingCycle()
+        fixture.sessionMetadataNow.set(loaded: [
+            Self.loaded(Self.oldThread, project, ago: 300), Self.loaded(Self.newThread, project, ago: 30),
+        ])
+        await running.daemon.runSamplingCycle()
+        await running.daemon.runSamplingCycle()
+
+        let shape = await running.daemon.sessionRegistry.sessionsAndShape().shape
+        XCTAssertNotNil(shape.rowByThread[Self.oldThread])
+        XCTAssertEqual(shape.rootByThread[Self.newThread], Self.codexWindow.identity)
+        let holder = try await desk.holder(of: epic)
+        XCTAssertEqual(holder, "codex \(Self.oldThread)")
+        let fresh = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.codexCaller(Self.newThread))
+        }
+        XCTAssertEqual(fresh, "tracker_taken")
+        let own = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.codexCaller(Self.oldThread))
+        }
+        XCTAssertNil(own, "its own epic")
+
+        // A word for the epic's lead waits for the old thread, not for the
+        // one its window shows.
+        let index = await desk.index()
+        let task = try XCTUnwrap(index.items.first { !$0.isEpic }?.number)
+        try await Self.owner(
+            project, running,
+            ["kind": .string("place"), "number": .number(Double(task)), "epic": .number(Double(epic))], delivered: nil)
+        let toNew = await running.daemon.trackerNoticeBox?.take(vendor: .codex, sessionID: Self.newThread)
+        let toOld = await running.daemon.trackerNoticeBox?.take(vendor: .codex, sessionID: Self.oldThread)
+        XCTAssertNil(toNew)
+        XCTAssertNotNil(toOld)
+        await running.runtime.shutdown()
+    }
+
     /// The window's hooks keep it on the old thread after `/new` until an
     /// event of the new one comes: the cycle sees the window on both threads
     /// and hands nothing on. The new thread asking for the epic the old one
@@ -12840,10 +12892,10 @@ extension TrackerRouteTests {
 
         XCTAssertEqual(stranger, "tracker_taken")
         XCTAssertNil(own)
-        // The window's own under either thread: the name is the cycle's to
-        // change, once the window goes on (task 179).
+        // The thread that took it: a holder on the shared server is its
+        // thread alone, and the window's new one is where it goes on.
         let holder = try await desk.holder(of: epic)
-        XCTAssertEqual(holder, "codex \(Self.oldThread)")
+        XCTAssertEqual(holder, "codex \(Self.newThread)")
         await running.runtime.shutdown()
     }
 
@@ -12899,9 +12951,9 @@ extension TrackerRouteTests {
     /// on `oldThread`, beside the Claude Code session of `start(agentCwd:)`,
     /// with the tracker of `trackerWithATask` and an epic `oldThread` holds;
     /// one cycle run. With [hooks], an event of `oldThread` bound the window
-    /// to it at its first turn.
+    /// to it at its first turn, over by now unless [midTurn].
     private static func startOntoTheSharedServer(
-        _ project: String, hooks: Bool
+        _ project: String, hooks: Bool, midTurn: Bool = false
     ) async throws -> (DaemonFixture, RunningDaemon, Int) {
         let claude = process(
             pid: 4_141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300",
@@ -12924,10 +12976,12 @@ extension TrackerRouteTests {
         _ = try await running.daemon.handle(
             try change(project, ["kind": .string("add_epic"), "title": .string("Auth")]), context: windowCaller)
         if hooks {
-            _ = try await running.daemon.handle(.hookEvent(HookEvent(
-                vendor: .codex, event: "UserPromptSubmit", sessionID: oldThread,
-                cwdBasename: (project as NSString).lastPathComponent, timestamp: now
-            )), context: .unknown)
+            for (event, ago) in midTurn ? [("UserPromptSubmit", 60.0)] : [("UserPromptSubmit", 60), ("Stop", 50)] {
+                _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                    vendor: .codex, event: event, sessionID: oldThread,
+                    cwdBasename: (project as NSString).lastPathComponent, timestamp: now.addingTimeInterval(-ago)
+                )), context: .unknown)
+            }
         }
         await running.daemon.runSamplingCycle()
         let desks = await running.daemon.trackerState.desks

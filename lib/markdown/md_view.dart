@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +9,7 @@ import '../console/console_link.dart';
 import '../console/console_palette.dart';
 import '../highlight/code_tones.dart';
 import '../l10n/app_localizations.dart';
+import '../panel/blocks/section_colours.dart';
 import '../todo/todo_book.dart';
 import 'md_ansi.dart';
 import 'md_diff.dart';
@@ -15,6 +17,7 @@ import 'md_doc.dart';
 import 'md_grid_view.dart';
 import 'md_inline.dart' show MdRange;
 import 'md_layout.dart' show mdSourceInks;
+import 'md_map.dart';
 
 /// A markdown file, or a plain text file ([plain]), read only, on the
 /// console's grid ([MdGridView]), as its [look] says: the source, every
@@ -149,6 +152,12 @@ const mdReadAwayFrom = 256 * 1024;
 /// the window: every line of it is, its code cut into tones.
 const _inksAwayFrom = 32 * 1024;
 
+/// [mdSourceInks] in an isolate. On its own, not in the view's state: a
+/// closure there holds the state too, which cannot be sent, and the files
+/// read away stood with no colour at all.
+Future<Int32List> _inksAway(String text) =>
+    Isolate.run(() => mdSourceInks(text));
+
 /// What each doc [mdPlainAway] read was read from, its raw text with its
 /// ANSI codes, and the language found in its lines: a tab shown again
 /// finds its doc by the file's text ([mdPlainKnown]).
@@ -242,7 +251,10 @@ class _MarkdownViewState extends State<MarkdownView> {
 
   /// The source range of the line jumped to, lit and let fade.
   MdRange? _flash;
-  var _grid = 0;
+  var _grid = GlobalKey<MdGridViewState>();
+
+  /// Told as the grid scrolls or is laid out again, for its map.
+  final _moved = ValueNotifier(0);
 
   /// The changes drawn in [MdLook.changes], once found, and the base they
   /// were found against, as read: a log's without its escape codes, their
@@ -316,6 +328,7 @@ class _MarkdownViewState extends State<MarkdownView> {
   @override
   void dispose() {
     widget.document.removeListener(_changed);
+    _moved.dispose();
     super.dispose();
   }
 
@@ -510,7 +523,7 @@ class _MarkdownViewState extends State<MarkdownView> {
         _changesTop = place;
         _shownChange = index.clamp(0, lines.length - 1);
         _shownTop = null;
-        _grid++;
+        _grid = GlobalKey();
       }
     }
     _tellChanges();
@@ -598,7 +611,7 @@ class _MarkdownViewState extends State<MarkdownView> {
     if (text.length < _inksAwayFrom) return _keepInks(text, mdSourceInks(text));
     if (_inking.add(text)) {
       unawaited(() async {
-        final inks = await Isolate.run(() => mdSourceInks(text));
+        final inks = await _inksAway(text);
         if (!mounted) return;
         setState(() {
           _inking.remove(text);
@@ -646,7 +659,7 @@ class _MarkdownViewState extends State<MarkdownView> {
     _jumpNumber = jump.number;
     _jumped = place;
     _flash = (start: place, end: end < 0 ? _text.length : end);
-    _grid++;
+    _grid = GlobalKey();
     widget.onPlace?.call(place);
   }
 
@@ -667,6 +680,93 @@ class _MarkdownViewState extends State<MarkdownView> {
   /// too (the review of task 27's code, finding 2).
   static int _topOf(MdDiff diff, int file) =>
       file <= 0 ? 0 : diff.jointOf(file);
+
+  /// The grid with the map of the file's changes on its right (the owner at
+  /// the trial of task 452: «для диффов нужен minimap, чтобы сразу было
+  /// видно, где изменения»); no map where nothing changed.
+  Widget _mapped() {
+    final grid = _gridView();
+    final diff = _gridDiff;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: (_) {
+              _moved.value++;
+              return false;
+            },
+            child: NotificationListener<ScrollUpdateNotification>(
+              onNotification: (_) {
+                _moved.value++;
+                return false;
+              },
+              child: grid,
+            ),
+          ),
+        ),
+        if (diff != null && diff.runs.isNotEmpty)
+          MdPageMap(
+            name: 'changes-map',
+            grid: _grid,
+            width: mapWidth,
+            moved: _moved,
+            page: (height, line) => _changesMap(diff, height, line),
+          ),
+      ],
+    );
+  }
+
+  /// How wide the map of the changes is.
+  static const mapWidth = 12.0;
+
+  /// The changes on a map of [height]: the whole of the text always, so that
+  /// each change is seen at once however long the file is, where History's
+  /// map shows a part of a long page. A run of lines removed on its left and
+  /// one added on its right, each two points high at the least. A text that
+  /// fits its place has them beside its lines.
+  MdMapPage? _changesMap(MdDiff diff, double height, double line) {
+    final runs = diff.runs;
+    final map = _grid.currentState?.map(
+      [for (final run in runs) run.start],
+      ends: [for (final run in runs) run.next],
+    );
+    if (map == null || height <= 0) return null;
+    final whole = math.max(map.whole, map.view);
+    final frame = MdMapFrame(
+      whole: whole,
+      view: map.view,
+      top: map.top,
+      height: height,
+      scale: height / whole,
+    );
+    final brightness = Theme.of(context).brightness;
+    Paint ink(SectionHue hue) =>
+        Paint()..color = sectionHueColour(hue, brightness);
+    final added = ink(SectionHue.green), removed = ink(SectionHue.red);
+    return (
+      frame: frame,
+      strokes: (canvas, size) {
+        final wide = (size.width - 1) / 2;
+        for (final (index, run) in runs.indexed) {
+          final at = map.at[index];
+          if (at == null) continue;
+          final adds = run.kind == MdChange.added;
+          final y = frame.mapY(at);
+          final high = math.max(2.0, frame.mapY(map.till[index]) - y);
+          canvas.drawRect(
+            Rect.fromLTWH(
+              adds ? size.width - wide : 0,
+              math.min(y, size.height - high),
+              wide,
+              high,
+            ),
+            adds ? added : removed,
+          );
+        }
+      },
+    );
+  }
 
   /// The grid of the file's text, or of its changes in [MdLook.changes]
   /// once they are found.
@@ -690,7 +790,7 @@ class _MarkdownViewState extends State<MarkdownView> {
     final onPlace = widget.onPlace;
     if (diff == null) {
       return MdGridView(
-        key: ValueKey(_grid),
+        key: _grid,
         text: _text,
         look: widget.plain || widget.look == MdLook.changes
             ? MdLook.source
@@ -719,7 +819,7 @@ class _MarkdownViewState extends State<MarkdownView> {
     // source does; only a code file's lines run on sideways (the review of
     // task 27's code, finding 5).
     return MdGridView(
-      key: ValueKey(_grid),
+      key: _grid,
       text: diff.text,
       look: MdLook.source,
       hideComments: true,
@@ -792,7 +892,7 @@ class _MarkdownViewState extends State<MarkdownView> {
                 ),
               ),
             ),
-          Expanded(child: _gridView()),
+          Expanded(child: _mapped()),
         ],
       ),
     );

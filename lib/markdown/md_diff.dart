@@ -257,6 +257,28 @@ final class MdDiff {
         k,
   ]);
 
+  /// The runs of lines all added or all removed, in order: where in [text]
+  /// each starts, and where the line after its last does, null at the end.
+  late final List<({MdChange kind, int start, int? next})> runs = [
+    for (var k = 0, end = 0; k < kinds.length; k = end)
+      if (_runEnd(k) case final to when (end = to) > k)
+        if (kinds[k] != MdChange.kept)
+          (
+            kind: kinds[k],
+            start: _jointStarts[k],
+            next: to < kinds.length ? _jointStarts[to] : null,
+          ),
+  ];
+
+  /// The line after the last one of [line]'s kind from it on.
+  int _runEnd(int line) {
+    var end = line + 1;
+    while (end < kinds.length && kinds[end] == kinds[line]) {
+      end++;
+    }
+    return end;
+  }
+
   /// Where line [line] of [text] starts in it, the first or the last one
   /// past them.
   int startOf(int line) =>

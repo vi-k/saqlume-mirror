@@ -753,8 +753,14 @@ extension LiveHelperDaemon {
     func codexThreadMoves(
         of sessions: [TrackedAgentSession], shape: ProcessTreeShape
     ) -> [CodexWindowThreads.Move] {
-        codexWindowThreads.moves(
-            windows: sessions.filter { $0.vendor == .codex }.map(\.rootIdentity), shape: shape)
+        let windows = sessions.filter { $0.vendor == .codex }
+        // What a thread of the shared server holds is held by its id alone
+        // (`TrackedAgentSession.ownProcess`), and goes by it.
+        let onServer = Set(windows.filter(\.onSharedServer).map(\.rootIdentity))
+        return codexWindowThreads.moves(windows: windows.map(\.rootIdentity), shape: shape).map { move in
+            guard let window = move.process, onServer.contains(window) else { return move }
+            return CodexWindowThreads.Move(from: move.from, to: move.to, process: nil)
+        }
     }
 
     /// The Claude Code rows of this cycle that went on under another id since
@@ -791,7 +797,7 @@ extension LiveHelperDaemon {
         let (_, shape) = sessionRegistry.sessionsAndShape()
         guard let session = move.process.flatMap({ process in sessions.first { $0.ownProcess == process } })
                 ?? Self.tracked(vendor, move.to, sessions: sessions, shape: shape),
-              let folder = processes.first(where: { $0.identity == session.rootIdentity })?.cwd,
+              let folder = shape.folder(of: session.rootIdentity, among: processes),
               let project = Self.trackerProject(of: folder),
               trackerState.desks[project] != nil || TrackerScan.scan(project: project).exists
         else { return nil }

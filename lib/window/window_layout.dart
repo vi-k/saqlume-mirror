@@ -251,6 +251,7 @@ final class WindowLayout {
     Map<DrawerKind, DrawerColour> drawerColours = const {},
     Map<CompactBlockKind, DrawerColour> blockColours = const {},
     Map<String, List<String>> explorerOpen = const {},
+    double changesWidth = defaultChangesWidth,
   }) {
     final blocks = arrangedBlocks(left, tabs.entries);
     return WindowLayout._(
@@ -306,6 +307,7 @@ final class WindowLayout {
       drawerColours: drawerColours,
       blockColours: blockColours,
       explorerOpen: explorerOpen,
+      changesWidth: changesWidth,
     );
   }
 
@@ -357,6 +359,7 @@ final class WindowLayout {
     required this.drawerColours,
     required this.blockColours,
     required this.explorerOpen,
+    required this.changesWidth,
   });
 
   // The limits the spec sets. The centre's is what keeps eighty columns of a
@@ -480,6 +483,15 @@ final class WindowLayout {
   /// stands as the tree first shows it. See
   /// `docs/records/2026-11-29-explorer-design.md`.
   final Map<String, List<String>> explorerOpen;
+
+  /// How wide the list of files stands in a tab of a task's changes, one for
+  /// every such tab (the owner at the trial of task 452: «нужно дать
+  /// возможность менять ширину панели с файлами»).
+  final double changesWidth;
+
+  static const defaultChangesWidth = 320.0;
+  static const minChangesWidth = 200.0;
+  static const maxChangesWidth = 1200.0;
 
   /// The window's terminals with no agent, in the order they were opened,
   /// each with the folder its shell stood in last: the next launch stands
@@ -964,6 +976,7 @@ final class WindowLayout {
     drawerColours: drawerColours,
     blockColours: blockColours,
     explorerOpen: explorerOpen,
+    changesWidth: changesWidth,
   );
 
   /// The window's terminals as they are now; the centre's one stays only if
@@ -1022,6 +1035,7 @@ final class WindowLayout {
     drawerColours: drawerColours,
     blockColours: blockColours,
     explorerOpen: explorerOpen,
+    changesWidth: changesWidth,
   );
 
   WindowLayout withSignsMove(bool signsMove) => copyWith(signsMove: signsMove);
@@ -1225,6 +1239,7 @@ final class WindowLayout {
     drawerColours: drawerColours,
     blockColours: blockColours,
     explorerOpen: explorerOpen,
+    changesWidth: changesWidth,
   );
 
   /// [weight] as the consoles' text weight, or nothing for regular.
@@ -1276,6 +1291,7 @@ final class WindowLayout {
     drawerColours: drawerColours,
     blockColours: blockColours,
     explorerOpen: explorerOpen,
+    changesWidth: changesWidth,
   );
 
   /// [weight] as the consoles' bold weight, or nothing for three steps
@@ -1328,6 +1344,7 @@ final class WindowLayout {
     drawerColours: drawerColours,
     blockColours: blockColours,
     explorerOpen: explorerOpen,
+    changesWidth: changesWidth,
   );
 
   /// [id] remembered as the editor to open with, or nothing to be asked.
@@ -1379,6 +1396,7 @@ final class WindowLayout {
     drawerColours: drawerColours,
     blockColours: blockColours,
     explorerOpen: explorerOpen,
+    changesWidth: changesWidth,
   );
 
   /// [file] remembered as [project]'s task file; null is «no todo for this
@@ -2329,6 +2347,7 @@ final class WindowLayout {
     Map<DrawerKind, DrawerColour>? drawerColours,
     Map<CompactBlockKind, DrawerColour>? blockColours,
     Map<String, List<String>>? explorerOpen,
+    double? changesWidth,
   }) {
     final blocks = left == null && tabs == null
         ? (left: this.left, tabs: this.tabs)
@@ -2384,6 +2403,7 @@ final class WindowLayout {
       drawerColours: drawerColours ?? this.drawerColours,
       blockColours: blockColours ?? this.blockColours,
       explorerOpen: explorerOpen ?? this.explorerOpen,
+      changesWidth: changesWidth ?? this.changesWidth,
     );
   }
 
@@ -2496,6 +2516,7 @@ final class WindowLayout {
     if (blockColours.isNotEmpty)
       'block_colours': blockColoursToJson(blockColours),
     if (explorerOpen.isNotEmpty) 'explorer_open': explorerOpen,
+    if (changesWidth != defaultChangesWidth) 'changes_width': changesWidth,
     if (fileTabs.isNotEmpty)
       'file_tabs': {
         for (final MapEntry(key: row, value: tabs) in fileTabs.entries)
@@ -2683,6 +2704,13 @@ final class WindowLayout {
       drawerColours: drawerColoursFromJson(value['drawer_colours']),
       blockColours: blockColoursFromJson(value['block_colours']),
       explorerOpen: _explorerOpenFromJson(value['explorer_open']),
+      changesWidth: switch (value['changes_width']) {
+        final num width when width.isFinite => width.toDouble().clamp(
+          minChangesWidth,
+          maxChangesWidth,
+        ),
+        _ => defaultChangesWidth,
+      },
       chartRows: arrangedChartRows([
         if (rows is List)
           for (final row in rows) ?CompactBlockChoice.fromJson(row),

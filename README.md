@@ -119,20 +119,22 @@ file in the block opens it in a tab, in the code editor or in the Finder.
 
 **What a task changed.** **Changes** in the bar of a task's tab opens a tab of
 all the task changed: the files on the left, the file open on the right with
-its lines added and removed. Above the files stand the stretches of the work,
-**After code review 1** or **After the return**, each with its files and lines;
-a click shows only that stretch, and ⇧-click takes every stretch up to it.
-**Edits** under an entry of the feed, on a round of review or on your return,
-opens the stretch after it, and the first row of the **Changes** block opens
-the tab of the task at work in the console shown. The arrows over the file, or
-N and P, go from edit to edit and on to the next file. A picture is shown as it
-was beside what it is, both at one scale. The task's documents stand in a group
-of their own. Commits that others brought in meanwhile, a rebase among them,
-are left out; where others' edits fell on the same lines, the file wears a
-warning sign. The tab follows the work as it goes and stays once the task is
-closed and its branch is gone. saqlume keeps the snapshots in its own folder
-and writes nothing into your project's git. A task begun before this version
-shows what can still be put together.
+its lines added and removed. Drag the edge between them to give the list more
+room. Above the files stand the stretches of the work, **After code review 1**
+or **After the return**, each with its files and lines; a click shows only that
+stretch, and ⇧-click takes every stretch up to it. **Edits** under an entry of
+the feed, on a round of review or on your return, opens the stretch after it,
+and the first row of the **Changes** block opens the tab of the task at work in
+the console shown. The arrows over the file, or N and P, go from edit to edit
+and on to the next file. The strip at the right of the file is a map of the
+whole of it: red where lines were removed, green where they were added, and a
+click goes there. A picture is shown as it was beside what it is, both at one
+scale. The task's documents stand in a group of their own. Commits that others
+brought in meanwhile, a rebase among them, are left out; where others' edits
+fell on the same lines, the file wears a warning sign. The tab follows the work
+as it goes and stays once the task is closed and its branch is gone. saqlume
+keeps the snapshots in its own folder and writes nothing into your project's
+git. A task begun before this version shows what can still be put together.
 
 **Task tracker.** A project can keep its tasks in a `.tracker/` folder instead
 of a to-do file: each task is a folder with a `task.md` that holds the request
@@ -1791,8 +1793,10 @@ time, or once its session has been gone for five minutes and has not come back;
 the first five minutes after saqlume starts do not count. A session that goes
 on under another id keeps its phones: Claude Code after `/clear` or `/resume`,
 and a Codex window after `/new` or `/resume`, from the moment Codex names the
-new thread. A Codex started with a server of its own (`--no-daemon`) does not:
-its old thread's phones go five minutes later. A lease survives a restart of
+new thread. A Codex conversation left while its turn runs keeps its phones and
+its tasks itself, in a row of its own, and the window's new one gets neither.
+A Codex started with a server of its own (`--no-daemon`) hands nothing on: its
+old thread's phones go five minutes later. A lease survives a restart of
 saqlume and of the Mac; the queue does not survive a restart of saqlume. If a
 lease could not be written down, the answer still says what was done and
 carries `saved: false`: the lease holds until saqlume restarts. When the Mac

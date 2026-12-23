@@ -95,8 +95,9 @@ final class ShellTerminal {
   String? resuming;
 
   /// The codex conversation this terminal was opened to resume, while codex
-  /// is in it ([forCodex]): the side stands the conversation's row and its
-  /// window's as one. Unlike [resuming], kept once the window is marked.
+  /// is in it ([forCodex]) and shows it: the side stands the conversation's
+  /// row and its window's as one. Unlike [resuming], kept once the window is
+  /// marked; gone once the helper shows the window on another.
   String? resumed;
 
   /// The conversation the helper last named for the codex window in this
@@ -104,7 +105,8 @@ final class ShellTerminal {
   /// helper has lost the window's row for a while, as it reconnects, so the
   /// centre keeps the tabs it shows under the conversation. Unlike
   /// [resumed], learned for a «New Session» too, and a later conversation
-  /// of the same window replaces it.
+  /// of the same window replaces it. Gone when the window left it at work
+  /// and the conversation has a row of its own.
   String? threadSeen;
 
   /// The codex «New Session» started in this terminal, until the window has

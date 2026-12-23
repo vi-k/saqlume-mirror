@@ -403,7 +403,7 @@ extension LiveHelperDaemon {
         let (sessions, shape) = sessionRegistry.sessionsAndShape()
         guard let session = process.flatMap({ process in sessions.first { $0.ownProcess == process } })
                 ?? Self.tracked(vendor, sessionID, sessions: sessions, shape: shape),
-              let folder = processes.first(where: { $0.identity == session.rootIdentity })?.cwd
+              let folder = shape.folder(of: session.rootIdentity, among: processes)
         else { return nil }
         let project = Self.trackerProject(of: folder).flatMap { project in
             trackerState.desks[project] != nil || TrackerScan.scan(project: project).exists ? project : nil

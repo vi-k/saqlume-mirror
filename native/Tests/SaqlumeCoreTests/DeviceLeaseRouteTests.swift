@@ -1489,6 +1489,52 @@ final class DeviceLeaseRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// A thread the window left while its turn ran keeps its phone: the
+    /// window's new thread is refused it, before it is written down and
+    /// after, and the old one lets go of it itself (task 450).
+    func testACodexLeaseStaysWithAThreadLeftMidTurn() async throws {
+        let fixture = try Self.fixture(sharedServer: true)
+        defer { fixture.remove() }
+        let started = Self.now.addingTimeInterval(-3_000)
+        let first = LoadedAgentThread(id: Self.sessionA, cwd: "/private/project", loadedAt: started, name: nil)
+        fixture.sessionMetadataNow.set(loaded: [first])
+        let running = try await Self.start(fixture)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .codex, event: "UserPromptSubmit", sessionID: Self.sessionA, cwdBasename: "project",
+            timestamp: Self.now.addingTimeInterval(-60)
+        )), context: .unknown)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.phone)]), context: Self.callerA
+        )
+
+        let fresh = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a77"
+        let loadedAt = Self.now.addingTimeInterval(-30)
+        for cwd in [nil, "/private/project"] {
+            fixture.sessionMetadataNow.set(loaded: [
+                first, LoadedAgentThread(id: fresh, cwd: cwd, loadedAt: loadedAt, name: nil),
+            ])
+            await running.daemon.runSamplingCycle()
+            await running.daemon.runSamplingCycle()
+            let lease = await running.daemon.deviceLeaseDesk?.snapshot().leases.first
+            XCTAssertEqual(lease?.holder, .session(vendor: .codex, sessionID: Self.sessionA))
+            let theirs = try await Self.check(running.daemon, session: fresh, [
+                Self.touch("adb shell", device: Self.phone),
+            ])
+            XCTAssertEqual(theirs.payload["verdict"], .string("deny"))
+            let mine = try await Self.check(running.daemon, session: Self.sessionA, [
+                Self.touch("adb shell", device: Self.phone),
+            ])
+            XCTAssertEqual(mine.payload, ["verdict": .string("allow")])
+        }
+        // The window's own thread now is the new one, and its call is not
+        // the holder's, though both threads were the window's.
+        let asked = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.phone)]), context: Self.callerA.naming(thread: fresh))
+        XCTAssertEqual(asked.payload["result"], .string("held"))
+        await running.runtime.shutdown()
+    }
+
     /// The helper restarted after Codex wrote the window's new thread down
     /// and before a cycle saw it there: the thread the window last showed
     /// alone is on disk, so the first cycle of the new helper hands the

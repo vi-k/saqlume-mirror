@@ -23,12 +23,16 @@ void main() {
   late FakeChanges helper;
   late List<ChangesSpot> spots;
   late TaskChangesBook book;
+  late ValueNotifier<double> sideWidth;
+  late int sideEnds;
   final grid = find.byType(MdGridView);
   Finder key(String name) => find.byKey(ValueKey('changes-$name'));
 
   setUp(() {
     helper = FakeChanges();
     spots = [];
+    sideWidth = ValueNotifier(320);
+    sideEnds = 0;
   });
 
   Future<void> show(
@@ -65,6 +69,9 @@ void main() {
             ),
             stageName: (stage) => stage == 'trial' ? 'Trial' : stage,
             onSpot: spots.add,
+            side: sideWidth,
+            onSide: (width) => sideWidth.value = width,
+            onSideEnd: () => sideEnds++,
           ),
         ),
       );
@@ -101,6 +108,13 @@ void main() {
     );
   });
 
+  testWidgets('a line stands between the parts and the files', (tester) async {
+    await show(tester);
+    final rule = tester.getRect(key('parts-rule'));
+    expect(rule.top, tester.getRect(key('parts')).bottom);
+    expect(rule.bottom, lessThanOrEqualTo(tester.getRect(key('files')).top));
+  });
+
   testWidgets('a part and a file pressed are shown, the place told to be '
       'kept', (tester) async {
     helper.rows['2-3'] = [
@@ -118,7 +132,7 @@ void main() {
     expect(ChangesSpot.parse(spots.last.written).file, 'lib/c.dart');
   });
 
-  testWidgets('a new file and a deleted one are said to be so, in the list '
+  testWidgets('what became of a file is a letter and its colour, in the list '
       'and over the file open', (tester) async {
     helper.rows['1-null'] = [
       changedFile('design.md', status: 'added', added: 321)
@@ -127,18 +141,56 @@ void main() {
       changedFile('lib/c.dart', status: 'deleted', added: 0, removed: 9),
     ];
     await show(tester);
-    expect(said(tester, 'file-task:design.md'), 'design.md|new|+321');
-    expect(said(tester, 'file-lib/a.dart'), 'a.dart  lib|+3');
-    expect(said(tester, 'file-lib/c.dart'), 'c.dart  lib|deleted|−9');
+    expect(said(tester, 'file-task:design.md'), 'design.md|+321|A');
+    expect(said(tester, 'file-lib/a.dart'), 'a.dart  lib|+3|M');
+    expect(said(tester, 'file-lib/c.dart'), 'c.dart  lib|−9|D');
 
     Finder over(String word) => find.descendant(
       of: find.ancestor(of: key('path'), matching: find.byType(Row)).first,
       matching: find.text(word),
     );
     await press(tester, 'file-task:design.md');
-    expect(over('new'), findsOneWidget);
+    expect(over('A'), findsOneWidget);
+    final added = tester.widget<Text>(key('path')).style!.color;
+    expect(
+      added,
+      tester.widget<Text>(key('sign-task:design.md').first).style!.color,
+    );
     await press(tester, 'file-lib/a.dart');
-    expect(over('new'), findsNothing);
+    expect(over('M'), findsOneWidget);
+    expect(tester.widget<Text>(key('path')).style!.color, isNot(added));
+  });
+
+  testWidgets('the edge of the list of files is dragged, and leaves the file '
+      'its room', (tester) async {
+    await show(tester);
+    double side() => tester.getSize(key('side')).width;
+    Future<void> drag(double by) async {
+      await tester.dragFrom(
+        tester.getCenter(key('divider')),
+        Offset(by, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+    }
+
+    expect(side(), 320);
+    await drag(100);
+    expect(side(), 420);
+    expect(sideEnds, 1);
+    await drag(-150);
+    expect(side(), 270);
+    await drag(900);
+    expect(side(), 640);
+    expect(sideWidth.value, 640);
+
+    // Narrower, the tab gives way; as wide as before, the side is back.
+    tester.view.physicalSize = const Size(800, 600);
+    await tester.pump();
+    expect(side(), 440);
+    tester.view.physicalSize = const Size(1000, 600);
+    await tester.pump();
+    expect(side(), 640);
   });
 
   group('a picture', () {

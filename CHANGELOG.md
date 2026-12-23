@@ -1016,6 +1016,13 @@ and this project uses
   Once you let its session go before answering, the block's heading still
   counted the epic among those waiting for you, while the epic itself stood in
   the Backlog. It now stays in In Progress with its tasks until you answer.
+- **A Codex conversation left mid-turn stays a conversation.** Since Codex
+  0.180.0 `/new` and `/resume` work while a turn runs, and the turn goes on
+  without the window. saqlume took it for the window's new conversation: the
+  one at work lost its row, its tasks and its phone, and nothing called you
+  when it asked for a permission or ended. It now keeps them, in a row of its
+  own, until Codex lets it go or the window comes back to it. A conversation
+  at rest still hands all it has to the new one.
 - **A helper you unregistered stays unregistered.** **Unregister helper** held
   only until the window was opened again: saqlume then registered the helper
   itself. It now keeps it off until you press **Register helper**, which the

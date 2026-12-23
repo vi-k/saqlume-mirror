@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,8 +18,10 @@ import '../markdown/md_doc.dart' show MdLook;
 import '../markdown/md_view.dart';
 import '../panel/block_menu.dart' show panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
+import '../panel/blocks/files_block.dart' show GitSign;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart';
+import '../shared/side_divider.dart';
 import 'picture_change.dart';
 import 'task_changes.dart';
 import 'task_changes_book.dart';
@@ -82,6 +85,9 @@ class TaskChangesView extends StatefulWidget {
     required this.links,
     required this.stageName,
     this.onSpot,
+    this.side = const AlwaysStoppedAnimation(320),
+    this.onSide,
+    this.onSideEnd,
     this.tonesOf = codeTonesAway,
   });
 
@@ -92,14 +98,21 @@ class TaskChangesView extends StatefulWidget {
   /// Told where the tab is as that changes ([TaskChangesBook.spot]).
   final ValueChanged<ChangesSpot>? onSpot;
 
+  /// How wide the side is, as far as [fileMinimum] lets it.
+  final ValueListenable<double> side;
+
+  /// The width a drag of the side's edge brought it to, and the drag's end.
+  final ValueChanged<double>? onSide;
+  final VoidCallback? onSideEnd;
+
   /// See [MarkdownView.tonesOf].
   final Future<Uint8List?> Function(String code, String language) tonesOf;
 
   /// Under this width the side folds.
   static const narrow = 720.0;
 
-  /// How wide the side is.
-  static const side = 320.0;
+  /// The room the open file keeps beside the side.
+  static const fileMinimum = 360.0;
 
   @override
   State<TaskChangesView> createState() => _TaskChangesViewState();
@@ -262,7 +275,17 @@ class _TaskChangesViewState extends State<TaskChangesView> {
             builder: (context, constraints) =>
                 constraints.maxWidth < TaskChangesView.narrow
                 ? _folded(context, theme, words, changes)
-                : _wide(context, theme, words, changes),
+                : ValueListenableBuilder(
+                    valueListenable: widget.side,
+                    builder: (context, side, _) => _wide(
+                      context,
+                      theme,
+                      words,
+                      changes,
+                      side,
+                      constraints.maxWidth - TaskChangesView.fileMinimum,
+                    ),
+                  ),
           );
         }
         return Material(
@@ -295,34 +318,75 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     ThemeData theme,
     AppLocalizations words,
     TaskChanges changes,
-  ) => Row(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Container(
-        key: const ValueKey('changes-side'),
-        width: TaskChangesView.side,
-        color: panelGround(theme.brightness),
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: LayoutBuilder(
-          builder: (context, constraints) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: constraints.maxHeight * 0.45,
+    double chosen,
+    double most,
+  ) {
+    final side = math.min(chosen, most);
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          key: const ValueKey('changes-side'),
+          width: side,
+          color: panelGround(theme.brightness),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: LayoutBuilder(
+            builder: (context, constraints) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: constraints.maxHeight * 0.45,
+                  ),
+                  child: _partsList(theme, words, changes),
                 ),
-                child: _partsList(theme, words, changes),
-              ),
-              ..._notes(theme, words, changes),
-              Expanded(child: _filesList(theme, words)),
-            ],
+                Divider(
+                  key: const ValueKey('changes-parts-rule'),
+                  height: _ruleHeight,
+                  thickness: 1,
+                  color: panelRule(theme),
+                ),
+                ..._notes(theme, words, changes),
+                Expanded(child: _filesList(theme, words)),
+              ],
+            ),
           ),
         ),
-      ),
-      VerticalDivider(width: 1, thickness: 1, color: panelRule(theme)),
-      Expanded(child: _file(context, theme, words)),
-    ],
-  );
+        VerticalDivider(width: 1, thickness: 1, color: panelRule(theme)),
+        Expanded(child: _file(context, theme, words)),
+      ],
+    );
+    if (widget.onSide == null) return row;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        row,
+        // Over the side's own padding: the line stands at its right edge.
+        Positioned(
+          left: side - 4,
+          width: 5,
+          top: 0,
+          bottom: 0,
+          child: SideDivider(
+            key: const ValueKey('changes-divider'),
+            width: side,
+            widensRightward: true,
+            onResize: (width) => widget.onSide!(math.min(width, most)),
+            onEnd: () {
+              act(
+                const Act(
+                  OwnerAction.panelResize,
+                  by: ActBy.drag,
+                  what: ActOf.changes,
+                ),
+              );
+              widget.onSideEnd?.call();
+            },
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _folded(
     BuildContext context,
@@ -703,7 +767,10 @@ class _TaskChangesViewState extends State<TaskChangesView> {
             child: Text.rich(
               TextSpan(
                 children: [
-                  TextSpan(text: file.path.substring(cut + 1), style: loud),
+                  TextSpan(
+                    text: file.path.substring(cut + 1),
+                    style: loud?.copyWith(color: _signColour(theme, file)),
+                  ),
                   if (cut > 0)
                     TextSpan(
                       text: '  ${file.path.substring(0, cut)}',
@@ -727,7 +794,6 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                 ),
               ),
             ),
-          ?_changeWord(theme, words, file),
           const SizedBox(width: 6),
           Text.rich(
             TextSpan(
@@ -736,9 +802,9 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                   TextSpan(
                     text: '+${file.added}',
                     style: TextStyle(
-                      color: sectionHueColour(
-                        SectionHue.green,
-                        theme.brightness,
+                      color: _dim(
+                        theme,
+                        sectionHueColour(SectionHue.green, theme.brightness),
                       ),
                     ),
                   ),
@@ -746,19 +812,25 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                   TextSpan(
                     text: '${file.added > 0 ? ' ' : ''}−${file.removed}',
                     style: TextStyle(
-                      color: sectionHueColour(SectionHue.red, theme.brightness),
+                      color: _dim(
+                        theme,
+                        sectionHueColour(SectionHue.red, theme.brightness),
+                      ),
                     ),
                   ),
               ],
             ),
             style: small,
           ),
+          _sign(theme, file),
         ],
       ),
     );
     return Tooltip(
       message: [
         file.path,
+        if (file.change != FileChange.modified)
+          words.changesFileIs(file.change.name),
         if (file.oldPath case final old?) words.changesRenamed(old),
       ].join('\n'),
       waitDuration: const Duration(milliseconds: 700),
@@ -766,30 +838,44 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     );
   }
 
-  /// What became of the whole [file], said by a word: a sign beside `+321`
-  /// was read as one more number. An edited file has none.
-  Widget? _changeWord(
-    ThemeData theme,
-    AppLocalizations words,
-    ChangedFile file,
-  ) {
-    final hue = switch (file.change) {
-      FileChange.added => SectionHue.green,
-      FileChange.deleted => SectionHue.red,
-      FileChange.renamed => SectionHue.orange,
-      FileChange.modified => null,
-    };
-    if (hue == null) return null;
-    return Padding(
-      padding: const EdgeInsets.only(left: 6),
-      child: Text(
-        words.changesFileIs(file.change.name),
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: sectionHueColour(hue, theme.brightness),
-        ),
+  /// What became of [file] by the letter and the colour the tree of files
+  /// and VS Code give it (the owner at the trial of task 452: «давай как в
+  /// vscode буквами и цветом»; a word took the room of its name).
+  static GitSign _signOf(ChangedFile file) => switch (file.change) {
+    FileChange.added => GitSign.added,
+    FileChange.deleted => GitSign.deleted,
+    FileChange.renamed => GitSign.renamed,
+    FileChange.modified => GitSign.modified,
+  };
+
+  /// [_signOf]'s colour; a deleted file's, which the tree leaves quiet, is
+  /// the red of its lines. Dimmed: here every file wears one, where in the
+  /// tree a few do («цвета файлов давай сделаем менее яркими», the owner at
+  /// the trial of task 452).
+  static Color _signColour(ThemeData theme, ChangedFile file) => _dim(
+    theme,
+    _signOf(file).colour(theme) ??
+        sectionHueColour(SectionHue.red, theme.brightness),
+  );
+
+  /// [colour] on its way to the grey of the folders' names.
+  static Color _dim(ThemeData theme, Color colour) => Color.lerp(
+    colour,
+    quietIn(theme, theme.textTheme.bodySmall, null)?.color ?? colour,
+    0.45,
+  )!;
+
+  Widget _sign(ThemeData theme, ChangedFile file) => SizedBox(
+    width: 18,
+    child: Text(
+      _signOf(file).letter,
+      key: ValueKey('changes-sign-${file.key}'),
+      textAlign: TextAlign.right,
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: _signColour(theme, file),
       ),
-    );
-  }
+    ),
+  );
 
   Widget _file(BuildContext context, ThemeData theme, AppLocalizations words) {
     final shown = _book.shown;
@@ -848,12 +934,16 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                       child: Text(
                         file.path,
                         key: const ValueKey('changes-path'),
-                        style: loudIn(theme, small, null),
+                        style: loudIn(
+                          theme,
+                          small,
+                          null,
+                        )?.copyWith(color: _signColour(theme, file)),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    ?_changeWord(theme, words, file),
+                    _sign(theme, file),
                   ],
                 ),
               ),

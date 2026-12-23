@@ -583,6 +583,21 @@ void main() {
       });
     });
 
+    test("the width of a tab of changes' files is kept", () {
+      expect(layout().toJson(), isNot(contains('changes_width')));
+      final read = WindowLayout.decode(
+        layout().copyWith(changesWidth: 412).withExplorerOpen('/dev/a', {
+          'lib',
+        }).encode(),
+      )!;
+      expect(read.changesWidth, 412);
+      double of(Object? written) => WindowLayout.decode(
+        jsonEncode({...layout().toJson(), 'changes_width': written}),
+      )!.changesWidth;
+      expect(of(5), WindowLayout.minChangesWidth);
+      expect(of('wide'), WindowLayout.defaultChangesWidth);
+    });
+
     test('the folded epics of each tracker are kept by project', () {
       final folded = layout()
           .withTrackerFolded('/dev/a', 3, folded: true)

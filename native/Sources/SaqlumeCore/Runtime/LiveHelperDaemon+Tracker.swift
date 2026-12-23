@@ -1313,7 +1313,8 @@ extension LiveHelperDaemon {
     /// under, or nil when it has none or more than one. A Codex thread no
     /// session goes by is the window's that shows it (`rootByThread`), as
     /// `tracked` finds it: a window keeps its thread after `/new`, its
-    /// session gone by the new one (the eighth review of task 179).
+    /// session gone by the new one (the eighth review of task 179). None for
+    /// a window onto the shared server (`TrackedAgentSession.ownProcess`).
     nonisolated static func processUnder(
         _ holder: LeaseHolder, in registry: LiveStopSessionRegistry
     ) -> ProcessIdentity? {
@@ -1323,7 +1324,8 @@ extension LiveHelperDaemon {
         let found = Set(named.compactMap(\.ownProcess).filter { registry.running($0) })
         if !named.isEmpty { return found.count == 1 ? found.first : nil }
         guard vendor == .codex, let window = shape.rootByThread[id.lowercased()], window.pid != 0,
-            registry.running(window)
+            registry.running(window),
+            !sessions.contains(where: { $0.rootIdentity == window && $0.onSharedServer })
         else { return nil }
         return window
     }
@@ -1441,7 +1443,7 @@ extension LiveHelperDaemon {
               let (place, processes) = try await placeOfCaller(context) else { return nil }
         if place == .unsettled { throw LiveHelperDaemonError.sessionUnsettled }
         if case let .session(found) = place,
-           let folder = processes.first(where: { $0.identity == found.rootIdentity })?.cwd {
+           let folder = sessionRegistry.sessionsAndShape().shape.folder(of: found.rootIdentity, among: processes) {
             return (folder, false)
         }
         guard let folder = processes.first(where: { $0.identity == caller })?.cwd else { return nil }
@@ -2480,8 +2482,8 @@ extension LiveHelperDaemon {
     nonisolated static func rowProcess(
         _ asked: ProcessIdentity, among sessions: [TrackedAgentSession]
     ) -> ProcessIdentity {
-        sessions.lazy.compactMap(\.ownProcess).first { process in
-            process.pid == asked.pid && process.uid == asked.uid
+        sessions.lazy.map(\.rootIdentity).first { process in
+            process.pid != 0 && process.pid == asked.pid && process.uid == asked.uid
                 && (process.startTime > asked.startTime
                     ? process.startTime - asked.startTime : asked.startTime - process.startTime) < 1_000
         } ?? asked

@@ -1078,8 +1078,9 @@ IconData fileKindSign(String path) {
 }
 
 /// What git says of a file, as the tree marks it: the letter VS Code puts
-/// after its name, and its colour.
-enum _Sign {
+/// after its name, and its colour. A tab of a task's changes marks its files
+/// so too.
+enum GitSign {
   modified('M'),
   added('A'),
   untracked('U'),
@@ -1087,7 +1088,7 @@ enum _Sign {
   renamed('R'),
   conflict('!');
 
-  const _Sign(this.letter);
+  const GitSign(this.letter);
 
   final String letter;
 
@@ -1101,7 +1102,7 @@ enum _Sign {
 
   /// The colour of a folder that holds this change: a deleted file's
   /// folder is changed, and wears the change's colour.
-  _Sign get _held => this == deleted ? modified : this;
+  GitSign get _held => this == deleted ? modified : this;
 
   Color? colour(ThemeData theme) => switch (this) {
     conflict => theme.colorScheme.error,
@@ -1113,7 +1114,7 @@ enum _Sign {
     deleted => null,
   };
 
-  static _Sign of(StatusEntry entry) {
+  static GitSign of(StatusEntry entry) {
     if (entry.conflicted) return conflict;
     if (entry.untracked) return untracked;
     return switch (entry.sign) {
@@ -1135,7 +1136,7 @@ final class _GitMarks {
             ? entry.path.substring(0, entry.path.length - 1)
             : entry.path;
         final path = '$root/$relative';
-        final sign = _Sign.of(entry);
+        final sign = GitSign.of(entry);
         _signs[path] = sign;
         if (entry.path.endsWith('/')) {
           _newFolders.add(path);
@@ -1152,11 +1153,11 @@ final class _GitMarks {
     }
   }
 
-  final _signs = <String, _Sign>{};
+  final _signs = <String, GitSign>{};
   final _newFolders = <String>{};
-  final _holding = <String, _Sign>{};
+  final _holding = <String, GitSign>{};
 
-  void _hold(String folder, _Sign sign) {
+  void _hold(String folder, GitSign sign) {
     final held = sign._held;
     final had = _holding[folder];
     if (had == null || held._weight > had._weight) _holding[folder] = held;
@@ -1164,20 +1165,20 @@ final class _GitMarks {
 
   /// The sign of the file [path]: its own, or untracked under a folder git
   /// does not track.
-  _Sign? signOf(String path) {
+  GitSign? signOf(String path) {
     if (_signs[path] case final sign?) return sign;
     for (final folder in _newFolders) {
-      if (path.startsWith('$folder/')) return _Sign.untracked;
+      if (path.startsWith('$folder/')) return GitSign.untracked;
     }
     return null;
   }
 
   /// The strongest change the folder [path] holds, or untracked when it is
   /// new to git or under a folder that is; none when it holds none.
-  _Sign? heldIn(String path) {
+  GitSign? heldIn(String path) {
     if (_holding[path] case final sign?) return sign;
     for (final folder in _newFolders) {
-      if (path.startsWith('$folder/')) return _Sign.untracked;
+      if (path.startsWith('$folder/')) return GitSign.untracked;
     }
     return null;
   }

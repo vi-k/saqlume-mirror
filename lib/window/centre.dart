@@ -200,6 +200,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// The view of each epic's tasks in its tab, by project
   /// ([WindowLayout.trackerEpicViewOf], task 261).
   late ValueListenable<Map<String, Map<int, HeldView>>> _epicViews;
+  late ValueListenable<double> _changesWidth;
 
   /// Around the console, the terminal or the page: what had the keys in it
   /// when a file was shown over it has them again when it comes back.
@@ -577,6 +578,7 @@ class _CentrePagesState extends State<CentrePages> {
     _panes = widget.window.watch((layout) => layout.sessionPanes);
     _drawerColours = widget.window.watch((layout) => layout.drawerColours);
     _epicViews = widget.window.watch((layout) => layout.trackerEpicViews);
+    _changesWidth = widget.window.watch((layout) => layout.changesWidth);
   }
 
   void _holdLinks(ConsoleLinks links) {
@@ -1680,6 +1682,9 @@ class _CentrePagesState extends State<CentrePages> {
                               book: _changesBook(shown, of: tabs),
                               links: widget.links,
                               stageName: (stage) => _stageOf(changes, stage),
+                              side: _changesWidth,
+                              onSide: widget.window.resizeChanges,
+                              onSideEnd: widget.window.resizeEnded,
                               onSpot: files == null
                                   ? null
                                   : (spot) => _pagePlaced(
