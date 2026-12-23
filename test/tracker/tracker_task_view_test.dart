@@ -764,7 +764,14 @@ void main() {
       await act(tester, 0, 'changes');
       await act(tester, 1, 'changes');
       expect(asked, [
-        (13, const ChangesNear.review(stage: 'review', round: 2)),
+        (
+          13,
+          ChangesNear.review(
+            stage: 'review',
+            round: 2,
+            at: trackerMomentOf('2026-11-19 15:51'),
+          ),
+        ),
         (13, ChangesNear.rework(trackerMomentOf('2026-11-19 15:52')!)),
       ]);
       final mouse = await mouseOf(tester);

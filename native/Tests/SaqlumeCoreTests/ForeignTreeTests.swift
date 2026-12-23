@@ -113,6 +113,37 @@ final class ForeignTreeTests: XCTestCase {
         XCTAssertEqual(try seen(work), Seen(files: ["m +1 −0", "n +1 −0"]))
     }
 
+    /// The finding 1 of the code's review: git told to keep no journal.
+    func testWithoutAJournalTheBranchIsTheTasks() throws {
+        repo.git(["config", "core.logAllRefUpdates", "false"])
+        let copy = repo.worktree("t")
+        repo.write("before\n", "b", in: copy)
+        repo.commit("the task before", in: copy)
+        var work = try begin(copy)
+        repo.write("mine\n", "m", in: copy)
+        repo.commit("one", in: copy)
+        others()
+        repo.git(["rebase", "-q", "main"], in: copy)
+        XCTAssertEqual(try seen(work), Seen(files: ["m +1 −0"]))
+        try stop(&work)
+        repo.write("another's\n", "x", in: copy)
+        repo.commit("the task after", in: copy)
+        XCTAssertEqual(try seen(work), Seen(files: ["m +1 −0"]))
+    }
+
+    /// On the main branch itself nothing but the author and the time tells,
+    /// and it is said so.
+    func testWithoutAJournalOnTheMainBranch() throws {
+        repo.git(["config", "core.logAllRefUpdates", "false"])
+        try FileManager.default.removeItem(atPath: repo.project + "/.git/logs")
+        let work = try begin(repo.project)
+        repo.write("mine\n", "m")
+        repo.commit("one")
+        repo.write("theirs\n", "t")
+        repo.commit("pulled", author: "other")
+        XCTAssertEqual(try seen(work), Seen(files: ["m +1 −0"], isDoubtful: true))
+    }
+
     /// The finding 6 of the design's review: the last boundary was before
     /// what the squash has.
     func testASquashIsTheTasksWork() throws {
@@ -127,6 +158,26 @@ final class ForeignTreeTests: XCTestCase {
         repo.commit("the request (#1)")
         repo.git(["reset", "-q", "--hard", "main"], in: work.copy)
         XCTAssertEqual(try seen(work), Seen(files: ["a +1 −1", "m +2 −0", "n +2 −0"]))
+    }
+
+    /// The finding 2 of the code's second review: a picture has no lines.
+    func testASquashOfPicturesAlone() throws {
+        repo.write("old\u{0}", "changed.png")
+        repo.write("gone\u{0}", "gone.png")
+        repo.commit("pictures")
+        let work = try begin(repo.worktree("t"))
+        repo.write("new\u{0}", "new.png", in: work.copy)
+        repo.write("draft\u{0}", "changed.png", in: work.copy)
+        repo.commit("one", in: work.copy)
+        repo.write("done\u{0}", "changed.png", in: work.copy)
+        repo.delete("gone.png", in: work.copy)
+        repo.commit("two", in: work.copy)
+        repo.write("others' own\u{0}", "others.png")
+        repo.commit("others")
+        repo.git(["merge", "-q", "--squash", "t"])
+        repo.commit("the request (#1)")
+        repo.git(["reset", "-q", "--hard", "main"], in: work.copy)
+        XCTAssertEqual(try seen(work), Seen(files: ["changed.png +- −-", "gone.png +- −-", "new.png +- −-"]))
     }
 
     func testASquashChangedOnItsPageIsMixedThere() throws {

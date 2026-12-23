@@ -268,7 +268,11 @@ class _TaskChangesViewState extends State<TaskChangesView> {
           );
         } else if (changes.stretches.isEmpty && changes.total == null) {
           child = _Said(
-            changes.old ? words.changesNothingOld : words.changesNotTaken,
+            changes.old
+                ? words.changesNothingOld
+                : changes.lost
+                ? words.changesLost
+                : words.changesNotTaken,
           );
         } else {
           child = LayoutBuilder(
@@ -346,6 +350,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                   thickness: 1,
                   color: panelRule(theme),
                 ),
+                ?_together(theme, words, changes),
                 ..._notes(theme, words, changes),
                 Expanded(child: _filesList(theme, words)),
               ],
@@ -436,7 +441,10 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                 ),
               ),
               if (count != null)
-                Text(count, style: quietIn(theme, small, null)),
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Text(count, style: quietIn(theme, small, null)),
+                ),
               Icon(
                 Icons.expand_more,
                 size: 14,
@@ -462,7 +470,13 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                   key: const ValueKey('changes-parts-menu'),
                   controller: _partsMenu,
                   said: _choiceSaid(words, changes),
-                  count: null,
+                  count: switch (_book.count) {
+                    final count? when _several(changes) > 0 => _countSaid(
+                      words,
+                      count,
+                    ),
+                    _ => null,
+                  },
                   what: ActOf.menu,
                   height: _partsHeight(changes),
                   list: () => _partsList(theme, words, changes),
@@ -593,17 +607,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
               ),
             ),
             const SizedBox(width: 6),
-            Text(
-              empty
-                  ? words.changesNone
-                  : [
-                      '${count.files} ·',
-                      if (count.added > 0 || count.removed == 0)
-                        '+${count.added}',
-                      if (count.removed > 0) '−${count.removed}',
-                    ].join(' '),
-              style: quiet,
-            ),
+            Text(_countSaid(words, count), style: quiet),
           ],
         ),
       );
@@ -655,6 +659,63 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     );
   }
 
+  /// [count] as it stands beside a part.
+  static String _countSaid(AppLocalizations words, ChangeCount count) =>
+      count.files == 0
+      ? words.changesNone
+      : [
+          '${count.files} ·',
+          if (count.added > 0 || count.removed == 0) '+${count.added}',
+          if (count.removed > 0) '−${count.removed}',
+        ].join(' ');
+
+  /// How many stretches are chosen together; 0 for one part alone, whose row
+  /// has its count.
+  int _several(TaskChanges changes) =>
+      switch (changes.chosen(_book.choice).length) {
+        final many when many > 1 => many,
+        _ => 0,
+      };
+
+  /// How much the stretches chosen together changed, over their files; null
+  /// for one part alone.
+  Widget? _together(
+    ThemeData theme,
+    AppLocalizations words,
+    TaskChanges changes,
+  ) {
+    final several = _several(changes);
+    if (several == 0) return null;
+    final small = theme.textTheme.bodySmall;
+    return SizedBox(
+      key: const ValueKey('changes-together'),
+      height: _rowHeight,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                words.changesTogether(several),
+                style: small,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (_book.count case final count?)
+              Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Text(
+                  _countSaid(words, count),
+                  style: quietIn(theme, small, null),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// What is to be known of the part shown before its files are read.
   List<Widget> _notes(
     ThemeData theme,
@@ -670,6 +731,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
         if (notes.shared) words.changesShared,
         if (notes.bare) words.changesBare,
         if (notes.joined) words.changesJoined,
+        if (notes.cut) words.changesCut,
       ])
         Padding(
           padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),

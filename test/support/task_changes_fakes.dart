@@ -100,6 +100,9 @@ final class FakeChanges extends ChangeNotifier {
 
   /// The answers wait for it.
   Future<void>? holding;
+
+  /// The texts wait for it.
+  Future<void>? reading;
   Object? failure;
 
   bool _connected = true;
@@ -142,8 +145,12 @@ final class FakeChanges extends ChangeNotifier {
         helper: this,
         connected: () => _connected,
         mark: () => _mark,
-        text: (_, id) async =>
-            texts.containsKey(id) ? texts[id] : utf8.encode('text of $id\n'),
+        text: (_, id) async {
+          if (reading case final reading?) await reading;
+          return texts.containsKey(id)
+              ? texts[id]
+              : utf8.encode('text of $id\n');
+        },
         watch: (folder) =>
             (watches[folder] ??= StreamController.broadcast(sync: true)).stream,
         spot: spot,

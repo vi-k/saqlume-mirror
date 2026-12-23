@@ -211,6 +211,27 @@ final class TaskChangesRouteTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(marks, 5)
     }
 
+    /// The finding 5 of the code's second review: one session at work on two
+    /// tasks in one copy has the edits of both there.
+    func testTwoTasksOfOneSessionShareTheCopy() async throws {
+        _ = try await owner(["kind": .string("add_task"), "title": .string("Fix the logout")])
+        try await ask(.takeTask, ["task": .number(1)])
+        repo.write("mine\n", "m")
+        func shared() async throws -> [Bool] {
+            let made = try await ask(
+                .describeTaskChanges, ["project": .string(repo.project), "number": .number(1)], Self.windowCaller)
+            return ["uncommitted", "total"].map {
+                guard case let .object(part)? = made.payload[$0] else { return false }
+                return part["shared"] == .bool(true)
+            }
+        }
+        var said = try await shared()
+        XCTAssertEqual(said, [false, false])
+        try await ask(.takeTask, ["task": .number(2)])
+        said = try await shared()
+        XCTAssertEqual(said, [true, true])
+    }
+
     /// A session whose folder stays the main copy is asked where it works,
     /// once, when the work begins, and only by a server of MCP that has the
     /// field.

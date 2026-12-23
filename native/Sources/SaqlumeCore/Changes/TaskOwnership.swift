@@ -18,7 +18,7 @@ struct CommitFacts: Equatable, Sendable {
 /// A time a session held the task: from taking it to letting it go. What is
 /// done in the copy between two of them is not the task's.
 struct WorkSpan: Codable, Equatable, Sendable {
-    /// `HEAD` of the copy at its start.
+    /// `HEAD` of the copy at its start; empty before the first commit.
     var head: String
     /// The copy's tree at its start with what was not committed.
     var tree: String?
@@ -77,14 +77,16 @@ struct TaskOwnership: Equatable, Sendable {
         for fact in try facts(of: known, git: git) { made.add(fact) }
 
         for span in spans {
-            let lying = try git.attempt(
-                ["log", "--format=" + Self.format, span.head, "--not"] + (try trunks.stood(at: span.start, git: git)))
-            guard lying.status == 0 else { throw ChangeGitError(what: "log", said: lying.error) }
-            // The commit the copy stands on too, a main branch's or not: an
-            // amend writes it again.
-            for fact in Self.parse(lying.output) + (try facts(of: [span.head], git: git))
-            where !made.ownSet.contains(fact.hash) && !made.ownKeys.contains(fact.key) {
-                made.prior[fact.key] = fact.hash
+            if !span.head.isEmpty {
+                let lying = try git.attempt(
+                    ["log", "--format=" + Self.format, span.head, "--not"] + (try trunks.stood(at: span.start, git: git)))
+                guard lying.status == 0 else { throw ChangeGitError(what: "log", said: lying.error) }
+                // The commit the copy stands on too, a main branch's or not:
+                // an amend writes it again.
+                for fact in Self.parse(lying.output) + (try facts(of: [span.head], git: git))
+                where !made.ownSet.contains(fact.hash) && !made.ownKeys.contains(fact.key) {
+                    made.prior[fact.key] = fact.hash
+                }
             }
             for entry in journal.entries where span.contains(entry.at) && entry.new != entry.old {
                 try made.take(
@@ -92,7 +94,36 @@ struct TaskOwnership: Equatable, Sendable {
                     git: git)
             }
         }
+        if journal.entries.isEmpty {
+            try made.takeWithoutJournal(spans: spans, trunks: trunks, email: email, claimed: claimed, git: git)
+        }
         return made
+    }
+
+    /// Git was told to keep no journal (`core.logAllRefUpdates`): the task's
+    /// is what its branch has over the main ones. On a main branch itself the
+    /// author and the time are all there is to go by, and it is said so.
+    private mutating func takeWithoutJournal(
+        spans: [WorkSpan], trunks: Trunks, email: String?, claimed: Set<String>, git: ChangeGit
+    ) throws {
+        let name = try git.attempt(["symbolic-ref", "-q", "HEAD"])
+        let branch = String(decoding: name.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let onTrunk = trunks.trunks.contains { $0.name == branch }
+        let before = spans.map(\.head).filter { !$0.isEmpty }
+        let found = try git.attempt(
+            ["log", "--reverse", "--format=" + Self.format, "HEAD", "--not"] + before + (onTrunk ? [] : trunks.tips))
+        // Before the first commit there is nothing to list.
+        guard found.status == 0 else { return }
+        for fact in Self.parse(found.output)
+        where spans.contains(where: { $0.contains(fact.committed) }) && priorOriginal(of: fact) == nil
+            && !claimed.contains(fact.hash)
+        {
+            if onTrunk {
+                if let email, email != fact.key.email { continue }
+                if !ownSet.contains(fact.hash) { isDoubtful = true }
+            }
+            add(fact)
+        }
     }
 
     private mutating func add(_ fact: CommitFacts) {

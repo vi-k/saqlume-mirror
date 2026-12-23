@@ -167,11 +167,7 @@ extension LiveHelperDaemon {
                 isCallers || named != nil || key == nil
                 ? (isCallers ? caller?.folder : nil)
                 : await scanned.value.folder(of: key)
-            // One session at work on two tasks in one copy.
-            let hasTwo = holder != nil && after.items.contains {
-                !$0.isEpic && !$0.isRelease && $0.number != step.number && $0.status == .working
-                    && $0.session.map(TrackerDesk.holderKey) == holder.map(TrackerDesk.holderKey)
-            }
+            let hasTwo = Self.hasTwo(holder, besides: step.number, in: after)
             let view = await changedTask(step.number, desk: desk, index: after)
             if let named { trackerState.changes.named[project, default: [:]][step.number] = named }
             let kept = trackerState.changes.named[project]?[step.number]
@@ -214,6 +210,16 @@ extension LiveHelperDaemon {
         // moment it is answered, and the journal the work is told by with it.
         if let last { await Self.wait(for: last, upTo: Self.endPatience) }
         return copies
+    }
+
+    /// Whether the session [holder] is at work on a task besides [number]:
+    /// what it does in one copy is of both.
+    private nonisolated static func hasTwo(_ holder: String?, besides number: Int, in index: TrackerIndex) -> Bool {
+        guard let key = holder.map(TrackerDesk.holderKey) else { return false }
+        return index.items.contains {
+            !$0.isEpic && !$0.isRelease && $0.number != number && $0.status == .working
+                && $0.session.map(TrackerDesk.holderKey) == key
+        }
     }
 
     /// How long the end of a task waits for its last stretch to be worked
@@ -353,6 +359,7 @@ extension LiveHelperDaemon {
         let places = isAtWork ? await sessionPlaces() : []
         let stands = places.folder(of: holder)
         let others = places.folders(besides: holder)
+        let hasTwo = isAtWork && Self.hasTwo(item?.session, besides: number, in: index)
         let kept = trackerState.changes.named[index.project]?[number]
         let at = Int(dependencies.clock().timeIntervalSince1970)
         let base = baseDirectory.path
@@ -367,7 +374,7 @@ extension LiveHelperDaemon {
                 let taken = changes.capture(number, root: copy.root, documents: texts, seconds: 30)
                 live = ChangeMoment(
                     move: .copy, at: at, root: copy.root, isNamed: copy.isNamed,
-                    isShared: changes.isShared(copy.root, by: others), capture: taken.capture, failed: taken.failed)
+                    isShared: hasTwo || changes.isShared(copy.root, by: others), capture: taken.capture, failed: taken.failed)
             }
             return try changes.summary(number, live: live, old: old)
         }.value.get()
@@ -401,15 +408,18 @@ extension LiveHelperDaemon {
             if one.isShared { fields["shared"] = .bool(true) }
             if one.isBare { fields["bare"] = .bool(true) }
             if one.isJoined { fields["joined"] = .bool(true) }
+            if one.isCut { fields["cut"] = .bool(true) }
             return .object(fields)
         }
+        var uncommitted = summary.uncommitted.map(count)
+        if summary.isUncommittedShared { uncommitted?["shared"] = .bool(true) }
         return [
             "project": .string(project), "number": .number(Double(number)),
             "stretches": .array(summary.stretches.map(stretch)),
             "total": summary.total.map(stretch) ?? .null,
-            "uncommitted": summary.uncommitted.map { .object(count($0)) } ?? .null,
+            "uncommitted": uncommitted.map(JSONValue.object) ?? .null,
             "old": .bool(summary.isOld), "reviews_only": .bool(summary.hasReviewsOnly),
-            "code": .bool(summary.hasCode),
+            "lost": .bool(summary.isLost), "code": .bool(summary.hasCode),
             "repository": .string(summary.repository), "objects": .string(summary.objects),
             "alternates": .string(summary.alternates),
             "copy": summary.root.map(JSONValue.string) ?? .null,

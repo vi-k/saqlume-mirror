@@ -88,12 +88,20 @@ struct TaskChangeSummary: Sendable {
         var isShared = false
         /// What was not committed at one of its ends is not known.
         var isBare = false
+        /// The state it should end or begin at was not kept, and what was
+        /// done past the one it has is not in it.
+        var isCut = false
     }
 
     var stretches: [Stretch] = []
     /// The whole task; nil where the rounds of review are all there is.
     var total: Stretch?
     var uncommitted: ChangeCount?
+    /// Others are at work in the copy now.
+    var isUncommittedShared = false
+    /// The task was at work, and of its states there are not two kept to
+    /// compare.
+    var isLost = false
     var isOld = false
     var hasReviewsOnly = false
     var hasCode = true
@@ -301,7 +309,7 @@ struct TaskChangeDesk: Sendable {
             record.boundaries[place].isShared = false
             // Before the copy was made there was nothing of the task.
             record.boundaries[place].isBare = head != nil
-            record.boundaries[place].capture.head = head ?? record.spans.first?.work.head
+            record.boundaries[place].capture.head = head ?? record.spans.first?.work.head.nonEmpty
             record.boundaries[place].capture.large = []
             record.boundaries[place].capture.tree = try record.boundaries[place].capture.head.map { try git.tree($0) }
         }
@@ -333,21 +341,34 @@ struct TaskChangeDesk: Sendable {
         let store = store(record.number)
         let (git, hasCode) = try store.git(root: boundary.root)
         let documents = boundary.capture.documents.map { [$0] } ?? []
-        guard hasCode, let head = boundary.capture.head, let tree = boundary.capture.tree else {
+        guard hasCode, let tree = boundary.capture.tree else {
             return try store.pack(trees: documents, commits: [], trunks: [], git: git)
         }
         let trunks = try trunks(git, root: boundary.root)
-        let ownership = try ownership(&record, root: boundary.root, trunks: trunks, git: git)
-        let spans = spans(record, root: boundary.root)
-        let world = try ForeignTree(git: git, ownership: ownership, trunks: trunks).build(
-            head: head, spans: spans,
-            left: left.flatMap { left in left.capture.head.flatMap { head in left.capture.tree.map { (head, $0) } } })
-        boundary.world = world.tree
-        boundary.mixed = world.mixed.map(\.text).sorted()
-        boundary.isShared = boundary.isShared || ownership.isDoubtful
+        let world = try world(of: &boundary, in: &record, after: left, trunks: trunks, git: git)
+        let commits = [boundary.capture.head ?? ""] + record.spans.map(\.work.head) + record.own
         try store.pack(
-            trees: [tree, world.tree] + documents, commits: Set([head] + spans.map(\.head) + ownership.own).sorted(),
+            trees: [tree, world] + documents, commits: Set(commits).subtracting([""]).sorted(),
             trunks: Self.held(trunks), git: git)
+    }
+
+    /// Works out the world without the task at [boundary] and gives its
+    /// tree; what is found of the task's commits goes into the record.
+    @discardableResult
+    private func world(
+        of boundary: inout ChangeBoundary, in record: inout TaskChangeRecord, after left: ChangeBoundary?,
+        trunks: Trunks, git: ChangeGit
+    ) throws -> String {
+        let ownership = try ownership(&record, root: boundary.root, trunks: trunks, git: git)
+        let known = (record.squashes ?? [:]).mapValues { Set($0.map { GitPath($0) }) }
+        let made = try ForeignTree(git: git, ownership: ownership, trunks: trunks, squashes: known).build(
+            head: boundary.capture.head, spans: spans(record, root: boundary.root),
+            left: left.flatMap { left in left.capture.head.flatMap { head in left.capture.tree.map { (head, $0) } } })
+        record.squashes = known.merging(made.squashes) { $1 }.mapValues { $0.map(\.text).sorted() }
+        boundary.world = made.tree
+        boundary.mixed = made.mixed.map(\.text).sorted()
+        boundary.isShared = boundary.isShared || ownership.isDoubtful
+        return made.tree
     }
 
     /// The branches the project surely keeps: the local ones, or whatever
@@ -365,7 +386,7 @@ struct TaskChangeDesk: Sendable {
     /// The spans as the copy [root] knows them: what lay uncommitted in
     /// another is not in it.
     private func spans(_ record: TaskChangeRecord, root: String?) -> [WorkSpan] {
-        record.spans.filter { !$0.work.head.isEmpty }.map { span in
+        record.spans.map { span in
             var work = span.work
             if span.root != root {
                 work.tree = nil
@@ -381,9 +402,15 @@ struct TaskChangeDesk: Sendable {
         // Only in the main copy may another task's commits come in by a
         // merge no one can tell from the task's own.
         let claimed = root == project ? claimed(besides: record.number, trunks: trunks) : []
+        let journal = try RefJournal.read("HEAD", git: git)
+        // Git failed as the work began: the journal has where the copy stood.
+        // Of a work begun before the first commit it has nothing so old.
+        for place in record.spans.indices where record.spans[place].work.head.isEmpty && record.spans[place].root == root {
+            record.spans[place].work.head = journal.value(at: record.spans[place].work.start) ?? ""
+        }
         let made = try TaskOwnership.read(
-            journal: try RefJournal.read("HEAD", git: git), spans: spans(record, root: root), trunks: trunks,
-            known: record.own, claimed: claimed, git: git)
+            journal: journal, spans: spans(record, root: root), trunks: trunks, known: record.own, claimed: claimed,
+            git: git)
         record.own = made.own
         return made
     }
@@ -524,6 +551,8 @@ struct TaskChangeDesk: Sendable {
         made.hasCode = record.boundaries.contains { $0.capture.tree != nil } || record.live?.capture.tree != nil
 
         let edges = record.boundaries + (record.live.map { [$0] } ?? [])
+        // Git did not give the copy as it is.
+        let isLiveLost = record.isOpen && live.map { $0.capture == nil } ?? false
         var from: ChangeBoundary?
         var isJoined = false
         for edge in edges {
@@ -538,29 +567,46 @@ struct TaskChangeDesk: Sendable {
                     .init(
                         from: from, to: isLive ? nil : edge,
                         count: try count(from, edge, of: &record, git: git), isJoined: isJoined,
-                        isShared: from.isShared || edge.isShared, isBare: from.isBare || edge.isBare))
+                        isShared: from.isShared || edge.isShared, isBare: Self.isBare(from, edge)))
             }
             from = edge
             isJoined = false
         }
         // The last one of a closed task whose end has no state is told too.
-        if isJoined, let from, from.kind != .end, !made.stretches.isEmpty {
-            made.stretches[made.stretches.count - 1].isJoined = true
+        if isJoined || isLiveLost, let from, from.kind != .end, !made.stretches.isEmpty {
+            made.stretches[made.stretches.count - 1].isCut = true
         }
         if !record.hasReviewsOnly, let first = edges.first(where: \.isWhole), let last = edges.last(where: \.isWhole),
             first.id != last.id
         {
             made.total = .init(
                 from: first, to: last.id == Self.liveID ? nil : last, count: try count(first, last, of: &record, git: git),
-                isShared: edges.contains(where: \.isShared), isBare: first.isBare || last.isBare)
+                isShared: edges.contains(where: \.isShared), isBare: Self.isBare(first, last),
+                isCut: isLiveLost || edges.first?.isWhole == false || edges.last?.isWhole == false)
         }
-        if let live = record.live, let head = live.capture.head, let tree = live.capture.tree {
-            made.uncommitted = Self.count(try files(from: try git.tree(head), to: tree, git: git))
+        made.isLost = !record.boundaries.isEmpty && made.stretches.isEmpty && made.total == nil
+        made.uncommitted = try uncommitted(record, git: git).map(Self.count)
+        made.isUncommittedShared = record.isOpen ? live?.isShared ?? false : record.released?.isShared ?? false
+        // Put together with something to tell, an old task is told as a new
+        // one from now on; its files are read from what is kept here.
+        if kept != nil || !made.stretches.isEmpty || !record.boundaries.contains(where: { $0.failed != nil }) {
+            try store.save(record)
         }
-        // Put together with nothing missing, an old task is told as a new
-        // one from now on.
-        if kept != nil || !record.boundaries.contains(where: { $0.failed != nil }) { try store.save(record) }
         return made
+    }
+
+    /// Whether something at the ends is not known: what was not committed
+    /// there, or what lay in the folder before it had a repository.
+    private static func isBare(_ from: ChangeBoundary, _ to: ChangeBoundary) -> Bool {
+        from.isBare || to.isBare || (from.capture.tree == nil && to.capture.tree != nil)
+    }
+
+    /// What the copy as last looked at has not committed; nil where there is
+    /// no code or nobody at work.
+    private func uncommitted(_ record: TaskChangeRecord, git: ChangeGit) throws -> [ChangedFile]? {
+        guard let live = record.live, let tree = live.capture.tree else { return nil }
+        let head = try live.capture.head.map { try git.tree($0) } ?? git.emptyTree()
+        return try files(from: head, to: tree, git: git) + Self.large(live.capture.large)
     }
 
     /// Git runs in the task's copy while it is there, and in the project's
@@ -590,7 +636,7 @@ struct TaskChangeDesk: Sendable {
             return
         }
         let capture = boundary.capture
-        if capture.head != nil, let git = codeGit(record.number, root: boundary.root) {
+        if capture.tree != nil, let git = codeGit(record.number, root: boundary.root) {
             let trunks = try trunks(git, root: boundary.root)
             let journal = try RefJournal.read("HEAD", git: git)
             let key = ([capture.head ?? "", "\(journal.entries.count)", "\(record.boundaries.count)"] + trunks.tips)
@@ -600,16 +646,8 @@ struct TaskChangeDesk: Sendable {
                 boundary.mixed = last.mixed
                 boundary.isShared = boundary.isShared || last.isShared
             } else {
-                let ownership = try ownership(&record, root: boundary.root, trunks: trunks, git: git)
                 let left = record.boundaries.last { $0.root == boundary.root && $0.capture.tree != nil }
-                let world = try ForeignTree(git: git, ownership: ownership, trunks: trunks).build(
-                    head: capture.head ?? "", spans: spans(record, root: boundary.root),
-                    left: left.flatMap { left in
-                        left.capture.head.flatMap { head in left.capture.tree.map { (head, $0) } }
-                    })
-                boundary.world = world.tree
-                boundary.mixed = world.mixed.map(\.text).sorted()
-                boundary.isShared = boundary.isShared || ownership.isDoubtful
+                try world(of: &boundary, in: &record, after: left, trunks: trunks, git: git)
                 record.liveKey = key
             }
         }
@@ -623,8 +661,7 @@ struct TaskChangeDesk: Sendable {
         let (git, _) = try store(number).git(root: gitRoot(record))
         switch range {
         case .uncommitted:
-            guard let live = record.live, let head = live.capture.head, let tree = live.capture.tree else { return [] }
-            return try files(from: try git.tree(head), to: tree, git: git) + Self.large(live.capture.large)
+            return try uncommitted(record, git: git) ?? []
         case let .between(from, to):
             guard let left = record.boundaries.first(where: { $0.id == from }),
                 let right = to.map({ id in record.boundaries.first { $0.id == id } }) ?? record.live
@@ -659,8 +696,10 @@ struct TaskChangeDesk: Sendable {
                 return file
             }
         }
-        guard let left = from.capture.tree, let old = from.world, let right = to.capture.tree, let new = to.world
+        guard let right = to.capture.tree, let new = to.world, from.capture.tree == nil || from.world != nil
         else { return out }
+        // Before the folder had a repository there was nothing.
+        let left = try from.capture.tree ?? git.emptyTree(), old = try from.world ?? git.emptyTree()
         let carried = try TreeCarry(git: git).carry(from: old, to: new, onto: left)
         let mixed = Set(carried.mixed.map(\.text)).union(Set(to.mixed).subtracting(from.id == to.id ? [] : from.mixed))
         out += try files(from: carried.tree, to: right, git: git).map { file in
@@ -721,4 +760,9 @@ struct TaskChangeDesk: Sendable {
     }
 
     private static func say(_ text: String) { TrackerDesk.log.error("Changes of a task: \(text, privacy: .public)") }
+}
+
+extension String {
+    /// Itself, or nil when it is empty.
+    fileprivate var nonEmpty: String? { isEmpty ? nil : self }
 }

@@ -61,6 +61,10 @@ struct TaskChangeRecord: Codable, Equatable, Sendable {
     var spans: [Span] = []
     /// The task's commits found so far.
     var own: [String] = []
+    /// The commits of others' that are the task's work squashed, each with
+    /// the paths where not all is its own. Nil in a record of before they
+    /// were kept.
+    var squashes: [String: [String]]?
     var boundaries: [ChangeBoundary] = []
     /// The copy as it was let go with nobody at work on the task since.
     var released: ChangeBoundary?

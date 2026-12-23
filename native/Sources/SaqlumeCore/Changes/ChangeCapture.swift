@@ -21,7 +21,11 @@ struct ChangeCapture: Codable, Equatable, Sendable {
     /// written.
     static func take(_ git: ChangeGit) throws -> ChangeCapture {
         let head = try git.attempt(["rev-parse", "--verify", "-q", "HEAD"])
-        guard head.status == 0 else { return ChangeCapture() }
+        // Before the first commit git answers 1, and there is a tree all the
+        // same.
+        guard head.status == 0 || head.status == 1 else {
+            throw ChangeGitError(what: "rev-parse", said: head.error.isEmpty ? "status \(head.status)" : head.error)
+        }
         let root = try git.line(["rev-parse", "--show-toplevel"])
         let index = try git.line(["rev-parse", "--path-format=absolute", "--git-path", "index"])
         var large: [String] = []
@@ -52,9 +56,8 @@ struct ChangeCapture: Codable, Equatable, Sendable {
             }
             return try git.line(["write-tree"], index: own)
         }
-        return ChangeCapture(
-            head: String(decoding: head.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),
-            tree: tree, large: large)
+        let commit = String(decoding: head.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return ChangeCapture(head: commit.isEmpty ? nil : commit, tree: tree, large: large)
     }
 
     private static func size(of path: String) -> Int {

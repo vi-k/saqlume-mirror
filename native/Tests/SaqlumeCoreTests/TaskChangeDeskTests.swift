@@ -294,14 +294,165 @@ final class TaskChangeDeskTests: XCTestCase {
             ).output, Data("two\n".utf8))
     }
 
-    func testARepositoryWithoutACommit() throws {
+    // MARK: What the first review of the code found
+
+    /// Finding 3: the work began before the first commit, on files that lay
+    /// there already.
+    func testAWorkBegunBeforeTheFirstCommit() throws {
         let folder = repo.folder + "/empty"
         repo.git(["init", "-q", "-b", "main", folder])
+        repo.git(["config", "user.name", "Test"], in: folder)
+        repo.git(["config", "user.email", "test@localhost"], in: folder)
         desk = TaskChangeDesk(base: repo.folder + "/helper", project: folder)
         documents = ["requirements.md": Data("one\n".utf8)]
+        repo.write("before\n", "b", in: folder)
         try keep(.start, folder)
         XCTAssertNil(desk.store(7).load()?.boundaries.first?.failed)
-        XCTAssertFalse(try desk.summary(7, live: moment(.boundary(.end), folder), old: nil).hasCode)
+        repo.write("mine\n", "m", in: folder)
+        XCTAssertEqual(try told(folder)["all"], ["m added +1 −0"])
+        let before = try desk.summary(7, live: moment(.boundary(.end), folder), old: nil)
+        XCTAssertTrue(before.hasCode)
+        XCTAssertEqual(before.uncommitted?.files, 2)
+
+        repo.commit("the first", in: folder)
+        XCTAssertEqual(try told(folder)["all"], ["m added +1 −0"])
+        XCTAssertEqual(try desk.files(7, .uncommitted), [])
+        try keep(.review, folder, stage: "review", round: 1, brief: 1)
+        repo.write("mine\nfixed\n", "m", in: folder)
+        repo.commit("fix", in: folder)
+        try keep(.end, folder)
+        XCTAssertEqual(
+            try told(nil),
+            ["start ": ["m added +1 −0"], "review review 1": ["m modified +1 −0"], "all": ["m added +2 −0"]])
+    }
+
+    /// The same finding: the session makes the repository itself, and what
+    /// lay in the folder before is not known.
+    func testAWorkBegunBeforeTheRepository() throws {
+        let folder = repo.folder + "/plain"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        desk = TaskChangeDesk(base: repo.folder + "/helper", project: folder)
+        try keep(.start, folder)
+        repo.git(["init", "-q", "-b", "main", folder])
+        repo.git(["config", "user.name", "Test"], in: folder)
+        repo.git(["config", "user.email", "test@localhost"], in: folder)
+        repo.write("mine\n", "m", in: folder)
+        repo.commit("the first", in: folder)
+        XCTAssertEqual(try told(folder)["all"], ["m added +1 −0"])
+        let made = try desk.summary(7, live: moment(.boundary(.end), folder), old: nil)
+        XCTAssertEqual(made.total?.isBare, true)
+        XCTAssertEqual(made.stretches.map(\.isBare), [true])
+    }
+
+    /// Git did not answer as the task was taken: the journal has where the
+    /// copy stood.
+    func testAStartNotTaken() throws {
+        let copy = repo.worktree("t")
+        repo.write("before\n", "b", in: copy)
+        repo.commit("the task before", in: copy)
+        var failed = moment(.boundary(.start), copy)
+        failed.capture = nil
+        failed.failed = "git status: outstayed its time"
+        try desk.keep(failed, of: 7)
+        repo.write("lost\n", "l", in: copy)
+        repo.commit("one", in: copy)
+        try keep(.review, copy, stage: "review", round: 1, brief: 1)
+        repo.write("mine\n", "m", in: copy)
+        XCTAssertEqual(try told(copy), ["review review 1": ["m added +1 −0"], "all": ["m added +1 −0"]])
+        let made = try desk.summary(7, live: moment(.boundary(.end), copy), old: nil)
+        XCTAssertEqual(made.total?.isCut, true)
+        XCTAssertEqual(made.stretches.map(\.isCut), [false])
+    }
+
+    /// Finding 5: git did not give the last state of a closed task.
+    func testAnEndNotTaken() throws {
+        let copy = repo.worktree("t")
+        try keep(.start, copy)
+        repo.write("mine\n", "m", in: copy)
+        try keep(.review, copy, stage: "review", round: 1, brief: 1)
+        repo.write("mine\n", "n", in: copy)
+        var failed = moment(.boundary(.end), copy)
+        failed.capture = nil
+        failed.failed = "git status: outstayed its time"
+        try desk.keep(failed, of: 7)
+        let made = try desk.summary(7, live: nil, old: nil)
+        XCTAssertEqual(made.total?.isCut, true)
+        XCTAssertEqual(made.stretches.map(\.isCut), [true])
+        XCTAssertEqual(made.stretches.map(\.isJoined), [false])
+        guard case let .object(total) = LiveHelperDaemon.changesPayload(made, project: repo.project, number: 7)["total"]
+        else { return XCTFail("no total") }
+        XCTAssertEqual(total["cut"], .bool(true))
+    }
+
+    /// The finding 6 of the second review: with one state kept there is no
+    /// stretch to say so at, and the task was taken all the same.
+    func testNothingButTheStartKept() throws {
+        XCTAssertFalse(try desk.summary(7, live: nil, old: nil).isLost)
+        let copy = repo.worktree("t")
+        try keep(.start, copy)
+        XCTAssertFalse(try desk.summary(7, live: moment(.copy, copy), old: nil).isLost)
+        var failed = moment(.boundary(.end), copy)
+        failed.capture = nil
+        failed.failed = "git status: outstayed its time"
+        try desk.keep(failed, of: 7)
+        let made = try desk.summary(7, live: nil, old: nil)
+        XCTAssertTrue(made.isLost)
+        XCTAssertEqual(LiveHelperDaemon.changesPayload(made, project: repo.project, number: 7)["lost"], .bool(true))
+    }
+
+    /// The same of a copy git does not tell of as the window asks.
+    func testACopyNotTaken() throws {
+        let copy = repo.worktree("t")
+        try keep(.start, copy)
+        repo.write("mine\n", "m", in: copy)
+        try keep(.review, copy, stage: "review", round: 1, brief: 1)
+        var failed = moment(.copy, copy)
+        failed.capture = nil
+        XCTAssertEqual(try desk.summary(7, live: failed, old: nil).total?.isCut, true)
+        XCTAssertEqual(try desk.summary(7, live: moment(.copy, copy), old: nil).total?.isCut, false)
+    }
+
+    /// Finding 2: the work carried into the main branch uncommitted is still
+    /// the task's two boundaries on, and still said to be mixed.
+    func testAnUncommittedWorkSquashedStays() throws {
+        let copy = repo.worktree("t")
+        try keep(.start, copy)
+        repo.write("one\ntwo\nthree\n", "m", in: copy)
+        try keep(.review, copy, stage: "review", round: 1, brief: 1)
+        repo.write("one\ntwo\nanother\n", "m")
+        repo.commit("the request (#1)")
+        repo.delete("m", in: copy)
+        repo.git(["reset", "-q", "--hard", "main"], in: copy)
+        for round in 2...4 {
+            try keep(.review, copy, stage: "review", round: round, brief: round)
+            XCTAssertEqual(try told(copy)["all"], ["m added +3 −0 mixed"], "round \(round)")
+        }
+    }
+
+    /// Finding 9: another session in the copy is told of what is not
+    /// committed too.
+    func testTheUncommittedIsShared() throws {
+        let copy = repo.worktree("t")
+        try keep(.start, copy)
+        repo.write("mine\n", "m", in: copy)
+        var live = moment(.copy, copy)
+        XCTAssertFalse(try desk.summary(7, live: live, old: nil).isUncommittedShared)
+        live.isShared = true
+        let made = try desk.summary(7, live: live, old: nil)
+        XCTAssertTrue(made.isUncommittedShared)
+        let said = LiveHelperDaemon.changesPayload(made, project: repo.project, number: 7)["uncommitted"]
+        XCTAssertEqual(
+            said, .object(["files": .number(1), "added": .number(1), "removed": .number(0), "shared": .bool(true)]))
+    }
+
+    /// Finding 10: a file too large to keep is counted where it is listed.
+    func testALargeFileIsCountedAsUncommitted() throws {
+        let copy = repo.worktree("t")
+        try keep(.start, copy)
+        FileManager.default.createFile(
+            atPath: copy + "/large", contents: Data(count: ChangeCapture.mostBytes + 1))
+        XCTAssertEqual(try desk.summary(7, live: moment(.copy, copy), old: nil).uncommitted?.files, 1)
+        XCTAssertEqual(try desk.files(7, .uncommitted).map(\.path), ["large"])
     }
 
     /// Many rounds leave one pack or a few, and all of them readable.
@@ -407,6 +558,22 @@ final class TaskChangeDeskTests: XCTestCase {
             XCTAssertNotNil(try desk.summary(7, live: nil, old: old).total, "it outlives its copy")
             try FileManager.default.removeItem(atPath: desk.store(7).folder)
         }
+    }
+
+    /// Finding 4: one round was merged by its time, and the others still have
+    /// their files.
+    func testAnOldTaskWithARoundMerged() throws {
+        let copy = repo.worktree("t")
+        var old = oldTask(copy)
+        repo.now += 60
+        repo.git(["merge", "-q", "--ff-only", "t"])
+        repo.now += 60
+        old.marks.append(
+            .init(kind: .review, stage: "review", round: 3, brief: 3, commit: repo.head(in: copy), at: repo.now))
+        repo.git(["worktree", "remove", "--force", copy])
+        XCTAssertEqual(try told(nil, old: old), ["review review 1": ["m modified +1 −0"]])
+        XCTAssertEqual(try told(nil, old: old), ["review review 1": ["m modified +1 −0"]], "asked again")
+        XCTAssertEqual(try desk.summary(7, live: nil, old: old).stretches.map(\.isCut), [true])
     }
 
     func testAnOldTaskWithNothingLeft() throws {

@@ -7,11 +7,18 @@ struct ForeignTree: Sendable {
     let git: ChangeGit
     let ownership: TaskOwnership
     let trunks: Trunks
+    /// The task's squashes found before, each with its mixed paths: what one
+    /// was told by, the work not committed at a boundary, is gone at the
+    /// next.
+    var squashes: [String: Set<GitPath>] = [:]
 
     struct Result: Equatable, Sendable {
         let tree: String
         /// Paths where the task's lines and others' cannot be parted.
         var mixed: Set<GitPath>
+        /// The squashes in the copy's line of commits, with their mixed
+        /// paths.
+        var squashes: [String: Set<GitPath>] = [:]
     }
 
     /// What a step of the copy's line of commits brought from others.
@@ -21,20 +28,28 @@ struct ForeignTree: Sendable {
         case foreign(from: String, to: String)
     }
 
-    /// The world without the task for a copy that stands on [head], its
-    /// work begun by [spans]. [left] is a commit and a tree over it that
+    /// The world without the task for a copy that stands on [head], nil
+    /// before the first commit, its work begun by [spans]. [left] is a commit and a tree over it that
     /// was not committed at the last boundary: a squash made since may be
     /// of it. A span's tree is what lay in this very copy when it
     /// began; one of another copy has none.
-    func build(head: String, spans: [WorkSpan], left: (head: String, tree: String)? = nil) throws -> Result {
+    func build(head: String?, spans: [WorkSpan], left: (head: String, tree: String)? = nil) throws -> Result {
         guard let first = spans.first else { throw ChangeGitError(what: "changes", said: "no work began") }
-        let common = try git.attempt(["merge-base", first.head, head])
-        guard common.status == 0 else {
-            throw ChangeGitError(what: "merge-base", said: common.error.isEmpty ? "no common commit" : common.error)
+        // Begun before the first commit, the work stands on nothing.
+        var base = try git.emptyTree()
+        var line = head
+        if let head, !first.head.isEmpty {
+            let common = try git.attempt(["merge-base", first.head, head])
+            guard common.status == 0 else {
+                throw ChangeGitError(what: "merge-base", said: common.error.isEmpty ? "no common commit" : common.error)
+            }
+            base = String(decoding: common.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            line = "\(base)..\(head)"
         }
-        let base = String(decoding: common.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        let chain = TaskOwnership.parse(
-            try git.output(["log", "--reverse", "--first-parent", "--format=" + TaskOwnership.format, "\(base)..\(head)"]))
+        let chain = try line.map { line in
+            TaskOwnership.parse(
+                try git.output(["log", "--reverse", "--first-parent", "--format=" + TaskOwnership.format, line, "--"]))
+        } ?? []
 
         let carry = TreeCarry(git: git)
         var world = TreeCarry.Result(tree: try git.tree(base), mixed: [])
@@ -43,7 +58,9 @@ struct ForeignTree: Sendable {
             world = TreeCarry.Result(tree: laid.tree, mixed: world.mixed.union(laid.mixed))
         }
 
-        let squashes = try squashes(among: chain, left: left)
+        var squashes: [String: Set<GitPath>] = [:]
+        for commit in chain { squashes[commit.hash] = self.squashes[commit.hash] }
+        squashes.merge(try self.squashes(among: chain.filter { squashes[$0.hash] == nil }, left: left)) { known, _ in known }
         for (_, paths) in squashes { world.mixed.formUnion(paths) }
         // Others' commits in a row are laid at once.
         var run: (from: String, to: String)?
@@ -62,7 +79,7 @@ struct ForeignTree: Sendable {
 
         for (index, span) in spans.enumerated() {
             guard let tree = span.tree else { continue }
-            var from = try git.tree(span.head)
+            var from = span.head.isEmpty ? try git.emptyTree() : try git.tree(span.head)
             // What the task itself had left there uncommitted is its own
             // when it comes back to it.
             if index > 0, let end = spans[index - 1].endTree {
@@ -70,7 +87,7 @@ struct ForeignTree: Sendable {
             }
             try lay(from, tree)
         }
-        return Result(tree: world.tree, mixed: world.mixed)
+        return Result(tree: world.tree, mixed: world.mixed, squashes: squashes)
     }
 
     /// [from] with the files of [to] that [kept] has the same: the change
@@ -160,7 +177,8 @@ struct ForeignTree: Sendable {
         if let left {
             uncommitted = String(
                 decoding: try git.output([
-                    "diff-tree", "-r", "-p", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", left.head, left.tree,
+                    "diff-tree", "-r", "-p", "-U0", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv",
+                    left.head, left.tree,
                 ]), as: UTF8.self)
             touched.formUnion(Self.changedLines(uncommitted[...]).keys.map(\.path))
         }
@@ -229,8 +247,10 @@ struct ForeignTree: Sendable {
         guard !commits.isEmpty else { return [:] }
         let said = String(
             decoding: try git.output(
-                ["diff-tree", "--stdin", "-r", "--root", "-p", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv"],
-                input: Data(commits.map { $0 + "\n" }.joined().utf8)), as: UTF8.self)
+                [
+                    "diff-tree", "--stdin", "-r", "--root", "-p", "-U0", "--full-index", "--no-renames", "--no-ext-diff",
+                    "--no-textconv",
+                ], input: Data(commits.map { $0 + "\n" }.joined().utf8)), as: UTF8.self)
         let asked = Set(commits)
         var out: [String: [Line: Int]] = [:]
         var current = ""
@@ -256,9 +276,11 @@ struct ForeignTree: Sendable {
         text.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map { Substring($0) }
     }
 
+    /// A file with no lines, as a picture, stands as one: what it became.
     private static func changedLines(_ patch: Substring) -> [Line: Int] {
         var out: [Line: Int] = [:]
         var path: Substring = ""
+        var became: Substring = ""
         var inHunk = false
         for line in rows(patch) {
             if line.hasPrefix("diff --git ") {
@@ -266,6 +288,10 @@ struct ForeignTree: Sendable {
                 // is the path twice, and stands for it.
                 path = Self.name(line)
                 inHunk = false
+            } else if !inHunk, line.hasPrefix("index "), let dots = line.range(of: "..") {
+                became = line[dots.upperBound...].prefix { $0 != " " }
+            } else if !inHunk, line.hasPrefix("Binary files ") {
+                out[Line(path: path, isAdded: true, text: became)] = 1
             } else if line.hasPrefix("@@") {
                 inHunk = true
             } else if inHunk, let sign = line.first, sign == "+" || sign == "-" {

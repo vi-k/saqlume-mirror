@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:clock/clock.dart';
@@ -294,6 +295,72 @@ void main() {
     expect(book.choice, const ChangesStretches(1, 2));
   });
 
+  group('several parts together', () {
+    // Each part has 'lib/a.dart', and their own counts come to +30 −1.
+    setUp(() {
+      helper.rows['1-3'] = [
+        changedFile('design.md', status: 'added', added: 7)
+          ..['document'] = true,
+        changedFile('lib/a.dart', old: 'old', now: 'new', added: 5, removed: 2),
+      ];
+    });
+
+    Future<void> take(WidgetTester tester) async {
+      book.choose(const ChangesStretches(1, 1));
+      await tester.pump(Duration.zero);
+      book.chooseUpTo(2);
+    }
+
+    testWidgets('have one count, of what they changed in all', (tester) async {
+      await show(tester);
+      expect(key('together'), findsNothing);
+      final reading = Completer<void>();
+      await take(tester);
+      await tester.pump();
+      await tester.pump(Duration.zero);
+      expect(said(tester, 'together'), 'Total of 2 stretches|2 · +12 −2');
+      final row = tester.getRect(key('together'));
+      expect(
+        row.top,
+        greaterThanOrEqualTo(tester.getRect(key('parts-rule')).bottom),
+      );
+      expect(row.bottom, lessThanOrEqualTo(tester.getRect(key('files')).top));
+
+      // The count of the files before does not stand for those being read.
+      helper.holding = reading.future;
+      book.chooseUpTo(3);
+      await tester.pump();
+      expect(said(tester, 'together'), 'Total of 3 stretches');
+      reading.complete();
+      await tester.pump();
+      await tester.pump(Duration.zero);
+      expect(said(tester, 'together'), startsWith('Total of 3 stretches|3 · '));
+
+      await press(tester, 'part-2');
+      expect(key('together'), findsNothing);
+    });
+
+    testWidgets('say so when nothing is changed in all', (tester) async {
+      helper.rows['1-3'] = [];
+      await show(tester);
+      await take(tester);
+      await tester.pump();
+      await tester.pump(Duration.zero);
+      expect(said(tester, 'together'), 'Total of 2 stretches|no edits');
+    });
+
+    testWidgets('have it in the menu of a narrow place', (tester) async {
+      await show(tester, size: const Size(500, 600));
+      await take(tester);
+      await tester.pump();
+      await tester.pump(Duration.zero);
+      expect(
+        said(tester, 'parts-menu'),
+        'Before the design review — After design review 1|2 · +12 −2',
+      );
+    });
+  });
+
   testWidgets('the arrows, N and P go through the edits of all the files', (
     tester,
   ) async {
@@ -327,6 +394,45 @@ void main() {
     expect(at(), 'edit 1 of 2');
   });
 
+  // The finding 8 of the code's review.
+  testWidgets('a tab come back to stands where it was read, not at the edit '
+      'gone to last', (tester) async {
+    helper.rows['1-null'] = [changedFile('a', old: 'a1', now: 'a2')];
+    final lines = [for (var line = 0; line < 400; line++) 'line $line'];
+    helper.texts['a1'] = '${lines.join('\n')}\n'.codeUnits;
+    lines[100] = 'one';
+    lines[300] = 'two';
+    helper.texts['a2'] = '${lines.join('\n')}\n'.codeUnits;
+    await show(tester);
+    final view = tester.widget<MaterialApp>(find.byType(MaterialApp));
+
+    Future<void> leaveAndReturn() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(view);
+      await tester.pump();
+      await tester.pump(Duration.zero);
+    }
+
+    await press(tester, 'next');
+    expect(mdGridDrawn(tester, grid), contains('two'));
+    await leaveAndReturn();
+    expect(mdGridDrawn(tester, grid), contains('two'));
+
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: tester.getCenter(grid),
+        scrollDelta: const Offset(0, -2000),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(Duration.zero);
+    final read = mdGridDrawn(tester, grid);
+    expect(read, isNot(contains('two')));
+    expect(read, isNot(contains('one')));
+    await leaveAndReturn();
+    expect(mdGridDrawn(tester, grid), read);
+  });
+
   testWidgets('in a narrow place the parts and the files are two menus over '
       'the file', (tester) async {
     await show(tester, size: const Size(500, 600));
@@ -355,6 +461,20 @@ void main() {
     testWidgets('no session took the task', (tester) async {
       helper.summary = {...helper.summary, 'stretches': [], 'total': null};
       await says(tester, 'No session has taken this task yet.');
+    });
+
+    testWidgets('its snapshots were not kept', (tester) async {
+      helper.summary = {
+        ...helper.summary,
+        'stretches': [],
+        'total': null,
+        'lost': true,
+      };
+      await says(
+        tester,
+        "Snapshots of this task's work were not kept: there is nothing to "
+        'show its edits by.',
+      );
     });
 
     testWidgets('begun before this version', (tester) async {

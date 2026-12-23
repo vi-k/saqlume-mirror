@@ -122,19 +122,20 @@ all the task changed: the files on the left, the file open on the right with
 its lines added and removed. Drag the edge between them to give the list more
 room. Above the files stand the stretches of the work, **After code review 1**
 or **After the return**, each with its files and lines; a click shows only that
-stretch, and ⇧-click takes every stretch up to it. **Edits** under an entry of
-the feed, on a round of review or on your return, opens the stretch after it,
-and the first row of the **Changes** block opens the tab of the task at work in
-the console shown. The arrows over the file, or N and P, go from edit to edit
-and on to the next file. The strip at the right of the file is a map of the
-whole of it: red where lines were removed, green where they were added, and a
-click goes there. A picture is shown as it was beside what it is, both at one
-scale. The task's documents stand in a group of their own. Commits that others
-brought in meanwhile, a rebase among them, are left out; where others' edits
-fell on the same lines, the file wears a warning sign. The tab follows the work
-as it goes and stays once the task is closed and its branch is gone. saqlume
-keeps the snapshots in its own folder and writes nothing into your project's
-git. A task begun before this version shows what can still be put together.
+stretch, and ⇧-click takes every stretch up to it, with one count for them all
+under the list. **Edits** under an entry of the feed, on a round of review or
+on your return, opens the stretch after it, and the first row of the
+**Changes** block opens the tab of the task at work in the console shown. The
+arrows over the file, or N and P, go from edit to edit and on to the next file.
+The strip at the right of the file is a map of the whole of it: red where lines
+were removed, green where they were added, and a click goes there. A picture is
+shown as it was beside what it is, both at one scale. The task's documents
+stand in a group of their own. Commits that others brought in meanwhile, a
+rebase among them, are left out; where others' edits fell on the same lines,
+the file wears a warning sign. The tab follows the work as it goes and stays
+once the task is closed and its branch is gone. saqlume keeps the snapshots in
+its own folder and writes nothing into your project's git. A task begun before
+this version shows what can still be put together.
 
 **Task tracker.** A project can keep its tasks in a `.tracker/` folder instead
 of a to-do file: each task is a folder with a `task.md` that holds the request

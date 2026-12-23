@@ -13,10 +13,11 @@ and this project uses
 - **What a task changed.** **Changes** in the bar of a task's tab opens a tab
   of every file the task changed, each with its lines added and removed, a
   picture as it was beside what it is, and of the stretches of its work: before
-  the review, after each round of it, after each return of yours. What others
-  brought in meanwhile is left out. It opens from the feed and from the
-  **Changes** block too, follows the work as it goes, and stays once the task
-  is closed and its branch is gone.
+  the review, after each round of it, after each return of yours; several taken
+  together have one count of files and lines. What others brought in meanwhile
+  is left out. It opens from the feed and from the **Changes** block too,
+  follows the work as it goes, and stays once the task is closed and its branch
+  is gone.
 - **In Progress by a day.** In a project whose types of task have a date field,
   the In Progress block has the order button and the funnel of the Backlog:
   every task by its day, the nearest first, whether it waits for you or not,

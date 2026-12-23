@@ -167,6 +167,14 @@ class TaskChangesBook extends ChangeNotifier {
   /// asked.
   List<ChangedFile>? get files => _files;
 
+  /// How much [files] changed together; null while they are asked. Several
+  /// stretches have no count but this one: the sum of theirs counts a line
+  /// changed twice for two.
+  ChangeCount? get count => switch (_files) {
+    final files? => ChangeCount.of(files),
+    null => null,
+  };
+
   /// The file open, once its texts are read; null with none.
   ShownChange? get shown => _shown;
 
@@ -186,8 +194,10 @@ class TaskChangesBook extends ChangeNotifier {
   ChangesSpot get spot =>
       ChangesSpot(choice: _choice, file: _file, place: _place);
 
-  /// The change of the open file to go to: see `MarkdownView.change`.
-  ({int index, int number})? get change => _change;
+  /// The change of the open file to go to: see `MarkdownView.change`. None
+  /// while the file it is of is being read, and none once the reader went
+  /// from it: a view made again would go there instead of to their place.
+  ({int index, int number})? get change => _reading ? null : _change;
   ({int index, int number})? _change;
   var _changeNumber = 0;
 
@@ -211,6 +221,10 @@ class TaskChangesBook extends ChangeNotifier {
   /// The number of the last list of files and of the last file asked for:
   /// an answer to an older one is dropped.
   var _lists = 0, _opens = 0;
+
+  /// The texts of the file chosen are being read: [shown] is what was open
+  /// before.
+  bool _reading = false;
 
   /// The lists read between two boundaries kept: those never change.
   final _kept = <({int from, int? to}), List<ChangedFile>>{};
@@ -367,8 +381,9 @@ class TaskChangesBook extends ChangeNotifier {
   /// change.
   void choose(ChangesChoice choice) {
     // A boundary the owner names may be newer than the list: it is asked for.
+    // An old list may have one alike, of before a return, in its place.
     if (choice is ChangesNear &&
-        choice.of(_changes?.stretches ?? const []) == null) {
+        (!_isFresh || choice.of(_changes!.stretches) == null)) {
       _choice = choice;
       _files = null;
       _place = null;
@@ -392,6 +407,14 @@ class TaskChangesBook extends ChangeNotifier {
     );
     if (_files == null) _notify();
   }
+
+  /// Whether nothing moved since the helper was asked last.
+  bool get _isFresh =>
+      _changes != null &&
+      _views > 0 &&
+      !_asking &&
+      _due == null &&
+      _mark() == _heard;
 
   /// Chooses the stretches from the one chosen to the one [from] begins.
   void chooseUpTo(int from) {
@@ -461,6 +484,9 @@ class TaskChangesBook extends ChangeNotifier {
     } else {
       _file = null;
       _shown = null;
+      // A file still being read is of what was chosen before.
+      _opens++;
+      _reading = false;
     }
     _notify();
   }
@@ -491,6 +517,7 @@ class TaskChangesBook extends ChangeNotifier {
         before.file.now == file.now &&
         before.gap != ChangeGap.unread) {
       _opens++;
+      _reading = false;
       _shown = ShownChange(
         file,
         base: before.base,
@@ -502,9 +529,11 @@ class TaskChangesBook extends ChangeNotifier {
     }
     if (before?.file.key != file.key) _at = (count: 0, index: -1);
     final number = ++_opens;
+    _reading = true;
     unawaited(() async {
       final shown = await _read(file);
       if (_disposed || number != _opens) return;
+      _reading = false;
       _shown = shown;
       _notify();
     }());
@@ -581,6 +610,7 @@ class TaskChangesBook extends ChangeNotifier {
   /// The view of the open file told how many changes it has, and which one
   /// is at the top.
   void changesSeen(int count, int index) {
+    if (_shown?.file.key != _file) return;
     final at = (count: count, index: index);
     if (_at == at) return;
     _at = at;
@@ -588,7 +618,12 @@ class TaskChangesBook extends ChangeNotifier {
   }
 
   /// The view of the open file told the place at its top.
-  void placed(int place) => _place = place;
+  void placed(int place) {
+    if (_shown?.file.key != _file) return;
+    _place = place;
+    // Before its changes are found the text is not where they send it yet.
+    if (!_reading && _at.count > 0) _change = null;
+  }
 
   /// Whether there is a change after the one at the top, or before it, here
   /// or in another file.

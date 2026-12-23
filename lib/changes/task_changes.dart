@@ -30,6 +30,18 @@ final class ChangeCount {
     removed: _whole(json['removed']),
   );
 
+  /// Of [files] together, the task's documents among them, as the helper
+  /// counts a stretch.
+  factory ChangeCount.of(Iterable<ChangedFile> files) {
+    var count = 0, added = 0, removed = 0;
+    for (final file in files) {
+      count++;
+      added += file.added;
+      removed += file.removed;
+    }
+    return ChangeCount(files: count, added: added, removed: removed);
+  }
+
   final int files, added, removed;
 
   @override
@@ -65,6 +77,7 @@ final class ChangeStretch {
     this.shared = false,
     this.bare = false,
     this.joined = false,
+    this.cut = false,
   });
 
   static ChangeStretch? tryFromJson(Object? json) {
@@ -84,6 +97,7 @@ final class ChangeStretch {
       shared: json['shared'] == true,
       bare: json['bare'] == true,
       joined: json['joined'] == true,
+      cut: json['cut'] == true,
     );
   }
 
@@ -123,6 +137,10 @@ final class ChangeStretch {
 
   /// A boundary inside it was not kept, and two stretches are one.
   final bool joined;
+
+  /// The state at one of its ends was not kept: what was done past the one
+  /// it has is not in it.
+  final bool cut;
 }
 
 /// What the helper says of a task's changes: the stretches of its work, the
@@ -133,8 +151,10 @@ final class TaskChanges {
     this.stretches = const [],
     this.total,
     this.uncommitted,
+    this.uncommittedShared = false,
     this.old = false,
     this.reviewsOnly = false,
+    this.lost = false,
     this.code = true,
     this.repository = '',
     this.objects = '',
@@ -157,8 +177,13 @@ final class TaskChanges {
         final Map<String, Object?> count => ChangeCount.fromJson(count),
         _ => null,
       },
+      uncommittedShared: switch (json['uncommitted']) {
+        final Map<String, Object?> said => said['shared'] == true,
+        _ => false,
+      },
       old: json['old'] == true,
       reviewsOnly: json['reviews_only'] == true,
+      lost: json['lost'] == true,
       code: json['code'] != false,
       repository: text('repository'),
       objects: text('objects'),
@@ -178,11 +203,18 @@ final class TaskChanges {
   /// What the copy has not committed; null with no copy at work.
   final ChangeCount? uncommitted;
 
+  /// Others are at work in the copy: their changes are in [uncommitted] too.
+  final bool uncommittedShared;
+
   /// The task began before the helper kept changes.
   final bool old;
 
   /// Only the stretches between rounds of review could be put together.
   final bool reviewsOnly;
+
+  /// The task was at work, and its states were not kept: there are no two of
+  /// them to compare.
+  final bool lost;
 
   /// Whether there is code at all: the project has a repository.
   final bool code;
@@ -245,13 +277,18 @@ final class TaskChanges {
   }
 
   /// What is to be said of [choice]: others' work in the folder, what is not
-  /// known of its ends, a boundary lost.
-  ({bool shared, bool bare, bool joined}) notesOf(ChangesChoice choice) {
+  /// known of its ends, a boundary lost inside it or at its end.
+  ({bool shared, bool bare, bool joined, bool cut}) notesOf(
+    ChangesChoice choice,
+  ) {
     final of = choice is ChangesWhole ? [?total] : chosen(choice);
     return (
-      shared: of.any((stretch) => stretch.shared),
+      shared: choice is ChangesUncommitted
+          ? uncommittedShared
+          : of.any((stretch) => stretch.shared),
       bare: of.any((stretch) => stretch.bare),
       joined: of.any((stretch) => stretch.joined),
+      cut: of.any((stretch) => stretch.cut),
     );
   }
 }
@@ -324,11 +361,15 @@ final class ChangesStretches extends ChangesChoice {
 }
 
 /// The stretch after an entry of the task's feed, asked for by its button:
-/// after round [round] of the review of [stage], or after the owner's word
-/// of [at]. Never kept: [TaskChanges.settled] finds the stretch.
+/// after round [round] of the review of [stage], its result told [at], or
+/// after the owner's word of [at]. Never kept: [TaskChanges.settled] finds
+/// the stretch.
 final class ChangesNear extends ChangesChoice {
-  const ChangesNear.review({required this.stage, required int this.round})
-    : at = null;
+  const ChangesNear.review({
+    required this.stage,
+    required int this.round,
+    this.at,
+  });
 
   const ChangesNear.rework(DateTime this.at) : stage = null, round = null;
 
@@ -340,7 +381,22 @@ final class ChangesNear extends ChangesChoice {
   static const _near = Duration(minutes: 2);
 
   ChangeStretch? of(List<ChangeStretch> stretches) {
-    if (at case final at?) {
+    final at = this.at;
+    if (round != null) {
+      final rounds = stretches.where(
+        (one) =>
+            one.start.edge == ChangeEdge.review &&
+            one.start.stage == stage &&
+            one.start.round == round,
+      );
+      // The task returned, its rounds are counted anew: the round is the
+      // last begun before its result.
+      final begun = at == null
+          ? rounds
+          : rounds.where((one) => !one.start.at.isAfter(at.add(_near)));
+      return begun.lastOrNull ?? rounds.firstOrNull;
+    }
+    if (at != null) {
       Duration off(ChangeStretch one) => one.start.at.difference(at).abs();
       ChangeStretch? best;
       for (final one in stretches) {
@@ -349,14 +405,7 @@ final class ChangesNear extends ChangesChoice {
       }
       return best;
     }
-    return stretches
-        .where(
-          (one) =>
-              one.start.edge == ChangeEdge.review &&
-              one.start.stage == stage &&
-              one.start.round == round,
-        )
-        .lastOrNull;
+    return null;
   }
 
   @override

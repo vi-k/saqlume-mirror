@@ -299,6 +299,132 @@ void main() {
     expect(book.shown, isNotNull);
   });
 
+  // The finding 6 of the code's review: the owner returned the task, and its
+  // rounds are counted from the first again.
+  bookCase(
+    'of two rounds alike, the one begun before the result',
+    (async, book) {
+      ChangesChoice after(Duration late, int id) {
+        book.choose(
+          ChangesNear.review(
+            stage: 'design',
+            round: 1,
+            at: edgeTime(id).add(late),
+          ),
+        );
+        async.flushMicrotasks();
+        return book.choice;
+      }
+
+      const late = Duration(minutes: 9);
+      expect(after(late, 2), const ChangesStretches(2, 2));
+      expect(after(late, 4), const ChangesStretches(4, 4));
+      // The feed of old keeps minutes: the result seems to come first.
+      expect(
+        after(const Duration(seconds: -50), 4),
+        const ChangesStretches(4, 4),
+      );
+    },
+    before: (helper) {
+      helper.summary = summaryJson(boundaries: 4);
+      (helper.summary['stretches']! as List<Map<String, Object?>>).last
+        ..['kind'] = 'review'
+        ..['stage'] = 'design'
+        ..['round'] = 1;
+    },
+  );
+
+  // The finding 3 of the second review: the tab out of sight knows only the
+  // round before the return.
+  bookCase('a round alike begun while the tab was out of sight', (async, book) {
+    book.leave();
+    final json = helper.summary = summaryJson(boundaries: 4);
+    (json['stretches']! as List<Map<String, Object?>>).last
+      ..['kind'] = 'review'
+      ..['stage'] = 'design'
+      ..['round'] = 1;
+    final result = edgeTime(4).add(const Duration(minutes: 9));
+    book
+      ..choose(ChangesNear.review(stage: 'design', round: 1, at: result))
+      ..attend();
+    async.flushMicrotasks();
+    expect(book.choice, const ChangesStretches(4, 4));
+    expect(book.shown, isNotNull);
+
+    // In sight, and told of a change it did not ask of yet.
+    helper
+      ..summary = summaryJson(boundaries: 5)
+      ..moved();
+    ((helper.summary['stretches']! as List<Map<String, Object?>>).last)
+      ..['stage'] = 'design'
+      ..['round'] = 1;
+    final next = edgeTime(5).add(const Duration(minutes: 9));
+    book.choose(ChangesNear.review(stage: 'design', round: 1, at: next));
+    async.flushMicrotasks();
+    expect(book.choice, const ChangesStretches(5, 5));
+  });
+
+  // The finding 7 of the code's review.
+  bookCase('a file read late is not shown in a part with no edits', (
+    async,
+    book,
+  ) {
+    final late = Completer<void>();
+    helper.reading = late.future;
+    book.open(book.files!.last);
+    helper.rows['2-3'] = [];
+    book.choose(const ChangesStretches(2, 2));
+    async.flushMicrotasks();
+    expect(book.shown, isNull);
+    late.complete();
+    async.flushMicrotasks();
+    expect(book.shown, isNull);
+  });
+
+  bookCase('while a file is read the one open is not sent to its edit', (
+    async,
+    book,
+  ) {
+    final late = Completer<void>();
+    helper.reading = late.future;
+    book
+      ..changesSeen(2, 0)
+      ..placed(5)
+      ..open(book.files!.last);
+    expect(book.change, isNull);
+    // The one still in sight says where it is.
+    book
+      ..changesSeen(2, 1)
+      ..placed(70);
+    expect(book.at.count, 0);
+    expect(book.spot.place, isNull);
+    late.complete();
+    async.flushMicrotasks();
+    expect(book.shown!.file.key, 'lib/b.dart');
+    expect(book.change!.index, 0);
+  });
+
+  test('what is to be said of a part', () {
+    final json = summaryJson();
+    for (final (part, note) in [('uncommitted', 'shared'), ('total', 'cut')]) {
+      json[part] = {...json[part]! as Map<String, Object?>, note: true};
+    }
+    final changes = TaskChanges.fromJson(json);
+    expect(changes.notesOf(const ChangesUncommitted()), (
+      shared: true,
+      bare: false,
+      joined: false,
+      cut: false,
+    ));
+    expect(changes.notesOf(const ChangesWhole()), (
+      shared: false,
+      bare: false,
+      joined: false,
+      cut: true,
+    ));
+    expect(changes.notesOf(const ChangesStretches(3, 3)).cut, isFalse);
+  });
+
   test('git gives a text from the store beside the project', () async {
     final room = Directory.systemTemp.createTempSync('saqlume-blob:');
     addTearDown(() => room.deleteSync(recursive: true));

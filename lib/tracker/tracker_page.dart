@@ -2092,7 +2092,11 @@ ChangesNear? trackerChangesAfter(TrackerEntry entry) {
   final head = _reviewHead.firstMatch(said.split('\n').first.trimRight());
   if (head != null) {
     return head[1] == null
-        ? ChangesNear.review(stage: head[3]!, round: int.parse(head[2]!))
+        ? ChangesNear.review(
+            stage: head[3]!,
+            round: int.parse(head[2]!),
+            at: trackerMomentOf(entry.at),
+          )
         : null;
   }
   if (!_stageReturned.hasMatch(said) &&
