@@ -342,15 +342,16 @@ String? pathWordAt(String line, int index) {
 final _wordChar = RegExp(_icuWords(r'[\w\-.~:/?#@!$&*+;=%]'), unicode: true);
 
 /// The path with spaces in it that covers [index] of [line] and names a file
-/// or a folder, the longest there is; null when there is none.
+/// or a folder, the longest there is, with the line or the place after it;
+/// null when there is none.
 ///
 /// The pattern takes no space before a path's first dot, and none of the
 /// marks a name may hold, `—` or a comma: `/Users/me/Downloads/Bible — how
 /// to.jpg` in a code block, in a command's output or in plain words did not
 /// open, while the same path in backticks did ([codeSpanAt]; the owner,
-/// 2026-12-23). Only the disk can say where such a name ends: a path starts
-/// at a word with a slash in it whose folder is there, and is tried up to
-/// each word's end past [index].
+/// 2026-12-23). Only the disk can say where such a name ends, and it is
+/// asked of the name as written: read as a link, `docs/a.md#L12,docs/b.md`
+/// is `a.md`, wherever in it the click is.
 String? spacedPathAt(
   ConsoleLinks links,
   String line,
@@ -358,84 +359,93 @@ String? spacedPathAt(
   String? folder,
 }) {
   if (index < 0 || index >= line.length) return null;
-  bool inWord(int at) =>
-      at >= 0 && at < line.length && _wordChar.hasMatch(line[at]);
   // No path is longer than the system lets one be.
   final from = math.max(0, index - _longestPath);
-  for (var start = from; start <= index; start++) {
-    if (!inWord(start) || inWord(start - 1)) continue;
-    var wordEnd = start + 1;
-    while (inWord(wordEnd)) {
-      wordEnd++;
-    }
-    final word = line.substring(start, wordEnd);
-    final slash = word.lastIndexOf('/');
-    // An address is the pattern's, and `and/or` starts no path.
-    if (slash < 0 ||
-        _scheme.hasMatch(word) ||
-        links.target(word.substring(0, slash + 1), folder: folder) == null) {
+  final text = line.substring(
+    from,
+    math.min(line.length, index + _longestPath),
+  );
+  if (!text.contains('/')) return null;
+  final at = index - from;
+  bool inWord(int at) => at >= 0 && _wordChar.hasMatch(text[at]);
+  final there = links._asWritten(folder);
+  for (var start = 0; start <= at; start++) {
+    if (!inWord(start) || inWord(start - 1) && !_startsInWord(text, start)) {
       continue;
     }
-    final last = _pathReach(links, line, start, wordEnd, folder: folder);
-    for (var end = last; end > index && end > wordEnd; end--) {
-      if (!inWord(end - 1) || inWord(end)) continue;
-      final cut = line.substring(start, end);
-      if (_namesWhole(links, cut, folder: folder)) return cut;
-      // `…/a b.md: no such file` is the path and a mark after it.
-      final bare = cut.replaceFirst(_pathWordStops, '');
-      if (bare.length < cut.length &&
-          start + bare.length > index &&
-          _namesWhole(links, bare, folder: folder)) {
-        return bare;
+    final reach = _pathReach(text, start, there);
+    if (reach == start) continue;
+    // A path of one word is the pattern's.
+    var word = start;
+    while (word < reach && inWord(word)) {
+      word++;
+    }
+    for (var end = reach; end > word; end--) {
+      if (text[end - 1] == ' ') continue;
+      final after = _afterPath.matchAsPrefix(text, end);
+      if (after == null || after.end <= at) continue;
+      if (there(text.substring(start, end))) {
+        return text.substring(start, after.end);
       }
     }
   }
   return null;
 }
 
-/// How far in [line] a path from [start], its first word up to [wordEnd],
-/// may go: a slash past that word is the path's only after a folder that is
-/// there, and a name between slashes has its limit. Without it a press in a
-/// long paragraph full of paths asked the disk for seconds.
-int _pathReach(
-  ConsoleLinks links,
-  String line,
-  int start,
-  int wordEnd, {
-  String? folder,
-}) {
-  var name = line.lastIndexOf('/', wordEnd - 1) + 1;
+/// Whether a path may start at [at] of [text] inside a word: after `=`, as
+/// in `output=/Users/me/a.jpg`, or whole after `:`; never in an address,
+/// `https://a.b/?file=docs/a.md`.
+bool _startsInWord(String text, int at) {
+  final whole = text[at] == '/' || text[at] == '~';
+  if (text[at - 1] != '=' && !(text[at - 1] == ':' && whole)) return false;
+  if (text.startsWith('//', at)) return false;
+  var word = at;
+  while (word > 0 && _wordChar.hasMatch(text[word - 1])) {
+    word--;
+  }
+  return !text.substring(word, at).contains('://');
+}
+
+/// How far in [text] a path from [start] may go: a slash is its own only
+/// after a folder that is [there], and a name between slashes has its
+/// limit. Without it a press in a long paragraph full of paths asked the
+/// disk for seconds. [start] itself when no folder is there.
+int _pathReach(String text, int start, bool Function(String name) there) {
+  var name = start;
   while (true) {
-    final reach = math.min(line.length, name + _longestName);
-    var slash = line.indexOf('/', math.max(name, wordEnd));
-    // One in a place, `?p=a/b`, is no folder's.
-    while (slash >= 0 &&
-        slash < reach &&
-        line.lastIndexOf(_mark, slash) > line.lastIndexOf(' ', slash)) {
-      slash = line.indexOf('/', slash + 1);
+    final reach = math.min(text.length, name + _longestName);
+    // The slash after the longest name is one past it.
+    final slash = text
+        .substring(name, math.min(text.length, reach + 1))
+        .indexOf('/');
+    if (slash < 0) return name == start ? start : reach;
+    final end = name + slash + 1;
+    if (!there(text.substring(start, end))) {
+      return name == start ? start : end - 1;
     }
-    if (slash < 0 || slash >= reach) return reach;
-    final above = line.substring(start, slash + 1);
-    if (links.target(above, folder: folder) == null) return slash;
-    name = slash + 1;
+    name = end;
   }
 }
+
+/// What may follow a path's name: its line, `:12` or `#L12`, or its place,
+/// `#errors` or a page's `?tags=a,b`, whose comma is its own unless another
+/// path follows it; then a colon, as `grep` writes one, or the end of the
+/// word with the sentence's marks.
+final _afterPath = RegExp(
+  _icuWords(
+    r'(?:(?::[0-9]+(?:-[0-9]+)?){1,2}'
+    r'|#L[0-9]+(?:C[0-9]+)?(?:-L?[0-9]+(?:C[0-9]+)?)?(?=:)'
+    r'|\?(?=\w)(?:[\w\-.~:/?#@!$&*+;=%]|,(?![^\s,]*\/))*[\w\-~/#@!$&*+=%]'
+    r'|[#?][\w\-.~:/?#@!$&*+;=%]*[\w\-~/#@$&*+=%])?'
+    r'(?=:|[;,.!?]*(?:[^\w\-.~:/?#@!$&*+;=%]|$))',
+  ),
+  unicode: true,
+);
 
 /// The longest path macOS takes, its `PATH_MAX`, and the longest name in
 /// one, `NAME_MAX` of macOS and Linux.
 const _longestPath = 1024;
 const _longestName = 255;
-
-/// Whether [text] names a file with all of its words: in `a.md? and so`
-/// the file is `a.md`, and the words after its `?` are the sentence's.
-bool _namesWhole(ConsoleLinks links, String text, {String? folder}) {
-  final target = links.target(text, folder: folder);
-  if (target == null) return false;
-  final mark = text.indexOf(_mark);
-  return mark < 0 ||
-      !text.contains(' ', mark) ||
-      links.target(text.substring(0, mark), folder: folder) != target;
-}
 
 /// What a Command-click at [index] of [line] opens, as text: the words of a
 /// code span ([codeSpanAt]) or a path with spaces in it ([spacedPathAt])
@@ -907,6 +917,28 @@ final class ConsoleLinks {
     exists: _exists,
     read: _read,
   );
+
+  /// Whether a file or a folder is at a path as written, or with its `%XX`
+  /// turned back, no place or line cut off it, read from [folder] and, in a
+  /// linked worktree, from the same folder of its main checkout, as
+  /// [target] reads it.
+  bool Function(String name) _asWritten(String? folder) {
+    final from = folder == null ? null : _fromHome(folder, _home);
+    final folders = [
+      from,
+      if (from != null) ?mainFolderOf(from, exists: _exists, read: _read),
+    ];
+    bool at(String name) => folders.any((folder) {
+      final whole = _whole(name, folder: folder, home: _home);
+      return whole != null && _exists(whole);
+    });
+    return (name) {
+      if (at(name)) return true;
+      if (!name.contains('%')) return false;
+      final decoded = _decoded(name);
+      return decoded != null && at(decoded);
+    };
+  }
 
   /// The file or folder [text] names inside [folder], read from it as
   /// [target] reads it; nothing when it names nothing there, or names

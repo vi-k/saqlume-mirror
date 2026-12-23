@@ -17,7 +17,10 @@ void main() {
     '/work/app/docs/records',
     '/home/development/my',
     '/work/app',
+    '/work/app/deck',
     '/work/app/deck/local',
+    '/',
+    '/work',
     '/work/app/deck/local/Нужны ли программисты, если есть ИИ.html',
   };
   final links = ConsoleLinks(
@@ -140,7 +143,8 @@ void main() {
   /// The owner on 2026-12-23: a path with spaces and `—` in it, printed by
   /// a command with no colour of its own, did not open.
   test('a path with spaces in it opens whole, wrapped by the terminal too', () {
-    const name = '/work/app/deck/local/Нужны ли программисты, если есть ИИ.html';
+    const name =
+        '/work/app/deck/local/Нужны ли программисты, если есть ИИ.html';
     final terminal = screen(['см. $name, там'], width: 40);
 
     expect(terminal.buffer.lines[1].isWrapped, isTrue);

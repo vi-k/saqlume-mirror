@@ -7548,6 +7548,9 @@ actor TrackerDesk {
         }
         guard let handed = doc.entries[..<at].lastIndex(where: isHandingOver), handed > entered ?? -1
         else { return nil }
+        // One the owner's answer made stale is over (task 435): a stop met
+        // after it, and Continue, do not bring it back.
+        guard !doc.entries[handed..<at].contains(where: isStaleHandover) else { return nil }
         return handed
     }
 

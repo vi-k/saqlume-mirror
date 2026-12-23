@@ -281,6 +281,47 @@ final class TrackerStaleHandoverTests: XCTestCase {
         XCTAssertEqual(value("stage"), "requirements")
     }
 
+    /// The gate's time runs out after the answer, the owner presses
+    /// Continue: the stale handing over stays stale, Accept stage and the
+    /// old words take nothing (the review of task 435, round 1, finding 1).
+    func testContinueAtAStopAfterTheAnswerBringsNoStaleHandingOverBack() async throws {
+        let desk = try await handedOver()
+        try await say(desk, "#1 requirements принимаю")
+        _ = try await desk.apply(answer())
+        assertStale()
+        try read().replacingOccurrences(of: "status: working\n", with: "status: working\nover: requirements time\n")
+            .write(toFile: file, atomically: false, encoding: .utf8)
+        await desk.rescan()
+        _ = try await desk.apply(
+            .stageLimit(number: 1, stage: "requirements", since: doc().wait, action: .oneMore, workflow: workflow))
+        XCTAssertNil(value("over"))
+        XCTAssertNil(TrackerDesk.resumedOnGate(doc(), "requirements"))
+        XCTAssertNil(TrackerDesk.resumedWait(doc()))
+        let pressed = await refusal(
+            desk, .acceptStage(number: 1, stage: "requirements", since: doc().wait, workflow: workflow))
+        XCTAssertNotNil(pressed)
+        try await say(desk, "#1 requirements принимаю")
+        let said = await refusal(desk, step("design"))
+        XCTAssertEqual(said, .gate(1, "requirements"))
+        XCTAssertEqual(value("stage"), "requirements")
+        XCTAssertNil(value("accepted"))
+    }
+
+    /// Another session taking the task on hands over the same gate: the
+    /// documents stay (the review of task 435, round 1, finding 2).
+    func testAnotherSessionTakingTheTaskOnKeepsTheStaleGatesDocuments() async throws {
+        let desk = try await handedOver()
+        _ = try await desk.apply(answer())
+        let taken = TrackerEntry(at: "2026-12-23 11:00:00 +05:00", author: "note", text: "taken by b")
+        var later = doc()
+        later.entries.append(taken)
+        XCTAssertEqual(TrackerDesk.staleHandover(of: later)?.stage, "requirements")
+        XCTAssertEqual(TrackerDesk.staleHandover(of: later)?.files, ["requirements.md"])
+        let handed = TrackerEntry(at: "2026-12-23 11:00:01 +05:00", author: "note", text: "ready for review by b")
+        later.entries.append(handed)
+        XCTAssertNil(TrackerDesk.staleHandover(of: later))
+    }
+
     // MARK: Readers of the feed
 
     func testTheWaitForTheOwnerEndsAtTheStaleNote() async throws {

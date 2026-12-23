@@ -2509,9 +2509,11 @@ final class TrackerBook extends ChangeNotifier {
         // The answer made the gate's handing over stale (task 435): the
         // task went back to work at the stage it waited at.
         final was = _numbered(before, number);
+        // At work after Continue, it loses the acceptance Continue opened.
         final stale =
             was != null &&
-            was.status == TrackerStatus.review &&
+            (was.status == TrackerStatus.review ||
+                was.resumedWait != null && told.resumedWait == null) &&
             told.status == TrackerStatus.working &&
             was.stage == told.stage;
         return [

@@ -707,6 +707,43 @@ void main() {
       ]);
     });
 
+    // The same after Continue (the review of task 435, round 1, finding
+    // 3): at work already, the task loses the acceptance Continue opened.
+    testWidgets('an answer that takes the acceptance Continue opened asks the '
+        'session to hand the stage over again', (tester) async {
+      final console = FakeSessionInput();
+      final book = await pumpTab(
+        tester,
+        item: _item(
+          13,
+          status: 'working',
+          more: {'session': 'claude a1', 'resumed_wait': 4},
+        ),
+      );
+      book.sessions = fakeSessions(inputs: {'claude a1': console});
+      helper.reply(
+        'tracker_change',
+        _list([
+          _item(
+            13,
+            status: 'working',
+            offers: const [(2, 'answered')],
+            more: {'session': 'claude a1'},
+          ),
+        ], rev: 2),
+      );
+
+      await tester.tap(_key('tracker-question-2-1'));
+      await settle(tester);
+
+      expect(console.sent, [
+        '$trackerToldMark'
+            '${en.trackerToldAnswer('task', 2, 13, 'Task 13', 'Tabs')} '
+            '${en.trackerToldAnswersAll} '
+            '${en.trackerToldHandoverStale}',
+      ]);
+    });
+
     // The rows of service notes over it are no entries (task 449).
     testWidgets('the answers stand in their card under the rows of a stage', (
       tester,

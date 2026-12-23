@@ -267,10 +267,13 @@ extension TrackerDesk {
 
     /// The gate and its documents, when the last step of [doc] is the note
     /// that its handing over went stale (task 435): the task waits for the
-    /// session to hand it over again.
+    /// session to hand it over again. Another session taking the task on
+    /// meanwhile hands over the same gate.
     static func staleHandover(of doc: TrackerDocument) -> (stage: String, files: [String])? {
-        guard let last = doc.entries.last(where: { isStepOfTheTask($0) || isHandingOver($0) }),
-              isStaleHandover(last)
+        guard let last = doc.entries.last(where: { entry in
+            (isStepOfTheTask(entry) || isHandingOver(entry))
+                && !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("taken by ")
+        }), isStaleHandover(last)
         else { return nil }
         let text = last.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let stage = text.dropFirst(staleHandover.count).prefix { $0 != " " }

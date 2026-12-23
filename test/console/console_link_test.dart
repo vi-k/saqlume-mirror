@@ -1241,9 +1241,18 @@ void main() {
       exists: const {
         '/',
         '/Users/owner',
+        '/Users',
         '/Users/owner/Downloads',
         '/Users/owner/Downloads/$picture',
         '/work/deck',
+        '/work/docs/a b.md',
+        '/work/docs/Book Copy',
+        '/work/docs/Book Copy (1)',
+        '/work/docs/Book(1).md',
+        '/work/My Files',
+        '/work/My Files/Report.jpg',
+        '/work/Files',
+        '/work/Files/Report.jpg',
         '/work/deck/Нужны ли, если есть ИИ.html',
         '/work/deck/a.md',
         '/work/deck/Что? Где.md',
@@ -1308,6 +1317,95 @@ void main() {
       );
     });
 
+    // The review of 2026-12-23: the place cut off a link took what followed
+    // it for its own.
+    test('a link after another with no space is itself', () {
+      expect(at('deck/a.md#L12,docs/b.md', 'b.md'), 'docs/b.md');
+      expect(
+        at('deck/a.md#L12,https://example.com/', 'example'),
+        'https://example.com/',
+      );
+    });
+
+    test('its line and its place come with it, no mark after them', () {
+      expect(at('docs/a b.md#L12: ошибка', 'b.md'), 'docs/a b.md#L12');
+      expect(at('docs/a b.md#L12: ошибка', 'L12'), 'docs/a b.md#L12');
+      expect(at('docs/a b.md:12:5: ошибка', 'b.md'), 'docs/a b.md:12:5');
+      expect(at('docs/a b.md:12:import', 'b.md'), 'docs/a b.md:12');
+      expect(at('docs/a b.md, docs/b.md', 'a b'), 'docs/a b.md');
+    });
+
+    test('a folder with a space before the first slash', () {
+      for (final word in ['My', 'Files', 'Report']) {
+        expect(
+          at('см. My Files/Report.jpg', word),
+          'My Files/Report.jpg',
+          reason: word,
+        );
+      }
+    });
+
+    test('after a key and its mark', () {
+      const path = '/Users/owner/Downloads/$picture';
+      expect(at('output=$path', 'перевод'), path);
+      expect(at('output:$path', 'перевод'), path);
+      expect(at('of=docs/a b.md', 'b.md'), 'docs/a b.md');
+    });
+
+    test('a name that ends in a bracket is not the shorter one', () {
+      const name = 'docs/Book Copy (1)';
+      expect(at('см. $name', 'Book'), name);
+      expect(at('см. $name', '1)'), name);
+      expect(at('(см. docs/Book Copy)', 'Book'), 'docs/Book Copy');
+    });
+
+    // The second round of the review of 2026-12-23.
+    test('a path with %20 and brackets opens', () {
+      const name = 'docs/Book%20Copy%20(1)';
+      expect(at(name, 'Copy'), name);
+      expect(
+        links.target(name, folder: '/work'),
+        Uri.file('/work/docs/Book Copy (1)'),
+      );
+    });
+
+    test("an address keeps the path in it", () {
+      const address = 'https://example.org/?file=docs/Book(1).md';
+      expect(at(address, 'Book'), address);
+      expect(at('file=docs/Book(1).md', 'Book'), 'docs/Book(1).md');
+    });
+
+    test("a page's parameters come whole", () {
+      const page = 'deck/Нужны ли, если есть ИИ.html';
+      for (final place in ['?tags=a,b', '?q=Wow!', '?t=10:30']) {
+        expect(at('$page$place', 'если'), '$page$place');
+        expect(at('$page$place и', 'если'), '$page$place');
+      }
+      expect(at('$page?tags=a,b', 'b'), '$page?tags=a,b');
+      expect(at('$page?t=1,docs/b.md', 'если'), '$page?t=1');
+      expect(at('$page?t=1, там', 'если'), '$page?t=1');
+    });
+
+    test('the line opens it after a bracket, and before a colon', () {
+      for (final place in [':12', '#L12']) {
+        const name = 'docs/Book Copy (1)';
+        expect(at('$name$place', '12'), '$name$place');
+      }
+      expect(at('docs/a b.md#L12:import', 'b.md'), 'docs/a b.md#L12');
+    });
+
+    test('a folder of the longest name there is', () {
+      final path = '${'x' * 255}/a b.md';
+      final long = ConsoleLinks(
+        opener: _Opener([]),
+        home: '/Users/owner',
+        hostNames: const {},
+        note: (_) {},
+        exists: {'/work/${'x' * 255}', '/work/$path'}.contains,
+      );
+      expect(lineLinkAt(long, path, path.length - 1, folder: '/work'), path);
+    });
+
     // Seven seconds on the owner's disk before the search had its bounds.
     test('a long line full of paths asks the disk little', () {
       var asked = 0;
@@ -1321,20 +1419,23 @@ void main() {
           return const {
             '/work/docs',
             '/work/lib',
+            '/work/lib/main.dart',
             '/Users/owner',
           }.contains(path);
         },
       );
-      final line = List.filled(
-        60,
+      for (final words in [
         'смотри docs/a и lib/b, ~/x или нет',
-      ).join(' ');
-
-      expect(
-        spacedPathAt(counted, line, line.length ~/ 2, folder: '/work'),
-        isNull,
-      );
-      expect(asked, lessThan(1000));
+        'lib/main.dart#L12,',
+      ]) {
+        final line = List.filled(120, words).join(' ');
+        asked = 0;
+        expect(
+          spacedPathAt(counted, line, line.length ~/ 2, folder: '/work'),
+          isNull,
+        );
+        expect(asked, lessThan(1000), reason: words);
+      }
     });
 
     test('the words after a path are not its own', () {
@@ -1342,6 +1443,10 @@ void main() {
         ('~/Downloads и ещё', 'ещё'),
         ('видел deck/a.md? да, видел', 'да'),
         ('cat deck/a.md # всё целиком', 'целиком'),
+        ('docs/a b.md#L12 готово', 'готово'),
+        ('docs/a b.md#L12\u00a0готово', 'готово'),
+        ('deck/a.md#L12\u00a0готово', 'готово'),
+        ('│deck/a.md#L12│готово│', 'готово'),
         ('да / нет', 'нет'),
         ('https://a.b/c и ещё', 'ещё'),
       ]) {
