@@ -2493,11 +2493,39 @@ class _Notices extends StatelessWidget {
           tone: _NoticeTone.warning,
           message: words.noticeStale(formatAge(words, controller.snapshotAge!)),
         ),
-      if (!controller.isConnected && controller.snapshot == null)
+      // Not before the window has read how the helper is registered, and not
+      // for a helper the owner took off: that one is not coming, and says so
+      // below (task 430).
+      if (!controller.isConnected &&
+          controller.snapshot == null &&
+          !controller.helperHeldOff &&
+          !controller.registrationUnread)
         _Notice(
           sign: AgentSign.hourglass,
           tone: _NoticeTone.neutral,
           message: words.noticeWaiting,
+        ),
+      // Taken off by the owner, and kept off until he registers it: said as
+      // it is, with the press that brings it back, rather than as a wait or
+      // a fault (task 430).
+      if (controller.helperHeldOff)
+        _Notice(
+          sign: AgentSign.plugCrossed,
+          tone: _NoticeTone.neutral,
+          message: words.noticeHelperHeldOff,
+          actionLabel: controller.isRegisteringHelper
+              ? words.settingsRegistering
+              : words.settingsRegisterHelper,
+          onPressed: controller.isRegisteringHelper || controller.isBusy
+              ? null
+              : acted(
+                  const Act(
+                    OwnerAction.settingsPress,
+                    place: ActOf.notice,
+                    what: ActOf.helperRegister,
+                  ),
+                  controller.registerHelper,
+                ),
         ),
       if (controller.helperRegistration == NativeServiceStatus.requiresApproval)
         _Notice(

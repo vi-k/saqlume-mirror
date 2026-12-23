@@ -392,4 +392,69 @@ final class TrackerFormatTests: XCTestCase {
                 "workflow=1", "wait=3", "owner_note=y",
             ])
     }
+
+    // MARK: - Fields (task 425)
+
+    // Each `field.<key>` line is a field, its value as written, colons and
+    // `---` in it too; of two lines of one key the first counts, and a key
+    // without the dot, or an empty value, is none.
+    func testFieldsReadEveryFieldLine() {
+        let doc = TrackerFormat.parse(
+            """
+            ---
+            title: Пост
+            type: post
+            field.day: 2026-12-23
+            field.links: a: b --- c
+            field.day: 2026-12-24
+            fieldday: x
+            field: y
+            field.: z
+            field.empty:
+            ---
+            Тело
+            """)
+        XCTAssertFalse(doc.headerBroken)
+        XCTAssertEqual(doc.fields, ["day": "2026-12-23", "links": "a: b --- c"])
+        XCTAssertEqual(TrackerFormat.parse("---\ntitle: x\n---\n").fields, [:])
+    }
+
+    // Setting a field written twice by hand leaves one line, where the
+    // first stood; none takes every line of it away; a new one goes after
+    // the fields there are, or last (review focus 3 of the plan).
+    func testSetFieldKeepsOneLine() {
+        let text = "---\ntitle: x\nfield.day: 2026-12-21\ntags: a\nfield.day: 2026-12-22\nstage: draft\n---\nТело\n"
+        var doc = TrackerFormat.parse(text)
+        doc.setField("day", "2026-12-23")
+        XCTAssertEqual(
+            TrackerFormat.replacingHeader(in: text, with: doc),
+            "---\ntitle: x\nfield.day: 2026-12-23\ntags: a\nstage: draft\n---\nТело\n")
+        doc.setField("channels", "ru, en")
+        XCTAssertEqual(
+            doc.header.map(\.key), ["title", "field.day", "field.channels", "tags", "stage"])
+        doc = TrackerFormat.parse(text)
+        doc.setField("day", nil)
+        XCTAssertEqual(doc.header.map(\.key), ["title", "tags", "stage"])
+        XCTAssertEqual(doc.fields, [:])
+        doc.setField("day", nil)
+        XCTAssertEqual(doc.header.map(\.key), ["title", "tags", "stage"])
+        doc.setField("day", "2026-12-25")
+        XCTAssertEqual(doc.header.map(\.key), ["title", "tags", "stage", "field.day"])
+        // A value is put on one line, as every header value is.
+        doc.setField("links", "a\nb")
+        XCTAssertEqual(doc.fields["links"], "a b")
+    }
+
+    // A field line no type declares, and every other key, outlives a
+    // rewrite of the header.
+    func testUnknownFieldLinesSurviveARewrite() {
+        let text = "---\ntitle: x\nstatus: open\nfield.zzz: keep: me\nfield.day: 2026-12-21\nmine: 1\n---\nТело\n"
+        var doc = TrackerFormat.parse(text)
+        doc.set("status", TrackerStatus.deferred.rawValue)
+        doc.setField("day", "2026-12-22")
+        XCTAssertEqual(
+            TrackerFormat.replacingHeader(in: text, with: doc),
+            "---\ntitle: x\nstatus: deferred\nfield.zzz: keep: me\nfield.day: 2026-12-22\nmine: 1\n---\nТело\n")
+        XCTAssertEqual(TrackerFormat.render(TrackerFormat.parse(text)), text)
+    }
 }

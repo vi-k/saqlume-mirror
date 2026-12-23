@@ -275,6 +275,11 @@ struct HelperInstaller: Sendable {
         /// The unit stays, and its condition keeps the service down
         /// (`unregister`, task 415).
         case unregistered
+        /// systemd did not say how the unit stands. Not «not installed»:
+        /// the window takes that for a first install and installs, which
+        /// would bring back a service the owner unregistered (review of the
+        /// design of task 430, round 2, finding 1).
+        case unknown
     }
 
     struct Status: Equatable {
@@ -290,7 +295,13 @@ struct HelperInstaller: Sendable {
         guard system.systemd.isPresent else {
             return Status(state: .notInstalled, version: nil, pid: nil, places: nil, reason: "no_systemctl")
         }
-        guard let shown = try? system.systemd.show(ServiceUnit.name), shown.isLoaded, let program = shown.program
+        let shown: ServiceShow
+        do {
+            shown = try system.systemd.show(ServiceUnit.name)
+        } catch {
+            return Status(state: .unknown, version: nil, pid: nil, places: nil, reason: "systemctl_show_failed")
+        }
+        guard shown.isLoaded, let program = shown.program
         else { return Status(state: .notInstalled, version: nil, pid: nil, places: nil, reason: nil) }
         let places = located()
         if shown.isRunning, let answer = system.probe.ask(socket: places.socketURL), answer.pid == shown.mainPID {

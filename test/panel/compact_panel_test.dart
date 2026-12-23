@@ -5859,7 +5859,10 @@ void main() {
 
       expect(find.byKey(const ValueKey(PanelChartKind.lid)), findsOneWidget);
       // The name servers are read on Linux too (task 433).
-      expect(find.byKey(const ValueKey(PanelChartKind.network)), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey(PanelChartKind.network)),
+        findsOneWidget,
+      );
     });
 
     /// One look for the charts, by the owner's word of 2026-11-06: «графики
@@ -22738,6 +22741,40 @@ void main() {
       expect(find.text('No agents'), findsNothing);
       expect(find.text('Nothing worth naming'), findsNothing);
       expect(find.text('Nothing open'), findsNothing);
+    });
+
+    /// A helper the owner took off is not coming: an empty block says so,
+    /// not that it waits; and before the registration is read it says
+    /// neither (task 430). The panel's own controller reads no
+    /// registration, so the ambient fact is set here as the panel sets it.
+    testWidgets('with the helper taken off it says so, not that it waits', (
+      tester,
+    ) async {
+      Future<String?> said({bool heldOff = false, bool unread = false}) async {
+        String? line;
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: localizationDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: PanelIsWaiting(
+              waiting: true,
+              heldOff: heldOff,
+              unread: unread,
+              child: Builder(
+                builder: (context) {
+                  line = PanelIsWaiting.lineOf(context);
+                  return const SizedBox();
+                },
+              ),
+            ),
+          ),
+        );
+        return line;
+      }
+
+      expect(await said(), 'Waiting for the helper');
+      expect(await said(heldOff: true), 'The helper is unregistered');
+      expect(await said(unread: true), '');
     });
 
     /// The other emptiness keeps its own words: a machine that has answered

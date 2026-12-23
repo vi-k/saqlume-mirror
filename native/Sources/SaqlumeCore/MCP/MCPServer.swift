@@ -87,6 +87,9 @@ public actor MCPServer {
     /// And the seventh, of task 420 (`TrackerFields.releaseSets`): a task in
     /// several releases.
     private var releaseSetsKnown = false
+    /// And the eighth, of task 425 (`TrackerFields.typeFields`): the fields
+    /// of a task's type.
+    private var typeFieldsKnown = false
     private var initialized = false
 
     /// The question `initialize` asked, until it is answered: a `tools/list`
@@ -150,6 +153,7 @@ public actor MCPServer {
         releasesKnown = heard.releasesKnown
         routinesKnown = heard.routinesKnown
         releaseSetsKnown = heard.releaseSetsKnown
+        typeFieldsKnown = heard.typeFieldsKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -184,7 +188,8 @@ public actor MCPServer {
         let judged = judgesKnown ? briefed : SaqlumeTools.withoutJudgeFields(briefed)
         let released = releasesKnown ? judged : SaqlumeTools.withoutReleaseFields(judged)
         let sets = releaseSetsKnown && releasesKnown ? released : SaqlumeTools.withoutReleaseSetFields(released)
-        return routinesKnown ? sets : SaqlumeTools.beforeRoutineKeys(sets)
+        let keyed = routinesKnown ? sets : SaqlumeTools.beforeRoutineKeys(sets)
+        return typeFieldsKnown ? keyed : SaqlumeTools.withoutTypeFields(keyed)
     }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
@@ -222,6 +227,16 @@ public actor MCPServer {
                         "The helper running now does not know from and add of move_task: it would take the "
                             + "task out of its release. Ask the owner to restart Saqlume's helper, then call again."))
             }
+            // A helper that knows no fields of a type knows no route to set
+            // them (task 425).
+            if !typeFieldsKnown, name == "set_fields" {
+                return MCPFrame.result(
+                    id: id,
+                    failure(
+                        "tracker_fields_unsupported",
+                        "The helper running now does not know the fields of a task's type. Ask the owner to "
+                            + "restart Saqlume's helper, then call again."))
+            }
             var arguments = SaqlumeTools.releaseArguments(
                 of: name,
                 SaqlumeTools.briefArguments(
@@ -229,6 +244,7 @@ public actor MCPServer {
                     SaqlumeTools.trackerArguments(of: name, SaqlumeTools.arguments(of: name, given), known: fieldsKnown),
                     known: briefsKnown, judgesKnown: judgesKnown, reviewsKnown: reviewsKnown),
                 known: releasesKnown)
+            arguments = SaqlumeTools.typeFieldArguments(of: name, arguments, known: typeFieldsKnown)
             if forThreads, case let .object(meta)? = params["_meta"],
                case let .string(thread)? = meta["threadId"] {
                 arguments["thread"] = .string(thread)
@@ -287,6 +303,7 @@ public actor MCPServer {
         releasesKnown = heard?.releasesKnown ?? false
         routinesKnown = heard?.routinesKnown ?? false
         releaseSetsKnown = heard?.releaseSetsKnown ?? false
+        typeFieldsKnown = heard?.typeFieldsKnown ?? false
     }
 
     /// Whether the helper says the caller is in an own session, whether it
@@ -295,7 +312,8 @@ public actor MCPServer {
     /// nothing in time.
     private func callerStanding() async -> (
         own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool, briefsKnown: Bool,
-        judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool, releaseSetsKnown: Bool
+        judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool, releaseSetsKnown: Bool,
+        typeFieldsKnown: Bool
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -314,7 +332,8 @@ public actor MCPServer {
             named.isSuperset(of: TrackerFields.reviews),
             named.isSuperset(of: TrackerFields.releases),
             named.isSuperset(of: TrackerFields.routines),
-            named.isSuperset(of: TrackerFields.releaseSets)
+            named.isSuperset(of: TrackerFields.releaseSets),
+            named.isSuperset(of: TrackerFields.typeFields)
         )
     }
 

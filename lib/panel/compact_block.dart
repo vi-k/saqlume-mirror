@@ -1618,22 +1618,44 @@ const double _titleEndGap = 3;
 ///
 /// A block built outside the panel gets `false`, which is the behaviour every
 /// block had before this existed.
+///
+/// Waiting is not the only reason for nothing (task 430): a helper the owner
+/// took off is not coming, and an empty block says so ([heldOff]); and
+/// before the window has read how the helper is registered it does not yet
+/// know which of the two to say, and says neither ([unread]).
 class PanelIsWaiting extends InheritedWidget {
   const PanelIsWaiting({
     required this.waiting,
+    this.heldOff = false,
+    this.unread = false,
     required super.child,
     super.key,
   });
 
   final bool waiting;
+  final bool heldOff;
+  final bool unread;
 
   static bool of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<PanelIsWaiting>()?.waiting ??
       false;
 
+  /// What an empty block says while nothing was received: null when
+  /// something was, and the block says its own [CompactBlock.empty].
+  static String? lineOf(BuildContext context) {
+    final it = context.dependOnInheritedWidgetOfExactType<PanelIsWaiting>();
+    if (it == null || !it.waiting) return null;
+    final words = AppLocalizations.of(context)!;
+    if (it.heldOff) return words.compactHelperHeldOff;
+    if (it.unread) return '';
+    return words.compactWaitingForHelper;
+  }
+
   @override
   bool updateShouldNotify(PanelIsWaiting oldWidget) =>
-      oldWidget.waiting != waiting;
+      oldWidget.waiting != waiting ||
+      oldWidget.heldOff != heldOff ||
+      oldWidget.unread != unread;
 }
 
 /// A block with nothing in it says so rather than disappearing. A block that
@@ -1835,9 +1857,7 @@ class CompactBlock extends StatelessWidget {
     final open = SectionOpener.maybeOf(context);
     // Settled here, where the context is, and drawn below: what an empty block
     // says depends on whether the panel has heard anything at all.
-    final emptyLine = PanelIsWaiting.of(context)
-        ? AppLocalizations.of(context)!.compactWaitingForHelper
-        : empty;
+    final emptyLine = PanelIsWaiting.lineOf(context) ?? empty;
     // In a side, the rows stand in the room it gives them: see [SideFit].
     final fit = BlockFit.of(context);
     final block = Stack(

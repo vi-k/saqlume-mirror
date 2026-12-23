@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 
+import '../support/tracker_workflow_fixture.dart';
+
 TrackerItem _item(
   int number, {
   String title = 'Task',
@@ -12,6 +14,7 @@ TrackerItem _item(
   bool isRelease = false,
   int? epic,
   String? folder,
+  Map<String, String>? fields,
   Map<String, Object?> more = const {},
 }) => TrackerItem.fromJson({
   'number': number,
@@ -30,6 +33,7 @@ TrackerItem _item(
   'duplicate': false,
   'type': ?type,
   'tags': tags,
+  'fields': ?fields,
   ...more,
 });
 
@@ -383,5 +387,251 @@ void main() {
       trackerTypelessAmong(list, [_row(3, type: null)], TrackerShelf.archive),
       isTrue,
     );
+  });
+
+  // The filter by a date field (task 425): a group of periods for each date
+  // field of the block's types, an unticked period hiding its tasks.
+  group('periods', () {
+    final workflow = TrackerWorkflowRef.fromJson({
+      'origin': 'project',
+      'cycles': {'task': <Object?>[], 'epic': <Object?>[]},
+      'types': [
+        trackerTypeJson(
+          'post',
+          fields: [
+            trackerFieldJson('day', 'date', name: 'Day out'),
+            trackerFieldJson('linkedin-day', 'date', name: 'LinkedIn day'),
+          ],
+        ),
+        trackerTypeJson('feature'),
+      ],
+      'default_type': 'post',
+    });
+    final dates = TrackerDateFields.of(workflow);
+    // Wednesday, 23 December 2026.
+    final today = DateTime(2026, 12, 23, 10);
+    TrackerFilter hiding(Map<String, Set<TrackerDatePeriod>> periods) =>
+        TrackerFilter(hiddenPeriods: periods, dates: dates, today: today);
+    TrackerItem post(int number, String? day, {String? linkedin}) => _item(
+      number,
+      type: 'post',
+      fields: {'day': ?day, 'linkedin-day': ?linkedin},
+    );
+    List<int> shown(TrackerFilter filter, List<TrackerItem> items) => [
+      for (final item in items)
+        if (filter.shows(item)) item.number,
+    ];
+    final items = [
+      post(1, '2026-12-20'),
+      post(2, '2026-12-23'),
+      post(3, '2026-12-26'),
+      post(4, '2027-01-10'),
+      post(5, null),
+      _item(6),
+      post(7, '23.12'),
+    ];
+
+    test('a hidden period hides its tasks', () {
+      expect(hiding(const {}).narrows, isFalse);
+      expect(shown(hiding(const {}), items), [1, 2, 3, 4, 5, 6, 7]);
+      for (final (period, gone) in [
+        (TrackerDatePeriod.before, 1),
+        (TrackerDatePeriod.today, 2),
+        (TrackerDatePeriod.week, 3),
+        (TrackerDatePeriod.later, 4),
+      ]) {
+        final filter = hiding({
+          'day': {period},
+        });
+        expect(filter.narrows, isTrue, reason: '$period');
+        expect(shown(filter, items), [
+          for (final item in items)
+            if (item.number != gone) item.number,
+        ], reason: '$period');
+      }
+      expect(
+        hiding({'day': const {}}).narrows,
+        isFalse,
+        reason: 'a field with none hidden hides nothing',
+      );
+      expect(
+        hiding({'day': const {}}),
+        hiding(const {}),
+        reason: 'as the same filter',
+      );
+      expect(
+        hiding({
+          'day': {TrackerDatePeriod.before},
+        }),
+        isNot(hiding(const {})),
+      );
+    });
+
+    test('two date fields combine with and', () {
+      final filter = hiding({
+        'day': {TrackerDatePeriod.before},
+        'linkedin-day': {TrackerDatePeriod.later},
+      });
+      expect(
+        shown(filter, [
+          post(1, '2026-12-20', linkedin: '2026-12-23'),
+          post(2, '2026-12-23', linkedin: '2027-02-01'),
+          post(3, '2026-12-23', linkedin: '2026-12-23'),
+          post(4, '2026-12-23'),
+        ]),
+        [3, 4],
+      );
+    });
+
+    test('bounds of the next seven days', () {
+      final late = DateTime(2026, 12, 23, 23, 30);
+      for (final (day, period) in [
+        ('2026-12-22', TrackerDatePeriod.before),
+        ('2026-12-23', TrackerDatePeriod.today),
+        ('2026-12-24', TrackerDatePeriod.week),
+        ('2026-12-30', TrackerDatePeriod.week),
+        ('2026-12-31', TrackerDatePeriod.later),
+      ]) {
+        final item = post(1, day);
+        expect(
+          trackerDatePeriod(dates.dayOf(item, 'day'), late),
+          period,
+          reason: day,
+        );
+        for (final hidden in TrackerDatePeriod.values) {
+          expect(
+            TrackerFilter(
+              hiddenPeriods: {
+                'day': {hidden},
+              },
+              dates: dates,
+              today: late,
+            ).shows(item),
+            hidden != period,
+            reason: '$day with $hidden hidden',
+          );
+        }
+      }
+    });
+
+    test('undated hides with none', () {
+      final none = hiding({
+        'day': {TrackerDatePeriod.none},
+      });
+      expect(shown(none, items), [
+        1,
+        2,
+        3,
+        4,
+      ], reason: 'no value, a type of no such field, a value that does not do');
+      final dated = hiding({
+        'day': {
+          TrackerDatePeriod.before,
+          TrackerDatePeriod.today,
+          TrackerDatePeriod.week,
+          TrackerDatePeriod.later,
+        },
+      });
+      expect(shown(dated, items), [5, 6, 7]);
+      expect(
+        shown(
+          hiding({
+            'gone': {TrackerDatePeriod.none},
+          }),
+          items,
+        ),
+        isEmpty,
+        reason: 'a key no type has: every task of no day of it',
+      );
+    });
+
+    test('each period counts the tasks of its block', () {
+      final list = _list([
+        ...items,
+        _item(
+          8,
+          type: 'post',
+          status: 'deferred',
+          fields: {'day': '2026-12-20'},
+        ),
+        _item(20, isEpic: true, type: null),
+      ]);
+      final archive = [
+        TrackerArchiveRow(
+          number: 9,
+          isEpic: false,
+          status: TrackerStatus.done,
+          title: 'Old post',
+          epic: 20,
+          path: 'archive/9',
+          created: '2026-11-01T10:00:00+05:00',
+          closed: '2026-11-30T14:02:11+05:00',
+          commit: 'abc',
+          type: TrackerTypeKey.fromWire('post'),
+          fields: const {'day': '2026-12-26'},
+        ),
+      ];
+      final counts = trackerPeriodCounts(
+        list,
+        archive,
+        TrackerShelf.backlog,
+        'day',
+        dates: dates,
+        today: today,
+      );
+      expect(counts, {
+        TrackerDatePeriod.before: 1,
+        TrackerDatePeriod.today: 1,
+        TrackerDatePeriod.week: 2,
+        TrackerDatePeriod.later: 1,
+        TrackerDatePeriod.none: 3,
+      }, reason: 'the deferred one is not of the block, the archived is');
+      expect(
+        trackerPeriodCounts(
+          list,
+          archive,
+          TrackerShelf.backlog,
+          'day',
+          dates: dates,
+          today: DateTime(2026, 12, 27, 10),
+        )[TrackerDatePeriod.before],
+        4,
+        reason: 'counted from the day given',
+      );
+      expect(
+        trackerPeriodCounts(
+          list,
+          archive,
+          TrackerShelf.backlog,
+          'gone',
+          dates: dates,
+          today: today,
+        ),
+        {
+          for (final period in TrackerDatePeriod.values)
+            period: period == TrackerDatePeriod.none ? 8 : 0,
+        },
+        reason: 'a key no type has: every task of no day of it',
+      );
+    });
+
+    test('the archive has no period groups', () {
+      final hidden = {
+        '/dev/a': {
+          'day': {TrackerDatePeriod.before},
+        },
+        '/dev/a@archive': {
+          'day': {TrackerDatePeriod.before},
+        },
+      };
+      expect(trackerPeriodsOf(hidden, '/dev/a', TrackerShelf.backlog), {
+        'day': {TrackerDatePeriod.before},
+      });
+      expect(trackerPeriodsOf(hidden, '/dev/a', TrackerShelf.archive), isEmpty);
+      expect(
+        trackerPeriodsOf(hidden, '/dev/a', TrackerShelf.deferred),
+        isEmpty,
+      );
+    });
   });
 }

@@ -28,6 +28,24 @@ List<String> recent({
 
 void main() {
   group('the memory', () {
+    test('has the limits asked for unless told not to, through every '
+        'change', () {
+      const memory = LaunchMemory(seeded: true);
+      expect(memory.pollLimits, isTrue);
+      expect(memory.toJson(), isNot(contains('poll_limits')));
+
+      final off = memory
+          .pollingLimits(false)
+          .withLogins([first, LaunchLogin.shared])
+          .launched('$home/p', first, at(10))
+          .launchedCodex('$home/q', at(11));
+      expect(off.pollLimits, isFalse);
+      final read = LaunchMemory.decode(off.encode());
+      expect(read.pollLimits, isFalse);
+      expect(read.logins, hasLength(2));
+      expect(read.pollingLimits(true).pollLimits, isTrue);
+    });
+
     test('comes back as it was written', () {
       final memory = LaunchMemory(
         seeded: true,

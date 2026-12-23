@@ -9,6 +9,7 @@ import '../console/session_heading.dart';
 import '../core/model/settings.dart';
 import '../dashboard/dashboard_theme.dart';
 import '../launch/launch_controller.dart';
+import '../launch/limits_poller.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../project/git_watch.dart';
 import '../todo/todo_book.dart';
@@ -40,6 +41,7 @@ class SaqlumeApp extends StatelessWidget {
     this.signsMayMove = true,
     this.agentVersions,
     this.trackerSaving,
+    this.limits,
   });
 
   final AppController controller;
@@ -71,6 +73,9 @@ class SaqlumeApp extends StatelessWidget {
   /// The saving of the centre's project's tracker to its repository, on the
   /// status bar (task 88); none in the tests and without git.
   final TrackerSaving? trackerSaving;
+
+  /// See [SaqlumeWindow.limits].
+  final LimitsPoller? limits;
 
   /// What to paint in until the helper has said which theme the owner chose.
   final AppTheme? initialTheme;
@@ -119,6 +124,7 @@ class SaqlumeApp extends StatelessWidget {
         chooseFolder: chooseFolder,
         world: world,
         trackerSaving: trackerSaving,
+        limits: limits,
         builtAt: builtAt,
         showBuildMoments: showBuildMoments,
         agentVersions: agentVersions,

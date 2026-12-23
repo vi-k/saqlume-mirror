@@ -352,8 +352,9 @@ final class CodexTokenCountTests: XCTestCase {
         _ = book.apply(Self.week(98, after: 0))
         XCTAssertEqual(book.apply(Self.week(0, after: 60)), .changed)
         XCTAssertEqual(book.entry?.windows[.sevenDay]?.usedPercentage, 0)
-        XCTAssertEqual(book.apply(Self.week(0, after: 120)), .confirmed)
+        XCTAssertEqual(book.apply(Self.week(0, after: 120)), .checked)
         XCTAssertEqual(book.entry?.receivedAt, Self.at.addingTimeInterval(60))
+        XCTAssertEqual(book.entry?.checkedAt, Self.at.addingTimeInterval(120))
     }
 
     /// A later reset is the next window, taken whole with its lower number;

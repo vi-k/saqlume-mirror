@@ -780,6 +780,34 @@ class _UninstallChoice {
   final bool deleteLocalData;
 }
 
+/// Asked before a removal while the helper is taken off: the removal goes
+/// through it, so it is registered for the time being first (task 429).
+/// True to go on.
+class _UninstallRegisterDialog extends StatelessWidget {
+  const _UninstallRegisterDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    return AppDialog(
+      title: words.uninstallRegisterTitle,
+      actions: [
+        TextButton(
+          // The way out takes the focus, as in the removal's own dialog.
+          autofocus: true,
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(words.uninstallCancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(words.uninstallRegisterGo),
+        ),
+      ],
+      children: [Text(words.uninstallRegisterBody)],
+    );
+  }
+}
+
 class _UninstallDialog extends StatefulWidget {
   const _UninstallDialog({
     required this.plan,
@@ -901,6 +929,7 @@ String _registrationLabel(
 ) => switch (status) {
   null => words.registrationUnknown,
   NativeServiceStatus.notRegistered => words.registrationNotRegistered,
+  NativeServiceStatus.withdrawn => words.registrationWithdrawn,
   NativeServiceStatus.enabled => words.registrationEnabled,
   NativeServiceStatus.requiresApproval => words.registrationWaitingApproval,
   NativeServiceStatus.notFound => words.registrationNotFound,
@@ -1726,6 +1755,11 @@ class _UninstallCardState extends State<_UninstallCard> {
   /// over the button that starts it must not start it again.
   bool _uninstalling = false;
 
+  /// The removal is registering the helper the owner took off: said on its
+  /// button, where he pressed, and not only on the helper's card higher up
+  /// the page (review of task 429, finding 2).
+  bool _registering = false;
+
   AppController get _controller => widget.controller;
 
   @override
@@ -1748,11 +1782,13 @@ class _UninstallCardState extends State<_UninstallCard> {
             const Act(OwnerAction.settingsPress, what: ActOf.uninstall),
             _uninstalling ? null : _uninstall,
           ),
-          child: Text(
-            keysAreLinux
-                ? words.settingsRemoveButtonLinux
-                : words.settingsRemoveButton,
-          ),
+          child: _registering
+              ? _ButtonProgress(label: words.settingsRegistering, filled: false)
+              : Text(
+                  keysAreLinux
+                      ? words.settingsRemoveButtonLinux
+                      : words.settingsRemoveButton,
+                ),
         ),
       ],
     );
@@ -1760,6 +1796,25 @@ class _UninstallCardState extends State<_UninstallCard> {
 
   Future<void> _uninstall() async {
     final words = AppLocalizations.of(context)!;
+    // The removal goes through the helper, and only a live one says what it
+    // set up. One the owner took off is registered for the time being, on
+    // his word, before anything else is asked (task 429); in any other
+    // silence the plan's refusal says why.
+    if (!_controller.isConnected &&
+        (_controller.helperRegistration == NativeServiceStatus.notRegistered ||
+            _controller.helperHeldOff)) {
+      final go = await showAppDialog<bool>(
+        dialog: ActOf.uninstallRegister,
+        context: context,
+        builder: (context) => const _UninstallRegisterDialog(),
+      );
+      if (go != true || !mounted) return;
+      setState(() => _uninstalling = _registering = true);
+      final registered = await _controller.registerHelperToUninstall();
+      if (!mounted) return;
+      setState(() => _uninstalling = _registering = false);
+      if (!registered) return;
+    }
     final plan = await _controller.prepareUninstall();
     if (plan == null || !mounted) return;
     final choice = await showAppDialog<_UninstallChoice>(

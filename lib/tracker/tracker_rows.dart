@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' show max;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -93,19 +94,45 @@ enum TrackerRowsView {
   };
 }
 
-/// The filter of [shelf]'s block of [list]'s tracker (tasks 82 and 125):
-/// the kinds [layout] keeps for it, the tags and words [book] keeps till the
-/// window quits.
+/// The filter of [shelf]'s block of [list]'s tracker (tasks 82, 125 and
+/// 425): the kinds and the periods of its date fields [layout] keeps for
+/// it, none of the latter in the Archive ([trackerPeriodsOf]), the tags and
+/// words [book] keeps till the window quits. The periods are counted from
+/// [today], the machine's moment when null.
 TrackerFilter trackerFilterOf(
   WindowLayout layout,
   TrackerBook book,
   TrackerList list, {
   TrackerShelf shelf = TrackerShelf.backlog,
+  DateTime? today,
 }) => TrackerFilter(
   hiddenTypes: layout.trackerHiddenTypes[shelf.keyOf(list.project)] ?? const {},
   tags: book.tags(list.project, shelf: shelf),
   search: book.search(list.project, shelf: shelf),
+  hiddenPeriods: trackerPeriodsOf(
+    layout.trackerHiddenPeriods,
+    list.project,
+    shelf,
+  ),
+  dates: TrackerDateFields.of(list.workflow),
+  today: today,
 );
+
+/// The order of [shelf]'s block of [project]'s tracker (tasks 136 and 425):
+/// by the date field [layout] keeps for it, else the Archive by number or by
+/// the time closed as it keeps, the other blocks by number.
+TrackerRowOrder trackerRowOrderOf(
+  WindowLayout layout,
+  String project,
+  TrackerShelf shelf,
+) => switch (layout.trackerRowOrder[shelf.keyOf(project)]) {
+  final key? => TrackerRowOrderByDay(key),
+  null when shelf != TrackerShelf.archive => TrackerRowOrder.byNumber,
+  null =>
+    layout.trackerArchiveByNumber.contains(project)
+        ? TrackerRowOrder.byNumber
+        : TrackerRowOrder.byClosed,
+};
 
 /// A project's task tracker as rows of the panel, in one of its views
 /// ([view]). The Backlog's, the Deferred's and the Archive's stand by number
@@ -1976,6 +2003,15 @@ class _TrackerRowsState extends State<TrackerRows>
   ValueListenable<Map<String, Set<TrackerTypeKey?>>> _watchHiddenTypes() =>
       widget.window.watch((layout) => layout.trackerHiddenTypes);
 
+  /// The periods of the date fields the owner hid from the rows
+  /// ([trackerFilterOf], task 425), which they follow too.
+  late ValueListenable<Map<String, Map<String, Set<TrackerDatePeriod>>>>
+  _hiddenPeriods = _watchHiddenPeriods();
+
+  ValueListenable<Map<String, Map<String, Set<TrackerDatePeriod>>>>
+  _watchHiddenPeriods() =>
+      widget.window.watch((layout) => layout.trackerHiddenPeriods);
+
   /// Whether the In progress block keeps only those waiting for the owner,
   /// which its rows follow.
   late ValueListenable<bool> _waitingOnly = _watchWaitingOnly();
@@ -1986,6 +2022,13 @@ class _TrackerRowsState extends State<TrackerRows>
 
   ValueListenable<Set<String>> _watchArchiveByNumber() =>
       widget.window.watch((layout) => layout.trackerArchiveByNumber);
+
+  /// The date field each block stands its rows by (task 425), which its
+  /// rows follow.
+  late ValueListenable<Map<String, String>> _rowOrder = _watchRowOrder();
+
+  ValueListenable<Map<String, String>> _watchRowOrder() =>
+      widget.window.watch((layout) => layout.trackerRowOrder);
 
   ValueListenable<bool> _watchWaitingOnly() =>
       widget.window.watch((layout) => layout.trackerWaitingOnly);
@@ -2014,8 +2057,10 @@ class _TrackerRowsState extends State<TrackerRows>
       _closedShown = _watchClosedShown();
       _groupsFolded = _watchGroupsFolded();
       _hiddenTypes = _watchHiddenTypes();
+      _hiddenPeriods = _watchHiddenPeriods();
       _waitingOnly = _watchWaitingOnly();
       _archiveByNumber = _watchArchiveByNumber();
+      _rowOrder = _watchRowOrder();
     }
     if (oldWidget.project != widget.project ||
         !identical(oldWidget.book, widget.book)) {
@@ -2348,8 +2393,10 @@ class _TrackerRowsState extends State<TrackerRows>
       _closedShown,
       _groupsFolded,
       _hiddenTypes,
+      _hiddenPeriods,
       _waitingOnly,
       _archiveByNumber,
+      _rowOrder,
     ]),
     builder: _rows,
   );
@@ -2667,9 +2714,8 @@ class _TrackerRowsState extends State<TrackerRows>
           filter: filter,
           folds: folds,
           here: _shownHere(list.project),
-          order: _archiveByNumber.value.contains(list.project)
-              ? TrackerArchiveOrder.number
-              : TrackerArchiveOrder.closed,
+          order: trackerRowOrderOf(widget.window.layout, list.project, _shelf),
+          today: clock.now(),
         );
     final entries = entriesFor(_epicFolds(list.project));
     List<TrackerRowEntry> unfolded() => entriesFor(const TrackerEpicFolds());
@@ -3722,6 +3768,16 @@ class _TrackerRowsState extends State<TrackerRows>
             ),
           ),
         ?under,
+        // The values of its fields marked `row`, on a line of their own
+        // over its tags (task 425).
+        ?_fieldLine(
+          context,
+          words,
+          item.number,
+          item.type,
+          item.fields,
+          tint: tint,
+        ),
         // The review the app runs of it, in a word (task 390); nobody left
         // to run it calls the owner.
         if (trackerReviewRowLine(words, item.reviewRun) case final line?)
@@ -4057,6 +4113,78 @@ class _TrackerRowsState extends State<TrackerRows>
     );
   }
 
+  /// The values of the fields of task [number] of [type] marked to show in
+  /// its row (task 425), among [values], in the order its type declares
+  /// them, a ` · ` between: one line under its title, as small and quiet as
+  /// its tags, cut short at its end, pressed for nothing. A value that does
+  /// not do for its field stands as written, quieter, after a warning. None
+  /// when none has a value: the row is as it was.
+  Widget? _fieldLine(
+    BuildContext context,
+    AppLocalizations words,
+    int number,
+    TrackerTypeKey? type,
+    Map<String, String> values, {
+    required Color tint,
+  }) {
+    final shown = trackerFieldsWithValues(
+      _book.list(_project)?.workflow,
+      type,
+      values,
+      rowOnly: true,
+    );
+    if (shown.isEmpty) return null;
+    final theme = Theme.of(context);
+    final style = smaller(
+      theme,
+      theme.textTheme.bodySmall,
+    )?.copyWith(color: trackerQuiet(theme, tint));
+    final quiet = trackerQuiet(theme, tint);
+    final today = clock.now();
+    return Padding(
+      padding: const EdgeInsets.only(top: 1),
+      child: Text.rich(
+        key: ValueKey('tracker-fields-$number'),
+        TextSpan(
+          children: [
+            for (final (index, (:field, :reading)) in shown.indexed) ...[
+              if (index > 0) const TextSpan(text: ' · '),
+              if (reading is TrackerFieldBad) ...[
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: AgentMark(
+                      AgentSign.warning,
+                      size: (style?.fontSize ?? 11) - 1,
+                      color: quiet,
+                    ),
+                  ),
+                ),
+                TextSpan(
+                  text: reading.raw,
+                  style: TextStyle(color: quiet.withValues(alpha: 0.75)),
+                ),
+              ] else
+                TextSpan(
+                  text: trackerFieldShown(
+                    field,
+                    reading,
+                    locale: words.localeName,
+                    today: today,
+                  ),
+                ),
+            ],
+          ],
+        ),
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      ),
+    );
+  }
+
   /// The open and closed releases the rows of the archive name, read once
   /// for the list and the archive they are of, not again for every row.
   ({
@@ -4165,6 +4293,14 @@ class _TrackerRowsState extends State<TrackerRows>
                     ),
                   ),
                 ),
+              ?_fieldLine(
+                context,
+                words,
+                row.number,
+                row.type,
+                row.fields,
+                tint: tint,
+              ),
               ?_archivedReleases(context, words, row, tint: tint),
               ?_tags(
                 context,

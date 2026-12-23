@@ -329,9 +329,15 @@ struct TrackerWorkflowHeading {
 /// A piece of a section's body: its own text before the first type section,
 /// or a `### … {type: …}` section (`typed`: its heading's line and tags) up
 /// to the next one. `lines` are as written, a type section's heading first.
+/// A `### … {field: …}` section is cut so too (task 425): `field` tells it.
 struct TrackerWorkflowChunk {
     let typed: (line: Int, tags: [(key: String, value: String?)])?
     var lines: [String]
+
+    /// Whether this is a field's section: its heading has the tag `field`,
+    /// whatever else it has, or a field's kind left without it (task 425,
+    /// `TrackerWorkflowReading.isFieldSection`).
+    var field: Bool { typed.map { TrackerWorkflowReading.isFieldSection($0.tags) } ?? false }
 }
 
 /// The first-line mark of a workflow file: its format version, or "this file
@@ -480,14 +486,18 @@ struct TrackerWorkflowScan {
             let typed = fence == nil ? Self.typeHeading(line, number: offset + 1) : nil
             if headings.isEmpty {
                 if let typed {
-                    warnings.append(TrackerWorkflowReading.strayTypeSection(line: typed.line))
+                    let field = TrackerWorkflowReading.isFieldSection(typed.tags)
+                    warnings.append(
+                        field
+                            ? TrackerWorkflowReading.strayField(line: typed.line)
+                            : TrackerWorkflowReading.strayTypeSection(line: typed.line))
                 }
                 preamble.append(line)
             } else {
                 let last = headings.count - 1
                 headings[last].body.append(line)
-                // A plain `###` closes a type section: what follows is the
-                // section's own text again.
+                // A plain `###` closes a type section, a field's too: what
+                // follows is the section's own text again.
                 let plain = fence == nil && typed == nil && line.hasPrefix("### ")
                 let inTyped = headings[last].chunks.last?.typed != nil
                 if let typed {
@@ -690,22 +700,27 @@ struct TrackerWorkflowScan {
 
     /// A `### name {type: …}` line, the heading of a type section, or a
     /// `### name {brief}` line, of the additions to a reviewer's brief (task
-    /// 388), or `{judge}`, to a judge's (task 389): its line and tags. A
-    /// `###` without any of them is text, as it always was, and ends the
-    /// section before it.
+    /// 388), or `{judge}`, to a judge's (task 389), or `{field: …}`, a
+    /// field's (task 425), or a field's kind without `field`, a field's that
+    /// lacks it: its line and tags. A `###` without any of them is text, as
+    /// it always was, and ends the section before it.
     private static func typeHeading(_ line: String, number: Int)
         -> (line: Int, tags: [(key: String, value: String?)])?
     {
         guard line.hasPrefix("### ") else { return nil }
         let tags = titleAndTags(line.dropFirst(3)).tags
-        guard tags.contains(where: { $0.key == "type" || TrackerWorkflowReading.additionTags.contains($0.key) }) else {
+        guard
+            tags.contains(where: { $0.key == "type" || TrackerWorkflowReading.additionTags.contains($0.key) })
+                || TrackerWorkflowReading.isFieldSection(tags)
+        else {
             return nil
         }
         return (number, tags)
     }
 
-    /// A heading's title and the tags of its closing `{…}`.
-    private static func titleAndTags(_ rest: Substring)
+    /// A heading's title and the tags of its closing `{…}`; [rest] is the
+    /// line after its `#` marks.
+    static func titleAndTags(_ rest: Substring)
         -> (title: String, tags: [(key: String, value: String?)])
     {
         var title = rest.trimmingCharacters(in: .whitespaces)
@@ -1003,6 +1018,28 @@ enum TrackerWorkflowReading {
         return types
     }
 
+    /// The tag of a field's section, `### Name {field: <key>, <kind>}`
+    /// (task 425).
+    static let fieldTag = "field"
+
+    /// Whether a `###` heading of [tags] opens a field's section: with the
+    /// tag `field`, or, with no `type` and no tag of an addition, with a
+    /// field's kind, a field whose `field` was left out, for its warning
+    /// (review of task 425, finding 7). A `###` of other tags is text.
+    static func isFieldSection(_ tags: [(key: String, value: String?)]) -> Bool {
+        if tags.contains(where: { $0.key == fieldTag }) { return true }
+        if tags.contains(where: { $0.key == "type" || additionTags.contains($0.key) }) { return false }
+        return tags.contains { TrackerTypeField.Kind(rawValue: $0.key) != nil }
+    }
+
+    /// A field's section anywhere but under the `#` heading of a type's own
+    /// file: no field, and its lines stay where they stand (task 425).
+    static func strayField(line: Int) -> TrackerWorkflowIssue {
+        TrackerWorkflowIssue(
+            line: line,
+            message: "A field is declared under the # heading of a type's file, types/<key>.md; it stays in the text.")
+    }
+
     static func strayTypeSection(line: Int) -> TrackerWorkflowIssue {
         TrackerWorkflowIssue(
             line: line,
@@ -1022,7 +1059,8 @@ enum TrackerWorkflowReading {
     static func warnTypeSectionsInCycle(_ heading: TrackerWorkflowHeading, warn: Warn) {
         for chunk in heading.chunks {
             if let opened = chunk.typed {
-                warn(opened.line, typeSectionInCycle(line: opened.line).message)
+                let issue = chunk.field ? strayField(line: opened.line) : typeSectionInCycle(line: opened.line)
+                warn(opened.line, issue.message)
             }
         }
     }
@@ -1050,6 +1088,12 @@ enum TrackerWorkflowReading {
         var agents = ReviewAgents()
         for chunk in heading.chunks {
             guard let opened = chunk.typed else {
+                own += chunk.lines
+                continue
+            }
+            // A field is declared in a type's own file alone (task 425).
+            if chunk.field {
+                warn(opened.line, strayField(line: opened.line).message)
                 own += chunk.lines
                 continue
             }

@@ -1569,6 +1569,79 @@ final class TrackerWorkflowTests: XCTestCase {
             "A type section belongs under a stage of the task cycle; ignored.")
     }
 
+    /// The warning of a field declared outside a type's file (task 425).
+    private let strayField =
+        "A field is declared under the # heading of a type's file, types/<key>.md; it stays in the text."
+
+    // A field is declared in a type's own file alone: before any heading and
+    // among the task cycle's own lines of `workflow.md` it warns, and its
+    // lines stay where they stand (task 425).
+    func testAFieldInTheTaskSectionWarns() {
+        let text = """
+            First.
+            ### Early {field: day, date}
+            Before any cycle.
+            # Task
+            Own lines.
+            ### Day {field: day, date, row}
+            A day.
+            ## Build {id: build}
+            Work.
+            ## Accept {gate}
+            # Epic
+            ## Plan {id: plan}
+            """
+        let workflow = parsed(text)
+        XCTAssertEqual(workflow.firstThing, "First.\n### Early {field: day, date}\nBefore any cycle.")
+        XCTAssertEqual(workflow.cycles[.task]!.stage("build")!.text, "Work.")
+        XCTAssertEqual(workflow.warnings.map(\.line), [2, 6])
+        XCTAssertEqual(workflow.warnings.map(\.message), [strayField, strayField])
+
+        // The addition's task section warns so too.
+        let overlay = """
+            <!-- saqlume-workflow: extends -->
+            # Task
+            ### Day {field: day, date}
+            A day.
+            ## Build {id: build}
+            More work.
+            """
+        guard case .success(let read) = TrackerWorkflowOverlay.parse(overlay) else {
+            return XCTFail("the addition is broken")
+        }
+        XCTAssertEqual(read.warnings.map(\.line), [3])
+        XCTAssertEqual(read.warnings.map(\.message), [strayField])
+    }
+
+    // A field under a stage, of the task cycle or another, is no type
+    // section: it warns and stays in the stage's text; a type section after
+    // it still counts (task 425).
+    func testAFieldUnderAStageStaysInItsText() {
+        let text = """
+            # Task
+            ## Build {id: build}
+            Work.
+            ### Day {field: day, date}
+            A day.
+            ### Bug {type: bug}
+            Red.
+            ## Accept {gate}
+            # Epic
+            ## Plan {id: plan}
+            Plan it.
+            ### Day {field: day, date, row}
+            Not here either.
+            """
+        let workflow = parsed(text)
+        let build = workflow.cycles[.task]!.stage("build")!
+        XCTAssertEqual(build.text, "Work.\n### Day {field: day, date}\nA day.")
+        XCTAssertEqual(build.typeTexts, [.bug: "Red."])
+        let plan = workflow.cycles[.epic]!.stage("plan")!
+        XCTAssertEqual(plan.text, "Plan it.\n### Day {field: day, date, row}\nNot here either.")
+        XCTAssertEqual(workflow.warnings.map(\.line), [4, 12])
+        XCTAssertEqual(workflow.warnings.map(\.message), [strayField, strayField])
+    }
+
     // A plain `###` closes the type section before it: what follows is the
     // stage's own text again, for every type (review of task 104, finding 8).
     func testAPlainSubheadingEndsATypeSection() {

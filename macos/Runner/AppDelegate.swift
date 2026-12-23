@@ -722,6 +722,8 @@ class AppDelegate: FlutterAppDelegate {
       windowLayout: { [weak self] in self?.memory.windowLayout },
       rememberWindowLayout: { [weak self] layout in self?.memory.rememberWindowLayout(layout) },
       forgetWindow: { [weak self] in self?.memory.forgetWindow() },
+      helperWithdrawn: { [memory] in memory.helperWithdrawn },
+      markHelperWithdrawn: { [memory] withdrawn in memory.markHelperWithdrawn(withdrawn) },
       terminalOf: { pid in TerminalOwner.controllingTerminal(of: pid) },
       shellChildren: { pid in ShellChildren.names(of: pid) },
       shellFolder: { pid in ShellFolder.path(of: pid) },

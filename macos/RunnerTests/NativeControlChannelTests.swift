@@ -129,6 +129,54 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertEqual(world.helper.registrations, 1)
   }
 
+  /// «Unregister helper» is remembered: the status says «withdrawn» over the
+  /// window's next starts, where `SMAppService` says only «not registered»,
+  /// and the window leaves the helper off (task 430).
+  func testTakingTheHelperOffIsRememberedUntilItIsRegistered() {
+    let world = World()
+    world.helper.status = .enabled
+    world.helper.statusAfterUnregister = .notRegistered
+    world.helper.statusAfterRegister = .enabled
+
+    XCTAssertEqual(world.call("withdrawHelper") as? String, "withdrawn")
+    XCTAssertTrue(world.helperWithdrawn)
+    XCTAssertEqual(world.call("helperStatus") as? String, "withdrawn")
+    // A build without the helper over it keeps the mark (design, finding 4).
+    world.helper.status = .notFound
+    XCTAssertEqual(world.call("helperStatus") as? String, "withdrawn")
+    world.helper.status = .notRegistered
+
+    XCTAssertEqual(world.call("registerHelper") as? String, "enabled")
+    XCTAssertFalse(world.helperWithdrawn, "a registration ends it")
+    XCTAssertEqual(world.call("helperStatus") as? String, "enabled")
+  }
+
+  /// The cycle's first step and the removal unregister without keeping the
+  /// helper off; Login Items turning it on ends the mark as well.
+  func testOnlyTheOwnersTakingOffKeepsTheHelperOff() {
+    let world = World()
+    world.helper.status = .notRegistered
+    world.helperWithdrawn = true
+    XCTAssertEqual(world.call("unregisterHelper") as? String, "not_registered")
+    XCTAssertFalse(world.helperWithdrawn)
+    XCTAssertEqual(world.call("helperStatus") as? String, "not_registered")
+
+    world.helperWithdrawn = true
+    world.helper.status = .enabled
+    XCTAssertEqual(world.call("helperStatus") as? String, "enabled")
+    XCTAssertFalse(world.helperWithdrawn, "enabled in Login Items ends it")
+  }
+
+  /// A refusal to take it off remembers nothing.
+  func testATakingOffThatFailedIsNotRemembered() throws {
+    let world = World()
+    world.helper.status = .enabled
+    world.helper.unregisterFailure = NSError(domain: "test", code: 1)
+    let error = try XCTUnwrap(world.call("withdrawHelper") as? FlutterError)
+    XCTAssertEqual(error.code, "unregistration_failed")
+    XCTAssertFalse(world.helperWithdrawn)
+  }
+
   func testItUnregistersTheHelperAndReportsWhatCameOfIt() {
     let world = World()
     world.helper.status = .enabled
@@ -345,11 +393,13 @@ final class NativeControlChannelTests: XCTestCase {
   func testItTrashesItsOwnDirectoryAndNoOtherOnceTheSocketIsGone() {
     let world = World()
     world.helperSocketExists = false
+    world.helperWithdrawn = true
 
     let result = world.call("trashLocalData")
 
     XCTAssertEqual(world.trashed, [world.dataDirectory])
     XCTAssertNil(result)
+    XCTAssertFalse(world.helperWithdrawn, "the mark goes with the data (task 430)")
   }
 
   /// The journal of what went wrong goes with the data, after them; one
@@ -1479,6 +1529,8 @@ private final class World {
   var storedLayout: String?
   var writtenLayouts: [String] = []
   var windowForgotten = 0
+  /// The window's memory of the owner taking the helper off (task 430).
+  var helperWithdrawn = false
   /// A real memory behind `forgetWindow`, for the case about what «Remove
   /// local data» takes.
   var memory: AppMemory?
@@ -1564,6 +1616,8 @@ private final class World {
       windowForgotten += 1
       memory?.forgetWindow()
     },
+    helperWithdrawn: { [unowned self] in helperWithdrawn },
+    markHelperWithdrawn: { [unowned self] in helperWithdrawn = $0 },
     terminalOf: { [unowned self] pid in
       askedPids.append(pid)
       return asksTheKernel ? TerminalOwner.controllingTerminal(of: pid) : terminalsByPid[pid]

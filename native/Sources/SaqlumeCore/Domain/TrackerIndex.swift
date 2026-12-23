@@ -68,6 +68,11 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// A task's type (`TrackerDocument.taskType`); none for an epic or a
     /// release. On the wire too, left out while nil.
     var type: TrackerTaskType? = nil
+    /// A task's field lines as written, `field.<key>: <value>` by key
+    /// (`TrackerDocument.fields`, task 425); none for an epic, a release
+    /// or a periodic task. The window judges them by the declarations of
+    /// the summary; the wire leaves out none.
+    var fields: [String: String] = [:]
     /// The current stage's key; nil before the first.
     var stage: String? = nil
     /// The stages entered in this cycle, and those skipped.
@@ -153,7 +158,7 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// A new field of the item goes here too, or it is lost from the wire.
     private enum CodingKeys: String, CodingKey {
         case number, folder, isEpic, epic, title, status, order, created, closed, entries
-        case images, headerBroken, duplicate, session, mode, tags, type
+        case images, headerBroken, duplicate, session, mode, tags, type, fields
         case stage, entered, skipped, accepted, heard, atGate, marked, waitSince, resumedWait
         case isRelease, release, alsoIn, next, foundIn, waits, woke, offers, stamp, limits
         case heldBy, heldBefore, closeOrder, sessionProcess, heardProcess, advice, adviceReason

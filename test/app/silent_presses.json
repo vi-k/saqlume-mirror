@@ -195,6 +195,12 @@
     "TrackerActionWord.onPressed: action.press",
     "GestureDetector.onTap: pressable ? widget.onPressed : null"
   ],
+  "lib/tracker/tracker_field_bar.dart": [
+    "TrackerBarButton.onTap: onTap",
+    "MenuItemButton.onPressed: widget.reading == null ? null : () => onSet(null)",
+    "MenuItemButton.onPressed: !many && chosen.contains(option.key) ? null : () => press(option.key)",
+    "MenuItemButton.onPressed: reading == null ? null : () => onSet(null)"
+  ],
   "lib/tracker/tracker_filter_menu.dart": [
     "MenuItemButton.onPressed: onPressed",
     "BlockAction.sign.onPressed: () { if (menu.isOpen) return menu.close(); onOpen?.call(); menu.open()…",

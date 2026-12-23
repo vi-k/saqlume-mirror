@@ -54,6 +54,7 @@ import '../l10n/app_localizations.dart';
 import '../launch/launch_controller.dart';
 import '../launch/launch_login.dart';
 import '../launch/launching_row.dart';
+import '../launch/limits_poller.dart';
 import '../launch/new_session_dialog.dart';
 import '../launch/new_session_flow.dart';
 import '../launch/new_session_rules.dart';
@@ -144,6 +145,7 @@ class SaqlumeWindow extends StatefulWidget {
     this.showBuildMoments = true,
     this.agentVersions,
     this.trackerSaving,
+    this.limits,
   });
 
   final AppController controller;
@@ -153,6 +155,10 @@ class SaqlumeWindow extends StatefulWidget {
   /// status bar (task 88): told the project of the console the centre shows
   /// ([TodoBook.shownProject]); none in the tests of the rest.
   final TrackerSaving? trackerSaving;
+
+  /// Asks for the logins' limits, told here whether the window is in sight:
+  /// none in the test host, which would start the owner's programs.
+  final LimitsPoller? limits;
 
   /// The consoles of background jobs the centre shows: the window opens the
   /// one it showed last, and lets every one go at Cmd-Q.
@@ -411,7 +417,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   /// Whether the window is in the owner's sight, as the host says: asked
   /// once at start, told on every change after. In sight until it says
-  /// otherwise. The «World» page draws its map only while it is.
+  /// otherwise. The «World» page draws its map only while it is, and
+  /// the limits are asked for ([LimitsPoller]).
   final _windowInSight = ValueNotifier<bool>(true);
 
   /// What the recent folders were last made of: the launches remembered and
@@ -574,6 +581,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.controller.captures?.addListener(_tellConsentPlaque);
     widget.controller.privacyPrompts?.addListener(_tellConsentPlaque);
     widget.controller.routineCalls = _routineSessions;
+    _windowInSight.addListener(_tellLimits);
     _fromHost.setMethodCallHandler(_answerTheHost);
     // After the handler, so a change told meanwhile is heard: the answer is
     // as new as any word the host sent before it.
@@ -616,6 +624,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   /// Tells the tracker's saving the project of the console the centre
   /// shows, whose item the status bar shows.
+  void _tellLimits() => widget.limits?.visible = _windowInSight.value;
+
   void _showSaving() => widget.trackerSaving?.show(widget.todo.shownProject);
 
   @override

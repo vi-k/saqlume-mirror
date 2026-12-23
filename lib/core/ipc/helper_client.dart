@@ -26,11 +26,45 @@ final class HelperIncompatibleException implements Exception {
       'version $expected. Restart saqlume after the update finishes.';
 }
 
+/// Why no helper answers, as far as the window knows when a request finds
+/// the socket closed (task 429). Only the registration tells a helper the
+/// owner took off from one that went: «повтори через несколько секунд»
+/// helps the second and misleads the first.
+enum HelperAbsence {
+  /// The connection went, or nothing better is known.
+  lost,
+
+  /// The owner took the registration off: nothing brings the helper back but
+  /// «Зарегистрировать helper» or a new start of the window.
+  withdrawn,
+
+  /// macOS holds the helper until the owner allows it in Login Items.
+  awaitsApproval,
+
+  /// The bundle carries no helper.
+  missing,
+
+  /// The registration could not be read.
+  unreadable,
+}
+
 final class HelperDisconnectedException implements Exception {
-  const HelperDisconnectedException();
+  const HelperDisconnectedException({this.why = HelperAbsence.lost});
+
+  /// Why: said to the owner by `helperAbsenceSaid`, so that a helper he took
+  /// off is not called a connection that will be back in a few seconds.
+  final HelperAbsence why;
 
   @override
-  String toString() => 'The saqlume helper disconnected';
+  String toString() => switch (why) {
+    HelperAbsence.lost => 'The saqlume helper disconnected',
+    HelperAbsence.withdrawn => 'The saqlume helper is not registered',
+    HelperAbsence.awaitsApproval =>
+      'The saqlume helper waits to be allowed in Login Items',
+    HelperAbsence.missing => 'The saqlume bundle has no helper',
+    HelperAbsence.unreadable =>
+      'The saqlume helper registration could not be read',
+  };
 }
 
 final class HelperProtocolException implements Exception {
@@ -73,6 +107,11 @@ final class HelperClient {
 
   final HelperTransport _transport;
   final HelperDelay _delay;
+
+  /// Why the helper is not there, asked when a request finds no connection
+  /// (task 429). The window that knows the registration sets it; without it
+  /// the request says the connection went.
+  HelperAbsence Function()? absence;
   final DateTime Function() _now;
 
   /// Says in the console's journal why a connection the window did not close
@@ -218,7 +257,9 @@ final class HelperClient {
 
   Future<T> request<T>({required String type, Object? payload}) async {
     if (!_connected || _connection == null) {
-      throw const HelperDisconnectedException();
+      throw HelperDisconnectedException(
+        why: absence?.call() ?? HelperAbsence.lost,
+      );
     }
     final response = await _sendRequest(type: type, payload: payload);
     final error = response.error;

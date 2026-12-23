@@ -306,7 +306,7 @@ public struct StatusLineBridge {
         for (kind, window) in report.windows {
             payload[kind.rawValue] = .object([
                 "used_percentage": .number(window.usedPercentage),
-                "resets_at": .number(window.resetsAt.timeIntervalSince1970),
+                "resets_at": window.resetsAt.map { .number($0.timeIntervalSince1970) } ?? .null,
             ])
         }
         if let context = report.context {

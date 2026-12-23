@@ -238,6 +238,14 @@ void main() {
       trackerRefusalSaid(ru, const HelperDisconnectedException()),
       ru.failureHelperDisconnected,
     );
+    // Task 429: a helper the owner took off is not back in a few seconds.
+    expect(
+      trackerRefusalSaid(
+        ru,
+        const HelperDisconnectedException(why: HelperAbsence.withdrawn),
+      ),
+      ru.failureHelperWithdrawn,
+    );
     expect(said(ru, 'runtime_unavailable'), ru.failureRuntimeUnavailable);
     expect(said(ru, 'request_failed'), ru.failureRequestFailed);
     expect(said(ru, 'invalid_request'), ru.failureInvalidRequest);

@@ -289,6 +289,7 @@ final class RuntimeRequestRouterTests: XCTestCase {
                                    .object(["label": .string("Blue"), "description": .string("Cold")])]),
             ])]),
             ], .askPicker),
+            ("poll_limits", ["vendor": .string("codex")], .pollLimits),
             ("answer_picker", [
                 "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d"),
                 "id": .string("5F0B2C3D-0000-4000-8000-000000000000"), "answers": .array([.string("Red, Blue")]),

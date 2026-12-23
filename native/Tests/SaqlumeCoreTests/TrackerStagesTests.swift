@@ -3934,6 +3934,19 @@ extension TrackerStagesTests {
         return items
     }
 
+    /// Task 425: the summary carries each type's fields as built, as the
+    /// fixture both sides read has them; a type without, an empty list.
+    func testWorkflowSummaryCarriesTheTypesFields() throws {
+        let choice = try typedChoice(
+            TrackerTypedProject.list("post feature"), ["post": TrackerTypeFieldsFixture.typeFile])
+        let summary = try XCTUnwrap(object(LiveHelperDaemon.workflowSummary(choice, language: .en)))
+        let listed = array(summary["types"]).compactMap { object($0) }
+        let post = try XCTUnwrap(listed.first { $0["key"] == .string("post") })
+        XCTAssertEqual(post["fields"], TrackerTypeFieldsFixture.summaryFields)
+        let feature = try XCTUnwrap(listed.first { $0["key"] == .string("feature") })
+        XCTAssertEqual(feature["fields"], .array([]))
+    }
+
     /// The window's summary names the project's types in its list's order,
     /// then the others a file gives: each with its look, whether it is in
     /// the choice, its problem and its built cycle, a gate with the phrase

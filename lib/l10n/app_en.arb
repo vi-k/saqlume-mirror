@@ -1184,6 +1184,10 @@
   "@compactWaitingForHelper": {
     "description": "Stands in a compact panel block in place of its own empty line while nothing has been received at all. «No agents» would be a claim about the machine, and the panel has not been told anything about the machine yet."
   },
+  "compactHelperHeldOff": "The helper is unregistered",
+  "@compactHelperHeldOff": {
+    "description": "Stands in a compact panel block in place of its own empty line while the owner has taken the helper off: nothing was received, and nothing is coming until he registers it."
+  },
   "compactNothingWorthNaming": "Nothing worth naming",
   "compactProcessRowsLabel": "Show processes:",
   "@compactProcessRowsLabel": {
@@ -1391,6 +1395,10 @@
     }
   },
   "noticeWaiting": "Waiting for the saqlume helper to answer.",
+  "noticeHelperHeldOff": "The helper is unregistered: saqlume measures nothing and hears nothing from the agents.",
+  "@noticeHelperHeldOff": {
+    "description": "Over the window while the owner has taken the helper off with «Unregister helper», beside the button that registers it again. Stands in place of the notice that the window waits for the helper: this one is not coming."
+  },
   "noticeLoginItems": "macOS is holding the saqlume helper until you allow it in Login Items.",
   "noticeOpenLoginItems": "Open Login Items",
   "settingsOpenAutostart": "Open Autostart",
@@ -1977,6 +1985,12 @@
     }
   },
   "uninstallCancel": "Cancel",
+  "uninstallRegisterTitle": "The helper is not registered",
+  "@uninstallRegisterTitle": {
+    "description": "The question before removing saqlume while the helper's registration is off: the removal goes through the helper (task 429)."
+  },
+  "uninstallRegisterBody": "Removal goes through the helper: it takes away what it set up in the agents and channels. saqlume will register the helper for the time being, show what is to be removed, and take the helper away with the rest.",
+  "uninstallRegisterGo": "Register and go on",
   "uninstallRemove": "Remove",
   "exportTitle": "Export these diagnostics?",
   "exportPrepared": "Prepared {time}. Only these files and fields are written.",
@@ -4124,6 +4138,7 @@
   "integrationClaudeHook": "the Claude hook",
   "integrationTelegram": "the Telegram token and binding",
   "registrationNotRegistered": "not registered",
+  "registrationWithdrawn": "unregistered by you",
   "registrationWaitingApproval": "waiting for approval",
   "registrationNotFound": "not found",
   "@subjectMachineCPU": {
@@ -4881,6 +4896,32 @@
     "description": "Under a phone's row after «Take» or «Release»: the helper changes a lease by hand only for the application it was installed with, and this window is not that program — a copy built elsewhere, say."
   },
   "failureHelperDisconnected": "The helper did not answer, and the window is connecting to it again. Repeat the action in a few seconds",
+  "failureHelperWithdrawn": "The helper is not registered. Press «Register helper» in Settings and repeat the action.",
+  "@failureHelperWithdrawn": {
+    "description": "A command found no helper, and the helper's registration is off: the owner took it off with «Unregister helper». Repeating in a few seconds cannot help, so the words name the button that brings it back (task 429)."
+  },
+  "failureHelperAwaitsApproval": "macOS holds the helper until you allow it in Login Items. Allow it and repeat the action.",
+  "@failureHelperAwaitsApproval": {
+    "description": "A command found no helper while macOS waits for the owner to allow it in Login Items (task 429)."
+  },
+  "failureHelperMissing": "The saqlume bundle has no helper. Install the application again.",
+  "@failureHelperMissing": {
+    "description": "A command found no helper, and the bundle does not carry one (task 429)."
+  },
+  "failureHelperUnreadable": "Whether the helper is registered could not be read. Press «Register helper» in Settings and repeat the action.",
+  "@failureHelperUnreadable": {
+    "description": "A command found no helper, and the system did not say whether it is registered (task 429)."
+  },
+  "failureHelperInstallFailed": "saqlume could not set the helper up ({reason}). Press «Register helper» once more; if that fails too, restart saqlume.",
+  "@failureHelperInstallFailed": {
+    "description": "Linux: the helper's program did not finish `install`; reason is its own word, such as no_answer (task 429).",
+    "placeholders": {"reason": {"type": "String"}}
+  },
+  "failureHelperCommandFailed": "The helper's program did not finish {command} ({reason}).",
+  "@failureHelperCommandFailed": {
+    "description": "Linux: the helper's program did not finish a command other than install; both are its own words (task 429).",
+    "placeholders": {"command": {"type": "String"}, "reason": {"type": "String"}}
+  },
   "noticeHelperBack": "The helper answers again. What you pressed while it was silent did not happen: repeat it",
   "@noticeHelperBack": {
     "description": "The notice over the window once the helper answers again after it went silent under something the owner pressed, drawn in the colour of success: the helper is back, and the press is still to be repeated."
@@ -5288,14 +5329,32 @@
     "description": "When a limit starts over, under its limitCardUsed in the card that the Claude limits in the status bar open on hover: todayAt, tomorrowAt or dayAt.",
     "placeholders": {"when": {"type": "String"}}
   },
+  "limitCardNotBegun": "not started yet",
+  "@limitCardNotBegun": {
+    "description": "In place of limitCardResets for a limit whose count has not begun: the login's next request starts it."
+  },
+  "limitCredits": "credits: {balance}",
+  "@limitCredits": {
+    "description": "In the card that the limits in the status bar open on hover: what is left to pay with past the limits, «12.40 $», «250» or limitCreditsUnlimited.",
+    "placeholders": {"balance": {"type": "String"}}
+  },
+  "limitCreditsUnlimited": "unlimited",
+  "@limitCreditsUnlimited": {
+    "description": "The balance in limitCredits of a login whose credits have no end."
+  },
+  "limitResetCredits": "reset credits: {count}",
+  "@limitResetCredits": {
+    "description": "In the card that Codex's limits in the status bar open on hover: how many times Codex lets a limit be started over. Not shown for none.",
+    "placeholders": {"count": {"type": "int"}}
+  },
   "limitsReceived": "updated {when}",
   "@limitsReceived": {
-    "description": "The line under a login's limits in the card that the Claude limits in the status bar open on hover: when the login's numbers last changed, a session repeating the same ones leaving it where it was. For a day before today, the moment as the conversation's column says it: yesterdayAt, or the day and the time. Today's is limitsReceivedToday.",
+    "description": "The line under a login's limits in the card that the Claude limits in the status bar open on hover: when the login's numbers were last checked, by a poll or a session's new answer, whether they changed or not. For a day before today, the moment as the conversation's column says it: yesterdayAt, or the day and the time. Today's is limitsReceivedToday.",
     "placeholders": {"when": {"type": "String"}}
   },
   "limitsReceivedToday": "updated at {time}",
   "@limitsReceivedToday": {
-    "description": "limitsReceived for numbers that changed today: the wall clock alone, after «at» — «обновились в 20:15» (the design of 2026-12-03).",
+    "description": "limitsReceived for numbers checked today: the wall clock alone, after «at» — «обновились в 20:15» (the design of 2026-12-03).",
     "placeholders": {"time": {"type": "String"}}
   },
   "bottomStrip": "Terminal",
@@ -5706,6 +5765,14 @@
   "settingsLaunchRemove": "Remove",
   "@settingsLaunchRemove": {
     "description": "The button that takes a login off the list. The folder and the login in it stay where they are."
+  },
+  "settingsLaunchPollLimits": "Ask Claude and Codex for the limits",
+  "@settingsLaunchPollLimits": {
+    "description": "The switch under the logins on the Launch card of Settings: whether saqlume itself asks for the limits shown in the status bar."
+  },
+  "settingsLaunchPollLimitsMeans": "While the window is in sight, once in 14 minutes saqlume starts claude for each login shown, and codex, for a second or two. It spends none of the limits.",
+  "@settingsLaunchPollLimitsMeans": {
+    "description": "Under settingsLaunchPollLimits: what it does and how often. claude and codex are the programs' names."
   },
   "settingsLaunchNoWord": "This folder's name gives no word: {path}",
   "@settingsLaunchNoWord": {
@@ -8336,6 +8403,35 @@
   "@trackerTagsAdd": {
     "description": "The word that opens the field of a tracker task's tags in the task's tab, when the task has none."
   },
+  "trackerFieldProblem": "{problem, select, not_a_date{not a date} not_an_option{not in the list} repeated{named twice} too_long{longer than 200 characters} not_one_line{not one line} other{does not do}}",
+  "@trackerFieldProblem": {
+    "description": "Why the value of a field of a tracker task's type does not do for the field (task 425), after the value as written, in the task's card and tab: the field's file changed, or a hand wrote the header.",
+    "placeholders": {
+      "problem": {"type": "String"}
+    }
+  },
+  "trackerFieldAdd": "Add: {name}",
+  "@trackerFieldAdd": {
+    "description": "Tip of an empty field of a tracker task's type on the bar of the task's tab (task 425), its sign and a plus: a press gives it a value. name is the field's name as the type's file writes it.",
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "trackerFieldDateClear": "Remove the date",
+  "@trackerFieldDateClear": {
+    "description": "Item under the calendar of a date field of a tracker task in the task's tab (task 425): takes the field's day away."
+  },
+  "trackerFieldNone": "None",
+  "@trackerFieldNone": {
+    "description": "Item of the menu of a field of one choice of a tracker task in the task's tab (task 425): no option chosen, the value taken away."
+  },
+  "trackerDatePeriod": "{period, select, before{Earlier} today{Today} week{In the next 7 days} later{Later} none{No date} other{?}}",
+  "@trackerDatePeriod": {
+    "description": "A period of the days of a date field of a tracker task's type (task 425), an item of the field's group in the funnel of a block of the tracker, which an untick hides: before today, today, from tomorrow to today and seven, after that, and no day of the field.",
+    "placeholders": {
+      "period": {"type": "String"}
+    }
+  },
   "trackerFolderHint": "folder name",
   "trackerRoutineKeyHint": "key, such as check-mail",
   "@trackerRoutineKeyHint": {"description": "The hint in the field of a new routine's key, where a task's form has its folder's name (task 426): the key is its address, written @check-mail, and its folder's name."},
@@ -9621,6 +9717,18 @@
       "name": {"type": "String"}
     }
   },
+  "trackerRefusedBadField": "The task's type has no such field: its type or the type's file has changed. Look at the task again.",
+  "@trackerRefusedBadField": {
+    "description": "Said under a field of a task's tab when the helper finds no such field in the task's type, tracker_bad_field (task 425)."
+  },
+  "trackerRefusedBadFieldValue": "The field does not take this value: the type's file may have changed. Look at the task again and choose anew.",
+  "@trackerRefusedBadFieldValue": {
+    "description": "Said under a field of a task's tab when the helper does not take the value, tracker_bad_field_value (task 425)."
+  },
+  "trackerRefusedFieldChanged": "The field was changed meanwhile, and the change did not go through. Look at its value now and repeat it if you still need to.",
+  "@trackerRefusedFieldChanged": {
+    "description": "Said under a field of a task's tab when the value the window showed is no longer the task's, tracker_field_changed (task 425)."
+  },
   "trackerWaitRefused": "{reason, select, closed{Task {task} is closed already: nothing to wait for. Take it off the list.} missing{This tracker has no task {task}. Check the number.} itself{A task cannot wait on itself. Take {task} off the list.} other{{task} is an epic, a release or a routine, and only a plain task can be waited on. Name another number.}}",
   "@trackerWaitRefused": {
     "description": "Said under the list of tasks to wait on, when {task} of it cannot be: it is closed, the tracker has none, it is the task itself, or it is no plain task (task 361).",
@@ -10701,6 +10809,23 @@
     "placeholders": {
       "name": {"type": "String"},
       "title": {"type": "String"}
+    }
+  },
+  "trackerNoteFieldSet": "session {name} set field «{key}» to {value}",
+  "@trackerNoteFieldSet": {
+    "description": "A service entry of a task's feed (note field day set by <session>: 2026-12-24 in the file, task 425): the session named {name} gave the field of the task's type whose key is {key} (\"day\") the value {value}, as the task's file keeps it.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "key": {"type": "String"},
+      "value": {"type": "String"}
+    }
+  },
+  "trackerNoteFieldRemoved": "session {name} cleared field «{key}»",
+  "@trackerNoteFieldRemoved": {
+    "description": "A service entry of a task's feed (note field day removed by <session> in the file, task 425): the session named {name} took the value of the field whose key is {key} (\"day\") away.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "key": {"type": "String"}
     }
   },
   "trackerNoteMovedInto": "session {name} moved the task into epic {epic}",

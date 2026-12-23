@@ -1440,7 +1440,7 @@ final class MCPServerTests: XCTestCase {
             .string("judge_brief"),
             .string("start_review"), .string("fates"), .string("finding"),
             .string("add_release"), .string("release_moves"), .string("composition"),
-            .string("routine_key"), .string("release_sets"),
+            .string("routine_key"), .string("release_sets"), .string("type_fields"),
         ]))
     }
 
@@ -1490,6 +1490,78 @@ final class MCPServerTests: XCTestCase {
 
             let release = try await resultOf(server.handle(call(4, "describe_tracker", ["release": .number(7)])))
             XCTAssertEqual(text(of: release).contains("add: true"), known)
+        }
+    }
+
+    /// A caller of [caller] whose helper names every group, the eighth of
+    /// task 425 too when [typeFields].
+    private func typeFieldsCaller(_ caller: JSONValue, typeFields: Bool) -> JSONValue {
+        guard case var .object(fields) = briefingCaller(caller), case let .array(named)? = fields["tracker_fields"]
+        else { return caller }
+        let groups = TrackerFields.judges + TrackerFields.reviews + TrackerFields.releases + TrackerFields.routines
+            + TrackerFields.releaseSets + (typeFields ? TrackerFields.typeFields : [])
+        fields["tracker_fields"] = .array(named + groups.map(JSONValue.string))
+        return .object(fields)
+    }
+
+    /// The eighth group (task 425): set_fields and fields of add_task are
+    /// listed only to a session whose helper names them.
+    func testSetFieldsShowsOnlyWithTypeFields() async throws {
+        for known in [false, true] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", typeFieldsCaller(ownCaller, typeFields: known))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let result = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+            XCTAssertEqual(tools.contains { $0["name"] as? String == "set_fields" }, known)
+            let add = try XCTUnwrap(tools.first { $0["name"] as? String == "add_task" })
+            let properties = try XCTUnwrap((add["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+            XCTAssertEqual(properties["fields"] != nil, known)
+            XCTAssertNotNil(properties["schedule"], "the rest of add_task stays")
+        }
+    }
+
+    /// A model may still send fields an older schema never showed it: to a
+    /// helper that does not name the group they are dropped.
+    func testAddTaskFieldsDroppedWithoutTypeFields() async throws {
+        for known in [false, true] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", typeFieldsCaller(ownCaller, typeFields: known))
+            helper.answer("add_task", .object(["number": .number(3)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let values: JSONValue = .object(["day": .string("2026-12-24")])
+            _ = try await resultOf(
+                server.handle(call(3, "add_task", ["title": .string("Post"), "fields": values])))
+            XCTAssertEqual(helper.asked.last?.arguments["fields"], known ? values : nil)
+            XCTAssertEqual(helper.asked.last?.arguments["title"], .string("Post"))
+        }
+    }
+
+    /// set_fields to a helper that knows no such route is refused before it
+    /// is asked, and goes to one that does.
+    func testSetFieldsCallWithoutTheGroupIsRefused() async throws {
+        for known in [false, true] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", typeFieldsCaller(ownCaller, typeFields: known))
+            helper.answer("set_fields", .object(["number": .number(4), "changed": .bool(true)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let asked = helper.asked.count
+            let result = try await resultOf(
+                server.handle(
+                    call(3, "set_fields", ["task": .number(4), "fields": .object(["day": .string("2026-12-24")])])))
+            XCTAssertEqual(result["isError"] as? Bool == true, !known)
+            if known {
+                XCTAssertEqual(helper.asked.last?.route, "set_fields")
+            } else {
+                XCTAssertTrue(text(of: result).contains("tracker_fields_unsupported"), text(of: result))
+                XCTAssertEqual(helper.asked.count, asked)
+            }
         }
     }
 

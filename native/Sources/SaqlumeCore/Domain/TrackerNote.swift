@@ -133,6 +133,9 @@ enum TrackerNote: Equatable, Sendable {
 
     // Its request, its files, its place.
     case requestEdited(by: String, reason: String, from: String, to: String)
+    /// A session's edit of field [key] of a task (task 425): [value] as the
+    /// header stores it, nil taken away. Neither a step nor a call.
+    case fieldSet(key: String, by: String, value: String?)
     case file(String, by: String)
     /// [by] nil is the owner; a release's title is its version.
     case title(String, by: String?)
@@ -187,7 +190,7 @@ enum TrackerNote: Equatable, Sendable {
         case judgeBriefGiven, resultWithoutJudgeBrief, handedWithoutJudgeBrief
         case reviewGoes, reviewOut, reviewWaits, reviewStopped, reviewAsked
         case offer, offerDecided, offerDecidedOnWord, offerNotDecided, question, questionEnded, edit, editEnded
-        case requestEdited, file, title, movedInto, movedOut, movedBetween, oldNameTaken
+        case requestEdited, fieldSet, file, title, movedInto, movedOut, movedBetween, oldNameTaken
         case nextRelease, nextTakenOff, nextStarted, releaseGathered, releaseChosen, releaseLeft
         case releaseTaskIn, releaseTaskOut
         case handingStale, acceptanceWithdrawn
@@ -263,6 +266,7 @@ enum TrackerNote: Equatable, Sendable {
         case .edit: .edit
         case .editEnded: .editEnded
         case .requestEdited: .requestEdited
+        case .fieldSet: .fieldSet
         case .file: .file
         case .title: .title
         case .movedInto: .movedInto
@@ -386,6 +390,8 @@ enum TrackerNote: Equatable, Sendable {
         case let .editEnded(outcome): RoutineEdits.endNote(outcome)
         case let .requestEdited(by, reason, old, new):
             TrackerDesk.requestEditNote(by: by, reason: reason, from: old, to: new)
+        case let .fieldSet(key, by, value):
+            value.map { "field \(key) set by \(by): \($0)" } ?? "field \(key) removed by \(by)"
         case let .file(name, by): "file \(name) by \(by)"
         case let .title(title, by): "title \(title) by \(by ?? "owner")"
         case let .movedInto(epic, by): "moved into epic \(epic) by \(by)"

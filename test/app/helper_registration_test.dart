@@ -9,6 +9,7 @@ import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/core/platform/linux_host.dart';
 import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/core/platform/window_memory_file.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
 
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
@@ -36,6 +37,7 @@ void main() {
       ..reply('mainAppLoginStatus', 'not_registered')
       ..reply('registerHelper', 'enabled')
       ..reply('unregisterHelper', 'not_registered')
+      ..reply('withdrawHelper', 'withdrawn')
       ..reply('setMenuWords', null);
   });
 
@@ -158,8 +160,12 @@ void main() {
     late Directory home;
     late List<List<String>> ran;
     late String windowSaid;
+    late Map<String, Object?> installSaid;
+    Map<String, Object?>? statusSaid;
 
     setUp(() {
+      installSaid = {'result': 'installed'};
+      statusSaid = null;
       home = Directory.systemTemp.createTempSync('linux-registration');
       ran = [];
       windowSaid = '${home.path}/bundle/saqlume';
@@ -188,8 +194,10 @@ void main() {
         run: (program, arguments) async {
           ran.add([program.split('/').last, ...arguments]);
           final out = switch (arguments.first) {
-            'status' => jsonEncode({'state': 'running', 'window': windowSaid}),
-            'install' => jsonEncode({'result': 'installed'}),
+            'status' => jsonEncode(
+              statusSaid ?? {'state': 'running', 'window': windowSaid},
+            ),
+            'install' => jsonEncode(installSaid),
             _ => jsonEncode({'result': 'uninstalled'}),
           };
           return ProcessResult(1, 0, out, '');
@@ -200,6 +208,32 @@ void main() {
     tearDown(() {
       NativeControl.linux = null;
       home.deleteSync(recursive: true);
+    });
+
+    /// The owner's `unregister`, kept over the window's starts: neither a
+    /// window of another build nor anything else installs it (task 430).
+    test('a service taken off is not installed by another window', () async {
+      statusSaid = {'state': 'unregistered', 'window': '/elsewhere/saqlume'};
+      final controller = makeController();
+      await controller.start();
+      await pumpEventQueue();
+      await untilRegistered(controller);
+
+      expect(controller.helperRegistration, NativeServiceStatus.withdrawn);
+      expect(controller.helperHeldOff, isTrue);
+      expect(ran.map((command) => command[1]), isNot(contains('install')));
+    });
+
+    /// A status systemd did not give is not another window's helper, and
+    /// installs nothing over the owner's taking it off (task 430).
+    test('a status systemd did not give installs nothing', () async {
+      statusSaid = {'state': 'unknown', 'reason': 'systemctl_show_failed'};
+      final controller = makeController();
+      await controller.start();
+      await pumpEventQueue();
+      await untilRegistered(controller);
+
+      expect(ran.map((command) => command[1]), isNot(contains('install')));
     });
 
     /// `uninstall` takes the hooks, the Telegram token and the MCP entry
@@ -227,6 +261,40 @@ void main() {
         );
       },
     );
+
+    /// Task 429: the program's own sentence is English for the log; the owner
+    /// is told what to do, under «Зарегистрировать helper» and the removal.
+    test('an install that failed is said in the owner\'s words', () async {
+      installSaid = {'result': 'failed', 'reason': 'no_answer'};
+      final controller = makeController();
+      await controller.start();
+      await pumpEventQueue();
+
+      await controller.registerHelper();
+
+      expect(
+        controller.operationError,
+        lookupAppLocalizations(controller.resolvedLocale)
+            .failureHelperInstallFailed('no_answer'),
+      );
+    });
+
+    /// A bundle without the helper registers nothing: the removal says so at
+    /// once rather than wait and advise registering again (review of task
+    /// 429, finding 1).
+    test('a bundle without the helper is said to have none', () async {
+      final controller = makeController();
+      await controller.start();
+      await pumpEventQueue();
+      File('${home.path}/bundle/lib/saqlume-helper').deleteSync();
+
+      expect(await controller.registerHelperToUninstall(), isFalse);
+      expect(
+        controller.operationError,
+        lookupAppLocalizations(controller.resolvedLocale).failureHelperMissing,
+      );
+      expect(ran.map((command) => command[1]), isNot(contains('install')));
+    });
 
     /// The helper was installed by a window built elsewhere: it would refuse
     /// this window's commands, so this window installs it again.
@@ -471,4 +539,249 @@ void main() {
       expect(controller.operationError, isNotNull);
     },
   );
+
+  /// Task 429: a command that finds no helper says why, by the registration.
+  /// «Повтори через несколько секунд» is right for a connection that went and
+  /// wrong for a helper the owner took off: nothing brings that one back but
+  /// «Зарегистрировать helper».
+  /// «Unregister helper» keeps the helper off over the window's starts,
+  /// until the owner registers it (task 430).
+  group('taken off by the owner', () {
+    test('a helper taken off is not registered at launch', () async {
+      host.reply('helperStatus', 'withdrawn');
+      final controller = makeController(appVersion: '0.2.0');
+
+      await controller.start();
+      await pumpEventQueue();
+      await untilRegistered(controller);
+
+      expect(controller.helperHeldOff, isTrue);
+      expect(methods(), isNot(contains('registerHelper')));
+      expect(methods(), isNot(contains('unregisterHelper')));
+    });
+
+    test('«Unregister helper» takes it off for good', () async {
+      final controller = makeController();
+      await controller.start();
+      await pumpEventQueue();
+
+      expect(await controller.unregisterHelper(), isTrue);
+
+      expect(methods(), contains('withdrawHelper'));
+      expect(methods(), isNot(contains('unregisterHelper')));
+      expect(controller.helperRegistration, NativeServiceStatus.withdrawn);
+      expect(controller.helperHeldOff, isTrue);
+    });
+
+    /// Taken off with its rows on the screen: the silence is the owner's,
+    /// and the window does not call it a fault (design, finding 7).
+    test('the silence of a helper taken off is no fault', () async {
+      final controller = makeController();
+      await controller.start();
+      await pumpEventQueue();
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+
+      await controller.unregisterHelper();
+      await helper.breakConnection();
+      await pumpEventQueue();
+
+      expect(controller.snapshot, isNotNull);
+      expect(controller.isStale, isFalse);
+      expect(controller.helperSilence, isNull);
+    });
+
+    /// On the Mac the cycle turns the registration over before the helper
+    /// is up: the notice holds while it runs and after it failed, and goes
+    /// once the helper answers (design, finding 5).
+    test('it holds while a registration from there runs', () async {
+      host.reply('helperStatus', 'withdrawn');
+      final controller = makeController();
+      helper.acceptsConnections = false;
+      await controller.start();
+      await pumpEventQueue();
+
+      host.hold('registerHelper');
+      final registering = controller.registerHelper();
+      await pumpEventQueue();
+      expect(controller.isRegisteringHelper, isTrue);
+      expect(controller.helperHeldOff, isTrue);
+
+      // The system says so from the registration on, as the host does.
+      host.reply('helperStatus', 'enabled');
+      host.letGo('registerHelper');
+      await registering;
+      expect(controller.operationError, isNotNull, reason: 'no helper came');
+      expect(controller.helperRegistration, NativeServiceStatus.enabled);
+      expect(controller.helperHeldOff, isTrue);
+
+      helper
+        ..acceptsConnections = true
+        ..allowReconnect();
+      for (var i = 0; i < 200 && !controller.isConnected; i += 1) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(controller.isConnected, isTrue);
+      expect(controller.helperHeldOff, isFalse);
+    });
+
+    /// Login Items: macOS holds the helper, its own notice says so, and
+    /// «Register» cannot help (round 2, finding 3).
+    test('Login Items end it', () async {
+      host.reply('helperStatus', 'withdrawn');
+      final controller = makeController();
+      await controller.start();
+      await pumpEventQueue();
+
+      host.reply('registerHelper', 'requires_approval');
+      await controller.registerHelper();
+
+      expect(
+        controller.helperRegistration,
+        NativeServiceStatus.requiresApproval,
+      );
+      expect(controller.helperHeldOff, isFalse);
+    });
+
+    /// Before the registration is read the window does not know which to
+    /// say, and says no waiting (round 2, finding 4).
+    test('the registration is unread until it is asked', () async {
+      host.hold('helperStatus');
+      final controller = makeController();
+      final starting = controller.start();
+      await pumpEventQueue();
+      expect(controller.registrationUnread, isTrue);
+
+      host.letGo('helperStatus');
+      await starting;
+      await pumpEventQueue();
+      expect(controller.registrationUnread, isFalse);
+    });
+  });
+
+  group('a command with no helper', () {
+    Future<AppController> connected({Duration? deadline}) async {
+      final controller = deadline == null
+          ? makeController()
+          : makeController(deadline: deadline);
+      await controller.start();
+      await pumpEventQueue();
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      expect(controller.isConnected, isTrue);
+      return controller;
+    }
+
+    Future<String?> refusedCommand(AppController controller) async {
+      expect(await controller.prepareUninstall(), isNull);
+      return controller.operationError;
+    }
+
+    AppLocalizations words(AppController controller) =>
+        lookupAppLocalizations(controller.resolvedLocale);
+
+    test('says the helper is taken off after «Снять регистрацию»', () async {
+      final controller = await connected();
+
+      // The system says so from now on, as it does after the button.
+      host.reply('helperStatus', 'not_registered');
+      await controller.unregisterHelper();
+      await helper.breakConnection();
+      await pumpEventQueue();
+
+      expect(
+        await refusedCommand(controller),
+        words(controller).failureHelperWithdrawn,
+      );
+    });
+
+    test('keeps «repeat in a few seconds» while it is registered', () async {
+      final controller = await connected();
+
+      await helper.breakConnection();
+      await pumpEventQueue();
+
+      expect(
+        await refusedCommand(controller),
+        words(controller).failureHelperDisconnected,
+      );
+    });
+
+    for (final (status, said) in [
+      (
+        'requires_approval',
+        (AppLocalizations w) => w.failureHelperAwaitsApproval,
+      ),
+      ('not_found', (AppLocalizations w) => w.failureHelperMissing),
+      ('unknown_status', (AppLocalizations w) => w.failureHelperUnreadable),
+    ]) {
+      test('says what a registration «$status» asks for', () async {
+        final controller = await connected();
+        host.reply('helperStatus', status);
+        await controller.refreshRegistrations();
+
+        await helper.breakConnection();
+        await pumpEventQueue();
+
+        expect(await refusedCommand(controller), said(words(controller)));
+      });
+    }
+
+    test('registering for the removal answers once the helper is up', () async {
+      final controller = await connected();
+      // The system says so from now on, as it does after the button.
+      host.reply('helperStatus', 'not_registered');
+      await controller.unregisterHelper();
+      await helper.breakConnection();
+      await pumpEventQueue();
+      host.hold('registerHelper');
+
+      final registering = controller.registerHelperToUninstall();
+      for (var i = 0; i < 50 && !methods().contains('registerHelper'); i++) {
+        await pumpEventQueue();
+      }
+      // While the cycle runs a refusal is the old one: the helper is coming.
+      expect(
+        await refusedCommand(controller),
+        words(controller).failureHelperDisconnected,
+      );
+      helper.acceptsConnections = true;
+      helper.allowReconnect();
+      host.letGo('registerHelper');
+
+      expect(await registering, isTrue);
+      expect(controller.isConnected, isTrue);
+    });
+
+    test('registering for the removal stops at Login Items', () async {
+      final controller = await connected();
+      // The system says so from now on, as it does after the button.
+      host.reply('helperStatus', 'not_registered');
+      await controller.unregisterHelper();
+      await helper.breakConnection();
+      await pumpEventQueue();
+      host.reply('registerHelper', 'requires_approval');
+
+      expect(await controller.registerHelperToUninstall(), isFalse);
+      expect(
+        controller.operationError,
+        words(controller).failureHelperAwaitsApproval,
+      );
+    });
+
+    test('registering for the removal stops when no helper starts', () async {
+      final controller = await connected();
+      // The system says so from now on, as it does after the button.
+      host.reply('helperStatus', 'not_registered');
+      await controller.unregisterHelper();
+      await helper.breakConnection();
+      await pumpEventQueue();
+
+      expect(await controller.registerHelperToUninstall(), isFalse);
+      expect(
+        controller.operationError,
+        words(controller).failureHelperDidNotStart,
+      );
+    });
+  });
 }

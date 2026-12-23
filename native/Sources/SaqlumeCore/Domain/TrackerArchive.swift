@@ -55,6 +55,11 @@ struct TrackerArchiveRow: Equatable, Sendable {
     /// 82, as the rest below).
     var type: TrackerTaskType? = nil
     var tags: [String] = []
+    /// The task's field lines as its header had them at the close
+    /// (`TrackerDocument.fields`, task 425), raw: the window and a
+    /// session's search judge them by the type. Written after `tags`, its
+    /// keys in the order of the alphabet, and left out when empty.
+    var fields: [String: String] = [:]
     /// The stages of the cycle the item went by; empty for one that goes by
     /// none, nil for a row from before task 82 the fill has not reached, or
     /// one archived where no workflow was known (a folder closed by hand).
@@ -239,6 +244,11 @@ struct TrackerArchive: Equatable, Sendable {
             guard let list = strings(value) else { return nil }
             row[keyPath: path] = list
         }
+        // Task 425's: one of another shape reads as none, a value that is no
+        // string is passed over.
+        if let fields = object["fields"] as? [String: Any] {
+            row.fields = fields.compactMapValues { $0 as? String }
+        }
         if let value = object["cycle"] {
             guard let list = value as? [Any] else { return nil }
             var stages: [TrackerArchiveStage] = []
@@ -315,6 +325,10 @@ struct TrackerArchive: Equatable, Sendable {
             text += ",\"commit\":\(Self.quoted(row.commit))"
             if let type = row.type { text += ",\"type\":\(Self.quoted(type.rawValue))" }
             if !row.tags.isEmpty { text += ",\"tags\":\(Self.list(row.tags))" }
+            if !row.fields.isEmpty {
+                let pairs = row.fields.keys.sorted().map { "\(Self.quoted($0)):\(Self.quoted(row.fields[$0]!))" }
+                text += ",\"fields\":{\(pairs.joined(separator: ","))}"
+            }
             if let cycle = row.cycle {
                 let stages = cycle.map {
                     "{\"id\":\(Self.quoted($0.id)),\"name\":\(Self.quoted($0.name)),\"gate\":\($0.gate),"

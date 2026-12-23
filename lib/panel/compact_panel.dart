@@ -1632,6 +1632,8 @@ class _CompactPanelState extends State<CompactPanel>
   Widget _blocks(BuildContext context) => AppSelector(
     select: (controller) => (
       waiting: controller.snapshot == null,
+      heldOff: controller.helperHeldOff,
+      unread: controller.registrationUnread,
       stale: controller.isStale,
       silence: controller.helperSilence,
       heard: controller.helperLastHeard,
@@ -1673,6 +1675,8 @@ class _CompactPanelState extends State<CompactPanel>
           Expanded(
             child: PanelIsWaiting(
               waiting: side.waiting,
+              heldOff: side.heldOff,
+              unread: side.unread,
               // Source Control and To Do are about the project of the
               // console in the centre, and their blocks leave its name to
               // the console, as the Project's panel beside it did: see

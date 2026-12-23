@@ -18,19 +18,25 @@ struct SQLiteRateLimitStore: Sendable {
             """
             INSERT INTO rate_limits (
                 account_slot, five_hour_percent, five_hour_resets_at,
-                seven_day_percent, seven_day_resets_at, received_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                seven_day_percent, seven_day_resets_at, received_at, checked_at, polled
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(account_slot) DO UPDATE SET
                 five_hour_percent = excluded.five_hour_percent,
                 five_hour_resets_at = excluded.five_hour_resets_at,
                 seven_day_percent = excluded.seven_day_percent,
                 seven_day_resets_at = excluded.seven_day_resets_at,
-                received_at = excluded.received_at
+                received_at = excluded.received_at,
+                checked_at = excluded.checked_at,
+                polled = excluded.polled
             """,
             parameters: [.text(Self.key(entry.accountSlot))]
                 + Self.columns(entry.windows[.fiveHour])
                 + Self.columns(entry.windows[.sevenDay])
-                + [.double(entry.receivedAt.timeIntervalSince1970)]
+                + [
+                    .double(entry.receivedAt.timeIntervalSince1970),
+                    .double(entry.checkedAt.timeIntervalSince1970),
+                    try Self.polled(entry.polled),
+                ]
         )
     }
 
@@ -39,7 +45,7 @@ struct SQLiteRateLimitStore: Sendable {
         let rows = try await connection.rows(
             """
             SELECT account_slot, five_hour_percent, five_hour_resets_at,
-                   seven_day_percent, seven_day_resets_at, received_at
+                   seven_day_percent, seven_day_resets_at, received_at, checked_at, polled
             FROM rate_limits
             ORDER BY account_slot
             """
@@ -53,7 +59,9 @@ struct SQLiteRateLimitStore: Sendable {
             return LoginRateLimits(
                 accountSlot: key.isEmpty ? nil : key,
                 windows: windows,
-                receivedAt: Date(timeIntervalSince1970: received)
+                receivedAt: Date(timeIntervalSince1970: received),
+                checkedAt: Self.number(row["checked_at"]).map(Date.init(timeIntervalSince1970:)),
+                polled: Self.polled(row["polled"])
             )
         }
     }
@@ -64,20 +72,43 @@ struct SQLiteRateLimitStore: Sendable {
         accountSlot ?? ""
     }
 
-    /// The percentage and the reset in whole seconds, or two nulls for a
-    /// window there is none of. The route takes a reset only in whole
-    /// seconds; one that is not a number of them is no window to keep.
+    /// What the last poll said, as JSON; what cannot be read is left out, as
+    /// the next poll says it again.
+    private static func polled(_ polled: PolledLimits?) throws -> SQLiteValue {
+        guard let polled else { return .null }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .secondsSince1970
+        return .text(String(decoding: try encoder.encode(polled), as: UTF8.self))
+    }
+
+    private static func polled(_ value: SQLiteValue?) -> PolledLimits? {
+        guard case let .text(json)? = value else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return try? decoder.decode(PolledLimits.self, from: Data(json.utf8))
+    }
+
+    /// The percentage and the reset in whole seconds, two nulls for a window
+    /// there is none of, and a null reset for one not begun yet. The route
+    /// takes a reset only in whole seconds; one that is not a number of them
+    /// is no window to keep.
     private static func columns(_ window: RateLimitWindow?) -> [SQLiteValue] {
-        guard let window,
-              let seconds = Int64(exactly: window.resetsAt.timeIntervalSince1970.rounded()) else {
+        guard let window else { return [.null, .null] }
+        guard let resetsAt = window.resetsAt else { return [.double(window.usedPercentage), .null] }
+        guard let seconds = Int64(exactly: resetsAt.timeIntervalSince1970.rounded()) else {
             return [.null, .null]
         }
         return [.double(window.usedPercentage), .int(seconds)]
     }
 
-    /// A window only when both halves are there.
+    /// A window when its percentage is there; without a reset it has not
+    /// begun.
     private static func window(_ percent: SQLiteValue?, _ resetsAt: SQLiteValue?) -> RateLimitWindow? {
-        guard let percent = number(percent), case let .int(seconds)? = resetsAt else { return nil }
+        guard let percent = number(percent) else { return nil }
+        guard case let .int(seconds)? = resetsAt else {
+            return RateLimitWindow(usedPercentage: percent, resetsAt: nil)
+        }
         return RateLimitWindow(usedPercentage: percent, resetsAt: Date(timeIntervalSince1970: Double(seconds)))
     }
 

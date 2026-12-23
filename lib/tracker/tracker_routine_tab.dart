@@ -314,10 +314,8 @@ class TrackerRoutineBar extends StatelessWidget {
           ),
         ),
     ];
-    return Wrap(
+    return TrackerBarWrap(
       key: const ValueKey('tracker-periodic-bar'),
-      runSpacing: 2,
-      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         ...properties,
         if (actions.isNotEmpty) ...[

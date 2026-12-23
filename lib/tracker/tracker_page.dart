@@ -1041,6 +1041,10 @@ final _oldNameTaken = RegExp(
   r'link to the new folder was left there\.$',
 );
 final _titled = RegExp(r'^title (.+) by (.+?)$');
+// A session's edit of a field of the task's type (task 425): the key is the
+// type file's, by the rule of a stage's, the value as the header keeps it.
+final _fieldSet = RegExp(r'^field ([a-z0-9][a-z0-9-]*) set by (.+?): (.+)$');
+final _fieldRemoved = RegExp(r'^field ([a-z0-9][a-z0-9-]*) removed by (.+)$');
 final _nextTakenOff = RegExp(r'^next taken off: #(\d+) is next$');
 // By saqlume, the owner or a session (task 419).
 final _intoRelease = RegExp(r'^release (\d+) by (.+)$');
@@ -1070,6 +1074,12 @@ String? _placeNoted(
   }
   if (_oldNameTaken.firstMatch(said) case final m?) {
     return words.trackerNoteOldNameTaken(m[1]!, m[2]!);
+  }
+  if (_fieldSet.firstMatch(said) case final m?) {
+    return words.trackerNoteFieldSet(m[2]!, m[1]!, m[3]!);
+  }
+  if (_fieldRemoved.firstMatch(said) case final m?) {
+    return words.trackerNoteFieldRemoved(m[2]!, m[1]!);
   }
   if (said == 'next by saqlume') return words.trackerNoteNextRelease;
   if (said == 'next taken off: started') return words.trackerNoteNextStarted;

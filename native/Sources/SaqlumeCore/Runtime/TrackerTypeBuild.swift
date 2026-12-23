@@ -20,6 +20,10 @@ struct TrackerTypeChoice: Equatable, Sendable {
     /// The type's cycle with its variant (`variant(for: key)`) taken.
     let cycle: TrackerCycle?
     let intro: String
+    /// The fields the type declares as built (task 425): its base's with
+    /// its own over them, held to a type's limits; none for a type that
+    /// does not apply.
+    let fields: [TrackerTypeField]
     let origin: TrackerWorkflowOrigin?
     let problem: String?
     let offered: Bool
@@ -344,6 +348,7 @@ private final class Outcome {
     let signAt: SignAt?
     let colour: String
     let intro: String
+    let fields: [TrackerTypeField]
     let origin: TrackerWorkflowOrigin?
     let problem: String?
     let depth: Int
@@ -361,9 +366,9 @@ private final class Outcome {
 
     init(
         key: TrackerTypeKey, composed: TrackerCycle?, name: String, sign: TrackerTypeSign?, signAt: SignAt?,
-        colour: String, intro: String, origin: TrackerWorkflowOrigin?, problem: String?, depth: Int,
-        missing: Bool = false, path: String?, under: Outcome? = nil, addition: Bool = false, typeFile: Bool = false,
-        bare: Bare? = nil
+        colour: String, intro: String, fields: [TrackerTypeField] = [], origin: TrackerWorkflowOrigin?,
+        problem: String?, depth: Int, missing: Bool = false, path: String?, under: Outcome? = nil,
+        addition: Bool = false, typeFile: Bool = false, bare: Bare? = nil
     ) {
         self.key = key
         self.composed = composed
@@ -372,6 +377,7 @@ private final class Outcome {
         self.signAt = signAt
         self.colour = colour
         self.intro = intro
+        self.fields = fields
         self.origin = origin
         self.problem = problem
         self.depth = depth
@@ -567,7 +573,7 @@ private final class Builder {
         /// The outcome of [cycle], the project's writes made the owner's.
         func applying(
             _ cycle: TrackerCycle, name: String, sign: TrackerTypeSign?, signAt: SignAt?, colour: String,
-            intro: String, depth: Int, under: Outcome?, bare: Bare
+            intro: String, fields: [TrackerTypeField] = [], depth: Int, under: Outcome?, bare: Bare
         ) -> Outcome {
             var cycle = cycle
             if candidate.origin == .project {
@@ -590,15 +596,28 @@ private final class Builder {
             }
             return Outcome(
                 key: key, composed: cycle, name: name, sign: sign, signAt: signAt, colour: colour, intro: intro,
-                origin: candidate.origin, problem: nil, depth: depth, path: path, under: under, addition: addition,
-                typeFile: typeFile, bare: bare)
+                fields: fields, origin: candidate.origin, problem: nil, depth: depth, path: path, under: under,
+                addition: addition, typeFile: typeFile, bare: bare)
+        }
+        /// The fields of the file, [own] and [drops] over [base], held to a
+        /// type's limits: a field of its own warns at its line, one of the
+        /// base at the file's mark [markLine] (task 425).
+        func fields(
+            over base: [TrackerTypeField], own: [TrackerTypeField], drops: [TrackerTypeFieldDrop], markLine: Int
+        ) -> [TrackerTypeField] {
+            let composed = TrackerTypeField.composed(base: base, own: own, drops: drops) { line, message in
+                warn(path, line, message)
+            }
+            return TrackerTypeField.limited(composed) { field, message in
+                warn(path, own.contains(field) ? field.line : markLine, message)
+            }
         }
         /// [overlay] over [base], or the file passed over when it does not
         /// compose. [cycle] is the base's cycle it lies over: the same type's
         /// below as composed, another type's as it applies, with its variant.
         func over(
             _ base: Outcome, cycle baseCycle: TrackerCycle?, _ overlay: TrackerWorkflowOverlay,
-            header: TrackerTypeHeader?, intro: String, depth: Int
+            header: TrackerTypeHeader?, intro: String, file: TrackerTypeFile?, depth: Int
         ) -> Outcome {
             // An addition of a heading alone leaves its base's cycle as it
             // is, the lines of its stages too: the bug of the standard is the
@@ -626,15 +645,21 @@ private final class Builder {
                     ?? base.colour
                 return applying(
                     cycle, name: header?.name ?? base.name, sign: sign, signAt: signAt, colour: colour,
-                    intro: Self.joined(base.intro, intro), depth: depth, under: base,
+                    intro: Self.joined(base.intro, intro),
+                    fields: fields(
+                        over: base.fields, own: file?.fields ?? [], drops: file?.fieldDrops ?? [],
+                        markLine: file?.markLine ?? 1),
+                    depth: depth, under: base,
                     bare: Bare(sign: base.sign, signAt: base.signAt, colour: base.colour, of: header))
             }
         }
         /// [overlay] over the same type a level below, or the type not
         /// applying when that is not there or does not apply.
         func overBelow(
-            _ overlay: TrackerWorkflowOverlay, header: TrackerTypeHeader?, intro: String, markLine: Int = 1
+            _ overlay: TrackerWorkflowOverlay, header: TrackerTypeHeader?, intro: String,
+            file: TrackerTypeFile? = nil
         ) -> Outcome {
+            let markLine = file?.markLine ?? 1
             let base = at(key, lower)
             guard base.composed != nil else {
                 let why =
@@ -643,7 +668,8 @@ private final class Builder {
                     : "The type \(key) lies over the same type below, which does not apply."
                 return unbased(TrackerWorkflowIssue(line: markLine, message: why), header: header)
             }
-            return over(base, cycle: base.composed, overlay, header: header, intro: intro, depth: base.depth)
+            return over(
+                base, cycle: base.composed, overlay, header: header, intro: intro, file: file, depth: base.depth)
         }
 
         switch candidate.unit {
@@ -678,7 +704,9 @@ private final class Builder {
                 return applying(
                     cycle, name: header.name ?? key.rawValue, sign: header.sign,
                     signAt: SignAt(header, in: path, folder: iconFolder),
-                    colour: header.colour ?? TrackerTypeColours.fallback, intro: file.intro, depth: 1, under: nil,
+                    colour: header.colour ?? TrackerTypeColours.fallback, intro: file.intro,
+                    fields: fields(over: [], own: file.fields, drops: file.fieldDrops, markLine: file.markLine),
+                    depth: 1, under: nil,
                     bare: Bare(sign: nil, signAt: nil, colour: TrackerTypeColours.fallback, of: header))
             case (.type(let other), .overlay(let overlay)) where other != key:
                 // The problem points at the mark.
@@ -713,9 +741,9 @@ private final class Builder {
                 // as in the one task cycle of before, and so the bug over it
                 // keeps what every type but the feature had.
                 let cycle = other == .feature ? base.composed : base.composed?.variant(for: other)
-                return over(base, cycle: cycle, overlay, header: header, intro: file.intro, depth: depth)
+                return over(base, cycle: cycle, overlay, header: header, intro: file.intro, file: file, depth: depth)
             case (_, .overlay(let overlay)):
-                return overBelow(overlay, header: header, intro: file.intro, markLine: file.markLine)
+                return overBelow(overlay, header: header, intro: file.intro, file: file)
             case (_, .full):
                 // A file read with a base is an addition: not met.
                 return passOver(TrackerWorkflowIssue(line: 1, message: "The type's file does not read."))
@@ -860,7 +888,7 @@ private final class Builder {
             }
             return TrackerTypeChoice(
                 key: key, name: outcome.name, sign: own.sign, icon: own.icon, colour: outcome.colour, cycle: cycle,
-                intro: outcome.intro, origin: outcome.origin, problem: broken[key] ?? outcome.problem,
+                intro: outcome.intro, fields: cycle == nil ? [] : outcome.fields, origin: outcome.origin, problem: broken[key] ?? outcome.problem,
                 offered: cycle != nil && offered.contains(key), chain: cycle == nil ? [] : outcome.chain,
                 refusedIcon: own.refused, inherited: inherited, ownTags: ownTags)
         }

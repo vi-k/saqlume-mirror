@@ -7,6 +7,8 @@ import 'package:saqlume/app/formatting.dart' show formatTimeNear;
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/core/model/agent_session.dart' show AgentVendor;
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/blocks/agent_marks.dart'
+    show AgentMark, AgentSign;
 import 'package:saqlume/panel/blocks/agents_block.dart'
     show markCalling, markMoving;
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
@@ -20,6 +22,7 @@ import 'package:saqlume/tracker/tracker_pill.dart'
 import 'package:saqlume/tracker/tracker_release_parts.dart';
 
 import '../support/selected_words.dart';
+import '../support/tracker_workflow_fixture.dart';
 
 TrackerItem _task({
   TrackerStatus? status = TrackerStatus.review,
@@ -28,6 +31,8 @@ TrackerItem _task({
   TrackerMode mode = TrackerMode.interactive,
   TrackerTypeKey? type,
   List<int> waits = const [],
+  List<String> tags = const [],
+  Map<String, String> fields = const {},
 }) => TrackerItem(
   number: 24,
   folder: '24-task',
@@ -46,6 +51,8 @@ TrackerItem _task({
   mode: mode,
   type: type,
   waits: waits,
+  tags: tags,
+  fields: fields,
 );
 
 TrackerItem _epic({String? session = 'claude l1', String? closed}) =>
@@ -112,6 +119,7 @@ void main() {
     void Function(TrackerChange change)? onChange,
     Locale locale = const Locale('en'),
     ValueChanged<int>? onOpenTask,
+    TrackerWorkflowRef? workflow,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -130,6 +138,7 @@ void main() {
               onStatus: onStatus,
               onChange: onChange,
               onOpenTask: onOpenTask,
+              workflow: workflow,
             ),
           ),
         ),
@@ -137,6 +146,109 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  // The fields of a type (task 425): «Name · value» under the tags, a line
+  // a field with a value.
+  group('fields', () {
+    final today = DateTime(2026, 12, 22, 9);
+    final workflow = TrackerWorkflowRef.fromJson({
+      'origin': 'project',
+      'cycles': {'task': <Object?>[], 'epic': <Object?>[]},
+      'types': [
+        trackerTypeJson(
+          'post',
+          fields: [
+            trackerFieldJson('day', 'date', name: 'Day out', row: true),
+            trackerFieldJson('time', 'text', name: 'Hour'),
+            trackerFieldJson('linkedin-day', 'date', name: 'LinkedIn day'),
+            trackerFieldJson(
+              'channels',
+              'choices',
+              name: 'Channels',
+              options: ['ru', 'en', 'linkedin'],
+              names: {'linkedin': 'LinkedIn'},
+            ),
+          ],
+        ),
+      ],
+      'default_type': 'post',
+    });
+    final post = TrackerTypeKey.fromWire('post');
+    String line(WidgetTester tester, String key) => tester
+        .widget<Text>(_key('tracker-card-field-$key'))
+        .textSpan!
+        .toPlainText();
+
+    testWidgets('the card lists every field with a value', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpCard(
+          tester,
+          _task(
+            type: post,
+            tags: ['ui'],
+            fields: {
+              'day': '2026-12-23',
+              'time': '10:00',
+              'channels': 'linkedin, ru',
+              'gone': 'x',
+            },
+          ),
+          workflow: workflow,
+        );
+        expect(_key('tracker-card-fields'), findsOneWidget);
+        expect(line(tester, 'day'), 'Day out · Wed 23.12');
+        expect(line(tester, 'time'), 'Hour · 10:00');
+        expect(line(tester, 'channels'), 'Channels · ru, LinkedIn');
+        expect(_key('tracker-card-field-linkedin-day'), findsNothing);
+        expect(_key('tracker-card-field-gone'), findsNothing);
+        expect(
+          tester.getTopLeft(_key('tracker-card-field-day')).dy,
+          lessThan(tester.getTopLeft(_key('tracker-card-field-time')).dy),
+          reason: 'in the order the type declares them',
+        );
+        expect(
+          tester.getTopLeft(_key('tracker-card-fields')).dy,
+          greaterThanOrEqualTo(
+            tester.getBottomLeft(_key('tracker-card-tags')).dy,
+          ),
+        );
+      });
+
+      await pumpCard(tester, _task(type: post), workflow: workflow);
+      expect(_key('tracker-card-fields'), findsNothing);
+    });
+
+    testWidgets('a bad value wears a warning', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpCard(
+          tester,
+          _task(type: post, fields: {'day': '23.12', 'channels': 'telegram'}),
+          workflow: workflow,
+        );
+        bool warns(String key) => find
+            .descendant(
+              of: _key('tracker-card-field-$key'),
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is AgentMark && widget.sign == AgentSign.warning,
+              ),
+            )
+            .evaluate()
+            .isNotEmpty;
+        expect(warns('day'), isTrue);
+        expect(warns('channels'), isTrue);
+        expect(line(tester, 'day'), contains('23.12'));
+        expect(
+          line(tester, 'day'),
+          contains(words.trackerFieldProblem('not_a_date')),
+        );
+        expect(
+          line(tester, 'channels'),
+          contains(words.trackerFieldProblem('not_an_option')),
+        );
+      });
+    });
+  });
 
   // A task waiting on others (task 135).
   testWidgets('a waiting card links what it waits on, and a long list '

@@ -10,10 +10,11 @@ import Foundation
 enum SpawnedProcess {
     /// Starts [tool] with [arguments] in [folder]; its pid, or nil when it
     /// could not start. [output] and [errors] are dup'ed onto its stdout
-    /// and stderr; the caller closes its own copies.
+    /// and stderr; the caller closes its own copies. With [inputDescriptor]
+    /// its stdin is that, such as a pipe's end, and not a file.
     static func spawn(
         _ tool: String, _ arguments: [String], folder: String, environment: [String: String],
-        input: String = "/dev/null", output: Int32, errors: Int32
+        input: String = "/dev/null", inputDescriptor: Int32? = nil, output: Int32, errors: Int32
     ) -> pid_t? {
         var actions: posix_spawn_file_actions_t?
         guard posix_spawn_file_actions_init(&actions) == 0 else { return nil }
@@ -29,7 +30,8 @@ enum SpawnedProcess {
             POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP
         let configured = [
             posix_spawn_file_actions_addchdir_np(&actions, folder),
-            posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, input, O_RDONLY, 0),
+            inputDescriptor.map { posix_spawn_file_actions_adddup2(&actions, $0, STDIN_FILENO) }
+                ?? posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, input, O_RDONLY, 0),
             posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO),
             posix_spawn_file_actions_adddup2(&actions, errors, STDERR_FILENO),
             posix_spawnattr_setflags(&attributes, Int16(flags)),

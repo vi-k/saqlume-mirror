@@ -50,6 +50,16 @@ Act? trackerAct(TrackerChange change) => switch (change) {
     what: ActOf.tags,
     count: tags.length,
   ),
+  // By the field's key, a word of the project's own as a type's is; set or
+  // taken away. The window edits one field at a time.
+  TrackerSetFields(:final number, :final fields) => Act(
+    OwnerAction.itemEdit,
+    item: number,
+    what: ActOf.field,
+    toField: fields.length == 1 ? fields.keys.single : null,
+    count: fields.length == 1 ? null : fields.length,
+    on: fields.values.any((value) => value != null),
+  ),
   TrackerSetType(:final number, :final type) => Act(
     OwnerAction.itemEdit,
     item: number,

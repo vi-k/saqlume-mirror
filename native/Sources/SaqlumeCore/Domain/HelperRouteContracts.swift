@@ -16,6 +16,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
 
     case hookEvent = "hook_event"
     case rateLimits = "rate_limits"
+    case pollLimits = "poll_limits"
     case updateSettings = "update_settings"
     case queryHistory = "query_history"
     case queryHostSeries = "query_host_series"
@@ -118,6 +119,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case addEpic = "add_epic"
     case moveTask = "move_task"
     case setRequest = "set_request"
+    case setFields = "set_fields"
     case offerTask = "offer_task"
     case askOwner = "ask_owner"
     case setQuestion = "set_question"
@@ -181,6 +183,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .captureScreen, .describeApp, .describeCaller, .runInApp, .describeRun, .stopRun,
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
              .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand,
+             // Waits for a program's answer, up to `LimitsProbe.patience`.
+             .pollLimits,
              // The picker guard's question waits for the owner, for hours
              // if he is away (`PickerDesk`).
              .askPicker,
@@ -197,7 +201,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // A session's writes: each finds its caller in the process
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
-             .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
+             .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .setFields,
+             .offerTask,
              .askOwner, .setQuestion, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
              .runRoutine,
              .proposeEdit, .setEdit,
@@ -445,6 +450,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// The hook bridge, running as a session's status line, reports the limits
     /// of its subscription.
     case rateLimits(RateLimitReport)
+    /// The window asks for a login's limits to be asked of its program now
+    /// (task 385). Refused to any other caller.
+    case pollLimits(LimitsTarget)
     case updateSettings(Settings)
     case queryHistory(HistoryQuery)
     case queryHostSeries(HostSeriesQuery)
@@ -798,7 +806,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil,
         routine: RoutineName? = nil, schedule: RoutineSettings? = nil, script: String? = nil,
-        scheduleKey: String? = nil)
+        scheduleKey: String? = nil, fields: [String: JSONValue] = [:])
     /// A session of a periodic task's run ends it (task 84): `finish_run`.
     case finishRun(
         routine: RoutineName, outcome: RoutineOutcome, report: String, details: String?, state: Data?, next: Date?,
@@ -834,6 +842,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A session gives task or epic `target` the request `text`, for the
     /// reason `reason`, one line (task 155).
     case setRequest(TrackerTarget, text: String, reason: String)
+    /// A session gives the fields of task `task` the values `fields`, a
+    /// value nil taking one away; `expected` what it read of them, the edit
+    /// refused when the header says otherwise now (task 425).
+    case setFields(task: Int, fields: [String: JSONValue], expected: [String: JSONValue]?)
     /// A session offers the owner a task beyond task or epic `target` it
     /// holds or leads, titled `title`, doing `text`; `project` a path of
     /// another project's folder for it (task 167); `advice` the decision
@@ -911,6 +923,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         switch self {
         case .hookEvent: .hookEvent
         case .rateLimits: .rateLimits
+        case .pollLimits: .pollLimits
         case .updateSettings: .updateSettings
         case .queryHistory: .queryHistory
         case .queryHostSeries: .queryHostSeries
@@ -1024,6 +1037,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .finishRun: .finishRun
         case .runRoutine: .runRoutine
         case .setRequest: .setRequest
+        case .setFields: .setFields
         case .takeLoadPlace: .takeLoadPlace
         case .loadPlaceLocked: .loadPlaceLocked
         case .loadPlaceMissed: .loadPlaceMissed

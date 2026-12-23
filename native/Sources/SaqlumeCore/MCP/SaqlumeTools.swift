@@ -25,12 +25,13 @@ enum SaqlumeTools {
     /// its console shows, and its word that it may be ended.
     static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
 
-    /// The tracker's tools: one to read, twenty-five to write; `review_brief`
+    /// The tracker's tools: one to read, twenty-six to write; `review_brief`
     /// and `judge_brief` only beside a helper from before task 390
     /// (`beforeAppReviews`).
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
-        "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
+        "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "set_fields",
+        "put_file", "take_release", "set_release",
         "add_release", "start_review", "post_review", "review_brief", "judge_brief", "finish_run", "run_routine", "propose_edit",
         "set_edit",
     ]
@@ -402,8 +403,9 @@ enum SaqlumeTools {
             + "deferred finds them by title or by number, the larger number first, at most 50, "
             + "and an epic's answer lists its own. In the list, yours: true marks the open items "
             + "you hold or lead, and you names you; without you it could not tell who you are. "
-            + "The list's types are the project's task types (key, name, offered, sign, problem): a task "
-            + "is given one with offered: true. "
+            + "The list's types are the project's task types (key, name, offered, sign, problem, fields): a "
+            + "task is given one with offered: true. A task with values of its type's fields has fields, and "
+            + "field_problems for a value that does not do. "
             + "Give at most one of task, epic, release, archive and deferred. Reading a task or an epic "
             + "marks the "
             + "owner's entries in its conversation read: the owner sees a check by them. An entry the "
@@ -429,7 +431,8 @@ enum SaqlumeTools {
             + "your task, set_offer to make such an offer a task on the owner's words, ask_owner for a "
             + "decision you need of them (not post_task), set_question to close "
             + "such a question, add_epic for a new epic, add_release for a new release, move_task to "
-            + "move a task into an epic or out of one, or into a release or out of one, set_type for a task's type, set_request to correct "
+            + "move a task into an epic or out of one, or into a release or out of one, set_type for a task's type, "
+            + "set_fields for the values of its fields, set_request to correct "
             + "the request of a task or an epic, put_file for a design, plan or report, start_review to have "
             + "Saqlume review a stage (review_brief and judge_brief where it is not among your tools), "
             + "post_review for what you do with a round's findings, and propose_edit and set_edit for an "
@@ -498,7 +501,8 @@ enum SaqlumeTools {
     private static var trackerTools: [JSONValue] {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
-            setOfferTool, askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
+            setOfferTool, askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool,
+            setFieldsTool, putFileTool, takeReleaseTool, setReleaseTool,
             addReleaseTool, startReviewTool, postReviewTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
         ]
     }
@@ -1347,6 +1351,37 @@ enum SaqlumeTools {
         required: ["text", "reason"]
     )
 
+    /// `set_fields`: the values of a live task's fields (task 425), as the
+    /// owner edits them in its tab.
+    private static let setFieldsTool = tool(
+        "set_fields",
+        "Sets the values of a live task's fields: the fields its type declares, which describe_tracker "
+            + "lists in types[].fields, with their kinds and options. A date is YYYY-MM-DD, a choice one "
+            + "option's key, choices a list of keys, text one line; null takes a value away. All go in or "
+            + "none: a field the type lacks (tracker_bad_field) or a value it does not take "
+            + "(tracker_bad_field_value) refuses the call, and a field marked owner is the owner's "
+            + "(owner_only). With expected, the values you read, a field changed since is refused "
+            + "(tracker_field_changed) with the values now. Any session may, unless another live session "
+            + "holds the task (tracker_taken). The feed gets a note of each field changed; the same values "
+            + "change nothing (changed: false).",
+        properties: [
+            "task": taskNumber,
+            "fields": .object([
+                "type": .string("object"),
+                "maxProperties": .number(20),
+                "description": .string(
+                    "The values by field key: a string, a list of option keys for choices, or null."),
+            ]),
+            "expected": .object([
+                "type": .string("object"),
+                "maxProperties": .number(20),
+                "description": .string(
+                    "The values of these fields as you read them, by key; null for one with none."),
+            ]),
+        ],
+        required: ["task", "fields"]
+    )
+
     /// `add_epic`: a new epic, last among the epics (task 106).
     private static let addEpicTool = tool(
         "add_epic",
@@ -1543,6 +1578,12 @@ enum SaqlumeTools {
                 "description": .string(
                     "The key of the routine whose run you hold, when its run found this task: its runs "
                         + "see the tasks they added, and check them before adding another."),
+            ]),
+            "fields": .object([
+                "type": .string("object"),
+                "maxProperties": .number(20),
+                "description": .string(
+                    "The values of the task's fields, as set_fields takes them: the fields of its type."),
             ]),
             "schedule": .object([
                 "type": .string("object"),
@@ -2271,6 +2312,21 @@ enum SaqlumeTools {
         guard !known else { return given }
         var arguments = given
         for (field, tools) in TrackerFields.releaseFields where tools.contains(tool) { arguments[field] = nil }
+        return arguments
+    }
+
+    /// [tools] for a helper from before task 425 (`TrackerFields.typeFields`):
+    /// no `set_fields` and no `fields` of `add_task`.
+    static func withoutTypeFields(_ tools: [JSONValue]) -> [JSONValue] {
+        without("set_fields", fields: TrackerFields.typeFieldFields, in: tools)
+    }
+
+    /// The arguments of a call of [tool] without the eighth group's fields
+    /// when the helper did not say it [known] them (task 425).
+    static func typeFieldArguments(of tool: String, _ given: [String: JSONValue], known: Bool) -> [String: JSONValue] {
+        guard !known else { return given }
+        var arguments = given
+        for (field, tools) in TrackerFields.typeFieldFields where tools.contains(tool) { arguments[field] = nil }
         return arguments
     }
 

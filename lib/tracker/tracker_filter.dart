@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import 'tracker_model.dart';
@@ -195,36 +196,73 @@ final class TrackerPlacing {
 /// What a block of the tracker shows of its tasks (tasks 82 and 125): every
 /// kind but [hiddenTypes] (null is «Без типа»), the tasks with any of
 /// [tags] or every task when none is ticked, and those [search] finds by the
-/// archive's rule ([trackerFound]). Which tasks the block holds is its
-/// shelf's ([TrackerShelf]).
+/// archive's rule ([trackerFound]), and those whose day of each date field
+/// of [hiddenPeriods] falls in none of the periods it hides (task 425): the
+/// days of [dates], from [today], the machine's moment when null; the
+/// groups of two fields hide together, as kinds and tags do. Which tasks
+/// the block holds is its shelf's ([TrackerShelf]).
 @immutable
 final class TrackerFilter {
   const TrackerFilter({
     this.hiddenTypes = const {},
     this.tags = const {},
     this.search = '',
+    this.hiddenPeriods = const {},
+    this.dates = TrackerDateFields.none,
+    this.today,
   });
 
   final Set<TrackerTypeKey?> hiddenTypes;
   final Set<String> tags;
   final String search;
 
+  /// The periods each date field hides, by the field's key.
+  final Map<String, Set<TrackerDatePeriod>> hiddenPeriods;
+
+  /// The date fields the block's tasks have their days by.
+  final TrackerDateFields dates;
+
+  /// The moment the periods are counted from; the machine's when null.
+  final DateTime? today;
+
   /// Whether it hides nothing: every kind, no tag and no words.
   bool get usual => !narrows;
 
-  /// Whether it hides a task: a kind hidden, a tag ticked or words typed.
-  /// An epic left with none of its tasks shown goes then
+  /// Whether it hides a task: a kind hidden, a tag ticked, words typed or a
+  /// period hidden. An epic left with none of its tasks shown goes then
   /// ([trackerRowEntries]).
   bool get narrows =>
-      hiddenTypes.isNotEmpty || tags.isNotEmpty || search.trim().isNotEmpty;
+      hiddenTypes.isNotEmpty ||
+      tags.isNotEmpty ||
+      search.trim().isNotEmpty ||
+      hiddenPeriods.values.any((periods) => periods.isNotEmpty);
 
   /// Whether a live task [item] is shown.
   bool shows(TrackerItem item) =>
-      _passes(item.number, item.title, item.type, item.tags);
+      _passes(item.number, item.title, item.type, item.tags) &&
+      _inPeriods((key) => dates.dayOf(item, key));
 
   /// Whether an archived task's [row] is shown.
   bool showsArchived(TrackerArchiveRow row) =>
-      _passes(row.number, row.title, row.type, row.tags);
+      _passes(row.number, row.title, row.type, row.tags) &&
+      _inPeriods((key) => dates.dayOfArchived(row, key));
+
+  /// Whether the days [dayOf] gives by each field fall in no period hidden.
+  bool _inPeriods(TrackerFieldDay? Function(String key) dayOf) {
+    if (hiddenPeriods.isEmpty) return true;
+    final now = today ?? clock.now();
+    for (final MapEntry(:key, value: hidden) in hiddenPeriods.entries) {
+      if (hidden.isEmpty) continue;
+      if (hidden.contains(trackerDatePeriod(dayOf(key), now))) return false;
+    }
+    return true;
+  }
+
+  /// [hiddenPeriods] without a field that hides none.
+  Map<String, Set<TrackerDatePeriod>> get _periods => {
+    for (final MapEntry(:key, :value) in hiddenPeriods.entries)
+      if (value.isNotEmpty) key: value,
+  };
 
   bool _passes(
     int number,
@@ -245,27 +283,50 @@ final class TrackerFilter {
     ).isNotEmpty;
   }
 
+  /// The owner's choice alone: [dates] and [today] are what it reads the
+  /// days by, which a list read again or a new day changes.
   @override
-  bool operator ==(Object other) =>
-      other is TrackerFilter &&
-      setEquals(hiddenTypes, other.hiddenTypes) &&
-      setEquals(tags, other.tags) &&
-      search == other.search;
+  bool operator ==(Object other) {
+    if (other is! TrackerFilter ||
+        !setEquals(hiddenTypes, other.hiddenTypes) ||
+        !setEquals(tags, other.tags) ||
+        search != other.search) {
+      return false;
+    }
+    final (mine, theirs) = (_periods, other._periods);
+    return mine.length == theirs.length &&
+        mine.entries.every(
+          (entry) => setEquals(entry.value, theirs[entry.key]),
+        );
+  }
 
   @override
   int get hashCode => Object.hash(
     Object.hashAllUnordered(hiddenTypes),
     Object.hashAllUnordered(tags),
     search,
+    Object.hashAllUnordered([
+      for (final MapEntry(:key, :value) in _periods.entries)
+        Object.hash(key, Object.hashAllUnordered(value)),
+    ]),
   );
 }
 
 /// The tasks [shelf]'s block of [list] holds ([TrackerPlacing]): the live
 /// ones, then, with [archived], the archived ones of [archive] the list
 /// does not have live, each as its kind, its tags and whether [filter]
-/// shows it. The headings count the live ones and the Archive's archived
-/// ones; the funnel's menus offer what any of them carries.
-Iterable<({TrackerTypeKey? type, List<String> tags, bool shown})> _held(
+/// shows it, and its day by a date field's key as [filter]'s [dates] read
+/// it. The headings count the live ones and the Archive's archived ones;
+/// the funnel's menus offer what any of them carries.
+Iterable<
+  ({
+    TrackerTypeKey? type,
+    List<String> tags,
+    bool shown,
+    TrackerFieldDay? Function(String key) day,
+  })
+>
+_held(
   TrackerList list,
   List<TrackerArchiveRow> archive,
   TrackerShelf shelf,
@@ -278,7 +339,12 @@ Iterable<({TrackerTypeKey? type, List<String> tags, bool shown})> _held(
     if (item.isEpic || item.isRelease) continue;
     live.add(item.number);
     if (placing.holds(shelf, item)) {
-      yield (type: item.type, tags: item.tags, shown: filter.shows(item));
+      yield (
+        type: item.type,
+        tags: item.tags,
+        shown: filter.shows(item),
+        day: (key) => filter.dates.dayOf(item, key),
+      );
     }
   }
   if (!archived) return;
@@ -286,7 +352,12 @@ Iterable<({TrackerTypeKey? type, List<String> tags, bool shown})> _held(
     if (live.contains(row.number) || !placing.holdsArchived(shelf, row)) {
       continue;
     }
-    yield (type: row.type, tags: row.tags, shown: filter.showsArchived(row));
+    yield (
+      type: row.type,
+      tags: row.tags,
+      shown: filter.showsArchived(row),
+      day: (key) => filter.dates.dayOfArchived(row, key),
+    );
   }
 }
 
@@ -334,7 +405,7 @@ List<(String, int)> trackerTagCounts(
 ) {
   final counts = <String, int>{};
   final spelling = <String, String>{};
-  for (final (:tags, type: _, shown: _) in _held(
+  for (final (:tags, type: _, shown: _, day: _) in _held(
     list,
     archive,
     shelf,
@@ -361,6 +432,35 @@ List<(String, int)> trackerTagCounts(
   return sorted;
 }
 
+/// How many tasks of [shelf]'s block in [list] and [archive] each period
+/// of the date field [key] holds, as [dates] read their days from [today],
+/// the machine's moment when null (task 425): the funnel's count of each
+/// period, over the tasks its tags are counted over ([trackerTagCounts]),
+/// whatever the filter hides. A task of a type with no such field, with no
+/// value or one that does not do is «Без даты», as the filter hides it.
+Map<TrackerDatePeriod, int> trackerPeriodCounts(
+  TrackerList list,
+  List<TrackerArchiveRow> archive,
+  TrackerShelf shelf,
+  String key, {
+  required TrackerDateFields dates,
+  DateTime? today,
+}) {
+  final now = today ?? clock.now();
+  final counts = {for (final period in TrackerDatePeriod.values) period: 0};
+  for (final (:day, type: _, tags: _, shown: _) in _held(
+    list,
+    archive,
+    shelf,
+    TrackerFilter(dates: dates),
+    archived: true,
+  )) {
+    final period = trackerDatePeriod(day(key), now);
+    counts[period] = counts[period]! + 1;
+  }
+  return counts;
+}
+
 /// Whether a task with no kind stands in [shelf]'s block of [list] and
 /// [archive]: «Без типа» stands in the funnel's menu only then (task 82),
 /// the tasks made before the kinds.
@@ -375,3 +475,33 @@ bool trackerTypelessAmong(
   const TrackerFilter(),
   archived: true,
 ).any((task) => task.type == null);
+
+/// The types of the tasks [shelf]'s block of [list] and [archive] holds,
+/// whatever its filter hides: the block's date fields are theirs (task 425,
+/// [TrackerDateFields.inBlock]).
+Set<TrackerTypeKey?> trackerTypesAmong(
+  TrackerList list,
+  List<TrackerArchiveRow> archive,
+  TrackerShelf shelf,
+) => {
+  for (final task in _held(
+    list,
+    archive,
+    shelf,
+    const TrackerFilter(),
+    archived: true,
+  ))
+    task.type,
+};
+
+/// The periods [shelf]'s block of [project] hides by each date field, of
+/// those [hidden] keeps by block ([WindowLayout.trackerHiddenPeriods]):
+/// none in the Archive, which has no group of periods (task 425): «там почти
+/// всё "раньше"».
+Map<String, Set<TrackerDatePeriod>> trackerPeriodsOf(
+  Map<String, Map<String, Set<TrackerDatePeriod>>> hidden,
+  String project,
+  TrackerShelf shelf,
+) => shelf == TrackerShelf.archive
+    ? const {}
+    : hidden[shelf.keyOf(project)] ?? const {};

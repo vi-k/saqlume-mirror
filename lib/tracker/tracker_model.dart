@@ -8,10 +8,12 @@ import '../core/model/load_pause.dart';
 import '../core/model/routine_task.dart';
 import '../panel/blocks/section_colours.dart' show SectionHue, sectionHueNamed;
 import 'routine_key.dart';
+import 'tracker_fields.dart';
 import 'tracker_review_run.dart';
 import 'tracker_stage_visits.dart';
 
 export '../core/model/routine_task.dart';
+export 'tracker_fields.dart';
 export 'tracker_review_run.dart';
 export 'tracker_stage_visits.dart';
 
@@ -587,6 +589,7 @@ final class TrackerItem {
     this.heldBy,
     this.heldBefore = const [],
     this.closeOrder,
+    this.fields = const {},
   });
 
   factory TrackerItem.fromJson(Map<String, Object?> json) => TrackerItem(
@@ -670,6 +673,8 @@ final class TrackerItem {
     heldBy: json['held_by'] as String?,
     heldBefore: _keys(json['held_before']),
     closeOrder: (json['close_order'] as num?)?.toInt(),
+    // None from a helper from before task 425, and for an item of none.
+    fields: trackerFieldValues(json['fields']),
   );
 
   /// The stage keys of a list the helper wrote, none when it wrote none.
@@ -726,6 +731,12 @@ final class TrackerItem {
   /// The owner's kind of a task; none for an epic, a release or a task
   /// with no type.
   final TrackerTypeKey? type;
+
+  /// The values of a task's fields as its header writes them, by the key
+  /// of their field (task 425): every `field.<key>` line, those its type
+  /// does not declare too. Its type's declarations say which are shown and
+  /// how ([TrackerWorkflowRef.fieldsOf], [trackerFieldReading]).
+  final Map<String, String> fields;
 
   /// The key of the stage of its cycle the item is on, or null before its
   /// first ([TrackerList.workflow] says the cycles).
@@ -1573,6 +1584,31 @@ final class TrackerWorkflowRef {
     }
     return types.where((type) => type.offered).firstOrNull?.cycle;
   }
+
+  /// The type a task of [type] goes by, as [cycleOf] picks its cycle and
+  /// the helper's desk its type (`TrackerDesk.typeChoice(of:in:)`): its
+  /// own; for a task of none the feature while it is offered and the
+  /// project's `# Задача` has stages, else the first type offered. None for
+  /// a task of none from a helper from before the types, or with no type
+  /// offered (task 425).
+  TrackerTypeKey? typeOfTask(TrackerTypeKey? type) {
+    if (type != null) return type;
+    final types = this.types;
+    if (types == null) return null;
+    if ((this.type(TrackerTypeKey.feature)?.offered ?? false) &&
+        cycles.task.isNotEmpty) {
+      return TrackerTypeKey.feature;
+    }
+    return types.where((type) => type.offered).firstOrNull?.key;
+  }
+
+  /// The fields a task of [type] has: those of the type it goes by
+  /// ([typeOfTask]); none for a type the project has not.
+  List<TrackerTypeFieldDecl> fieldsOf(TrackerTypeKey? type) =>
+      switch (typeOfTask(type)) {
+        final key? => this.type(key)?.fields ?? const [],
+        null => const [],
+      };
 }
 
 /// The stages of a cycle as the helper lists them, each with a key.
@@ -1605,6 +1641,7 @@ final class TrackerTypeInfo {
     this.offered = false,
     this.problem,
     this.cycle,
+    this.fields = const [],
   });
 
   /// Null for a key of no key's shape.
@@ -1658,6 +1695,13 @@ final class TrackerTypeInfo {
         final List<Object?> stages => trackerStageMarks(stages),
         _ => null,
       },
+      // None from a helper from before task 425; a field of a kind this
+      // build does not know is left out.
+      fields: List.unmodifiable([
+        for (final field in (json['fields'] as List<Object?>? ?? const []))
+          if (field is Map<String, Object?>)
+            ?TrackerTypeFieldDecl.fromJson(field),
+      ]),
     );
   }
 
@@ -1701,6 +1745,10 @@ final class TrackerTypeInfo {
   final bool offered;
   final String? problem;
   final List<TrackerStageMark>? cycle;
+
+  /// The fields the type declares, as its chain of files builds them, in
+  /// their order (task 425).
+  final List<TrackerTypeFieldDecl> fields;
 }
 
 /// [TrackerTypeInfo.inherited]: a [sign] as a heading names it, none for
@@ -1968,6 +2016,7 @@ final class TrackerArchiveRow {
     this.heldBy,
     this.heldBefore = const [],
     this.closeOrder,
+    this.fields = const {},
   });
 
   factory TrackerArchiveRow.fromJson(Map<String, Object?> json) {
@@ -2020,6 +2069,8 @@ final class TrackerArchiveRow {
       // from a helper from before them.
       heldBefore: TrackerItem._keys(json['held_before']),
       closeOrder: (json['close_order'] as num?)?.toInt(),
+      // None in a row from before task 425, and of a task of none.
+      fields: trackerFieldValues(json['fields']),
     );
   }
 
@@ -2078,6 +2129,10 @@ final class TrackerArchiveRow {
   final TrackerTypeKey? type;
   final List<String> tags;
 
+  /// The values of a task's fields as it closed with them, by key (task
+  /// 425), as [TrackerItem.fields].
+  final Map<String, String> fields;
+
   /// The stages of the cycle it went by, as the helper wrote them when it
   /// archived the row, or filled them in from its snapshot later; null
   /// from a helper from before task 82, which the helper fills in soon,
@@ -2130,6 +2185,7 @@ final class TrackerArchiveRow {
     duplicate: false,
     type: type,
     tags: tags,
+    fields: fields,
     stage: stage,
     entered: entered,
     skipped: skipped,
@@ -2980,6 +3036,33 @@ final class TrackerSetTags extends TrackerChange {
     'kind': 'set_tags',
     'number': number,
     'tags': tags,
+  };
+}
+
+/// The owner's values of fields of task [number] (task 425), all in one
+/// commit or none: each key a field of the task's type, its value a string,
+/// a list of option keys for a `choices` field, or null to take it away.
+/// [expected] is what the tab took each of them to be, the value of its own
+/// edit still on its way included: the helper refuses an edit over a value
+/// changed meanwhile, `tracker_field_changed`. The helper tells a live
+/// holder itself: the window types nothing.
+final class TrackerSetFields extends TrackerChange {
+  const TrackerSetFields({
+    required this.number,
+    required this.fields,
+    required this.expected,
+  });
+
+  final int number;
+  final Map<String, Object?> fields;
+  final Map<String, Object?> expected;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'set_fields',
+    'number': number,
+    'fields': fields,
+    'expected': expected,
   };
 }
 

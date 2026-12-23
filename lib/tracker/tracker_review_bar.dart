@@ -221,10 +221,8 @@ class _TrackerReviewBarState extends State<TrackerReviewBar> {
           onAgain,
         ),
     ];
-    return Wrap(
+    return TrackerBarWrap(
       key: const ValueKey('tracker-review-bar'),
-      runSpacing: 2,
-      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         TrackerBarButton(
           key: const ValueKey('tracker-review-head'),

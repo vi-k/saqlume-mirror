@@ -21,6 +21,27 @@ final class BundleWiringTests: XCTestCase {
         )
     }
 
+    /// Linux has none of these modules, and a build here does not notice: an
+    /// import outside `#if` stopped the helper's build there alone (task 385).
+    func testTheModulesOfMacOSAreImportedUnderACondition() throws {
+        let sources = repositoryRoot.appendingPathComponent("native/Sources")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        XCTAssertGreaterThan(files.count, 100)
+        var bare: [String] = []
+        for file in files {
+            var depth = 0
+            for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
+                if line.hasPrefix("#if") { depth += 1 }
+                if line.hasPrefix("#endif") { depth -= 1 }
+                if depth == 0, ["import CryptoKit", "import os", "import Darwin"].contains(line) {
+                    bare.append("\(file.lastPathComponent): \(line)")
+                }
+            }
+        }
+        XCTAssertEqual(bare, [])
+    }
+
     func testNativeBuildScriptCopiesEverySignedBundleArtifactToStablePath() throws {
         let script = try String(
             contentsOf: repositoryRoot.appendingPathComponent("scripts/build_native.sh"),

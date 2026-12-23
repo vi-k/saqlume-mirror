@@ -49,6 +49,11 @@ offers **Open Login Items**; allow saqlume there. **Settings → Helper service 
 Register helper** does the same thing by hand, for when something has gone
 wrong.
 
+If you take the helper off yourself (**Unregister helper**), saqlume keeps it
+off: it does not register it again at the next launch or after an update. The
+window says «The helper is unregistered» with **Register helper** beside it,
+and that press, or the same one in Settings, brings it back.
+
 Quitting the app does not stop the helper — monitoring, sleep prevention and
 Telegram continue without a window open.
 
@@ -148,7 +153,8 @@ for later when you ask for it in words, `ask_owner` asks you a question and
 (one put off for later, or one in another project, only on your words, which
 the agent quotes), `add_epic` adds an epic, `add_release` adds a release,
 `move_task` moves a task into an epic or out of one, or into a release or out of
-one, `set_type` sets a task's kind, `set_request` corrects the
+one, `set_type` sets a task's kind, `set_fields` the values of its fields
+(**A type's fields**, below), `set_request` corrects the
 request of a task or an epic, with a note in its conversation of who changed
 it, why and which words went and came, `put_file` puts a design, plan or report
 into a task's folder, `start_review` has the app review a design or a round of
@@ -659,6 +665,101 @@ hands the stage over to you only reviewed. The first entry onto `build` marks
 where the main branch is, the start its review counts the task's work from. A
 stage without that meaning takes another key, as the post's Draft takes
 `draft`.
+
+**A type's fields.** A type may give its tasks fields of their own, such as the
+day a post goes out and the channels it goes out in. Each field is a `###`
+section under the type's `#` heading, before the first stage; its heading is
+the field's name, and its tags are its key and its kind:
+
+```markdown
+# Post {sign: pencil, colour: orange}
+A task here is one post.
+
+### Day out {field: day, date, row}
+The day the post goes out.
+
+### Channels {field: channels, choices, row}
+- ru: Russian
+- en: English
+- linkedin: LinkedIn
+Where the post goes out. LinkedIn gets about one post a week.
+
+## Draft {id: draft}
+Write the post.
+
+## Out {id: out, gate}
+The owner publishes the post and accepts the task here.
+```
+
+A task keeps a field's value under its key in the header of its `task.md`, as
+`field.day: 2026-12-23` and `field.channels: ru, en`. The key follows the rule
+of a stage's key and cannot be changed without rewriting the headers; the name,
+at most 60 characters and the key when there is none, is what the window shows
+and changes freely. The kind is one of four. `date` is a day of the calendar,
+written `YYYY-MM-DD`, with no time and no zone, so that a post's day is the
+same day anywhere. `choice` is one of a list, and `choices` some of it, kept as
+their keys in the order of the list with `, ` between. `text` is one line of at
+most 200 characters. The options of a `choice` or `choices` are its lines
+`- <key>: <name>`, or `- <key>` for an option named by its key, at most 40; the
+header keeps the key, so an option's name changes freely too. The other lines
+of the section are a hint the session gets with the type. `row` shows the value
+in the task's row, for at most two fields of a type; `owner` leaves the field
+to you, and a session that sets it is refused. A type has at most 20 fields. An
+addition takes its base's fields in their order: a field with a key of the
+base's replaces that field whole in its place, a field with a new key comes
+after them, and `### {field: <key>, drop}` takes one of the base's away. Fields
+are declared in a type's own file only: a `{field: …}` section under the
+`# Task` of a workflow file or under a stage stays in the text, with a warning.
+A field that does not read, such as one with no kind, two kinds or a `choice`
+without options, is left out, and **Tracker workflow** and **Project
+workflow…** say why by its line; the type still applies. **View what applies**
+writes each type's fields as they apply, and the file of a new type says in its
+comment how to declare one.
+
+The window shows a task's fields wherever the task stands. The fields marked
+`row` that have a value make a line under the task's title in every block, the
+Archive too, above its tags: «Wed 23.12 · Russian, English», a day with its
+weekday, and with its year when it is not this year's. The card under the
+pointer lists every field with a value as «Name · value». The bar under a
+task's stages holds each field as its kind's sign and its value, its name in
+the tip. A press on a field of a live task edits it: a month's calendar for a
+date, with an item to take the date away; the options for a choice, the chosen
+one ticked; ticks that leave the menu open for choices; and a line in place of
+the value for text, sent with Return or when you leave it and taken back with
+Esc. An empty field shows its sign with a + for you to fill in; a tab that only
+shows, of an archived task or of one another session holds, hides its empty
+fields. A value that does not do, such as a day not of the calendar or an
+option the type's file no longer has, stands as written in a quiet colour with
+a warning sign, its tip says why, and the next edit replaces it.
+
+A block whose tasks' types have a date field has an order button in its
+heading: **By number**, as before, and an item for each date field, under its
+name. By a day, the tasks from today on come first, the nearest first, then the
+days gone, the freshest first, and the tasks with no day last, by number; an
+epic stands by the earliest day to come of its live tasks, or else by the
+freshest gone. In the Archive the same items stand beside **By the time
+closed** and **By number**. The funnel has a group for each date field, under
+its name, or a submenu for each when there are two or more: **Earlier**,
+**Today**, **In the next 7 days**, from tomorrow on, **Later** and **No date**.
+An unticked period hides its tasks, and a task shows only when each field's
+group lets it through. The Archive has no periods. Today is your Mac's day in
+its time zone. Date fields of different types with the same key are one field
+for the order and the funnel, named by the first type in the project's list
+that has it. The window remembers each block's order and periods.
+
+A session reads the fields in `describe_tracker`: each type with its fields,
+and each task with the values it has, a value that does not do also under
+`field_problems`. It sets them with `set_fields` on a task that it or no
+session holds, all at once or none, and may give `add_task` the values of a new
+task's fields. A field the type lacks, a value the field does not take and a
+field marked `owner` are refused, and nothing is written. With the values it
+read given as `expected`, a field you changed in the meantime is refused too,
+so that the session does not undo your choice. Each field a session sets leaves
+a note in the task's conversation of who set it and to what. What you set
+writes nothing in the conversation, but the session holding the task hears of
+it. A new type leaves the task's values in its header: the fields the new type
+lacks are not shown and come back with the old type. A closed task's row in the
+archive keeps its values, so the Archive shows them and stands by them.
 
 **How the work goes.** A project with a tracker shows on its page, under the
 folder, how its work went over the last 7 or 30 days or all time, each number
@@ -1489,32 +1590,28 @@ For Claude Code saqlume also puts itself into the `statusLine` of
 `~/.claude/settings.json`, the line Claude Code runs to draw its status line.
 It does this to show your Claude limits in saqlume's status bar, as
 `5h 32% · 7d 57%`: orange from 75% and red from 90%, grey below. Claude Code
-gives the limits out only to that command. saqlume reads from it the session's
-id, the five-hour and weekly limits and how full the context is, and nothing
-else. From its own environment it takes which login the session signs in with,
-so that each login gets its own numbers. Your own status line stays exactly as
-it was: it runs inside saqlume's command, gets the same input and prints what
-it printed before. **Remove** in Settings gives your line back as it stood.
-Every login has its limits there, its name after Claude's sign, as
-`c1 5h 32% · 7d 57%`, whichever session the centre shows. A login's numbers
-come from its sessions' answers and stop moving when none of them works, so
-numbers that have not changed for over an hour are faded, and those that have
-not changed for over a day are not shown. Where the bar is short of room, the
-last logins give way whole. Hover them to see when each limit resets, and
-right-click the bar to hide them. They appear after the first answer of a
-Claude Code session, and only for Pro, Max and Ultra subscriptions. The same
-command gives the session's context, as `context 41%` at the end of the
-session's line: the share of the window before Claude Code compacts it, as
-`/context` counts it, in the limits' colours; with auto-compact off, the share
-of the whole window. Hover it to see the tokens, the whole window and about
-where Claude Code compacts, worked out from the percent: `compacts at 400K`. It
-shows for every Claude Code session, a key login's too, from its first answer;
-after `/compact` it goes until the next one. Saqlume keeps the last one across
-a restart, so an idle session still shows it. A folder whose own settings name
-a status line uses that one instead, and its sessions send no limits and no
-context. After an update, Claude Code's row in Settings asks for **Repair**
-once, with the reason "limits are not read from the status line": that press
-puts saqlume's command in.
+gives a session's limits out to that command alone. saqlume reads from it the
+session's id, the five-hour and weekly limits and how full the context is, and
+nothing else. From its own environment it takes which login the session signs
+in with, so that each login gets its own numbers. Your own status line stays
+exactly as it was: it runs inside saqlume's command, gets the same input and
+prints what it printed before. **Remove** in Settings gives your line back as
+it stood. Every login has its limits there, its name after Claude's sign, as
+`c1 5h 32% · 7d 57%`, whichever session the centre shows. Where the bar is
+short of room, the last logins give way whole. Hover them to see when each
+limit resets, and right-click the bar to hide them. The limits are there only
+for Pro, Max and Ultra subscriptions. The same command gives the session's
+context, as `context 41%` at the end of the session's line: the share of the
+window before Claude Code compacts it, as `/context` counts it, in the limits'
+colours; with auto-compact off, the share of the whole window. Hover it to see
+the tokens, the whole window and about where Claude Code compacts, worked out
+from the percent: `compacts at 400K`. It shows for every Claude Code session, a
+key login's too, from its first answer; after `/compact` it goes until the next
+one. Saqlume keeps the last one across a restart, so an idle session still
+shows it. A folder whose own settings name a status line uses that one instead,
+and its sessions send no limits and no context. After an update, Claude Code's
+row in Settings asks for **Repair** once, with the reason "limits are not read
+from the status line": that press puts saqlume's command in.
 
 Codex has no such line: after each answer it writes its limits into the
 conversation's file under `~/.codex/sessions`, and saqlume reads from those
@@ -1522,8 +1619,28 @@ files of running Codex sessions the five-hour and weekly limits and nothing
 else. They stand after the Claude logins, after Codex's sign and without a
 login's name, as `7d 34%` on a plan with a week alone; the colours, the fading
 and the hover are the same as for Claude, and a right-click on the bar hides
-them apart from Claude's. They appear after the first answer of a Codex
-session, and saqlume keeps them across a restart.
+them apart from Claude's. saqlume keeps them across a restart.
+
+Sessions say the numbers only while they work, so saqlume also asks for them
+itself: for each login of **Settings → Launch** that is not hidden, and for
+Codex. While the window is in sight, it starts your own `claude` and `codex`
+for a second or two at launch, once in 14 minutes, right after a limit resets,
+and when you come back to the window after more than five minutes. The program
+asks its server under its own login, as its `/usage` does; saqlume neither
+reads nor keeps the login, starts no conversation and spends none of the
+limits. A window that is minimized or wholly covered asks nothing; on Linux
+only a minimized or hidden one, since saqlume is not told there that others
+cover it. Hidden from the bar, the limits are not asked for either, and **Ask
+Claude and Codex for the limits** in **Settings → Launch** turns it off. A
+question that brings no numbers, as without a network, changes nothing and is
+asked again later, after longer and longer waits.
+
+Only the asking brings a model's own weekly limit: it stands in the bar from
+75%, as `Fable 82%`, and on the card always. The card also says what is left of
+your credits and how many times Codex lets you reset a limit, when the server
+names them. Numbers not confirmed for over an hour are faded, those not
+confirmed for over a day are not shown, and what only the asking brings goes
+after an hour.
 
 For Claude Code and Codex saqlume also hooks the end of a turn: a session that
 has not passed its suggestions to `set_summary` since your last message is sent
@@ -1591,14 +1708,14 @@ runs in a terminal where no saqlume console runs, and it stands last.
 Only saqlume's sessions get the requests below and the five tools of the MCP
 server that act on the window. Every Claude Code session starts the server. A
 session that is not saqlume's gets from it only the phone lease (see **Phone
-lease** below), the tracker's twenty-four tools (`describe_tracker`, which
-reads the project's task tracker, and the twenty-three that write to it, see
+lease** below), the tracker's twenty-five tools (`describe_tracker`, which
+reads the project's task tracker, and the twenty-four that write to it, see
 **Task tracker** above), `set_summary`, the summary under its console, and
 `ready_to_end`, its word that it has wrapped up, and the agent's `/mcp` there
-shows twenty-nine tools. To one of saqlume's own it gives a few lines of
-instructions and thirty-five tools: `capture_screen`, `describe_app`,
+shows thirty tools. To one of saqlume's own it gives a few lines of
+instructions and thirty-six tools: `capture_screen`, `describe_app`,
 `run_in_app`, `describe_run`, `stop_run` and `describe_load` (see **Heavy
-runs** below), the three of the lease, the twenty-four of the tracker,
+runs** below), the three of the lease, the twenty-five of the tracker,
 `set_summary` and `ready_to_end`. A session you make saqlume's while it runs is
 told that its list of tools changed; an agent that does not follow such a
 change sees the tools once its session restarts.
@@ -2048,6 +2165,14 @@ nowhere else. saqlume does not store it. The answers under it are Claude
 Code's own suggestions: the window sends back only the number of the one you
 clicked, and a rule you keep is written by Claude Code.
 
+When saqlume asks for the limits, it is `claude` and `codex` that go to their
+servers, under their own logins; saqlume does not read a login's token. It
+keeps the numbers alone. Claude Code gets a settings folder of its own for
+this, one a login, in `limit-polls/`: there it writes its own file, with your
+account's name and email in it, as in `~/.claude.json`. saqlume does not read
+those out, show them or send them anywhere, and deletes a folder not used for
+30 days.
+
 Everything saqlume keeps is in one place, apart from the log of what went
 wrong in the app ([Reporting a problem](#reporting-a-problem)):
 
@@ -2126,6 +2251,14 @@ saqlume's Claude Code theme, `saqlume.json`, leaves Claude Code's `themes`
 folder right after the hooks; your own themes there stay. If the file will not
 go, the removal does not stop: saqlume names it, and you can delete it
 yourself.
+
+The removal goes through the helper: only a running one says what it set up
+and takes it away. With the helper unregistered (**Unregister helper**), the
+button first asks whether to register it for the time being; once it answers,
+the removal goes as above. If it does not come up — macOS waits for you in
+Login Items, or it did not start — nothing is taken away, and the notice says
+what to do. Cancelling the second dialog, the one with the list, leaves the
+helper registered: **Unregister helper** takes it off again.
 
 It is recoverable on purpose: the data goes to the Trash rather than being
 deleted, so you can put it back until you empty it. Removing the app itself is

@@ -565,7 +565,8 @@ extension LiveHelperDaemon {
     /// runner, its memory, its last runs and the tasks its runs added, open
     /// and in the archive.
     static func routineFields(
-        of item: TrackerItem, in index: TrackerIndex, project: String, runs shown: Int = routineRunsShown
+        of item: TrackerItem, in index: TrackerIndex, project: String, runs shown: Int = routineRunsShown,
+        choice: TrackerWorkflowChoice? = nil
     ) -> [String: JSONValue] {
         guard let routine = item.routine else { return [:] }
         let folder = project + "/" + TrackerScan.folderName + "/" + item.folder
@@ -582,9 +583,11 @@ extension LiveHelperDaemon {
         fields["state"] = state ?? .null
         fields["runs"] = routineRuns(in: folder, shown: shown)
         let open = index.items.filter { $0.routineOrigin != nil && $0.routineOrigin == item.routineKey }
-            .map { compact($0, in: index) }
+            .map { compact($0, in: index, choice: choice) }
+        // A session's, [choice] given, with their fields as it reads them
+        // (task 425); the window's as the index has them.
         let archived = (index.archive?.rows ?? []).filter { $0.routine != nil && $0.routine == item.routineKey }
-            .map(archiveRowObject)
+            .map { row in choice.map { sessionArchiveRow(row, choice: $0) } ?? archiveRowObject(row) }
         fields["added_tasks"] = .array(open + archived)
         return fields
     }

@@ -58,6 +58,7 @@ import 'tracker_card.dart'
     show trackerOwnersStatusWords, trackerOwnersStatusesFrom;
 import 'tracker_edits.dart';
 import 'tracker_feed.dart';
+import 'tracker_field_bar.dart';
 import 'tracker_filter.dart'
     show TrackerPlacing, TrackerShelf, trackerTaskClosed, trackerUnderWay;
 import 'tracker_grid.dart';
@@ -663,7 +664,8 @@ Widget trackerHeadingField({
 /// window's face: [style], no frame, [hint] in [hintStyle] while empty, a
 /// thin cursor in [cursor]. One line, [onSubmitted] taking its Enter; with
 /// [wraps] it wraps its words under themselves, still one line of them: a
-/// line break pasted is taken out, as a field of one line takes it.
+/// line break pasted is taken out, as a field of one line takes it. With
+/// [maxLength] it holds that many characters at most, with no counter.
 Widget trackerPlateField({
   Key? key,
   required TextEditingController controller,
@@ -674,6 +676,7 @@ Widget trackerPlateField({
   required Color cursor,
   bool readOnly = false,
   bool wraps = false,
+  int? maxLength,
   ValueChanged<String>? onSubmitted,
 }) => TextField(
   key: key,
@@ -683,7 +686,10 @@ Widget trackerPlateField({
   maxLines: wraps ? null : 1,
   keyboardType: TextInputType.text,
   textInputAction: TextInputAction.done,
-  inputFormatters: [FilteringTextInputFormatter.singleLineFormatter],
+  inputFormatters: [
+    FilteringTextInputFormatter.singleLineFormatter,
+    if (maxLength != null) LengthLimitingTextInputFormatter(maxLength),
+  ],
   onSubmitted: onSubmitted,
   style: style,
   cursorColor: cursor,
@@ -1286,6 +1292,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// with those, it would put back the ones it opened with (codex's review
   /// of task 30, 2026-11-30).
   var _tagsOpened = '';
+
+  /// The value of each field of the task's type the tab sent last, by its
+  /// key, while edits of it are on their way ([_fieldsGoing] of them), in
+  /// the helper's form: shown in its place and expected by the next edit of
+  /// it (task 425).
+  final _fieldsSent = <String, Object?>{};
+  final _fieldsGoing = <String, int>{};
 
   /// The tag To Do was narrowed to when the tab was last drawn: the tab
   /// marks it among the task's tags.
@@ -4118,10 +4131,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               const SizedBox(height: 4),
               Padding(
                 padding: const EdgeInsets.only(left: 16),
-                child: Wrap(
+                child: TrackerBarWrap(
                   key: const ValueKey('tracker-task-bar'),
-                  runSpacing: 2,
-                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     _folderButton(words, item, look, narrow: narrow),
                     if (routine != null) ...[
@@ -4820,6 +4831,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _folderButton(words, item, look, narrow: narrow),
       if (ofTask) ?_tagsGroup(words, item, look, narrow: narrow),
       if (ofTask) _propertiesGroup(context, words, item, look, narrow: narrow),
+      if (ofTask) ?_fieldsGroup(item, look, narrow: narrow),
       // A release works in no mode: its quiet word «Mode: with me» said
       // nothing one could change.
       if (!closed && _writable && !item.isRelease)
@@ -4830,10 +4842,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: Wrap(
-            runSpacing: 2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: groups,
+          child: TrackerBarWrap(
+            children: [
+              for (final (i, group) in groups.indexed) ...[
+                if (i > 0) trackerBarSeparator(look.quiet),
+                group,
+              ],
+            ],
           ),
         ),
         // The buttons of its card, but the one that opens this page, which
@@ -4995,7 +5010,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          trackerBarSeparator(look.quiet),
           Container(
             width: narrow ? 160 : 220,
             height: trackerBarHeight,
@@ -5044,7 +5058,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               runSpacing: 2,
               clipBehavior: Clip.hardEdge,
               children: [
-                trackerBarSeparator(look.quiet),
                 AgentMark(AgentSign.tag, size: 11, color: look.quiet),
                 const SizedBox(width: 2),
                 for (final tag in item.tags)
@@ -5114,6 +5127,147 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
   }
 
+  /// The fields of the task's type on the bar after its kind (task 425,
+  /// the design's «Карточка и вкладка»), in the order the type declares
+  /// them, each a [TrackerBarField]: an empty one its sign and «+» while the
+  /// tab takes changes, left out on a tab that only shows. None for a type
+  /// of no fields, a routine's, or none to show.
+  Widget? _fieldsGroup(
+    TrackerItem item,
+    TrackerBarLook look, {
+    required bool narrow,
+  }) {
+    if (item.isRoutine) return null;
+    final workflow = widget.book.list(widget.project)?.workflow;
+    final writable = _writable;
+    final shown = <Widget>[
+      for (final field in workflow?.fieldsOf(item.type) ?? const [])
+        if (_fieldReading(field, item) case final reading
+            when reading != null || writable)
+          TrackerBarField(
+            key: ValueKey('tracker-task-field-part-${field.key}'),
+            field: field,
+            reading: reading,
+            look: look,
+            narrow: narrow,
+            onSet: writable
+                ? (value) => unawaited(_setField(field, value))
+                : null,
+            onWords: writable
+                ? (text, opened) => unawaited(
+                    _setField(field, text, seen: true, opened: opened),
+                  )
+                : null,
+          ),
+    ];
+    if (shown.isEmpty) return null;
+    return Wrap(
+      key: const ValueKey('tracker-task-fields'),
+      crossAxisAlignment: WrapCrossAlignment.center,
+      runSpacing: 2,
+      children: shown,
+    );
+  }
+
+  /// The values of [item]'s fields as the window last read them: the
+  /// list's, which the answer of a change carries before the task is read
+  /// again, or the task's own for one the list has not (an archived one);
+  /// with none of its own, those of its archive row: a helper of before
+  /// the review of task 425 (finding 1) gave a closed task's in the row
+  /// alone.
+  Map<String, String> _fieldValuesOf(TrackerItem item) {
+    final listed = widget.book
+        .list(widget.project)
+        ?.items
+        .where((other) => other.number == item.number && !other.isEpic)
+        .firstOrNull;
+    if (listed != null) return listed.fields;
+    if (item.fields.isNotEmpty) return item.fields;
+    return _archivedRow?.fields ?? const {};
+  }
+
+  /// The value of [field] of [item] the tab shows: the one an edit of it
+  /// on its way sends ([_fieldsSent]), else the one read.
+  TrackerFieldReading? _fieldReading(
+    TrackerTypeFieldDecl field,
+    TrackerItem item,
+  ) {
+    if (_fieldsSent.containsKey(field.key)) {
+      return switch (_fieldsSent[field.key]) {
+        final List<Object?> keys => TrackerFieldChosen([
+          for (final key in keys) '$key',
+        ]),
+        final String text => trackerFieldReading(field, text),
+        _ => null,
+      };
+    }
+    final raw = _fieldValuesOf(item)[field.key];
+    return raw == null ? null : trackerFieldReading(field, raw);
+  }
+
+  /// [field]'s value of [item] as an edit expects it, the helper's form of
+  /// it: the value of an edit of it on its way, which the list does not
+  /// have yet (the plan's «Уточнения», «expected окна»: a second tick while
+  /// the first goes expects the first's set, review focus 1); else the
+  /// one read, a value that does not do as written.
+  Object? _fieldExpected(TrackerTypeFieldDecl field, TrackerItem item) {
+    if (_fieldsSent.containsKey(field.key)) return _fieldsSent[field.key];
+    final raw = _fieldValuesOf(item)[field.key];
+    return switch (raw == null ? null : trackerFieldReading(field, raw)) {
+      null => null,
+      TrackerFieldDay() => raw!.trim(),
+      TrackerFieldChosen(:final keys) =>
+        field.kind == TrackerFieldKind.choices ? keys : keys.first,
+      TrackerFieldText(:final text) => text,
+      TrackerFieldBad(:final raw) => raw,
+    };
+  }
+
+  /// Sets [field] of the task to [value], shown at once
+  /// ([_fieldsSent]) and expected over the value the tab showed; the same
+  /// value again sends nothing. A text's edit, [seen], expects the words
+  /// its field [opened] with, none for an empty one, unless an edit of it
+  /// is on its way: a session's value the list brought while the owner
+  /// typed is refused, not written over (review of task 425, finding 2).
+  /// Once no edit of it is on its way the tab shows the list's again: the
+  /// one the answer carried, or, refused, the one the task has, the refusal
+  /// said under the bar.
+  Future<void> _setField(
+    TrackerTypeFieldDecl field,
+    Object? value, {
+    bool seen = false,
+    String? opened,
+  }) async {
+    final item = _task?.item;
+    if (item == null || !_writable) return;
+    final key = field.key;
+    final expected = seen && !_fieldsSent.containsKey(key)
+        ? opened
+        : _fieldExpected(field, item);
+    if (_sameFieldValue(value, expected)) return;
+    setState(() {
+      _fieldsSent[key] = value;
+      _fieldsGoing.update(key, (going) => going + 1, ifAbsent: () => 1);
+    });
+    await _change(
+      TrackerSetFields(
+        number: widget.number,
+        fields: {key: value},
+        expected: {key: expected},
+      ),
+    );
+    final going = _fieldsGoing.update(key, (going) => going - 1);
+    if (going > 0) return;
+    _fieldsGoing.remove(key);
+    _fieldsSent.remove(key);
+    if (mounted) setState(() {});
+  }
+
+  static bool _sameFieldValue(Object? a, Object? b) => switch ((a, b)) {
+    (final List<Object?> a, final List<Object?> b) => listEquals(a, b),
+    _ => a == b,
+  };
+
   /// A task's kind, epic, release and «found in» on the bar, together: they
   /// wrap to the next line as one, and wrap among themselves only when the
   /// line is too narrow for them all. Each opens its menu while the tab
@@ -5166,7 +5320,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        trackerBarSeparator(look.quiet),
         KeyedSubtree(
           key: const ValueKey('tracker-tab-type-line'),
           child: TrackerTypeMenu(
@@ -5248,7 +5401,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     return Row(
       key: const ValueKey('tracker-heading-mode'),
       mainAxisSize: MainAxisSize.min,
-      children: [trackerBarSeparator(look.quiet), mode],
+      children: [mode],
     );
   }
 

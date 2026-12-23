@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../app/app_dialog.dart';
+import '../app/helper_absence_said.dart';
 import '../console/session_words.dart' show recommendedSign;
 import '../core/ipc/helper_client.dart';
 import '../core/platform/platform_keys.dart';
@@ -425,6 +426,13 @@ String trackerRefusalSaid(
   HelperProtocolException(:final code)
       when words != null && trackerRoutineRefusals.contains(code) =>
     words.trackerRoutineRefused(code),
+  // A field of a task's type (task 425).
+  HelperProtocolException(code: 'tracker_bad_field') when words != null =>
+    words.trackerRefusedBadField,
+  HelperProtocolException(code: 'tracker_bad_field_value') when words != null =>
+    words.trackerRefusedBadFieldValue,
+  HelperProtocolException(code: 'tracker_field_changed') when words != null =>
+    words.trackerRefusedFieldChanged,
   HelperProtocolException(code: 'tracker_write_failed', :final message)
       when words != null =>
     _writeRefused(words, message),
@@ -464,8 +472,8 @@ String trackerRefusalSaid(
       when words != null =>
     words.failureRuntimeUnavailable,
   HelperProtocolException(:final message) => message,
-  HelperDisconnectedException() when words != null =>
-    words.failureHelperDisconnected,
+  HelperDisconnectedException(:final why) when words != null =>
+    helperAbsenceSaid(words, why),
   // An answer this build cannot read.
   FormatException() ||
   TypeError() when words != null => words.trackerRefused('invalid_response'),

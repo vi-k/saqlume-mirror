@@ -45,7 +45,8 @@ import 'package:saqlume/panel/compact_block.dart' show loudIn, tintedGround;
 import 'package:saqlume/shared/app_buttons.dart' show PlainPress;
 import 'package:saqlume/shared/sign_beside.dart';
 import 'package:saqlume/tracker/routine_rule_choice.dart';
-import 'package:saqlume/tracker/tracker_bar.dart' show TrackerBarButton;
+import 'package:saqlume/tracker/tracker_bar.dart'
+    show TrackerBarButton, TrackerBarSeparator;
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart'
     show TrackerTaskCard, trackerOwnersStatusesFrom;
@@ -74,6 +75,7 @@ import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
 import '../support/selected_words.dart';
 import '../support/snapshot_fixtures.dart';
+import '../support/tracker_workflow_fixture.dart';
 
 const _project = '/Users/owner/dev/app';
 
@@ -2228,6 +2230,780 @@ void main() {
   testWidgets('a task with no tags offers to add them', (tester) async {
     await pumpTab(tester);
     expect(tipOf(tester, 'tracker-task-tags-edit'), 'Add tags');
+  });
+
+  // The fields of a task's type on the bar, each edited there (task 425,
+  // `docs/records/2026-12-22-type-fields-design.md`, «Карточка и
+  // вкладка», «Правка каждого вида»).
+  group('fields', () {
+    // Tuesday, 22 December 2026.
+    final today = DateTime(2026, 12, 22, 9);
+    final workflow = <String, Object?>{
+      'origin': 'standard',
+      'problems': <Object?>[],
+      'cycles': {
+        'task': [
+          {'id': 'build', 'name': 'Build'},
+        ],
+        'epic': [
+          {'id': 'plan', 'name': 'Plan', 'gate': true},
+        ],
+      },
+      'types': [
+        trackerTypeJson(
+          'post',
+          name: 'Post',
+          fields: [
+            trackerFieldJson(
+              'day',
+              'date',
+              name: 'Day out',
+              row: true,
+              hint: 'The day it goes out.',
+            ),
+            trackerFieldJson(
+              'kind',
+              'choice',
+              name: 'Kind',
+              options: ['short', 'long'],
+            ),
+            trackerFieldJson(
+              'channels',
+              'choices',
+              name: 'Channels',
+              options: ['ru', 'en', 'linkedin'],
+              names: {'linkedin': 'LinkedIn'},
+              row: true,
+            ),
+            trackerFieldJson('links', 'text', name: 'Links'),
+          ],
+        ),
+      ],
+      'default_type': 'post',
+    };
+
+    /// The fields of 13 as the helper keeps them: a change writes its
+    /// values, and the list answering it carries them.
+    var kept = <String, String>{};
+    Map<String, Object?> post() => {
+      ..._item(type: 'post'),
+      'fields': {...kept},
+    };
+    Map<String, Object?> listed(int revision) =>
+        _list(revision: revision, items: [post()], workflow: workflow);
+
+    /// The tab of post 13 with [fields], each change of them answered as
+    /// the helper writes it.
+    Future<void> pumpPost(
+      WidgetTester tester,
+      Map<String, String> fields,
+    ) async {
+      kept = {...fields};
+      await pumpTab(
+        tester,
+        list: listed(1),
+        answer: {...task(), 'item': post()},
+      );
+      var revision = 1;
+      helper.replyBy('tracker_change', (payload) {
+        final change = payload['change']! as Map<String, Object?>;
+        if (change['kind'] == 'set_fields') {
+          for (final MapEntry(:key, :value)
+              in (change['fields']! as Map<String, Object?>).entries) {
+            if (value == null) {
+              kept.remove(key);
+            } else {
+              kept[key] = value is List ? value.join(', ') : '$value';
+            }
+          }
+        }
+        return listed(++revision);
+      });
+    }
+
+    /// The words on field [key]'s button of the bar.
+    String shown(WidgetTester tester, String key) => [
+      for (final text in tester.widgetList<Text>(
+        find.descendant(
+          of: _key('tracker-task-field-$key'),
+          matching: find.byType(Text),
+        ),
+      ))
+        text.data ?? text.textSpan!.toPlainText(),
+    ].join(' ');
+
+    /// The signs on [finder]'s widget.
+    List<AgentSign> signsOf(WidgetTester tester, Finder finder) => [
+      for (final mark in tester.widgetList<AgentMark>(
+        find.descendant(of: finder, matching: find.byType(AgentMark)),
+      ))
+        mark.sign,
+    ];
+
+    /// The set_fields changes sent, in their order.
+    List<Map<String, Object?>> fieldChanges() => [
+      for (final change in changes())
+        if (change['kind'] == 'set_fields') change,
+    ];
+
+    Map<String, Object?> setFields(
+      Map<String, Object?> fields,
+      Map<String, Object?> expected,
+    ) => {
+      'kind': 'set_fields',
+      'number': 13,
+      'fields': fields,
+      'expected': expected,
+    };
+
+    Future<void> open(WidgetTester tester, String key) async {
+      await tester.tap(_key('tracker-task-field-$key'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('fields stand in the bar beside the tags', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpPost(tester, {
+          'day': '2026-12-23',
+          'channels': 'ru, linkedin',
+          'kind': 'long',
+          'links': 'https://example.com/a',
+        });
+        expect(shown(tester, 'day'), 'Wed 23.12');
+        expect(shown(tester, 'channels'), 'ru, LinkedIn');
+        expect(shown(tester, 'kind'), 'long');
+        expect(shown(tester, 'links'), 'https://example.com/a');
+        // Each its kind's sign before its value.
+        expect(signsOf(tester, _key('tracker-task-field-day')), [
+          AgentSign.calendar,
+        ]);
+        expect(signsOf(tester, _key('tracker-task-field-channels')), [
+          AgentSign.checklist,
+        ]);
+        expect(signsOf(tester, _key('tracker-task-field-kind')), [
+          AgentSign.checklist,
+        ]);
+        expect(signsOf(tester, _key('tracker-task-field-links')), [
+          AgentSign.comment,
+        ]);
+        // On the bar, with the type and the tags.
+        expect(
+          find.descendant(
+            of: _key('tracker-task-bar'),
+            matching: _key('tracker-task-fields'),
+          ),
+          findsOneWidget,
+        );
+        // In the order the type declares them.
+        final lefts = [
+          for (final key in ['day', 'kind', 'channels', 'links'])
+            tester.getTopLeft(_key('tracker-task-field-$key')).dx,
+        ];
+        expect(lefts, orderedEquals([...lefts]..sort()));
+        // The field's name and its hint under the pointer.
+        expect(tipOf(tester, 'tracker-task-field-day'), contains('Day out'));
+        expect(
+          tipOf(tester, 'tracker-task-field-day'),
+          contains('The day it goes out.'),
+        );
+      });
+    });
+
+    testWidgets('an empty field shows a plus to the owner', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpPost(tester, {'day': '2026-12-23'});
+        for (final key in ['kind', 'channels', 'links']) {
+          expect(
+            signsOf(tester, _key('tracker-task-field-$key')),
+            contains(AgentSign.plus),
+            reason: key,
+          );
+        }
+        expect(
+          signsOf(tester, _key('tracker-task-field-day')),
+          isNot(contains(AgentSign.plus)),
+        );
+        // After the type, on its line while they fit.
+        expect(
+          tester.getCenter(_key('tracker-task-field-day')).dy,
+          closeTo(tester.getCenter(_key('tracker-tab-type')).dy, 1),
+        );
+        expect(
+          tester.getTopLeft(_key('tracker-task-field-day')).dx,
+          greaterThan(tester.getTopRight(_key('tracker-tab-type')).dx),
+        );
+        expect(
+          tipOf(tester, 'tracker-task-field-links'),
+          contains('Add: Links'),
+        );
+      });
+    });
+
+    // The trial of task 425: a day and three channels wrap the bar of a
+    // tab 640 wide, and the group that went to the next line began it with
+    // its thin line.
+    testWidgets('no line of a wrapped bar begins or ends with a separator', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(640, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await withClock(Clock.fixed(today), () async {
+        await pumpPost(tester, {
+          'day': '2026-12-23',
+          'channels': 'ru, en, linkedin',
+        });
+        final bar = tester.getRect(_key('tracker-task-bar'));
+        // It wraps: the fields stand under the type.
+        expect(
+          tester.getRect(_key('tracker-task-fields')).top,
+          greaterThan(tester.getRect(_key('tracker-tab-type')).bottom),
+        );
+        final work = find.descendant(
+          of: _key('tracker-task-bar'),
+          matching: _key('tracker-heading-work'),
+        );
+        bool outOfWork(Element element) => work.evaluate().every(
+          (button) => find
+              .descendant(
+                of: find.byElementPredicate((e) => e == button),
+                matching: find.byElementPredicate((e) => e == element),
+              )
+              .evaluate()
+              .isEmpty,
+        );
+        final parts = [
+          for (final element
+              in find
+                  .descendant(
+                    of: _key('tracker-task-bar'),
+                    matching: find.byWidgetPredicate(
+                      (widget) => widget is AgentMark || widget is Text,
+                    ),
+                  )
+                  .evaluate())
+            if (outOfWork(element))
+              tester.getRect(find.byElementPredicate((e) => e == element)),
+        ];
+        final separators = [
+          for (final rect
+              in find
+                  .descendant(
+                    of: _key('tracker-task-bar'),
+                    matching: find.byWidgetPredicate(
+                      (widget) => widget is TrackerBarSeparator,
+                    ),
+                  )
+                  .evaluate()
+                  .map(
+                    (e) =>
+                        tester.getRect(find.byElementPredicate((x) => x == e)),
+                  ))
+            if (rect.width > 0) rect,
+        ];
+        expect(separators, isNotEmpty);
+        for (final separator in separators) {
+          bool onItsLine(Rect part) =>
+              (part.center.dy - separator.center.dy).abs() < 8;
+          expect(
+            separator.left,
+            greaterThan(bar.left + 1),
+            reason: '$separator',
+          );
+          expect(
+            parts.where(onItsLine).any((p) => p.right <= separator.left + 0.5),
+            isTrue,
+            reason: 'nothing before $separator on its line',
+          );
+          expect(
+            parts.where(onItsLine).any((p) => p.left >= separator.right - 0.5),
+            isTrue,
+            reason: 'nothing after $separator on its line',
+          );
+        }
+      });
+    });
+
+    testWidgets('a read-only tab hides empty fields', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        Map<String, Object?> archived(Map<String, String> fields) => {
+          ...task(),
+          'item': {
+            ..._item(type: 'post'),
+            'status': 'done',
+            'closed': '2026-11-30T14:02:11+05:00',
+            'fields': fields,
+          },
+          'archived': true,
+          'row': {
+            ..._archivedRow(13, 'The feed with pictures', '13-feed'),
+            'type': 'post',
+            'fields': fields,
+          },
+        };
+        archiveOf({
+          'v1': [
+            {
+              ..._archivedRow(13, 'The feed with pictures', '13-feed'),
+              'type': 'post',
+            },
+          ],
+        });
+        helper.reply('tracker_archived_task', archived({'day': '2026-12-23'}));
+        await pumpTab(
+          tester,
+          list: _list(items: const [], archive: 'v1', workflow: workflow),
+        );
+        expect(shown(tester, 'day'), 'Wed 23.12');
+        for (final key in ['kind', 'channels', 'links']) {
+          expect(_key('tracker-task-field-$key'), findsNothing, reason: key);
+        }
+        // Shown, not edited.
+        await open(tester, 'day');
+        expect(_key('tracker-task-field-day-calendar'), findsNothing);
+        expect(fieldChanges(), isEmpty);
+      });
+    });
+
+    // The review of task 425, finding 1: the helper's item of a closed task
+    // came without its fields, and the tab of a closed post showed none,
+    // though its row carried them.
+    testWidgets('a closed task shows the fields of its answer', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        const fields = {'day': '2026-12-23', 'channels': 'ru'};
+        archiveOf({
+          'v1': [
+            {
+              ..._archivedRow(13, 'The feed with pictures', '13-feed'),
+              'type': 'post',
+              'fields': fields,
+            },
+          ],
+        });
+        helper.reply('tracker_archived_task', {
+          ...task(),
+          'item': {
+            ..._item(type: 'post'),
+            'status': 'done',
+            'closed': '2026-11-30T14:02:11+05:00',
+          },
+          'archived': true,
+          'row': {
+            ..._archivedRow(13, 'The feed with pictures', '13-feed'),
+            'type': 'post',
+            'fields': fields,
+          },
+        });
+        await pumpTab(
+          tester,
+          list: _list(items: const [], archive: 'v1', workflow: workflow),
+        );
+        expect(shown(tester, 'day'), 'Wed 23.12');
+        expect(_key('tracker-task-field-channels'), findsOneWidget);
+      });
+    });
+
+    testWidgets('a read-only tab with no values has no fields', (tester) async {
+      archiveOf({
+        'v1': [
+          {
+            ..._archivedRow(13, 'The feed with pictures', '13-feed'),
+            'type': 'post',
+          },
+        ],
+      });
+      helper.reply('tracker_archived_task', {
+        ...task(),
+        'item': {
+          ..._item(type: 'post'),
+          'status': 'done',
+          'closed': '2026-11-30T14:02:11+05:00',
+        },
+        'archived': true,
+        'row': {
+          ..._archivedRow(13, 'The feed with pictures', '13-feed'),
+          'type': 'post',
+        },
+      });
+      await pumpTab(
+        tester,
+        list: _list(items: const [], archive: 'v1', workflow: workflow),
+      );
+      expect(_key('tracker-task-fields'), findsNothing);
+    });
+
+    testWidgets('the calendar sets and clears a day', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpPost(tester, {'day': '2026-12-23'});
+        await open(tester, 'day');
+        final calendar = _key('tracker-task-field-day-calendar');
+        expect(calendar, findsOneWidget);
+        await answered(
+          tester,
+          () => tester.tap(
+            find.descendant(of: calendar, matching: find.text('24')),
+          ),
+        );
+        expect(fieldChanges(), [
+          setFields({'day': '2026-12-24'}, {'day': '2026-12-23'}),
+        ]);
+        expect(calendar, findsNothing);
+        expect(shown(tester, 'day'), 'Thu 24.12');
+
+        await open(tester, 'day');
+        await answered(
+          tester,
+          () => tester.tap(_key('tracker-task-field-day-clear')),
+        );
+        expect(
+          fieldChanges().last,
+          setFields({'day': null}, {'day': '2026-12-24'}),
+        );
+        expect(
+          signsOf(tester, _key('tracker-task-field-day')),
+          contains(AgentSign.plus),
+        );
+      });
+    });
+
+    // The calendar calls back with a day when a year is chosen in its
+    // header's list, the day it had or the month's first: a year only
+    // turns the calendar to it, a day pressed writes.
+    for (final (fields, year) in [
+      (<String, String>{}, '2027'),
+      (<String, String>{}, '2026'),
+      ({'day': '2026-12-23'}, '2028'),
+      ({'day': '2026-12-23'}, '2026'),
+    ]) {
+      testWidgets(
+        'a year chosen in the calendar of ${fields['day'] ?? 'no '
+                'day'} to $year writes no day',
+        (tester) async {
+          await withClock(Clock.fixed(today), () async {
+            await pumpPost(tester, fields);
+            await open(tester, 'day');
+            final calendar = _key('tracker-task-field-day-calendar');
+            Finder inCalendar(String text) =>
+                find.descendant(of: calendar, matching: find.text(text));
+            await tester.tap(inCalendar('December 2026'));
+            await tester.pumpAndSettle();
+            await answered(tester, () => tester.tap(inCalendar(year)));
+            expect(fieldChanges(), isEmpty);
+            expect(calendar, findsOneWidget);
+            expect(inCalendar('December $year'), findsOneWidget);
+
+            await answered(tester, () => tester.tap(inCalendar('15')));
+            expect(fieldChanges(), [
+              setFields({'day': '$year-12-15'}, {'day': fields['day']}),
+            ]);
+            expect(calendar, findsNothing);
+          });
+        },
+      );
+    }
+
+    testWidgets('choice menu ticks one', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpPost(tester, {'kind': 'short'});
+        await open(tester, 'kind');
+        expect(
+          signsOf(tester, _key('tracker-task-field-kind-to-short')),
+          contains(AgentSign.tick),
+        );
+        expect(
+          signsOf(tester, _key('tracker-task-field-kind-to-long')),
+          isNot(contains(AgentSign.tick)),
+        );
+        await answered(
+          tester,
+          () => tester.tap(_key('tracker-task-field-kind-to-long')),
+        );
+        expect(fieldChanges(), [
+          setFields({'kind': 'long'}, {'kind': 'short'}),
+        ]);
+        expect(_key('tracker-task-field-kind-to-short'), findsNothing);
+        expect(shown(tester, 'kind'), 'long');
+
+        await open(tester, 'kind');
+        await answered(
+          tester,
+          () => tester.tap(_key('tracker-task-field-kind-none')),
+        );
+        expect(
+          fieldChanges().last,
+          setFields({'kind': null}, {'kind': 'long'}),
+        );
+      });
+    });
+
+    testWidgets('choices menu stays open and sends the set', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpPost(tester, {'channels': 'ru'});
+        await open(tester, 'channels');
+        await answered(
+          tester,
+          () => tester.tap(_key('tracker-task-field-channels-to-en')),
+        );
+        expect(fieldChanges(), [
+          setFields(
+            {
+              'channels': ['ru', 'en'],
+            },
+            {
+              'channels': ['ru'],
+            },
+          ),
+        ]);
+        // Open still, the next tick taken there.
+        expect(_key('tracker-task-field-channels-to-linkedin'), findsOneWidget);
+        await answered(
+          tester,
+          () => tester.tap(_key('tracker-task-field-channels-to-ru')),
+        );
+        expect(
+          fieldChanges().last,
+          setFields(
+            {
+              'channels': ['en'],
+            },
+            {
+              'channels': ['ru', 'en'],
+            },
+          ),
+        );
+        await answered(
+          tester,
+          () => tester.tap(_key('tracker-task-field-channels-to-en')),
+        );
+        expect(
+          fieldChanges().last,
+          setFields(
+            {'channels': null},
+            {
+              'channels': ['en'],
+            },
+          ),
+        );
+      });
+    });
+
+    // The review focus of the plan, 1: the second tick goes while the
+    // first is on its way, the list showing neither yet.
+    testWidgets('two ticks in flight send the first as expected', (
+      tester,
+    ) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpPost(tester, {'channels': 'ru'});
+        helper.hold('tracker_change');
+        await open(tester, 'channels');
+        await tester.tap(_key('tracker-task-field-channels-to-en'));
+        await tester.pumpAndSettle();
+        // Shown at once, before the helper answers.
+        expect(shown(tester, 'channels'), 'ru, en');
+        await tester.tap(_key('tracker-task-field-channels-to-linkedin'));
+        await tester.pumpAndSettle();
+        expect(shown(tester, 'channels'), 'ru, en, LinkedIn');
+        expect(fieldChanges(), [
+          setFields(
+            {
+              'channels': ['ru', 'en'],
+            },
+            {
+              'channels': ['ru'],
+            },
+          ),
+          setFields(
+            {
+              'channels': ['ru', 'en', 'linkedin'],
+            },
+            {
+              'channels': ['ru', 'en'],
+            },
+          ),
+        ]);
+        await answered(tester, () async => helper.letGo('tracker_change'));
+        expect(kept, {'channels': 'ru, en, linkedin'});
+        expect(shown(tester, 'channels'), 'ru, en, LinkedIn');
+      });
+    });
+
+    // The review focus of the plan, 5: an option the type's file no longer
+    // has stays with the task until the next tick.
+    testWidgets('a removed option drops out with the next tick', (
+      tester,
+    ) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpPost(tester, {'channels': 'ru, tg'});
+        expect(shown(tester, 'channels'), contains('ru, tg'));
+        expect(
+          signsOf(tester, _key('tracker-task-field-channels')),
+          contains(AgentSign.warning),
+        );
+        await open(tester, 'channels');
+        final stale = _key('tracker-task-field-channels-stale-tg');
+        expect(signsOf(tester, stale), contains(AgentSign.warning));
+        await answered(
+          tester,
+          () => tester.tap(_key('tracker-task-field-channels-to-en')),
+        );
+        expect(fieldChanges(), [
+          setFields(
+            {
+              'channels': ['ru', 'en'],
+            },
+            {'channels': 'ru, tg'},
+          ),
+        ]);
+        expect(stale, findsNothing);
+        expect(shown(tester, 'channels'), 'ru, en');
+      });
+    });
+
+    testWidgets('text field sends on enter and keeps 200', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpPost(tester, {'links': 'https://example.com/a'});
+        final words = _key('tracker-task-field-links-words');
+        await open(tester, 'links');
+        expect(
+          fieldText(tester, 'tracker-task-field-links-words'),
+          'https://example.com/a',
+        );
+        // Esc lets it go as it was.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(words, findsNothing);
+        expect(fieldChanges(), isEmpty);
+
+        await open(tester, 'links');
+        await tester.enterText(words, 'x' * 250);
+        await tester.pumpAndSettle();
+        expect(fieldText(tester, 'tracker-task-field-links-words'), 'x' * 200);
+        await answered(
+          tester,
+          () => tester.testTextInput.receiveAction(TextInputAction.done),
+        );
+        expect(fieldChanges(), [
+          setFields({'links': 'x' * 200}, {'links': 'https://example.com/a'}),
+        ]);
+        expect(words, findsNothing);
+        expect(shown(tester, 'links'), 'x' * 200);
+
+        // Leaving the field sends it too: emptied, it takes the value away.
+        await open(tester, 'links');
+        await tester.enterText(words, '  ');
+        await answered(tester, () async {
+          await tester.tap(_key('tracker-comment'));
+        });
+        expect(
+          fieldChanges().last,
+          setFields({'links': null}, {'links': 'x' * 200}),
+        );
+        expect(words, findsNothing);
+      });
+    });
+
+    // The review of task 425, finding 2: a session's link come while the
+    // owner typed was written over, the edit expecting the list's new value.
+    testWidgets('a text edit expects the words its field opened with', (
+      tester,
+    ) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpPost(tester, {'links': 'https://example.com/a'});
+        final words = _key('tracker-task-field-links-words');
+        await open(tester, 'links');
+        // A session adds a link meanwhile, and the list brings it.
+        kept = {'links': 'https://example.com/a https://example.com/b'};
+        helper
+          ..reply('tracker_task', {...task(), 'item': post()})
+          ..reply('tracker_list', listed(5));
+        await tester.runAsync(() async {
+          helper.publish(_snapshot(5));
+          await pumpEventQueue();
+        });
+        await tester.pumpAndSettle();
+        await tester.enterText(words, 'https://example.com/c');
+        await answered(
+          tester,
+          () => tester.testTextInput.receiveAction(TextInputAction.done),
+        );
+        expect(fieldChanges(), [
+          setFields(
+            {'links': 'https://example.com/c'},
+            {'links': 'https://example.com/a'},
+          ),
+        ]);
+
+        // While an edit of its own is on its way, the next expects it.
+        helper.hold('tracker_change');
+        await open(tester, 'links');
+        await tester.enterText(words, 'https://example.com/d');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        await open(tester, 'links');
+        await tester.enterText(words, 'https://example.com/e');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect(fieldChanges().skip(1), [
+          setFields(
+            {'links': 'https://example.com/d'},
+            {'links': 'https://example.com/c'},
+          ),
+          setFields(
+            {'links': 'https://example.com/e'},
+            {'links': 'https://example.com/d'},
+          ),
+        ]);
+        await answered(tester, () async => helper.letGo('tracker_change'));
+      });
+    });
+
+    testWidgets('a refusal is said under the field', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpPost(tester, {'day': '2026-12-23'});
+        helper.refuse(
+          'tracker_change',
+          code: 'tracker_field_changed',
+          message:
+              'The fields of task 13 have changed since they were read: now '
+              'day 2026-12-25. Nothing was written: repeat the edit over these '
+              'values, with them as expected.',
+        );
+        await open(tester, 'day');
+        await answered(
+          tester,
+          () => tester.tap(
+            find.descendant(
+              of: _key('tracker-task-field-day-calendar'),
+              matching: find.text('24'),
+            ),
+          ),
+        );
+        expect(find.text(_en.trackerRefusedFieldChanged), findsOneWidget);
+        expect(
+          tester.getRect(_key('tracker-task-problem')).top,
+          greaterThan(tester.getRect(_key('tracker-task-fields')).bottom),
+        );
+        // What the task has stands back.
+        expect(shown(tester, 'day'), 'Wed 23.12');
+
+        // The next edit expects what the list shows, not what was refused.
+        helper.stopRefusing('tracker_change');
+        await open(tester, 'day');
+        await answered(
+          tester,
+          () => tester.tap(
+            find.descendant(
+              of: _key('tracker-task-field-day-calendar'),
+              matching: find.text('28'),
+            ),
+          ),
+        );
+        expect(
+          fieldChanges().last,
+          setFields({'day': '2026-12-28'}, {'day': '2026-12-23'}),
+        );
+        expect(find.text(_en.trackerRefusedFieldChanged), findsNothing);
+      });
+    });
   });
 
   testWidgets('a folder name let go without Enter stands back', (tester) async {

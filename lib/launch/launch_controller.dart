@@ -216,6 +216,11 @@ final class LaunchController extends ChangeNotifier {
     _change(_memory.withLogins(logins));
   }
 
+  /// The owner's switch of [LaunchMemory.pollLimits].
+  void setPollLimits(bool polls) {
+    if (_memory.pollLimits != polls) _change(_memory.pollingLimits(polls));
+  }
+
   /// The recent folders of a new session: the folders launched in, as
   /// [launch_memory.recentFolders] gives them, at most [limit].
   List<String> recentFolders({int limit = 10}) => launch_memory.recentFolders(

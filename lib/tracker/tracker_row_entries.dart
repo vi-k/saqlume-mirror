@@ -1,3 +1,5 @@
+import 'package:clock/clock.dart';
+
 import 'tracker_filter.dart';
 import 'tracker_model.dart';
 import 'tracker_search.dart' show trackerArchiveMoment;
@@ -126,6 +128,24 @@ List<TrackerRowEntry> trackerEpicInside({
   List<TrackerArchiveRow> archived = const [],
   required TrackerEpicFolds folds,
   Set<int> here = const {},
+}) => _epicInside(
+  epic: epic,
+  items: items,
+  archived: archived,
+  folds: folds,
+  here: here,
+  byDay: null,
+);
+
+/// [trackerEpicInside], each group by [byDay] when given (task 425), else by
+/// number.
+List<TrackerRowEntry> _epicInside({
+  required TrackerItem epic,
+  required List<TrackerItem> items,
+  required List<TrackerArchiveRow> archived,
+  required TrackerEpicFolds folds,
+  required Set<int> here,
+  required _ByDay? byDay,
 }) {
   final groups = {
     for (final group in TrackerEpicGroup.values) group: <_Placed>[],
@@ -134,6 +154,7 @@ List<TrackerRowEntry> trackerEpicInside({
     groups[trackerEpicGroupOf(item)]!.add((
       number: item.number,
       key: item.folder,
+      day: byDay?.ofItem(item),
       rows: [TrackerEpicTaskEntry(item, epic)],
     ));
   }
@@ -141,9 +162,11 @@ List<TrackerRowEntry> trackerEpicInside({
     groups[TrackerEpicGroup.closed]!.add((
       number: row.number,
       key: row.path,
+      day: byDay?.ofRow(row),
       rows: [TrackerArchivedTaskEntry(row, inEpic: true)],
     ));
   }
+  final order = byDay?.placed ?? _byNumber;
   final epicFolded = folds.epics.contains(epic.number);
   return [
     for (final MapEntry(key: group, value: placed) in groups.entries)
@@ -155,7 +178,7 @@ List<TrackerRowEntry> trackerEpicInside({
             count: placed.length,
             open: !folds.folded(group, epic.number),
           ),
-        for (final each in placed..sort(_byNumber))
+        for (final each in placed..sort(order))
           if (!epicFolded && !folds.folded(group, epic.number) ||
               here.contains(each.number))
             ...each.rows,
@@ -168,10 +191,137 @@ int _byNumber(_Placed a, _Placed b) {
   return byNumber != 0 ? byNumber : a.key.compareTo(b.key);
 }
 
-/// The order the Archive block stands its rows in (task 136): by the time
-/// they closed, the latest first, the default the owner chose; or by
-/// number, the greater first, each epic and task at its own.
-enum TrackerArchiveOrder { closed, number }
+/// The order a block of the tracker stands its rows in (tasks 136 and
+/// 425): [byNumber], the Backlog's and the Deferred's default; in the
+/// Archive [byClosed], by the time they closed, the latest first, its
+/// default the owner chose, and [byNumber] there the greater first, each
+/// epic and task at its own; or by the day of a date field of the block's
+/// types ([TrackerRowOrderByDay]).
+sealed class TrackerRowOrder {
+  const TrackerRowOrder();
+
+  static const byNumber = TrackerRowOrderByNumber._();
+  static const byClosed = TrackerRowOrderByClosed._();
+
+  /// The word the menu of the order and the action log name it by.
+  TrackerRowOrderWord get word;
+}
+
+/// What a [TrackerRowOrder] is by.
+enum TrackerRowOrderWord { number, closed, day }
+
+/// By number.
+final class TrackerRowOrderByNumber extends TrackerRowOrder {
+  const TrackerRowOrderByNumber._();
+
+  @override
+  TrackerRowOrderWord get word => TrackerRowOrderWord.number;
+}
+
+/// By the time closed: the Archive's alone.
+final class TrackerRowOrderByClosed extends TrackerRowOrder {
+  const TrackerRowOrderByClosed._();
+
+  @override
+  TrackerRowOrderWord get word => TrackerRowOrderWord.closed;
+}
+
+/// By the day of the date field [key] (task 425): the days from today on
+/// first, the nearest first, then the days gone, the freshest first, then
+/// the tasks of no day of it, a value that does not do among them, by
+/// number. An epic stands by the earliest day to come of its live tasks
+/// in the block, else by the freshest gone; its tasks by the same order.
+final class TrackerRowOrderByDay extends TrackerRowOrder {
+  const TrackerRowOrderByDay(this.key);
+
+  final String key;
+
+  @override
+  TrackerRowOrderWord get word => TrackerRowOrderWord.day;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TrackerRowOrderByDay && other.key == key;
+
+  @override
+  int get hashCode => key.hashCode;
+}
+
+/// How a block stands its rows by a day ([TrackerRowOrderByDay]): the days
+/// of its field [key] by [dates], from [today], the ordinal of the day the
+/// machine is on; ties and the tasks of no day by number, the greater first
+/// in the Archive ([down]).
+final class _ByDay {
+  _ByDay(this.key, this.dates, this.today, {required this.down});
+
+  final String key;
+  final TrackerDateFields dates;
+  final int today;
+  final bool down;
+
+  TrackerFieldDay? ofItem(TrackerItem item) => dates.dayOf(item, key);
+  TrackerFieldDay? ofRow(TrackerArchiveRow row) =>
+      dates.dayOfArchived(row, key);
+
+  /// The day an epic of [days], those of its live tasks, stands by: the
+  /// earliest from today on, else the freshest gone; none without one.
+  TrackerFieldDay? ofEpic(Iterable<TrackerFieldDay?> days) {
+    TrackerFieldDay? coming;
+    TrackerFieldDay? gone;
+    for (final day in days) {
+      if (day == null) continue;
+      if (day.ordinal >= today) {
+        if (coming == null || day.ordinal < coming.ordinal) coming = day;
+      } else if (gone == null || day.ordinal > gone.ordinal) {
+        gone = day;
+      }
+    }
+    return coming ?? gone;
+  }
+
+  /// [a] and [b] by their days alone: 0 for two of one day, and two of
+  /// none.
+  int days(TrackerFieldDay? a, TrackerFieldDay? b) {
+    int rank(TrackerFieldDay? day) => switch (day) {
+      null => 2,
+      _ when day.ordinal >= today => 0,
+      _ => 1,
+    };
+    final (x, y) = (rank(a), rank(b));
+    if (x != y) return x.compareTo(y);
+    if (a == null || b == null) return 0;
+    final by = a.ordinal.compareTo(b.ordinal);
+    return x == 0 ? by : -by;
+  }
+
+  int placed(_Placed a, _Placed b) {
+    final byDay = days(a.day, b.day);
+    if (byDay != 0) return byDay;
+    return down ? -_byNumber(a, b) : _byNumber(a, b);
+  }
+
+  int dated(_Dated a, _Dated b) {
+    final byDay = days(a.day, b.day);
+    return byDay != 0 ? byDay : _byNumberDown(a, b);
+  }
+}
+
+/// [order] by a day for [list]'s block, from [today]; none for another
+/// order.
+_ByDay? _byDayOf(
+  TrackerRowOrder? order,
+  TrackerList list,
+  DateTime? today, {
+  required bool down,
+}) => switch (order) {
+  TrackerRowOrderByDay(:final key) => _ByDay(
+    key,
+    TrackerDateFields.of(list.workflow),
+    TrackerFieldDay.on(today ?? clock.now()).ordinal,
+    down: down,
+  ),
+  _ => null,
+};
 
 /// The rows of [shelf]'s block of [list] (tasks 82, 125 and 168): the tasks
 /// the block holds ([TrackerPlacing]) and [filter] shows, those in no epic
@@ -182,7 +332,10 @@ enum TrackerArchiveOrder { closed, number }
 /// tasks, the archived ones of [archive] too; in the Backlog its tasks
 /// stand by group, each folding under a row of its own
 /// ([trackerEpicInside], [folds]). The Deferred has no epic. The Archive
-/// stands its rows as [order] says ([_archiveEntries]). An epic stands with
+/// stands its rows as [order] says ([_archiveEntries]), by the time closed
+/// with none; the other blocks by number with none, or by a day of
+/// [order] from [today], the machine's moment ([TrackerRowOrderByDay]). An
+/// epic stands with
 /// no task shown, unless [filter] narrows ([TrackerFilter.narrows]). A
 /// folded live epic is its heading and the tasks of [here] alone, those
 /// whose tab is on screen. Releases are not among the rows: their block has
@@ -194,7 +347,8 @@ List<TrackerRowEntry> trackerRowEntries({
   required TrackerFilter filter,
   TrackerEpicFolds folds = const TrackerEpicFolds(),
   Set<int> here = const {},
-  TrackerArchiveOrder order = TrackerArchiveOrder.closed,
+  TrackerRowOrder? order,
+  DateTime? today,
 }) {
   if (shelf == TrackerShelf.archive) {
     return _archiveEntries(
@@ -203,9 +357,11 @@ List<TrackerRowEntry> trackerRowEntries({
       filter: filter,
       folds: folds,
       here: here,
-      order: order,
+      order: order ?? TrackerRowOrder.byClosed,
+      byDay: _byDayOf(order, list, today, down: true),
     );
   }
+  final byDay = _byDayOf(order, list, today, down: false);
   final placing = TrackerPlacing.of(list);
   // The tasks shown, by the folder of their live epic; null in none.
   final tasks = <String?, List<TrackerItem>>{};
@@ -242,12 +398,14 @@ List<TrackerRowEntry> trackerRowEntries({
       (
         number: item.number,
         key: item.folder,
+        day: byDay?.ofItem(item),
         rows: [TrackerLooseTaskEntry(item)],
       ),
     for (final row in archived[null] ?? const <TrackerArchiveRow>[])
       (
         number: row.number,
         key: row.path,
+        day: byDay?.ofRow(row),
         rows: [TrackerArchivedTaskEntry(row)],
       ),
   ];
@@ -265,34 +423,44 @@ List<TrackerRowEntry> trackerRowEntries({
           (
             number: epic.number,
             key: epic.folder,
+            // By its live tasks alone: «архивные задачи эпика не считаются».
+            day: byDay?.ofEpic(items.map(byDay.ofItem)),
             rows: [
               TrackerEpicEntry(epic, folded: folds.epics.contains(epic.number)),
-              ...trackerEpicInside(
+              ..._epicInside(
                 epic: epic,
                 items: items,
                 archived: rows,
                 folds: folds,
                 here: here,
+                byDay: byDay,
               ),
             ],
           ),
-  ]..sort(_byNumber);
+  ]..sort(byDay?.placed ?? _byNumber);
   return [for (final place in places) ...place.rows];
 }
 
 /// A task in no epic or an epic's section in its place: its number, the
-/// folder that tells two of one number apart, and its rows.
-typedef _Placed = ({int number, String key, List<TrackerRowEntry> rows});
+/// folder that tells two of one number apart, its day when the block stands
+/// by one, and its rows.
+typedef _Placed = ({
+  int number,
+  String key,
+  TrackerFieldDay? day,
+  List<TrackerRowEntry> rows,
+});
 
 /// A row of the Archive, or an epic's section there, with what its place
 /// is by: its number, the folder that tells two of one number apart, the
 /// moment it closed and its place among the closes of that moment
-/// ([TrackerItem.closeOrder]).
+/// ([TrackerItem.closeOrder]), and its day when the Archive stands by one.
 typedef _Dated = ({
   int number,
   String key,
   DateTime? closed,
   int? closeOrder,
+  TrackerFieldDay? day,
   List<TrackerRowEntry> rows,
 });
 
@@ -328,25 +496,28 @@ int _byClosedDown(_Dated a, _Dated b) {
 /// as tasks in no epic. A task the list still has stands as the list has
 /// it.
 ///
-/// By [TrackerArchiveOrder.closed], each task in no epic and each closed
+/// By [TrackerRowOrder.byClosed], each task in no epic and each closed
 /// epic's section stands by the moment it closed, the latest first, a
 /// section's tasks under its heading so too ([_byClosedDown]); a folded
-/// live epic keeps the tasks of [here] alone. By [TrackerArchiveOrder.number]
+/// live epic keeps the tasks of [here] alone. By [TrackerRowOrder.byNumber]
 /// there are no sections: «по номеру: эпик отдельно, его задачи отдельно,
 /// ровно по своим номерам» (the owner, 2026-12-14 01:50), each epic's
 /// heading, which does not fold, and each task at its own number, the
-/// greater first. An epic stands with no task shown, unless [filter]
-/// narrows.
+/// greater first. By a day ([byDay], task 425) there are none either: each
+/// task at its own day, a live epic's heading by its live tasks', an
+/// archived epic's, whose tasks are all archived, with those of no day. An
+/// epic stands with no task shown, unless [filter] narrows.
 List<TrackerRowEntry> _archiveEntries({
   required TrackerList list,
   required List<TrackerArchiveRow> archive,
   required TrackerFilter filter,
   required TrackerEpicFolds folds,
   required Set<int> here,
-  required TrackerArchiveOrder order,
+  required TrackerRowOrder order,
+  required _ByDay? byDay,
 }) {
   const shelf = TrackerShelf.archive;
-  final byTime = order == TrackerArchiveOrder.closed;
+  final byTime = order == TrackerRowOrder.byClosed;
   final placing = TrackerPlacing.of(list);
   final liveEpics = <int>{};
   final closedEpics = <TrackerItem>[];
@@ -371,12 +542,14 @@ List<TrackerRowEntry> _archiveEntries({
     String key,
     String? closed,
     int? closeOrder,
-    TrackerRowEntry entry,
-  ) => (
+    TrackerRowEntry entry, {
+    TrackerFieldDay? day,
+  }) => (
     number: number,
     key: key,
     closed: trackerArchiveMoment(closed),
     closeOrder: closeOrder,
+    day: day,
     rows: [entry],
   );
 
@@ -400,6 +573,7 @@ List<TrackerRowEntry> _archiveEntries({
       epic != null && byTime
           ? TrackerEpicTaskEntry(item, epic)
           : TrackerLooseTaskEntry(item),
+      day: byDay?.ofItem(item),
     );
     if (epic != null) {
       (ofLive[epic.folder] ??= []).add(place);
@@ -427,6 +601,7 @@ List<TrackerRowEntry> _archiveEntries({
         row,
         inEpic: byTime && (ofLiveEpic || ofArchivedEpic),
       ),
+      day: byDay?.ofRow(row),
     );
     if (epic != null) {
       (ofLive[epic.folder] ??= []).add(place);
@@ -450,6 +625,12 @@ List<TrackerRowEntry> _archiveEntries({
         epic.closed,
         epic.closeOrder,
         TrackerEpicEntry(epic, folded: folded, alone: !byTime),
+        // By its live tasks alone, those of the list.
+        day: byDay?.ofEpic([
+          for (final item in list.items)
+            if (!item.isEpic && placing.epicOf(item) == epic)
+              byDay.ofItem(item),
+        ]),
       ),
     );
     if (byTime) {
@@ -481,7 +662,7 @@ List<TrackerRowEntry> _archiveEntries({
       places.addAll(members);
     }
   }
-  places.sort(byTime ? _byClosedDown : _byNumberDown);
+  places.sort(byDay?.dated ?? (byTime ? _byClosedDown : _byNumberDown));
   return [for (final place in places) ...place.rows];
 }
 

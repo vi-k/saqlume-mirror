@@ -6,14 +6,52 @@ enum RateLimitWindowKind: String, Codable, CaseIterable, Sendable {
     case sevenDay = "seven_day"
 }
 
-/// How much of a window is used and when it resets, as the status line says.
+/// How much of a window is used and when it resets, as the status line or
+/// the poll (`LimitsProbe`) says.
+///
+/// A window nobody has worked in since its reset has no reset yet: the poll
+/// says 0% and no date (measured on c3, 2026-12-22, task 385). A status line
+/// always says one.
 ///
 /// `Codable` is for the snapshot only, where `resetsAt` is written as every
 /// other moment of the snapshot is. The `rate_limits` route does not decode
 /// it: there `resets_at` is whole Unix seconds, read by hand.
 struct RateLimitWindow: Codable, Equatable, Sendable {
     var usedPercentage: Double
-    var resetsAt: Date
+    var resetsAt: Date?
+
+    /// Whether the window's reset has passed at `moment`; one with no reset
+    /// yet has not.
+    func isOver(at moment: Date) -> Bool {
+        resetsAt.map { $0 <= moment } ?? false
+    }
+}
+
+/// What only a poll says of a login (task 385): the sessions' words never
+/// touch it, so it keeps a moment of its own.
+struct PolledLimits: Codable, Equatable, Sendable {
+    /// When the poll was asked.
+    var at: Date
+    /// The week's limit of single models, by the name the answer gives.
+    var models: [ModelLimit] = []
+    /// What is left of the credits; nothing where the answer has no balance.
+    var credits: CreditBalance?
+    /// How many credits that reset a limit the codex account has.
+    var resetCredits: Int?
+
+    struct ModelLimit: Codable, Equatable, Sendable {
+        var name: String
+        var usedPercentage: Double
+        var resetsAt: Date?
+    }
+
+    struct CreditBalance: Codable, Equatable, Sendable {
+        /// None when there is no end to them.
+        var amount: Double?
+        /// The money's code, as `USD`; none where credits are counted.
+        var currency: String?
+        var unlimited = false
+    }
 }
 
 /// The body of the `rate_limits` route: what one session's status line said.
@@ -56,11 +94,35 @@ struct LoginRateLimits: Codable, Equatable, Sendable {
     /// session saying hour-old numbers every second would make them read as
     /// fresh. The database keeps the same moment, written only on a change.
     var receivedAt: Date
+    /// When the windows were last known to be right: a poll's answer or a new
+    /// answer of a session's model, though it said the same numbers. What
+    /// «updated at» says and the bar's ages count from (task 385). An idle
+    /// session's repeat does not move it, nor does a session's first word.
+    var checkedAt: Date
+    /// What the last poll alone said; nothing before one.
+    var polled: PolledLimits?
 
-    init(accountSlot: String?, windows: [RateLimitWindowKind: RateLimitWindow], receivedAt: Date) {
+    init(
+        accountSlot: String?, windows: [RateLimitWindowKind: RateLimitWindow], receivedAt: Date,
+        checkedAt: Date? = nil, polled: PolledLimits? = nil
+    ) {
         self.accountSlot = accountSlot
         self.windows = windows
         self.receivedAt = receivedAt
+        self.checkedAt = checkedAt ?? receivedAt
+        self.polled = polled
+    }
+
+    /// How far `checkedAt` moves at least when nothing else does: a session at
+    /// work confirms its numbers with every message, and each move is written
+    /// and published.
+    static let checkedStep: TimeInterval = 60
+
+    /// Moves `checkedAt` on to `moment` if it is a step later; whether it did.
+    mutating func check(at moment: Date) -> Bool {
+        guard moment.timeIntervalSince(checkedAt) >= Self.checkedStep else { return false }
+        checkedAt = moment
+        return true
     }
 
     /// Spelled by hand: a dictionary keyed by an enumeration is written by
@@ -73,6 +135,8 @@ struct LoginRateLimits: Codable, Equatable, Sendable {
         case fiveHour
         case sevenDay
         case receivedAt
+        case checkedAt
+        case polled
     }
 
     private static func key(_ kind: RateLimitWindowKind) -> CodingKeys {
@@ -89,6 +153,8 @@ struct LoginRateLimits: Codable, Equatable, Sendable {
             try container.encodeIfPresent(windows[kind], forKey: Self.key(kind))
         }
         try container.encode(receivedAt, forKey: .receivedAt)
+        try container.encode(checkedAt, forKey: .checkedAt)
+        try container.encodeIfPresent(polled, forKey: .polled)
     }
 
     init(from decoder: any Decoder) throws {
@@ -100,6 +166,8 @@ struct LoginRateLimits: Codable, Equatable, Sendable {
         }
         self.windows = windows
         receivedAt = try container.decode(Date.self, forKey: .receivedAt)
+        checkedAt = try container.decodeIfPresent(Date.self, forKey: .checkedAt) ?? receivedAt
+        polled = try container.decodeIfPresent(PolledLimits.self, forKey: .polled)
     }
 }
 
@@ -148,6 +216,11 @@ struct RateLimitBook: Equatable, Sendable {
         case newContext(session: String)
     }
 
+    /// How long after a poll a session's first word leaves the polled windows
+    /// alone: until the next poll is due. The word may be hours old, and after
+    /// a restart of the helper every idle session says one.
+    static let pollHold: TimeInterval = 900
+
     enum Outcome: Equatable, Sendable {
         /// The windows of the login became other ones, or the login is new;
         /// the entry's moment is the report's.
@@ -156,6 +229,17 @@ struct RateLimitBook: Equatable, Sendable {
         /// or numbers the merge drops, as a stale or an empty report's. The
         /// caller need not write the base or publish a snapshot for it.
         case confirmed
+        /// The numbers are the ones on file, and are now known to be right at
+        /// a later moment (`LoginRateLimits.checkedAt`): to be written and
+        /// published as a change is.
+        case checked
+    }
+
+    /// Takes a login's entry read back from the base, as it was written.
+    mutating func restore(_ entry: LoginRateLimits) {
+        entries.removeAll { $0.accountSlot == entry.accountSlot }
+        entries.append(entry)
+        entries.sort { ($0.accountSlot ?? "") < ($1.accountSlot ?? "") }
     }
 
     /// How far apart two resets may be and still be one window. A new
@@ -205,6 +289,12 @@ struct RateLimitBook: Equatable, Sendable {
         source: Source = .firstWord
     ) -> Outcome {
         let key = accountSlot ?? ""
+        // Said before the last poll was asked and heard after its answer.
+        if source != .firstWord,
+           let polledAt = entries.first(where: { $0.accountSlot == accountSlot })?.polled?.at,
+           receivedAt < polledAt {
+            return .confirmed
+        }
         let taken: Bool
         switch source {
         case .firstWord:
@@ -223,12 +313,18 @@ struct RateLimitBook: Equatable, Sendable {
             let stored = entries[index].windows
             var merged: [RateLimitWindowKind: RateLimitWindow] = [:]
             for kind in RateLimitWindowKind.allCases {
-                merged[kind] = taken ? windows[kind] : Self.merged(stored[kind], windows[kind])
+                merged[kind] = taken
+                    ? windows[kind]
+                    : Self.merged(
+                        stored[kind], windows[kind], at: receivedAt, polledAt: entries[index].polled?.at)
             }
-            guard merged != stored else { return .confirmed }
+            guard merged != stored else {
+                return taken && entries[index].check(at: receivedAt) ? .checked : .confirmed
+            }
             if !taken { setBy[key] = nil }
             entries[index].windows = merged
             entries[index].receivedAt = max(entries[index].receivedAt, receivedAt)
+            entries[index].checkedAt = max(entries[index].checkedAt, receivedAt)
             return .changed
         }
         entries.append(LoginRateLimits(
@@ -237,16 +333,56 @@ struct RateLimitBook: Equatable, Sendable {
         return .changed
     }
 
-    /// One window of the login after a session said `incoming` of it. See
-    /// `apply(accountSlot:windows:receivedAt:)`.
-    private static func merged(_ stored: RateLimitWindow?, _ incoming: RateLimitWindow?) -> RateLimitWindow? {
+    /// Takes a poll's answer (task 385), asked at `polled.at`: the login's
+    /// numbers as the server said them then. The windows are taken as they
+    /// are, a lower number too, and one the answer does not say is one the
+    /// login has not.
+    ///
+    /// A session's new numbers heard since the poll was asked are the newer
+    /// ones, whichever is larger: they stay, and the answer gives only what a
+    /// session does not say. A context alone changed waits after a poll as
+    /// after another session's new numbers (`newNumbersHold`): its numbers are
+    /// of its answer's start.
+    mutating func apply(
+        poll windows: [RateLimitWindowKind: RateLimitWindow], polled: PolledLimits, accountSlot: String?
+    ) -> Outcome {
+        let key = accountSlot ?? ""
+        guard let index = entries.firstIndex(where: { $0.accountSlot == accountSlot }) else {
+            setBy[key] = Setter(session: "", at: polled.at)
+            entries.append(LoginRateLimits(
+                accountSlot: accountSlot, windows: windows, receivedAt: polled.at, polled: polled))
+            entries.sort { ($0.accountSlot ?? "") < ($1.accountSlot ?? "") }
+            return .changed
+        }
+        entries[index].polled = polled
+        if let setter = setBy[key], setter.at > polled.at { return .checked }
+        setBy[key] = Setter(session: "", at: polled.at)
+        entries[index].checkedAt = max(entries[index].checkedAt, polled.at)
+        guard entries[index].windows != windows else { return .checked }
+        entries[index].windows = windows
+        entries[index].receivedAt = max(entries[index].receivedAt, polled.at)
+        return .changed
+    }
+
+    /// One window of the login after a session's first word said `incoming`
+    /// of it at `moment`. See `apply(accountSlot:windows:receivedAt:)`.
+    ///
+    /// Within `pollHold` of a poll, `polledAt`, the word sets only a window
+    /// the poll could not know, one of a later reset or one begun since.
+    private static func merged(
+        _ stored: RateLimitWindow?, _ incoming: RateLimitWindow?, at moment: Date, polledAt: Date?
+    ) -> RateLimitWindow? {
         guard let incoming else { return stored }
-        guard let stored else { return incoming }
-        let shift = incoming.resetsAt.timeIntervalSince(stored.resetsAt)
+        let polledLately = polledAt.map { moment.timeIntervalSince($0) <= pollHold } ?? false
+        guard let stored else { return polledLately ? nil : incoming }
+        guard let next = incoming.resetsAt else { return stored }
+        guard let known = stored.resetsAt else { return next > moment ? incoming : stored }
+        let shift = next.timeIntervalSince(known)
         if abs(shift) < sameWindowTolerance {
+            if polledLately { return stored }
             return RateLimitWindow(
                 usedPercentage: max(stored.usedPercentage, incoming.usedPercentage),
-                resetsAt: max(stored.resetsAt, incoming.resetsAt)
+                resetsAt: max(known, next)
             )
         }
         return shift > 0 ? incoming : stored

@@ -390,4 +390,41 @@ final class TrackerArchiveTests: XCTestCase {
         XCTAssertEqual(handed.rows[0].heldBefore, ["claude C"])
         XCTAssertEqual(handed.rows[0].heldBy, "claude B")
     }
+
+    // MARK: - Fields (task 425)
+
+    private func postRow() -> TrackerArchiveRow {
+        var row = TrackerArchiveRow(
+            number: 2, kind: .task, status: .done, title: "Сколько кругов ревью нужно", epic: nil, release: nil,
+            path: "2-skolko-krugov-revyu-nuzhno", created: "2026-12-14T10:00:00+05:00",
+            closed: "2026-12-21T18:00:00+05:00", commit: "0123456789abcdef0123456789abcdef01234567")
+        row.type = TrackerTaskType(rawValue: "post")
+        row.tags = ["ревью"]
+        return row
+    }
+
+    /// A row keeps its task's fields after its tags, their keys in the
+    /// order of the alphabet: the fixture both sides read, byte for byte.
+    func testArchiveRowKeepsFields() throws {
+        var row = postRow()
+        row.fields = ["day": "2026-12-21", "channels": "ru, en"]
+        let text = TrackerTypeFieldsFixture.archiveRow + "\n"
+        XCTAssertEqual(String(decoding: TrackerArchive(rows: [row]).rendered(), as: UTF8.self), text)
+        let read = try XCTUnwrap(TrackerArchive.parse(Data(text.utf8)))
+        XCTAssertEqual(read.rows, [row])
+        XCTAssertEqual(read.rendered(), Data(text.utf8))
+    }
+
+    /// A row from before the fields reads with none and is written without
+    /// the key; fields of another shape read as none, a value that is no
+    /// string is passed over.
+    func testAnOldRowReadsWithoutFields() throws {
+        let old = try XCTUnwrap(TrackerArchive.parse(line()))
+        XCTAssertEqual(old.rows.first?.fields, [:])
+        XCTAssertFalse(String(decoding: old.rendered(), as: UTF8.self).contains("fields"))
+        let odd = try XCTUnwrap(TrackerArchive.parse(line { $0["fields"] = "day" }))
+        XCTAssertEqual(odd.rows.first?.fields, [:])
+        let mixed = try XCTUnwrap(TrackerArchive.parse(line { $0["fields"] = ["day": 5, "time": "10:00"] }))
+        XCTAssertEqual(mixed.rows.first?.fields, ["time": "10:00"])
+    }
 }

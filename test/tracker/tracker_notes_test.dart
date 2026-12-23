@@ -56,6 +56,8 @@ void main() {
   final names = RegExp(
     r'saqlume|9\.png|macOS|Mac|Codex|Claude Code|helper|\((?:exit|signal) \d+\)'
     r'|«Operation not permitted»'
+    // The key of a field, as the project's type file names it (task 425).
+    r'|«(?:day|channels)»'
     r'|: (?:exit|signal) \d+$',
   );
   final latin = RegExp(r'[A-Za-z]{2,}');
@@ -458,6 +460,19 @@ void main() {
     ]) {
       expect(said(ru, text), text);
     }
+  });
+
+  // The review of task 425, finding 9: a field's key may start with a digit,
+  // as a stage's may.
+  test('a field whose key starts with a digit', () {
+    expect(
+      said(ru, 'field 3d set by Оля: 2026-12-24'),
+      'сессия Оля записала в поле «3d» 2026-12-24',
+    );
+    expect(
+      said(ru, 'field 3d removed by Оля'),
+      'сессия Оля очистила поле «3d»',
+    );
   });
 
   // The review of task 361, findings 2 and 6: the part of a name after its

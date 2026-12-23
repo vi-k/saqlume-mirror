@@ -74,6 +74,7 @@ final class LaunchMemory {
     this.launches = const [],
     this.lastLogin,
     this.lastAgent = AgentVendor.claude,
+    this.pollLimits = true,
   });
 
   static const keptLaunches = 10;
@@ -93,6 +94,10 @@ final class LaunchMemory {
   /// dialog offers first next time. Claude Code until the first codex.
   final AgentVendor lastAgent;
 
+  /// Whether the window has the logins' limits asked of `claude` and `codex`
+  /// (task 385), and not only heard from the sessions.
+  final bool pollLimits;
+
   Map<String, Object?> toJson() => {
     'seeded': seeded,
     'logins': [
@@ -102,6 +107,7 @@ final class LaunchMemory {
     'launches': [for (final launch in launches) launch.toJson()],
     'last_login': ?lastLogin,
     if (lastAgent != AgentVendor.claude) 'last_agent': lastAgent.name,
+    if (!pollLimits) 'poll_limits': false,
   };
 
   String encode() => jsonEncode(toJson());
@@ -173,6 +179,7 @@ final class LaunchMemory {
       lastAgent: value['last_agent'] == AgentVendor.codex.name
           ? AgentVendor.codex
           : AgentVendor.claude,
+      pollLimits: value['poll_limits'] != false,
     );
   }
 
@@ -229,6 +236,7 @@ final class LaunchMemory {
     ),
     lastLogin: lastLogin,
     lastAgent: lastAgent,
+    pollLimits: pollLimits,
   );
 
   LaunchMemory withLogins(List<LaunchLogin> logins, {bool? seeded}) =>
@@ -238,7 +246,17 @@ final class LaunchMemory {
         launches: launches,
         lastLogin: lastLogin,
         lastAgent: lastAgent,
+        pollLimits: pollLimits,
       );
+
+  LaunchMemory pollingLimits(bool polls) => LaunchMemory(
+    seeded: seeded,
+    logins: logins,
+    launches: launches,
+    lastLogin: lastLogin,
+    lastAgent: lastAgent,
+    pollLimits: polls,
+  );
 }
 
 /// Recent folders for a new session: the folders of [launches], the ones

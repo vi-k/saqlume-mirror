@@ -45,6 +45,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ImportantEvent.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Incident.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LeasablePhone.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LidDisplayState.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LimitsAnswer.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadBook.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadDeskState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadRunNotices.swift
@@ -106,6 +107,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageJourney.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageLimits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageRules.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerTextDiff.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerTypeField.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerTypeFile.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerTypeFileText.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerReview.swift
@@ -205,6 +207,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/022_codex_window
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/023_rate_limits.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/024_tracker_projects.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/025_device_lease_holder_process.sql
+$(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/026_rate_limit_polls.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceConformances.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceFileSystem.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceMode.swift
@@ -299,10 +302,12 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/HelperStallWatch.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/HelperVersion.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/IOKitSleepController.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/InitialHookSetup.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LimitsProbe.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Adb.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+AgentDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+DeviceLease.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ios.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Limits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadRuns.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+OwnSessions.swift

@@ -191,6 +191,7 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.sliders ||
     AgentSign.funnel ||
     AgentSign.sort ||
+    AgentSign.calendar ||
     AgentSign.tickRing ||
     AgentSign.pauseRing ||
     AgentSign.info ||

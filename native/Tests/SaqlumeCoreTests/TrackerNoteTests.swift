@@ -127,6 +127,8 @@ final class TrackerNoteTests: XCTestCase {
             Sample(.editEnded(RoutineEditOutcome(edit: 2, end: .replaced(by: 3))), on: "periodic"),
             Sample(.editEnded(RoutineEditOutcome(edit: 2, end: .lapsed)), on: "periodic"),
             Sample(.requestEdited(by: who, reason: "по словам владельца", from: "Было.", to: "Стало.")),
+            Sample(.fieldSet(key: "day", by: who, value: "2026-12-24")),
+            Sample(.fieldSet(key: "channels", by: who, value: nil)),
             Sample(.file("9.png", by: who)),
             Sample(.briefGiven(3, stage: "review", by: who)),
             Sample(.gateFiles(stage: "review", files: ["9.png"], by: who)),

@@ -535,7 +535,7 @@ extension LiveHelperDaemon {
     func addTask(
         epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil,
-        routine: RoutineKey? = nil, context: RequestContext
+        routine: RoutineKey? = nil, fields: [String: JSONValue] = [:], context: RequestContext
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context, project: project)
@@ -552,7 +552,7 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .agentAddTask(
                 epic: epic, title: title, body: text, slug: slug, type: type, tags: tags, deferred: deferred,
-                by: agent, from: place.from, quote: quote, heard: heard, routine: routine,
+                by: agent, from: place.from, quote: quote, heard: heard, routine: routine, fields: fields,
                 workflow: trackerWorkflow(project: place.index.project)),
             number: nil, place: place
         )
@@ -772,6 +772,35 @@ extension LiveHelperDaemon {
             "folder": .string(written.folder),
             "changed": .bool(changed),
         ])
+    }
+
+    /// `set_fields`: the fields of live task `number` take `fields` (task
+    /// 425), as the owner's edit in the window, held to the fields of its
+    /// type; a field of the owner's is refused. Any session edits a task no
+    /// other live session holds, as `setRequest`; `expected`, what the
+    /// session read, refuses the edit when the header says otherwise now.
+    /// The answer says whether anything changed and the fields after.
+    func setTaskFields(
+        _ number: Int, fields: [String: JSONValue], expected: [String: JSONValue]?, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(.task(number), in: place.index)
+        let held = try await heldElsewhere(number, by: agent, place: place)
+        let choice = trackerWorkflow(project: place.index.project)
+        let written = try await agentWrite(
+            .setFields(
+                number: number, values: fields, expected: expected, by: agent, expecting: held, workflow: choice),
+            number: number, place: place
+        )
+        var payload: [String: JSONValue] = [
+            "number": .number(Double(written.item.number)),
+            "folder": .string(written.folder),
+            "changed": .bool(written.wrote),
+            "fields": .object([:]),
+        ]
+        payload.merge(Self.sessionFields(written.doc.fields, type: written.doc.taskType, in: choice)) { $1 }
+        return HelperRouteResponse(type: "tracker_fields_set", payload: payload)
     }
 
     /// `offer_task`: the session holding a task at work or on review, or

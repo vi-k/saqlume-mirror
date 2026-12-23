@@ -409,7 +409,8 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         let types = choice.types.map { type in
             TrackerWorkflowMarkdown.typeSection(
                 name: type.name, key: type.key, from: type.chain.map { $0.origin == .standard ? nil : $0.path },
-                intro: type.intro, cycle: type.cycle, problem: type.problem, language: language)
+                intro: type.intro, fields: type.fields, cycle: type.cycle, problem: type.problem,
+                language: language)
         }
         let text = ([TrackerWorkflowMarkdown.render(choice.workflow, language: language, note: note)] + types)
             .joined(separator: "\n")

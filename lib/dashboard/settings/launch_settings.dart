@@ -5,6 +5,7 @@ import '../../app/formatting.dart';
 import '../../l10n/app_localizations.dart';
 import '../../launch/launch_controller.dart';
 import '../../launch/launch_login.dart';
+import '../../launch/launch_memory.dart' show LaunchMemory;
 import '../../launch/new_session_rules.dart';
 import '../desktop_controls.dart';
 
@@ -15,6 +16,9 @@ import '../desktop_controls.dart';
 /// name, so the page and the rows say the same word. A folder whose name
 /// gives none, or gives one already on the list, is not added, and the card
 /// says why under the list.
+///
+/// Under them, whether the limits of those logins are asked for
+/// ([LaunchMemory.pollLimits]).
 final class LaunchLogins extends StatefulWidget {
   const LaunchLogins({
     super.key,
@@ -75,6 +79,19 @@ class _LaunchLoginsState extends State<LaunchLogins> {
                   color: theme.colorScheme.error,
                 ),
               ),
+            DesktopSwitchTile(
+              key: const Key('launch-poll-limits'),
+              contentPadding: EdgeInsets.zero,
+              value: launches.memory.pollLimits,
+              act: (on) => Act(
+                OwnerAction.settingChange,
+                what: ActOf.limitsPoll,
+                on: on,
+              ),
+              onChanged: launches.setPollLimits,
+              title: Text(words.settingsLaunchPollLimits),
+              subtitle: Text(words.settingsLaunchPollLimitsMeans),
+            ),
           ],
         );
       },

@@ -234,7 +234,7 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
         guard case let .object(codex)? = wire["codex_rate_limits"] else {
             return XCTFail("no codex_rate_limits in \(wire.keys.sorted())")
         }
-        XCTAssertEqual(Set(codex.keys), ["seven_day", "received_at"])
+        XCTAssertEqual(Set(codex.keys), ["seven_day", "checked_at", "received_at"])
         await running.runtime.shutdown()
 
         // No codex session now: the numbers are the file's.

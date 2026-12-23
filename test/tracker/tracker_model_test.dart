@@ -1145,4 +1145,32 @@ void main() {
     expect(process.isRow(8, started), isFalse);
     expect(process.isRow(7, started.add(const Duration(seconds: 1))), isFalse);
   });
+
+  test('a list without fields reads as before (task 425)', () {
+    final list = TrackerList.fromJson({
+      'project': '/Users/owner/dev/app',
+      'items': [_row(4)],
+      'workflow': {
+        'origin': 'project',
+        'cycles': {'task': <Object?>[], 'epic': <Object?>[]},
+        'types': [trackerTypeJson('feature')],
+        'default_type': 'feature',
+      },
+      'archive': {'version': 'v1', 'epics': <String, Object?>{}},
+    });
+    final row = TrackerArchiveRow.fromJson({
+      'number': 2,
+      'kind': 'task',
+      'status': 'done',
+      'title': 'Old',
+      'path': '2-old',
+      'commit': 'c',
+    });
+
+    expect(list.items.single.fields, isEmpty);
+    expect(list.workflow!.type(TrackerTypeKey.feature)!.fields, isEmpty);
+    expect(list.workflow!.fieldsOf(null), isEmpty);
+    expect(row.fields, isEmpty);
+    expect(row.toItem().fields, isEmpty);
+  });
 }

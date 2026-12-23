@@ -226,7 +226,8 @@ struct CodexTokenCount: Equatable, Sendable {
 
     /// A JSON number. `true` reads as 1 through `NSNumber`, and a flag is not
     /// a number.
-    private static func number(_ value: Any?) -> Double? {
+    /// A number, and not a `true` or `false`, which Foundation reads as one.
+    static func number(_ value: Any?) -> Double? {
         guard let number = value as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         let double = number.doubleValue

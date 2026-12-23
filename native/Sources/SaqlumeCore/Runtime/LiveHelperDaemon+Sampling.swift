@@ -34,6 +34,7 @@ extension LiveHelperDaemon {
     }
 
     func runRetentionCycle() async {
+        limitsProbe().dropUnusedFolders()
         guard let persistence = store?.persistence else { return }
         for _ in 0..<10 {
             do {
@@ -1086,7 +1087,7 @@ extension LiveHelperDaemon {
         }.value
         let scanTook = ContinuousClock.now - scanBegan
         do {
-            processes = try scanned.get()
+            processes = limitsProbe().leavingOwn(try scanned.get())
             steps.mark("processes_ms")
         } catch {
             logFailure(component: "sampling", operation: "process_scan", error: error)
@@ -2252,14 +2253,12 @@ extension LiveHelperDaemon {
     /// Reads back the limits each login last said before the last restart:
     /// a status line speaks again only after the next answer of the model,
     /// and the week's number is worth showing before it. A read that fails
-    /// starts from nothing, as `restoreDescendantMembership` does. Laid in
-    /// through `apply` so that the book keeps its own order.
+    /// starts from nothing, as `restoreDescendantMembership` does.
     func restoreRateLimits(from persistence: PersistenceMode) async {
         do {
             var book = RateLimitBook()
             for entry in try await persistence.rateLimits() {
-                _ = book.apply(
-                    accountSlot: entry.accountSlot, windows: entry.windows, receivedAt: entry.receivedAt)
+                book.restore(entry)
             }
             rateLimitBook = book
         } catch {

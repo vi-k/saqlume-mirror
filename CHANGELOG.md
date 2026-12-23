@@ -10,6 +10,12 @@ and this project uses
 
 ### Added
 
+- **Limits asked for, not only heard.** While the window is in sight, saqlume
+  asks your own `claude` and `codex` how much of the limits is used, for every
+  login shown and with no session at work: at launch, once in 14 minutes and
+  right after a reset. The status bar also says a model's own weekly limit from
+  75%, and the card says it always, with the credits left. saqlume reads no
+  login's token. **Settings → Launch** turns it off.
 - **A question codex asks while it works calls you.** When codex asks you
   something with its ways (`request_user_input_async`) and goes on with the
   turn, its row calls as a waiting one does, the robot ringing, and a banner
@@ -965,6 +971,19 @@ and this project uses
 
 ### Fixed
 
+- **A helper you unregistered stays unregistered.** **Unregister helper** held
+  only until the window was opened again: saqlume then registered the helper
+  itself. It now keeps it off until you press **Register helper**, which the
+  window offers beside «The helper is unregistered», and no longer calls the
+  quiet helper a fault. On Linux a status systemd did not give no longer reads
+  as nothing installed.
+- **Removing saqlume with the helper unregistered.** The removal stopped at
+  its first step with «repeat the action in a few seconds», and repeating did
+  not help. It now asks whether to register the helper for the time being,
+  then removes as ever. Any command that finds the helper unregistered says
+  so and names **Register helper**, rather than the same advice; on Linux a
+  failed install is said in your language, not in the helper program's
+  English.
 - **Orphans on Linux.** Inside the user's session on Linux an orphan goes to
   the user's `systemd`, not to process 1, and the helper looked for process 1
   alone: the Orphans group stayed empty, an early orphan went without its

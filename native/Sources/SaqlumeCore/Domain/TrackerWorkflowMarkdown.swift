@@ -123,8 +123,8 @@ enum TrackerWorkflowMarkdown {
     /// its [problem] in place of its stages. Only to be read: no reader
     /// takes such a heading.
     static func typeSection(
-        name: String, key: TrackerTypeKey, from: [String?], intro: String, cycle: TrackerCycle?,
-        problem: String?, language: AppLanguage.Resolved
+        name: String, key: TrackerTypeKey, from: [String?], intro: String, fields: [TrackerTypeField] = [],
+        cycle: TrackerCycle?, problem: String?, language: AppLanguage.Resolved
     ) -> String {
         // The standard's word, and the same after «over».
         let words: (type: String, from: String, standard: String, overStandard: String, over: String, off: String) =
@@ -148,6 +148,7 @@ enum TrackerWorkflowMarkdown {
         }
         let intro = intro.trimmingCharacters(in: .whitespacesAndNewlines)
         if !intro.isEmpty { sections.append(TrackerWorkflowScan.literal(intro)) }
+        sections += fields.map(fieldSection)
         let plain = TrackerCycle(
             stages: cycle.stages.map { stage in
                 TrackerStage(
@@ -157,6 +158,20 @@ enum TrackerWorkflowMarkdown {
             }, events: cycle.events, order: cycle.order)
         sections += cycleSections(plain, language: language)
         return sections.joined(separator: "\n\n") + "\n"
+    }
+
+    /// [field] as the section of a type's file that declares it (task 425):
+    /// `### <name> {field: <key>, <kind>[, row][, owner]}`, its options,
+    /// then its hint.
+    static func fieldSection(_ field: TrackerTypeField) -> String {
+        var tags = ["field: \(field.key)", field.kind.rawValue]
+        if field.row { tags.append("row") }
+        if field.owner { tags.append("owner") }
+        var lines = ["### \(TrackerWorkflowScan.escapingOpeners(field.name)) {\(tags.joined(separator: ", "))}"]
+        lines += field.options.map { "- \($0.key): \(TrackerWorkflowScan.escapingOpeners($0.name))" }
+        let hint = field.hint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !hint.isEmpty { lines.append(TrackerWorkflowScan.literal(hint)) }
+        return lines.joined(separator: "\n")
     }
 
     /// The sections of [cycle]'s stages and events as a full file writes

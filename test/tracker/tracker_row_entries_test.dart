@@ -3,6 +3,8 @@ import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_row_entries.dart';
 
+import '../support/tracker_workflow_fixture.dart';
+
 TrackerItem _item(
   int number, {
   String? status = 'open',
@@ -12,6 +14,7 @@ TrackerItem _item(
   String? type = 'feature',
   String title = 'Task',
   Map<String, Object?> more = const {},
+  String? day,
 }) => TrackerItem.fromJson({
   'number': number,
   'folder': '$number',
@@ -28,6 +31,7 @@ TrackerItem _item(
   'header_broken': false,
   'duplicate': false,
   'type': isEpic || isRelease ? null : type,
+  'fields': ?(day == null ? null : {'day': day}),
   ...more,
 });
 
@@ -38,6 +42,7 @@ TrackerArchiveRow _row(
   String closed = '2026-11-30T14:02:11+05:00',
   String? type = 'feature',
   int? closeOrder,
+  String? day,
 }) => TrackerArchiveRow(
   number: number,
   isEpic: isEpic,
@@ -50,16 +55,19 @@ TrackerArchiveRow _row(
   commit: 'abc',
   type: isEpic ? null : TrackerTypeKey.fromWire(type),
   closeOrder: closeOrder,
+  fields: {'day': ?day},
 );
 
-TrackerList _list(List<TrackerItem> items) => TrackerList(
-  project: '/dev/a',
-  exists: true,
-  revision: 1,
-  items: items,
-  aliases: const {},
-  notes: null,
-);
+TrackerList _list(List<TrackerItem> items, {TrackerWorkflowRef? workflow}) =>
+    TrackerList(
+      project: '/dev/a',
+      exists: true,
+      revision: 1,
+      items: items,
+      aliases: const {},
+      notes: null,
+      workflow: workflow,
+    );
 
 /// [entries] as words a failure reads.
 List<String> _said(List<TrackerRowEntry> entries) => [
@@ -94,10 +102,13 @@ List<String> _entries(
   Set<int> openFolded = const {},
   Set<int> deferredFolded = const {},
   Set<int> here = const {},
-  TrackerArchiveOrder order = TrackerArchiveOrder.closed,
+  TrackerRowOrder? order,
+  TrackerWorkflowRef? workflow,
+  DateTime? today,
 }) => _said(
   trackerRowEntries(
-    list: _list(items),
+    list: _list(items, workflow: workflow),
+    today: today,
     archive: archive,
     shelf: shelf,
     order: order,
@@ -147,7 +158,7 @@ void main() {
         items,
         archive: archive,
         shelf: TrackerShelf.archive,
-        order: TrackerArchiveOrder.number,
+        order: TrackerRowOrder.byNumber,
       ),
       ['archived 10', 'archived 8', 'task 6', 'task 4', 'archived 1'],
       reason: 'closed live tasks among archived ones, each number once',
@@ -473,7 +484,7 @@ void main() {
         items,
         archive: archive,
         shelf: TrackerShelf.archive,
-        order: TrackerArchiveOrder.number,
+        order: TrackerRowOrder.byNumber,
       ),
       [
         'archived 40 of 99',
@@ -530,7 +541,7 @@ void main() {
         const [],
         archive: archive,
         shelf: TrackerShelf.archive,
-        order: TrackerArchiveOrder.number,
+        order: TrackerRowOrder.byNumber,
       ),
       ['archived 8', 'archived 7', 'archived 5', 'archived 2', 'archived 1'],
     );
@@ -581,7 +592,7 @@ void main() {
         archive: archive,
         shelf: TrackerShelf.archive,
         folded: {40},
-        order: TrackerArchiveOrder.number,
+        order: TrackerRowOrder.byNumber,
       ),
       [
         'task 50',
@@ -604,7 +615,7 @@ void main() {
       _row(13, epic: 12),
     ];
     const noBugs = TrackerFilter(hiddenTypes: {TrackerTypeKey.bug});
-    for (final order in TrackerArchiveOrder.values) {
+    for (final order in [TrackerRowOrder.byClosed, TrackerRowOrder.byNumber]) {
       expect(
         _entries(
           const [],
@@ -614,14 +625,11 @@ void main() {
           filter: noBugs,
         ),
         switch (order) {
-          TrackerArchiveOrder.closed => [
+          TrackerRowOrderByClosed() => [
             'archived epic 12',
             'archived 13 of 12',
           ],
-          TrackerArchiveOrder.number => [
-            'archived 13 of 12',
-            'archived epic 12 alone',
-          ],
+          _ => ['archived 13 of 12', 'archived epic 12 alone'],
         },
         reason: '$order',
       );
@@ -631,7 +639,7 @@ void main() {
         const [],
         archive: archive,
         shelf: TrackerShelf.archive,
-        order: TrackerArchiveOrder.number,
+        order: TrackerRowOrder.byNumber,
       ),
       [
         'archived 31 of 30',
@@ -964,6 +972,169 @@ void main() {
         ),
         [30],
       );
+    });
+  });
+
+  // The order by a date field (task 425): the days to come first, the
+  // nearest first, then those gone, the freshest first, then those of no day
+  // by number.
+  group('by day', () {
+    final workflow = TrackerWorkflowRef.fromJson({
+      'origin': 'project',
+      'cycles': {'task': <Object?>[], 'epic': <Object?>[]},
+      'types': [
+        trackerTypeJson(
+          'post',
+          fields: [trackerFieldJson('day', 'date', name: 'Day out')],
+        ),
+        trackerTypeJson('feature'),
+      ],
+      'default_type': 'post',
+    });
+    // Wednesday, 23 December 2026, late.
+    final today = DateTime(2026, 12, 23, 23, 30);
+    const byDay = TrackerRowOrderByDay('day');
+    List<String> entries(
+      List<TrackerItem> items, {
+      List<TrackerArchiveRow> archive = const [],
+      TrackerShelf shelf = TrackerShelf.backlog,
+      TrackerFilter filter = const TrackerFilter(),
+    }) => _entries(
+      items,
+      archive: archive,
+      shelf: shelf,
+      filter: filter,
+      order: byDay,
+      workflow: workflow,
+      today: today,
+    );
+
+    test('by day: future up, past down, undated last by number', () {
+      final items = [
+        _item(1, type: 'post', day: '2026-12-25'),
+        _item(2, type: 'post', day: '2026-12-23'),
+        _item(3, type: 'post', day: '2026-12-20'),
+        _item(4, type: 'post', day: '2026-12-22'),
+        _item(5, type: 'post'),
+        _item(6, type: 'post', day: '23.12'),
+        _item(7, type: 'post', day: '2027-01-01'),
+        // A feature has no day: a value of no field of its is no day.
+        _item(8, day: '2026-12-24'),
+        // A task of no type goes by the post, the default.
+        _item(9, type: null, day: '2026-12-24'),
+        _item(10, type: 'post', day: '2026-12-25'),
+      ];
+      expect(entries(items), [
+        'task 2',
+        'task 9',
+        'task 1',
+        'task 10',
+        'task 7',
+        'task 4',
+        'task 3',
+        'task 5',
+        'task 6',
+        'task 8',
+      ]);
+      expect(_entries(items, workflow: workflow, today: today), [
+        for (var n = 1; n <= 10; n++) 'task $n',
+      ], reason: 'by number, the default');
+      expect(
+        _entries(
+          items,
+          order: const TrackerRowOrderByDay('gone'),
+          workflow: workflow,
+          today: today,
+        ),
+        [for (var n = 1; n <= 10; n++) 'task $n'],
+        reason: 'a key no type has: every task of no day, by number',
+      );
+    });
+
+    test('an epic stands by the earliest future day of its live tasks', () {
+      final items = [
+        _item(1, type: 'post', day: '2026-12-26'),
+        _item(2, type: 'post', day: '2026-12-24'),
+        _item(10, isEpic: true),
+        _item(11, epic: 10, type: 'post', day: '2026-12-28'),
+        _item(12, epic: 10, type: 'post', day: '2026-12-24'),
+        _item(13, epic: 10, type: 'post', day: '2026-12-20'),
+        _item(14, epic: 10, type: 'post'),
+        _item(20, isEpic: true),
+      ];
+      final archive = [
+        // Archived, it counts for nothing: else the epic would stand today,
+        // before task 2.
+        _row(15, epic: 10, type: 'post', day: '2026-12-23'),
+        _row(16, epic: 10, type: 'post', day: '2026-12-30'),
+      ];
+      expect(entries(items, archive: archive), [
+        'task 2',
+        'epic 10',
+        'open 4 of 10',
+        'task 12 of 10',
+        'task 11 of 10',
+        'task 13 of 10',
+        'task 14 of 10',
+        'closed 2 of 10 folded',
+        'task 1',
+        'epic 20',
+      ]);
+      expect(
+        entries(
+          items,
+          archive: archive,
+        ).where((entry) => entry.startsWith('archived')),
+        isEmpty,
+        reason: 'the closed are folded',
+      );
+    });
+
+    test('an epic with only past days stands by the latest', () {
+      final items = [
+        _item(3, type: 'post', day: '2026-12-15'),
+        _item(4, type: 'post', day: '2026-12-30'),
+        _item(20, isEpic: true),
+        _item(21, epic: 20, type: 'post', day: '2026-12-10'),
+        _item(22, epic: 20, type: 'post', day: '2026-12-18'),
+      ];
+      expect(entries(items), [
+        'task 4',
+        'epic 20',
+        'open 2 of 20',
+        'task 22 of 20',
+        'task 21 of 20',
+        'task 3',
+      ]);
+    });
+
+    test('the archive orders by a day field', () {
+      final items = [
+        _item(
+          4,
+          type: 'post',
+          status: 'done',
+          day: '2026-12-21',
+          more: {'closed': '2026-12-21T18:00:00+05:00'},
+        ),
+      ];
+      final archive = [
+        _row(1, type: 'post', day: '2026-12-01'),
+        _row(2, type: 'post', day: '2026-12-31'),
+        _row(3, type: 'post'),
+        _row(5, type: 'post', day: '2026-12-22'),
+        _row(30, isEpic: true),
+        _row(31, epic: 30, type: 'post', day: '2026-12-10'),
+      ];
+      expect(entries(items, archive: archive, shelf: TrackerShelf.archive), [
+        'archived 2',
+        'archived 5',
+        'task 4',
+        'archived 31 of 30',
+        'archived 1',
+        'archived epic 30 alone',
+        'archived 3',
+      ], reason: 'each at its own day, the undated the greater first');
     });
   });
 }

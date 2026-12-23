@@ -78,6 +78,15 @@ enum TrackerFields {
     /// helper names them; an older helper names routines by number.
     static let routines = ["routine_key"]
 
+    /// The eighth group (task 425), the fields of a task's type: the tool
+    /// `set_fields` and `fields` of `add_task`. A server shows them only
+    /// when the helper names them, and refuses a call of `set_fields` when
+    /// it does not: an older helper knows no such route.
+    static let typeFields = ["type_fields"]
+
+    /// The tools whose calls carry a field of the eighth group, by field.
+    static let typeFieldFields: [String: Set<String>] = ["fields": ["add_task"]]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

@@ -205,6 +205,8 @@ enum HelperCommand: Equatable {
         case .unregistered:
             out = "Saqlume helper\(version) is unregistered: it does not start.\n"
                 + "saqlume-helper install registers it again.\n"
+        case .unknown:
+            out = "systemd did not say how the saqlume helper stands. Try again in a moment.\n"
         case .failed:
             let code = status.reason.map { $0.replacingOccurrences(of: "exit_", with: "") } ?? "?"
             out = "Saqlume helper\(version) has failed: it exits with code \(code).\nIts log: \(journal)\n"

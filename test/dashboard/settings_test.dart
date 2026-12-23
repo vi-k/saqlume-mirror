@@ -1736,6 +1736,108 @@ void main() {
     expect(payloadOf('export_diagnostics')['manifest_hash'], 'a' * 64);
   });
 
+  /// Task 429: the removal goes through the helper, and one the owner took
+  /// off cannot say what it set up. It is registered for the time being on
+  /// his word, then the removal goes as ever.
+  group('removing saqlume with the helper taken off', () {
+    Future<AppController> takenOff(WidgetTester tester) async {
+      host
+        ..reply('registerHelper', 'enabled')
+        ..hold('registerHelper');
+      final controller = await openSettings(tester);
+      // As the Mac answers «Unregister helper» since task 430.
+      host
+        ..reply('withdrawHelper', 'withdrawn')
+        ..reply('helperStatus', 'withdrawn');
+      await tester.runAsync(controller.unregisterHelper);
+      await helper.breakConnection();
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(controller.isConnected, isFalse);
+      return controller;
+    }
+
+    Future<void> pressRemove(WidgetTester tester) async {
+      await reveal(tester, find.text('Remove saqlume from this Mac'));
+      await tester.tap(find.text('Remove saqlume from this Mac'));
+      await tester.pumpAndSettle();
+    }
+
+    List<String> asked() =>
+        helper.requests.map((request) => request.type).toList();
+
+    testWidgets('asks first, and a «Cancel» registers nothing', (tester) async {
+      await takenOff(tester);
+
+      await pressRemove(tester);
+      expect(find.text('The helper is not registered'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(
+        host.calls.map((call) => call.method),
+        isNot(contains('registerHelper')),
+      );
+      expect(asked(), isNot(contains('prepare_uninstall')));
+    });
+
+    testWidgets('registers, then shows what the removal takes', (tester) async {
+      helper.reply('prepare_uninstall', {
+        'integrations': ['codex_hook'],
+        'data_directory_basename': 'saqlume',
+        'service_management_owned_by_ui': true,
+      });
+      final controller = await takenOff(tester);
+
+      await pressRemove(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Register and go on'));
+      await tester.pump();
+      await tester.runAsync(pumpEventQueue);
+      expect(host.calls.map((call) => call.method), contains('registerHelper'));
+      // Said on the removal's button too, where the owner pressed, not only
+      // on the helper's card higher up the page (review of task 429).
+      await tester.pump();
+      // And on the notice over the window, whose press it is too (task 430).
+      expect(find.text('Registering…'), findsNWidgets(3));
+      helper
+        ..acceptsConnections = true
+        ..allowReconnect();
+      host.letGo('registerHelper');
+      for (var i = 0; i < 50 && !controller.isConnected; i++) {
+        await tester.runAsync(pumpEventQueue);
+      }
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(find.text('· the Codex hook'), findsOneWidget);
+      expect(asked(), isNot(contains('remove_integrations')));
+    });
+
+    testWidgets('a registration that stops at Login Items takes nothing', (
+      tester,
+    ) async {
+      final controller = await takenOff(tester);
+      host
+        ..reply('registerHelper', 'requires_approval')
+        ..letGo('registerHelper');
+
+      await pressRemove(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Register and go on'));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(pumpEventQueue);
+      }
+      await tester.pumpAndSettle();
+
+      expect(asked(), isNot(contains('prepare_uninstall')));
+      expect(asked(), isNot(contains('remove_integrations')));
+      expect(
+        controller.operationError,
+        'macOS holds the helper until you allow it in Login Items. Allow it '
+        'and repeat the action.',
+      );
+    });
+  });
+
   testWidgets('removes integrations, stops the helper, then takes the data', (
     tester,
   ) async {

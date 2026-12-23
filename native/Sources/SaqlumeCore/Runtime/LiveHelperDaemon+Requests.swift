@@ -479,6 +479,8 @@ extension LiveHelperDaemon {
             return try await readyToEnd(context: context)
         case let .askPicker(ask):
             return await askPicker(ask)
+        case let .pollLimits(target):
+            return try await pollLimits(target, context: context)
         case let .answerPicker(answer):
             return try await answerPicker(answer, context: context)
         case let .declinePicker(decline):
@@ -635,6 +637,8 @@ extension LiveHelperDaemon {
             return try await addRelease(title: title, context: context)
         case let .setRequest(target, text, reason):
             return try await setRequest(target, text: text, reason: reason, context: context)
+        case let .setFields(task, fields, expected):
+            return try await setTaskFields(task, fields: fields, expected: expected, context: context)
         case let .postTask(target, text):
             return try await postTask(try await formerTarget(target, context: context), text: text, context: context)
         case let .takeTask(target, slug):
@@ -667,19 +671,20 @@ extension LiveHelperDaemon {
             // same way.
             return try await loadRoute(request, context: context)
         case let .addTask(
-            epic, title, text, slug, type, tags, deferred, project, quote, routine, schedule, script, scheduleKey):
+            epic, title, text, slug, type, tags, deferred, project, quote, routine, schedule, script, scheduleKey,
+            fields):
             if let schedule {
                 return try await addRoutineTask(
                     key: scheduleKey, title: title, text: text, slug: slug, settings: schedule, script: script,
                     quote: quote,
                     alone: epic == nil && type == nil && tags.isEmpty && !deferred && project == nil
-                        && routine == nil,
+                        && routine == nil && fields.isEmpty,
                     context: context)
             }
             return try await addTask(
                 epic: epic, title: title, text: text, slug: slug, type: type, tags: tags, deferred: deferred,
                 project: project, quote: quote, routine: try await addedFor(routine, context: context),
-                context: context)
+                fields: fields, context: context)
         case let .finishRun(routine, outcome, report, details, state, next, nextReason):
             return try await finishRun(
                 try await routineKey(routine, context: context), outcome: outcome, report: report,
@@ -1010,7 +1015,7 @@ extension LiveHelperDaemon {
             let outcome = rateLimitBook.apply(
                 accountSlot: accountSlot, windows: report.windows, receivedAt: report.timestamp,
                 source: source)
-            if outcome == .changed {
+            if outcome != .confirmed {
                 await writeRateLimits(of: accountSlot, to: persistence)
                 limitsChanged = true
             }
@@ -1032,7 +1037,7 @@ extension LiveHelperDaemon {
     /// two writes reach the database in no promised order: a writer goes
     /// again while what it last wrote is not what memory holds, so the last
     /// write to land is memory's.
-    private func writeRateLimits(of accountSlot: String?, to persistence: PersistenceMode) async {
+    func writeRateLimits(of accountSlot: String?, to persistence: PersistenceMode) async {
         var written: LoginRateLimits?
         while let entry = rateLimitBook.entries.first(where: { $0.accountSlot == accountSlot }),
               entry != written {

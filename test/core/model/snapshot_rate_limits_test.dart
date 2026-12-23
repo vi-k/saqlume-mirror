@@ -46,23 +46,87 @@ void main() {
     expect(snapshot.rateLimits.last.windows, isEmpty);
   });
 
-  test('a window without its reset is left out, not the entry', () {
+  test('a window without its reset has not begun, and one it cannot read '
+      'is left out, not the entry', () {
     final snapshot = Snapshot.fromJson(
       snapshotJson(
         rateLimits: [
           {
             'account_slot': 'c1',
-            'five_hour': window(32.5),
-            'seven_day': window(10, '2026-12-08T00:00:00Z'),
+            'five_hour': window(0),
+            'seven_day': window(10, 'Monday'),
             'received_at': '2026-12-03T13:00:00Z',
           },
         ],
       ),
     );
 
-    expect(snapshot.rateLimits.single.windows.keys, [
-      RateLimitWindowKind.sevenDay,
-    ]);
+    expect(snapshot.rateLimits.single.windows, {
+      RateLimitWindowKind.fiveHour: const RateLimitWindow(
+        usedPercentage: 0,
+        resetsAt: null,
+      ),
+    });
+  });
+
+  /// Task 385. A helper from before polls says neither.
+  test('an entry says when it was checked and what only a poll knows', () {
+    LoginRateLimits read(Map<String, Object?> more) => Snapshot.fromJson(
+      snapshotJson(
+        rateLimits: [
+          {'received_at': '2026-12-03T13:00:00Z', ...more},
+        ],
+      ),
+    ).rateLimits.single;
+
+    final old = read({});
+    expect(old.checkedAt, old.receivedAt);
+    expect(old.polled, isNull);
+
+    final polled = read({
+      'checked_at': '2026-12-03T14:00:00Z',
+      'polled': {
+        'at': '2026-12-03T14:00:00Z',
+        'models': [
+          {'name': 'Fable', ...window(82, '2026-12-08T00:00:00Z')},
+          {'name': 'No number'},
+          'not an object',
+        ],
+        'credits': {'amount': 12.5, 'currency': 'USD', 'unlimited': false},
+        'reset_credits': 1,
+      },
+    });
+    expect(polled.checkedAt, DateTime.utc(2026, 12, 3, 14));
+    expect(
+      polled.polled,
+      PolledLimits(
+        at: DateTime.utc(2026, 12, 3, 14),
+        models: [
+          ModelLimit(
+            name: 'Fable',
+            limit: RateLimitWindow(
+              usedPercentage: 82,
+              resetsAt: DateTime.utc(2026, 12, 8),
+            ),
+          ),
+        ],
+        credits: const CreditBalance(amount: 12.5, currency: 'USD'),
+        resetCredits: 1,
+      ),
+    );
+
+    CreditBalance? credits(Object? value) => read({
+      'polled': {'at': '2026-12-03T14:00:00Z', 'credits': value},
+    }).polled!.credits;
+    expect(credits({'unlimited': true}), const CreditBalance(unlimited: true));
+    expect(credits({'amount': 7}), const CreditBalance(amount: 7));
+    expect(credits('x'), isNull);
+    expect(
+      read({
+        'polled': {'models': <Object?>[]},
+      }).polled,
+      isNull,
+    );
   });
 
   test('an entry this build cannot read is left out of the snapshot', () {

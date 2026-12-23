@@ -734,6 +734,12 @@ final class TrackerRouteTests: XCTestCase {
             .remove(number: 3, withTasks: true),
             .setTags(number: 14, tags: ["ui", "login"]),
             .setType(number: 14, type: .bug),
+            // The window's edit of fields (task 425): the values and what it
+            // showed.
+            .setFields(number: 14, values: ["day": .string("2026-12-24")], expected: ["day": .string("2026-12-23")]),
+            .setFields(
+                number: 14, values: ["channels": .array([.string("ru"), .string("en")]), "day": .null],
+                expected: ["channels": .array([.string("ru")]), "day": .string("2026-12-24")]),
             .setStatus(number: 14, status: .deferred),
             .addTask(
                 epic: 3, title: "Tidy the parser", body: nil, after: nil, tags: ["parser"], type: .debt,
@@ -1496,6 +1502,12 @@ final class TrackerRouteTests: XCTestCase {
             .addTask(
                 epic: nil, title: "Tidy the parser", text: nil, slug: nil, deferred: true,
                 quote: "заведи отложенную на парсер"),
+            // With the values of its fields (task 425).
+            .addTask(
+                epic: nil, title: "Launch post", text: nil, slug: nil, type: TrackerTypedProject.post,
+                fields: [
+                    "channels": .array([.string("ru"), .string("en")]), "day": .string("2026-12-24"), "time": .null,
+                ]),
             .putFile(.task(14), name: "report.md", source: .copy(path: "/Users/owner/dev/app/report.md")),
             .putFile(.epic(3), name: "plan.md", source: .text("# Plan\n")),
             // A session that still sends the old `note` flag is not refused.
@@ -4911,6 +4923,481 @@ final class TrackerRouteTests: XCTestCase {
             try await running.daemon.handle(try Self.list(project), context: Self.windowCaller))
         XCTAssertEqual(rows.first?["tags"], .array([]))
         XCTAssertEqual(rows.last?["tags"], .array([.string("ui"), .string("Pay")]))
+        await running.runtime.shutdown()
+    }
+
+    // MARK: - Fields as a session reads them (task 425, step 6)
+
+    /// A tracker whose list is [list] of the post of the fields' fixture,
+    /// [post], and the feature: task 2 a post of day 2026-12-23, its
+    /// channels written by hand with an option no file has, and a line of a
+    /// field no type declares.
+    private static func postWithFields(
+        _ project: String, _ running: RunningDaemon, list: String = "post feature",
+        post: String = TrackerTypeFieldsFixture.typeFile
+    ) async throws {
+        try await trackerWithATask(project, running)
+        _ = try TrackerTypedProject.choice(
+            in: project, workflow: TrackerTypedProject.list(list), types: ["post": post])
+        try await owner(
+            project, running, ["kind": .string("add_task"), "title": .string("Post"), "type": .string("post")])
+        try await owner(
+            project, running,
+            [
+                "kind": .string("set_fields"), "number": .number(2),
+                "fields": .object(["day": .string("2026-12-23")]), "expected": .object([:]),
+            ], delivered: nil)
+        let path = project + "/.tracker/2-post/task.md"
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        XCTAssertTrue(text.contains("field.day: 2026-12-23\n"), text)
+        try text.replacingOccurrences(
+            of: "field.day: 2026-12-23\n", with: "field.day: 2026-12-23\nfield.channels: ru, tg\nfield.mood: calm\n"
+        ).write(toFile: path, atomically: true, encoding: .utf8)
+        // The desk reads the edit, and the session is placed in the project.
+        await running.daemon.trackerState.desks[project]?.rescan()
+        await running.daemon.runSamplingCycle()
+    }
+
+    private static let postFields: JSONValue = .object([
+        "day": .string("2026-12-23"), "channels": .string("ru, tg"),
+    ])
+    private static let postProblems: JSONValue = .object(["channels": .string("not one of the field's options")])
+
+    func testDescribeTaskCarriesTypedFields() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.postWithFields(project, running)
+
+        let task = try await running.daemon.handle(try Self.describe(["task": .number(2)]), context: Self.sessionCaller)
+        XCTAssertEqual(task.payload["fields"], Self.postFields)
+        XCTAssertEqual(task.payload["field_problems"], Self.postProblems)
+        guard case let .object(item)? = task.payload["item"] else { return XCTFail("no item") }
+        XCTAssertNil(item["fields"])
+
+        // Set as it reads, `choices` is a list of keys.
+        try await Self.owner(
+            project, running,
+            [
+                "kind": .string("set_fields"), "number": .number(2),
+                "fields": .object(["channels": .array([.string("en"), .string("ru")])]),
+            ], delivered: nil)
+        let again = try await running.daemon.handle(try Self.describe(["task": .number(2)]), context: Self.sessionCaller)
+        XCTAssertEqual(
+            again.payload["fields"],
+            .object(["day": .string("2026-12-23"), "channels": .array([.string("ru"), .string("en")])]))
+        XCTAssertNil(again.payload["field_problems"])
+        // A task with no field has neither key.
+        let plain = try await running.daemon.handle(try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+        XCTAssertNil(plain.payload["fields"])
+        XCTAssertNil(plain.payload["field_problems"])
+        await running.runtime.shutdown()
+    }
+
+    func testCompactRowsCarryFields() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.postWithFields(project, running)
+
+        let overview = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+        let rows = try Self.items(overview)
+        let post = try XCTUnwrap(rows.first { $0["number"] == .number(2) })
+        XCTAssertEqual(post["fields"], Self.postFields)
+        XCTAssertEqual(post["field_problems"], Self.postProblems)
+        let plain = try XCTUnwrap(rows.first { $0["number"] == .number(1) })
+        XCTAssertNil(plain["fields"])
+        await running.runtime.shutdown()
+    }
+
+    func testArchiveSearchRowsCarryFields() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.postWithFields(project, running)
+        try await Self.owner(
+            project, running, ["kind": .string("set_status"), "number": .number(2), "status": .string("done")])
+
+        let found = try await running.daemon.handle(
+            try Self.describe(["archive": .string("Post")]), context: Self.sessionCaller)
+        guard case let .array(rows)? = found.payload["rows"], case let .object(row)? = rows.first else {
+            return XCTFail("no rows: \(found.payload)")
+        }
+        XCTAssertEqual(row["number"], .number(2))
+        XCTAssertEqual(row["fields"], Self.postFields)
+        XCTAssertEqual(row["field_problems"], Self.postProblems)
+        // The window's page of the archive has them raw.
+        let page = try await running.daemon.handle(
+            try HelperRouteRequest.decode(kind: .trackerArchive, payload: ["project": .string(project)]),
+            context: Self.windowCaller)
+        guard case let .array(windowRows)? = page.payload["rows"],
+            case let .object(windowRow)? = windowRows.first(where: { $0.field("number") == .number(2) })
+        else { return XCTFail("no window rows: \(page.payload)") }
+        XCTAssertEqual(
+            windowRow["fields"],
+            .object(["day": .string("2026-12-23"), "channels": .string("ru, tg"), "mood": .string("calm")]))
+        await running.runtime.shutdown()
+    }
+
+    /// A closed task read by its number carries the fields of its
+    /// snapshot's header: to a session judged, to the window's tab raw
+    /// (review of task 425, finding 1).
+    func testArchivedTaskCarriesFields() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.postWithFields(project, running)
+        try await Self.owner(
+            project, running, ["kind": .string("set_status"), "number": .number(2), "status": .string("done")])
+
+        let task = try await running.daemon.handle(try Self.describe(["task": .number(2)]), context: Self.sessionCaller)
+        XCTAssertEqual(task.payload["archived"], .bool(true))
+        XCTAssertEqual(task.payload["fields"], Self.postFields)
+        XCTAssertEqual(task.payload["field_problems"], Self.postProblems)
+        let tab = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerArchivedTask, payload: ["project": .string(project), "number": .number(2)]),
+            context: Self.windowCaller)
+        guard case let .object(item)? = tab.payload["item"] else { return XCTFail("no item: \(tab.payload)") }
+        XCTAssertEqual(
+            item["fields"],
+            .object(["day": .string("2026-12-23"), "channels": .string("ru, tg"), "mood": .string("calm")]))
+        await running.runtime.shutdown()
+    }
+
+    func testTypesCarryFieldDeclarations() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.postWithFields(project, running)
+
+        let overview = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+        guard case let .array(types)? = overview.payload["types"] else { return XCTFail("no types") }
+        let post = types.first { $0.field("key") == .string("post") }
+        XCTAssertEqual(post?.field("fields"), TrackerTypeFieldsFixture.summaryFields)
+        let feature = types.first { $0.field("key") == .string("feature") }
+        XCTAssertEqual(feature?.field("fields"), .array([]))
+        await running.runtime.shutdown()
+    }
+
+    func testAddTaskWithFields() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let owned = TrackerTypeFieldsFixture.typeFile.replacingOccurrences(
+            of: "{field: links, text}", with: "{field: links, text, owner}")
+        try await Self.postWithFields(project, running, post: owned)
+
+        let added = try await running.daemon.handle(
+            try Self.agent(
+                .addTask,
+                [
+                    "title": .string("Rattle"), "type": .string("post"),
+                    "fields": .object([
+                        "day": .string("2026-12-24"), "channels": .array([.string("EN"), .string("ru")]),
+                        "time": .null,
+                    ]),
+                ]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(added.payload["number"], .number(3))
+        let text = try String(contentsOfFile: project + "/.tracker/3-rattle/task.md", encoding: .utf8)
+        XCTAssertTrue(text.contains("field.day: 2026-12-24\nfield.channels: ru, en\n"), text)
+        XCTAssertFalse(text.contains("field.time"), text)
+
+        let bad = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(
+                    .addTask,
+                    ["title": .string("Bad"), "type": .string("post"), "fields": .object(["day": .string("24.12")])]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(bad, "tracker_bad_field_value")
+        let owner = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(
+                    .addTask,
+                    ["title": .string("Bad"), "type": .string("post"), "fields": .object(["links": .string("x")])]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(owner, "owner_only")
+        let unknown = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.addTask, ["title": .string("Bad"), "fields": .object(["day": .string("2026-12-24")])]),
+                context: Self.sessionCaller)
+        }
+        // With no type the post is the list's first: its fields.
+        XCTAssertNil(unknown)
+        let none = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(
+                    .addTask,
+                    [
+                        "title": .string("Bad"), "type": .string("feature"),
+                        "fields": .object(["day": .string("2026-12-24")]),
+                    ]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(none, "tracker_bad_field")
+        // Nothing refused was added.
+        let index = await running.daemon.trackerState.desks[project]?.index()
+        XCTAssertEqual(index?.items.filter { $0.title == "Bad" }.count, 1)
+        await running.runtime.shutdown()
+    }
+
+    func testAddTaskWithFieldsAndScheduleIsRefused() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let code = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(
+                    .addTask,
+                    [
+                        "title": .string("Mail"), "quote": .string("x"),
+                        "schedule": .object([
+                            "rule": .string("every 30m"), "runner": .string("command"), "command": .string("x"),
+                            "key": .string("mail"),
+                        ]),
+                        "fields": .object(["day": .string("2026-12-24")]),
+                    ]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(code, "routine_schedule_alone")
+        await running.runtime.shutdown()
+    }
+
+    /// A task with no type in a project whose list is the post alone shows
+    /// the post's fields (the plan's focus of review, 2).
+    func testAnUntypedTaskShowsItsDefaultTypesFields() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.postWithFields(project, running, list: "post")
+        let path = project + "/.tracker/2-post/task.md"
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        XCTAssertTrue(text.contains("\ntype: post\n"), text)
+        try text.replacingOccurrences(of: "\ntype: post\n", with: "\n").write(
+            toFile: path, atomically: true, encoding: .utf8)
+        await running.daemon.trackerState.desks[project]?.rescan()
+
+        let task = try await running.daemon.handle(try Self.describe(["task": .number(2)]), context: Self.sessionCaller)
+        XCTAssertEqual(task.payload["fields"], Self.postFields)
+        await running.runtime.shutdown()
+    }
+
+    // MARK: - A session's set_fields (task 425, step 7)
+
+    private static func setFields(
+        _ running: RunningDaemon, _ task: Int, _ fields: [String: JSONValue], expected: [String: JSONValue]? = nil
+    ) async throws -> HelperRouteResponse {
+        var payload: [String: JSONValue] = ["task": .number(Double(task)), "fields": .object(fields)]
+        if let expected { payload["expected"] = .object(expected) }
+        return try await running.daemon.handle(try agent(.setFields, payload), context: sessionCaller)
+    }
+
+    func testSetFieldsBySessionNotesEachField() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.postWithFields(project, running)
+
+        let answer = try await Self.setFields(
+            running, 2, ["day": .string("2026-12-24"), "channels": .array([.string("en")]), "time": .null])
+        XCTAssertEqual(answer.type, "tracker_fields_set")
+        XCTAssertEqual(answer.payload["changed"], .bool(true))
+        let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+        let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.fields["day"], "2026-12-24")
+        XCTAssertEqual(doc.fields["channels"], "en")
+        XCTAssertEqual(doc.fields["mood"], "calm", "a line no type declares is kept")
+        let notes = doc.entries.filter { $0.author == "note" }.map { $0.text.trimmingCharacters(in: .newlines) }
+        XCTAssertEqual(
+            Array(notes.suffix(2)), ["field day set by tracker: 2026-12-24", "field channels set by tracker: en"])
+        XCTAssertNil(doc.session, "setting fields does not take the task")
+
+        let removed = try await Self.setFields(running, 2, ["channels": .null])
+        XCTAssertEqual(removed.payload["changed"], .bool(true))
+        let after = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(
+            after.entries.last?.text.trimmingCharacters(in: .newlines), "field channels removed by tracker")
+        let entries = after.entries.count
+        let again = try await Self.setFields(running, 2, ["day": .string("2026-12-24")])
+        XCTAssertEqual(again.payload["changed"], .bool(false))
+        let same = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(same.entries.count, entries)
+        await running.runtime.shutdown()
+    }
+
+    func testSetFieldsOfAnotherHoldersTaskIsTaken() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, codexThread: Self.codexThread)
+        defer { fixture.remove() }
+        try await Self.postWithFields(project, running)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let live = TrackerAgent(holder: "codex \(Self.codexThread)", author: "session other")
+        let workflow = await running.daemon.trackerWorkflow(project: project)
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: live, status: .working, slug: nil, expecting: nil, workflow: workflow))
+
+        let code = await Self.failureCode { try await Self.setFields(running, 2, ["day": .string("2026-12-24")]) }
+        XCTAssertEqual(code, "tracker_taken")
+        let doc = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/2-post/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.fields["day"], "2026-12-23")
+        await running.runtime.shutdown()
+    }
+
+    func testSetFieldsOfAnOwnerFieldIsRefused() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let owned = TrackerTypeFieldsFixture.typeFile.replacingOccurrences(
+            of: "{field: links, text}", with: "{field: links, text, owner}")
+        try await Self.postWithFields(project, running, post: owned)
+
+        do {
+            _ = try await Self.setFields(
+                running, 2, ["day": .string("2026-12-24"), "links": .string("https://t.me/x/1")])
+            XCTFail("an owner's field set by a session")
+        } catch let failure as any HelperRouteFailure {
+            XCTAssertEqual(failure.routeFailureCode, "owner_only")
+            XCTAssertTrue(failure.routeFailureMessage.contains("Выходы"), failure.routeFailureMessage)
+        }
+        let doc = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/2-post/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.fields["day"], "2026-12-23", "nothing of a refused edit is written")
+        await running.runtime.shutdown()
+    }
+
+    func testSetFieldsAnswersTheValuesAfter() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.postWithFields(project, running)
+
+        let answer = try await Self.setFields(running, 2, ["channels": .array([.string("EN"), .string("ru")])])
+        XCTAssertEqual(
+            answer.payload["fields"],
+            .object(["day": .string("2026-12-23"), "channels": .array([.string("ru"), .string("en")])]))
+        XCTAssertNil(answer.payload["field_problems"])
+        XCTAssertEqual(answer.payload["number"], .number(2))
+        await running.runtime.shutdown()
+    }
+
+    func testExpectedLetsTheOwnersChoiceStand() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.postWithFields(project, running)
+        // The session reads 2026-12-23; the owner moves the day meanwhile.
+        try await Self.owner(
+            project, running,
+            [
+                "kind": .string("set_fields"), "number": .number(2),
+                "fields": .object(["day": .string("2026-12-25")]),
+            ], delivered: nil)
+
+        do {
+            _ = try await Self.setFields(
+                running, 2, ["day": .string("2026-12-24")], expected: ["day": .string("2026-12-23")])
+            XCTFail("a session's edit over the owner's")
+        } catch let failure as any HelperRouteFailure {
+            XCTAssertEqual(failure.routeFailureCode, "tracker_field_changed")
+            XCTAssertTrue(failure.routeFailureMessage.contains("2026-12-25"), failure.routeFailureMessage)
+        }
+        let doc = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/2-post/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.fields["day"], "2026-12-25")
+        await running.runtime.shutdown()
+    }
+
+    /// A value neither a string, a list nor null is the desk's to refuse,
+    /// with the field's key and the form it takes, not the decoder's bare
+    /// invalid request (review of task 425, finding 6).
+    func testAValueOfAnotherJSONKindIsABadFieldValue() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.postWithFields(project, running)
+
+        func refusal(_ body: () async throws -> HelperRouteResponse) async -> (String?, String) {
+            do {
+                _ = try await body()
+                return (nil, "")
+            } catch let failure as any HelperRouteFailure {
+                return (failure.routeFailureCode, failure.routeFailureMessage)
+            } catch {
+                return ("\(error)", "")
+            }
+        }
+        let number: JSONValue = .number(20_261_223)
+        let set = await refusal { try await Self.setFields(running, 2, ["day": number]) }
+        XCTAssertEqual(set.0, "tracker_bad_field_value")
+        XCTAssertTrue(set.1.contains("field day") && set.1.contains("YYYY-MM-DD"), set.1)
+        let list = await refusal { try await Self.setFields(running, 2, ["channels": .array([.bool(true)])]) }
+        XCTAssertEqual(list.0, "tracker_bad_field_value")
+        XCTAssertTrue(list.1.contains("field channels"), list.1)
+        let added = await refusal {
+            try await running.daemon.handle(
+                try Self.agent(
+                    .addTask, ["title": .string("Bad"), "type": .string("post"), "fields": .object(["day": number])]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(added.0, "tracker_bad_field_value")
+        XCTAssertTrue(added.1.contains("field day"), added.1)
+        let owners = await refusal {
+            try await running.daemon.handle(
+                try Self.change(
+                    project, ["kind": .string("set_fields"), "number": .number(2), "fields": .object(["day": number])]),
+                context: Self.windowCaller)
+        }
+        XCTAssertEqual(owners.0, "tracker_bad_field_value")
+        let doc = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/2-post/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.fields["day"], "2026-12-23", "nothing of a refused edit is written")
+        let index = await running.daemon.trackerState.desks[project]?.index()
+        XCTAssertEqual(index?.items.filter { $0.title == "Bad" }.count, 0)
+        await running.runtime.shutdown()
+    }
+
+    /// Task 425: the window's list carries a task's field lines raw, as
+    /// written, a value no field would take too: the window judges them by
+    /// the summary's declarations. An item without any carries no key.
+    func testTheListCarriesRawFields() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        let path = project + "/.tracker/1-payments/2-refunds/task.md"
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        try text.replacingOccurrences(
+            of: "type: feature\n", with: "type: feature\nfield.day: 23.12.2026\nfield.channels: ru, en\n"
+        ).write(toFile: path, atomically: true, encoding: .utf8)
+        await desk.rescan()
+
+        let rows = try Self.items(
+            try await running.daemon.handle(try Self.list(project), context: Self.windowCaller))
+        XCTAssertNil(rows.first?["fields"])
+        XCTAssertEqual(
+            rows.last?["fields"], .object(["day": .string("23.12.2026"), "channels": .string("ru, en")]))
         await running.runtime.shutdown()
     }
 
@@ -17320,7 +17807,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(types.compactMap { $0.field("offered") }, [true, true, true, false, false, false].map(JSONValue.bool))
         for type in types {
             guard case let .object(fields) = type else { return XCTFail("not an object: \(type)") }
-            XCTAssertEqual(Set(fields.keys), ["key", "name", "offered", "sign", "problem"])
+            XCTAssertEqual(Set(fields.keys), ["key", "name", "offered", "sign", "problem", "fields"])
         }
         XCTAssertEqual(types[0].field("name"), .string("Post"))
         XCTAssertEqual(types[0].field("sign"), .string("comment"))

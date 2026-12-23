@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
@@ -63,6 +64,7 @@ import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/tracker_sessions_fakes.dart';
+import '../support/tracker_workflow_fixture.dart';
 
 const _project = '/Users/owner/dev/app';
 
@@ -93,6 +95,7 @@ Map<String, Object?> _item(
   int? release,
   String? type,
   List<int>? waits,
+  Map<String, String>? fields,
 }) => {
   'number': number,
   'folder':
@@ -131,6 +134,7 @@ Map<String, Object?> _item(
   'release': ?release,
   'type': ?type,
   'waits': ?waits,
+  'fields': ?fields,
 };
 
 /// The workflow of the cases with releases, as the list says it: releases
@@ -193,6 +197,7 @@ Map<String, Object?> _archived(
   String? type = 'feature',
   List<String>? tags,
   bool once = false,
+  Map<String, String>? fields,
 }) => {
   'number': number,
   'kind': kind,
@@ -206,6 +211,7 @@ Map<String, Object?> _archived(
   'type': ?type,
   'tags': ?tags,
   'once': ?(once ? true : null),
+  'fields': ?fields,
 };
 
 /// The list's word of an archive read, with no epic counted.
@@ -5305,6 +5311,179 @@ void main() {
       expect(shown.book.tags(_project), {'db'});
       expect(find.text('Task 4'), findsNothing);
       expect(find.text('Task 6'), findsOneWidget);
+    });
+  });
+
+  // The fields of a type (task 425): the values of the fields marked `row`
+  // on a line of their own under the title, over the tags.
+  group('fields', () {
+    // Tuesday, 22 December 2026, the sheet's today.
+    final today = DateTime(2026, 12, 22, 9);
+    final workflow = <String, Object?>{
+      ..._workflow,
+      'types': [
+        trackerTypeJson(
+          'post',
+          name: 'Post',
+          stages: ['design', 'build', 'acceptance'],
+          fields: [
+            trackerFieldJson('day', 'date', name: 'Day out', row: true),
+            trackerFieldJson('time', 'text', name: 'Hour'),
+            trackerFieldJson(
+              'channels',
+              'choices',
+              name: 'Channels',
+              options: ['ru', 'en', 'linkedin'],
+              names: {'linkedin': 'LinkedIn'},
+              row: true,
+            ),
+          ],
+        ),
+        trackerTypeJson('feature', stages: ['design', 'build', 'acceptance']),
+      ],
+      'default_type': 'feature',
+    };
+    final post = {'day': '2026-12-23', 'channels': 'ru, en, linkedin'};
+    String said(WidgetTester tester, String key) =>
+        tester.widget<Text>(_key(key)).textSpan!.toPlainText();
+
+    testWidgets('a post row shows day and channels under its title', (
+      tester,
+    ) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpRows(tester, [
+          _item(2, type: 'post', fields: post),
+          _item(3, type: 'post', fields: {'day': '2027-01-02'}),
+          _item(4, type: 'post', fields: {'day': '23.12', 'channels': 'ru'}),
+        ], workflow: workflow);
+        expect(
+          said(tester, 'tracker-fields-2'),
+          'Wed 23.12 · ru, en, LinkedIn',
+        );
+        expect(said(tester, 'tracker-fields-3'), 'Sat 02.01.2027');
+        expect(
+          tester.getTopLeft(_key('tracker-fields-2')).dy,
+          greaterThan(tester.getTopLeft(find.text('Task 2')).dy),
+        );
+        // A value that does not do: as written, after a warning.
+        expect(said(tester, 'tracker-fields-4'), contains('23.12 · ru'));
+        expect(
+          find.descendant(
+            of: _key('tracker-fields-4'),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is AgentMark && widget.sign == AgentSign.warning,
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: _key('tracker-fields-2'),
+            matching: find.byType(AgentMark),
+          ),
+          findsNothing,
+        );
+      });
+    });
+
+    testWidgets('the field line stands above the tags', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpRows(tester, [
+          _item(2, type: 'post', fields: post, tags: ['ui']),
+        ], workflow: workflow);
+        expect(
+          tester.getBottomLeft(_key('tracker-fields-2')).dy,
+          lessThanOrEqualTo(tester.getTopLeft(_key('tracker-tags-2')).dy),
+        );
+      });
+    });
+
+    testWidgets('a field without row stays out of the row', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpRows(tester, [
+          _item(
+            2,
+            type: 'post',
+            fields: {'day': '2026-12-23', 'time': '10:00'},
+          ),
+          _item(3, type: 'post', fields: {'time': '10:00'}),
+          // A value of a field its type has not stays unseen.
+          _item(4, type: 'feature', fields: {'day': '2026-12-23'}),
+        ], workflow: workflow);
+        expect(said(tester, 'tracker-fields-2'), 'Wed 23.12');
+        expect(find.textContaining('10:00'), findsNothing);
+        expect(_key('tracker-fields-3'), findsNothing);
+        expect(_key('tracker-fields-4'), findsNothing);
+      });
+    });
+
+    testWidgets('a row without field values is as before', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpRows(tester, [
+          _item(2, type: 'post'),
+          _item(3, type: 'feature'),
+          _item(4, type: 'post', fields: post),
+        ], workflow: workflow);
+        expect(_key('tracker-fields-2'), findsNothing);
+        expect(
+          tester.getSize(_key('tracker-row-2-task')).height,
+          tester.getSize(_key('tracker-row-3-task')).height,
+        );
+        expect(
+          tester.getSize(_key('tracker-row-4-task')).height,
+          greaterThan(tester.getSize(_key('tracker-row-3-task')).height),
+          reason: 'a line taller with values',
+        );
+      });
+    });
+
+    testWidgets('an archived row shows its fields', (tester) async {
+      rowsView = TrackerRowsView.archive;
+      await withClock(Clock.fixed(today), () async {
+        await pumpRows(
+          tester,
+          const [],
+          workflow: workflow,
+          archive: _archive,
+          archived: [
+            _archived(6, type: 'post', tags: ['ui'], fields: post),
+            _archived(7, type: 'post'),
+          ],
+        );
+        expect(
+          said(tester, 'tracker-fields-6'),
+          'Wed 23.12 · ru, en, LinkedIn',
+        );
+        expect(
+          tester.getBottomLeft(_key('tracker-fields-6')).dy,
+          lessThanOrEqualTo(tester.getTopLeft(_key('tracker-tags-6')).dy),
+        );
+        expect(_key('tracker-fields-7'), findsNothing);
+      });
+    });
+
+    testWidgets('a narrow row ellipsizes the field line', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpRows(
+          tester,
+          [_item(2, type: 'post', fields: post)],
+          workflow: workflow,
+          width: 120,
+        );
+        final line = tester.widget<Text>(_key('tracker-fields-2'));
+        expect(line.maxLines, 1);
+        expect(line.softWrap, isFalse);
+        expect(line.overflow, TextOverflow.ellipsis);
+        expect(tester.takeException(), isNull);
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: _key('tracker-fields-2'),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(paragraph.didExceedMaxLines, isTrue, reason: 'cut, not wrapped');
+      });
     });
   });
 

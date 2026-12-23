@@ -91,6 +91,28 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
   ValueListenable<Map<String, Set<TrackerTypeKey?>>> _watchHiddenTypes() =>
       widget.window.watch((layout) => layout.trackerHiddenTypes);
 
+  /// The periods of the date fields each block's filter hides and the date
+  /// field each block stands by (task 425), which its funnel, its order's
+  /// button and the count of its heading follow.
+  late ValueListenable<
+    ({
+      Map<String, Map<String, Set<TrackerDatePeriod>>> periods,
+      Map<String, String> order,
+    })
+  >
+  _byDay = _watchByDay();
+
+  ValueListenable<
+    ({
+      Map<String, Map<String, Set<TrackerDatePeriod>>> periods,
+      Map<String, String> order,
+    })
+  >
+  _watchByDay() => widget.window.watch(
+    (layout) =>
+        (periods: layout.trackerHiddenPeriods, order: layout.trackerRowOrder),
+  );
+
   /// The projects whose Archive stands by number (task 136), which the
   /// order's button follows.
   late ValueListenable<Set<String>> _archiveByNumber = _watchArchiveByNumber();
@@ -119,6 +141,7 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.window, widget.window)) {
       _hiddenTypes = _watchHiddenTypes();
+      _byDay = _watchByDay();
       _archiveByNumber = _watchArchiveByNumber();
     }
   }
@@ -128,6 +151,7 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
     listenable: Listenable.merge([
       widget.tracker,
       _hiddenTypes,
+      _byDay,
       _archiveByNumber,
     ]),
     builder: (context, _) => _block(context),
@@ -277,9 +301,16 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
 
     final actions = [
       if (rowsShown) ...[
-        if (_shelf == TrackerShelf.archive)
-          TrackerArchiveOrderButton(
-            project: main,
+        if (TrackerRowOrderButton.shows(
+          widget.window.layout,
+          list,
+          archive,
+          _shelf,
+        ))
+          TrackerRowOrderButton(
+            list: list,
+            archive: archive,
+            shelf: _shelf,
             window: widget.window,
             onOpen: widget.onCloseCard,
           ),

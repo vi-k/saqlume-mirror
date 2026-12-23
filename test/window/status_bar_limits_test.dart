@@ -21,7 +21,7 @@ import '../support/selected_words.dart';
 /// clock: `TZ=UTC`, so the times below read as they are written.
 final now = DateTime.utc(2026, 12, 3, 18);
 
-RateLimitWindow window(double percent, DateTime resetsAt) =>
+RateLimitWindow window(double percent, DateTime? resetsAt) =>
     RateLimitWindow(usedPercentage: percent, resetsAt: resetsAt);
 
 LoginRateLimits login(
@@ -29,6 +29,8 @@ LoginRateLimits login(
   RateLimitWindow? fiveHour,
   RateLimitWindow? sevenDay,
   DateTime? receivedAt,
+  DateTime? checkedAt,
+  PolledLimits? polled,
 }) => LoginRateLimits(
   accountSlot: slot,
   windows: {
@@ -36,7 +38,21 @@ LoginRateLimits login(
     RateLimitWindowKind.sevenDay: ?sevenDay,
   },
   receivedAt: receivedAt ?? DateTime.utc(2026, 12, 3, 17, 40),
+  checkedAt: checkedAt,
+  polled: polled,
 );
+
+/// A poll's words of Fable's own limit, used [percent].
+PolledLimits fable(double percent, {DateTime? at, DateTime? resetsAt}) =>
+    PolledLimits(
+      at: at ?? DateTime.utc(2026, 12, 3, 17, 50),
+      models: [
+        ModelLimit(
+          name: 'Fable',
+          limit: window(percent, resetsAt ?? DateTime.utc(2026, 12, 5, 15)),
+        ),
+      ],
+    );
 
 /// A five hours' window that resets at seven tonight, used [percent].
 RateLimitWindow tonight(double percent) =>
@@ -98,10 +114,34 @@ void main() {
       final over = login(
         'c2',
         fiveHour: passed(80),
-        sevenDay: window(57, now),
+        sevenDay: window(57, now.subtract(resetGrace)),
         receivedAt: DateTime.utc(2026, 12, 3, 17, 50),
       );
       expect(limitsInSight([c1, over], now), [same(c1)]);
+    });
+
+    test('keeps a window for a minute past its reset, and one not '
+        'begun', () {
+      final justOver = login(
+        'c2',
+        sevenDay: window(57, now.subtract(const Duration(seconds: 59))),
+      );
+      final idle = login('c3', fiveHour: window(0, null));
+      expect(limitsInSight([justOver, idle], now), [
+        same(justOver),
+        same(idle),
+      ]);
+    });
+
+    test('goes by when the numbers were checked, not changed', () {
+      final checked = login(
+        'c1',
+        sevenDay: inTwoDays(57),
+        receivedAt: now.subtract(const Duration(days: 2)),
+        checkedAt: now.subtract(const Duration(minutes: 3)),
+      );
+      expect(limitsInSight([checked], now), [same(checked)]);
+      expect(limitsFaded(checked, now), isFalse);
     });
   });
 
@@ -137,9 +177,10 @@ void main() {
         DateTime.utc(2026, 12, 3, 18, 40).add(tick),
       );
       final faded = DateTime.utc(2026, 12, 3, 18, 40).add(tick);
-      expect(limitsNextChange([c1], faded), DateTime.utc(2026, 12, 3, 19));
+      final over = DateTime.utc(2026, 12, 3, 19).add(resetGrace);
+      expect(limitsNextChange([c1], faded), over);
       expect(
-        limitsNextChange([c1], DateTime.utc(2026, 12, 3, 19)),
+        limitsNextChange([c1], over),
         DateTime.utc(2026, 12, 4, 17, 40).add(tick),
         reason: 'the five hours reset, the week runs on to Saturday',
       );
@@ -154,6 +195,23 @@ void main() {
         DateTime.utc(2026, 12, 3, 18, 10).add(tick),
       );
       expect(limitsNextChange([], now), isNull);
+    });
+
+    test('is a model\'s reset or the poll\'s hour when they come '
+        'first', () {
+      const tick = Duration(microseconds: 1);
+      final c1 = login(
+        'c1',
+        sevenDay: inTwoDays(57),
+        checkedAt: now,
+        polled: fable(82, resetsAt: DateTime.utc(2026, 12, 3, 18, 20)),
+      );
+      final reset = DateTime.utc(2026, 12, 3, 18, 20).add(resetGrace);
+      expect(limitsNextChange([c1], now), reset);
+      expect(
+        limitsNextChange([c1], reset),
+        DateTime.utc(2026, 12, 3, 18, 50).add(tick),
+      );
     });
 
     test('takes the next moment strictly after now', () {
@@ -714,6 +772,131 @@ void main() {
       expect(find.textContaining('аккаунт'), findsNothing);
       await pointer.moveTo(Offset.zero);
       await tester.pump(const Duration(milliseconds: 300));
+    });
+
+    /// «И в полосе, когда он от 75%» (the owner, 2026-12-22, task 385).
+    testWidgets('says a model\'s own limit from 75%, in its colour', (
+      tester,
+    ) async {
+      await draw(
+        tester,
+        login('c1', sevenDay: inTwoDays(61), polled: fable(74.4)),
+      );
+      expect(said(tester), 'c1 7д 61%');
+      expect(spoken(tester), contains('Fable: 74%\nсброс 5 дек. в 15:00'));
+
+      await draw(
+        tester,
+        login('c1', sevenDay: inTwoDays(61), polled: fable(82)),
+      );
+      expect(said(tester), 'c1 7д 61% · Fable 82%');
+      expect(colourOf(tester, 'Fable'), MetricChart.warmColour);
+    });
+
+    testWidgets('says nothing of a poll older than an hour', (tester) async {
+      await draw(
+        tester,
+        login(
+          'c1',
+          sevenDay: inTwoDays(61),
+          checkedAt: now,
+          polled: PolledLimits(
+            at: now.subtract(const Duration(minutes: 61)),
+            models: fable(82).models,
+            credits: const CreditBalance(amount: 5),
+          ),
+        ),
+      );
+      expect(said(tester), 'c1 7д 61%');
+      expect(spoken(tester), isNot(contains('Fable')));
+      expect(spoken(tester), isNot(contains('кредиты')));
+    });
+
+    for (final theme in [saqlumeTheme, saqlumeDarkTheme]) {
+      testWidgets(
+        'its card says a limit not begun, a model\'s and the credits, '
+        'a line each, ${theme.brightness.name}',
+        (tester) async {
+          final c1 = login(
+            'c1',
+            fiveHour: window(0, null),
+            sevenDay: inTwoDays(61),
+            checkedAt: DateTime.utc(2026, 12, 3, 17, 55),
+            polled: PolledLimits(
+              at: DateTime.utc(2026, 12, 3, 17, 55),
+              models: fable(82).models,
+              credits: const CreditBalance(amount: 12.4, currency: 'USD'),
+              resetCredits: 1,
+            ),
+          );
+          await draw(tester, c1, theme: theme);
+          final pointer = await rest(tester);
+          Rect at(String words) => tester.getRect(line(words));
+          const model = 'Fable: 82%  сброс 5 дек. в 15:00';
+          expect(
+            at('отсчёт не начат').top,
+            moreOrLessEquals(at('5ч: 0%').bottom),
+          );
+          expect(at(model).top, moreOrLessEquals(at('отсчёт не начат').bottom));
+          expect(
+            at(r'кредиты: 12.40 $').top,
+            moreOrLessEquals(at(model).bottom),
+          );
+          expect(
+            at('кредитов сброса: 1').top,
+            moreOrLessEquals(at(r'кредиты: 12.40 $').bottom),
+          );
+          expect(
+            at('обновились в 17:55').top,
+            moreOrLessEquals(at('кредитов сброса: 1').bottom),
+          );
+          final spans = (tester.widget<Text>(line(model)).textSpan! as TextSpan)
+              .children!;
+          expect(spans.first.style?.color, MetricChart.warmColour);
+          expect(spans.last.style?.color, cardQuietColour(theme));
+          expect(tester.takeException(), isNull);
+          expect(
+            spoken(tester),
+            'аккаунт c1\n5ч: 0%\nотсчёт не начат\n7д: 61%\n'
+            'сброс 5 дек. в 15:00\nFable: 82%\nсброс 5 дек. в 15:00\n'
+            'кредиты: 12.40 \$\nкредитов сброса: 1\nобновились в 17:55',
+          );
+          await pointer.moveTo(Offset.zero);
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
+    }
+
+    testWidgets('words each kind of credits, and none for none', (
+      tester,
+    ) async {
+      Future<String> of(CreditBalance? credits, {int? resets}) async {
+        await draw(
+          tester,
+          login(
+            'c1',
+            sevenDay: inTwoDays(61),
+            polled: PolledLimits(
+              at: now,
+              credits: credits,
+              resetCredits: resets,
+            ),
+          ),
+        );
+        final lines = spoken(tester).split('\n');
+        return lines.sublist(3, lines.length - 1).join('|');
+      }
+
+      expect(await of(const CreditBalance(amount: 250)), 'кредиты: 250');
+      expect(
+        await of(const CreditBalance(amount: 3, currency: 'SEK')),
+        'кредиты: 3.00 SEK',
+      );
+      expect(
+        await of(const CreditBalance(unlimited: true)),
+        'кредиты: без ограничения',
+      );
+      expect(await of(null, resets: 0), '');
     });
 
     testWidgets('its card colours a number as the bar does', (tester) async {

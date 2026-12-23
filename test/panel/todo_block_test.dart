@@ -26,7 +26,12 @@ import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_filter_menu.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerAddTask, TrackerRef, TrackerTypeKey, trackerTabPath;
+    show
+        TrackerAddTask,
+        TrackerDatePeriod,
+        TrackerRef,
+        TrackerTypeKey,
+        trackerTabPath;
 import 'package:saqlume/tracker/tracker_rows.dart';
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -1088,6 +1093,7 @@ void main() {
     String? closed,
     String? type,
     List<String>? tags,
+    Map<String, String>? fields,
   }) => {
     'number': number,
     'folder': '$number',
@@ -1104,6 +1110,7 @@ void main() {
     'duplicate': false,
     'type': ?type,
     'tags': ?tags,
+    'fields': ?fields,
   };
 
   /// A task done in the archive's index, as the helper answers it.
@@ -2794,9 +2801,9 @@ void main() {
         );
       }
 
-      const button = 'tracker-archive-order@archive';
-      const closed = 'tracker-archive-order-closed';
-      const number = 'tracker-archive-order-number';
+      const button = 'tracker-row-order@archive';
+      const closed = 'tracker-row-order-closed';
+      const number = 'tracker-row-order-number';
       Color? sign() => tester
           .widget<AgentMark>(
             find.descendant(of: key(button), matching: find.byType(AgentMark)),
@@ -2860,11 +2867,348 @@ void main() {
       );
     });
 
-    blockTest('only the Archive has an order button', (tester) async {
+    // The order by a date field (task 425): «По каждому полю даты: свой
+    // пункт в меню порядка» (the owner, 2026-12-22).
+    final posts = {
+      'origin': 'project',
+      'cycles': {'task': <Object?>[], 'epic': <Object?>[]},
+      'types': [
+        trackerTypeJson(
+          'post',
+          name: 'Post',
+          fields: [
+            trackerFieldJson('day', 'date', name: 'День выхода', row: true),
+            trackerFieldJson('time', 'text', name: 'Час'),
+            trackerFieldJson('linkedin-day', 'date', name: 'День LinkedIn'),
+          ],
+        ),
+        trackerTypeJson(
+          'news',
+          name: 'News',
+          fields: [trackerFieldJson('day', 'date', name: 'Day')],
+        ),
+        trackerTypeJson('feature', name: 'Feature'),
+      ],
+      'default_type': 'feature',
+    };
+
+    blockTest('the order button shows only where a date field is', (
+      tester,
+    ) async {
       await trackerShown(tester, [task(1, 'Plain')], links: tabLinks([]));
       expect(key('tracker-filter'), findsOneWidget);
-      expect(key('tracker-archive-order@archive'), findsNothing);
-      expect(find.byType(TrackerArchiveOrderButton), findsNothing);
+      expect(key('tracker-row-order'), findsNothing, reason: 'no date field');
+      expect(find.byType(TrackerRowOrderButton), findsNothing);
+    });
+
+    blockTest('a block of posts has the order button', (tester) async {
+      await trackerShown(
+        tester,
+        [task(1, 'Out', type: 'post'), task(2, 'Plain', type: 'feature')],
+        links: tabLinks([]),
+        workflow: posts,
+      );
+      expect(key('tracker-row-order'), findsOneWidget);
+      expect(
+        tester.getCenter(key('tracker-row-order')).dx,
+        lessThan(tester.getCenter(key('tracker-filter')).dx),
+        reason: 'before the funnel, as the Archive\'s',
+      );
+    });
+
+    blockTest('a block of no date field has none, the Archive has its own', (
+      tester,
+    ) async {
+      await trackerShown(
+        tester,
+        [task(2, 'Plain', type: 'feature')],
+        links: tabLinks([]),
+        workflow: posts,
+        archived: [archivedTask(5)],
+        shelf: TrackerShelf.archive,
+      );
+      expect(key('tracker-row-order@archive'), findsOneWidget);
+      await press(tester, 'tracker-row-order@archive');
+      expect(key('tracker-row-order-closed'), findsOneWidget);
+      expect(key('tracker-row-order-number'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget.key is ValueKey<String> &&
+              (widget.key! as ValueKey<String>).value.startsWith(
+                'tracker-row-order-day-',
+              ),
+        ),
+        findsNothing,
+        reason: 'no task of its with a date field',
+      );
+    });
+
+    blockTest('menu items are named as the type file names the field', (
+      tester,
+    ) async {
+      await trackerShown(
+        tester,
+        [
+          task(1, 'Later', type: 'post', fields: {'day': '2099-01-02'}),
+          task(2, 'Sooner', type: 'post', fields: {'day': '2099-01-01'}),
+          task(3, 'Plain', type: 'feature'),
+          task(4, 'Newsy', type: 'news'),
+        ],
+        links: tabLinks([]),
+        workflow: posts,
+      );
+      List<String> shown() {
+        final titles = ['Later', 'Sooner', 'Plain', 'Newsy'];
+        return titles..sort(
+          (a, b) => tester
+              .getTopLeft(find.text(a))
+              .dy
+              .compareTo(tester.getTopLeft(find.text(b)).dy),
+        );
+      }
+
+      Color? sign() => tester
+          .widget<AgentMark>(
+            find.descendant(
+              of: key('tracker-row-order'),
+              matching: find.byType(AgentMark),
+            ),
+          )
+          .color;
+      final lit = Theme.of(tester.element(key('tracker-row-order')))
+          .colorScheme
+          .primary;
+      expect(shown(), ['Later', 'Sooner', 'Plain', 'Newsy']);
+      expect(sign(), isNull);
+
+      await press(tester, 'tracker-row-order');
+      String said(String item) => tester
+          .widget<Text>(
+            find.descendant(of: key(item), matching: find.byType(Text)),
+          )
+          .data!;
+      expect(
+        said('tracker-row-order-number'),
+        en.trackerArchiveOrder('number'),
+      );
+      expect(key('tracker-row-order-closed'), findsNothing, reason: 'Archive');
+      expect(said('tracker-row-order-day-day'), 'День выхода');
+      expect(said('tracker-row-order-day-linkedin-day'), 'День LinkedIn');
+      expect(
+        tester.getTopLeft(key('tracker-row-order-number')).dy,
+        lessThan(tester.getTopLeft(key('tracker-row-order-day-day')).dy),
+      );
+      expect(
+        tester.getTopLeft(key('tracker-row-order-day-day')).dy,
+        lessThan(
+          tester.getTopLeft(key('tracker-row-order-day-linkedin-day')).dy,
+        ),
+      );
+      expect(ticked('tracker-row-order-number'), isTrue);
+      expect(ticked('tracker-row-order-day-day'), isFalse);
+
+      await press(tester, 'tracker-row-order-day-day');
+      expect(key('tracker-row-order-day-day'), findsNothing, reason: 'closed');
+      expect(window.layout.trackerRowOrder, {project: 'day'});
+      expect(shown(), ['Sooner', 'Later', 'Plain', 'Newsy']);
+      expect(sign(), lit, reason: 'not the usual order');
+
+      await press(tester, 'tracker-row-order');
+      expect(ticked('tracker-row-order-day-day'), isTrue);
+      await press(tester, 'tracker-row-order-number');
+      expect(window.layout.trackerRowOrder, isEmpty);
+      expect(shown(), ['Later', 'Sooner', 'Plain', 'Newsy']);
+
+      // A key chosen that no type has now keeps its item, by its key.
+      window.setTrackerRowOrder(project, 'gone');
+      await tester.pumpAndSettle();
+      await press(tester, 'tracker-row-order');
+      expect(said('tracker-row-order-day-gone'), 'gone');
+      expect(ticked('tracker-row-order-day-gone'), isTrue);
+    });
+
+    // The filter by a date field (task 425): «группа на каждое поле даты
+    // типов блока, под названием поля».
+    blockTest('one date field is a group', (tester) async {
+      final soon = DateTime.now().add(const Duration(days: 3));
+      String wire(DateTime day) =>
+          '${day.year}-${day.month.toString().padLeft(2, '0')}-'
+          '${day.day.toString().padLeft(2, '0')}';
+      await trackerShown(
+        tester,
+        [
+          task(1, 'Gone by', type: 'news', fields: {'day': '2020-01-01'}),
+          task(2, 'Soon', type: 'news', fields: {'day': wire(soon)}),
+          task(3, 'Plain', type: 'feature'),
+        ],
+        links: tabLinks([]),
+        workflow: {
+          ...posts,
+          'types': [
+            trackerTypeJson(
+              'news',
+              name: 'News',
+              fields: [trackerFieldJson('day', 'date', name: 'Day')],
+            ),
+            trackerTypeJson('feature', name: 'Feature'),
+          ],
+        },
+      );
+      Color? funnel() => tester
+          .widget<AgentMark>(
+            find.descendant(
+              of: key('tracker-filter'),
+              matching: find.byType(AgentMark),
+            ),
+          )
+          .color;
+      expect(funnel(), isNull);
+      await press(tester, 'tracker-filter');
+      expect(
+        find.descendant(
+          of: key('tracker-filter-periods-day'),
+          matching: find.text('Day'),
+        ),
+        findsOneWidget,
+        reason: 'under the name of the field',
+      );
+      expect(find.byType(SubmenuButton), findsNothing);
+      for (final period in TrackerDatePeriod.values) {
+        final item = 'tracker-filter-period-day-${period.name}';
+        expect(ticked(item), isTrue, reason: item);
+        expect(
+          find.descendant(
+            of: key(item),
+            matching: find.text(en.trackerDatePeriod(period.name)),
+          ),
+          findsOneWidget,
+          reason: item,
+        );
+      }
+      // Each period says how many of the block's tasks it holds, as a tag
+      // does: «Без даты» the task of a type with no such field too.
+      String count(String item) =>
+          tester.widget<Text>(key('$item-count')).data!;
+      expect(
+        [
+          for (final period in TrackerDatePeriod.values)
+            count('tracker-filter-period-day-${period.name}'),
+        ],
+        ['1', '0', '1', '0', '1'],
+      );
+      expect(
+        [
+          for (final period in TrackerDatePeriod.values)
+            ru.trackerDatePeriod(period.name),
+        ],
+        ['Раньше', 'Сегодня', 'В ближайшие 7 дней', 'Позже', 'Без даты'],
+      );
+      expect(
+        tester.getTopLeft(key('tracker-filter-type-feature')).dy,
+        lessThan(tester.getTopLeft(key('tracker-filter-periods-day')).dy),
+        reason: 'after the kinds',
+      );
+
+      await press(tester, 'tracker-filter-period-day-before');
+      expect(
+        key('tracker-filter-period-day-before'),
+        findsOneWidget,
+        reason: 'the menu stays open',
+      );
+      expect(ticked('tracker-filter-period-day-before'), isFalse);
+      expect(window.layout.trackerHiddenPeriods, {
+        project: {
+          'day': {TrackerDatePeriod.before},
+        },
+      });
+      expect(find.text('Gone by'), findsNothing);
+      expect(find.text('Soon'), findsOneWidget);
+      expect(find.text('Plain'), findsOneWidget);
+      await press(tester, 'tracker-filter-period-day-none');
+      expect(find.text('Plain'), findsNothing, reason: 'no day of it');
+      await tester.tapAt(const Offset(1, 1));
+      await tester.pumpAndSettle();
+      expect(funnel(), isNotNull, reason: 'lit while it hides');
+
+      // The cross shows them all again.
+      window.setTrackerFilterUsual(project);
+      await tester.pumpAndSettle();
+      expect(window.layout.trackerHiddenPeriods, isEmpty);
+      expect(find.text('Gone by'), findsOneWidget);
+    });
+
+    blockTest('two date fields are submenus', (tester) async {
+      await trackerShown(
+        tester,
+        [
+          task(1, 'Out', type: 'post', fields: {'day': '2020-01-01'}),
+        ],
+        links: tabLinks([]),
+        workflow: posts,
+      );
+      await press(tester, 'tracker-filter');
+      expect(find.byType(SubmenuButton), findsNWidgets(2));
+      expect(key('tracker-filter-period-day-before'), findsNothing);
+      expect(
+        tester.getTopLeft(key('tracker-filter-periods-day')).dy,
+        lessThan(
+          tester.getTopLeft(key('tracker-filter-periods-linkedin-day')).dy,
+        ),
+      );
+      await press(tester, 'tracker-filter-periods-linkedin-day');
+      expect(key('tracker-filter-period-linkedin-day-before'), findsOneWidget);
+      await press(tester, 'tracker-filter-period-linkedin-day-later');
+      expect(window.layout.trackerHiddenPeriods, {
+        project: {
+          'linkedin-day': {TrackerDatePeriod.later},
+        },
+      });
+      expect(find.text('Out'), findsOneWidget, reason: 'no LinkedIn day');
+    });
+
+    blockTest('one key of two types is one group', (tester) async {
+      await trackerShown(
+        tester,
+        [task(1, 'Out', type: 'post'), task(2, 'Newsy', type: 'news')],
+        links: tabLinks([]),
+        workflow: posts,
+      );
+      await press(tester, 'tracker-filter');
+      expect(key('tracker-filter-periods-day'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: key('tracker-filter-periods-day'),
+          matching: find.text('День выхода'),
+        ),
+        findsOneWidget,
+        reason: 'named as the first type in the project names it',
+      );
+      expect(find.text('Day'), findsNothing);
+      expect(find.byType(SubmenuButton), findsNWidgets(2));
+    });
+
+    blockTest("the Archive's funnel has no period group", (tester) async {
+      await trackerShown(
+        tester,
+        [
+          task(
+            4,
+            'Four',
+            type: 'post',
+            status: 'done',
+            closed: '2026-12-02 10:00',
+          ),
+        ],
+        links: tabLinks([]),
+        workflow: posts,
+        archived: [archivedTask(5)],
+        shelf: TrackerShelf.archive,
+      );
+      await press(tester, 'tracker-filter@archive');
+      expect(key('tracker-filter-type-post'), findsOneWidget);
+      expect(key('tracker-filter-periods-day'), findsNothing);
+      expect(find.byType(SubmenuButton), findsNothing);
     });
 
     blockTest('the funnel lights while the choice is not the usual one', (

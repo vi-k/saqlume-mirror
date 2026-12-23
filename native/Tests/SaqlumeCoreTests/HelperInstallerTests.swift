@@ -226,6 +226,18 @@ final class HelperInstallerTests: XCTestCase {
         XCTAssertEqual(systemd.actions, [])
     }
 
+    /// systemd that does not answer is not a service that is not there: the
+    /// window would install over a helper the owner unregistered (task 430).
+    func testStatusSaysUnknownWhenSystemdDoesNotSay() throws {
+        let installer = HelperInstaller(system: makeSystem())
+        _ = try installed(installer.install())
+        _ = try unregistered(installer.unregister())
+        systemd.refuse = "show"
+        let status = installer.status()
+        XCTAssertEqual(status.state, .unknown)
+        XCTAssertEqual(status.reason, "systemctl_show_failed")
+    }
+
     // MARK: - Uninstalling
 
     func testUninstallingAsksTheAnsweringHelperAndLeavesTheData() throws {
@@ -601,6 +613,8 @@ private final class FakeSystemd: SystemdUser, @unchecked Sendable {
     func isActive(_ unit: String) -> Bool { unit == "graphical-session.target" && session }
 
     func show(_ unit: String) throws -> ServiceShow {
+        try act("show")
+        actions.removeLast()
         var shown = ServiceShow()
         if enabledPath == nil, failedAfterStop {
             shown.loadState = "loaded"

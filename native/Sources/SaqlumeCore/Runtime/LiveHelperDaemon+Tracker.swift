@@ -683,6 +683,8 @@ extension LiveHelperDaemon {
         if !row.alsoIn.isEmpty { object["also_in"] = .array(row.alsoIn.map { .number(Double($0)) }) }
         if !row.releases.isEmpty { object["releases"] = .array(row.releases.map { .number(Double($0)) }) }
         if !row.tags.isEmpty { object["tags"] = .array(row.tags.map(JSONValue.string)) }
+        // Task 425's: raw, as the row keeps them; absent with none.
+        if !row.fields.isEmpty { object["fields"] = .object(row.fields.mapValues(JSONValue.string)) }
         if let cycle = row.cycle {
             object["cycle"] = .array(
                 cycle.map {
@@ -740,14 +742,16 @@ extension LiveHelperDaemon {
 
         if let archive {
             let found = try Self.sessionArchive(of: index).search(archive, limit: Self.trackerArchiveSearchRows)
+            let choice = trackerWorkflow(project: project)
             return HelperRouteResponse(type: "tracker_archive_search", payload: [
-                "rows": .array(found.map(Self.archiveRowObject)), "notes": notes,
+                "rows": .array(found.map { Self.sessionArchiveRow($0, choice: choice) }), "notes": notes,
             ])
         }
         if let deferred {
             let found = index.deferredTasks(matching: deferred, limit: Self.trackerArchiveSearchRows)
+            let choice = trackerWorkflow(project: project)
             return HelperRouteResponse(type: "tracker_deferred_search", payload: [
-                "rows": .array(found.map { Self.compact($0, in: index) }), "notes": notes,
+                "rows": .array(found.map { Self.compact($0, in: index, choice: choice) }), "notes": notes,
             ])
         }
         if let release { return try await describeRelease(release, index: index, notes: notes) }
@@ -787,7 +791,9 @@ extension LiveHelperDaemon {
             // The answer says what the file says now, this reading counted.
             if let read { payload["read"] = .number(Double(read)) }
             payload["notes"] = notes
-            payload.merge(Self.stageFields(of: view.item, by: trackerWorkflow(project: project))) { $1 }
+            let choice = trackerWorkflow(project: project)
+            payload.merge(Self.stageFields(of: view.item, by: choice)) { $1 }
+            Self.mergeSessionFields(of: view.item, in: choice, into: &payload)
             // The item's offers and where each stands, so that a session
             // after a compaction sees what still waits for the owner (task
             // 167).
@@ -796,7 +802,7 @@ extension LiveHelperDaemon {
             if epic != nil {
                 guard view.item.isEpic else { throw TrackerRefusal.notAnEpic(number) }
                 payload["tasks"] = .array(
-                    index.items.filter { $0.epic == number }.map { Self.compact($0, in: index) })
+                    index.items.filter { $0.epic == number }.map { Self.compact($0, in: index, choice: choice) })
                 // How a lead works the MCP server adds (`MCPServer.withLead`).
                 return HelperRouteResponse(type: "tracker_epic", payload: payload)
             }
@@ -816,11 +822,12 @@ extension LiveHelperDaemon {
         let caller = try? await trackerAgent(context)
         let (listed, mine) = await desk.listing(for: caller?.holder, process: caller?.process)
         let planned = listed.items.filter { $0.status != .deferred }
+        let choice = trackerWorkflow(project: project)
         var payload: [String: JSONValue] = [
             "project": .string(project),
             "exists": .bool(true),
             "items": .array(planned.map { item in
-                let row = Self.compact(item, in: listed)
+                let row = Self.compact(item, in: listed, choice: choice)
                 guard mine.contains(item.number), case var .object(fields) = row else { return row }
                 fields["yours"] = .bool(true)
                 return .object(fields)
@@ -831,8 +838,9 @@ extension LiveHelperDaemon {
             // and how many the archive keeps.
             "routines": .array(listed.routines.sorted.map(Self.routineRow)),
             "routines_closed": .number(Double(listed.routineArchive?.rows.count ?? 0)),
-            // The keys add_task and set_type take (task 424).
-            "types": Self.sessionTypes(trackerWorkflow(project: project)),
+            // The keys add_task and set_type take (task 424), and the
+            // fields of each (task 425).
+            "types": Self.sessionTypes(choice),
         ]
         if let caller { payload["you"] = .string(caller.holder) }
         return HelperRouteResponse(type: "tracker_overview", payload: payload)
@@ -881,7 +889,9 @@ extension LiveHelperDaemon {
         payload["entries"] = Self.markingNew(payload["entries"], of: view)
         if let read { payload["read"] = .number(Double(read)) }
         payload["notes"] = notes
-        payload.merge(Self.routineFields(of: view.item, in: index, project: project)) { $1 }
+        payload.merge(
+            Self.routineFields(of: view.item, in: index, project: project, choice: trackerWorkflow(project: project))
+        ) { $1 }
         // Its print, which an edit names, and its edits (task 334).
         payload.merge(Self.routineEditFields(of: view)) { $1 }
         // Its feed grows by a note a found: the last ones unless the whole
@@ -929,12 +939,12 @@ extension LiveHelperDaemon {
         payload["archived"] = .bool(true)
         payload["notes"] = notes
         // Where it stopped, without the texts: nobody works on it there.
-        payload.merge(
-            Self.stageFields(
-                of: view.item, by: trackerWorkflow(project: index.project), texts: false, went: row.cycle)) { $1 }
+        let choice = trackerWorkflow(project: index.project)
+        payload.merge(Self.stageFields(of: view.item, by: choice, texts: false, went: row.cycle)) { $1 }
+        Self.mergeSessionFields(of: view.item, in: choice, into: &payload)
         guard asEpic else { return try Self.fittingALine(type: "tracker_task", payload: payload, number: row.number) }
         let tasks = (index.archive?.rows ?? []).filter { $0.epic == row.number }
-        payload["tasks"] = .array(tasks.map(Self.archiveRowObject))
+        payload["tasks"] = .array(tasks.map { Self.sessionArchiveRow($0, choice: choice) })
         return try Self.fittingALine(type: "tracker_epic", payload: payload, number: row.number)
     }
 
@@ -1393,7 +1403,7 @@ extension LiveHelperDaemon {
 
     /// One line of the list an agent reads, with the mode the item works in
     /// by [index]: a task of an epic, the epic's.
-    static func compact(_ item: TrackerItem, in index: TrackerIndex) -> JSONValue {
+    static func compact(_ item: TrackerItem, in index: TrackerIndex, choice: TrackerWorkflowChoice?) -> JSONValue {
         var fields: [String: JSONValue] = [
             "number": .number(Double(item.number)),
             "title": .string(item.title),
@@ -1416,7 +1426,58 @@ extension LiveHelperDaemon {
             fields["routine_status"] = .string(routine.status.rawValue)
         }
         if let origin = item.routineOrigin { fields["routine"] = .string(origin.value) }
+        // The fields of its type it has values of (task 425), with [choice].
+        if let choice { fields.merge(sessionFields(item.fields, type: item.type, in: choice)) { $1 } }
         return .object(fields)
+    }
+
+    /// The values of the fields of a task of [type] in [choice] its header
+    /// has, [raw], as a session reads them (task 425): `fields`, a value of
+    /// `choices` a list of keys and of the others a string, and
+    /// `field_problems`, why a value does not do, which `fields` carries as
+    /// written; each left out with none. A field the type does not declare
+    /// is not shown.
+    static func sessionFields(
+        _ raw: [String: String], type: TrackerTaskType?, in choice: TrackerWorkflowChoice
+    ) -> [String: JSONValue] {
+        guard !raw.isEmpty, let declared = TrackerDesk.typeChoice(of: type, in: choice) else { return [:] }
+        var fields: [String: JSONValue] = [:]
+        var problems: [String: JSONValue] = [:]
+        for field in declared.fields {
+            guard let value = raw[field.key] else { continue }
+            switch field.reading(value) {
+            case .value(.null): continue
+            case .value(let read): fields[field.key] = read
+            case .problem(let written, let why):
+                fields[field.key] = .string(written)
+                problems[field.key] = .string(why.message)
+            }
+        }
+        var out: [String: JSONValue] = [:]
+        if !fields.isEmpty { out["fields"] = .object(fields) }
+        if !problems.isEmpty { out["field_problems"] = .object(problems) }
+        return out
+    }
+
+    /// A session's answer about [item] with its fields as it reads them
+    /// (`sessionFields`), not the raw lines its `item` carries.
+    static func mergeSessionFields(
+        of item: TrackerItem, in choice: TrackerWorkflowChoice, into payload: inout [String: JSONValue]
+    ) {
+        if case var .object(object)? = payload["item"] {
+            object["fields"] = nil
+            payload["item"] = .object(object)
+        }
+        payload.merge(sessionFields(item.fields, type: item.type, in: choice)) { $1 }
+    }
+
+    /// A row of the archive as a session's search reads it: the index's
+    /// keys, its fields as `sessionFields` reads them (task 425).
+    static func sessionArchiveRow(_ row: TrackerArchiveRow, choice: TrackerWorkflowChoice) -> JSONValue {
+        guard case var .object(object) = archiveRowObject(row) else { return archiveRowObject(row) }
+        object["fields"] = nil
+        object.merge(sessionFields(row.fields, type: row.type, in: choice)) { $1 }
+        return .object(object)
     }
 
     /// An item as the window's answers carry it: always with `session` (null
@@ -1431,6 +1492,9 @@ extension LiveHelperDaemon {
         fields["mode"] = .string((mode ?? item.mode).rawValue)
         // Every release a task is in (task 420), beside its first.
         if !item.releases.isEmpty { fields["releases"] = .array(item.releases.map { .number(Double($0)) }) }
+        // A task's field lines raw (task 425), keys as written: the codec's
+        // snake case is for the names of its own keys. None, no key.
+        fields["fields"] = item.fields.isEmpty ? nil : .object(item.fields.mapValues(JSONValue.string))
         return fields
     }
 
@@ -2243,6 +2307,11 @@ extension LiveHelperDaemon {
                 deferred: deferred, workflow: trackerWorkflow(project: project))
         case let .setType(number, type, nil):
             .setType(number: number, type: type, workflow: trackerWorkflow(project: project))
+        // A task's fields are its type's (task 425).
+        case let .setFields(number, values, expected, by, expecting, nil):
+            .setFields(
+                number: number, values: values, expected: expected, by: by, expecting: expecting,
+                workflow: trackerWorkflow(project: project))
         case let .decideOffer(number, offer, decision, task, other, nil):
             .decideOffer(
                 number: number, offer: offer, decision: decision, task: task, project: other,
@@ -3018,6 +3087,9 @@ extension LiveHelperDaemon {
                 "offered": .bool(type.offered),
                 "problem": type.problem.map(JSONValue.string) ?? .null,
                 "cycle": type.cycle.map { marks($0, kind: .task, except: false) } ?? .null,
+                // Task 425: the fields as built, none for a type that does
+                // not apply.
+                "fields": .array(type.fields.map(fieldSummary)),
             ])
         }
         let problems: [JSONValue] = choice.files.compactMap { file in
@@ -3038,6 +3110,22 @@ extension LiveHelperDaemon {
             "releases": .bool(choice.workflow.releases == .accumulate),
             "types": .array(types),
             "default_type": TrackerDesk.offeredTypes(choice).first.map { .string($0.rawValue) } ?? .null,
+        ])
+    }
+
+    /// A field a type declares as the window's summary and a session's
+    /// `types` carry it (task 425, `protocol/fixtures/tracker-type-fields.json`):
+    /// its key, name, kind, options with their names, whether it stands in
+    /// the row, whether the owner alone sets it, and its hint.
+    static func fieldSummary(_ field: TrackerTypeField) -> JSONValue {
+        .object([
+            "key": .string(field.key),
+            "name": .string(field.name),
+            "kind": .string(field.kind.rawValue),
+            "options": .array(field.options.map { .object(["key": .string($0.key), "name": .string($0.name)]) }),
+            "row": .bool(field.row),
+            "owner": .bool(field.owner),
+            "hint": .string(field.hint),
         ])
     }
 
@@ -3099,6 +3187,8 @@ extension LiveHelperDaemon {
                     "offered": .bool(type.offered),
                     "sign": type.signWord.map(JSONValue.string) ?? .null,
                     "problem": (type.problem ?? type.refusedIcon?.message).map(JSONValue.string) ?? .null,
+                    // Its fields, as the window's summary has them (task 425).
+                    "fields": .array(type.fields.map(fieldSummary)),
                 ])
             })
     }
@@ -3182,7 +3272,7 @@ struct TrackerTaskView: Sendable {
 
     /// The archived item of `row` as its snapshot at `folder` holds it: the
     /// row says its number, title, epic, release, status and stamps, the header its
-    /// mode and a task's tags and kind; nobody holds it. A release has no
+    /// mode and a task's tags, kind and fields; nobody holds it. A release has no
     /// status, and its tasks are not in its folder.
     static func read(archived row: TrackerArchiveRow, folder: String) throws -> TrackerTaskView {
         let isEpic = row.kind == .epic, isRelease = row.kind == .release, isRoutine = row.kind == .routine
@@ -3209,6 +3299,8 @@ struct TrackerTaskView: Sendable {
         if row.kind == .task {
             item.release = row.release
             item.alsoIn = row.alsoIn.isEmpty ? nil : row.alsoIn
+            // The values of its fields as its header keeps them (task 425).
+            item.fields = doc.fields
         }
         return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
     }

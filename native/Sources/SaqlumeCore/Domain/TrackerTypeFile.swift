@@ -140,10 +140,12 @@ enum TrackerTypeBase: Equatable, Sendable {
 
 /// A task type's own file, `types/<key>.md` (task 424): one `#` heading
 /// with the type's name, sign and colour; the text before the first `##`,
-/// the type's intro; and under it the stages and events of the type's cycle,
-/// read as the task cycle of `workflow.md` reads them. A file marked
-/// `extends` is an addition, over the same type below it or, by its key,
-/// over another type, and is read as an addition of the task cycle reads.
+/// the type's intro, and among it the type's fields, each a section
+/// `### … {field: …}` (task 425); and under it the stages and events of
+/// the type's cycle, read as the task cycle of `workflow.md` reads them.
+/// A file marked `extends` is an addition, over the same type below it or,
+/// by its key, over another type, and is read as an addition of the task
+/// cycle reads.
 ///
 /// The limits are a workflow file's: a full file at most 64 KiB, with 1 to
 /// 20 stages and a gate last; an addition is held to them once composed.
@@ -160,6 +162,11 @@ struct TrackerTypeFile: Equatable, Sendable {
     /// file with no mark. A base that is missing or does not apply is a
     /// problem of this line (review of task 424, round 1, finding 9).
     var markLine: Int = 1
+    /// The fields the file declares, in the order written, each key once
+    /// (task 425); the build lays them over its base's.
+    var fields: [TrackerTypeField] = []
+    /// The fields of the base the file takes away, `{field: <key>, drop}`.
+    var fieldDrops: [TrackerTypeFieldDrop] = []
 
     /// Parses the text of the file of [key], or names the first fatal
     /// problem and its line.
@@ -196,6 +203,10 @@ struct TrackerTypeFile: Equatable, Sendable {
             warnings.append(TrackerWorkflowIssue(line: line, message: message))
         }
         let header: TrackerTypeHeader
+        var fields: [TrackerTypeField] = []
+        var fieldDrops: [TrackerTypeFieldDrop] = []
+        // The lines of the intro under the heading: all but the fields'.
+        var introLines: [String] = []
         if let title {
             // A `<!--` a written file escapes counts as shown, as a stage's.
             let shown = title.name.replacingOccurrences(of: "<!\\--", with: "<!--")
@@ -220,11 +231,32 @@ struct TrackerTypeFile: Equatable, Sendable {
             header = TrackerTypeHeader(
                 name: title.name.isEmpty ? nil : title.name, sign: sign, colour: colour, line: title.line,
                 signInvalid: signInvalid, colourInvalid: colourInvalid)
-            // The intro's type sections are no stage's: they stay in it.
+            // The intro's type sections are no stage's: they stay in it. Its
+            // fields' sections are the type's fields, and no part of it.
+            var keys: Set<String> = []
             for chunk in title.chunks {
+                if chunk.field {
+                    switch TrackerTypeField.parse(chunk, warn: warn) {
+                    case .field(let field)?:
+                        guard keys.insert(field.key).inserted else {
+                            warn(field.line, Self.declaredTwice(field.key))
+                            continue
+                        }
+                        fields.append(field)
+                    case .drop(let drop)?:
+                        guard keys.insert(drop.key).inserted else {
+                            warn(drop.line, Self.declaredTwice(drop.key))
+                            continue
+                        }
+                        fieldDrops.append(drop)
+                    case nil: break
+                    }
+                    continue
+                }
                 if let opened = chunk.typed {
                     warnings.append(TrackerWorkflowReading.strayTypeSection(line: opened.line))
                 }
+                introLines += chunk.lines
             }
         } else {
             header = TrackerTypeHeader(name: nil, sign: nil, colour: nil, line: 1)
@@ -234,7 +266,7 @@ struct TrackerTypeFile: Equatable, Sendable {
         if case .type = base, header.name == nil {
             return fail(header.line, "A type over another one needs a # heading with its name.")
         }
-        let intro = TrackerWorkflowScan.joined(scan.preamble + (title?.body ?? []))
+        let intro = TrackerWorkflowScan.joined(scan.preamble + introLines)
 
         // The stages are read as the task cycle's: the type's heading stands
         // for the task's, and the intro is no first thing of the cycle.
@@ -259,8 +291,14 @@ struct TrackerTypeFile: Equatable, Sendable {
             }
         }
         return document.map {
-            TrackerTypeFile(key: key, header: header, intro: intro, document: $0, base: base, markLine: markLine)
+            TrackerTypeFile(
+                key: key, header: header, intro: intro, document: $0, base: base, markLine: markLine,
+                fields: fields, fieldDrops: fieldDrops)
         }
+    }
+
+    private static func declaredTwice(_ key: String) -> String {
+        "The field \(key) is declared twice in the file; the second is skipped."
     }
 
     /// The sign a `sign` tag names: with the extension `.svg` or `.png` an

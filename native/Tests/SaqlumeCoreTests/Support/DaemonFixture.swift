@@ -72,6 +72,10 @@ final class DaemonFixture: @unchecked Sendable {
     /// than for a cycle. Empty unless a case says otherwise.
     let sessionFiles = FixtureSessionFiles()
 
+    /// Who answers a poll of the limits: nobody unless a case says otherwise,
+    /// so no case starts the `claude` of the machine running it.
+    let limits = FixtureLimits()
+
     /// The commands the owner ran with `!` in the sessions of this case. None
     /// unless a case says otherwise, so no case reads the conversations of the
     /// machine running it.
@@ -465,6 +469,7 @@ final class DaemonFixture: @unchecked Sendable {
             slowCycleThreshold: slowCycleThreshold,
             helperStallThreshold: helperStallThreshold,
             reviewCommands: QuietReviewCommands(root: root.appendingPathComponent("review-runs").path),
+            limitsProbe: limits,
             windowStartsRuns: windowStartsRuns,
             ownerChoosesCaptures: ownerChoosesCaptures
         )

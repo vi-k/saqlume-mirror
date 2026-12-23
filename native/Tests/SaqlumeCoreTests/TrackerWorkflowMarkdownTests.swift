@@ -592,4 +592,40 @@ final class TrackerWorkflowMarkdownTests: XCTestCase {
             assertSame(read, workflow)
         }
     }
+
+    // Task 425: show_effective writes a type's fields after its intro as
+    // the sections that declare them, and they read back the same.
+    func testEffectiveTypeSectionWritesItsFields() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("protocol/fixtures/tracker-type-fields.json"))
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let typeFile = try XCTUnwrap(object["type_file"] as? String)
+        let post = TrackerTypeKey(rawValue: "post")!
+        let file = try TrackerTypeFile.parse(typeFile, key: post).get()
+        guard case .full(let workflow) = file.document else { return XCTFail("not a full file") }
+        let owned = TrackerTypeField(
+            key: "note", name: "Заметка", kind: .text, options: [], row: false, owner: true,
+            hint: "", line: 0)
+        let fields = file.fields + [owned]
+        for language in AppLanguage.Resolved.allCases {
+            let text = TrackerWorkflowMarkdown.typeSection(
+                name: "Пост", key: post, from: [nil], intro: file.intro, fields: fields,
+                cycle: workflow.cycles[.task], problem: nil, language: language)
+            XCTAssertTrue(text.contains("### День выхода {field: day, date, row}\n"), text)
+            XCTAssertTrue(text.contains("### Каналы {field: channels, choices, row}\n- ru: ru\n"), text)
+            XCTAssertTrue(text.contains("{field: note, text, owner}"), text)
+            let read = try TrackerTypeFile.parse(text, key: post).get()
+            func shape(_ field: TrackerTypeField) -> [String] {
+                [
+                    field.key, field.name, field.kind.rawValue, "\(field.options)", "\(field.row)", "\(field.owner)",
+                    field.hint,
+                ]
+            }
+            XCTAssertEqual(read.fields.map(shape), fields.map(shape), "\(language)")
+            XCTAssertFalse(read.intro.contains("{field:"), read.intro)
+            XCTAssertTrue(read.intro.contains("Задача здесь — один пост."), read.intro)
+        }
+    }
 }

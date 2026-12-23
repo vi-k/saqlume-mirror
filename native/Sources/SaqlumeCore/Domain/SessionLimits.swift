@@ -99,7 +99,7 @@ struct SessionLimitsBook: Equatable, Sendable {
         let windowsChanged = RateLimitWindowKind.allCases.contains { kind in
             switch (kept.windows[kind], windows[kind]) {
             case let (before, now?): before != now
-            case let (before?, nil): before.resetsAt > moment
+            case let (before?, nil): !before.isOver(at: moment)
             case (nil, nil): false
             }
         }

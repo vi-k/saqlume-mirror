@@ -16,6 +16,7 @@ final class AppMemory {
   static let windowLayoutKey = "windowLayout"
   static let launchMemoryKey = "launchMemory"
   static let bottomTerminalsKey = "bottomTerminals"
+  static let helperWithdrawnKey = "helperWithdrawn"
 
   /// Where AppKit writes the window's frame down, under
   /// `NSWindow Frame <name>` in the same defaults.
@@ -88,6 +89,20 @@ final class AppMemory {
     defaults.removeObject(forKey: "NSWindow Frame \(Self.frameName)")
     defaults.removeObject(forKey: Self.launchMemoryKey)
     defaults.removeObject(forKey: Self.bottomTerminalsKey)
+  }
+
+  /// Whether the owner took the helper off with «Unregister helper» and has
+  /// not registered it since (task 430). Not the window's shape: it is kept
+  /// whatever [keepsLayout] says, and goes with every registration, with
+  /// the removal and with the data.
+  var helperWithdrawn: Bool { defaults.bool(forKey: Self.helperWithdrawnKey) }
+
+  func markHelperWithdrawn(_ withdrawn: Bool) {
+    if withdrawn {
+      defaults.set(true, forKey: Self.helperWithdrawnKey)
+    } else {
+      defaults.removeObject(forKey: Self.helperWithdrawnKey)
+    }
   }
 
   /// The system appearance a theme asks for, and nothing for the theme that

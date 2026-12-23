@@ -31,11 +31,13 @@ import 'console/job_removal.dart';
 import 'console/project_history.dart';
 import 'console/saqlume_run_bin.dart';
 import 'console/sent_prompts.dart' show sentPrompts;
+import 'console/session_heading.dart' show StatusBarItem;
 import 'console/shell_place.dart';
 import 'core/ipc/helper_client.dart';
 import 'core/ipc/helper_endpoint.dart';
 import 'core/ipc/unix_socket_transport.dart';
 import 'core/mcp/claude_mcp_registration.dart';
+import 'core/model/agent_session.dart' show AgentVendor;
 import 'core/model/settings.dart';
 import 'core/native/native_control.dart';
 import 'core/platform/host_commands.dart';
@@ -46,6 +48,7 @@ import 'highlight/prism.dart' show prismLicense;
 import 'l10n/app_localizations.dart';
 import 'launch/claude_trust.dart';
 import 'launch/launch_controller.dart';
+import 'launch/limits_poller.dart';
 import 'project/worktree_facts.dart' show findGit, gitRunner;
 import 'todo/todo_book.dart';
 import 'todo/todo_ignore.dart';
@@ -392,6 +395,10 @@ Future<void> main() async {
     trustClaude: (folder) => writeClaudeTrust(folder, claudeConfig()),
   );
   await launches.load();
+  // Not in the test host: it would start the owner's own claude and codex.
+  final limits = underTests
+      ? null
+      : _limitsPoller(client, controller, launches, window);
   // Not in the test host: it is this same app on the owner's machine, beside
   // his own, and an agent's call answered there would be answered by a window
   // nobody looks at.
@@ -525,9 +532,51 @@ Future<void> main() async {
         chooseFolder: native.chooseFolder,
         world: world,
         trackerSaving: trackerSaving,
+        limits: limits,
       ),
     ),
   );
+}
+
+/// What has the limits of the logins shown asked for, for the app's life. The
+/// window tells it whether it is in sight (`SaqlumeWindow.limits`).
+LimitsPoller _limitsPoller(
+  HelperClient client,
+  AppController controller,
+  LaunchController launches,
+  WindowController window,
+) {
+  final poller = LimitsPoller(
+    targets: () {
+      if (!controller.isConnected || controller.snapshot == null) return null;
+      if (!launches.memory.pollLimits) return const [];
+      final bar = window.layout.sessionHeading;
+      return limitsTargets(
+        logins: launches.shownLogins,
+        claude: bar.shows(StatusBarItem.limits),
+        codex: bar.shows(StatusBarItem.codexLimits),
+      );
+    },
+    limits: (target) => limitsOf(
+      target,
+      claude: controller.snapshot?.rateLimits ?? const [],
+      codex: controller.snapshot?.codexRateLimits,
+    ),
+    ask: (target) async {
+      final answer = await client.request<Map<String, Object?>>(
+        type: 'poll_limits',
+        payload: {
+          'vendor': target.vendor.name,
+          if (target.vendor == AgentVendor.claude) 'storage': target.storage,
+        },
+      );
+      return answer['outcome'] == 'answered';
+    },
+  );
+  Listenable.merge([controller, launches, window]).addListener(poller.changed);
+  // The owner is back at the window, which may have been in sight all along.
+  AppLifecycleListener(onResume: poller.returned);
+  return poller..changed();
 }
 
 /// The boundary an agent's picture of the window is drawn from on Linux

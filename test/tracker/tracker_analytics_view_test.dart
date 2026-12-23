@@ -551,6 +551,16 @@ void main() {
       tester.widget<Text>(_key('tracker-analytics-line')).data,
       _words.trackerStagesUnread(_words.failureHelperDisconnected),
     );
+    // Task 429: a helper the owner took off says how to bring it back.
+    helper.refuse = const HelperDisconnectedException(
+      why: HelperAbsence.withdrawn,
+    );
+    await tester.tap(find.text(_words.trackerAnalyticsDays(7)));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(_key('tracker-analytics-line')).data,
+      _words.trackerStagesUnread(_words.failureHelperWithdrawn),
+    );
     helper.refuse = StateError('helper_unavailable');
     await tester.tap(find.text(_words.trackerAnalyticsAll));
     await tester.pumpAndSettle();

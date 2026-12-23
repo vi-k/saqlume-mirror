@@ -64,14 +64,17 @@ Open at login**; it shows up in Plasma's **Autostart** settings too.
 
 The window installs the helper again whenever it finds the helper was installed
 by another copy of saqlume — after an update, or a move of the folder. Your
-data and settings stay.
+data and settings stay. A helper you took off yourself (**Unregister helper**)
+it leaves off: the window says «The helper is unregistered» and installs it
+only when you press **Register helper**.
 
 ## Updating
 
 1. Close saqlume's window.
 2. Delete the old `~/Applications/saqlume` folder and unpack the new archive in
    its place, as when installing.
-3. Start saqlume. It installs its new helper over the old one.
+3. Start saqlume. It installs its new helper over the old one, unless you took
+   the helper off: then **Register helper** does it.
 
 Unpacking the new release into another folder works too: once you start it from
 there, the menu entry and the autostart entry follow it. Delete the old folder

@@ -82,13 +82,16 @@ extension HelperRouteKind {
              // An agent's writes into the owner's project: a field this build
              // cannot name is a change it would make misread.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
-             .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
+             .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .setFields,
+             .offerTask,
              .askOwner, .setQuestion, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
              .runRoutine,
              .proposeEdit, .setEdit,
              // Numbers the owner reads off the status bar: a field this build
              // cannot name is a bridge built apart from the helper.
              .rateLimits,
+             // The window is built with the helper it asks.
+             .pollLimits,
              // The owner's hand on the load desk: a stop sends signals, and
              // the window is built with the helper it answers.
              .setLoadHold, .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer,
@@ -138,6 +141,8 @@ extension HelperRouteKind {
         case .addEpic, .moveTask: true
         // And edits the requests of its tasks and epics (task 155).
         case .setRequest: true
+        // And sets the fields of its tasks (task 425).
+        case .setFields: true
         // And offers the owner what it found beyond its task (task 167).
         case .offerTask: true
         // And asks the owner (task 267).
@@ -643,6 +648,20 @@ extension HelperRouteRequest {
                 questions: try values.map(pickerQuestion),
                 since: try payload["asked_at"].map { try moment($0) }
             ))
+        case .pollLimits:
+            try requireKeys(payload, kind: kind, required: ["vendor"], optional: ["storage"])
+            switch try string(payload["vendor"], maximum: 16) {
+            case "claude":
+                let storage = try string(payload["storage"], maximum: ClaudeLogin.maximumFolderByteCount)
+                guard storage.isEmpty || storage.hasPrefix("/"), ClaudeLogin.isSendable(storage) else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+                return .pollLimits(.claude(storage: storage))
+            case "codex" where payload["storage"] == nil:
+                return .pollLimits(.codex)
+            default:
+                throw HelperRouteValidationError.invalidPayload
+            }
         case .answerPicker:
             try requireKeys(payload, kind: kind, required: ["vendor", "session_id", "id", "answers"])
             guard case let .array(values)? = payload["answers"],
@@ -1003,6 +1022,12 @@ extension HelperRouteRequest {
                 throw HelperRouteValidationError.invalidPayload
             }
             return .setRequest(target, text: text, reason: try requestReason(payload["reason"]))
+        case .setFields:
+            try requireKeys(payload, kind: kind, required: ["task", "fields"], optional: ["expected"])
+            return .setFields(
+                task: try itemNumber(payload["task"]),
+                fields: try fieldValues(payload["fields"]),
+                expected: try nullable(payload["expected"], fieldValues))
         case .offerTask:
             // An offer says what it is, why not here and what it risks: a
             // title alone is no offer (task 167).
@@ -1187,7 +1212,7 @@ extension HelperRouteRequest {
                 payload, kind: kind, required: ["title"],
                 optional: [
                     "epic", "text", "slug", "type", "tags", "deferred", "project", "quote", "routine", "periodic",
-                    "schedule",
+                    "schedule", "fields",
                 ])
             return .addTask(
                 epic: try payload["epic"].map(itemNumber),
@@ -1207,7 +1232,10 @@ extension HelperRouteRequest {
                     return .number(try itemNumber(value))
                 },
                 schedule: try nullable(schedule) { try routineSettings($0, kind: kind) },
-                script: script, scheduleKey: scheduleKey
+                script: script, scheduleKey: scheduleKey,
+                // The values of the new task's fields (task 425), as
+                // `set_fields` takes them.
+                fields: try nullable(payload["fields"], fieldValues) ?? [:]
             )
         case .finishRun:
             try requireKeys(
@@ -1783,6 +1811,39 @@ extension HelperRouteRequest {
         }
     }
 
+    /// The values of a task's fields as the window or a session gives them
+    /// (task 425): an object of at most `TrackerTypeField.mostFields` keys,
+    /// each by the rule of a field's key, a string and the strings of a list
+    /// bounded. Whether a field takes a value is the desk's to say, by the
+    /// type: a value of another kind, a number or an object, goes to it
+    /// too, for its refusal to name the field and the form it takes
+    /// (`tracker_bad_field_value`), and so does a list of them.
+    static func fieldValues(_ value: JSONValue?) throws -> [String: JSONValue] {
+        guard case let .object(fields)? = value, fields.count <= TrackerTypeField.mostFields else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        for (key, field) in fields {
+            guard TrackerTypeField.isValidKey(key) else { throw HelperRouteValidationError.invalidPayload }
+            switch field {
+            case .string(let text):
+                guard text.utf8.count <= 4096, !text.contains("\u{0}") else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+            case .array(let items):
+                guard items.count <= TrackerTypeField.mostOptions else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+                for case .string(let text) in items {
+                    guard text.utf8.count <= 256, !text.contains("\u{0}") else {
+                        throw HelperRouteValidationError.invalidPayload
+                    }
+                }
+            case .null, .bool, .number, .object: continue
+            }
+        }
+        return fields
+    }
+
     /// The name a session gives a task's folder; the desk makes it a slug.
     private static func trackerSlug(_ value: JSONValue?) throws -> String {
         let slug = try string(value, maximum: 256)
@@ -2132,6 +2193,13 @@ extension HelperRouteRequest {
             // `type` is there, null taking the type away.
             try requireKeys(change, kind: kind, required: ["kind", "number", "type"])
             return .setType(number: try itemNumber(change["number"]), type: try nullable(change["type"], taskType))
+        case "set_fields":
+            // Task 425: values as given, `expected` what the window showed;
+            // the desk holds them to the type's fields.
+            try requireKeys(change, kind: kind, required: ["kind", "number", "fields"], optional: ["expected"])
+            return .setFields(
+                number: try itemNumber(change["number"]), values: try fieldValues(change["fields"]),
+                expected: try nullable(change["expected"], fieldValues))
         case "release":
             try requireKeys(change, kind: kind, required: ["kind", "epic"], optional: ["delivered"])
             return .letGo(epic: try itemNumber(change["epic"]))

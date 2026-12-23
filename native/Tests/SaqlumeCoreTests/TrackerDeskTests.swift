@@ -3821,4 +3821,304 @@ extension TrackerDeskTests {
             .importTodo(epics: [TrackerImportEpic(title: "E", tasks: [])], tasks: [], workflow: choice))
         XCTAssertEqual(index.items.filter(\.isEpic).map(\.title), ["E"])
     }
+
+    // MARK: Fields (task 425)
+
+    /// A task closed keeps its fields in its row of the archive, as its
+    /// header had them, a value no type would take too.
+    func testClosingATaskKeepsItsFieldsInTheRow() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Пост")
+        write(
+            "1-post/task.md",
+            read("1-post/task.md").replacingOccurrences(
+                of: "type: feature\n", with: "type: feature\nfield.day: 2026-12-23\nfield.links: a, b: c\n"))
+        await desk.rescan()
+        let index = try await desk.apply(.setStatus(number: 1, status: .done))
+        let row = try XCTUnwrap(index.archive?.row(1))
+        XCTAssertEqual(row.fields, ["day": "2026-12-23", "links": "a, b: c"])
+        XCTAssertTrue(
+            read("archive.jsonl").contains(",\"fields\":{\"day\":\"2026-12-23\",\"links\":\"a, b: c\"}"),
+            read("archive.jsonl"))
+    }
+
+    // MARK: The window's edit of fields (task 425, step 5)
+
+    /// The post of the fixture beside the feature, as a project names them.
+    private func postChoice(
+        _ post: String = TrackerTypeFieldsFixture.typeFile, list: String = "post feature"
+    ) throws -> TrackerWorkflowChoice {
+        try TrackerTypedProject.choice(
+            in: project + "/typed-" + String(UUID().uuidString.prefix(6).lowercased()),
+            workflow: TrackerTypedProject.list(list), types: ["post": post])
+    }
+
+    /// Task 1, a post of [choice]; its file.
+    @discardableResult
+    private func postTask(_ desk: TrackerDesk, _ choice: TrackerWorkflowChoice) async throws -> String {
+        try await addTask(desk, "Пост")
+        _ = try await desk.apply(.setType(number: 1, type: TrackerTypedProject.post, workflow: choice))
+        return "1-post/task.md"
+    }
+
+    /// The subjects of the tracker's history, the last first.
+    private func subjects() -> [String] {
+        String(decoding: TrackerHistory.run(["log", "--format=%s"], root: tracker).output, as: UTF8.self)
+            .split(separator: "\n").map(String.init)
+    }
+
+    private func setFields(
+        _ desk: TrackerDesk, _ values: [String: JSONValue], expected: [String: JSONValue]? = nil,
+        number: Int = 1, by agent: TrackerAgent? = nil, workflow: TrackerWorkflowChoice?
+    ) async throws -> TrackerIndex {
+        try await desk.apply(.setFields(number: number, values: values, expected: expected, by: agent, workflow: workflow))
+    }
+
+    func testSetFieldsWritesOneCommit() async throws {
+        let desk = try await createdDesk()
+        let choice = try postChoice()
+        let file = try await postTask(desk, choice)
+        let before = subjects()
+        let index = try await setFields(
+            desk, ["day": .string("2026-12-23"), "channels": .array([.string("EN"), .string("ru")])],
+            workflow: choice)
+        let doc = TrackerFormat.parse(read(file))
+        XCTAssertEqual(doc.value("field.day"), "2026-12-23")
+        XCTAssertEqual(doc.value("field.channels"), "ru, en")
+        XCTAssertEqual(index.item(1)?.fields, ["day": "2026-12-23", "channels": "ru, en"])
+        let after = subjects()
+        XCTAssertEqual(after.count, before.count + 1, "\(after)")
+        XCTAssertEqual(after.first, "Fields of #1")
+        // The owner's edit writes nothing into the feed, as tags.
+        XCTAssertEqual(doc.entries.count, 1)
+    }
+
+    func testSetFieldsIsAllOrNothing() async throws {
+        let desk = try await createdDesk()
+        let choice = try postChoice()
+        let file = try await postTask(desk, choice)
+        let before = read(file)
+        let unknown = await refusal {
+            try await self.setFields(desk, ["day": .string("2026-12-23"), "mood": .string("x")], workflow: choice)
+        }
+        XCTAssertEqual(
+            unknown, .badField(number: 1, key: "mood", declared: ["day", "time", "linkedin-day", "channels", "links"]))
+        let bad = await refusal {
+            try await self.setFields(
+                desk, ["day": .string("2026-12-23"), "channels": .array([.string("tg")])], workflow: choice)
+        }
+        XCTAssertEqual(
+            bad,
+            .badFieldValue(
+                number: 1, key: "channels", kind: .choices, options: ["ru", "en", "linkedin"], why: .notAnOption))
+        let long = await refusal {
+            try await self.setFields(desk, ["time": .string(String(repeating: "a", count: 201))], workflow: choice)
+        }
+        XCTAssertEqual(long, .badFieldValue(number: 1, key: "time", kind: .text, options: [], why: .tooLong))
+        XCTAssertEqual(read(file), before)
+    }
+
+    func testTheSameValueWritesNothing() async throws {
+        let desk = try await createdDesk()
+        let choice = try postChoice()
+        let file = try await postTask(desk, choice)
+        _ = try await setFields(desk, ["channels": .array([.string("ru"), .string("en")])], workflow: choice)
+        var before = read(file)
+        var count = subjects().count
+        _ = try await setFields(desk, ["channels": .array([.string("en"), .string("ru")])], workflow: choice)
+        XCTAssertEqual(read(file), before)
+        XCTAssertEqual(subjects().count, count)
+
+        // A set written by hand in another order and spelling is the same.
+        write(file, before.replacingOccurrences(of: "field.channels: ru, en\n", with: "field.channels: en,ru\n"))
+        await desk.rescan()
+        before = read(file)
+        count = subjects().count
+        _ = try await setFields(desk, ["channels": .array([.string("ru"), .string("en")]), "time": .null], workflow: choice)
+        XCTAssertEqual(read(file), before)
+        XCTAssertEqual(subjects().count, count)
+    }
+
+    /// Two `field.day` lines written by hand: an edit leaves one, in the
+    /// place of the first (the plan's focus of review, 3).
+    func testAnEditOfAFieldTwiceWrittenLeavesOneLine() async throws {
+        let desk = try await createdDesk()
+        let choice = try postChoice()
+        let file = try await postTask(desk, choice)
+        write(
+            file,
+            read(file).replacingOccurrences(
+                of: "type: post\n", with: "type: post\nfield.day: 2026-12-21\nfield.day: 2026-12-22\n"))
+        await desk.rescan()
+        _ = try await setFields(
+            desk, ["day": .string("2026-12-23")], expected: ["day": .string("2026-12-21")], workflow: choice)
+        let text = read(file)
+        XCTAssertTrue(text.contains("type: post\nfield.day: 2026-12-23\n"), text)
+        XCTAssertEqual(text.components(separatedBy: "field.day").count, 2, text)
+    }
+
+    func testExpectedMismatchRefusesWithTheValuesNow() async throws {
+        let desk = try await createdDesk()
+        let choice = try postChoice()
+        let file = try await postTask(desk, choice)
+        _ = try await setFields(
+            desk, ["day": .string("2026-12-23"), "channels": .array([.string("ru")])], workflow: choice)
+        let before = read(file)
+        let changed = await refusal {
+            try await self.setFields(
+                desk, ["day": .string("2026-12-24")], expected: ["day": .string("2026-12-22")], workflow: choice)
+        }
+        XCTAssertEqual(
+            changed,
+            .fieldChanged(number: 1, now: ["day": .string("2026-12-23"), "channels": .array([.string("ru")])]))
+        XCTAssertEqual(read(file), before)
+        // A field that has no value expected as none, and the set expected
+        // in another order: the edit goes.
+        _ = try await setFields(
+            desk, ["day": .string("2026-12-24"), "time": .string("10:00")],
+            expected: ["day": .string("2026-12-23"), "time": .null, "channels": .array([.string("RU")])],
+            workflow: choice)
+        XCTAssertEqual(TrackerFormat.parse(read(file)).value("field.day"), "2026-12-24")
+        XCTAssertEqual(TrackerFormat.parse(read(file)).value("field.time"), "10:00")
+        // A field set expected as none is refused.
+        let unset = await refusal {
+            try await self.setFields(desk, ["time": .string("11:00")], expected: ["time": .null], workflow: choice)
+        }
+        XCTAssertEqual(
+            unset,
+            .fieldChanged(
+                number: 1,
+                now: [
+                    "day": .string("2026-12-24"), "time": .string("10:00"), "channels": .array([.string("ru")]),
+                ]))
+    }
+
+    /// An option taken out of the type's file stays in the task's value:
+    /// the window expects it as shown and sends the set without it, and
+    /// the edit goes (the plan's focus of review, 5).
+    func testAValueNoOptionHasAnyMoreIsExpectedAsWritten() async throws {
+        let desk = try await createdDesk()
+        let choice = try postChoice()
+        let file = try await postTask(desk, choice)
+        write(file, read(file).replacingOccurrences(of: "type: post\n", with: "type: post\nfield.channels: ru, tg\n"))
+        await desk.rescan()
+        _ = try await setFields(
+            desk, ["channels": .array([.string("ru"), .string("en")])],
+            expected: ["channels": .array([.string("ru"), .string("tg")])], workflow: choice)
+        XCTAssertEqual(TrackerFormat.parse(read(file)).value("field.channels"), "ru, en")
+    }
+
+    func testTheHolderHearsTheOwnersFieldEdit() async throws {
+        let desk = try await createdDesk()
+        let choice = try postChoice()
+        let file = try await postTask(desk, choice)
+        write(file, read(file).replacingOccurrences(of: "type: post\n", with: "type: post\nsession: claude s1\n"))
+        await desk.rescan()
+        _ = try await setFields(desk, ["day": .string("2026-12-23")], workflow: choice)
+        var events = await desk.lastEvents
+        XCTAssertEqual(events.map(\.session), ["claude s1"])
+        XCTAssertTrue(
+            events.first?.text.hasSuffix("Saqlume: the owner set field \"День выхода\" of #1 to 2026-12-23") == true,
+            "\(events)")
+        _ = try await setFields(
+            desk, ["day": .null, "channels": .array([.string("en"), .string("ru")])], workflow: choice)
+        events = await desk.lastEvents
+        XCTAssertTrue(
+            events.first?.text.hasSuffix(
+                "Saqlume: the owner removed field \"День выхода\" of #1; set field \"Каналы\" of #1 to ru, en")
+                == true,
+            "\(events)")
+        // With nobody holding it nobody is told.
+        write(file, read(file).replacingOccurrences(of: "session: claude s1\n", with: ""))
+        await desk.rescan()
+        _ = try await setFields(desk, ["day": .string("2026-12-25")], workflow: choice)
+        events = await desk.lastEvents
+        XCTAssertEqual(events, [])
+    }
+
+    /// A change of type leaves the values in the header: a field the new
+    /// type has not is refused, and back on its type it is there again.
+    func testAFieldOfAnotherTypeIsKeptAndRefused() async throws {
+        let desk = try await createdDesk()
+        let choice = try postChoice()
+        let file = try await postTask(desk, choice)
+        _ = try await setFields(desk, ["day": .string("2026-12-23")], workflow: choice)
+        _ = try await desk.apply(.setType(number: 1, type: .feature, workflow: choice))
+        XCTAssertEqual(TrackerFormat.parse(read(file)).value("field.day"), "2026-12-23")
+        let refused = await refusal { try await self.setFields(desk, ["day": .null], workflow: choice) }
+        XCTAssertEqual(refused, .badField(number: 1, key: "day", declared: []))
+        let index = try await desk.apply(.setType(number: 1, type: TrackerTypedProject.post, workflow: choice))
+        XCTAssertEqual(index.item(1)?.fields, ["day": "2026-12-23"])
+    }
+
+    func testDeferredTaskTakesFields() async throws {
+        let desk = try await createdDesk()
+        let choice = try postChoice()
+        let file = try await postTask(desk, choice)
+        _ = try await desk.apply(.setStatus(number: 1, status: .deferred))
+        _ = try await setFields(desk, ["links": .string("https://t.me/x/1")], workflow: choice)
+        XCTAssertEqual(TrackerFormat.parse(read(file)).value("field.links"), "https://t.me/x/1")
+    }
+
+    /// A task of no type takes the fields of the type it goes by: the first
+    /// of the list when the feature is not on it (the plan's focus of
+    /// review, 2).
+    func testAnUntypedTaskTakesItsDefaultTypesFields() async throws {
+        let desk = try await createdDesk()
+        let choice = try postChoice(list: "post")
+        try await addTask(desk, "Пост")
+        let file = "1-post/task.md"
+        write(file, read(file).replacingOccurrences(of: "type: feature\n", with: ""))
+        await desk.rescan()
+        _ = try await setFields(desk, ["day": .string("2026-12-23")], workflow: choice)
+        XCTAssertEqual(TrackerFormat.parse(read(file)).value("field.day"), "2026-12-23")
+    }
+
+    func testSetFieldsRefusesWhatIsNoLiveTask() async throws {
+        let desk = try await createdDesk()
+        let choice = try postChoice()
+        try await postTask(desk, choice)
+        _ = try await desk.apply(.addEpic(title: "Эпик", after: nil))
+        let releases = try await desk.apply(.newRelease(title: "0.6"))
+        let release = try XCTUnwrap(releases.items.first { $0.isRelease })
+        try await addTask(desk, "Закрытая")
+        _ = try await desk.apply(.setStatus(number: 4, status: .done))
+        let day: [String: JSONValue] = ["day": .string("2026-12-23")]
+        let epic = await refusal { try await self.setFields(desk, day, number: 2, workflow: choice) }
+        XCTAssertEqual(epic, .noSuchItem(2))
+        let ofRelease = await refusal { try await self.setFields(desk, day, number: release.number, workflow: choice) }
+        XCTAssertEqual(ofRelease, .noSuchItem(release.number))
+        let closed = await refusal { try await self.setFields(desk, day, number: 4, workflow: choice) }
+        XCTAssertEqual(closed, .archived(4))
+        let none = await refusal { try await self.setFields(desk, day, number: 40, workflow: choice) }
+        XCTAssertEqual(none, .noSuchItem(40))
+
+        write("9-broken/task.md", "---\ntitle: x\nнет закрытия\n")
+        await desk.rescan()
+        let broken = await refusal { try await self.setFields(desk, day, number: 9, workflow: choice) }
+        XCTAssertEqual(broken, .headerBroken(9))
+
+        // The post's file not applying, the task goes by no type.
+        let off = try postChoice(TrackerTypedProject.brokenPost)
+        let unknown = await refusal { try await self.setFields(desk, day, workflow: off) }
+        guard case .typeUnknown(1, key: TrackerTypedProject.post, why: _)? = unknown else {
+            return XCTFail("\(String(describing: unknown))")
+        }
+    }
+
+    /// A field of the owner's alone is a session's to ask for, not to set.
+    func testAnOwnersFieldIsRefusedToASession() async throws {
+        let desk = try await createdDesk()
+        let owned = TrackerTypedProject.postFile.replacingOccurrences(
+            of: "About a post.\n", with: "About a post.\n\n### Day {field: day, date, owner}\n")
+        let choice = try postChoice(owned)
+        let file = try await postTask(desk, choice)
+        let agent = TrackerAgent(holder: "claude s1", author: "session s1")
+        let refused = await refusal {
+            try await self.setFields(desk, ["day": .string("2026-12-23")], by: agent, workflow: choice)
+        }
+        XCTAssertEqual(refused, .fieldOwnerOnly(number: 1, name: "Day"))
+        _ = try await setFields(desk, ["day": .string("2026-12-23")], workflow: choice)
+        XCTAssertEqual(TrackerFormat.parse(read(file)).value("field.day"), "2026-12-23")
+    }
 }

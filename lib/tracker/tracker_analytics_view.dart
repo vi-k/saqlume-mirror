@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../app/formatting.dart';
+import '../app/helper_absence_said.dart';
 import '../core/ipc/helper_client.dart';
 import '../dashboard/desktop_controls.dart';
 import '../l10n/app_localizations.dart';
@@ -259,7 +260,10 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
             HelperProtocolException() => trackerRefusalReason(words, error),
             // In the owner's words, as the rest of the window says it: the
             // exception's own text is English for the log.
-            HelperDisconnectedException() => words.failureHelperDisconnected,
+            HelperDisconnectedException(:final why) => helperAbsenceSaid(
+              words,
+              why,
+            ),
             // An answer this build cannot read: no exception's text either.
             _ => words.failureRequestFailed,
           });

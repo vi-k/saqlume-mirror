@@ -54,6 +54,7 @@ import 'conversation_reader.dart';
 import 'dashboard_section.dart';
 import 'fallback_agents.dart';
 import 'formatting.dart';
+import 'helper_absence_said.dart';
 
 /// Everything the windows read, and the only thing that talks to the helper.
 ///
@@ -175,6 +176,24 @@ final class AppController extends ChangeNotifier {
     this._findCodex,
   ) {
     _fallback?.addListener(_notify);
+    // Only the window that reads the registration knows why no helper
+    // answers; another one sharing the client would only say «lost».
+    if (speaksToHost) _client.absence = _helperAbsence;
+  }
+
+  /// Why no helper answers, by the registration (task 429). «Lost» while a
+  /// registration is under way: the helper is coming, and a refusal meanwhile
+  /// is the old one, not «press Register».
+  HelperAbsence _helperAbsence() {
+    if (_registeringHelper) return HelperAbsence.lost;
+    return switch (_helperRegistration) {
+      NativeServiceStatus.notRegistered ||
+      NativeServiceStatus.withdrawn => HelperAbsence.withdrawn,
+      NativeServiceStatus.requiresApproval => HelperAbsence.awaitsApproval,
+      NativeServiceStatus.notFound => HelperAbsence.missing,
+      NativeServiceStatus.unknown => HelperAbsence.unreadable,
+      NativeServiceStatus.enabled || null => HelperAbsence.lost,
+    };
   }
 
   /// Whether this build shows the World: its page, its tab and their items
@@ -1001,6 +1020,32 @@ final class AppController extends ChangeNotifier {
   /// colour of success rather than of an error. See [_helperIsBack].
   bool get operationErrorHelperBack => _errorHelperBack;
   NativeServiceStatus? get helperRegistration => _helperRegistration;
+
+  /// Whether the owner took the helper off (task 430): while the
+  /// registration says so, and on while a registration begun from there
+  /// runs and after it failed, until the helper answers. On the Mac the
+  /// cycle turns the registration over to `enabled` before the helper is
+  /// up, and the notice with its button would go before anything came
+  /// (review of the design, finding 5). Login Items end it: macOS holds
+  /// the helper then, its own notice says so, and «Register» cannot help
+  /// (round 2, finding 3).
+  ///
+  /// While it holds, the window does not call the silence a fault: no
+  /// stale notice, no strip over the panel (finding 7).
+  bool get helperHeldOff =>
+      _helperRegistration == NativeServiceStatus.withdrawn ||
+      (_leavingHeldOff &&
+          _helperRegistration != NativeServiceStatus.requiresApproval);
+
+  /// A registration was begun with the helper taken off, and no helper has
+  /// answered since. See [helperHeldOff].
+  var _leavingHeldOff = false;
+
+  /// Whether the window that reads the registration has not read it yet:
+  /// it says nothing of waiting meanwhile, since at a start with the helper
+  /// taken off the first word would be «waiting» (round 2, finding 4).
+  bool get registrationUnread => speaksToHost && !_registrationRead;
+  var _registrationRead = false;
   NativeServiceStatus? get loginItemRegistration => _loginItemRegistration;
   bool get isBusy => _busyOperations > 0;
 
@@ -1163,7 +1208,7 @@ final class AppController extends ChangeNotifier {
   /// the console's text with them (the owner, 2026-10-27). A helper that
   /// never answered at all has no such moment and is said at once.
   bool get isStale {
-    if (isConnected || _snapshot == null) return false;
+    if (isConnected || _snapshot == null || helperHeldOff) return false;
     final lostAt = _lostAt;
     return lostAt == null || _clock().difference(lostAt) >= _staleGrace;
   }
@@ -1177,7 +1222,8 @@ final class AppController extends ChangeNotifier {
   /// and sat there «connected» over rows that had stopped moving. With
   /// watching switched off the helper publishes nothing between changes, and
   /// then there is nothing to count.
-  Duration? get helperSilence => _silence >= helperSlowAfter ? _silence : null;
+  Duration? get helperSilence =>
+      _silence >= helperSlowAfter && !helperHeldOff ? _silence : null;
 
   /// When the last snapshot arrived; nothing before the first.
   DateTime? get helperLastHeard => _heardAt;
@@ -4407,10 +4453,14 @@ final class AppController extends ChangeNotifier {
     // thinks is registered, and asking would only raise an error it cannot act
     // on.
     if (!speaksToHost) return;
-    final helper = await _native.helperStatus();
-    final loginItem = await _native.mainAppLoginStatus();
-    _helperRegistration = helper;
-    _loginItemRegistration = loginItem;
+    try {
+      final helper = await _native.helperStatus();
+      final loginItem = await _native.mainAppLoginStatus();
+      _helperRegistration = helper;
+      _loginItemRegistration = loginItem;
+    } finally {
+      _registrationRead = true;
+    }
   });
 
   /// Registers the helper, and first clears whatever would refuse the
@@ -4462,9 +4512,18 @@ final class AppController extends ChangeNotifier {
   /// on the build moment, which on the owner's own machine differs almost
   /// always and would mean a cycle after every rebuild he did not ask for.
   ///
+  /// Nor on a helper the owner took off with «Unregister helper»
+  /// ([helperHeldOff]): a first start, another release and another window
+  /// all leave it off until he registers it (the owner's word of
+  /// 2026-12-22, task 430). Such a helper has no stale record to replace,
+  /// which is what the reinstall case is for.
+  ///
   /// Only the window that owns registration does this: the panel reads.
   void _registerIfTheMachineNeedsIt() {
     if (!speaksToHost || _registeredUnasked || _registeringHelper) return;
+    // Taken off by the owner: kept off over a first start, another release
+    // and another window alike, until he registers it (task 430).
+    if (helperHeldOff) return;
     final registration = _helperRegistration;
     final nothingRegistered =
         registration == NativeServiceStatus.notRegistered ||
@@ -4481,7 +4540,29 @@ final class AppController extends ChangeNotifier {
     unawaited(registerHelper());
   }
 
-  Future<void> registerHelper() => _attempt(() async {
+  Future<void> registerHelper() => _attempt(_registerMarked);
+
+  /// Registers the helper the owner took off, for the removal that goes
+  /// through it (task 429): the cycle of «Зарегистрировать helper», with its
+  /// outcome. False, and the refusal over the window, when no helper answers
+  /// after it — macOS waits for Login Items, the helper did not start, or the
+  /// registration was refused — so that the removal stops before its first
+  /// step, having taken nothing away.
+  Future<bool> registerHelperToUninstall() async {
+    final answered = await _attempt(() async {
+      await _registerMarked();
+      // Login Items: the cycle returns, and nothing will start the helper
+      // until the owner allows it.
+      if (!isConnected) {
+        throw HelperDisconnectedException(why: _helperAbsence());
+      }
+      return true;
+    });
+    return answered ?? false;
+  }
+
+  Future<void> _registerMarked() async {
+    if (helperHeldOff) _leavingHeldOff = true;
     _registeringHelper = true;
     _notify();
     try {
@@ -4490,7 +4571,7 @@ final class AppController extends ChangeNotifier {
       _registeringHelper = false;
       _notify();
     }
-  });
+  }
 
   Future<void> _runRegistrationCycle() async {
     // Linux: `install` over the running service puts the new program in
@@ -4498,6 +4579,7 @@ final class AppController extends ChangeNotifier {
     // hooks, the Telegram token and the MCP entry with it (task 111).
     if (NativeControl.linux != null) {
       _helperRegistration = await _native.registerHelper();
+      _refuseAMissingHelper();
       if (await _waitForHelperToAnswer()) return;
       throw const HelperDidNotStart();
     }
@@ -4519,6 +4601,7 @@ final class AppController extends ChangeNotifier {
       // exactly the state this exists to clear.
       _helperRegistration = await _native.unregisterHelper();
       _helperRegistration = await _native.registerHelper();
+      _refuseAMissingHelper();
       // The system took the record and is waiting for the owner to allow it in
       // Login Items. Nothing in this cycle brings the helper up until he does:
       // a second pass would spend another deadline waiting for a program the
@@ -4530,6 +4613,15 @@ final class AppController extends ChangeNotifier {
       if (await _waitForHelperToAnswer()) return;
     }
     throw const HelperDidNotStart();
+  }
+
+  /// A bundle without the helper: nothing was registered, and waiting for a
+  /// program that is not there ends in «did not start, register again»,
+  /// which cannot help (review of task 429, finding 1).
+  void _refuseAMissingHelper() {
+    if (_helperRegistration == NativeServiceStatus.notFound) {
+      throw const HelperDisconnectedException(why: HelperAbsence.missing);
+    }
   }
 
   Future<void> _stopHelperIfRunning() async {
@@ -4605,8 +4697,11 @@ final class AppController extends ChangeNotifier {
     return !isConnected;
   }
 
+  /// «Unregister helper»: taken off, and kept off over the window's next
+  /// starts until the owner registers it (task 430).
   Future<bool> unregisterHelper() => _command(() async {
-    _helperRegistration = await _native.unregisterHelper();
+    _leavingHeldOff = false;
+    _helperRegistration = await _native.withdrawHelper();
   });
 
   /// The helper's part of removing Saqlume: on Linux the hooks, the MCP
@@ -4755,6 +4850,7 @@ final class AppController extends ChangeNotifier {
     _connectionState = state;
     if (state == HelperConnectionState.connected) {
       _lostAt = null;
+      _leavingHeldOff = false;
     } else {
       if (wasConnected) _lostAt = _clock();
       _heardOverThisConnection = false;
@@ -6124,8 +6220,16 @@ final class AppController extends ChangeNotifier {
       },
       // The socket went before the answer came. Said in the owner's language:
       // its English sentence is for the log, and on 2026-09-24 it stood under
-      // a phone in a Russian panel.
-      HelperDisconnectedException() => words.failureHelperDisconnected,
+      // a phone in a Russian panel. By why: a helper the owner took off is not
+      // back in a few seconds (task 429).
+      HelperDisconnectedException(:final why) => helperAbsenceSaid(words, why),
+      // Linux: the helper's program did not finish a command. Its sentence is
+      // English for the log; `install` under «Зарегистрировать helper» or the
+      // removal gets what to do (task 429).
+      HelperCommandFailed(command: 'install', :final reason) =>
+        words.failureHelperInstallFailed(reason ?? '—'),
+      HelperCommandFailed(:final command, :final reason) =>
+        words.failureHelperCommandFailed(command, reason ?? '—'),
       // The host says what it could not do in the language it was written in;
       // the words belong here, because the panel is what knows the owner's.
       // Its own sentence is kept as the last resort for a code from a build

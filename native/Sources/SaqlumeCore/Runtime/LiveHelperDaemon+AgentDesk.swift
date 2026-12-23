@@ -145,7 +145,8 @@ extension LiveHelperDaemon {
     /// server of MCP shows them only when the helper names them.
     static let trackerFields: JSONValue = .array(
         (TrackerFields.known + TrackerFields.briefs + TrackerFields.judges + TrackerFields.reviews
-            + TrackerFields.releases + TrackerFields.routines + TrackerFields.releaseSets).map(JSONValue.string))
+            + TrackerFields.releases + TrackerFields.routines + TrackerFields.releaseSets + TrackerFields.typeFields)
+            .map(JSONValue.string))
 
     /// When the process began, from the microseconds its identity holds.
     private static func started(_ process: ProcessIdentity) -> Date {

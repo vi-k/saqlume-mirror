@@ -1001,9 +1001,9 @@ class LinuxHost {
 
   // MARK: The helper
 
-  /// The program the helper is installed as, run for `status` and
-  /// `uninstall`; the one in this window's build, run for `install` and
-  /// `unregister`.
+  /// The program the helper is installed as, run for `uninstall`; the one
+  /// in this window's build, run for `install`, `unregister` and `status`
+  /// (the installed one when the build has none).
   String get installedHelper => places.helperProgram;
   String get bundledHelper =>
       '${File(windowProgram).parent.path}/lib/saqlume-helper';
@@ -1016,16 +1016,33 @@ class LinuxHost {
   /// What the last `uninstall` left behind for the owner to remove.
   HelperLeftovers? lastLeftovers;
 
+  /// How the service stands, asked of this build's program first: `status`
+  /// finds the service through systemd, not by this window's
+  /// `XDG_DATA_HOME`, so a window started with another one sees a service
+  /// the owner unregistered as unregistered, not as nothing installed; and
+  /// a program installed before task 415 does not know `unregistered` at
+  /// all (review of the design of task 430, findings 1 and 2).
+  ///
+  /// [NativeServiceStatus.withdrawn] while the owner's `unregister` keeps
+  /// the service down. A status not read, or one systemd did not give,
+  /// leaves [helperKnowsThisWindow] as it was: «installed by another
+  /// window» would install over the owner's unregistering (finding 3).
   Future<NativeServiceStatus> helperStatus() async {
-    if (!File(installedHelper).existsSync()) {
+    final program = File(bundledHelper).existsSync()
+        ? bundledHelper
+        : installedHelper;
+    if (!File(program).existsSync()) {
       helperKnowsThisWindow = false;
       return NativeServiceStatus.notRegistered;
     }
-    final said = await _helper(installedHelper, ['status', '--json']);
+    final said = await _helper(program, ['status', '--json']);
     final state = said?['state'];
-    helperKnowsThisWindow = said?['window'] == windowProgram;
+    if (said != null && state != 'unknown') {
+      helperKnowsThisWindow = said['window'] == windowProgram;
+    }
     return switch (state) {
-      'not_installed' || 'unregistered' => NativeServiceStatus.notRegistered,
+      'not_installed' => NativeServiceStatus.notRegistered,
+      'unregistered' => NativeServiceStatus.withdrawn,
       'running' || 'stopped' || 'failed' => NativeServiceStatus.enabled,
       _ => NativeServiceStatus.unknown,
     };
@@ -1064,11 +1081,14 @@ class LinuxHost {
       'unregister',
       '--json',
     ], patience: const Duration(seconds: 60));
-    final result = said?['result'];
-    if (result != 'unregistered' && result != 'not_installed') {
-      throw HelperCommandFailed('unregister', said?['reason'] as String?);
-    }
-    return NativeServiceStatus.notRegistered;
+    return switch (said?['result']) {
+      'unregistered' => NativeServiceStatus.withdrawn,
+      // Nothing to take off, and no mark written: «taken off» would be a
+      // choice that is not remembered (review of the design of task 430,
+      // round 2, finding 5).
+      'not_installed' => NativeServiceStatus.notRegistered,
+      _ => throw HelperCommandFailed('unregister', said?['reason'] as String?),
+    };
   }
 
   /// Removes the helper with Saqlume, by its installed copy: hooks, the

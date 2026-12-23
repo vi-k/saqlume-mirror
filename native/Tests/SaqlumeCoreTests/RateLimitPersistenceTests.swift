@@ -88,6 +88,40 @@ final class RateLimitPersistenceTests: XCTestCase {
         await connection.close()
     }
 
+    /// What a poll adds, and a window not begun, over a restart (version 26).
+    func testWhatAPollSaysIsReadBack() async throws {
+        let (store, connection, root) = try await Self.store()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let entry = LoginRateLimits(
+            accountSlot: "c3",
+            windows: [.fiveHour: RateLimitWindow(usedPercentage: 0, resetsAt: nil), .sevenDay: Self.sevenDay],
+            receivedAt: Self.received, checkedAt: Self.received.addingTimeInterval(840),
+            polled: PolledLimits(
+                at: Self.received.addingTimeInterval(840),
+                models: [.init(name: "Fable", usedPercentage: 12, resetsAt: Self.sevenDay.resetsAt)],
+                credits: .init(amount: 12.4, currency: "USD"), resetCredits: 1))
+        try await store.save(entry)
+        let read = try await store.all()
+        XCTAssertEqual(read, [entry])
+        await connection.close()
+    }
+
+    /// A row an older helper wrote: checked when it last changed.
+    func testARowFromBeforeThePollsIsRead() async throws {
+        let (store, connection, root) = try await Self.store()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await connection.execute(
+            """
+            INSERT INTO rate_limits (account_slot, seven_day_percent, seven_day_resets_at, received_at)
+            VALUES ('c1', 57, 1765288800, 1764766800.25)
+            """)
+        let read = try await store.all()
+        XCTAssertEqual(read, [
+            LoginRateLimits(accountSlot: "c1", windows: [.sevenDay: Self.sevenDay], receivedAt: Self.received),
+        ])
+        await connection.close()
+    }
+
     private static func store() async throws -> (SQLiteRateLimitStore, SQLiteConnection, URL) {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("saqlume-rate-limits-\(UUID().uuidString)", isDirectory: true)

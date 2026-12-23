@@ -60,6 +60,6 @@ enum ReviewBook {
     /// When an account whose [limits] are spent works again: the latest
     /// reset of its spent windows; nil when none is spent or none is known.
     static func backAt(_ limits: LoginRateLimits?, now: Date) -> Date? {
-        limits?.windows.values.filter { $0.usedPercentage >= 100 && $0.resetsAt > now }.map(\.resetsAt).max()
+        limits?.windows.values.filter { $0.usedPercentage >= 100 }.compactMap(\.resetsAt).filter { $0 > now }.max()
     }
 }

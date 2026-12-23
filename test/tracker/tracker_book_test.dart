@@ -4762,6 +4762,24 @@ void main() {
       TrackerRemove(ref: TrackerNumber(14)),
       TrackerRemove(ref: TrackerNumber(3), withTasks: true),
       TrackerSetTags(number: 14, tags: ['ui', 'login']),
+      // The owner's fields of a task, each over the value the tab saw
+      // (task 425): a list of keys for `choices`, null taking one away.
+      TrackerSetFields(
+        number: 14,
+        fields: {'day': '2026-12-24'},
+        expected: {'day': '2026-12-23'},
+      ),
+      TrackerSetFields(
+        number: 14,
+        fields: {
+          'channels': ['ru', 'en'],
+          'day': null,
+        },
+        expected: {
+          'channels': ['ru'],
+          'day': '2026-12-24',
+        },
+      ),
       TrackerSetType(number: 14, type: TrackerTypeKey.bug),
       TrackerSetStatus(number: 14, status: TrackerStatus.deferred),
       TrackerAddTask(

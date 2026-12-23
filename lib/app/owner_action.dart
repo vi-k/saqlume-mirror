@@ -365,7 +365,6 @@ enum ActOf {
   analytics,
   apart,
   archive,
-  archiveOrder,
   awayReturn,
   beside,
   bottomTerminal,
@@ -412,11 +411,13 @@ enum ActOf {
   extendProject,
   feedEnd,
   feedStart,
+  field,
   figure,
   file,
   fileMenu,
   files,
   filter,
+  filterPeriod,
   filterTag,
   filterType,
   find,
@@ -457,6 +458,7 @@ enum ActOf {
   lid,
   lidHoldLimit,
   limit,
+  limitsPoll,
   loadStop,
   loginAdd,
   loginItems,
@@ -522,6 +524,7 @@ enum ActOf {
   resetUser,
   restart,
   rowCount,
+  rowOrder,
   ruleSensitivity,
   run,
   runPolicy,
@@ -586,6 +589,7 @@ enum ActOf {
   undo,
   uninstall,
   uninstallLeft,
+  uninstallRegister,
   untrack,
   up,
   updateCheck,
@@ -618,6 +622,7 @@ final class Act {
     this.what,
     this.to,
     this.toType,
+    this.toField,
     this.session,
     this.row,
     this.item,
@@ -625,7 +630,13 @@ final class Act {
     this.option,
     this.count,
     this.on,
-  }) : assert(to == null || toType == null, 'one thing it was turned to');
+  }) : assert(
+         (to == null ? 0 : 1) +
+                 (toType == null ? 0 : 1) +
+                 (toField == null ? 0 : 1) <=
+             1,
+         'one thing it was turned to',
+       );
 
   final OwnerAction action;
 
@@ -642,6 +653,10 @@ final class Act {
   /// showed (task 424): written as [to], by its key, a project's own as
   /// well as a standard one.
   final TrackerTypeKey? toType;
+
+  /// The field of a task's type it was set or taken away of (task 425):
+  /// written as [to], by its key, a word of the project's own.
+  final String? toField;
 
   /// The session it is over: its agent, its conversation's id and its row's.
   final AgentSession? session;
@@ -667,7 +682,7 @@ final class Act {
     'by': ?_word(by),
     'place': ?_word(place),
     'what': ?_word(what),
-    'to': ?(_word(to) ?? toType?.key),
+    'to': ?(_word(to) ?? toType?.key ?? toField),
     if (session case final session?) ...{
       'agent': agentVendorToJson(session.vendor),
       'session_id': ?loggedId(session.knownConversationId ?? session.threadId),

@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/launch/limits_poller.dart';
 import 'package:saqlume/world/world_runner.dart';
 import 'package:saqlume/world/world_store.dart';
 
@@ -97,5 +98,39 @@ void main() {
     await hostSays(tester, const MethodCall('windowInSight', {'shown': 'yes'}));
     await hostSays(tester, const MethodCall('windowInSight', true));
     expect(runner.shown, isFalse);
+  });
+
+  /// Task 385: «Пока окно видно» (the owner, 2026-12-22).
+  testWidgets('the limits are asked for only while the window is in sight', (
+    tester,
+  ) async {
+    native.reply('windowInSight', false);
+    var asked = 0;
+    // Nobody can be asked yet, as before the helper's first snapshot.
+    List<LimitsTarget>? targets;
+    final limits = LimitsPoller(
+      targets: () => targets,
+      limits: (_) => null,
+      ask: (_) async {
+        asked++;
+        return true;
+      },
+    );
+    addTearDown(limits.dispose);
+    await openWindow(
+      tester,
+      helper,
+      centreOnly: true,
+      snapshot: snapshotJson(),
+      limits: limits,
+    );
+    targets = [codexLimits];
+    limits.changed();
+    await tester.pump();
+    expect(asked, 0);
+
+    await hostSays(tester, const MethodCall('windowInSight', {'shown': true}));
+    expect(asked, 1);
+    await hostSays(tester, const MethodCall('windowInSight', {'shown': false}));
   });
 }

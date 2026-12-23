@@ -91,6 +91,8 @@
   {"note": "editEnded", "on": "periodic", "text": "edit 2 replaced by edit 3"},
   {"note": "editEnded", "on": "periodic", "text": "edit 2 lapsed: closed"},
   {"note": "requestEdited", "on": "task", "text": "request edited by Оля: по словам владельца\n- Было.\n+ Стало."},
+  {"note": "fieldSet", "on": "task", "text": "field day set by Оля: 2026-12-24"},
+  {"note": "fieldSet", "on": "task", "text": "field channels removed by Оля"},
   {"note": "file", "on": "task", "text": "file 9.png by Оля"},
   {"note": "briefGiven", "on": "task", "text": "brief 3 of stage review given to Оля"},
   {"note": "gateFiles", "on": "task", "text": "documents of stage review by Оля: 9.png"},

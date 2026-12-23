@@ -16,7 +16,12 @@ import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerNumber, TrackerTypeKey, trackerPageKey, trackerTabPath;
+    show
+        TrackerDatePeriod,
+        TrackerNumber,
+        TrackerTypeKey,
+        trackerPageKey,
+        trackerTabPath;
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/tab_rail.dart';
 import 'package:saqlume/window/window_layout.dart';
@@ -937,6 +942,100 @@ void main() {
       expect(read.withTrackerFilterUsual(deferred).trackerHiddenTypes, {
         '/dev/a': {TrackerTypeKey.bug, null},
       });
+    });
+
+    // The periods each block hides by a date field (task 425).
+    test('hidden periods survive a write and a read', () {
+      const before = TrackerDatePeriod.before;
+      const none = TrackerDatePeriod.none;
+      const later = TrackerDatePeriod.later;
+      final deferred = TrackerShelf.deferred.keyOf('/dev/a');
+      expect(layout().trackerHiddenPeriods, isEmpty);
+      expect(layout().toJson(), isNot(contains('tracker_hidden_periods')));
+      final chosen = layout()
+          .withTrackerPeriodHidden('/dev/a', 'day', none, hidden: true)
+          .withTrackerPeriodHidden('/dev/a', 'day', before, hidden: true)
+          .withTrackerPeriodHidden(
+            '/dev/a',
+            'linkedin-day',
+            later,
+            hidden: true,
+          )
+          .withTrackerPeriodHidden(deferred, 'day', later, hidden: true);
+      expect(chosen.trackerHiddenPeriods, {
+        '/dev/a': {
+          'day': {before, none},
+          'linkedin-day': {later},
+        },
+        '/dev/a@deferred': {
+          'day': {later},
+        },
+      });
+      expect(chosen.toJson()['tracker_hidden_periods'], {
+        '/dev/a': {
+          'day': ['before', 'none'],
+          'linkedin-day': ['later'],
+        },
+        '/dev/a@deferred': {
+          'day': ['later'],
+        },
+      }, reason: 'in their order');
+      final read = WindowLayout.decode(chosen.encode())!;
+      expect(read.trackerHiddenPeriods, chosen.trackerHiddenPeriods);
+      expect(
+        read
+            .withTrackerPeriodHidden(
+              '/dev/a',
+              'linkedin-day',
+              later,
+              hidden: false,
+            )
+            .trackerHiddenPeriods['/dev/a'],
+        {
+          'day': {before, none},
+        },
+        reason: 'a field with none hidden is dropped',
+      );
+      expect(
+        identical(
+          read.withTrackerPeriodHidden('/dev/a', 'day', none, hidden: true),
+          read,
+        ),
+        isTrue,
+        reason: 'hidden already',
+      );
+      // The cross of one block clears its kinds and its periods.
+      final usual = read
+          .withTrackerTypeHidden(deferred, TrackerTypeKey.bug, hidden: true)
+          .withTrackerFilterUsual(deferred);
+      expect(usual.trackerHiddenPeriods, {
+        '/dev/a': {
+          'day': {before, none},
+          'linkedin-day': {later},
+        },
+      });
+      expect(usual.trackerHiddenTypes, isEmpty);
+      expect(
+        WindowLayout.decode(
+          jsonEncode({
+            'left': [],
+            'tracker_hidden_periods': {
+              '/dev/a': {
+                'day': ['before', 'someday', 4],
+                'Day!': ['later'],
+                'empty': <Object?>[],
+              },
+              '/dev/b': ['before'],
+            },
+          }),
+        )!.trackerHiddenPeriods,
+        {
+          '/dev/a': {
+            'day': {before},
+          },
+        },
+        reason: 'a word or a key of another shape is not read',
+      );
     });
 
     test("an old layout's hidden kinds read as before, its statuses dropped "
@@ -3036,6 +3135,59 @@ void main() {
         isFalse,
         reason: 'by the time closed, the default, writes no key',
       );
+    });
+
+    // The order of a block by a date field (task 425), by the block's key.
+    test('row order survives a write and a read', () {
+      expect(WindowLayout.decode('{}')!.trackerRowOrder, isEmpty);
+      final byDay = WindowLayout.initial
+          .withTrackerRowOrder('/a', 'day')
+          .withTrackerRowOrder('/a@archive', 'linkedin-day')
+          .withTrackerRowOrder('/b', 'day');
+      expect(byDay.trackerRowOrder, {
+        '/a': 'day',
+        '/a@archive': 'linkedin-day',
+        '/b': 'day',
+      });
+      expect(byDay.withTrackerRowOrder('/b', null).trackerRowOrder, {
+        '/a': 'day',
+        '/a@archive': 'linkedin-day',
+      });
+      for (final next in [
+        byDay,
+        byDay.showing(DashboardSection.alerts),
+        byDay.withTerminals(const []),
+        byDay.withConsoleFont('Menlo'),
+        byDay.withConsoleWeight(500),
+        byDay.withConsoleBold(700),
+        byDay.withCodeEditor('vscode'),
+        byDay.withTrackerWaitingOnly(true),
+        byDay.withTrackerArchiveByNumber('/a', true),
+        byDay.seeded(null),
+      ]) {
+        expect(WindowLayout.decode(next.encode())!.trackerRowOrder, {
+          '/a': 'day',
+          '/a@archive': 'linkedin-day',
+          '/b': 'day',
+        });
+      }
+      expect(
+        WindowLayout.initial.toJson().containsKey('tracker_row_order'),
+        isFalse,
+        reason: 'by number, the default, writes no key',
+      );
+      final read = WindowLayout.fromJson({
+        'version': WindowLayout.version,
+        'tracker_row_order': {'/a': 'day', '/b': 'Day!', '/c': 4},
+      });
+      expect(read!.trackerRowOrder, {'/a': 'day'});
+    });
+
+    test('a key no type has stays chosen', () {
+      final chosen = WindowLayout.initial.withTrackerRowOrder('/a', 'gone');
+      expect(WindowLayout.decode(chosen.encode())!.trackerRowOrder, {
+        '/a': 'gone',
+      }, reason: 'the layout knows no types: the menu keeps the key');
     });
 
     test('the routines on pause a build before kept unfolded stay so, and '

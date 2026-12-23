@@ -414,6 +414,12 @@ enum AgentSign {
   /// для сортировки», the owner's word of 2026-12-14).
   sort,
 
+  /// A leaf of a calendar: its page with two rings over its top, a line
+  /// under its heading and six days in two rows. Before the value of a
+  /// date field on the bar of a task's tab (task 425, the plan's
+  /// «Уточнения»: «date — новый AgentSign.calendar»).
+  calendar,
+
   /// A clock, its hands at four: what the panel shows has stopped being
   /// fresh, and the notice says how long ago. The owner's pick of 2026-10-19
   /// off the forty-seventh sheet, «а», once the cup had left the rows; the
@@ -1087,6 +1093,26 @@ class _SignPainter extends CustomPainter {
   static const _codeStroke = (Offset(151, 88), Offset(129, 154));
 
   /// The clock's face: its centre, where the hands meet, and its rim.
+  /// The calendar's page, the line under its heading, its rings over the
+  /// top and its days, two rows of three.
+  static final _calendarPage = RRect.fromLTRBR(
+    68,
+    58,
+    212,
+    196,
+    const Radius.circular(18),
+  );
+  static const _calendarHeading = 100.0;
+  static const _calendarRings = [106.0, 174.0];
+  static const _calendarDays = [
+    Offset(104, 134),
+    Offset(140, 134),
+    Offset(176, 134),
+    Offset(104, 166),
+    Offset(140, 166),
+    Offset(176, 166),
+  ];
+
   static const _clockAt = Offset(140, 121);
   static const _clockRim = 72.0;
 
@@ -2233,6 +2259,20 @@ class _SignPainter extends CustomPainter {
         if (sign == AgentSign.pinned) canvas.drawPath(_pinHead, _fill);
       case AgentSign.tick:
         canvas.drawPath(_tick, _stroke(18));
+      case AgentSign.calendar:
+        canvas
+          ..drawRRect(_calendarPage, _stroke(14))
+          ..drawLine(
+            Offset(_calendarPage.left, _calendarHeading),
+            Offset(_calendarPage.right, _calendarHeading),
+            _stroke(14),
+          );
+        for (final x in _calendarRings) {
+          canvas.drawLine(Offset(x, 42), Offset(x, 76), _stroke(16));
+        }
+        for (final day in _calendarDays) {
+          canvas.drawCircle(day, 10, _fill);
+        }
       case AgentSign.clock:
         canvas
           ..drawCircle(_clockAt, _clockRim, _stroke(16))

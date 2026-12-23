@@ -48,7 +48,8 @@ void refuseWorkflowShapesTheHelperRefuses(FakeHelper helper) {
 /// a helper of before), whether it is [offered] and why it does not apply
 /// ([problem]), and its cycle by the
 /// keys of its [stages], each named by its key, the last a gate; none for
-/// a type that does not apply.
+/// a type that does not apply. Its [fields] as the summary declares them
+/// (task 425): none from a helper of before.
 Map<String, Object?> trackerTypeJson(
   String key, {
   String? name,
@@ -62,6 +63,7 @@ Map<String, Object?> trackerTypeJson(
   String? origin = 'project',
   String? problem,
   List<String>? stages = const ['build'],
+  List<Map<String, Object?>>? fields,
 }) => {
   'key': key,
   'name': name ?? key,
@@ -81,4 +83,30 @@ Map<String, Object?> trackerTypeJson(
     ],
     null => null,
   },
+  'fields': ?fields,
+};
+
+/// One field of a type as the summary declares it (task 425): its [key],
+/// [name], [kind], [options] by key, each named by its key unless named in
+/// [names], and whether it is [row] and [owner]'s.
+Map<String, Object?> trackerFieldJson(
+  String key,
+  String kind, {
+  String? name,
+  List<String> options = const [],
+  Map<String, String> names = const {},
+  bool row = false,
+  bool owner = false,
+  String hint = '',
+}) => {
+  'key': key,
+  'name': name ?? key,
+  'kind': kind,
+  'options': [
+    for (final option in options)
+      {'key': option, 'name': names[option] ?? option},
+  ],
+  'row': row,
+  'owner': owner,
+  'hint': hint,
 };

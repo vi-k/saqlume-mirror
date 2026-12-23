@@ -71,6 +71,24 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('the limits are asked for until the owner says no', (
+    tester,
+  ) async {
+    final launches = await open(tester);
+    final tile = find.byKey(const Key('launch-poll-limits'));
+    DesktopSwitch shown() => tester.widget(
+      find.descendant(of: tile, matching: find.byType(DesktopSwitch)),
+    );
+    expect(shown().value, isTrue);
+
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+
+    expect(shown().value, isFalse);
+    expect(launches.memory.pollLimits, isFalse);
+    expect(LaunchMemory.decode(await store.read()).pollLimits, isFalse);
+  });
+
   testWidgets('a login shows its word and its path from home', (tester) async {
     await open(tester);
 

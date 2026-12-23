@@ -726,7 +726,8 @@ void main() {
       lay(bundled);
       answers[bundled] = (_) => said(jsonEncode({'result': 'unregistered'}));
       final linux = host();
-      expect(await linux.unregisterHelper(), NativeServiceStatus.notRegistered);
+      // Taken off and kept off (task 430).
+      expect(await linux.unregisterHelper(), NativeServiceStatus.withdrawn);
       expect(ran.single, [bundled, 'unregister', '--json']);
       expect(linux.lastLeftovers, isNull);
 
@@ -758,10 +759,51 @@ void main() {
       expect(ran.single, [installed, 'unregister', '--json']);
     });
 
-    test('an unregistered service reads as not registered', () async {
+    /// The owner's taking it off, kept over the window's starts: not
+    /// «nothing installed», which the window registers on its own (task
+    /// 430).
+    test('an unregistered service reads as taken off', () async {
       lay(installed);
       answers[installed] = (_) => said(jsonEncode({'state': 'unregistered'}));
-      expect(await host().helperStatus(), NativeServiceStatus.notRegistered);
+      expect(await host().helperStatus(), NativeServiceStatus.withdrawn);
+    });
+
+    /// `status` finds the service through systemd, not by this window's
+    /// `XDG_DATA_HOME`: asked of this build's program, a window with
+    /// another one sees the service taken off rather than nothing at all
+    /// (review of the design of task 430, finding 2).
+    test('its status is asked of this build\'s program first', () async {
+      lay(bundled);
+      answers[bundled] = (_) => said(jsonEncode({'state': 'unregistered'}));
+      final linux = host();
+      expect(await linux.helperStatus(), NativeServiceStatus.withdrawn);
+      expect(ran.single, [bundled, 'status', '--json']);
+    });
+
+    /// A status not read, or one systemd did not give, is not «installed by
+    /// another window»: that would install over the owner's taking it off
+    /// (design, finding 3; round 2, finding 1).
+    test('a status not read leaves the window it knew', () async {
+      lay(bundled);
+      answers[bundled] = (_) => said(
+        jsonEncode({
+          'state': 'running',
+          'window': '${home.path}/bundle/saqlume',
+        }),
+      );
+      final linux = host();
+      expect(await linux.helperStatus(), NativeServiceStatus.enabled);
+      expect(linux.helperKnowsThisWindow, isTrue);
+
+      answers[bundled] = (_) => said(
+        jsonEncode({'state': 'unknown', 'reason': 'systemctl_show_failed'}),
+      );
+      expect(await linux.helperStatus(), NativeServiceStatus.unknown);
+      expect(linux.helperKnowsThisWindow, isTrue);
+
+      answers[bundled] = (_) => said('not json', 1);
+      expect(await linux.helperStatus(), NativeServiceStatus.unknown);
+      expect(linux.helperKnowsThisWindow, isTrue);
     });
   });
 }

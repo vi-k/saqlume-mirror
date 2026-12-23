@@ -10,6 +10,7 @@ import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/launch/launch_controller.dart';
+import 'package:saqlume/launch/limits_poller.dart';
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_saving.dart';
@@ -87,6 +88,7 @@ Future<WindowCase> openWindow(
   bool signsFollowView = false,
   bool signsMayMove = true,
   WorldRunner? worldRunner,
+  LimitsPoller? limits,
   Duration staleGrace = AppController.defaultStaleGrace,
   TodoBook? todo,
   GitWatch Function()? watchGit,
@@ -135,6 +137,7 @@ Future<WindowCase> openWindow(
       launches: launching,
       chooseFolder: chooseFolder ?? chooseNoFolder,
       world: runner,
+      limits: limits,
       initialTheme: initialTheme,
       builtAt: builtAt,
       showBuildMoments: showBuildMoments,

@@ -7,7 +7,9 @@ import 'package:saqlume/app/action_log.dart';
 import 'package:saqlume/app/app_dialog.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/shared/app_buttons.dart';
-import 'package:saqlume/tracker/tracker_model.dart' show TrackerTypeKey;
+import 'package:saqlume/tracker/tracker_acts.dart';
+import 'package:saqlume/tracker/tracker_model.dart'
+    show TrackerSetFields, TrackerTypeKey;
 
 import '../support/action_log_heard.dart';
 import '../support/snapshot_fixtures.dart';
@@ -106,6 +108,25 @@ void main() {
         'what': 'filter_type',
         'to': 'debt',
         'on': true,
+      });
+    });
+
+    test('has the field of a task by its key (task 425)', () async {
+      act(
+        trackerAct(
+          const TrackerSetFields(
+            number: 12,
+            fields: {'day': null},
+            expected: {'day': '2026-12-23'},
+          ),
+        )!,
+      );
+      expect(await only(), {
+        'event': 'item_edit',
+        'what': 'field',
+        'to': 'day',
+        'item': 12,
+        'on': false,
       });
     });
 

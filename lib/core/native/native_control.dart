@@ -79,6 +79,12 @@ final class ClipboardImageUnwritten extends ClipboardImage {
 /// about the service rather than admitting it cannot tell.
 enum NativeServiceStatus {
   notRegistered,
+
+  /// Taken off by the owner's «Unregister helper», and kept off: the window
+  /// registers it on its own neither at a first start nor over another
+  /// release (task 430). Linux reads it from the helper's mark, the Mac
+  /// from the window's own.
+  withdrawn,
   enabled,
   requiresApproval,
   notFound,
@@ -160,10 +166,17 @@ final class NativeControl {
   Future<NativeServiceStatus> registerHelper() =>
       linux?.registerHelper() ?? _status('registerHelper');
 
-  /// Unregisters the helper LaunchAgent and reports the resulting state.
-  /// Linux: only the service; the hooks and the rest stay (task 415).
+  /// Unregisters the helper LaunchAgent and reports the resulting state:
+  /// the registration cycle's first step, which takes away the owner's
+  /// mark of taking it off with it (task 430).
   Future<NativeServiceStatus> unregisterHelper() =>
       linux?.unregisterHelper() ?? _status('unregisterHelper');
+
+  /// Takes the helper off by the owner's word, and keeps it off until he
+  /// registers it ([NativeServiceStatus.withdrawn], task 430). Linux: only
+  /// the service; the hooks and the rest stay (task 415).
+  Future<NativeServiceStatus> withdrawHelper() =>
+      linux?.unregisterHelper() ?? _status('withdrawHelper');
 
   /// Takes the helper away with Saqlume. Linux: the service with the hooks,
   /// the MCP entry and the Telegram token; macOS: the unregistration, the app
@@ -1183,6 +1196,7 @@ final class NativeControl {
 
   static const _statusNames = {
     'not_registered': NativeServiceStatus.notRegistered,
+    'withdrawn': NativeServiceStatus.withdrawn,
     'enabled': NativeServiceStatus.enabled,
     'requires_approval': NativeServiceStatus.requiresApproval,
     'not_found': NativeServiceStatus.notFound,

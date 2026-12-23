@@ -12,7 +12,7 @@ import '../core/model/sign_style.dart';
 import '../markdown/md_doc.dart';
 import '../panel/block_arrangement.dart';
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
-import '../tracker/tracker_model.dart' show TrackerTypeKey;
+import '../tracker/tracker_model.dart' show TrackerDatePeriod, TrackerTypeKey;
 import 'panel_tab.dart';
 import 'window_layout.dart';
 
@@ -227,8 +227,27 @@ final class WindowController extends ChangeNotifier {
     required bool hidden,
   }) => _change(_layout.withTrackerTypeHidden(block, type, hidden: hidden));
 
+  /// The tasks of the block of the tracker kept by [block]
+  /// ([TrackerShelf.keyOf]) whose day of the date field [field] falls in
+  /// [period] hidden or shown again ([WindowLayout.trackerHiddenPeriods],
+  /// task 425).
+  void setTrackerPeriodHidden(
+    String block,
+    String field,
+    TrackerDatePeriod period, {
+    required bool hidden,
+  }) => _change(
+    _layout.withTrackerPeriodHidden(block, field, period, hidden: hidden),
+  );
+
+  /// The block of the tracker kept by [block] ([TrackerShelf.keyOf])
+  /// standing its rows by the date field [field], or by number with none
+  /// ([WindowLayout.trackerRowOrder], task 425).
+  void setTrackerRowOrder(String block, String? field) =>
+      _change(_layout.withTrackerRowOrder(block, field));
+
   /// The block of the tracker kept by [block] ([TrackerShelf.keyOf]) with
-  /// every kind shown ([WindowLayout.withTrackerFilterUsual]).
+  /// every kind and every period shown ([WindowLayout.withTrackerFilterUsual]).
   void setTrackerFilterUsual(String block) =>
       _change(_layout.withTrackerFilterUsual(block));
 

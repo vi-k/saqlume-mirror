@@ -19,9 +19,11 @@ import '../core/model/sign_style.dart';
 import '../markdown/md_doc.dart';
 import '../panel/block_arrangement.dart';
 import '../panel/block_colour.dart';
-import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
+import '../tracker/tracker_filter.dart'
+    show TrackerEpicGroup, TrackerShelf, trackerPeriodsOf;
 import '../tracker/tracker_model.dart'
     show
+        TrackerDatePeriod,
         TrackerNumber,
         TrackerRef,
         TrackerRoutineKey,
@@ -227,6 +229,7 @@ final class WindowLayout {
     bool trackerWaitingOnly = false,
     Set<String> trackerAllReleases = const {},
     Set<String> trackerArchiveByNumber = const {},
+    Map<String, String> trackerRowOrder = const {},
     Set<String> trackerRoutinePausedShown = const {},
     Set<String> trackerRoutineClosedShown = const {},
     Map<String, List<String>> todoFolded = const {},
@@ -235,6 +238,8 @@ final class WindowLayout {
     Map<String, Set<int>> trackerGroupsFolded = const {},
     Map<String, Map<int, HeldView>> trackerEpicViews = const {},
     Map<String, Set<TrackerTypeKey?>> trackerHiddenTypes = const {},
+    Map<String, Map<String, Set<TrackerDatePeriod>>> trackerHiddenPeriods =
+        const {},
     Map<String, TodoMarks> todoSent = const {},
     Map<PanelTab, List<CompactBlockKind>> tabs = initialTabBlocks,
     Map<String, TabMemory> tabMemory = const {},
@@ -281,6 +286,7 @@ final class WindowLayout {
       trackerWaitingOnly: trackerWaitingOnly,
       trackerAllReleases: trackerAllReleases,
       trackerArchiveByNumber: trackerArchiveByNumber,
+      trackerRowOrder: trackerRowOrder,
       trackerRoutinePausedShown: trackerRoutinePausedShown,
       trackerRoutineClosedShown: trackerRoutineClosedShown,
       todoFolded: todoFolded,
@@ -289,6 +295,7 @@ final class WindowLayout {
       trackerGroupsFolded: trackerGroupsFolded,
       trackerEpicViews: trackerEpicViews,
       trackerHiddenTypes: trackerHiddenTypes,
+      trackerHiddenPeriods: trackerHiddenPeriods,
       todoSent: todoSent,
       tabMemory: tabMemory,
       place: place,
@@ -330,6 +337,7 @@ final class WindowLayout {
     required this.trackerWaitingOnly,
     required this.trackerAllReleases,
     required this.trackerArchiveByNumber,
+    required this.trackerRowOrder,
     required this.trackerRoutinePausedShown,
     required this.trackerRoutineClosedShown,
     required this.todoFolded,
@@ -338,6 +346,7 @@ final class WindowLayout {
     required this.trackerGroupsFolded,
     required this.trackerEpicViews,
     required this.trackerHiddenTypes,
+    required this.trackerHiddenPeriods,
     required this.todoSent,
     required this.tabMemory,
     required this.place,
@@ -562,6 +571,13 @@ final class WindowLayout {
   /// they closed, the latest first, as the owner chose for the default.
   final Set<String> trackerArchiveByNumber;
 
+  /// The date field each block of a project's tracker stands its rows by
+  /// (task 425), by the block's key ([TrackerShelf.keyOf]) of the project's
+  /// main checkout: the field's key, a key no type has now kept, for its
+  /// field may come back. A block with none stands them by number, the
+  /// Archive by [trackerArchiveByNumber].
+  final Map<String, String> trackerRowOrder;
+
   /// The projects, by their main checkout, whose periodic tasks on pause
   /// stand unfolded under their row «Paused · N» in the block «Periodic»
   /// (task 325): folded unless here, as an epic's closed tasks are
@@ -609,6 +625,13 @@ final class WindowLayout {
   /// checkout (tasks 76 and 125); null among them hides the tasks with no
   /// kind, «Без типа» of the block's filter (task 82).
   final Map<String, Set<TrackerTypeKey?>> trackerHiddenTypes;
+
+  /// The periods each block of a project's tracker hides from its rows by a
+  /// date field (task 425), by the block's key ([TrackerShelf.keyOf]) of the
+  /// project's main checkout, then by the field's key: a key no type has now
+  /// is kept, for its field may come back. The Archive has none
+  /// ([trackerPeriodsOf]).
+  final Map<String, Map<String, Set<TrackerDatePeriod>>> trackerHiddenPeriods;
 
   /// The tasks of each task file taken to a session's console, by the
   /// file's path, each mark at its task's line: the owner's word of
@@ -921,6 +944,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerRowOrder: trackerRowOrder,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
     trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
@@ -929,6 +953,7 @@ final class WindowLayout {
     trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
+    trackerHiddenPeriods: trackerHiddenPeriods,
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
@@ -977,6 +1002,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerRowOrder: trackerRowOrder,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
     trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
@@ -985,6 +1011,7 @@ final class WindowLayout {
     trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
+    trackerHiddenPeriods: trackerHiddenPeriods,
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
@@ -1178,6 +1205,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerRowOrder: trackerRowOrder,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
     trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
@@ -1186,6 +1214,7 @@ final class WindowLayout {
     trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
+    trackerHiddenPeriods: trackerHiddenPeriods,
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
@@ -1227,6 +1256,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerRowOrder: trackerRowOrder,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
     trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
@@ -1235,6 +1265,7 @@ final class WindowLayout {
     trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
+    trackerHiddenPeriods: trackerHiddenPeriods,
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
@@ -1277,6 +1308,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerRowOrder: trackerRowOrder,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
     trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
@@ -1285,6 +1317,7 @@ final class WindowLayout {
     trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
+    trackerHiddenPeriods: trackerHiddenPeriods,
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
@@ -1326,6 +1359,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerRowOrder: trackerRowOrder,
     trackerRoutinePausedShown: trackerRoutinePausedShown,
     trackerRoutineClosedShown: trackerRoutineClosedShown,
     todoFolded: todoFolded,
@@ -1334,6 +1368,7 @@ final class WindowLayout {
     trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
+    trackerHiddenPeriods: trackerHiddenPeriods,
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
@@ -1381,6 +1416,17 @@ final class WindowLayout {
           if (byNumber) project,
         }),
       );
+
+  /// The block of the tracker kept by [block] ([TrackerShelf.keyOf])
+  /// standing its rows by the date field [field], or by number with none
+  /// ([trackerRowOrder], task 425).
+  WindowLayout withTrackerRowOrder(String block, String? field) => copyWith(
+    trackerRowOrder: Map.unmodifiable({
+      for (final MapEntry(:key, :value) in trackerRowOrder.entries)
+        if (key != block) key: value,
+      block: ?field,
+    }),
+  );
 
   /// [project]'s periodic tasks on pause [shown] under their row or folded
   /// ([trackerRoutinePausedShown]).
@@ -2081,13 +2127,55 @@ final class WindowLayout {
     );
   }
 
+  /// The tasks of [block] ([TrackerShelf.keyOf]) whose day of the date
+  /// field [field] falls in [period] [hidden] from the panel or shown
+  /// ([trackerHiddenPeriods], task 425); a field that hides none is
+  /// dropped, and a block with none left.
+  WindowLayout withTrackerPeriodHidden(
+    String block,
+    String field,
+    TrackerDatePeriod period, {
+    required bool hidden,
+  }) {
+    final fields = trackerHiddenPeriods[block] ?? const {};
+    final kept = fields[field] ?? const <TrackerDatePeriod>{};
+    if (hidden == kept.contains(period)) return this;
+    final now = {...kept};
+    if (hidden) {
+      now.add(period);
+    } else {
+      now.remove(period);
+    }
+    final next = <String, Set<TrackerDatePeriod>>{
+      for (final MapEntry(:key, :value) in fields.entries)
+        if (key != field) key: value,
+      if (now.isNotEmpty) field: Set<TrackerDatePeriod>.unmodifiable(now),
+    };
+    return copyWith(
+      trackerHiddenPeriods: Map.unmodifiable({
+        for (final MapEntry(:key, :value) in trackerHiddenPeriods.entries)
+          if (key != block) key: value,
+        if (next.isNotEmpty)
+          block: Map<String, Set<TrackerDatePeriod>>.unmodifiable(next),
+      }),
+    );
+  }
+
   /// The block of the tracker kept by [block] ([TrackerShelf.keyOf]) with
-  /// every kind shown (tasks 82 and 125): the cross of its heading.
+  /// every kind and every period shown (tasks 82, 125 and 425): the cross of
+  /// its heading.
   WindowLayout withTrackerFilterUsual(String block) {
-    if (!trackerHiddenTypes.containsKey(block)) return this;
+    if (!trackerHiddenTypes.containsKey(block) &&
+        !trackerHiddenPeriods.containsKey(block)) {
+      return this;
+    }
     return copyWith(
       trackerHiddenTypes: Map.unmodifiable({
         for (final MapEntry(:key, :value) in trackerHiddenTypes.entries)
+          if (key != block) key: value,
+      }),
+      trackerHiddenPeriods: Map.unmodifiable({
+        for (final MapEntry(:key, :value) in trackerHiddenPeriods.entries)
           if (key != block) key: value,
       }),
     );
@@ -2221,6 +2309,7 @@ final class WindowLayout {
     bool? trackerWaitingOnly,
     Set<String>? trackerAllReleases,
     Set<String>? trackerArchiveByNumber,
+    Map<String, String>? trackerRowOrder,
     Set<String>? trackerRoutinePausedShown,
     Set<String>? trackerRoutineClosedShown,
     Map<String, List<String>>? todoFolded,
@@ -2229,6 +2318,7 @@ final class WindowLayout {
     Map<String, Set<int>>? trackerGroupsFolded,
     Map<String, Map<int, HeldView>>? trackerEpicViews,
     Map<String, Set<TrackerTypeKey?>>? trackerHiddenTypes,
+    Map<String, Map<String, Set<TrackerDatePeriod>>>? trackerHiddenPeriods,
     Map<String, TodoMarks>? todoSent,
     Map<String, TabMemory>? tabMemory,
     String? place,
@@ -2272,6 +2362,7 @@ final class WindowLayout {
       trackerAllReleases: trackerAllReleases ?? this.trackerAllReleases,
       trackerArchiveByNumber:
           trackerArchiveByNumber ?? this.trackerArchiveByNumber,
+      trackerRowOrder: trackerRowOrder ?? this.trackerRowOrder,
       trackerRoutinePausedShown:
           trackerRoutinePausedShown ?? this.trackerRoutinePausedShown,
       trackerRoutineClosedShown:
@@ -2282,6 +2373,7 @@ final class WindowLayout {
       trackerGroupsFolded: trackerGroupsFolded ?? this.trackerGroupsFolded,
       trackerEpicViews: trackerEpicViews ?? this.trackerEpicViews,
       trackerHiddenTypes: trackerHiddenTypes ?? this.trackerHiddenTypes,
+      trackerHiddenPeriods: trackerHiddenPeriods ?? this.trackerHiddenPeriods,
       todoSent: todoSent ?? this.todoSent,
       tabMemory: tabMemory ?? this.tabMemory,
       place: place ?? this.place,
@@ -2331,6 +2423,7 @@ final class WindowLayout {
       'tracker_all_releases': [...trackerAllReleases]..sort(),
     if (trackerArchiveByNumber.isNotEmpty)
       'tracker_archive_by_number': [...trackerArchiveByNumber]..sort(),
+    if (trackerRowOrder.isNotEmpty) 'tracker_row_order': trackerRowOrder,
     if (trackerRoutinePausedShown.isNotEmpty)
       'tracker_routine_paused_shown': [...trackerRoutinePausedShown]..sort(),
     if (trackerRoutineClosedShown.isNotEmpty)
@@ -2361,6 +2454,18 @@ final class WindowLayout {
           project: {
             for (final MapEntry(key: epic, value: view) in epics.entries)
               '$epic': view.name,
+          },
+      },
+    if (trackerHiddenPeriods.isNotEmpty)
+      'tracker_hidden_periods': {
+        for (final MapEntry(key: block, value: fields)
+            in trackerHiddenPeriods.entries)
+          block: {
+            for (final MapEntry(key: field, value: periods) in fields.entries)
+              field: [
+                for (final period in TrackerDatePeriod.values)
+                  if (periods.contains(period)) period.name,
+              ],
           },
       },
     if (trackerHiddenTypes.isNotEmpty)
@@ -2682,6 +2787,13 @@ final class WindowLayout {
         if (value['tracker_archive_by_number'] case final List stored)
           ...stored.whereType<String>(),
       }),
+      // A field's key of no key's shape is not read.
+      trackerRowOrder: Map.unmodifiable({
+        if (value['tracker_row_order'] case final Map stored)
+          for (final MapEntry(key: block, value: field) in stored.entries)
+            if (block is String && field is String && _fieldKey.hasMatch(field))
+              block: field,
+      }),
       trackerRoutinePausedShown: Set.unmodifiable({
         // `tracker_periodic_paused_shown`: kept by a build before task 393.
         if (value['tracker_routine_paused_shown'] ??
@@ -2749,6 +2861,28 @@ final class WindowLayout {
       // A kind of no key's shape is not read; `none` is the tasks with no
       // kind. A key of a type the project has not now is kept, for its type
       // may come back (task 424).
+      // A period of a word this build does not know, or a field's key of
+      // no key's shape, is not read.
+      trackerHiddenPeriods: Map.unmodifiable({
+        if (value['tracker_hidden_periods'] case final Map stored)
+          for (final MapEntry(key: block, value: fields) in stored.entries)
+            if (block is String && fields is Map)
+              if (<String, Set<TrackerDatePeriod>>{
+                    for (final MapEntry(key: field, value: periods)
+                        in fields.entries)
+                      if (field is String &&
+                          _fieldKey.hasMatch(field) &&
+                          periods is List)
+                        if ({
+                              for (final name in periods)
+                                ?TrackerDatePeriod.fromWire(name),
+                            }
+                            case final kept when kept.isNotEmpty)
+                          field: Set<TrackerDatePeriod>.unmodifiable(kept),
+                  }
+                  case final kept when kept.isNotEmpty)
+                block: Map<String, Set<TrackerDatePeriod>>.unmodifiable(kept),
+      }),
       trackerHiddenTypes: Map.unmodifiable({
         if (value['tracker_hidden_types'] case final Map stored)
           for (final MapEntry(key: project, value: types) in stored.entries)
@@ -3266,3 +3400,6 @@ Map<String, FileTabs> _fileTabsFromJson(Object? value) {
 /// task reads one with parameters as none, and opens the page at its top.
 bool isPagePlace(String place) =>
     place.length > 1 && (place.startsWith('?') || place.startsWith('#'));
+
+/// The shape of a key of a type's field (task 425), the helper's.
+final _fieldKey = RegExp(r'^[a-z0-9][a-z0-9-]{0,39}$');

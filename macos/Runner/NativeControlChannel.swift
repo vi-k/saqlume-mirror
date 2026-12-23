@@ -330,6 +330,8 @@ final class NativeControlChannel {
     windowLayout: @escaping () -> String? = { nil },
     rememberWindowLayout: @escaping (String) -> Void = { _ in },
     forgetWindow: @escaping () -> Void = {},
+    helperWithdrawn: @escaping () -> Bool = { false },
+    markHelperWithdrawn: @escaping (Bool) -> Void = { _ in },
     terminalOf: @escaping (pid_t) -> String? = { _ in nil },
     shellChildren: @escaping (pid_t) -> [String]? = { _ in nil },
     shellFolder: @escaping (pid_t) -> String? = { _ in nil },
@@ -394,6 +396,8 @@ final class NativeControlChannel {
     self.windowLayout = windowLayout
     self.rememberWindowLayout = rememberWindowLayout
     self.forgetWindow = forgetWindow
+    self.helperWithdrawn = helperWithdrawn
+    self.markHelperWithdrawn = markHelperWithdrawn
     self.terminalOf = terminalOf
     self.shellChildren = shellChildren
     self.shellFolder = shellFolder
@@ -742,6 +746,12 @@ final class NativeControlChannel {
   private let windowLayout: () -> String?
   private let rememberWindowLayout: (String) -> Void
   private let forgetWindow: () -> Void
+  /// The owner's «Unregister helper», remembered over the window's starts
+  /// (task 430): `SMAppService` answers «not registered» alike for a helper
+  /// never installed and one taken off, and the window registers the first
+  /// on its own and must leave the second off.
+  private let helperWithdrawn: () -> Bool
+  private let markHelperWithdrawn: (Bool) -> Void
   private let terminalOf: (pid_t) -> String?
   private let shellChildren: (pid_t) -> [String]?
   private let shellFolder: (pid_t) -> String?
@@ -828,15 +838,51 @@ final class NativeControlChannel {
     switch call.method {
     case "helperStatus":
       let service = helperService
-      askTheSystem(result) { Self.wireName(service.registrationStatus) }
+      let withdrawn = helperWithdrawn
+      let mark = markHelperWithdrawn
+      askTheSystem(result) {
+        let status = service.registrationStatus
+        // Enabled is the owner's too — Login Items — and ends the mark.
+        if status == .enabled { mark(false) }
+        // Not found as well: a build without the helper over one taken off
+        // would otherwise start the cycle on its own, whose first step takes
+        // the mark away (review of the design of task 430, finding 4).
+        if (status == .notRegistered || status == .notFound) && withdrawn() {
+          return Self.withdrawnName
+        }
+        return Self.wireName(status)
+      }
     case "registerHelper":
       guard allowedToInstall(result) else { return }
       let service = helperService
-      askTheSystem(result) { Self.register(service) }
+      let mark = markHelperWithdrawn
+      askTheSystem(result) {
+        let answer = Self.register(service)
+        if !(answer is FlutterError) { mark(false) }
+        return answer
+      }
     case "unregisterHelper":
+      // The registration cycle's first step and the removal's: neither
+      // keeps the helper off, and the mark goes with them.
       guard allowedToInstall(result) else { return }
       let service = helperService
-      askTheSystem(result) { Self.unregister(service) }
+      let mark = markHelperWithdrawn
+      askTheSystem(result) {
+        let answer = Self.unregister(service)
+        if !(answer is FlutterError) { mark(false) }
+        return answer
+      }
+    case "withdrawHelper":
+      // «Unregister helper»: taken off, and kept off (task 430).
+      guard allowedToInstall(result) else { return }
+      let service = helperService
+      let mark = markHelperWithdrawn
+      askTheSystem(result) {
+        let answer = Self.unregister(service)
+        guard !(answer is FlutterError) else { return answer }
+        mark(true)
+        return Self.withdrawnName
+      }
     case "mainAppLoginStatus":
       let service = mainAppService
       askTheSystem(result) { Self.wireName(service.registrationStatus) }
@@ -1571,6 +1617,7 @@ final class NativeControlChannel {
       // data, and only once the data is gone: a refusal leaves the owner the
       // window they had.
       forgetWindow()
+      markHelperWithdrawn(false)
       return nil
     } catch {
       return FlutterError(
@@ -1605,6 +1652,10 @@ final class NativeControlChannel {
     code: "bad_arguments",
     message: "saqlume received a native control call it could not read.",
     details: nil)
+
+  /// The owner took the helper off: not a state of `SMAppService`, but the
+  /// window's own memory over it (task 430).
+  static let withdrawnName = "withdrawn"
 
   private static func wireName(_ status: SMAppService.Status) -> String {
     switch status {

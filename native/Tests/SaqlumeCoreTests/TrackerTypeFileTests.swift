@@ -288,6 +288,29 @@ final class TrackerTypeFileTests: XCTestCase {
         }
     }
 
+    // Task 425: the comment of a new type says how to declare a field,
+    // with a line to copy and the four kinds; the file still declares none.
+    func testANewTypeFileSaysHowToDeclareAField() throws {
+        for language in AppLanguage.Resolved.allCases {
+            for base in [nil, post] {
+                let text = TrackerTypeFileText.new(
+                    name: "Пост", base: base, sign: nil, colour: nil, language: language)
+                // The hint's comment, not the mark's.
+                let opened = try XCTUnwrap(text.range(of: "<!--\n"))
+                let comment = try XCTUnwrap(text[opened.upperBound...].components(separatedBy: "-->").first)
+                let day = language == .ru ? "### День выхода" : "### Release day"
+                XCTAssertTrue(comment.contains("\(day) {field: day, date, row}"), comment)
+                for kind in ["date", "choice", "choices", "text"] {
+                    XCTAssertTrue(comment.contains(kind), "\(kind): \(comment)")
+                }
+                XCTAssertTrue(comment.contains("owner"), comment)
+                let read = try XCTUnwrap(self.read(text, key: base == nil ? "post" : "digest"))
+                XCTAssertEqual(read.fields, [])
+                XCTAssertEqual(warnings(read), [], "\(language)")
+            }
+        }
+    }
+
     // Over another type: the mark of its key first, the heading alone.
     func testANewTypesFileOverAnotherIsAnAddition() throws {
         let text = TrackerTypeFileText.new(name: "Digest", base: post, sign: nil, colour: nil, language: .en)
@@ -354,5 +377,204 @@ final class TrackerTypeFileTests: XCTestCase {
             TrackerTypeFileText.addingType(key, to: mark + "\n\n# Epic\n## Plan {id: plan}\n", list: list, language: .ru),
             mark + "\n\n# Epic\n## Plan {id: plan}\n\n# Задача {types: feature bug debt post}\n")
         XCTAssertNil(TrackerTypeFileText.addingType(key, to: "# Task <!-- x --> {types: bug}\n", list: list, language: .en))
+    }
+
+    // MARK: - Fields (task 425)
+
+    private func field(
+        _ key: String, _ name: String, _ kind: TrackerTypeField.Kind, options: [(String, String)] = [],
+        row: Bool = false, owner: Bool = false, hint: String = "", line: Int
+    ) -> TrackerTypeField {
+        TrackerTypeField(
+            key: key, name: name, kind: kind,
+            options: options.map { TrackerTypeField.Option(key: $0.0, name: $0.1) }, row: row, owner: owner,
+            hint: hint, line: line)
+    }
+
+    // Each kind reads with its tags, options and hint; the fields' lines are
+    // no part of the intro, as stages are not (task 425).
+    func testAFieldOfEachKindReads() throws {
+        let text = """
+            # Пост {sign: pencil, colour: orange}
+            Задача здесь — один пост.
+
+            ### День выхода {field: day, date, row}
+            День, когда пост выходит в Telegram.
+
+            ### Каналы {field: channels, choices, row}
+            - ru
+            - en
+            - linkedin: LinkedIn
+            Где пост выходит.
+            LinkedIn — раз в неделю.
+
+            ### Выходы {field: links, text, owner}
+            Ссылки через запятую.
+
+            ### Тон {field: tone, choice}
+            - calm: Спокойный
+            - loud: Громкий
+
+            ## Сырьё {id: material}
+            Собери.
+            ## Вышел {id: out, gate}
+            """
+        let read = try XCTUnwrap(self.read(text))
+        XCTAssertEqual(read.intro, "Задача здесь — один пост.")
+        XCTAssertEqual(
+            read.fields,
+            [
+                field("day", "День выхода", .date, row: true, hint: "День, когда пост выходит в Telegram.", line: 4),
+                field(
+                    "channels", "Каналы", .choices, options: [("ru", "ru"), ("en", "en"), ("linkedin", "LinkedIn")],
+                    row: true, hint: "Где пост выходит.\nLinkedIn — раз в неделю.", line: 7),
+                field("links", "Выходы", .text, owner: true, hint: "Ссылки через запятую.", line: 14),
+                field("tone", "Тон", .choice, options: [("calm", "Спокойный"), ("loud", "Громкий")], line: 17),
+            ])
+        XCTAssertEqual(read.fieldDrops, [])
+        XCTAssertEqual(warnings(read), [])
+        XCTAssertEqual(try XCTUnwrap(workflow(read)?.cycles[.task]).stages.map(\.id), ["material", "out"])
+    }
+
+    // A field with no name of its own is named by its key; `drop` takes a
+    // field of the base away and is no field itself (task 425).
+    func testADropAndANamelessFieldRead() throws {
+        let text = """
+            <!-- saqlume-workflow: extends -->
+            # Пост
+            ### {field: day, date}
+            ### Ненужное {field: links, drop}
+            """
+        let read = try XCTUnwrap(self.read(text))
+        XCTAssertEqual(read.fields, [field("day", "day", .date, line: 3)])
+        XCTAssertEqual(read.fieldDrops, [TrackerTypeFieldDrop(key: "links", line: 4)])
+        XCTAssertEqual(read.intro, "")
+        XCTAssertEqual(warnings(read), [])
+    }
+
+    /// The fields and the warnings of a file whose `#` heading stands on
+    /// line 1 and [section] under it from line 2.
+    private func declared(_ section: String, file: StaticString = #filePath, line: UInt = #line)
+        -> (fields: [TrackerTypeField], warnings: [TrackerWorkflowIssue])
+    {
+        let read = self.read("# Пост\n" + section + "\n## Вышел {gate}\n", file: file, line: line)
+        return (read?.fields ?? [], warnings(read))
+    }
+
+    private func issue(_ line: Int, _ message: String) -> TrackerWorkflowIssue {
+        TrackerWorkflowIssue(line: line, message: message)
+    }
+
+    // Each row of the design's table of errors: the line warned of and what
+    // is left of the field (task 425).
+    func testFieldDeclarationErrors() {
+        let skipped = "the field is skipped."
+        // No key.
+        var got = declared("### День {field, date}")
+        XCTAssertEqual(got.fields, [])
+        XCTAssertEqual(got.warnings, [issue(2, "A field needs a key: {field: <key>, …}; " + skipped)])
+        // No field tag, a kind among the tags (review of task 425, finding
+        // 7): a field's section all the same, and no text of the intro.
+        let untagged = read("# Пост\nВступление.\n### День выхода {date, row}\nКогда выходит.\n## Вышел {gate}\n")
+        XCTAssertEqual(untagged?.fields, [])
+        XCTAssertEqual(untagged?.intro, "Вступление.")
+        XCTAssertEqual(warnings(untagged), [issue(3, "A field needs a key: {field: <key>, …}; " + skipped)])
+        // A plain `###` with a tag of no kind stays the intro's text.
+        let plain = read("# Пост\n### Заметки {row}\nТекст.\n## Вышел {gate}\n")
+        XCTAssertEqual(plain?.intro, "### Заметки {row}\nТекст.")
+        XCTAssertEqual(warnings(plain), [])
+        // A key off the rule.
+        got = declared("### День {field: Day!, date}")
+        XCTAssertEqual(got.fields, [])
+        XCTAssertEqual(
+            got.warnings,
+            [
+                issue(
+                    2,
+                    "\"Day!\" is not a field key: 1 to 40 characters of a-z, 0-9 and -, starting with a letter or a digit; "
+                        + skipped)
+            ])
+        // A key twice in the file: the second goes.
+        got = declared("### День {field: day, date}\n### Ещё день {field: day, text}")
+        XCTAssertEqual(got.fields, [field("day", "День", .date, line: 2)])
+        XCTAssertEqual(got.warnings, [issue(3, "The field day is declared twice in the file; the second is skipped.")])
+        // No kind.
+        got = declared("### День {field: day, row}")
+        XCTAssertEqual(got.fields, [])
+        XCTAssertEqual(got.warnings, [issue(2, "A field needs one kind: date, choice, choices or text; " + skipped)])
+        // Two kinds.
+        got = declared("### День {field: day, date, text}")
+        XCTAssertEqual(got.fields, [])
+        XCTAssertEqual(got.warnings, [issue(2, "A field takes one kind, not date and text; " + skipped)])
+        // A kind there is none of: an unknown tag, and so no kind.
+        got = declared("### День {field: day, number}")
+        XCTAssertEqual(got.fields, [])
+        XCTAssertEqual(
+            got.warnings,
+            [
+                issue(2, "Unknown tag \"number\" is ignored."),
+                issue(2, "A field needs one kind: date, choice, choices or text; " + skipped),
+            ])
+        // A choice with no option.
+        got = declared("### Тон {field: tone, choice}\nБез вариантов.")
+        XCTAssertEqual(got.fields, [])
+        XCTAssertEqual(
+            got.warnings, [issue(2, "A choice field needs an option, a line \"- <key>: <name>\"; " + skipped)])
+        // An option off the key rule: its line is the hint's.
+        got = declared("### Каналы {field: channels, choices}\n- ru\n- Телеграм")
+        XCTAssertEqual(got.fields, [field("channels", "Каналы", .choices, options: [("ru", "ru")], hint: "- Телеграм", line: 2)])
+        XCTAssertEqual(
+            got.warnings,
+            [
+                issue(
+                    4,
+                    "\"Телеграм\" is not an option key: 1 to 40 characters of a-z, 0-9 and -, starting with a letter or a digit; the line is read as the hint."
+                )
+            ])
+        // An option twice: the second goes.
+        got = declared("### Каналы {field: channels, choices}\n- ru\n- ru: Русский")
+        XCTAssertEqual(got.fields, [field("channels", "Каналы", .choices, options: [("ru", "ru")], line: 2)])
+        XCTAssertEqual(got.warnings, [issue(4, "The option ru is given twice; the second is skipped.")])
+        // 41 options: the 41st goes, warned of once.
+        let many = (1...42).map { "- o\($0)" }.joined(separator: "\n")
+        got = declared("### Много {field: many, choice}\n" + many)
+        XCTAssertEqual(got.fields.first?.options.map(\.key), (1...40).map { "o\($0)" })
+        XCTAssertEqual(got.fields.first?.hint, "")
+        XCTAssertEqual(got.warnings, [issue(43, "A field takes at most 40 options; the rest are skipped.")])
+        // A name of 61 characters.
+        let long = String(repeating: "д", count: 61)
+        got = declared("### \(long) {field: day, date}")
+        XCTAssertEqual(got.fields, [])
+        XCTAssertEqual(got.warnings, [issue(2, "A field name is longer than 60 characters; " + skipped)])
+        // A name of 60 is a name.
+        let sixty = String(repeating: "д", count: 60)
+        XCTAssertEqual(declared("### \(sixty) {field: day, date}").fields, [field("day", sixty, .date, line: 2)])
+        // An unknown tag does nothing; the field stands.
+        got = declared("### День {field: day, date, wide}")
+        XCTAssertEqual(got.fields, [field("day", "День", .date, line: 2)])
+        XCTAssertEqual(got.warnings, [issue(2, "Unknown tag \"wide\" is ignored.")])
+        // A heading with `field` and `type` both is a field, and `type` is a
+        // tag it does not know.
+        got = declared("### День {field: day, date, type: bug}")
+        XCTAssertEqual(got.fields, [field("day", "День", .date, line: 2)])
+        XCTAssertEqual(got.warnings, [issue(2, "Unknown tag \"type\" is ignored.")])
+    }
+
+    // A plain `###` ends a field, as it ends a type section: what follows is
+    // the intro again (task 425).
+    func testAPlainHeadingClosesAField() throws {
+        let text = """
+            # Пост
+            Вступление.
+            ### День {field: day, date}
+            Подсказка.
+            ### Заметки
+            Снова вступление.
+            ## Вышел {gate}
+            """
+        let read = try XCTUnwrap(self.read(text))
+        XCTAssertEqual(read.intro, "Вступление.\n### Заметки\nСнова вступление.")
+        XCTAssertEqual(read.fields, [field("day", "День", .date, hint: "Подсказка.", line: 3)])
+        XCTAssertEqual(warnings(read), [])
     }
 }

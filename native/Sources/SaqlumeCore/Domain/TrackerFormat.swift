@@ -280,6 +280,44 @@ struct TrackerDocument: Equatable, Sendable {
     /// теги», task 30 of the tracker, 2026-11-30).
     var tags: [String] { TrackerFormat.tags(nonEmpty("tags") ?? "") }
 
+    /// The values of the task's fields (task 425), each header line
+    /// `field.<key>: <value>` by its key, as written: of two lines of one key
+    /// the first, an empty one none. Which of them the task's type declares,
+    /// and whether a value suits it, the header does not say.
+    var fields: [String: String] {
+        let prefix = TrackerTypeField.headerPrefix
+        var out: [String: String] = [:]
+        var seen: Set<String> = []
+        for line in header where line.key.hasPrefix(prefix) {
+            let key = String(line.key.dropFirst(prefix.count))
+            guard !key.isEmpty, seen.insert(key).inserted, !line.value.isEmpty else { continue }
+            out[key] = line.value
+        }
+        return out
+    }
+
+    /// Sets the field [key] to [value], a value `TrackerTypeField.normalized`
+    /// stored, on one line: the first line of the key takes it and the others
+    /// of the key go (a header written by hand may have two); a new key goes
+    /// after the fields there are, or last. Nil or empty takes every line of
+    /// the key away.
+    mutating func setField(_ key: String, _ value: String?) {
+        let prefix = TrackerTypeField.headerPrefix
+        let name = prefix + key
+        let text = TrackerFormat.singleLine(value ?? "")
+        guard !text.isEmpty else {
+            header.removeAll { $0.key == name }
+            return
+        }
+        if let first = header.firstIndex(where: { $0.key == name }) {
+            header[first].value = text
+            header = header.enumerated().compactMap { $0.offset == first || $0.element.key != name ? $0.element : nil }
+        } else {
+            let after = header.lastIndex { $0.key.hasPrefix(prefix) }.map { $0 + 1 } ?? header.endIndex
+            header.insert(TrackerHeaderField(key: name, value: text), at: after)
+        }
+    }
+
     /// The task's type, from the header's `type`; nil when there is none or
     /// the value is off the key rule (`TrackerTypeKey`). Such a value stays
     /// in the header as written.

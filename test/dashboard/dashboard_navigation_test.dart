@@ -270,9 +270,7 @@ void main() {
     );
 
     final words =
-        host.calls
-                .lastWhere((call) => call.method == 'setMenuWords')
-                .arguments
+        host.calls.lastWhere((call) => call.method == 'setMenuWords').arguments
             as Map<Object?, Object?>;
     expect(words['viewWorld'], 'Мир');
   });
@@ -360,6 +358,50 @@ void main() {
     expect(
       host.calls.map((call) => call.method),
       contains('showLoginItemsSettings'),
+    );
+  });
+
+  /// Taken off by the owner, and kept off: said as it is, with the press
+  /// that brings it back, and not as a wait (task 430).
+  testWidgets('says the helper is taken off, with the press that registers', (
+    tester,
+  ) async {
+    host.reply('helperStatus', 'withdrawn');
+    helper.acceptsConnections = false;
+
+    await open(tester);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'The helper is unregistered: saqlume measures nothing and hears '
+        'nothing from the agents.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Waiting for the saqlume helper to answer.'),
+      findsNothing,
+    );
+    final press = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, 'Register helper'),
+    );
+    expect(press.onPressed, isNotNull);
+  });
+
+  /// The ordinary wait is still said, once the registration says the helper
+  /// is not taken off.
+  testWidgets('waits for a helper that is registered', (tester) async {
+    helper.acceptsConnections = false;
+
+    await open(tester);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Waiting for the saqlume helper to answer.'),
+      findsOneWidget,
     );
   });
 

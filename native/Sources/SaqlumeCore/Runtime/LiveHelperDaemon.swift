@@ -319,6 +319,10 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// no reviewer of the machine's.
     let reviewCommands: (any ReviewCommandPort)?
 
+    /// Who asks the programs for their logins' limits (task 385): nil, the
+    /// machine's `LimitsProbe`. Named here so a case starts neither.
+    let limitsProbe: (any LimitsAsking)?
+
     /// Whether the window starts commands as itself: the Mac's does, Linux's
     /// does not (task 111). Named here so a case of the run routes checks
     /// the same on both.
@@ -483,6 +487,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         slowCycleThreshold: Duration = UnixSocketServer.defaultSlowRouteThreshold,
         helperStallThreshold: TimeInterval = LiveHelperDaemon.longestTurnNotWorthTelling,
         reviewCommands: (any ReviewCommandPort)? = nil,
+        limitsProbe: (any LimitsAsking)? = nil,
         windowStartsRuns: Bool = !LiveHelperDaemon.isLinux,
         ownerChoosesCaptures: Bool = LiveHelperDaemon.isLinux
     ) {
@@ -551,6 +556,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.slowCycleThreshold = slowCycleThreshold
         self.helperStallThreshold = helperStallThreshold
         self.reviewCommands = reviewCommands
+        self.limitsProbe = limitsProbe
         self.windowStartsRuns = windowStartsRuns
         self.ownerChoosesCaptures = ownerChoosesCaptures
     }
@@ -846,6 +852,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// Read from its file when the paths are known and written back by the
     /// cycle after a change. See `takeCodexTokenCounts(of:)`.
     var codexRateLimitBook = CodexRateLimitBook()
+
+    /// Made on first use by `limitsProbe()`.
+    var madeLimitsProbe: (any LimitsAsking)?
     /// How full each codex thread's context is, as its file last said, by
     /// the thread's id in lower case: the threads of the last cycle's codex
     /// rows. Not kept on disk: the file says it again at the first cycle

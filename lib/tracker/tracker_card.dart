@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/model/agent_session.dart' show AgentVendor;
@@ -233,6 +234,72 @@ class TrackerTaskCard extends StatelessWidget {
     );
   }
 
+  /// Every field of the task's type with a value (task 425), a line each,
+  /// «Name · value», in the order the type declares them, under its tags;
+  /// a value that does not do as written, after a warning, and why. None
+  /// when none has a value.
+  Widget? _fields(
+    BuildContext context,
+    AppLocalizations words,
+    TextStyle? body,
+  ) {
+    final shown = trackerFieldsWithValues(workflow, item.type, item.fields);
+    if (shown.isEmpty) return null;
+    final quiet = cardQuietColour(Theme.of(context));
+    final today = clock.now();
+    return Column(
+      key: const ValueKey('tracker-card-fields'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (:field, :reading) in shown)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text.rich(
+              key: ValueKey('tracker-card-field-${field.key}'),
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: '${field.name} · ',
+                    style: TextStyle(color: quiet),
+                  ),
+                  if (reading is TrackerFieldBad) ...[
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 3),
+                        child: AgentMark(
+                          AgentSign.warning,
+                          size: (body?.fontSize ?? 12) - 1,
+                          color: quiet,
+                        ),
+                      ),
+                    ),
+                    TextSpan(
+                      text: '${reading.raw}  ',
+                      style: TextStyle(color: quiet),
+                    ),
+                    TextSpan(
+                      text: words.trackerFieldProblem(reading.problem),
+                      style: TextStyle(color: quiet.withValues(alpha: 0.8)),
+                    ),
+                  ] else
+                    TextSpan(
+                      text: trackerFieldShown(
+                        field,
+                        reading,
+                        locale: words.localeName,
+                        today: today,
+                      ),
+                    ),
+                ],
+              ),
+              style: body,
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _build(BuildContext context, ThemeData outer) {
     final theme = Theme.of(context);
     final words = AppLocalizations.of(context)!;
@@ -301,6 +368,7 @@ class TrackerTaskCard extends StatelessWidget {
             keyOf: (tag) => ValueKey('tracker-card-tag-$tag'),
           ),
         ],
+        ?_fields(context, words, body),
         const SizedBox(height: 6),
         if (status != null || holder != null) ...[
           Row(
