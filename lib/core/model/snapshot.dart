@@ -281,6 +281,7 @@ class Snapshot {
     this.deviceLeases = const {},
     this.deviceLeaseJournal = const [],
     this.trackers = const {},
+    this.taskChanges = const {},
     this.movedRoutines = const {},
     this.trackerWorkflowMark = 0,
     this.liveSessions,
@@ -369,6 +370,12 @@ class Snapshot {
   /// The revision of each project tracker the helper reads, by the main
   /// checkout's path. Empty from a helper that predates the tracker.
   final Map<String, int> trackers;
+
+  /// How many times a task's work was parted since the helper began — taken,
+  /// sent to review, returned, closed — by the project's main checkout: a
+  /// tab of a task's changes asks again when it moves (task 452). Empty from
+  /// a helper that keeps no changes.
+  final Map<String, int> taskChanges;
 
   /// The routines of a number the helper moved apart from the tasks (task
   /// 426), by project and number: their keys. The window moves its tabs and
@@ -508,6 +515,17 @@ class Snapshot {
           'revision': final int revision,
         })
           project: revision,
+    }),
+    taskChanges: Map.unmodifiable({
+      for (final item in switch (json['trackers']) {
+        final List<Object?> list => list,
+        _ => const <Object?>[],
+      })
+        if (item case {
+          'project': final String project,
+          'changes': final int changes,
+        })
+          project: changes,
     }),
     movedRoutines: Map.unmodifiable({
       for (final item in switch (json['trackers']) {

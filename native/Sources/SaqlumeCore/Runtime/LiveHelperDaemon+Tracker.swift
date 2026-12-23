@@ -29,6 +29,8 @@ struct TrackerState {
     /// The sessions that wait for a review of theirs, as the desk last named
     /// them, for the snapshot.
     var reviewHolders: Set<String> = []
+    /// The changes of the tasks at work (task 452).
+    var changes = TaskChangesState()
     /// What the snapshot says of the periodic tasks, as the desk last
     /// summed them up.
     var routineSummary: [RoutineSummary] = []
@@ -1878,6 +1880,9 @@ extension LiveHelperDaemon {
             throw error
         }
         let (index, revision, archived) = applied
+        // Before the holder hears of it and goes on (task 452).
+        await keepChanges(
+            Self.changeSteps(before: before, after: index, change: change), before: before, after: index, desk: desk)
         forgetAnswersDue(before: before, after: index)
         // Taken back, the words want no answer (task 447).
         if case let .deleteEntry(number, _, _, _) = change, let item = index.item(number),
@@ -3027,7 +3032,8 @@ extension LiveHelperDaemon {
                     project: project, revision: trackerState.revisions[project],
                     movedRoutines: moved[project].map { routines in
                         Dictionary(uniqueKeysWithValues: routines.map { (String($0.key), $0.value.value) })
-                    })
+                    },
+                    changes: trackerState.changes.marks[project])
             }
     }
 
@@ -3049,6 +3055,7 @@ extension LiveHelperDaemon {
         await noteRoutineChange(project: project)
         await noteReviewChange(project: project)
         await sweepBriefCopies(project: project)
+        await sweepChanges(project: project)
     }
 
     /// Stops every watch, which nothing else frees, and every feed.

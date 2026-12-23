@@ -70,7 +70,7 @@ extension LiveHelperDaemon {
         _ target: TrackerTarget, status: TrackerStatus, slug: String?, quote: String? = nil,
         waits: [Int] = [], reason: String? = nil, advice: TrackerStageAdvice? = nil,
         outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, composition: [Int]? = nil,
-        context: RequestContext
+        copy: TrackerCopyNaming = .unasked, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = try Self.numbered(target)
         let agent = try await trackerAgent(context)
@@ -82,6 +82,10 @@ extension LiveHelperDaemon {
         // the session, typed into its console (task 187).
         // open with a quote is always that: once back, a repeat is refused,
         // not taken for a letting go (the codex review of task 187).
+        let named = try await namedCopy(copy.folder, project: place.index.project)
+        if status == .review, copy.asked, Self.isWork(place.index.item(number), stage: nil, in: workflow) {
+            try await checkCopyIsKnown(number, place: place)
+        }
         var undefer = false
         if status == .open, case .task = target, quote != nil || place.index.item(number)?.status == .deferred {
             undefer = true
@@ -97,7 +101,7 @@ extension LiveHelperDaemon {
                     number: number, by: agent, status: status, slug: slug, expecting: held, workflow: workflow,
                     quote: quote, waits: waits, reason: reason, advice: advice, outcome: outcome,
                     files: files, composition: composition),
-            number: number, place: place, by: agent, answering: agent
+            number: number, place: place, by: agent, answering: agent, copy: named
         )
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
@@ -110,6 +114,7 @@ extension LiveHelperDaemon {
         } else {
             payload["folder"] = .string(written.folder)
         }
+        if status == .working, let root = written.copy { payload["working_copy"] = .string(root) }
         // Taken: how many of the owner's entries no session has read, to be
         // read with describe_tracker, which marks them read and new.
         let unread = status == .working ? Self.ownerUnread(written.doc) : 0
@@ -185,7 +190,8 @@ extension LiveHelperDaemon {
     /// answer says where the item stands now and the stage's text.
     func setStage(
         _ target: TrackerTarget, stage: String, skip: String?, rework: Bool = false,
-        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, context: RequestContext
+        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, copy: TrackerCopyNaming = .unasked,
+        context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = try Self.numbered(target)
         let agent = try await trackerAgent(context)
@@ -193,11 +199,15 @@ extension LiveHelperDaemon {
         try Self.check(target, in: place.index)
         let held = try await heldElsewhere(number, by: agent, place: place)
         let workflow = trackerWorkflow(project: place.index.project)
+        let named = try await namedCopy(copy.folder, project: place.index.project)
+        if named == nil, copy.asked, Self.isWork(place.index.item(number), stage: stage, in: workflow) {
+            try await checkCopyIsKnown(number, place: place)
+        }
         let written = try await agentWrite(
             .agentStage(
                 number: number, by: agent, stage: stage, skip: skip, workflow: workflow, expecting: held,
                 rework: rework, outcome: outcome, files: files),
-            number: number, place: place, by: agent
+            number: number, place: place, by: agent, copy: named
         )
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
@@ -316,7 +326,8 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .startReview(
                 number: number, by: agent, start: start, workflow: workflow, language: briefLanguage, expecting: held),
-            number: number, place: place, by: agent)
+            number: number, place: place, by: agent,
+            copy: await reviewedCopy(number, folder: folder, index: place.index))
         guard let run = written.doc.reviewRun else { throw TrackerRefusal.writeFailed("no review was begun") }
         // Its program starts now, not at the revision's echo.
         await noteReviewChange(project: place.index.project)
@@ -1252,7 +1263,7 @@ extension LiveHelperDaemon {
         }
         guard let own else { throw TrackerRefusal.noTracker }
         let (desk, index) = try await readAgentTrackerDesk(own, missing: .noTracker)
-        return AgentTrackerPlace(desk: desk, index: index, own: own)
+        return AgentTrackerPlace(desk: desk, index: index, own: own, folder: folder?.path)
     }
 
     /// The desk of `project` read anew; `missing` when it has no tracker.
@@ -1295,7 +1306,8 @@ extension LiveHelperDaemon {
     /// told.
     private func agentWrite(
         _ change: TrackerChange, number: Int?, routine: RoutineKey? = nil, place: AgentTrackerPlace,
-        by agent: TrackerAgent, answering: TrackerAgent? = nil, standing: ((_ before: TrackerIndex, _ after: TrackerIndex) -> Void)? = nil
+        by agent: TrackerAgent, answering: TrackerAgent? = nil, copy: String? = nil,
+        standing: ((_ before: TrackerIndex, _ after: TrackerIndex) -> Void)? = nil
     ) async throws -> TrackerAgentWrite {
         await trackerState.beforeAgentWrite?()
         let (outcome, events, before, after) = await place.desk.attemptingForAgent(
@@ -1312,6 +1324,11 @@ extension LiveHelperDaemon {
             throw error
         }
         var answered = written
+        // The copies as they are, before the session goes on (task 452).
+        let copies = await keepChanges(
+            Self.changeSteps(before: before, after: written.index, change: change, doc: written.doc), before: before,
+            after: written.index, desk: place.desk, named: copy, caller: (agent.holder, place.folder))
+        answered.copy = number.flatMap { copies[$0] }
         // The caller by the id it called with, or by the other one a
         // `/clear` handed on to while the change was on its way: the event
         // names the holder the desk knew then (task 173, codex review,
@@ -1590,6 +1607,17 @@ struct AgentTrackerPlace {
     /// Where the session works when the desk is another project's (task
     /// 93): its project, or its folder outside any; nil for its own.
     var from: String? = nil
+    /// The folder the session stands in.
+    var folder: String? = nil
+}
+
+/// The working copy a session names for a task (task 452), and whether its
+/// server of MCP showed it the field: one started before is not asked.
+struct TrackerCopyNaming: Equatable, Sendable {
+    var folder: String?
+    var asked: Bool
+
+    static let unasked = TrackerCopyNaming(folder: nil, asked: false)
 }
 
 /// A session's change as the desk made it, and the item it was about as its
@@ -1613,6 +1641,8 @@ struct TrackerAgentWrite: Sendable {
     var answer: TrackerStageEvent? = nil
     /// The brief the change gave (`TrackerDesk.lastBrief`, task 388).
     var brief: TrackerBriefIssued? = nil
+    /// The working copy the task's work is taken to be in (task 452).
+    var copy: String? = nil
 }
 
 extension TrackerDesk {

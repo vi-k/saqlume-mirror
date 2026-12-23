@@ -989,16 +989,16 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       final grid = _grid;
       final layout = grid?.mdLayout;
       if (grid == null || layout == null) return;
-      final place = layout.placeOf(range.start);
-      if (place == null) return;
+      final places = layout.placesOf(range.start, range.end);
+      if (places == null) return;
+      final (first: place, :last) = places;
       final line = layout.line(place.line);
       if (!layout.sideways(line.node)) return;
       // All the lines it takes: in a wrapped cell a match goes over to the
       // next one.
-      final last = layout.placeOf(math.max(range.start, range.end - 1));
       var from = line.columns[place.unit];
       var to = _columnAfter(line, place.unit);
-      for (var at = place.line; at <= (last?.line ?? place.line); at++) {
+      for (var at = place.line; at <= last.line; at++) {
         final line = layout.line(at);
         for (final (unit, source) in line.sources.indexed) {
           if (source < range.start || source >= range.end) continue;
@@ -3601,7 +3601,8 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// Whether [covered] moved with [foundShown] there since the last layout.
   var _coverMoved = false;
 
-  /// Brings the line of [source] into sight at the next layout: left where
+  /// Brings the line of [source] into sight at the next layout, and the
+  /// lines after it up to [end] where they fit the view: left where
   /// it is when it is in sight, else a third down the view, or under what
   /// is [covered] ([_revealedFrom]); the lines above counted first
   /// ([MdLayout.reachSource]). Out of sight too where what is [covered]
@@ -3645,6 +3646,20 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     return from < cover.right && to > cover.left;
   }
 
+  /// How far down the text the last line of source offsets [start] up to
+  /// [end] ends, their first line [top] points down it: a match goes over to
+  /// the next line, and one that began on the view's last line was left with
+  /// its rest under it (the first review of task 445, finding 3). The first
+  /// line's own end where they are taller than the view.
+  double _bottomOf(MdLayout layout, int start, int? end, double top) {
+    final first = top + cellSize.height;
+    if (end == null || end <= start || !layout.countedAt(end - 1)) return first;
+    final last = layout.placesOf(start, end)?.last;
+    if (last == null) return first;
+    final bottom = (last.line + 1) * cellSize.height;
+    return bottom - top > size.height ? first : math.max(first, bottom);
+  }
+
   /// Where the view's top stands, up to [most], to bring the line [top]
   /// points down the text, of source offsets [start] up to [end], into
   /// sight ([reveal]): the line a third down the view; just under what is
@@ -3660,7 +3675,8 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     double top,
     double most,
   ) {
-    final third = (top - size.height / 3).clamp(0.0, most);
+    final whole = _bottomOf(layout, start, end, top) - size.height;
+    final third = math.max(top - size.height / 3, whole).clamp(0.0, most);
     final cover = covered;
     if (cover == null || !_hides(layout, start, end, top - third)) return third;
     final under = math.max(
@@ -4000,7 +4016,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       final top = layout.lineNear(source) * cellSize.height;
       final seen = _offset.pixels;
       if (top < seen ||
-          top + cellSize.height > seen + size.height ||
+          _bottomOf(layout, source, end, top) > seen + size.height ||
           _hides(layout, source, end, top - seen)) {
         final target = _revealedFrom(layout, source, end, top, most);
         if (target != _offset.pixels) _broughtMoved = true;

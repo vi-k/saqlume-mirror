@@ -7,8 +7,11 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/console/console_link.dart';
+import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_fold.dart';
@@ -21,7 +24,12 @@ import 'package:saqlume/panel/lazy_tail.dart';
 import 'package:saqlume/project/commit_pulls.dart';
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_model.dart';
 
+import '../support/fake_helper.dart';
+import '../support/hand_ticker.dart';
+import '../support/snapshot_fixtures.dart';
 import '../support/todo_io.dart';
 
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
@@ -182,6 +190,7 @@ void main() {
     bool changes = false,
     ConsoleLinks? links,
     CommitPulls? pulls,
+    TrackerBook? tracker,
   }) async {
     opened = [];
     pages = [];
@@ -212,6 +221,7 @@ void main() {
                         onHover: showCard,
                         onOpenInEditor: editor ? opened.add : null,
                         links: links,
+                        tracker: tracker,
                       )
                     else
                       GitBlock(
@@ -491,6 +501,108 @@ void main() {
     expect(rowTexts(tester, 'changes-path-docs/'), ['?', 'docs/']);
     // The Git block's own rows are not here.
     expect(find.byKey(const ValueKey('git-branch')), findsNothing);
+  });
+
+  // Task 452: the tasks the console's session holds, first, whatever its
+  // folder has uncommitted; an epic it leads has no changes of its own.
+  blockTest("the changes of the task the console's session holds head the "
+      'block', (tester) async {
+    Map<String, Object?> item(int number, {bool epic = false}) => {
+      'number': number,
+      'folder': '$number-task',
+      'is_epic': epic,
+      'epic': null,
+      'title': 'Task $number',
+      'status': epic ? null : 'working',
+      'order': 1024,
+      'created': '2026-12-01T10:00:00+05:00',
+      'closed': null,
+      'entries': 0,
+      'images': 0,
+      'header_broken': false,
+      'duplicate': false,
+    };
+    final helper = FakeHelper()
+      ..reply('tracker_list', {
+        'project': project,
+        'exists': true,
+        'revision': 1,
+        'items': [item(22), item(23, epic: true)],
+        'aliases': <String, Object?>{},
+        'notes': null,
+      });
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => DateTime.parse(fixedCapturedAt),
+      ticker: noTicker,
+    );
+    addTearDown(controller.dispose);
+    final tracker = TrackerBook(controller);
+    addTearDown(tracker.dispose);
+    await tester.runAsync(() async {
+      await controller.start();
+      await tracker.watch(project);
+      await pumpEventQueue();
+    });
+    final asked = <(String, int, ChangesNear?)>[];
+    var held = [
+      for (final number in [23, 22])
+        trackerTabPath(project, TrackerNumber(number)),
+    ];
+    final links =
+        ConsoleLinks(
+            opener: _NoOpener(),
+            home: home,
+            hostNames: const {},
+            note: (_) {},
+            beep: () {},
+          )
+          ..openFiles = () {
+            return (
+              files: const [],
+              shown: null,
+              fleeting: const {},
+              held: held,
+            );
+          }
+          ..taskChanges = (project, number, {at}) =>
+              asked.add((project, number, at));
+    final row = find.byKey(const ValueKey('changes-task-22'));
+
+    // Its folder has nothing uncommitted: said under the row.
+    book.showProject(project, folder: project);
+    await pumpBlock(tester, changes: true, links: links, tracker: tracker);
+    expect(rowTexts(tester, 'changes-task-22'), ['Changes of #22']);
+    expect(find.byKey(const ValueKey('changes-task-23')), findsNothing);
+    expect(find.text('No changes'), findsOneWidget);
+    expect(
+      tester.getTopLeft(row).dy,
+      lessThan(tester.getTopLeft(find.text('No changes')).dy),
+    );
+    await tester.tap(row);
+    expect(asked, [(project, 22, null)]);
+
+    // Above the files, and none of their count.
+    book.showProject(project, folder: near);
+    await pumpBlock(tester, changes: true, links: links, tracker: tracker);
+    expect(countOf(tester), '5');
+    expect(
+      tester.getTopLeft(row).dy,
+      lessThan(
+        tester
+            .getTopLeft(find.byKey(const ValueKey('changes-path-lib/a.dart')))
+            .dy,
+      ),
+    );
+
+    // Let go by the session.
+    held = const [];
+    links.tellOpenFiles();
+    await tester.pump();
+    expect(row, findsNothing);
   });
 
   blockTest('a press on a path opens it in the editor; a deleted one '

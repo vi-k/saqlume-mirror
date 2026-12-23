@@ -121,7 +121,12 @@ void main() {
     final readme = '$project/README.md';
     final view = '$project/lib/panel/view.dart';
     final task = trackerTabPath(project, TrackerNumber(22));
-    open = (files: [view, readme, task], shown: readme, fleeting: {view});
+    open = (
+      files: [view, readme, task],
+      shown: readme,
+      fleeting: {view},
+      held: const [],
+    );
     await pump(tester);
 
     expect(
@@ -141,7 +146,12 @@ void main() {
     expect(rowOf(tester, view).secondMark, isA<Icon>());
 
     // A tab fleeting no more, told by the centre.
-    open = (files: [view, readme, task], shown: readme, fleeting: const {});
+    open = (
+      files: [view, readme, task],
+      shown: readme,
+      fleeting: const {},
+      held: const [],
+    );
     links.tellOpenFiles();
     await tester.pump();
     expect(rowOf(tester, view).slanted, isFalse);
@@ -157,6 +167,7 @@ void main() {
       files: [task, inEpic, epic, routine],
       shown: task,
       fleeting: const {},
+      held: const [],
     );
     await pump(tester);
 
@@ -171,10 +182,29 @@ void main() {
     }
   });
 
+  testWidgets("a task's changes are named by its number and wear their own "
+      'sign', (tester) async {
+    final changes = trackerChangesTabPath(project, 22);
+    open = (
+      files: [changes],
+      shown: changes,
+      fleeting: const {},
+      held: const [],
+    );
+    await pump(tester);
+    expect(rowOf(tester, changes).label, 'Changes #22');
+    expect(find.byIcon(Icons.difference_outlined), findsOneWidget);
+  });
+
   testWidgets('a press shows the tab, the cross closes it', (tester) async {
     final readme = '$project/README.md';
     final guide = '$project/guide.md';
-    open = (files: [readme, guide], shown: readme, fleeting: const {});
+    open = (
+      files: [readme, guide],
+      shown: readme,
+      fleeting: const {},
+      held: const [],
+    );
     await pump(tester);
 
     await tester.tap(find.text('guide.md'));
@@ -193,7 +223,12 @@ void main() {
   testWidgets('a task the session holds has a cross', (tester) async {
     final readme = '$project/README.md';
     final task = trackerTabPath(project, TrackerNumber(22));
-    open = (files: [task, readme], shown: readme, fleeting: const {});
+    open = (
+      files: [task, readme],
+      shown: readme,
+      fleeting: const {},
+      held: const [],
+    );
     await pump(tester);
 
     expect(find.byKey(ValueKey('open-file-close:$readme')), findsOneWidget);
@@ -276,7 +311,12 @@ void main() {
     final task = trackerTabPath(project, TrackerNumber(22));
     final live = trackerTabPath(project, TrackerNumber(23));
     final gone = trackerTabPath(project, TrackerNumber(7));
-    open = (files: [task, live, gone], shown: task, fleeting: const {});
+    open = (
+      files: [task, live, gone],
+      shown: task,
+      fleeting: const {},
+      held: const [],
+    );
     await pump(tester, tracker: tracker);
     await tester.runAsync(pumpEventQueue);
     await tester.pumpAndSettle();
@@ -297,7 +337,7 @@ void main() {
   });
 
   testWidgets('no file open, and no console in the centre', (tester) async {
-    open = (files: const [], shown: null, fleeting: const {});
+    open = (files: const [], shown: null, fleeting: const {}, held: const []);
     await pump(tester);
     expect(find.text('No file is open'), findsOneWidget);
 
@@ -313,7 +353,12 @@ void main() {
   ) async {
     final view = '$project/lib/panel/view.dart';
     final task = trackerTabPath(project, TrackerNumber(22));
-    open = (files: [view, task], shown: view, fleeting: const {});
+    open = (
+      files: [view, task],
+      shown: view,
+      fleeting: const {},
+      held: const [],
+    );
     final pasted = <String>[];
     await pump(
       tester,

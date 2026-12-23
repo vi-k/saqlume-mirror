@@ -95,7 +95,12 @@ void _cutByDictionary(
 
 final _signs = {...r'/\-_.,:;=&?|@#+~–—'.runes};
 
-bool _isDigit(int rune) => rune >= 0x30 && rune <= 0x39;
+/// A digit of any writing: a date in Arabic digits stays whole as one in
+/// ours does. None but ours stands before the Arabic ones.
+bool _isDigit(int rune) => rune < 0x0660
+    ? rune >= 0x30 && rune <= 0x39
+    : _digit.hasMatch(String.fromCharCode(rune));
+final _digit = RegExp(r'\p{Nd}', unicode: true);
 
 /// Every character past ASCII but the marks of punctuation is taken for a
 /// letter: only [_signs] are cut after.

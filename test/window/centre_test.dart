@@ -9,6 +9,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/app_dialog.dart';
 import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/changes/task_changes.dart';
+import 'package:saqlume/changes/task_changes_book.dart';
+import 'package:saqlume/changes/task_changes_view.dart';
 import 'package:saqlume/console/chosen_ways.dart' show chosenWays;
 import 'package:saqlume/console/console_launch.dart';
 import 'package:saqlume/console/console_link.dart';
@@ -74,7 +77,7 @@ import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
 import '../support/prepare_preset_images.dart';
 import '../support/snapshot_fixtures.dart';
-
+import '../support/task_changes_fakes.dart';
 import '../support/todo_io.dart';
 import '../support/tracker_sessions_fakes.dart';
 import '../support/window_consoles.dart';
@@ -2778,6 +2781,68 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tracker-tab-mode')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('tracker-tab-mode-auto')), findsOne);
+    });
+
+    testWidgets('what a task changed stands in a tab of its own, once, on '
+        'the part asked for, and its book goes with the tab', (tester) async {
+      const project = '/Users/owner/dev/app';
+      const job = 'job:975e0f1b';
+      helper
+        ..reply('describe_task_changes', summaryJson())
+        ..reply('task_changes_files', {
+          'files': [changedFile('lib/a.dart', old: 'a1', now: 'a2')],
+        });
+      await console(tester, tracker: TrackerBook.new);
+      final open = tester
+          .widget<CentrePages>(find.byType(CentrePages))
+          .links
+          .taskChanges!;
+      final path = trackerChangesTabPath(project, 13);
+      open(
+        project,
+        13,
+        at: const ChangesNear.review(stage: 'design', round: 1),
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(window.layout.fileTabs[job]?.shown, path);
+      expect(
+        find.descendant(
+          of: find.byType(FileTabsBar),
+          matching: find.text('Changes #13'),
+        ),
+        findsOneWidget,
+      );
+      TaskChangesBook shown() =>
+          tester.widget<TaskChangesView>(find.byType(TaskChangesView)).book;
+      final book = shown();
+      expect(book.choice, const ChangesStretches(2, 2));
+
+      // Asked for again, with no part named: the same tab, where it was.
+      open(project, 13);
+      await tester.pumpAndSettle();
+      expect(
+        window.layout.fileTabs[job]?.files.where((file) => file == path),
+        hasLength(1),
+      );
+      expect(shown(), same(book));
+      expect(book.choice, const ChangesStretches(2, 2));
+
+      // What it stood on is kept with the tab.
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        window.layout.fileTabs[job]?.anchors[path],
+        startsWith('?part=2-2'),
+      );
+
+      await tester.tap(
+        _closeOfTab('Changes #13'),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(TaskChangesView), findsNothing);
+      expect(() => book.addListener(() {}), throwsFlutterError);
+      expect(tester.takeException(), isNull);
     });
 
     // A periodic task's plate wears its violet alarm clock where a task's

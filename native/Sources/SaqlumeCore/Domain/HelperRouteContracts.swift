@@ -92,6 +92,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerChange = "tracker_change"
     case trackerArchive = "tracker_archive"
     case trackerArchivedTask = "tracker_archived_task"
+    case describeTaskChanges = "describe_task_changes"
+    case taskChangesFiles = "task_changes_files"
     case trackerArchivedRoutine = "tracker_archived_routine"
     case trackerAnalytics = "tracker_analytics"
     case trackerEventsSeen = "tracker_events_seen"
@@ -198,6 +200,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // task's from the history; nothing on the socket waits on its
              // answer (codex review of task 102, finding 5).
              .trackerAnalytics,
+             // Git takes the copy as it is and compares it (task 452).
+             .describeTaskChanges, .taskChangesFiles,
              // A session's writes: each finds its caller in the process
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
@@ -688,6 +692,12 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// An archived task or epic, read from its snapshot unpacked into the
     /// cache.
     case trackerArchivedTask(project: String, number: Int)
+    /// The stretches of a task's work, each with how much it changed (task
+    /// 452).
+    case describeTaskChanges(project: String, number: Int)
+    /// The files of one stretch, or what is not committed, from place
+    /// `offset` on.
+    case taskChangesFiles(project: String, number: Int, range: ChangeRange, offset: Int)
     /// A closed routine, read from its snapshot (task 426).
     case trackerArchivedRoutine(project: String, key: RoutineKey)
     /// The analytics of the project's tracker over a period (task 269):
@@ -768,7 +778,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     case postTask(TrackerTarget, text: String)
     /// A session takes a task, or an epic it leads: working, and held by it.
     /// `slug` renames its folder.
-    case takeTask(TrackerTarget, slug: String?)
+    /// `folder` is the root of the working copy it does the work in (task
+    /// 452).
+    case takeTask(TrackerTarget, slug: String?, folder: String? = nil)
     /// A session sets a task working, review or open, an epic it leads working
     /// or open; the owner's statuses are refused by the desk. `quote`, with
     /// waiting on a task on review, is the owner's words it waits on; done
@@ -782,7 +794,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     case setTask(
         TrackerTarget, status: TrackerStatus, quote: String? = nil, waits: [Int] = [],
         reason: String? = nil, advice: TrackerStageAdvice? = nil, outcome: String? = nil,
-        fieldsKnown: Bool = false, files: [String]? = nil, composition: [Int]? = nil)
+        fieldsKnown: Bool = false, files: [String]? = nil, composition: [Int]? = nil, copyAsked: Bool = false)
     /// A session moves a task or an epic it holds (or a task of the epic it
     /// leads) onto stage `stage` of its workflow; the optional stages passed
     /// over are skipped for the reason `skip`. The owner's words that pass
@@ -796,7 +808,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// a reviewer reads.
     case setStage(
         TrackerTarget, stage: String, skip: String?, rework: Bool = false, outcome: String? = nil,
-        fieldsKnown: Bool = false, files: [String]? = nil)
+        fieldsKnown: Bool = false, files: [String]? = nil, copy: TrackerCopyNaming = .unasked)
     /// A session adds a task, last in `epic` or at the top level. With
     /// `project`, a path of another project's folder, the task goes into
     /// that project's tracker, deferred (task 93). `quote`, with deferred or
@@ -1001,6 +1013,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .trackerChange: .trackerChange
         case .trackerArchive: .trackerArchive
         case .trackerArchivedTask: .trackerArchivedTask
+        case .describeTaskChanges: .describeTaskChanges
+        case .taskChangesFiles: .taskChangesFiles
         case .trackerArchivedRoutine: .trackerArchivedRoutine
         case .trackerAnalytics: .trackerAnalytics
         case .trackerEventsSeen: .trackerEventsSeen

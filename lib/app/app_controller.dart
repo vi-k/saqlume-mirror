@@ -1759,6 +1759,37 @@ final class AppController extends ChangeNotifier {
     },
   );
 
+  /// What task [number] of [project]'s tracker changed: the stretches of
+  /// its work between rounds of review and the owner's returns (task 452).
+  Future<Map<String, Object?>> taskChanges(String project, int number) =>
+      _client.request<Map<String, Object?>>(
+        type: 'describe_task_changes',
+        payload: {'project': project, 'number': number},
+      );
+
+  /// The files a part of task [number]'s work changed, [between] two of its
+  /// boundaries or the uncommitted ones, from the place [offset] in the
+  /// list; `next` is where the rest begins.
+  Future<Map<String, Object?>> taskChangesFiles(
+    String project,
+    int number, {
+    ({int from, int? to})? between,
+    int offset = 0,
+  }) => _client.request<Map<String, Object?>>(
+    type: 'task_changes_files',
+    payload: {
+      'project': project,
+      'number': number,
+      if (between == null)
+        'uncommitted': true
+      else ...{
+        'from': between.from,
+        'to': between.to,
+      },
+      'offset': offset,
+    },
+  );
+
   /// An archived task or epic of [project]'s tracker, as its snapshot in
   /// the helper's cache holds it, with its row of the index; a snapshot
   /// whose commit is gone answers `lost` with the row alone.

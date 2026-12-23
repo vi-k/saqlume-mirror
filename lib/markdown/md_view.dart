@@ -46,7 +46,9 @@ class MarkdownView extends StatefulWidget {
     this.tonesOf = codeTonesAway,
     this.place,
     this.jump,
+    this.change,
     this.onPlace,
+    this.onChanges,
     this.onDismiss,
   });
 
@@ -111,9 +113,23 @@ class MarkdownView extends StatefulWidget {
   /// section no heading has leaves the file where it is.
   final ({int? line, String? anchor, int number})? jump;
 
+  /// In [MdLook.changes], which of the file's changes ([MdDiff.changes]) to
+  /// show, [changeLead] lines under the top, 0 for the first and -1 for the
+  /// last; a new [number] goes there again. It is shown once the changes are
+  /// found, and [place] is the place till then (task 452).
+  final ({int index, int number})? change;
+
+  /// How many lines stand over a change shown ([change]).
+  static const changeLead = 3;
+
   /// Told the source offset at the top as the text is scrolled, and where
   /// a [jump] went.
   final ValueChanged<int>? onPlace;
+
+  /// In [MdLook.changes], told after a frame how many changes the file has
+  /// and which one stands at the top, -1 before the first: once they are
+  /// found, and as the text is scrolled.
+  final void Function(int count, int index)? onChanges;
 
   /// Esc with nothing in the file to let go: no find bar, cells or
   /// selection.
@@ -235,6 +251,19 @@ class _MarkdownViewState extends State<MarkdownView> {
   String? _askedBase, _askedText;
   var _comparing = 0;
 
+  /// Where in the changes' text [MarkdownView.change] went last and which
+  /// change that was, the place at the top there as told last, and what
+  /// [MarkdownView.onChanges] was told.
+  int? _changePlace;
+  int _changesTop = 0;
+
+  /// The change gone to, till the text is scrolled from there: near the
+  /// file's end it cannot stand at the top, and the top then says of one
+  /// before it. [_shownTop] is the top as the grid took it.
+  int? _shownChange, _shownTop;
+  int? _changeNumber;
+  (int, int)? _toldChanges;
+
   /// The changes the grid was given last, null for the file's own text:
   /// a new [MdDiff] or none carries the place at the top through them.
   MdDiff? _gridDiff;
@@ -264,6 +293,7 @@ class _MarkdownViewState extends State<MarkdownView> {
     if (identical(old.document, widget.document)) {
       _aim();
       _compare();
+      if (widget.change != old.change) _aimAtChange();
       return;
     }
     old.document.removeListener(_changed);
@@ -442,7 +472,60 @@ class _MarkdownViewState extends State<MarkdownView> {
   void _took(String baseText, Uint16List? looks, MdDiff diff) {
     _baseText = baseText;
     _baseLooks = looks;
+    if (_diff case final before?) {
+      _changesTop = _topOf(diff, before.fileOf(_changesTop));
+    }
     _diff = diff;
+    _aimAtChange();
+  }
+
+  /// To the change [MarkdownView.change] names, once the changes of the text
+  /// shown are found.
+  void _aimAtChange() {
+    final diff = _diff;
+    if (diff == null || widget.look != MdLook.changes) return;
+    final change = widget.change;
+    if (change != null &&
+        change.number != _changeNumber &&
+        _askedBase == widget.base) {
+      _changeNumber = change.number;
+      final lines = diff.changes;
+      if (lines.isNotEmpty) {
+        final index = change.index < 0 ? lines.length - 1 : change.index;
+        final line = lines[index.clamp(0, lines.length - 1)];
+        final place = diff.startOf(line - MarkdownView.changeLead);
+        _changePlace = place;
+        _changesTop = place;
+        _shownChange = index.clamp(0, lines.length - 1);
+        _shownTop = null;
+        _grid++;
+      }
+    }
+    _tellChanges();
+  }
+
+  /// Tells [MarkdownView.onChanges] of the change at the top.
+  void _tellChanges() {
+    final diff = _diff;
+    if (diff == null || widget.onChanges == null) return;
+    var index = -1;
+    if (_shownChange case final shown? when shown < diff.changes.length) {
+      index = shown;
+    } else {
+      final last = diff.lineAt(_changesTop) + MarkdownView.changeLead;
+      for (final line in diff.changes) {
+        if (line > last) break;
+        index++;
+      }
+    }
+    final told = (diff.changes.length, index);
+    if (_toldChanges == told) return;
+    _toldChanges = told;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _toldChanges == told) {
+        widget.onChanges?.call(told.$1, told.$2);
+      }
+    });
   }
 
   /// The tones of [text] in [language] for [MdLook.changes]: cut away from
@@ -597,13 +680,22 @@ class _MarkdownViewState extends State<MarkdownView> {
       links: widget.links,
       folder: widget.folder ?? _folder,
       fileFolder: _folder,
-      place: place == null ? null : _topOf(diff, place),
+      place: _changePlace ?? (place == null ? null : _topOf(diff, place)),
       flash: flash == null
           ? null
           : (start: diff.jointOf(flash.start), end: diff.jointOf(flash.end)),
-      onPlace: onPlace == null
+      onPlace: onPlace == null && widget.onChanges == null
           ? null
-          : (source) => onPlace(diff.fileOf(source)),
+          : (source) {
+              _changesTop = source;
+              if (_shownTop == null) {
+                _shownTop = source;
+              } else if (source != _shownTop) {
+                _shownChange = null;
+              }
+              _tellChanges();
+              onPlace?.call(diff.fileOf(source));
+            },
       moved: moved,
       onDismiss: widget.onDismiss,
       accentHeadings: true,

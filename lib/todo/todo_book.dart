@@ -67,6 +67,20 @@ final class TodoDocument extends ChangeNotifier {
     unawaited(_serially(_open));
   }
 
+  /// A text of no file: as [path] says it is named, read already, never
+  /// written nor followed. For a file as it once was, which a view draws as
+  /// it draws one on the disk (task 452).
+  TodoDocument.fixed(this.path, String text)
+    : _settle = Duration.zero,
+      _rewatch = Duration.zero,
+      _watcher = FolderWatcher.shared {
+    _name = todoBaseName(path);
+    _text = text;
+    _base = text;
+    _state = const TodoReady();
+    _closed = true;
+  }
+
   /// The path of the file.
   final String path;
 

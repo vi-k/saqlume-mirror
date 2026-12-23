@@ -1454,6 +1454,8 @@ final class TrackerRouteTests: XCTestCase {
             .takeTask(.task(14), slug: nil),
             .takeTask(.task(14), slug: "login-form"),
             .takeTask(.epic(3), slug: nil),
+            // The working copy the task is done in (task 452).
+            .takeTask(.task(14), slug: nil, folder: "/Users/owner/dev/app/.claude/worktrees/login"),
             .setTask(.task(14), status: .review),
             .setTask(.epic(3), status: .open),
             // quote with done is left unread (task 170).
@@ -1470,6 +1472,7 @@ final class TrackerRouteTests: XCTestCase {
                 files: ["requirements.md"]),
             // The composition the lead sums up (task 419).
             .setTask(.release(5), status: .review, composition: [11, 14]),
+            .setTask(.task(14), status: .review, copyAsked: true),
             .setStage(.task(14), stage: "build", skip: nil),
             .setStage(.task(14), stage: "build", skip: "A one-line fix needs no plan."),
             .setStage(.epic(3), stage: "work", skip: nil),
@@ -1487,6 +1490,9 @@ final class TrackerRouteTests: XCTestCase {
             .setStage(
                 .task(14), stage: "plan", skip: nil, outcome: "The design, reviewed in two rounds.",
                 fieldsKnown: true, files: ["design.md", "design-sheet.html"]),
+            .setStage(
+                .task(14), stage: "build", skip: nil,
+                copy: TrackerCopyNaming(folder: "/Users/owner/dev/app/.claude/worktrees/login", asked: true)),
             .addTask(epic: nil, title: "Fix the logout", text: nil, slug: nil),
             .addTask(epic: 3, title: "Refunds", text: nil, slug: nil),
             .addTask(epic: nil, title: "Fix the logout", text: "It keeps the session.", slug: nil),

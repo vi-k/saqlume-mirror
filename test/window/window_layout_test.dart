@@ -20,6 +20,7 @@ import 'package:saqlume/tracker/tracker_model.dart'
         TrackerDatePeriod,
         TrackerNumber,
         TrackerTypeKey,
+        trackerChangesTabPath,
         trackerPageKey,
         trackerTabPath;
 import 'package:saqlume/window/panel_tab.dart';
@@ -2223,6 +2224,20 @@ void main() {
         '/Users/owner/dev/app/a.md',
       ]);
       expect(read.encode(), written.encode());
+    });
+
+    // Task 452: an earlier build lets go of a tab it does not know.
+    test("a tab of a task's changes comes back where it stood", () {
+      final changes = trackerChangesTabPath('/Users/owner/dev/app', 13);
+      const spot = '?part=2-3&file=lib%2Fa.dart';
+      final written = layout()
+          .withFileOpened('job:975e0f1b', changes)
+          .withFilePlace('job:975e0f1b', changes, 42, anchor: spot);
+      final tabs = WindowLayout.decode(written.encode())!
+          .fileTabs['job:975e0f1b']!;
+      expect(tabs.files, [changes]);
+      expect(tabs.shown, changes);
+      expect((tabs.places[changes], tabs.anchors[changes]), (42, spot));
     });
 
     test('a console, a terminal or a page takes its place', () {

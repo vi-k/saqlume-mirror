@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/formatting.dart' show formatClockTime;
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/console/claude_theme.dart' show claudeTheme;
 import 'package:saqlume/console/console_caret.dart';
 import 'package:saqlume/console/console_link.dart';
@@ -699,6 +700,79 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  group('what the task changed (task 452)', () {
+    Map<String, Object?> note(String at, String text) => {
+      'at': '2026-11-19 $at',
+      'author': 'note',
+      'text': text,
+    };
+    late List<(int, ChangesNear?)> asked;
+
+    ConsoleLinks linked() => ConsoleLinks(
+      opener: _Opener([]),
+      home: '/Users/ann',
+      hostNames: const {},
+      note: (_) {},
+      beep: () {},
+    )..taskChanges = (project, number, {at}) => asked.add((number, at));
+
+    setUp(() => asked = []);
+
+    testWidgets('the bar has nothing to open for a task no session took', (
+      tester,
+    ) async {
+      await pumpTab(tester, links: linked(), answer: task());
+      expect(_key('tracker-changes'), findsNothing);
+    });
+
+    testWidgets('the bar opens it once a session took the task', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        links: linked(),
+        answer: task(
+          entries: [note('15:50', 'taken by session tracker (claude/1)')],
+        ),
+      );
+      await tester.tap(_key('tracker-changes'));
+      expect(asked, [(13, null)]);
+    });
+
+    testWidgets("a round of review and the owner's return open what follows "
+        'them', (tester) async {
+      await pumpTab(
+        tester,
+        links: linked(),
+        answer: task(
+          entries: [
+            note(
+              '15:51',
+              'findings of round 2 at stage review by session t: claude\n'
+                  '- defect - fixed important: A crash',
+            ),
+            note('15:52', 'returned to stage build by owner'),
+            {
+              'at': '2026-11-19 15:53',
+              'author': 'session tracker',
+              'text': 'Done.',
+            },
+          ],
+        ),
+      );
+      await act(tester, 0, 'changes');
+      await act(tester, 1, 'changes');
+      expect(asked, [
+        (13, const ChangesNear.review(stage: 'review', round: 2)),
+        (13, ChangesNear.rework(trackerMomentOf('2026-11-19 15:52')!)),
+      ]);
+      final mouse = await mouseOf(tester);
+      await mouse.moveTo(lineOf(tester, 2));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-action-changes-2'), findsNothing);
+    });
+  });
 
   group("the owner's words to the session (task 447)", () {
     Map<String, Object?> said(

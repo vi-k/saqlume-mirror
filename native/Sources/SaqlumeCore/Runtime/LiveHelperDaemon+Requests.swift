@@ -589,6 +589,11 @@ extension LiveHelperDaemon {
             return try await trackerArchive(project: project, page: page, context: context)
         case let .trackerArchivedTask(project, number):
             return try await trackerArchivedTask(project: project, number: number, context: context)
+        case let .describeTaskChanges(project, number):
+            return try await describeTaskChanges(project: project, number: number, context: context)
+        case let .taskChangesFiles(project, number, range, offset):
+            return try await taskChangesFiles(
+                project: project, number: number, range: range, offset: offset, context: context)
         case let .trackerAnalytics(project, asked, type):
             return try await trackerAnalytics(project: project, asked: asked, type: type, context: context)
         case let .trackerEventsSeen(project, ids):
@@ -642,23 +647,25 @@ extension LiveHelperDaemon {
             return try await setTaskFields(task, fields: fields, expected: expected, context: context)
         case let .postTask(target, text):
             return try await postTask(try await formerTarget(target, context: context), text: text, context: context)
-        case let .takeTask(target, slug):
+        case let .takeTask(target, slug, folder):
             if case let .routine(key) = target { return try await takeRoutine(key, context: context) }
             // A run launched before the move apart takes its routine by the
             // number it had (task 426, «Идущий запуск»).
             if case let .routine(key) = try await formerTarget(target, context: context) {
                 return try await takeRoutine(key, context: context)
             }
-            return try await setTaskStatus(target, status: .working, slug: slug, context: context)
-        case let .setTask(target, status, quote, waits, reason, advice, outcome, known, files, composition):
+            return try await setTaskStatus(
+                target, status: .working, slug: slug, copy: TrackerCopyNaming(folder: folder, asked: false),
+                context: context)
+        case let .setTask(target, status, quote, waits, reason, advice, outcome, known, files, composition, copyAsked):
             return try await setTaskStatus(
                 target, status: status, slug: nil, quote: quote, waits: waits, reason: reason,
                 advice: advice, outcome: TrackerStageOutcome(text: outcome, asked: known), files: files,
-                composition: composition, context: context)
-        case let .setStage(target, stage, skip, rework, outcome, known, files):
+                composition: composition, copy: TrackerCopyNaming(folder: nil, asked: copyAsked), context: context)
+        case let .setStage(target, stage, skip, rework, outcome, known, files, copy):
             return try await setStage(
                 target, stage: stage, skip: skip, rework: rework,
-                outcome: TrackerStageOutcome(text: outcome, asked: known), files: files, context: context)
+                outcome: TrackerStageOutcome(text: outcome, asked: known), files: files, copy: copy, context: context)
         case let .startReview(task, folder, files, reason, quote):
             return try await startReview(
                 task: task, folder: folder, files: files, reason: reason, quote: quote, context: context)

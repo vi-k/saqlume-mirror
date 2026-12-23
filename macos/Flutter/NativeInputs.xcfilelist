@@ -14,6 +14,16 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ScalarComponents.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Ios/CoreDeviceActions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Ios/IosActions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Ios/UsbmuxConversation.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/ChangeCapture.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/ChangeGit.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/ForeignTree.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/OldTask.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/RefJournal.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/TaskChangeDesk.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/TaskChangeRecord.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/TaskOwnership.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/TreeCarry.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/Trunks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Control/SignalSender.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Control/StopCoordinator.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Control/StopPlan.swift
@@ -320,6 +330,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+PrivacyPrompts
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Requests.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Sampling.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Summary.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TaskChanges.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Telegram.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Tracker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerAgent.swift

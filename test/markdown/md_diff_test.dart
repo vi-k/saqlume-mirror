@@ -77,14 +77,22 @@ void main() {
   // The mock of task 27 and git diff: a paragraph added after another
   // starts with its empty line, and a block of code keeps its braces.
   test('a run added or removed whole slides to end before an empty line', () {
-    expect(
-      marked(MdDiff.of('a\n\nc\n', 'a\n\nb\nb2\n\nc\n')),
-      [' a', '+', '+b', '+b2', ' ', ' c'],
-    );
-    expect(
-      marked(MdDiff.of('a\n\nb\nb2\n\nc\n', 'a\n\nc\n')),
-      [' a', '-', '-b', '-b2', ' ', ' c'],
-    );
+    expect(marked(MdDiff.of('a\n\nc\n', 'a\n\nb\nb2\n\nc\n')), [
+      ' a',
+      '+',
+      '+b',
+      '+b2',
+      ' ',
+      ' c',
+    ]);
+    expect(marked(MdDiff.of('a\n\nb\nb2\n\nc\n', 'a\n\nc\n')), [
+      ' a',
+      '-',
+      '-b',
+      '-b2',
+      ' ',
+      ' c',
+    ]);
     expect(
       marked(
         MdDiff.of(
@@ -98,6 +106,22 @@ void main() {
     expect(marked(MdDiff.of('x\nx\n', 'x\nx\nx\n')), [' x', ' x', '+x']);
     // A run beside a removed one stays where it was found.
     expect(marked(MdDiff.of('a\nb\n', 'a\nc\n')), [' a', '-b', '+c']);
+  });
+
+  test('its changes are the runs of lines added or removed', () {
+    final diff = MdDiff.of('a\nb\nc\nd\ne\nf\n', 'a\nx\nc\nd\nf\ng\n');
+    expect(
+      [for (final line in diff.changes) lines(diff)[line]],
+      ['b', 'e', 'g'],
+    );
+    for (final line in diff.changes) {
+      expect(diff.lineAt(diff.startOf(line)), line);
+    }
+    expect(diff.startOf(-3), 0);
+    final none = MdDiff.of('', '');
+    expect(none.changes, isEmpty);
+    expect((none.startOf(2), none.lineAt(9)), (0, 0));
+    expect(MdDiff.of('', 'a\nb\n').changes, [0]);
   });
 
   test('past the limit, the middle is one edit', () {

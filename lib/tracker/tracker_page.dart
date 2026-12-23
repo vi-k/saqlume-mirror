@@ -11,6 +11,7 @@ import 'package:clock/clock.dart';
 import 'package:intl/intl.dart';
 
 import '../app/formatting.dart';
+import '../changes/task_changes.dart' show ChangesNear;
 import '../console/conversation_view.dart' show conversationLinesBroken;
 import '../l10n/app_localizations.dart';
 import '../markdown/md_ansi.dart';
@@ -2072,6 +2073,28 @@ final _escapedBriefLink = RegExp(
 bool _reviewFolds(String text) {
   final lines = text.replaceAll('\r', '').trim().split('\n');
   return lines.length > 1 && _reviewHead.hasMatch(lines.first.trimRight());
+}
+
+/// The part of the task's work that follows [entry], the tracker's word of a
+/// round of review or of the owner's return: what its «Edits» opens (task
+/// 452). None for any other entry.
+ChangesNear? trackerChangesAfter(TrackerEntry entry) {
+  if (entry.author != 'note') return null;
+  final said = entry.text.trim();
+  final head = _reviewHead.firstMatch(said.split('\n').first.trimRight());
+  if (head != null) {
+    return head[1] == null
+        ? ChangesNear.review(stage: head[3]!, round: int.parse(head[2]!))
+        : null;
+  }
+  if (!_stageReturned.hasMatch(said) &&
+      !_reviewWithdrawnForRework.hasMatch(said)) {
+    return null;
+  }
+  return switch (trackerMomentOf(entry.at)) {
+    final at? => ChangesNear.rework(at),
+    null => null,
+  };
 }
 
 /// What a note of a round's result says (task 269), in [words]: a line

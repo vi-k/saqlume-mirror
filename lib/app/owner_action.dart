@@ -251,6 +251,10 @@ enum OwnerAction {
   /// A filter, a fold or an order of the tracker's rows: `what`.
   trackerView,
 
+  /// What the tab of a task's changes shows was chosen (task 452): `what` is
+  /// a part of the work, a file, or the next or previous edit.
+  changesPress,
+
   /// A button of a periodic task: `what`.
   routinePress,
 
@@ -373,6 +377,7 @@ enum ActOf {
   card,
   cells,
   changeFile,
+  changes,
   chart,
   chartHelp,
   chartOrder,

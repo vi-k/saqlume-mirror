@@ -10,6 +10,9 @@ import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../app/dashboard_section.dart';
 import '../app/formatting.dart';
+import '../changes/task_changes.dart';
+import '../changes/task_changes_book.dart';
+import '../changes/task_changes_view.dart';
 import '../console/bottom_memory.dart';
 import '../console/console_conductor.dart';
 import '../console/console_font.dart';
@@ -60,6 +63,7 @@ import '../tracker/tracker_row_parts.dart' show trackerNextType;
 import '../tracker/tracker_rows.dart' show TrackerHeldCards;
 import '../tracker/tracker_session_offers.dart';
 import '../tracker/tracker_sessions.dart' show trackerHeardLive;
+import '../tracker/tracker_stage_actions.dart' show trackerStageNameOf;
 import '../tracker/tracker_task_view.dart';
 import '../world/view/world_page.dart';
 import '../world/world_runner.dart';
@@ -377,6 +381,9 @@ class _CentrePagesState extends State<CentrePages> {
     _letLinksGo(widget.links);
     _htmlPages.engine?.removeListener(_pagesAnswered);
     _htmlPages.dispose();
+    for (final book in _changesBooks.values) {
+      book.dispose();
+    }
     _tabs.removeListener(_tabsChanged);
     _offersBook?.removeListener(_forgetDoneOffers);
     widget.controller.removeListener(_controllerSpoke);
@@ -578,6 +585,7 @@ class _CentrePagesState extends State<CentrePages> {
       ..trackerItem = _openItem
       ..pressItem = _pressItem
       ..followItem = _openItemNow
+      ..taskChanges = _openChanges
       ..preview = _preview
       ..shownFile = _shownFile
       ..openFiles = _openFiles
@@ -590,6 +598,7 @@ class _CentrePagesState extends State<CentrePages> {
     if (links.trackerItem == _openItem) links.trackerItem = null;
     if (links.pressItem == _pressItem) links.pressItem = null;
     if (links.followItem == _openItemNow) links.followItem = null;
+    if (links.taskChanges == _openChanges) links.taskChanges = null;
     if (links.preview == _preview) links.preview = null;
     if (links.shownFile == _shownFile) links.shownFile = null;
     if (links.openFiles == _openFiles) links.openFiles = null;
@@ -606,6 +615,7 @@ class _CentrePagesState extends State<CentrePages> {
       files: tabs?.files ?? const [],
       shown: tabs?.shown,
       fleeting: _fleeting(key),
+      held: tabs?.held ?? const [],
     );
   }
 
@@ -1091,7 +1101,57 @@ class _CentrePagesState extends State<CentrePages> {
 
   /// A file shown over the console takes the keys away from it, and the
   /// console back takes them again.
+  /// The changes each tab of them shows, while the tab is open in some row
+  /// (task 452), by its path.
+  final _changesBooks = <String, TaskChangesBook>{};
+
+  /// The changes the tab [path] shows, begun where the tab [of] a row was
+  /// left when the window kept it.
+  TaskChangesBook _changesBook(String path, {FileTabs? of}) =>
+      _changesBooks[path] ??= () {
+        final (:project, :number) = trackerChangesTabOf(path)!;
+        return TaskChangesBook(
+          project: project,
+          number: number,
+          summary: () => controller.taskChanges(project, number),
+          files: ({between, required offset}) => controller.taskChangesFiles(
+            project,
+            number,
+            between: between,
+            offset: offset,
+          ),
+          helper: controller,
+          connected: () => controller.isConnected,
+          // The task's work parted, or its tracker changed.
+          mark: () => (
+            controller.snapshot?.taskChanges[project],
+            controller.snapshot?.trackers[project],
+          ),
+          spot: ChangesSpot.parse(of?.anchors[path], place: of?.places[path]),
+        );
+      }();
+
+  /// What task [number] of [project] changed, in a tab beside what the
+  /// centre shows, on the part [at] names: [ConsoleLinks.taskChanges].
+  void _openChanges(String project, int number, {ChangesNear? at}) {
+    final key = centreFilesKey(controller, conductor);
+    if (key == null) return;
+    final path = trackerChangesTabPath(project, number);
+    if (at != null) {
+      _changesBook(path, of: _tabs.value[key]).choose(at);
+    }
+    _open(key, path);
+    _reveals.ask();
+  }
+
   void _tabsChanged() {
+    final open = {for (final tabs in _tabs.value.values) ...tabs.files};
+    _changesBooks.removeWhere((path, book) {
+      if (open.contains(path)) return false;
+      // After the frame that takes its view away.
+      WidgetsBinding.instance.addPostFrameCallback((_) => book.dispose());
+      return true;
+    });
     // The pages of html tabs closed go.
     _htmlPages.keep(_tabs.value);
     // The items a session holds changed: its offers may be none now.
@@ -1613,6 +1673,22 @@ class _CentrePagesState extends State<CentrePages> {
                               ),
                               null => const SizedBox.shrink(),
                             }
+                          else if (trackerChangesTabOf(shown)
+                              case final changes?)
+                            TaskChangesView(
+                              key: ValueKey(shown),
+                              book: _changesBook(shown, of: tabs),
+                              links: widget.links,
+                              stageName: (stage) => _stageOf(changes, stage),
+                              onSpot: files == null
+                                  ? null
+                                  : (spot) => _pagePlaced(
+                                      files,
+                                      shown,
+                                      spot.place ?? 0,
+                                      spot.written,
+                                    ),
+                            )
                           else if (consoleLinkIsImage(shown))
                             // A picture is read by its view: the book reads
                             // text alone.
@@ -1693,6 +1769,20 @@ class _CentrePagesState extends State<CentrePages> {
       );
     },
   );
+
+  /// The name of the stage [key] in the workflow the task of [of] goes by.
+  String _stageOf(({String project, int number}) of, String key) {
+    final list = widget.tracker?.list(of.project);
+    final item = widget.tracker == null
+        ? null
+        : trackerTabAnyItem(
+            widget.tracker,
+            trackerTabPath(of.project, TrackerNumber(of.number)),
+          );
+    final workflow = list?.workflow;
+    if (item == null || workflow == null) return key;
+    return trackerStageNameOf(key, workflow.cycleOf(item));
+  }
 
   /// The file [shown] among the tabs [tabs] of [files] as its text, its
   /// source or its changes: a Markdown file, a text or code file, an html

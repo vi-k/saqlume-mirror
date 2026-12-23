@@ -54,7 +54,16 @@ void main() {
   });
 
   test('a number, a date, a time and a version stay whole', () {
-    for (final word in ['1,234.56', '2026-12-23', '12:05', '3.14.0']) {
+    for (final word in [
+      '1,234.56',
+      '2026-12-23',
+      '12:05',
+      '3.14.0',
+      // Arabic, Persian and Hindi digits.
+      '٢٠٢٦-١٢-٢٣',
+      '۲۰۲۶/۱۲/۲۳',
+      '१२:०५',
+    ]) {
       expect(_cut(word), word);
     }
     expect(_cut('2026-12-23-wide'), '2026-12-23-¦wide');

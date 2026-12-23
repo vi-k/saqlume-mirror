@@ -444,6 +444,25 @@ final class MdLayout {
     return null;
   }
 
+  /// The first and the last drawn character of source offsets [start] up to
+  /// [end]; null when none is drawn. A space a line wrapped at is not: a
+  /// match that began with it was not found again on the screen (the first
+  /// review of task 445, finding 2).
+  ({({int line, int unit}) first, ({int line, int unit}) last})? placesOf(
+    int start,
+    int end,
+  ) {
+    for (var from = start; from < math.max(start + 1, end); from++) {
+      final first = placeOf(from);
+      if (first == null) continue;
+      for (var to = end - 1; to > from; to--) {
+        if (placeOf(to) case final last?) return (first: first, last: last);
+      }
+      return (first: first, last: first);
+    }
+    return null;
+  }
+
   /// The source offset a selection at [line], [column] stands for: the
   /// character's own, or the nearest one before it in reading order; 0
   /// when nothing stands before it.

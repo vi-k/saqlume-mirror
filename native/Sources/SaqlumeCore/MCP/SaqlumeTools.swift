@@ -925,8 +925,13 @@ enum SaqlumeTools {
             + "decided yet; offers, when there, are all of them and where each stands: a finding the owner "
             + "wants fixed here (fix) is yours to do before you hand the task over, a question answered "
             + "carries their answer. Each carries recommend and reason when they were named, and a finding "
-            + "verdict, what its judge found, when it has one.",
-        properties: ["task": taskNumber, "epic": epicNumber, "slug": slugField, "routine": routineKeyField]
+            + "verdict, what its judge found, when it has one. working_copy is where Saqlume takes the work "
+            + "of the task to be, to show the owner its changes: when you do it in another copy, name that one "
+            + "in folder, here or later, as soon as it is made.",
+        properties: [
+            "task": taskNumber, "epic": epicNumber, "slug": slugField, "routine": routineKeyField,
+            "folder": copyField,
+        ]
     )
 
     private static let setTaskTool = tool(
@@ -1073,6 +1078,15 @@ enum SaqlumeTools {
         ])
     }
 
+    /// The working copy of a task (task 452).
+    private static let copyField: JSONValue = .object([
+        "type": .string("string"),
+        "maxLength": .number(4_096),
+        "description": .string(
+            "The absolute path of the root of the working copy (git worktree) you do the task's work in, when it "
+                + "is not the folder your session stands in. Once is enough (tracker_copy_unnamed asks for it)."),
+    ])
+
     private static let setStageTool = tool(
         "set_stage",
         "Moves a task or an epic onto a stage of the project's workflow, by the stage's key, and "
@@ -1162,6 +1176,7 @@ enum SaqlumeTools {
                     + "the stage over and have not reopened it since (tracker_stage_outcome). Not on a "
                     + "first stage, a step back or onto the stage you stand on. The window shows it on "
                     + "the stage's card."),
+            "folder": copyField,
             "files": filesField(
                 "In auto, with a step forward from a gate, and only there: the gate's documents, files of "
                     + "the task you put with put_file; the owner never accepted them, and a reviewer reads them "
@@ -2357,6 +2372,27 @@ enum SaqlumeTools {
         guard !known else { return given }
         var arguments = given
         for (field, tools) in TrackerFields.ownersWordsFields where tools.contains(tool) { arguments[field] = nil }
+        return arguments
+    }
+
+    /// [tools] for a helper from before task 452 (`TrackerFields.taskFolders`):
+    /// no `folder` of `take_task` and `set_stage`.
+    static func withoutTaskFolders(_ tools: [JSONValue]) -> [JSONValue] {
+        without(nil, fields: TrackerFields.taskFolderFields, in: tools)
+    }
+
+    /// The arguments of a call of [tool] with the mark of the tenth group
+    /// when the helper said it [known] it, and without its field when it did
+    /// not (task 452).
+    static func taskFolderArguments(
+        of tool: String, _ given: [String: JSONValue], known: Bool
+    ) -> [String: JSONValue] {
+        var arguments = given
+        if TrackerFields.folderMarked.contains(tool) {
+            arguments[TrackerFields.folderMarkKey] = known ? .bool(true) : nil
+        }
+        guard !known else { return arguments }
+        for (field, tools) in TrackerFields.taskFolderFields where tools.contains(tool) { arguments[field] = nil }
         return arguments
     }
 

@@ -1,0 +1,999 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:clock/clock.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../app/action_log.dart';
+import '../app/formatting.dart';
+import '../console/console_link.dart';
+import '../console/console_palette.dart';
+import '../core/ipc/helper_client.dart' show HelperProtocolException;
+import '../core/platform/platform_keys.dart';
+import '../highlight/code_tones.dart';
+import '../l10n/app_localizations.dart';
+import '../markdown/md_doc.dart' show MdLook;
+import '../markdown/md_view.dart';
+import '../panel/block_menu.dart' show panelMenuStyle;
+import '../panel/blocks/agent_marks.dart';
+import '../panel/blocks/section_colours.dart';
+import '../panel/compact_block.dart';
+import 'task_changes.dart';
+import 'task_changes_book.dart';
+
+/// The name of the stage of the tracker [key] is, for a stretch's name.
+typedef StageNames = String Function(String key);
+
+/// What [stretch] is called: by the boundary it begins with, and the first
+/// one, which begins with the task's taking, by the boundary it goes up to.
+/// [time] stands after the name where the name alone could be of several.
+({String name, String? time}) changeStretchName(
+  AppLocalizations words,
+  ChangeStretch stretch, {
+  required bool first,
+  required StageNames stageName,
+}) {
+  String kindOf(ChangePoint point) =>
+      point.stage == 'design' ? 'design' : 'code';
+  String at(String name, ChangePoint point) => switch (point.stage) {
+    final stage? => '$name · ${stageName(stage)}',
+    null => name,
+  };
+  final start = stretch.start;
+  final time = formatTimeNear(words, start.at, now: clock.now());
+  return switch (start.edge) {
+    ChangeEdge.review => (
+      name: words.changesAfterReview(kindOf(start), start.round ?? 1),
+      time: null,
+    ),
+    ChangeEdge.rework => (
+      name: at(
+        start.returned ? words.changesAfterReturn : words.changesAfterAsk,
+        start,
+      ),
+      time: time,
+    ),
+    _ when !first => (name: words.changesAgain, time: time),
+    _ => (
+      name: switch (stretch.end) {
+        null => words.changesSinceStart,
+        final end => switch (end.edge) {
+          ChangeEdge.review => words.changesUntilReview(kindOf(end)),
+          ChangeEdge.rework => words.changesUntilRework,
+          _ => words.changesUntilEnd,
+        },
+      },
+      time: null,
+    ),
+  };
+}
+
+/// The tab of what a task changed (task 452): on the left the parts of its
+/// work and the files of the part chosen, on the right the open file with
+/// its lines added and removed, as [MarkdownView] draws a file's changes.
+/// In less than [narrow] points the left side folds into two menus over the
+/// file. See `docs/records/2026-12-23-task-changes-design.md`.
+class TaskChangesView extends StatefulWidget {
+  const TaskChangesView({
+    super.key,
+    required this.book,
+    required this.links,
+    required this.stageName,
+    this.onSpot,
+    this.tonesOf = codeTonesAway,
+  });
+
+  final TaskChangesBook book;
+  final ConsoleLinks links;
+  final StageNames stageName;
+
+  /// Told where the tab is as that changes ([TaskChangesBook.spot]).
+  final ValueChanged<ChangesSpot>? onSpot;
+
+  /// See [MarkdownView.tonesOf].
+  final Future<Uint8List?> Function(String code, String language) tonesOf;
+
+  /// Under this width the side folds.
+  static const narrow = 720.0;
+
+  /// How wide the side is.
+  static const side = 320.0;
+
+  @override
+  State<TaskChangesView> createState() => _TaskChangesViewState();
+}
+
+const _rowHeight = 20.0;
+const _headHeight = 24.0;
+const _ruleHeight = 7.0;
+
+class _TaskChangesViewState extends State<TaskChangesView> {
+  final _files = ScrollController();
+  final _partsMenu = MenuController(), _filesMenu = MenuController();
+  String? _seenFile;
+  String? _told;
+
+  TaskChangesBook get _book => widget.book;
+
+  @override
+  void initState() {
+    super.initState();
+    _book
+      ..addListener(_moved)
+      ..attend();
+    _seenFile = _book.chosenFile;
+    _told = _book.spot.written;
+  }
+
+  @override
+  void didUpdateWidget(TaskChangesView old) {
+    super.didUpdateWidget(old);
+    if (identical(old.book, _book)) return;
+    old.book
+      ..removeListener(_moved)
+      ..leave();
+    _book
+      ..addListener(_moved)
+      ..attend();
+  }
+
+  @override
+  void dispose() {
+    _book
+      ..removeListener(_moved)
+      ..leave();
+    _files.dispose();
+    super.dispose();
+  }
+
+  void _moved() {
+    if (_book.chosenFile != _seenFile) {
+      _seenFile = _book.chosenFile;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    }
+    final spot = _book.spot;
+    if (spot.written != _told) {
+      _told = spot.written;
+      widget.onSpot?.call(spot);
+    }
+  }
+
+  /// Brings the open file's row into sight in the list.
+  void _reveal() {
+    if (!mounted || !_files.hasClients) return;
+    final rows = _fileRows(_book.files ?? const []);
+    var top = 0.0;
+    for (final row in rows) {
+      final height = _heightOf(row);
+      if (row case ChangedFile(:final key) when key == _book.chosenFile) {
+        final at = _files.position;
+        final to = top < at.pixels
+            ? top
+            : top + height > at.pixels + at.viewportDimension
+            ? top + height - at.viewportDimension
+            : null;
+        if (to != null) {
+          _files.jumpTo(to.clamp(at.minScrollExtent, at.maxScrollExtent));
+        }
+        return;
+      }
+      top += height;
+    }
+  }
+
+  /// N and P go to the next edit and the one before, whatever layout is on;
+  /// not while a field is typed in.
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final forward = switch (event.physicalKey) {
+      PhysicalKeyboardKey.keyN => true,
+      PhysicalKeyboardKey.keyP => false,
+      _ => null,
+    };
+    final held = heldModifiers();
+    if (forward == null ||
+        held.control ||
+        held.alt ||
+        held.meta ||
+        held.shift) {
+      return KeyEventResult.ignored;
+    }
+    final typed = FocusManager.instance.primaryFocus?.context;
+    if (typed?.findAncestorStateOfType<EditableTextState>() != null) {
+      return KeyEventResult.ignored;
+    }
+    if (_book.canStep(forward: forward)) {
+      act(_stepAct(forward, by: ActBy.key));
+      _book.step(forward: forward);
+    }
+    return KeyEventResult.handled;
+  }
+
+  Act _act(ActOf what) =>
+      Act(OwnerAction.changesPress, what: what, item: _book.number);
+
+  Act _stepAct(bool forward, {ActBy? by}) => Act(
+    OwnerAction.changesPress,
+    by: by,
+    what: forward ? ActOf.findNext : ActOf.findPrevious,
+    item: _book.number,
+  );
+
+  void _choosePart(ChangesChoice choice) {
+    if (choice case ChangesStretches(:final first) when heldModifiers().shift) {
+      _book.chooseUpTo(first);
+    } else {
+      _book.choose(choice);
+    }
+    _partsMenu.close();
+  }
+
+  void _chooseFile(ChangedFile file) {
+    _book.open(file);
+    _filesMenu.close();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    debugLabel: 'task changes',
+    skipTraversal: true,
+    canRequestFocus: false,
+    onKeyEvent: _key,
+    child: ListenableBuilder(
+      listenable: _book,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final words = AppLocalizations.of(context)!;
+        final changes = _book.changes;
+        final Widget child;
+        if (changes == null) {
+          child = _Said(
+            _trouble(words) ?? words.changesReading,
+            onRetry: _book.problem == null || _old ? null : _book.retry,
+          );
+        } else if (changes.stretches.isEmpty && changes.total == null) {
+          child = _Said(
+            changes.old ? words.changesNothingOld : words.changesNotTaken,
+          );
+        } else {
+          child = LayoutBuilder(
+            builder: (context, constraints) =>
+                constraints.maxWidth < TaskChangesView.narrow
+                ? _folded(context, theme, words, changes)
+                : _wide(context, theme, words, changes),
+          );
+        }
+        return Material(
+          color: consoleTheme(theme.brightness).background,
+          child: child,
+        );
+      },
+    ),
+  );
+
+  /// The helper does not know the question.
+  bool get _old => switch (_book.problem) {
+    HelperProtocolException(code: 'unknown_request') => true,
+    _ => false,
+  };
+
+  /// Why nothing new is read, or null.
+  String? _trouble(AppLocalizations words) {
+    if (!_book.connected) return words.changesNoHelper;
+    if (_old) return words.changesOldHelper;
+    return switch (_book.problem) {
+      null => null,
+      HelperProtocolException(:final message) => words.changesProblem(message),
+      final other => words.changesProblem('$other'),
+    };
+  }
+
+  Widget _wide(
+    BuildContext context,
+    ThemeData theme,
+    AppLocalizations words,
+    TaskChanges changes,
+  ) => Row(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Container(
+        key: const ValueKey('changes-side'),
+        width: TaskChangesView.side,
+        color: panelGround(theme.brightness),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: constraints.maxHeight * 0.45,
+                ),
+                child: _partsList(theme, words, changes),
+              ),
+              ..._notes(theme, words, changes),
+              Expanded(child: _filesList(theme, words)),
+            ],
+          ),
+        ),
+      ),
+      VerticalDivider(width: 1, thickness: 1, color: panelRule(theme)),
+      Expanded(child: _file(context, theme, words)),
+    ],
+  );
+
+  Widget _folded(
+    BuildContext context,
+    ThemeData theme,
+    AppLocalizations words,
+    TaskChanges changes,
+  ) {
+    final small = theme.textTheme.bodySmall;
+    final file = _book.shown?.file;
+    Widget menu({
+      required Key key,
+      required MenuController controller,
+      required String said,
+      required String? count,
+      required ActOf what,
+      required double? height,
+      required Widget Function() list,
+    }) => LayoutBuilder(
+      builder: (context, constraints) => MenuAnchor(
+        controller: controller,
+        style: panelMenuStyle(theme),
+        menuChildren: [
+          // Its size said: a menu asks its list for one, which a list that
+          // scrolls does not know.
+          SizedBox(
+            width: constraints.maxWidth - 16,
+            height: height == null ? null : math.min(height, 420),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: list(),
+            ),
+          ),
+        ],
+        child: _Row(
+          key: key,
+          act: _act(what),
+          onTap: () =>
+              controller.isOpen ? controller.close() : controller.open(),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  said,
+                  style: loudIn(theme, small, null),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (count != null)
+                Text(count, style: quietIn(theme, small, null)),
+              Icon(
+                Icons.expand_more,
+                size: 14,
+                color: quietIn(theme, small, null)?.color,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final files = _book.files;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ColoredBox(
+          color: panelGround(theme.brightness),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 3, 4, 2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                menu(
+                  key: const ValueKey('changes-parts-menu'),
+                  controller: _partsMenu,
+                  said: _choiceSaid(words, changes),
+                  count: null,
+                  what: ActOf.menu,
+                  height: _partsHeight(changes),
+                  list: () => _partsList(theme, words, changes),
+                ),
+                menu(
+                  key: const ValueKey('changes-files-menu'),
+                  controller: _filesMenu,
+                  said: file == null
+                      ? files == null
+                            ? words.changesReading
+                            : words.changesEmpty
+                      : file.path.substring(file.path.lastIndexOf('/') + 1),
+                  count: files == null ? null : '${files.length}',
+                  what: ActOf.files,
+                  height: files == null || files.isEmpty
+                      ? null
+                      : _fileRows(files)
+                            .fold(0, (sum, row) => sum! + _heightOf(row)),
+                  list: () => _filesList(theme, words, inMenu: true),
+                ),
+                ..._notes(theme, words, changes),
+              ],
+            ),
+          ),
+        ),
+        Divider(height: 1, thickness: 1, color: panelRule(theme)),
+        Expanded(child: _file(context, theme, words)),
+      ],
+    );
+  }
+
+  /// The part chosen in words: its name, or the first and the last of
+  /// several.
+  String _choiceSaid(AppLocalizations words, TaskChanges changes) {
+    String said(ChangeStretch stretch) {
+      final (:name, :time) = _nameOf(words, changes, stretch);
+      return time == null ? name : '$name, $time';
+    }
+
+    return switch (_book.choice) {
+      ChangesUncommitted() => words.changesUncommitted,
+      ChangesStretches() => switch (changes.chosen(_book.choice)) {
+        [] => words.changesWhole,
+        [final one] => said(one),
+        [final first, ..., final last] => '${said(first)} — ${said(last)}',
+      },
+      _ => words.changesWhole,
+    };
+  }
+
+  ({String name, String? time}) _nameOf(
+    AppLocalizations words,
+    TaskChanges changes,
+    ChangeStretch stretch,
+  ) => changeStretchName(
+    words,
+    stretch,
+    first: identical(stretch, changes.stretches.firstOrNull),
+    stageName: widget.stageName,
+  );
+
+  /// Whether a rule stands between the whole of the work and its stretches.
+  static bool _parted(TaskChanges changes) =>
+      changes.stretches.isNotEmpty &&
+      (changes.total != null || changes.uncommitted != null);
+
+  static double _partsHeight(TaskChanges changes) =>
+      _headHeight +
+      _rowHeight *
+          (changes.stretches.length +
+              (changes.total == null ? 0 : 1) +
+              (changes.uncommitted == null ? 0 : 1)) +
+      (_parted(changes) ? _ruleHeight : 0);
+
+  Widget _partsList(
+    ThemeData theme,
+    AppLocalizations words,
+    TaskChanges changes,
+  ) {
+    final small = theme.textTheme.bodySmall;
+    final quiet = quietIn(theme, small, null);
+    final loud = loudIn(theme, small, null);
+    final chosen = changes.chosen(_book.choice).map((one) => one.from).toSet();
+    Widget part(
+      ChangesChoice choice,
+      String name,
+      String? time,
+      ChangeCount count, {
+      required String key,
+      required bool on,
+    }) {
+      final empty = count.files == 0;
+      return _Row(
+        key: ValueKey('changes-part-$key'),
+        act: _act(ActOf.changes),
+        chosen: on,
+        onTap: () => _choosePart(choice),
+        child: Row(
+          children: [
+            // The name gives way to its time, which is what tells two alike
+            // apart.
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) => Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        style: on ? loud : (empty ? quiet : small),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (time != null)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: constraints.maxWidth,
+                        ),
+                        child: Text(
+                          ', $time',
+                          style: on ? loud : (empty ? quiet : small),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              empty
+                  ? words.changesNone
+                  : [
+                      '${count.files} ·',
+                      if (count.added > 0 || count.removed == 0)
+                        '+${count.added}',
+                      if (count.removed > 0) '−${count.removed}',
+                    ].join(' '),
+              style: quiet,
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView(
+      key: const ValueKey('changes-parts'),
+      primary: false,
+      shrinkWrap: true,
+      padding: EdgeInsets.zero,
+      children: [
+        _head(theme, words.changesParts),
+        if (changes.total case final total?)
+          part(
+            const ChangesWhole(),
+            words.changesWhole,
+            null,
+            total.count,
+            key: 'whole',
+            on: _book.choice is ChangesWhole,
+          ),
+        if (changes.uncommitted case final count?)
+          part(
+            const ChangesUncommitted(),
+            words.changesUncommitted,
+            null,
+            count,
+            key: 'uncommitted',
+            on: _book.choice is ChangesUncommitted,
+          ),
+        if (_parted(changes))
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Divider(height: _ruleHeight, color: panelRule(theme)),
+          ),
+        for (final stretch in changes.stretches)
+          () {
+            final (:name, :time) = _nameOf(words, changes, stretch);
+            return part(
+              ChangesStretches(stretch.from, stretch.from),
+              name,
+              time,
+              stretch.count,
+              key: '${stretch.from}',
+              on: chosen.contains(stretch.from),
+            );
+          }(),
+      ],
+    );
+  }
+
+  /// What is to be known of the part shown before its files are read.
+  List<Widget> _notes(
+    ThemeData theme,
+    AppLocalizations words,
+    TaskChanges changes,
+  ) {
+    final notes = changes.notesOf(_book.choice);
+    return [
+      for (final said in [
+        ?_trouble(words),
+        if (!changes.code) words.changesNoCode,
+        if (changes.reviewsOnly) words.changesReviewsOnly,
+        if (notes.shared) words.changesShared,
+        if (notes.bare) words.changesBare,
+        if (notes.joined) words.changesJoined,
+      ])
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+          child: Text(
+            said,
+            style: quietIn(theme, theme.textTheme.bodySmall, null),
+          ),
+        ),
+    ];
+  }
+
+  static double _heightOf(Object row) =>
+      row is _Head ? _headHeight : _rowHeight;
+
+  static List<Object> _fileRows(List<ChangedFile> files) {
+    final documents = files.where((file) => file.document).toList();
+    final own = files.where((file) => !file.document).toList();
+    return [
+      if (documents.isNotEmpty) ...[
+        _Head(documents: true, count: documents.length),
+        ...documents,
+      ],
+      if (own.isNotEmpty) ...[
+        _Head(documents: false, count: own.length),
+        ...own,
+      ],
+    ];
+  }
+
+  Widget _filesList(
+    ThemeData theme,
+    AppLocalizations words, {
+    bool inMenu = false,
+  }) {
+    final files = _book.files;
+    if (files == null || files.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
+        child: Text(
+          files != null
+              ? words.changesEmpty
+              : _book.problem == null
+              ? words.changesReading
+              : '',
+          style: quietIn(theme, theme.textTheme.bodySmall, null),
+        ),
+      );
+    }
+    final rows = _fileRows(files);
+    return ListView.builder(
+      key: const ValueKey('changes-files'),
+      controller: inMenu ? null : _files,
+      primary: false,
+      padding: EdgeInsets.zero,
+      itemCount: rows.length,
+      itemExtentBuilder: (index, _) =>
+          index >= rows.length ? null : _heightOf(rows[index]),
+      itemBuilder: (context, index) => switch (rows[index]) {
+        final _Head head => _head(
+          theme,
+          head.documents
+              ? words.changesDocuments(head.count)
+              : words.changesFiles(head.count),
+        ),
+        final ChangedFile file => _fileRow(theme, words, file),
+        _ => const SizedBox.shrink(),
+      },
+    );
+  }
+
+  Widget _head(ThemeData theme, String said) => SizedBox(
+    height: _headHeight,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(6, 0, 6, 2),
+      child: Align(
+        alignment: Alignment.bottomLeft,
+        child: Text(said, style: quieted(theme, theme.textTheme.labelSmall)),
+      ),
+    ),
+  );
+
+  Widget _fileRow(ThemeData theme, AppLocalizations words, ChangedFile file) {
+    final small = theme.textTheme.bodySmall;
+    final quiet = quietIn(theme, small, null);
+    final loud = loudIn(theme, small, null);
+    final cut = file.path.lastIndexOf('/');
+    final row = _Row(
+      key: ValueKey('changes-file-${file.key}'),
+      act: _act(ActOf.file),
+      chosen: file.key == _book.chosenFile,
+      onTap: () => _chooseFile(file),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 12,
+            child: Text(switch (file.change) {
+              FileChange.added => '+',
+              FileChange.modified => '~',
+              FileChange.deleted => '−',
+              FileChange.renamed => '→',
+            }, style: quiet),
+          ),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: file.path.substring(cut + 1), style: loud),
+                  if (cut > 0)
+                    TextSpan(
+                      text: '  ${file.path.substring(0, cut)}',
+                      style: quiet,
+                    ),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (file.mixed)
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Tooltip(
+                message: words.changesMixed,
+                child: AgentMark(
+                  AgentSign.warning,
+                  size: 11,
+                  color: sectionHueColour(SectionHue.orange, theme.brightness),
+                ),
+              ),
+            ),
+          const SizedBox(width: 6),
+          Text.rich(
+            TextSpan(
+              children: [
+                if (file.added > 0)
+                  TextSpan(
+                    text: '+${file.added}',
+                    style: TextStyle(
+                      color: sectionHueColour(
+                        SectionHue.green,
+                        theme.brightness,
+                      ),
+                    ),
+                  ),
+                if (file.removed > 0)
+                  TextSpan(
+                    text: '${file.added > 0 ? ' ' : ''}−${file.removed}',
+                    style: TextStyle(
+                      color: sectionHueColour(SectionHue.red, theme.brightness),
+                    ),
+                  ),
+              ],
+            ),
+            style: small,
+          ),
+        ],
+      ),
+    );
+    return Tooltip(
+      message: [
+        file.path,
+        if (file.oldPath case final old?) words.changesRenamed(old),
+      ].join('\n'),
+      waitDuration: const Duration(milliseconds: 700),
+      child: row,
+    );
+  }
+
+  Widget _file(BuildContext context, ThemeData theme, AppLocalizations words) {
+    final shown = _book.shown;
+    final files = _book.files;
+    if (shown == null) {
+      return _Said(
+        files != null && files.isEmpty
+            ? words.changesEmpty
+            : _trouble(words) ?? words.changesReading,
+      );
+    }
+    final small = theme.textTheme.bodySmall;
+    final file = shown.file;
+    final at = _book.at;
+    final document = shown.document;
+    final said = document == null
+        ? ''
+        : at.count == 0
+        ? (shown.base == document.text ? words.changesSameLines : '')
+        : at.index < 0
+        ? words.changesSteps(at.count)
+        : words.changesStep(at.index + 1, at.count);
+    Widget step({required bool forward}) {
+      final can = _book.canStep(forward: forward);
+      return Tooltip(
+        message: forward ? words.changesNext : words.changesPrevious,
+        waitDuration: const Duration(milliseconds: 500),
+        child: _Row(
+          key: ValueKey(forward ? 'changes-next' : 'changes-previous'),
+          act: _stepAct(forward),
+          onTap: can ? () => _book.step(forward: forward) : null,
+          child: Icon(
+            forward ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up,
+            size: 16,
+            color: can
+                ? theme.colorScheme.onSurface
+                : theme.colorScheme.onSurface.withValues(alpha: 0.35),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          height: 26,
+          color: panelGround(theme.brightness),
+          padding: const EdgeInsets.only(left: 8, right: 2),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  file.path,
+                  key: const ValueKey('changes-path'),
+                  style: loudIn(theme, small, null),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                said,
+                key: const ValueKey('changes-at'),
+                style: quietIn(theme, small, null),
+              ),
+              const SizedBox(width: 2),
+              step(forward: false),
+              step(forward: true),
+            ],
+          ),
+        ),
+        if (_book.gone)
+          ColoredBox(
+            color: theme.colorScheme.secondaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Text(
+                words.changesGone,
+                style: small?.copyWith(
+                  color: theme.colorScheme.onSecondaryContainer,
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          child: document == null
+              ? _Said(switch (shown.gap) {
+                  ChangeGap.binary => words.changesBinary,
+                  ChangeGap.large => words.changesLarge,
+                  _ => words.changesUnread,
+                })
+              : MarkdownView(
+                  key: ValueKey(file.key),
+                  path: document.path,
+                  document: document,
+                  links: widget.links,
+                  look: MdLook.changes,
+                  base: shown.base,
+                  plain: !consoleLinkIsMarkdown(file.path),
+                  language: consoleLinkIsMarkdown(file.path)
+                      ? null
+                      : consoleLinkIsPage(file.path)
+                      ? 'markup'
+                      : codeLanguageOfPath(file.path),
+                  tonesOf: widget.tonesOf,
+                  place: _book.spot.place,
+                  change: _book.change,
+                  onPlace: (place) {
+                    _book.placed(place);
+                    widget.onSpot?.call(_book.spot);
+                  },
+                  onChanges: _book.changesSeen,
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A heading in the list of files.
+final class _Head {
+  const _Head({required this.documents, required this.count});
+
+  final bool documents;
+  final int count;
+}
+
+/// A line in place of what is not there.
+class _Said extends StatelessWidget {
+  const _Said(this.said, {this.onRetry});
+
+  final String said;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              said,
+              key: const ValueKey('changes-said'),
+              textAlign: TextAlign.center,
+              style: quietIn(theme, theme.textTheme.bodyMedium, null),
+            ),
+            if (onRetry != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TextButton(
+                  onPressed: acted(
+                    const Act(OwnerAction.changesPress, what: ActOf.again),
+                    onRetry,
+                  ),
+                  child: Text(AppLocalizations.of(context)!.changesRetry),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A row that takes a press, lit under the pointer and while [chosen].
+class _Row extends StatefulWidget {
+  const _Row({
+    super.key,
+    required this.act,
+    required this.onTap,
+    required this.child,
+    this.chosen = false,
+  });
+
+  final Act act;
+  final VoidCallback? onTap;
+  final bool chosen;
+  final Widget child;
+
+  @override
+  State<_Row> createState() => _RowState();
+}
+
+class _RowState extends State<_Row> {
+  var _over = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = Theme.of(context).colorScheme.onSurface;
+    final takes = widget.onTap != null;
+    return Semantics(
+      button: takes,
+      selected: widget.chosen,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _over = true),
+        onExit: (_) => setState(() => _over = false),
+        child: PlainPress(
+          act: widget.act,
+          onPressed: widget.onTap,
+          child: Container(
+            height: _rowHeight,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: widget.chosen
+                  ? on.withValues(alpha: 0.12)
+                  : _over && takes
+                  ? on.withValues(alpha: 0.06)
+                  : null,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1,
+              child: widget.child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -343,11 +343,17 @@ enum TrackerHistory {
     /// plain git with the environment of the tracker's runs, no repository
     /// named, no optional locks, killed past `seconds`. Not on the
     /// history's queue: a slow project waits for nobody's commit. Without
-    /// a git the status is -1.
-    static func runInFolder(_ arguments: [String], folder: String, seconds: TimeInterval) -> TrackerGitRun {
+    /// a git the status is -1. [extra] goes into its environment over the
+    /// clean one, and [input] is the file it reads as its stdin (task 452:
+    /// objects kept beside the project's, an index of its own).
+    static func runInFolder(
+        _ arguments: [String], folder: String, seconds: TimeInterval, extra: [String: String] = [:],
+        input: String = "/dev/null"
+    ) -> TrackerGitRun {
         guard let git = git() else { return TrackerGitRun(status: -1, output: Data(), error: "no git") }
         return launch(
-            git, ["--no-optional-locks"] + arguments, folder: folder, environment: cleanEnvironment(),
+            git, ["--no-optional-locks"] + arguments, folder: folder,
+            environment: cleanEnvironment().merging(extra) { $1 }, input: input,
             deadline: Date().addingTimeInterval(seconds))
     }
 

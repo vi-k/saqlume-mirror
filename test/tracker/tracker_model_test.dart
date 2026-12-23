@@ -29,6 +29,26 @@ Map<String, Object?> _row(int number, {Map<String, Object?> more = const {}}) =>
     };
 
 void main() {
+  // Task 452: a project's folder may have `#` in its name.
+  test("the path of a task's changes names the task and no other tab", () {
+    final path = trackerChangesTabPath('/dev/c#', 13);
+    expect(trackerChangesTabOf(path), (project: '/dev/c#', number: 13));
+    expect(isTrackerTab(path), isTrue);
+    expect(trackerTabOf(path), isNull);
+    expect(trackerNewTabOf(path), isNull);
+    final task = trackerTabPath('/dev/c#', TrackerNumber(13));
+    for (final other in [
+      task,
+      '/dev/tracker-changes:x#1',
+      'tracker-changes:#1',
+      'tracker-changes:/dev#0',
+      'tracker-changes:/dev#x',
+      'tracker-changes:/dev',
+    ]) {
+      expect(trackerChangesTabOf(other), isNull, reason: other);
+    }
+  });
+
   test('the session that heard lives by its process, when known (task '
       '179)', () {
     final item = TrackerItem.fromJson({

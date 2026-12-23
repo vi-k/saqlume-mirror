@@ -274,6 +274,70 @@ void main() {
       expect(told.last, text.indexOf('b'));
     });
 
+    viewTest('its edits are gone to one by one, those by the end too', (
+      tester,
+    ) async {
+      // Lines 20, 60 and 78 of 80 changed: the last two come into the last
+      // screen, where neither can stand at the top.
+      final lines = [for (var i = 1; i <= 80; i++) 'line $i'];
+      final base = '${lines.join('\n')}\n';
+      for (final i in [20, 72, 78]) {
+        lines[i - 1] = 'new $i';
+      }
+      final document = TodoDocument.fixed(path, '${lines.join('\n')}\n');
+      final told = <(int, int)>[];
+      final places = <int>[];
+      Future<void> go(({int index, int number})? change) async {
+        tester.view
+          ..physicalSize = const Size(600, 400)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('en'),
+            localizationsDelegates: localizationDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Material(
+              child: MarkdownView(
+                path: path,
+                document: document,
+                links: links,
+                look: MdLook.changes,
+                base: base,
+                plain: true,
+                change: change,
+                onPlace: places.add,
+                onChanges: (count, index) => told.add((count, index)),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(Duration.zero);
+      }
+
+      await go(null);
+      expect(told.last, (3, -1));
+      await go((index: 0, number: 1));
+      expect(drawn(tester)[MarkdownView.changeLead], 'line 20');
+      expect(told.last, (3, 0));
+      await go((index: 1, number: 2));
+      expect(drawn(tester), contains('new 72'));
+      expect(told.last, (3, 1));
+      await go((index: 2, number: 3));
+      expect(drawn(tester), contains('new 78'));
+      expect(told.last, (3, 2));
+      await go((index: -1, number: 4));
+      expect(told.last, (3, 2));
+
+      // Scrolled by the owner, the top says which.
+      await tester.drag(grid, const Offset(0, 3000));
+      await tester.pump();
+      await tester.pump();
+      expect(told.last, (3, -1));
+      expect(places.last, 0);
+    });
+
     viewTest("a link's line is the file's line", (tester) async {
       final lines = [for (var i = 1; i <= 80; i++) 'line $i'];
       final text = '${lines.join('\n')}\n';

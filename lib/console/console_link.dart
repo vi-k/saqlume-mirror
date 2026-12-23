@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 
 import '../app/action_log.dart';
+import '../changes/task_changes.dart' show ChangesNear;
 import '../core/platform/host_commands.dart';
 import '../highlight/code_tones.dart';
 import '../tracker/tracker_model.dart' show TrackerNumber, TrackerRef;
@@ -726,6 +727,11 @@ final class ConsoleLinks {
   /// link `#N` in a feed or the Conversation goes so, «человек уже читает,
   /// и ему нужна сама задача» (task 238, requirements 10 and 11).
   void Function(String project, TrackerRef item)? trackerItem;
+
+  /// Opens the tab of what task [number] of [project] changed beside what
+  /// the centre shows (task 452), on the part [at] names. Set while the
+  /// window is up.
+  void Function(String project, int number, {ChangesNear? at})? taskChanges;
 
   /// [trackerItem] of a task, an epic or a release by its [number]; none
   /// while the window is down.
@@ -1473,11 +1479,13 @@ Set<String> thisMacNames() {
 
 /// The files open beside the console in the centre: see
 /// [ConsoleLinks.openFiles]. Each has its close, a tracker item's too (task
-/// 238, requirement 6).
+/// 238, requirement 6). [held] are the tracker items its session holds,
+/// their tabs open or closed.
 typedef CentreFiles = ({
   List<String> files,
   String? shown,
   Set<String> fleeting,
+  List<String> held,
 });
 
 final class _Told extends ChangeNotifier {

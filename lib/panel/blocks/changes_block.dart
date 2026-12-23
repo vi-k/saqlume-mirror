@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/action_log.dart';
@@ -11,6 +12,10 @@ import '../../project/git_watch.dart';
 import '../../project/worktree_facts.dart';
 import '../../project/worktree_list.dart';
 import '../../todo/todo_book.dart';
+import '../../tracker/tracker_book.dart';
+import '../../tracker/tracker_model.dart' show trackerTabOf;
+import '../../tracker/tracker_task_view.dart' show trackerTabItem;
+import '../../window/window_controller.dart';
 import '../block_arrangement.dart' show CompactBlockKind;
 import '../compact_block.dart';
 import '../hover_card.dart';
@@ -49,6 +54,8 @@ class ChangesBlock extends StatefulWidget {
     this.links,
     this.watch,
     this.shared,
+    this.tracker,
+    this.window,
   });
 
   /// Whose console is in the centre, and its folder and job.
@@ -90,6 +97,12 @@ class ChangesBlock extends StatefulWidget {
   /// A watch the window owns and keeps, as [GitBlock.shared].
   final GitWatch? shared;
 
+  /// The window's trackers and its tabs: a task the session of the console
+  /// in the centre holds has what it changed on a tab of its own, and the
+  /// block's first row opens it (task 452). Either none, there is no row.
+  final TrackerBook? tracker;
+  final WindowController? window;
+
   @override
   State<ChangesBlock> createState() => _ChangesBlockState();
 }
@@ -97,6 +110,10 @@ class ChangesBlock extends StatefulWidget {
 class _ChangesBlockState extends State<ChangesBlock> {
   late final GitWatch _watch = widget.shared ?? (widget.watch ?? GitWatch.new)()
     ..addListener(_answered);
+
+  late final ValueListenable<Object>? _tabs = widget.window?.watch(
+    (layout) => layout.fileTabs,
+  );
 
   /// How many of the paths are drawn: [changesPage] more each time the list
   /// nears its end.
@@ -119,7 +136,13 @@ class _ChangesBlockState extends State<ChangesBlock> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.book, _watch]),
+    listenable: Listenable.merge([
+      widget.book,
+      _watch,
+      ?_tabs,
+      ?widget.tracker,
+      ?widget.links?.openFilesChanged,
+    ]),
     builder: (context, _) {
       // Told while building, as the Git block is: see [GitWatch.follow].
       _watch.follow(gitFolderOf(widget.book, widget.sessions, widget.home));
@@ -137,8 +160,20 @@ class _ChangesBlockState extends State<ChangesBlock> {
 
   Widget _rows(BuildContext context) {
     final words = AppLocalizations.of(context)!;
-    CompactBlock says(String empty) =>
-        CompactBlock(title: words.blockChanges, empty: empty, rows: const []);
+    final theme = Theme.of(context);
+    final quiet = quietIn(theme, theme.textTheme.bodySmall, null);
+    final tasks = _taskRows(words, quiet);
+    CompactBlock says(String empty) => CompactBlock(
+      title: words.blockChanges,
+      empty: empty,
+      rows: tasks,
+      tail: tasks.isEmpty
+          ? null
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(8, 2, 8, 2),
+              child: Text(empty, style: quiet),
+            ),
+    );
     final folder = _watch.folder;
     if (folder == null) return says(words.todoBlockNoConsole);
     final checkout = _watch.checkout;
@@ -149,8 +184,6 @@ class _ChangesBlockState extends State<ChangesBlock> {
     final status = _watch.facts.status;
     if (status == null) return says(words.worktreeCardAsking);
     if (status.isEmpty) return says(words.gitBlockClean);
-    final theme = Theme.of(context);
-    final quiet = quietIn(theme, theme.textTheme.bodySmall, null);
     final flagged = loudIn(
       theme,
       theme.textTheme.bodySmall,
@@ -170,6 +203,7 @@ class _ChangesBlockState extends State<ChangesBlock> {
         style: quieted(theme, theme.textTheme.labelSmall),
       ),
       rows: [
+        ...tasks,
         for (final entry in ordered.take(_shown))
           _pathRow(checkout, entry, quiet, flagged),
       ],
@@ -181,6 +215,39 @@ class _ChangesBlockState extends State<ChangesBlock> {
               onNear: () => setState(() => _shown += changesPage),
             ),
     );
+  }
+
+  /// The tasks the session of the console in the centre holds, each with
+  /// the way to all it changed: not what its folder has uncommitted now, as
+  /// the rows under it.
+  List<CompactRow> _taskRows(AppLocalizations words, TextStyle? quiet) {
+    final open = widget.links?.taskChanges;
+    if (open == null || widget.tracker == null) return const [];
+    return [
+      for (final path in widget.links?.openFiles?.call()?.held ?? const [])
+        if ((trackerTabOf(path), trackerTabItem(widget.tracker, path))
+            case ((:final project, :final ref), final item?)
+            when item.isTask && ref.number != null)
+          CompactRow(
+            key: ValueKey('changes-task-${ref.number}'),
+            label: words.changesOfTask(ref.number!),
+            hint: words.changesButtonTip,
+            mark: Icon(
+              Icons.difference_outlined,
+              size: 13,
+              color: quiet?.color,
+            ),
+            onTap: acted(
+              Act(
+                OwnerAction.itemOpen,
+                place: CompactBlockKind.changes,
+                what: ActOf.changes,
+                item: ref.number,
+              ),
+              () => open(project, ref.number!),
+            ),
+          ),
+    ];
   }
 
   CompactRow _pathRow(

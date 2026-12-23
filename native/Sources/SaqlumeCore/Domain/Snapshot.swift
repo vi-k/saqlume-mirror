@@ -501,6 +501,9 @@ struct SnapshotTracker: Codable, Equatable, Sendable {
     /// them to the key. Kept by this helper's process alone; left out while
     /// empty.
     var movedRoutines: [String: String]? = nil
+    /// Grows when a task of it has a new boundary of its work (task 452);
+    /// left out before the first.
+    var changes: Int? = nil
 }
 
 /// One record of the lease journal as the panel draws it: on which phone,

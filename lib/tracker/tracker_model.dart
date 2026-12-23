@@ -212,11 +212,31 @@ trackerNewTabOf(String path) {
   return (project: project, id: id, epic: epic, isEpic: false, routine: false);
 }
 
-/// Whether a tab's [path] is the tracker's own — a task's or a new item's —
-/// rather than a file's. The archive's and the deferred tasks' tabs gave
+const _changesTab = 'tracker-changes:';
+
+/// The path of the tab of what task [number] of [project] changed (task
+/// 452).
+String trackerChangesTabPath(String project, int number) =>
+    '$_changesTab$project#$number';
+
+/// The task whose changes a tab's [path] shows ([trackerChangesTabPath]),
+/// or null for any other tab.
+({String project, int number})? trackerChangesTabOf(String path) {
+  if (!path.startsWith(_changesTab)) return null;
+  final hash = path.lastIndexOf('#');
+  if (hash <= _changesTab.length) return null;
+  final number = int.tryParse(path.substring(hash + 1));
+  if (number == null || number < 1) return null;
+  return (project: path.substring(_changesTab.length, hash), number: number);
+}
+
+/// Whether a tab's [path] is the tracker's own — a task's, a new item's or
+/// a task's changes' — rather than a file's. The archive's and the deferred tasks' tabs gave
 /// way to the tracker block (task 82).
 bool isTrackerTab(String path) =>
-    trackerTabOf(path) != null || trackerNewTabOf(path) != null;
+    trackerTabOf(path) != null ||
+    trackerNewTabOf(path) != null ||
+    trackerChangesTabOf(path) != null;
 
 /// `![](img-1.png)`: a picture of a feed entry, by its name in the item's
 /// folder.

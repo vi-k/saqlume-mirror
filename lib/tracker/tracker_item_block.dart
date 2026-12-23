@@ -36,6 +36,13 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
     }
     return CompactBlockKind.todo;
   }
+  // What a task changed wears its task's colour (task 452).
+  if (trackerChangesTabOf(path) case (:final project, :final number)?) {
+    return trackerItemBlock(
+      book,
+      trackerTabPath(project, TrackerNumber(number)),
+    );
+  }
   final tab = trackerTabOf(path);
   if (tab == null) return null;
   final list = book.list(tab.project);

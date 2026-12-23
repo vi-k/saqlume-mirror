@@ -1089,6 +1089,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// The folder a review is asked of is no working copy of the project's
     /// repository.
     case briefFolder(String)
+    /// The work of task [0] begins and nothing says which working copy of
+    /// project [1] it is in (task 452). `tracker_copy_unnamed`.
+    case copyUnnamed(Int, String)
     /// The working copy holds work not committed: the task, the paths and
     /// how many more.
     case uncommitted(Int, [String], more: Int)
@@ -1332,6 +1335,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .noReviewHere: "tracker_no_review_here"
         case .briefFiles: "tracker_brief_files"
         case .briefFolder: "tracker_brief_folder"
+        case .copyUnnamed: "tracker_copy_unnamed"
         case .uncommitted: "tracker_uncommitted"
         case .fileTooLarge: "tracker_file_too_large"
         case .notAFile, .noSuchFile: "tracker_not_a_file"
@@ -1798,6 +1802,11 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .briefFolder(folder):
             "\(folder) is no working copy of this project's repository: name the folder of the copy the work "
                 + "is committed in, by its absolute path."
+        case let .copyUnnamed(number, project):
+            "Saqlume keeps the changes of task #\(number) for the owner and does not know which working copy you "
+                + "do it in: your session stands in the main one, \(project), and the project has others. Call "
+                + "take_task {task: \(number), folder} with the root of the copy you work in, \(project) itself if "
+                + "it is the one, then make this call again. It is asked once."
         case let .uncommitted(number, paths, more):
             "The copy holds work not committed, and the reviewer sees only the commit of task #\(number): "
                 + paths.joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")

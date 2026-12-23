@@ -85,7 +85,12 @@ import '../todo/todo_pane.dart';
 import '../todo/todo_text.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart'
-    show isTrackerTab, trackerPageKey, trackerPageOf, trackerTabOf;
+    show
+        isTrackerTab,
+        trackerChangesTabOf,
+        trackerPageKey,
+        trackerPageOf,
+        trackerTabOf;
 import '../tracker/tracker_new_view.dart' show trackerNewTabClosesAtOnce;
 import '../tracker/tracker_row_parts.dart' show trackerItemMark;
 import '../tracker/tracker_saving.dart';
@@ -997,13 +1002,18 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             TerminalStop(:final id) => id,
             _ => null,
           },
-      item: opened?.ref.number ?? item,
+      item:
+          opened?.ref.number ??
+          (path == null ? null : trackerChangesTabOf(path)?.number) ??
+          item,
       tab: path == null
           ? _tabShown(place) == null
                 ? null
                 : ActOf.conversation
           : opened != null
           ? ActOf.item
+          : trackerChangesTabOf(path) != null
+          ? ActOf.changes
           : isTrackerTab(path)
           ? ActOf.newItem
           : ActOf.file,
@@ -1038,6 +1048,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
               ? null
               : path == conversationTab
               ? ActOf.conversation
+              : trackerChangesTabOf(path) != null
+              ? ActOf.changes
               : isTrackerTab(path)
               ? ActOf.item
               : ActOf.file,
@@ -1051,7 +1063,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             ItemStop(:final path) when to.tab == null => trackerTabOf(
               path,
             )?.ref.number,
-            _ => path == null ? null : trackerTabOf(path)?.ref.number,
+            _ =>
+              path == null
+                  ? null
+                  : trackerTabOf(path)?.ref.number ??
+                        trackerChangesTabOf(path)?.number,
           },
         ),
       );

@@ -96,6 +96,20 @@ enum TrackerFields {
     /// The tools whose calls carry a field of the ninth group, by field.
     static let ownersWordsFields: [String: Set<String>] = ["words": ["describe_tracker"]]
 
+    /// The tenth group (task 452), the working copy a session names for a
+    /// task: `folder` of `take_task` and `set_stage`. A server shows it only
+    /// when the helper names it, and then marks the calls that would be
+    /// refused for want of it (`folderMarkKey`): a session whose schema
+    /// lacks the field is not stopped.
+    static let taskFolders = ["task_folder"]
+
+    /// The tools whose calls carry a field of the tenth group, by field.
+    static let taskFolderFields: [String: Set<String>] = ["folder": ["take_task", "set_stage"]]
+
+    /// The mark of the tenth group, and the tools whose calls carry it.
+    static let folderMarkKey = "folder_known"
+    static let folderMarked: Set<String> = ["set_task", "set_stage"]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

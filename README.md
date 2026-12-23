@@ -117,6 +117,22 @@ commit. **Changes** at the right of the tabs, after **Source**, stands over any
 file whose text is not the commit's and goes back and forth. A right-click on a
 file in the block opens it in a tab, in the code editor or in the Finder.
 
+**What a task changed.** **Changes** in the bar of a task's tab opens a tab of
+all the task changed: the files on the left, the file open on the right with
+its lines added and removed. Above the files stand the stretches of the work,
+**After code review 1** or **After the return**, each with its files and lines;
+a click shows only that stretch, and ⇧-click takes every stretch up to it.
+**Edits** under an entry of the feed, on a round of review or on your return,
+opens the stretch after it, and the first row of the **Changes** block opens
+the tab of the task at work in the console shown. The arrows over the file, or
+N and P, go from edit to edit and on to the next file. The task's documents
+stand in a group of their own. Commits that others brought in meanwhile, a
+rebase among them, are left out; where others' edits fell on the same lines,
+the file wears a warning sign. The tab follows the work as it goes and stays
+once the task is closed and its branch is gone. saqlume keeps the snapshots in
+its own folder and writes nothing into your project's git. A task begun before
+this version shows what can still be put together.
+
 **Task tracker.** A project can keep its tasks in a `.tracker/` folder instead
 of a to-do file: each task is a folder with a `task.md` that holds the request
 and the conversation about it, an epic is a folder with its tasks inside, and

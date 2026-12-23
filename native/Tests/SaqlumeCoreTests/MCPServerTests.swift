@@ -1441,6 +1441,7 @@ final class MCPServerTests: XCTestCase {
             .string("start_review"), .string("fates"), .string("finding"),
             .string("add_release"), .string("release_moves"), .string("composition"),
             .string("routine_key"), .string("release_sets"), .string("type_fields"), .string("owner_words"),
+            .string("task_folder"),
         ]))
     }
 
@@ -1528,6 +1529,41 @@ final class MCPServerTests: XCTestCase {
             XCTAssertTrue(said.contains("to the session at work on the item, its holder or, with none, its epic's lead"))
             _ = await server.handle(call(3, "describe_tracker", ["task": .number(4), "words": .bool(true)]))
             XCTAssertEqual(helper.asked.last?.arguments["words"], known ? .bool(true) : nil)
+        }
+    }
+
+    /// The tenth group (task 452): the working copy of a task is asked only
+    /// of a session whose helper takes it, and that helper is told the
+    /// session was shown the field, or it would refuse one that never was.
+    func testTheTasksCopyIsNamedOnlyToAHelperThatKnowsIt() async throws {
+        for known in [false, true] {
+            let helper = FakeHelperLine()
+            guard case var .object(caller) = typeFieldsCaller(ownCaller, typeFields: true),
+                case let .array(named)? = caller["tracker_fields"]
+            else { return XCTFail("no fields") }
+            let groups = TrackerFields.ownersWords + (known ? TrackerFields.taskFolders : [])
+            caller["tracker_fields"] = .array(named + groups.map(JSONValue.string))
+            helper.answer("describe_caller", .object(caller))
+            for tool in ["take_task", "set_stage", "set_task"] {
+                helper.answer(tool, .object(["number": .number(4)]))
+            }
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+            let listed = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
+            for name in ["take_task", "set_stage"] {
+                let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name })
+                let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+                XCTAssertEqual((schema["properties"] as? [String: Any])?["folder"] != nil, known, name)
+            }
+            let copy = JSONValue.string("/dev/app/copy")
+            _ = await server.handle(call(3, "take_task", ["task": .number(4), "folder": copy]))
+            XCTAssertEqual(helper.asked.last?.arguments["folder"], known ? copy : nil)
+            _ = await server.handle(call(4, "set_stage", ["task": .number(4), "stage": .string("build"), "folder": copy]))
+            XCTAssertEqual(helper.asked.last?.arguments["folder"], known ? copy : nil)
+            XCTAssertEqual(helper.asked.last?.arguments["folder_known"], known ? .bool(true) : nil)
+            _ = await server.handle(call(5, "set_task", ["task": .number(4), "status": .string("review")]))
+            XCTAssertEqual(helper.asked.last?.arguments["folder_known"], known ? .bool(true) : nil)
         }
     }
 

@@ -39,6 +39,19 @@ void main() {
     expect(snapshot.trackers, {'/b': 2});
   });
 
+  // Task 452: how often a task's work was parted, by project.
+  test('the count of boundaries is read beside the revision', () {
+    final snapshot = Snapshot.fromJson(
+      snapshotJson()
+        ..['trackers'] = [
+          {'project': '/a', 'revision': 4, 'changes': 2},
+          {'project': '/b', 'revision': 2},
+        ],
+    );
+    expect(snapshot.taskChanges, {'/a': 2});
+    expect(Snapshot.fromJson(snapshotJson()).taskChanges, isEmpty);
+  });
+
   // Task 426: the routines of a number the helper moved apart, by project.
   test('the routines moved apart are read as a key per number', () {
     final snapshot = Snapshot.fromJson(

@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
+import '../changes/task_changes.dart' show ChangesNear;
 import '../console/console_font.dart';
 import '../console/console_link.dart' show ConsoleLinks;
 import '../console/console_palette.dart';
@@ -128,6 +129,7 @@ class TrackerFeed extends StatefulWidget {
     this.onOpenFile,
     this.onOpenTask,
     this.onOpenRoutine,
+    this.onOpenChanges,
     this.readOnly = false,
     this.stages,
     this.request,
@@ -250,6 +252,10 @@ class TrackerFeed extends StatefulWidget {
 
   /// Opens the tab of the routine whose `@key` was pressed (task 426).
   final ValueChanged<String>? onOpenRoutine;
+
+  /// Opens what the task changed after an entry of a round of review or of
+  /// the owner's return (task 452); none, those entries offer nothing.
+  final ValueChanged<ChangesNear>? onOpenChanges;
 
   /// The blank lines under the feed's last entry, the first of them its
   /// actions': «внизу 5 пустых строк, как в Беседе» (the owner,
@@ -1277,7 +1283,29 @@ class TrackerFeedState extends State<TrackerFeed> {
     final entry = page.entryOfFrame(near.index);
     if (entry == null) return const SizedBox.shrink();
     final name = _nameOf(entry);
+    final changes = widget.onOpenChanges;
+    // A row of folded notes stands at an entry, and is none.
+    final after =
+        changes == null ||
+            entry.fold != null ||
+            entry.index == trackerRequestEntry
+        ? null
+        : trackerChangesAfter(widget.task.entries[entry.index]);
     final actions = [
+      if (after != null)
+        (
+          key: 'changes',
+          word: words.changesOfEntry,
+          press: acted(
+            Act(
+              OwnerAction.itemOpen,
+              place: ActOf.item,
+              what: ActOf.changes,
+              item: widget.task.item.number,
+            ),
+            () => changes!(after),
+          )!,
+        ),
       if (entry.canReply)
         (
           key: 'reply',

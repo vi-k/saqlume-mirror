@@ -67,6 +67,7 @@ const materialGlyphs = <(String, IconData)>[
   ('Текущий тип', Icons.check),
   ('Время запуска', Icons.schedule),
   ('Дата запуска', Icons.calendar_today),
+  ('Изменения задачи', Icons.difference_outlined),
 ];
 
 /// The Material fonts that ship with the SDK the test runs on.

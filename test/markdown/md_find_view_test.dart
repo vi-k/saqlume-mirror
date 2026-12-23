@@ -710,6 +710,77 @@ void main() {
     });
   }
 
+  // The first review of task 445: the space a cell wraps at is not drawn,
+  // and a match that began or ended with it was counted but never slid to.
+  for (final (kind, match) in [
+    ('begins', ' found phrase'),
+    ('ends', 'the found phrase '),
+  ]) {
+    testWidgets('a match that $kind with the space a cell wraps at is slid '
+        'to', (tester) async {
+      final filler = [for (var i = 0; i < 12; i++) 'column$i'].join(' | ');
+      final table =
+          'para\n\n| $filler | text |\n'
+          '|${List.filled(13, '---').join('|')}|\n'
+          '| $filler | some words before the found phrase and after it |';
+      await show(tester, table);
+      final layout = render(tester).mdLayout!;
+      final start = table.indexOf(match);
+      final space = kind == 'begins' ? start : start + match.length - 1;
+      expect(layout.placeOf(space), isNull, reason: 'wrapped at');
+      await chord(tester, LogicalKeyboardKey.keyF);
+      await tester.enterText(field, match);
+      for (var frame = 0; frame < 4; frame++) {
+        await tester.pump();
+      }
+      expect(count(tester), '1 of 1');
+      final shown = render(tester);
+      final places = layout.placesOf(start, start + match.length)!;
+      final line = layout.line(places.last.line);
+      final from = shown.sidewaysOf(line.node);
+      expect(from, greaterThan(0));
+      expect(
+        (line.columns[places.last.unit] + 1) * shown.cellSize.width,
+        lessThanOrEqualTo(from + shown.textWidth + 0.01),
+      );
+    });
+  }
+
+  // The first review of task 445: the first line of a match on the view's
+  // last one counted as in sight, and its rest stayed under the edge.
+  testWidgets('a match over two lines comes into sight whole', (tester) async {
+    final words = [for (var i = 0; i < 400; i++) 'word$i'].join(' ');
+    await show(tester, words);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    final layout = render(tester).mdLayout!;
+    final cell = render(tester).cellSize.height;
+    // The words either side of the end of the line that stands last.
+    const line = 20;
+    final next = layout.sourceAtLine(line + 1);
+    final match = words.substring(
+      words.lastIndexOf(' ', next - 2) + 1,
+      words.indexOf(' ', next),
+    );
+    final view = tester.state<MdGridViewState>(grid);
+    final height = render(tester).size.height;
+    view.scrollTo((line + 1) * cell - height);
+    await tester.pump();
+    await tester.pump();
+    await tester.enterText(field, match);
+    for (var frame = 0; frame < 4; frame++) {
+      await tester.pump();
+    }
+    expect(count(tester), '1 of 1');
+    final top = render(tester).viewTop;
+    expect(line * cell, greaterThanOrEqualTo(top));
+    expect((line + 2) * cell, lessThanOrEqualTo(top + height + 0.01));
+    // In sight whole, it moves nothing.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.pump();
+    expect(render(tester).viewTop, top);
+  });
+
   testWidgets('a view that does not find leaves ⌘F alone', (tester) async {
     await show(tester, text, findable: false);
     await chord(tester, LogicalKeyboardKey.keyF);

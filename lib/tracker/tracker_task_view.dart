@@ -173,6 +173,9 @@ String trackerTabLabel(AppLocalizations words, TrackerBook? book, String path) {
       null => words.trackerNewTaskTab,
     };
   }
+  if (trackerChangesTabOf(path) case final changes?) {
+    return words.changesTab(changes.number);
+  }
   final tab = trackerTabOf(path);
   if (tab == null) return path;
   final release = trackerTabAnyItem(book, path);
@@ -193,7 +196,9 @@ String trackerTabShortLabel(
   TrackerBook? book,
   String path,
 ) {
-  if (trackerNewTabOf(path) != null) return trackerTabLabel(words, book, path);
+  if (trackerNewTabOf(path) != null || trackerChangesTabOf(path) != null) {
+    return trackerTabLabel(words, book, path);
+  }
   final tab = trackerTabOf(path);
   if (tab == null) return path;
   final number = tab.ref.number;
@@ -209,6 +214,10 @@ String trackerTabShortLabel(
 /// 238, «Вид», 5).
 String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
   final label = trackerTabLabel(words, book, path);
+  if (trackerChangesTabOf(path) case (:final project, :final number)?) {
+    final title = book?.titleOf(project, TrackerNumber(number));
+    return title == null ? label : '$label · $title';
+  }
   return switch (trackerTabStage(book, path)) {
     final stage? => '$label · $stage',
     null => label,
@@ -3348,6 +3357,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 },
                 onOpenFile: widget.onOpenFile,
                 onOpenTask: widget.onOpenTask,
+                onOpenChanges: switch (widget.links.taskChanges) {
+                  final open? when task.item.isTask => (at) => open(
+                    widget.project,
+                    task.item.number,
+                    at: at,
+                  ),
+                  _ => null,
+                },
                 onOpenRoutine: (key) => widget.links.trackerItem?.call(
                   widget.project,
                   TrackerRoutineKey(key),
@@ -4878,6 +4895,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       // nothing one could change.
       if (!closed && _writable && !item.isRelease)
         ?_modeGroup(words, item, look),
+      if (ofTask) ?_changesButton(words, task, look),
       ?_wordsButton(words, task, look),
     ];
     return Row(
@@ -5396,6 +5414,37 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               narrow: narrow,
             ),
           ),
+      ],
+    );
+  }
+
+  /// The tab of what the task changed (task 452).
+  Widget? _changesButton(
+    AppLocalizations words,
+    TrackerTask task,
+    TrackerBarLook look,
+  ) {
+    final open = widget.links.taskChanges;
+    final number = widget.ref.number;
+    if (open == null || number == null || task.item.isRoutine) return null;
+    // No session took it: there is nothing it could have changed.
+    final taken = task.entries.any(
+      (entry) =>
+          entry.author == 'note' && entry.text.trim().startsWith('taken by '),
+    );
+    if (!taken) return null;
+    return TrackerBarButton(
+      key: const ValueKey('tracker-changes'),
+      tip: words.changesButtonTip,
+      onTap: acted(
+        Act(OwnerAction.itemOpen, what: ActOf.changes, item: number),
+        () => open(widget.project, number),
+      ),
+      children: [
+        Text(
+          words.changesButton,
+          style: look.value.copyWith(color: look.quiet),
+        ),
       ],
     );
   }

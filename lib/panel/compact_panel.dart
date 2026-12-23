@@ -2461,6 +2461,8 @@ class _CompactPanelState extends State<CompactPanel>
           onOpenInEditor: openSessionFolderInEditor,
           links: todo.links,
           shared: todo.git,
+          tracker: todo.tracker,
+          window: todo.window,
         ),
         null => const SizedBox.shrink(),
       },

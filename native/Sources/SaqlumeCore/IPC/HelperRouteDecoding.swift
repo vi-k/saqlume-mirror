@@ -61,6 +61,7 @@ extension HelperRouteKind {
              // Paths, and writes into the owner's project: a field this build
              // cannot name is a change it would make misread.
              .trackerList, .trackerTask, .trackerChange, .trackerArchive, .trackerArchivedTask,
+             .describeTaskChanges, .taskChangesFiles,
              .trackerArchivedRoutine,
              .trackerAnalytics,
              // The window's word on events it printed or did not: a field
@@ -794,6 +795,25 @@ extension HelperRouteRequest {
             try requireKeys(payload, kind: kind, required: ["project", "number"])
             return .trackerArchivedTask(
                 project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]))
+        case .describeTaskChanges:
+            try requireKeys(payload, kind: kind, required: ["project", "number"])
+            return .describeTaskChanges(
+                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]))
+        case .taskChangesFiles:
+            // Two boundaries, or what is not committed; `to` null is the
+            // copy as it is.
+            try requireKeys(
+                payload, kind: kind, required: ["project", "number"], optional: ["from", "to", "uncommitted", "offset"])
+            let from = try nullable(payload["from"], integer)
+            let to = try nullable(payload["to"], integer)
+            let isUncommitted = try nullable(payload["uncommitted"], flag) ?? false
+            let offset = try nullable(payload["offset"], integer) ?? 0
+            guard isUncommitted == (from == nil), !isUncommitted || to == nil, offset >= 0 else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .taskChangesFiles(
+                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]),
+                range: from.map { .between($0, to) } ?? .uncommitted, offset: offset)
         case .trackerArchivedRoutine:
             try requireKeys(payload, kind: kind, required: ["project", "routine"])
             return .trackerArchivedRoutine(
@@ -899,16 +919,17 @@ extension HelperRouteRequest {
             return .postTask(try trackerTarget(payload), text: try postText(payload["text"]))
         case .takeTask:
             // A release is taken with `take_release`.
-            try requireKeys(payload, kind: kind, required: [], optional: ["task", "epic", "slug", "routine"])
+            try requireKeys(payload, kind: kind, required: [], optional: ["task", "epic", "slug", "routine", "folder"])
             let target = try trackerTarget(payload)
             if case .routine = target, payload["slug"] != nil { throw HelperRouteValidationError.invalidPayload }
-            return .takeTask(target, slug: try payload["slug"].map(trackerSlug))
+            return .takeTask(
+                target, slug: try payload["slug"].map(trackerSlug), folder: try nullable(payload["folder"], copyFolder))
         case .setTask:
             try requireKeys(
                 payload, kind: kind, required: ["status"],
                 optional: [
                     "task", "epic", "release", "quote", "waits", "reason", "recommend", "recommend_reason",
-                    "outcome", "files", "composition", "tracker_fields_known",
+                    "outcome", "files", "composition", "tracker_fields_known", TrackerFields.folderMarkKey,
                 ])
             guard let status = TrackerStatus(rawValue: try string(payload["status"], maximum: 16)) else {
                 throw HelperRouteValidationError.invalidPayload
@@ -970,7 +991,8 @@ extension HelperRouteRequest {
             return .setTask(
                 target, status: status, quote: quote, waits: waits, reason: reason, advice: advice,
                 outcome: outcome, fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false,
-                files: files, composition: composition)
+                files: files, composition: composition,
+                copyAsked: try nullable(payload[TrackerFields.folderMarkKey], flag) ?? false)
         case .takeRelease:
             try requireKeys(payload, kind: kind, required: ["release"])
             return .takeRelease(release: try itemNumber(payload["release"]))
@@ -1154,6 +1176,7 @@ extension HelperRouteRequest {
                 payload, kind: kind, required: ["stage"],
                 optional: [
                     "task", "epic", "release", "skip", "quote", "rework", "outcome", "files", "tracker_fields_known",
+                    "folder", TrackerFields.folderMarkKey,
                 ])
             let target = try trackerTarget(payload)
             let files = try nullable(payload["files"], gateFiles)
@@ -1166,14 +1189,15 @@ extension HelperRouteRequest {
                 rework: try nullable(payload["rework"], flag) ?? false,
                 outcome: try nullable(payload["outcome"], stageOutcome),
                 fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false,
-                files: files)
+                files: files,
+                copy: TrackerCopyNaming(
+                    folder: try nullable(payload["folder"], copyFolder),
+                    asked: try nullable(payload[TrackerFields.folderMarkKey], flag) ?? false))
         case .startReview, .reviewBrief:
             try requireKeys(
                 payload, kind: kind, required: ["task", "folder"], optional: ["files", "reason", "quote"])
-            let folder = try string(payload["folder"], maximum: 4_096)
-            guard folder.hasPrefix("/") else { throw HelperRouteValidationError.invalidPayload }
             return .startReview(
-                task: try itemNumber(payload["task"]), folder: folder,
+                task: try itemNumber(payload["task"]), folder: try copyFolder(payload["folder"]),
                 files: try nullable(payload["files"], gateFiles), reason: try nullable(payload["reason"], skipReason),
                 quote: try nullable(payload["quote"], skipReason))
         case .judgeBrief:
@@ -1576,6 +1600,13 @@ extension HelperRouteRequest {
     }
 
     /// The tasks a task waits on (task 135): item numbers, at most 100.
+    /// A working copy a session names, by its absolute path.
+    private static func copyFolder(_ value: JSONValue?) throws -> String {
+        let folder = try string(value, maximum: 4_096)
+        guard folder.hasPrefix("/") else { throw HelperRouteValidationError.invalidPayload }
+        return folder
+    }
+
     /// The documents of a stage (task 388): names of the task's files, one
     /// to `TrackerDesk.mostGateFiles`; which of them the task has, the desk
     /// says by name.

@@ -248,6 +248,26 @@ final class MdDiff {
     return joint;
   }
 
+  /// The first line, 0 for the first of [text], of each run of lines added
+  /// or removed: the file's changes, in order (task 452).
+  late final List<int> changes = List.unmodifiable([
+    for (var k = 0; k < kinds.length; k++)
+      if (kinds[k] != MdChange.kept &&
+          (k == 0 || kinds[k - 1] == MdChange.kept))
+        k,
+  ]);
+
+  /// Where line [line] of [text] starts in it, the first or the last one
+  /// past them.
+  int startOf(int line) =>
+      kinds.isEmpty ? 0 : _jointStarts[line.clamp(0, kinds.length - 1)];
+
+  /// The line of [text] the offset [jointOffset] in it is on, 0 for the
+  /// first.
+  int lineAt(int jointOffset) => kinds.isEmpty
+      ? 0
+      : _lastAtOrBefore(_jointStarts, jointOffset).clamp(0, kinds.length - 1);
+
   /// Whether the file is not its base, byte for byte.
   final bool changed;
 
