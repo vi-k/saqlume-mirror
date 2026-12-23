@@ -216,6 +216,14 @@ struct StableHookManager: @unchecked Sendable {
         bridgeURL.deletingLastPathComponent().appendingPathComponent("saqlume-mcp")
     }
 
+    /// `mcpURL`'s path while a `saqlume-mcp` stands there, nil otherwise: what
+    /// `describe_hooks` tells the window to write Claude's server with. A file
+    /// that cannot be looked at counts as none, as `install` would not put a
+    /// server beside the hook either.
+    func publishedMCPPath() -> String? {
+        (try? optionalIdentity(at: mcpURL)) != nil ? mcpURL.path : nil
+    }
+
     /// Publishes this build's `saqlume-mcp` at `mcpURL` when the copy there is
     /// not it. True when something was published.
     ///

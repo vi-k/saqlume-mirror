@@ -699,11 +699,12 @@ bool trackerMayGoOn(TrackerItem item) =>
 /// 168, «Блок „В работе“» of
 /// `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`), its
 /// rows laid out by [trackerWorkingPlaces]: every live task of an epic
-/// that stands there ([trackerEpicShelf]: led by a session or at a gate),
-/// whatever its status; the tasks at work, on review and returned in no
-/// such epic, apart from their epic of the Backlog ([TrackerPlacing.apart]);
-/// a task the owner may go on with ([trackerMayGoOn]); and the epics and
-/// releases waiting at a gate. Those waiting for the owner
+/// that stands there ([trackerEpicShelf]: led by a session, at a gate or
+/// asking the owner), whatever its status; the tasks at work, on review and
+/// returned in no such epic, apart from their epic of the Backlog
+/// ([TrackerPlacing.apart]); a task the owner may go on with
+/// ([trackerMayGoOn]); the epics and releases waiting at a gate, and the
+/// epics asking the owner. Those waiting for the owner
 /// ([trackerWaitsForOwner]) first, then the rest, each part by number. The
 /// list cannot say since when one waits: `wait_since` counts the waits.
 /// [waitingOnly], only those waiting. No filter is asked: the heading

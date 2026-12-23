@@ -111,8 +111,35 @@ enum MCPServerState: String, CaseIterable, Codable, Equatable, Sendable {
 struct HookStates: Codable, Equatable, Sendable {
     let hooks: [HookState]
 
-    init(hooks: [HookState]) {
+    /// The path of `saqlume-mcp` as this helper published it, word for word as
+    /// it judges a server's command (`serverState`), or nil while it has none
+    /// published. Always on the wire, nil as `null`: the window writes
+    /// Claude's server by this path (task 455), where its own environment may
+    /// name another folder, and a key missing means a helper from before.
+    let mcpServer: String?
+
+    init(hooks: [HookState], mcpServer: String? = nil) {
         self.hooks = hooks
+        self.mcpServer = mcpServer
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case hooks
+        case mcpServer
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        hooks = try container.decode([HookState].self, forKey: .hooks)
+        mcpServer = try container.decodeIfPresent(String.self, forKey: .mcpServer)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(hooks, forKey: .hooks)
+        // `encode`, not `encodeIfPresent`: a helper with nothing published
+        // says so with `null`, unlike one that knows nothing of the key.
+        try container.encode(mcpServer, forKey: .mcpServer)
     }
 }
 

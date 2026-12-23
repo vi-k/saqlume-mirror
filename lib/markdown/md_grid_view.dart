@@ -98,6 +98,7 @@ MdDoc? mdKnownParsed(
   Uint8List? tones,
   bool symbols = false,
   Uint16List? looks,
+  Int32List? inks,
   MdNumberLinks? numbers,
 }) => mdKeptWhere(
   (doc) =>
@@ -109,6 +110,7 @@ MdDoc? mdKnownParsed(
       identical(doc.tones, tones) &&
       doc.symbols == symbols &&
       identical(doc.looks, looks) &&
+      identical(doc.inks, inks) &&
       listEquals(doc.frames, frames),
 );
 
@@ -125,6 +127,7 @@ MdDoc mdParsed(
   Uint8List? tones,
   bool symbols = false,
   Uint16List? looks,
+  Int32List? inks,
   MdNumberLinks? numbers,
 }) {
   final known = mdKnownParsed(
@@ -136,6 +139,7 @@ MdDoc mdParsed(
     tones: tones,
     symbols: symbols,
     looks: looks,
+    inks: inks,
     numbers: numbers,
   );
   if (known != null) return known;
@@ -146,6 +150,7 @@ MdDoc mdParsed(
           tones: tones,
           symbols: symbols,
           looks: looks,
+          inks: inks,
         )
       : MdDoc.parse(
           text,
@@ -301,6 +306,7 @@ class MdGridView extends StatefulWidget {
     this.tones,
     this.symbols = false,
     this.looks,
+    this.inks,
     this.numbered = false,
     this.diff,
   }) : look = look == MdLook.changes ? MdLook.source : look;
@@ -430,6 +436,9 @@ class MdGridView extends StatefulWidget {
   /// A text file's looks of its ANSI escape codes, when [plain]
   /// ([MdDoc.looks]): the codes are gone from [text].
   final Uint16List? looks;
+
+  /// The inks of a markdown file's changes, when [plain] ([MdDoc.inks]).
+  final Int32List? inks;
 
   /// Whether its source lines are numbered in a column on the left in the
   /// [MdLook.source] look ([RenderMdGrid.gutter]): a markdown file's tab.
@@ -662,6 +671,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     tones: widget.tones,
     symbols: widget.symbols,
     looks: widget.looks,
+    inks: widget.inks,
     numbers: widget.numbers,
   );
   MdGlyphs? _glyphs;
@@ -1454,6 +1464,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
         (!identical(old.tones, widget.tones) ||
             old.symbols != widget.symbols ||
             !identical(old.looks, widget.looks) ||
+            !identical(old.inks, widget.inks) ||
             old.numbers != widget.numbers) &&
         listEquals(old.frames, widget.frames)) {
       // A code file's tones are cut, or its symbols switched, or a text

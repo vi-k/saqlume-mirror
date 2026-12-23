@@ -36,11 +36,21 @@ held to the same lists. The check fails when:
 
 prints what the sources declare: every case, and the macOS-only ones.
 
+    test_inventory.py hung --listed FILE LOG...
+
+says, in one line, the cases the logs have started and not ended and how
+many of the cases listed never started: the case a step stopped at its
+limit hung on, and what it never reached (task 438). A log ending in
+`.jsonl` is Swift Testing's event stream: `swift test` buffers its text
+written to a file, and a process stopped at its limit takes it along,
+while the stream is written as the run goes.
+
 Names are `Class.method` on both systems: XCTest on macOS writes
 `-[Module.Class method]`, on Linux `Class.method` or `Module.Class.method`.
 """
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -255,6 +265,82 @@ def swift_results_in(logs):
     return found
 
 
+STARTED = re.compile(r"^Test Case '([^']+)' started\b")
+SWIFT_STARTED = re.compile(r'^\S+ Test (?:"((?:[^"\\]|\\.)*)"|(\w+\(\))) started\.')
+
+
+def events_in(path, started, ended):
+    """The functions Swift Testing's event stream started and ended, by the
+    name its text log shows them by: the title quoted, or `name()`."""
+    if not os.path.exists(path):
+        return
+    shown = {}
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            payload = record.get("payload") or {}
+            if record.get("kind") == "test" and payload.get("kind") == "function":
+                title = payload.get("displayName")
+                shown[payload.get("id")] = f'"{title}"' if title is not None else payload.get("name")
+            elif record.get("kind") == "event" and payload.get("testID") in shown:
+                name = shown[payload["testID"]]
+                if payload.get("kind") == "testStarted":
+                    started.append(name)
+                elif payload.get("kind") in ("testEnded", "testSkipped"):
+                    ended.add(name)
+
+
+def hung(listed_path, logs):
+    """`hung: <cases started and not ended>; not reached: <count> of <count>`,
+    for the step a limit stopped. Swift Testing names a case by its title
+    when it has one, and the line quotes it as the log does. An XCTest case
+    counts, hung or reached, only when the list has it: on Linux the log is
+    a whole shard's, of every part beside the one stopped."""
+    started, ended = [], set()
+    for log in logs:
+        if log.endswith(".jsonl"):
+            events_in(log, started, ended)
+            continue
+        if not os.path.exists(log):
+            continue
+        with open(log, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                line = line.rstrip("\n")
+                match = STARTED.match(line)
+                if match:
+                    started.append(normalize(match.group(1)))
+                    continue
+                match = FINISHED.match(line)
+                if match:
+                    ended.add(normalize(match.group(1)))
+                    continue
+                match = SWIFT_STARTED.match(line)
+                if match:
+                    started.append(f'"{match.group(1)}"' if match.group(1) is not None else match.group(2))
+                    continue
+                match = SWIFT_RESULT.match(line)
+                if match:
+                    ended.add(f'"{match.group(1)}"' if match.group(1) is not None else match.group(2))
+    with open(listed_path, encoding="utf-8") as handle:
+        names = [line.strip() for line in handle if line.strip()]
+    listed = len(names)
+    xctest = {normalize(name) for name in names if "(" not in name}
+    swift = sum(1 for name in names if "(" in name)
+    # Only the step's own XCTest cases: the rest of a shard's log is other
+    # parts', and a case cut short there is not this step's.
+    left = [
+        name for name in dict.fromkeys(started)
+        if name not in ended and (name in xctest or name.endswith(")") or name.startswith('"'))
+    ]
+    begun = set(started)
+    reached = len(begun & xctest) + min(swift, len({name for name in begun if name.endswith(")") or name.startswith('"')}))
+    named = ", ".join(left) if left else "no case started and not ended in its log"
+    return f"hung: {named}; not reached: {max(listed - reached, 0)} of its {listed} cases"
+
+
 def check(platform, listed_path, logs, dealt_path=None, swift_logs=None):
     every, macos, linux, problems, swift, disabled = scan()
     skips, skip_problems = read_list(ALLOWED_SKIPS, with_platform=True)
@@ -319,7 +405,13 @@ def main():
                      help="the Swift Testing log; its cases must all end, none skipped unless allowed")
     run.add_argument("logs", nargs="*")
     commands.add_parser("scan")
+    stopped = commands.add_parser("hung")
+    stopped.add_argument("--listed", required=True)
+    stopped.add_argument("logs", nargs="*")
     arguments = parser.parse_args()
+    if arguments.command == "hung":
+        print(hung(arguments.listed, arguments.logs))
+        return 0
     if arguments.command == "scan":
         every, macos, linux, problems, _, _ = scan()
         for name in sorted(every):

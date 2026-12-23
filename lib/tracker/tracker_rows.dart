@@ -59,9 +59,10 @@ enum TrackerRowsView {
   /// greater number first.
   archive,
 
-  /// The In progress block's: the tasks at work, waiting and returned, and
-  /// the epics and releases at a gate ([trackerWorkingPlaces]): a task of an
-  /// epic in its epic's section, the rest as rows.
+  /// The In progress block's: the tasks at work, waiting and returned, the
+  /// epics and releases at a gate and the epics asking the owner
+  /// ([trackerWorkingPlaces]): a task of an epic in its epic's section, the
+  /// rest as rows.
   working,
 
   /// The open releases, each a section of its heading alone.

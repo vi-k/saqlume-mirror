@@ -176,3 +176,47 @@ class HookState {
     );
   }
 }
+
+/// Where the helper published `saqlume-mcp`, as `describe_hooks` says it.
+///
+/// The window writes Claude's server by this path rather than its own: on
+/// Linux the helper may have been set up under another `XDG_DATA_HOME`, and a
+/// server by the window's path would name a program that is not there, which
+/// the helper then calls another's (task 455).
+sealed class McpServerPlace {
+  const McpServerPlace();
+
+  /// What [json], the answer of `describe_hooks`, says of it.
+  factory McpServerPlace.fromJson(Map<String, Object?> json) {
+    if (!json.containsKey('mcp_server')) return const McpServerUnsaid();
+    return switch (json['mcp_server']) {
+      null => const McpServerUnpublished(),
+      final String path when path.startsWith('/') => McpServerAt(path),
+      _ => throw invalidProtocolMessage(),
+    };
+  }
+}
+
+/// A helper from before task 455: the window's own path is all there is.
+final class McpServerUnsaid extends McpServerPlace {
+  const McpServerUnsaid();
+}
+
+/// The helper has no `saqlume-mcp` published, and puts no server beside a
+/// hook: neither does the window.
+final class McpServerUnpublished extends McpServerPlace {
+  const McpServerUnpublished();
+}
+
+/// Published at [path], word for word as the helper judges a server's command.
+final class McpServerAt extends McpServerPlace {
+  const McpServerAt(this.path);
+
+  final String path;
+
+  @override
+  bool operator ==(Object other) => other is McpServerAt && other.path == path;
+
+  @override
+  int get hashCode => path.hashCode;
+}

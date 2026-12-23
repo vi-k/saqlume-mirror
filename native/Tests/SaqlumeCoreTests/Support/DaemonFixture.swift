@@ -1183,8 +1183,16 @@ final class FixtureTelegramFactory: @unchecked Sendable {
     private var failures: Set<String> = []
     private var acceptFailures: Set<String> = []
     private var sessions: [FixtureTelegramSession] = []
+    private var startWork: [String: @Sendable () async -> Void] = [:]
 
     init(events: FixtureEventLog) { self.events = events }
+
+    /// Runs [work] inside the start of the next session made for [token],
+    /// while the daemon waits for that start: how a case gets a stop in
+    /// between (task 438).
+    func duringStart(token: String, _ work: @escaping @Sendable () async -> Void) {
+        lock.withLock { startWork[token] = work }
+    }
 
     func failStart(token: String) { _ = lock.withLock { failures.insert(token) } }
     func failAccept(token: String) { _ = lock.withLock { acceptFailures.insert(token) } }
@@ -1222,7 +1230,8 @@ final class FixtureTelegramFactory: @unchecked Sendable {
             token: token,
             events: events,
             shouldFail: lock.withLock { failures.contains(token) },
-            shouldFailAccept: lock.withLock { acceptFailures.contains(token) }
+            shouldFailAccept: lock.withLock { acceptFailures.contains(token) },
+            duringStart: lock.withLock { startWork.removeValue(forKey: token) }
         )
         lock.withLock { sessions.append(session) }
         return session
@@ -1242,17 +1251,20 @@ final class FixtureTelegramSession: LiveTelegramRuntimeSession, @unchecked Senda
     private var failingFlush = false
     private var flushWork: (@Sendable () async -> Void)?
     private var active = false
+    private let duringStart: (@Sendable () async -> Void)?
 
     init(
         token: String,
         events: FixtureEventLog,
         shouldFail: Bool,
-        shouldFailAccept: Bool = false
+        shouldFailAccept: Bool = false,
+        duringStart: (@Sendable () async -> Void)? = nil
     ) {
         self.token = token
         self.events = events
         self.shouldFail = shouldFail
         failingAccept = shouldFailAccept
+        self.duringStart = duringStart
     }
 
     func recoverAccept() { lock.withLock { failingAccept = false } }
@@ -1262,6 +1274,7 @@ final class FixtureTelegramSession: LiveTelegramRuntimeSession, @unchecked Senda
     }
 
     func start() async throws {
+        await duringStart?()
         if shouldFail {
             events.append("session:\(token):start-failed")
             throw TelegramAPIError.httpFailure

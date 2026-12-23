@@ -125,13 +125,14 @@ a click shows only that stretch, and ⇧-click takes every stretch up to it.
 **Edits** under an entry of the feed, on a round of review or on your return,
 opens the stretch after it, and the first row of the **Changes** block opens
 the tab of the task at work in the console shown. The arrows over the file, or
-N and P, go from edit to edit and on to the next file. The task's documents
-stand in a group of their own. Commits that others brought in meanwhile, a
-rebase among them, are left out; where others' edits fell on the same lines,
-the file wears a warning sign. The tab follows the work as it goes and stays
-once the task is closed and its branch is gone. saqlume keeps the snapshots in
-its own folder and writes nothing into your project's git. A task begun before
-this version shows what can still be put together.
+N and P, go from edit to edit and on to the next file. A picture is shown as it
+was beside what it is, both at one scale. The task's documents stand in a group
+of their own. Commits that others brought in meanwhile, a rebase among them,
+are left out; where others' edits fell on the same lines, the file wears a
+warning sign. The tab follows the work as it goes and stays once the task is
+closed and its branch is gone. saqlume keeps the snapshots in its own folder
+and writes nothing into your project's git. A task begun before this version
+shows what can still be put together.
 
 **Task tracker.** A project can keep its tasks in a `.tracker/` folder instead
 of a to-do file: each task is a folder with a `task.md` that holds the request
@@ -358,9 +359,10 @@ this order and each moved and folded as any other. **Releases** lists the open
 releases, the next one first, and the ring in its heading adds the closed ones
 under them; its + makes a new release. **Routines** lists the project's
 routines (**Routines**, below). **In Progress** lists the tasks at work,
-waiting for you or returned, the tasks you may go on with after a wait, and the
-epics and releases waiting at a gate, those waiting for you first; its heading
-counts them and how many wait, and the person in it keeps only those waiting.
+waiting for you or returned, the tasks you may go on with after a wait, the
+epics and releases waiting at a gate, and the epics with a question you have to
+answer, those waiting for you first; its heading counts them and how many wait,
+and the person in it keeps only those waiting.
 **Backlog** lists the open and the waiting tasks, **Deferred** the deferred
 ones and **Archive** the closed ones, each with the epics among the tasks by
 number, a task of an epic under its epic. In the Backlog and In Progress an

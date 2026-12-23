@@ -137,6 +137,35 @@ final class LiveHelperDaemonHookTests: XCTestCase {
         await runtime.runtime.shutdown()
     }
 
+    /// Task 455: the window writes Claude's server by the path the helper
+    /// names, its own environment may name another folder. Nothing published
+    /// is said with `null`, so the window can tell it from a helper from
+    /// before, which sends no key at all.
+    func testDescribeHooksNamesThePublishedServerAndNullWithoutOne() async throws {
+        let events = FixtureEventLog()
+        let prewarm = FixturePrewarm(events: events)
+        let fixture = try makeFixture(events: events, prewarm: prewarm)
+        defer { fixture.remove() }
+        let runtime = try await fixture.start()
+
+        _ = try await runtime.daemon.handle(.installHook(.codex))
+        let unpublished = try await runtime.daemon.handle(.describeHooks)
+        XCTAssertEqual(unpublished.payload["mcp_server"], .null)
+
+        let install = try XCTUnwrap(events.values().first { $0.hasPrefix("hook:install:codex:") })
+        let bridge = URL(fileURLWithPath: String(install.dropFirst("hook:install:codex:".count)))
+        let server = bridge.deletingLastPathComponent().appendingPathComponent("saqlume-mcp")
+        try Data("server".utf8).write(to: server)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: server.path)
+        let published = try await runtime.daemon.handle(.describeHooks)
+        XCTAssertEqual(published.payload["mcp_server"], .string(server.path))
+        XCTAssertEqual(
+            try ProtocolCodec.decodeDomain(HookStates.self, from: published.payload).mcpServer,
+            server.path
+        )
+        await runtime.runtime.shutdown()
+    }
+
     private func states(in response: HelperRouteResponse) throws -> [HookState] {
         try ProtocolCodec.decodeDomain(HookStates.self, from: response.payload).hooks
     }

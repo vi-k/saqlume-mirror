@@ -205,6 +205,33 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test('where the helper published saqlume-mcp is read three ways', () {
+    // Task 455: a helper from before sends no key, one with nothing
+    // published sends null, one with it the path.
+    expect(
+      McpServerPlace.fromJson(const {'hooks': []}),
+      isA<McpServerUnsaid>(),
+    );
+    expect(
+      McpServerPlace.fromJson(const {'hooks': [], 'mcp_server': null}),
+      isA<McpServerUnpublished>(),
+    );
+    expect(
+      McpServerPlace.fromJson(const {
+        'hooks': [],
+        'mcp_server': '/home/owner/alt/saqlume/bin/saqlume-mcp',
+      }),
+      const McpServerAt('/home/owner/alt/saqlume/bin/saqlume-mcp'),
+    );
+    for (final wrong in [7, 'saqlume-mcp', '']) {
+      expect(
+        () => McpServerPlace.fromJson({'hooks': [], 'mcp_server': wrong}),
+        throwsFormatException,
+        reason: '$wrong',
+      );
+    }
+  });
 }
 
 List<String> _words(String file, String key) {

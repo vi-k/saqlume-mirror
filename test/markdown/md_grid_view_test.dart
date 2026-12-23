@@ -2391,6 +2391,36 @@ void main() {
       expect(tabbed, ['$dir/docs/b.md']);
     }, variant: macOS);
 
+    // The owner on 2026-12-23: a list of files in a code block did not open
+    // by a whole path with spaces and `—` in it, and `~/…` in backticks did.
+    testWidgets('Cmd-click on a line of a code block opens its path', (
+      tester,
+    ) async {
+      final paths = [
+        for (final name in ['как обновить перевод', 'как сменить перевод'])
+          '$dir/Downloads/HisBible — $name.jpg',
+      ];
+      for (final path in paths) {
+        File(path).createSync(recursive: true);
+      }
+      await showFile(
+        tester,
+        'Все картинки:\n\n```\n${paths.join('\n')}\n```\n',
+        size: const Size(3000, 400),
+      );
+      final drawn = mdGridDrawn(tester, find.byType(MdGridView));
+      for (final path in paths) {
+        final row = drawn.indexWhere((line) => line.contains(path));
+        expect(row, isNot(-1), reason: '$drawn');
+        for (final word in ['Downloads', 'HisBible', 'перевод']) {
+          tabbed.clear();
+          final column = drawn[row].indexOf(word, drawn[row].indexOf(dir));
+          await cmdTap(tester, at(tester, row, column + 0.5));
+          expect(tabbed, [path], reason: word);
+        }
+      }
+    }, variant: macOS);
+
     // «в подсказках не открывать ссылки и файлы» (the owner's task 66,
     // 2026-12-02): History's ways to go on stand in such frames.
     testWidgets('a frame without links draws, points and opens none', (

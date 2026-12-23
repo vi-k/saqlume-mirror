@@ -13,6 +13,7 @@ import 'package:saqlume/markdown/md_ansi.dart';
 import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart';
+import 'package:saqlume/markdown/md_layout.dart';
 import 'package:saqlume/markdown/md_view.dart';
 import 'package:saqlume/todo/todo_book.dart';
 
@@ -177,6 +178,48 @@ void main() {
       );
       expect(drawn(tester), ['# Title', '', 'old words', '**new** words']);
       expect(mdGridUnder(tester, grid).numbers, ['1  ', '2  ', '  -', '3 +']);
+    });
+
+    viewTest("a markdown file's lines in the colours of its source, on "
+        'either side', (tester) async {
+      // The owner at the trial of task 452: «сразу с рацветкой, как в режиме
+      // исходник». The changes had only the backticks of Prism's markdown.
+      const text =
+          '# Title\n\n**new** `code` [words](a.md)\n\n'
+          '| a | b |\n| - | - |\n| *c* | d |\n\n```dart\nfinal a = 1;\n```\n';
+      Map<String, List<int>> inks() {
+        final view = tester.widget<MdGridView>(grid);
+        final layout = MdLayout(
+          view.plain
+              ? MdDoc.plain(view.text, inks: view.inks)
+              : MdDoc.parse(view.text),
+          look: MdLook.source,
+          columns: 200,
+        );
+        return {
+          for (var i = 0; i < layout.lineCount; i++)
+            if (layout.line(i) case final line when line.table == null)
+              line.text: line.inks,
+        };
+      }
+
+      final document = await show(tester, text, look: MdLook.source);
+      final source = inks();
+      await again(
+        tester,
+        document,
+        look: MdLook.changes,
+        base: '## Old\n${text.substring(8)}',
+      );
+      final changes = inks();
+      for (final MapEntry(key: line, value: own) in source.entries) {
+        expect(changes[line], own, reason: line);
+      }
+      expect(source, contains('final a = 1;'));
+      expect(changes['## Old'], everyElement(MdInk.heading | MdInk.bold));
+      expect(changes['| - | - |'], everyElement(MdInk.quiet));
+      expect(changes['| *c* | d |']![3], MdInk.italic);
+      expect(changes['| a | b |']![2], MdInk.bold);
     });
 
     viewTest('with no base, the source', (tester) async {

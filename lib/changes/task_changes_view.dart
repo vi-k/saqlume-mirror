@@ -19,6 +19,7 @@ import '../panel/block_menu.dart' show panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart';
+import 'picture_change.dart';
 import 'task_changes.dart';
 import 'task_changes_book.dart';
 
@@ -698,15 +699,6 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       onTap: () => _chooseFile(file),
       child: Row(
         children: [
-          SizedBox(
-            width: 12,
-            child: Text(switch (file.change) {
-              FileChange.added => '+',
-              FileChange.modified => '~',
-              FileChange.deleted => '−',
-              FileChange.renamed => '→',
-            }, style: quiet),
-          ),
           Expanded(
             child: Text.rich(
               TextSpan(
@@ -735,6 +727,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                 ),
               ),
             ),
+          ?_changeWord(theme, words, file),
           const SizedBox(width: 6),
           Text.rich(
             TextSpan(
@@ -770,6 +763,31 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       ].join('\n'),
       waitDuration: const Duration(milliseconds: 700),
       child: row,
+    );
+  }
+
+  /// What became of the whole [file], said by a word: a sign beside `+321`
+  /// was read as one more number. An edited file has none.
+  Widget? _changeWord(
+    ThemeData theme,
+    AppLocalizations words,
+    ChangedFile file,
+  ) {
+    final hue = switch (file.change) {
+      FileChange.added => SectionHue.green,
+      FileChange.deleted => SectionHue.red,
+      FileChange.renamed => SectionHue.orange,
+      FileChange.modified => null,
+    };
+    if (hue == null) return null;
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Text(
+        words.changesFileIs(file.change.name),
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: sectionHueColour(hue, theme.brightness),
+        ),
+      ),
     );
   }
 
@@ -824,12 +842,19 @@ class _TaskChangesViewState extends State<TaskChangesView> {
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  file.path,
-                  key: const ValueKey('changes-path'),
-                  style: loudIn(theme, small, null),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        file.path,
+                        key: const ValueKey('changes-path'),
+                        style: loudIn(theme, small, null),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    ?_changeWord(theme, words, file),
+                  ],
                 ),
               ),
               const SizedBox(width: 8),
@@ -858,7 +883,12 @@ class _TaskChangesViewState extends State<TaskChangesView> {
             ),
           ),
         Expanded(
-          child: document == null
+          child: shown.picture != null
+              ? PictureChangeView(
+                  key: ValueKey(file.key),
+                  picture: shown.picture!,
+                )
+              : document == null
               ? _Said(switch (shown.gap) {
                   ChangeGap.binary => words.changesBinary,
                   ChangeGap.large => words.changesLarge,

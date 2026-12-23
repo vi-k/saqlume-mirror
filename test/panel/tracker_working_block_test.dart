@@ -427,6 +427,28 @@ void main() {
     expect(find.text(words.trackerWorkingNoneWaiting), findsOneWidget);
   });
 
+  blockTest('an epic asking the owner stands here with no lead', (
+    tester,
+  ) async {
+    // The heading said «1 waiting», and the block «Nobody waits for you»
+    // (task 454).
+    await shown(tester, [
+      {
+        ...epic(8, 'Big work'),
+        'offers': [
+          {'number': 1, 'state': 'ask'},
+        ],
+      },
+    ]);
+    expect(head(tester).titleEnd, words.trackerWorkingWaiting(1));
+    expect(key('tracker-epic-head-8'), findsOneWidget);
+    await tester.tap(key('tracker-working-waiting'));
+    await tester.pumpAndSettle();
+    expect(key('tracker-epic-head-8'), findsOneWidget);
+    expect(key('tracker-epic-offers-pill-8'), findsOneWidget);
+    expect(find.text(words.trackerWorkingNoneWaiting), findsNothing);
+  });
+
   blockTest('an empty block says nothing is in progress', (tester) async {
     await shown(tester, [task(1, 'Open one')]);
     expect(find.text(words.trackerWorkingNone), findsOneWidget);

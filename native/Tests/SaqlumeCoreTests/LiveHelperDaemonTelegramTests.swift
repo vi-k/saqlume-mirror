@@ -281,6 +281,38 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         await runtime.runtime.shutdown()
     }
 
+    /// A stop that comes while the session starts finds it: the daemon puts
+    /// the session in place before the start, not after, and does not put
+    /// back one stopped meanwhile (task 438).
+    func testAStopWhileTheSessionStartsStopsIt() async throws {
+        let fixture = try DaemonFixture(settings: Self.settings)
+        defer { fixture.remove() }
+        try JSONEncoder().encode(Settings(
+            sleepMode: .off,
+            monitoringEnabled: false,
+            telegramEnabled: false
+        )).write(to: fixture.root.appendingPathComponent("settings.json"), options: [.atomic])
+        let runtime = try await fixture.start(token: "100000:token")
+        fixture.telegram.duringStart(token: "100000:token") { [daemon = runtime.daemon] in
+            await daemon.shutdownTelegramOwnership()
+        }
+        fixture.events.reset()
+
+        _ = try await runtime.daemon.handle(
+            .updateSettings(Settings(sleepMode: .off, monitoringEnabled: false, telegramEnabled: true)),
+            context: .inProcess
+        )
+
+        XCTAssertEqual(
+            fixture.events.values().filter { $0.hasPrefix("session:") },
+            ["session:100000:token:shutdown", "session:100000:token:start"],
+            "the stop that came while the session started did not find it"
+        )
+        let left = await runtime.daemon.telegramSession
+        XCTAssertNil(left, "a session stopped while it started was put back")
+        await runtime.runtime.shutdown()
+    }
+
     func testReplacingTheBotResetsTheUpdateOffsetOfTheOldOne() async throws {
         let fixture = try DaemonFixture(settings: Self.settings)
         defer { fixture.remove() }

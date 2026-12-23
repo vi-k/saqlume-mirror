@@ -68,6 +68,13 @@ TrackerList _list(List<TrackerItem> items) => TrackerList(
   notes: null,
 );
 
+/// A question the owner has to answer.
+const _asking = {
+  'offers': [
+    {'number': 1, 'state': 'ask'},
+  ],
+};
+
 void main() {
   test('a task in no epic has the block of its status, those at work none', () {
     TrackerShelf? shelfOf(TrackerItem item) =>
@@ -109,6 +116,22 @@ void main() {
       ('open', const <String, Object?>{}, TrackerShelf.backlog),
       ('led', const {'session': 'claude abc'}, null),
       ('at a gate', const {'at_gate': 'plan'}, null),
+      // Its lead let go, its question still waits for the owner (task 454).
+      ('asking, with no lead', _asking, null),
+      (
+        'asking what the owner may leave',
+        const {
+          'offers': [
+            {'number': 1, 'state': 'may'},
+          ],
+        },
+        TrackerShelf.backlog,
+      ),
+      (
+        'closed with its question',
+        const {'closed': '2026-12-07 10:00', ..._asking},
+        TrackerShelf.archive,
+      ),
       (
         'closed',
         const {'session': 'claude abc', 'closed': '2026-12-07 10:00'},

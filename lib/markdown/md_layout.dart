@@ -1089,6 +1089,11 @@ extension on MdLayout {
       );
       return _SourceLine(_Flow.of(runs, code: true), wraps: true);
     }
+    if (doc.inks case final inks?) {
+      // A line of a markdown file's changes, as its source look draws it.
+      mdInkedRuns(runs, line.text, inks, start);
+      return _SourceLine(_Flow.of(runs, code: true), wraps: true);
+    }
     if (doc.tones case final tones?) {
       // A text file in a language it was found to hold
       // (`codeLanguageOfText`): its tones, its lines wrapped as a text
@@ -1257,6 +1262,42 @@ extension on MdLayout {
         spans,
       ),
     );
+  }
+}
+
+/// The [MdInk] of each unit of the markdown [text] as the source look draws
+/// it: for lines of it drawn apart from it, a file's changes
+/// ([MdDoc.inks]). A table's bars and rule are quiet, its cells padded there
+/// alone.
+Int32List mdSourceInks(String text) {
+  final doc = MdDoc.parse(text);
+  final layout = MdLayout(doc, look: MdLook.source, columns: 80, atLeast: 0);
+  final inks = Int32List(text.length);
+  for (var at = 0; at < doc.sourceLines.length; at++) {
+    if (layout._blockAt(at) is MdTable) {
+      final start = doc.lineStarts[at];
+      inks.fillRange(start, start + doc.sourceLines[at].length, MdInk.quiet);
+    }
+    final flow = layout._sourceLine(at).flow;
+    for (var i = 0; i < flow.sources.length; i++) {
+      if (flow.sources[i] >= 0) inks[flow.sources[i]] = flow.inks[i];
+    }
+  }
+  return inks;
+}
+
+/// The line [text], [start] in its source, as runs of the [inks] of its
+/// units there.
+void mdInkedRuns(List<MdRun> runs, String text, Int32List inks, int start) {
+  var from = 0;
+  while (from < text.length) {
+    final ink = inks[start + from];
+    var to = from + 1;
+    while (to < text.length && inks[start + to] == ink) {
+      to++;
+    }
+    _sourceRun(runs, text, from, to, start, ink);
+    from = to;
   }
 }
 

@@ -500,10 +500,13 @@ extension LiveHelperDaemon {
             // Reading files and hashing seven megabytes of bridge, so it goes the
             // same way installation does: off the actor, where a wait would stall
             // sampling, IPC and Telegram for its whole length.
-            let states = try await Self.offActor(foundation?.hookManager) { manager in
-                AgentVendor.installationOrder.map(manager.state(vendor:))
+            let answer = try await Self.offActor(foundation?.hookManager) { manager in
+                HookStates(
+                    hooks: AgentVendor.installationOrder.map(manager.state(vendor:)),
+                    mcpServer: manager.publishedMCPPath()
+                )
             }
-            return try response(type: "hook_states", value: HookStates(hooks: states ?? []))
+            return try response(type: "hook_states", value: answer ?? HookStates(hooks: []))
         case let .installHook(vendor):
             await initialHookSetup?.value
             // Publication runs an external binary and waits for it. Doing that on the

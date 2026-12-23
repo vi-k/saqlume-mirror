@@ -314,8 +314,93 @@ final class LiveTelegramRuntimeTests: XCTestCase {
         XCTAssertEqual(observed, [5, 2])
     }
 
+    /// A stop that comes before the polling task gets into the poller still
+    /// stops it. The case puts the stop there on purpose: the task waits
+    /// until the poller has seen it. Before task 438 the task let itself in
+    /// after that stop and polled on, and the stop waited for it for ever;
+    /// so the case waits on its own deadline and, past it, stops the poller
+    /// once more so as to return.
+    func testAShutdownRightAfterStartStopsAPollerNotYetIn() async throws {
+        let queue = TelegramDeliveryQueue(persistence: MemoryTelegramStateStore())
+        let api = CountingPollingAPI()
+        let poller = Self.poller(api: api, queue: queue)
+        let session = makeSession(queue: queue, poller: poller, beforePolling: {
+            await Self.waitUntil { await poller.stopsForTesting > 0 }
+        })
+
+        try await session.start()
+        let shutdown = Finished()
+        let stopping = Task {
+            await session.shutdown()
+            await shutdown.set()
+        }
+        if await !shutdown.within(seconds: 5) {
+            XCTFail("shutdown did not return: the poller's stop was lost")
+            await poller.stop()
+        }
+        await stopping.value
+
+        let polls = await api.calls()
+        XCTAssertEqual(polls, 0, "the poller polled after the stop that came for it")
+    }
+
+    /// A stop that comes while `start` itself waits leaves nothing polling,
+    /// and a second `start` after that one stop starts nothing either: the
+    /// session is still delivering. After a whole `shutdown` it polls again.
+    func testAStopWhileStartingLeavesNothingPollingTillTheNextStart() async throws {
+        let queue = TelegramDeliveryQueue(persistence: MemoryTelegramStateStore())
+        let api = CountingPollingAPI()
+        let poller = Self.poller(api: api, queue: queue)
+        let entered = Finished()
+        let session = makeSession(queue: queue, poller: poller, beforeBegin: {
+            await entered.set()
+            await Self.waitUntil { await poller.stopsForTesting > 0 }
+        })
+
+        let starting = Task { try await session.start() }
+        _ = await entered.within(seconds: 5)
+        await session.stopAccepting()
+        try await starting.value
+        try await session.start()
+        try await Task.sleep(for: .milliseconds(50))
+
+        let polling = await poller.runsInForTesting
+        let polls = await api.calls()
+        XCTAssertEqual(polling, 0, "a run was left going after the stop")
+        XCTAssertEqual(polls, 0, "the poller polled after a stop that came while starting")
+
+        await session.shutdown()
+        try await session.start()
+        await Self.waitUntil { await api.calls() > 0 }
+        let again = await api.calls()
+        XCTAssertGreaterThan(again, 0, "a start after a whole shutdown polled nothing")
+        await session.shutdown()
+    }
+
+    private static func poller(
+        api: any TelegramPollingAPI = SilentPollingAPI(),
+        queue: TelegramDeliveryQueue
+    ) -> TelegramPoller {
+        TelegramPoller(
+            api: api,
+            queue: queue,
+            processor: SilentUpdateProcessor(),
+            sleep: { _ in throw CancellationError() }
+        )
+    }
+
+    /// Waits for [condition], two seconds at most: a case whose condition
+    /// never comes fails on its own assertions rather than hanging.
+    private static func waitUntil(_ condition: @Sendable () async -> Bool) async {
+        let deadline = Date().addingTimeInterval(2)
+        while await !condition(), Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
     private func makeSession(
         queue: TelegramDeliveryQueue,
+        poller: TelegramPoller? = nil,
         sender: any TelegramDeliverySending = ScriptedDeliverySender(results: []),
         binding: @escaping DefaultLiveTelegramRuntimeSession.Binding = {
             TelegramBinding(chatID: 1, senderUserID: 2)
@@ -323,20 +408,19 @@ final class LiveTelegramRuntimeTests: XCTestCase {
         sleep: @escaping DefaultLiveTelegramRuntimeSession.Sleep = { _ in },
         deadlineSleep: @escaping DefaultLiveTelegramRuntimeSession.Sleep = { seconds in
             try? await Task.sleep(for: .seconds(seconds))
-        }
+        },
+        beforeBegin: @escaping @Sendable () async -> Void = {},
+        beforePolling: @escaping @Sendable () async -> Void = {}
     ) -> DefaultLiveTelegramRuntimeSession {
         DefaultLiveTelegramRuntimeSession(
-            poller: TelegramPoller(
-                api: SilentPollingAPI(),
-                queue: queue,
-                processor: SilentUpdateProcessor(),
-                sleep: { _ in throw CancellationError() }
-            ),
+            poller: poller ?? Self.poller(queue: queue),
             queue: queue,
             sender: sender,
             binding: binding,
             sleep: sleep,
-            deadlineSleep: deadlineSleep
+            deadlineSleep: deadlineSleep,
+            beforeBegin: beforeBegin,
+            beforePolling: beforePolling
         )
     }
 
@@ -446,6 +530,37 @@ private actor RecordedSleeps {
 private actor SilentPollingAPI: TelegramPollingAPI {
     func getUpdates(offset _: Int64) async throws -> [TelegramUpdate] { [] }
     func answerCallbackQuery(id _: String) async throws {}
+}
+
+/// Counts what the poller asked: the cases about a stop prove by it that
+/// nothing polled after the stop.
+private actor CountingPollingAPI: TelegramPollingAPI {
+    private var asked = 0
+
+    func calls() -> Int { asked }
+
+    func getUpdates(offset _: Int64) async throws -> [TelegramUpdate] {
+        asked += 1
+        return []
+    }
+
+    func answerCallbackQuery(id _: String) async throws {}
+}
+
+/// A one-way flag a case waits on with a deadline of its own, so a case
+/// about something that may never come returns instead of holding the run.
+private actor Finished {
+    private var done = false
+
+    func set() { done = true }
+
+    func within(seconds: Double) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return done
+    }
 }
 
 private actor SilentUpdateProcessor: TelegramUpdateProcessing {

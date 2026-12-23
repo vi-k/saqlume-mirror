@@ -75,19 +75,22 @@ final class ClaudeMcpRegistration {
   /// `AgentLocator.find`, asked anew for every press.
   final Future<String?> Function() claude;
 
+  /// The window's own idea of the path: for a helper that names none.
   final String serverPath;
   final Map<String, String> environment;
   final String home;
   final Duration patience;
   final McpCommandRunner _run;
 
-  Future<McpOutcome> install() => _ask([
+  /// Adds the server by [at], the path the helper published it at, or by
+  /// [serverPath] when the helper names none (task 455).
+  Future<McpOutcome> install({String? at}) => _ask([
     'mcp',
     'add-json',
     '--scope',
     'user',
     'saqlume',
-    jsonEncode({'type': 'stdio', 'command': serverPath}),
+    jsonEncode({'type': 'stdio', 'command': at ?? serverPath}),
   ]);
 
   Future<McpOutcome> remove() =>

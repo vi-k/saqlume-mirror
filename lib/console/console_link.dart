@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, Listenable, TargetPlatform, defaultTargetPlatform;
@@ -340,12 +341,110 @@ String? pathWordAt(String line, int index) {
 /// A character of a path, as the pattern's own path characters have it.
 final _wordChar = RegExp(_icuWords(r'[\w\-.~:/?#@!$&*+;=%]'), unicode: true);
 
-/// What a Command-click at [index] of [line] opens, as text: the link the
-/// pattern finds there, or the longest of it cut at a space
-/// ([spaceCutsAt]), when it names something; else a word with a slash that
-/// names something ([slashWordAt]); else the link, for the no; else a
-/// file's name without its folders ([bareNameWordAt]); nothing when there is
-/// no link at all. [folder] reads a relative path.
+/// The path with spaces in it that covers [index] of [line] and names a file
+/// or a folder, the longest there is; null when there is none.
+///
+/// The pattern takes no space before a path's first dot, and none of the
+/// marks a name may hold, `—` or a comma: `/Users/me/Downloads/Bible — how
+/// to.jpg` in a code block, in a command's output or in plain words did not
+/// open, while the same path in backticks did ([codeSpanAt]; the owner,
+/// 2026-12-23). Only the disk can say where such a name ends: a path starts
+/// at a word with a slash in it whose folder is there, and is tried up to
+/// each word's end past [index].
+String? spacedPathAt(
+  ConsoleLinks links,
+  String line,
+  int index, {
+  String? folder,
+}) {
+  if (index < 0 || index >= line.length) return null;
+  bool inWord(int at) =>
+      at >= 0 && at < line.length && _wordChar.hasMatch(line[at]);
+  // No path is longer than the system lets one be.
+  final from = math.max(0, index - _longestPath);
+  for (var start = from; start <= index; start++) {
+    if (!inWord(start) || inWord(start - 1)) continue;
+    var wordEnd = start + 1;
+    while (inWord(wordEnd)) {
+      wordEnd++;
+    }
+    final word = line.substring(start, wordEnd);
+    final slash = word.lastIndexOf('/');
+    // An address is the pattern's, and `and/or` starts no path.
+    if (slash < 0 ||
+        _scheme.hasMatch(word) ||
+        links.target(word.substring(0, slash + 1), folder: folder) == null) {
+      continue;
+    }
+    final last = _pathReach(links, line, start, wordEnd, folder: folder);
+    for (var end = last; end > index && end > wordEnd; end--) {
+      if (!inWord(end - 1) || inWord(end)) continue;
+      final cut = line.substring(start, end);
+      if (_namesWhole(links, cut, folder: folder)) return cut;
+      // `…/a b.md: no such file` is the path and a mark after it.
+      final bare = cut.replaceFirst(_pathWordStops, '');
+      if (bare.length < cut.length &&
+          start + bare.length > index &&
+          _namesWhole(links, bare, folder: folder)) {
+        return bare;
+      }
+    }
+  }
+  return null;
+}
+
+/// How far in [line] a path from [start], its first word up to [wordEnd],
+/// may go: a slash past that word is the path's only after a folder that is
+/// there, and a name between slashes has its limit. Without it a press in a
+/// long paragraph full of paths asked the disk for seconds.
+int _pathReach(
+  ConsoleLinks links,
+  String line,
+  int start,
+  int wordEnd, {
+  String? folder,
+}) {
+  var name = line.lastIndexOf('/', wordEnd - 1) + 1;
+  while (true) {
+    final reach = math.min(line.length, name + _longestName);
+    var slash = line.indexOf('/', math.max(name, wordEnd));
+    // One in a place, `?p=a/b`, is no folder's.
+    while (slash >= 0 &&
+        slash < reach &&
+        line.lastIndexOf(_mark, slash) > line.lastIndexOf(' ', slash)) {
+      slash = line.indexOf('/', slash + 1);
+    }
+    if (slash < 0 || slash >= reach) return reach;
+    final above = line.substring(start, slash + 1);
+    if (links.target(above, folder: folder) == null) return slash;
+    name = slash + 1;
+  }
+}
+
+/// The longest path macOS takes, its `PATH_MAX`, and the longest name in
+/// one, `NAME_MAX` of macOS and Linux.
+const _longestPath = 1024;
+const _longestName = 255;
+
+/// Whether [text] names a file with all of its words: in `a.md? and so`
+/// the file is `a.md`, and the words after its `?` are the sentence's.
+bool _namesWhole(ConsoleLinks links, String text, {String? folder}) {
+  final target = links.target(text, folder: folder);
+  if (target == null) return false;
+  final mark = text.indexOf(_mark);
+  return mark < 0 ||
+      !text.contains(' ', mark) ||
+      links.target(text.substring(0, mark), folder: folder) != target;
+}
+
+/// What a Command-click at [index] of [line] opens, as text: the words of a
+/// code span ([codeSpanAt]) or a path with spaces in it ([spacedPathAt])
+/// that names something; else the link the pattern finds there, or the
+/// longest of it cut at a space ([spaceCutsAt]), when it names something;
+/// else a word with a slash that names something ([slashWordAt]); else the
+/// link, for the no; else a file's name without its folders
+/// ([bareNameWordAt]); nothing when there is no link at all. [folder] reads
+/// a relative path.
 String? lineLinkAt(
   ConsoleLinks links,
   String line,
@@ -354,6 +453,8 @@ String? lineLinkAt(
 }) {
   final code = codeSpanAt(line, index);
   if (code != null && links.target(code, folder: folder) != null) return code;
+  final spaced = spacedPathAt(links, line, index, folder: folder);
+  if (spaced != null) return spaced;
   final found = implicitLinkAt(line, index);
   if (found != null) {
     for (final cut in spaceCutsAt(found.text, index - found.start)) {

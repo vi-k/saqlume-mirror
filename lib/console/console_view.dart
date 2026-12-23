@@ -915,7 +915,8 @@ const _hardWrapReach = 2;
 
 /// What a Command-click on [cell] opens, as text: the text in its look
 /// around it that names a file or folder ([_styledRunsAt]), a path in
-/// backticks as Claude Code colours it; else the link in its line, or the
+/// backticks as Claude Code colours it; else a path with spaces in it that
+/// names something ([spacedPathAt]); else the link in its line, or the
 /// longest of it cut at a space ([spaceCutsAt]), when it names something;
 /// else the longest the program broke over its lines that names a file
 /// ([hardWrappedLinksAt]); else a word with a slash that names something
@@ -949,6 +950,8 @@ String? plainLinkText(
       return run;
     }
   }
+  final spaced = spacedPathAt(links, line, around.index, folder: folder);
+  if (spaced != null) return spaced;
   final found = implicitLinkAt(line, around.index);
   final link = found?.text;
   if (found != null) {

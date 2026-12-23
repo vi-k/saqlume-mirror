@@ -14,6 +14,7 @@ import 'md_diff.dart';
 import 'md_doc.dart';
 import 'md_grid_view.dart';
 import 'md_inline.dart' show MdRange;
+import 'md_layout.dart' show mdSourceInks;
 
 /// A markdown file, or a plain text file ([plain]), read only, on the
 /// console's grid ([MdGridView]), as its [look] says: the source, every
@@ -71,7 +72,7 @@ class MarkdownView extends StatefulWidget {
   /// The file's text in its last commit, which [MdLook.changes] draws it
   /// against ([MdDiff]): the file's lines and the commit's removed ones
   /// among them, each on the ground of what it is, as written — a
-  /// markdown file's too, in the tones of its marks — numbered as the
+  /// markdown file's too, in the colours of its source — numbered as the
   /// file's lines, a code file's in its tones, a log without its escape
   /// codes, on both sides. Found away from the window for a long text;
   /// till it is, and with none, the file is drawn as its source.
@@ -143,6 +144,10 @@ class MarkdownView extends StatefulWidget {
 /// ([mdPlainAway]) and a markdown file's ([mdMarkdownAway]): a shorter one
 /// takes it less than a frame.
 const mdReadAwayFrom = 256 * 1024;
+
+/// From how long a markdown file's inks for its changes are read away from
+/// the window: every line of it is, its code cut into tones.
+const _inksAwayFrom = 32 * 1024;
 
 /// What each doc [mdPlainAway] read was read from, its raw text with its
 /// ANSI codes, and the language found in its lines: a tab shown again
@@ -279,6 +284,13 @@ class _MarkdownViewState extends State<MarkdownView> {
   Object? _jointTonesOf;
   Uint16List? _jointLooks;
   Object? _jointLooksOf;
+
+  /// The inks of a markdown file's texts as its source ([mdSourceInks]), the
+  /// last few, the texts being read for them, and the two of [_diff] joined.
+  final _readInks = <String, Int32List>{};
+  final _inking = <String>{};
+  Int32List? _jointInks;
+  Object? _jointInksOf;
 
   @override
   void initState() {
@@ -579,6 +591,46 @@ class _MarkdownViewState extends State<MarkdownView> {
     return _jointLooks;
   }
 
+  /// The inks of the markdown [text] in the source look: read here for a
+  /// short one, away from the window for another, null till they are.
+  Int32List? _inksFor(String text) {
+    if (_readInks[text] case final known?) return known;
+    if (text.length < _inksAwayFrom) return _keepInks(text, mdSourceInks(text));
+    if (_inking.add(text)) {
+      unawaited(() async {
+        final inks = await Isolate.run(() => mdSourceInks(text));
+        if (!mounted) return;
+        setState(() {
+          _inking.remove(text);
+          _keepInks(text, inks);
+        });
+      }());
+    }
+    return null;
+  }
+
+  Int32List _keepInks(String text, Int32List inks) {
+    _readInks[text] = inks;
+    while (_readInks.length > 4) {
+      _readInks.remove(_readInks.keys.first);
+    }
+    return inks;
+  }
+
+  /// [diff]'s text's inks, a markdown file's: each side read whole, so that
+  /// a line is what it is in its own text.
+  Int32List? _inksOfDiff(MdDiff diff) {
+    final file = _inksFor(_text);
+    final base = _inksFor(_baseText!);
+    if (file == null && base == null) return null;
+    final of = (diff, file, base);
+    if (_jointInksOf != of) {
+      _jointInksOf = of;
+      _jointInks = diff.joined(file, base, Int32List.new);
+    }
+    return _jointInks;
+  }
+
   /// To the line [MarkdownView.jump] names, once the text is read.
   void _aim() {
     final jump = widget.jump;
@@ -663,10 +715,9 @@ class _MarkdownViewState extends State<MarkdownView> {
         numbered: true,
       );
     }
-    // Tones in a language found or markdown's wrap their lines as the
+    // Tones in a language found and markdown's inks wrap their lines as the
     // source does; only a code file's lines run on sideways (the review of
     // task 27's code, finding 5).
-    final language = widget.language ?? (widget.plain ? _held : 'markdown');
     return MdGridView(
       key: ValueKey(_grid),
       text: diff.text,
@@ -674,8 +725,9 @@ class _MarkdownViewState extends State<MarkdownView> {
       hideComments: true,
       plain: true,
       language: widget.language,
-      tones: _tonesOfDiff(diff, language),
+      tones: _tonesOfDiff(diff, widget.language ?? _held),
       looks: _looksOfDiff(diff),
+      inks: widget.plain ? null : _inksOfDiff(diff),
       diff: diff,
       links: widget.links,
       folder: widget.folder ?? _folder,

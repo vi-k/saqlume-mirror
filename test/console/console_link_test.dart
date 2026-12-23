@@ -1229,6 +1229,139 @@ void main() {
     });
   });
 
+  /// The owner on 2026-12-23: a path in backticks opened, and the same one
+  /// whole, a line of a code block, did not: `—` ended it for the pattern.
+  group('a path with spaces and no backticks', () {
+    const picture = 'HisBible — как обновить перевод.jpg';
+    final links = ConsoleLinks(
+      opener: _Opener([]),
+      home: '/Users/owner',
+      hostNames: const {},
+      note: (_) {},
+      exists: const {
+        '/',
+        '/Users/owner',
+        '/Users/owner/Downloads',
+        '/Users/owner/Downloads/$picture',
+        '/work/deck',
+        '/work/deck/Нужны ли, если есть ИИ.html',
+        '/work/deck/a.md',
+        '/work/deck/Что? Где.md',
+        '/work/docs',
+        '/work/docs/b.md',
+        '/work',
+        '/work/Мои колоды',
+        '/work/Мои колоды/первая.html',
+      }.contains,
+    );
+    String? at(String line, String word) =>
+        lineLinkAt(links, line, line.indexOf(word), folder: '/work');
+
+    test('opens from any of its words, whole or from home', () {
+      for (final path in [
+        '/Users/owner/Downloads/$picture',
+        '~/Downloads/$picture',
+      ]) {
+        for (final word in ['Downloads', 'HisBible', '—', 'как', 'jpg']) {
+          expect(at(path, word), path, reason: '$path at $word');
+        }
+      }
+    });
+
+    test('opens in a command, in its output and in a sentence', () {
+      const path = '/Users/owner/Downloads/$picture';
+      for (final line in [
+        'open -R "$path"',
+        '-rw-r--r--@ 1 owner  staff  545808 Dec 23 13:56 $path',
+        'картинка лежит в $path, её можно отправлять',
+        'картинка (в $path) готова',
+        '$path: 1440x2304',
+        'из docs/b.md и deck/a.md вышла $path.',
+      ]) {
+        for (final word in ['Downloads', 'обновить']) {
+          final found = at(line, word);
+          expect(found, startsWith(path), reason: line);
+          expect(
+            links.target(found!, folder: '/work'),
+            Uri.file(path),
+            reason: line,
+          );
+        }
+      }
+    });
+
+    test('opens from the folder of the conversation, at its line too', () {
+      const name = 'deck/Нужны ли, если есть ИИ.html';
+
+      expect(at('см. $name:12 и дальше', 'если'), '$name:12');
+      expect(at('см. deck/Что? Где.md', 'Где'), 'deck/Что? Где.md');
+    });
+
+    test('a folder with spaces, and a place with a slash in it', () {
+      expect(
+        at('в /work/Мои колоды/первая.html лежит', 'первая'),
+        '/work/Мои колоды/первая.html',
+      );
+      expect(
+        at('см. deck/Нужны ли, если есть ИИ.html?p=a/b тут', 'если'),
+        'deck/Нужны ли, если есть ИИ.html?p=a/b',
+      );
+    });
+
+    // Seven seconds on the owner's disk before the search had its bounds.
+    test('a long line full of paths asks the disk little', () {
+      var asked = 0;
+      final counted = ConsoleLinks(
+        opener: _Opener([]),
+        home: '/Users/owner',
+        hostNames: const {},
+        note: (_) {},
+        exists: (path) {
+          asked++;
+          return const {
+            '/work/docs',
+            '/work/lib',
+            '/Users/owner',
+          }.contains(path);
+        },
+      );
+      final line = List.filled(
+        60,
+        'смотри docs/a и lib/b, ~/x или нет',
+      ).join(' ');
+
+      expect(
+        spacedPathAt(counted, line, line.length ~/ 2, folder: '/work'),
+        isNull,
+      );
+      expect(asked, lessThan(1000));
+    });
+
+    test('the words after a path are not its own', () {
+      for (final (line, word) in [
+        ('~/Downloads и ещё', 'ещё'),
+        ('видел deck/a.md? да, видел', 'да'),
+        ('cat deck/a.md # всё целиком', 'целиком'),
+        ('да / нет', 'нет'),
+        ('https://a.b/c и ещё', 'ещё'),
+      ]) {
+        expect(
+          spacedPathAt(links, line, line.indexOf(word), folder: '/work'),
+          isNull,
+          reason: line,
+        );
+        // What the pattern gives is for the no: it names nothing.
+        final found = at(line, word);
+        expect(
+          found == null ? null : links.target(found, folder: '/work'),
+          isNull,
+          reason: line,
+        );
+      }
+      expect(at('deck/a.md docs/b.md', 'docs'), 'docs/b.md');
+    });
+  });
+
   test('«Open in Tab» gives a tab the file, and the no when none takes it', () {
     var beeps = 0;
     final tabs = <String>[];

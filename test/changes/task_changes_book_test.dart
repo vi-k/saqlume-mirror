@@ -210,6 +210,37 @@ void main() {
   });
 
   bookCase(
+    'a picture is given by its bytes, a side it is not on none',
+    (async, book) {
+      ShownChange shown(String path) {
+        book.open(book.files!.firstWhere((file) => file.path == path));
+        async.flushMicrotasks();
+        return book.shown!;
+      }
+
+      expect(shown('a.png').picture!.old, [1]);
+      expect(shown('a.png').picture!.now, [2, 2]);
+      expect(shown('new.JPG').picture!.old, isNull);
+      expect(shown('gone.gif').picture!.now, isNull);
+      expect(shown('lost.png').gap, ChangeGap.unread);
+      expect(shown('lost.png').picture, isNull);
+    },
+    before: (helper) {
+      helper.rows['1-null'] = [
+        changedFile('a.png', old: 'a1', now: 'a2')..['binary'] = true,
+        changedFile('new.JPG', status: 'added')..['binary'] = true,
+        changedFile('gone.gif', status: 'deleted', old: 'a1')..remove('new'),
+        changedFile('lost.png', old: 'a1', now: 'lost'),
+      ];
+      helper.texts.addAll({
+        'a1': [1],
+        'a2': [2, 2],
+        'lost': null,
+      });
+    },
+  );
+
+  bookCase(
     'what cannot be compared says why',
     (async, book) {
       ChangeGap? gapOf(String path) {

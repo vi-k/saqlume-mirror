@@ -59,8 +59,23 @@ extension LiveHelperDaemon {
         isStartingTelegram = true
         defer { isStartingTelegram = false }
         let session = try makeTelegramSession(token: token, persistence: persistence)
-        try await session.start()
+        try await startTelegramSession(session)
+    }
+
+    /// Puts `session` in place before it starts, not after. The start waits,
+    /// and a stop arriving in that wait has to find what it stops: a session
+    /// put in place after its start would poll on unseen by any stop, and one
+    /// stopped while it started would be put back (task 438).
+    func startTelegramSession(_ session: any LiveTelegramRuntimeSession) async throws {
+        telegramSessionStamp &+= 1
+        let stamp = telegramSessionStamp
         telegramSession = session
+        do {
+            try await session.start()
+        } catch {
+            if telegramSessionStamp == stamp { telegramSession = nil }
+            throw error
+        }
     }
 
     func makeTelegramSession(
@@ -233,8 +248,7 @@ extension LiveHelperDaemon {
                 // update below it, leaving the new bot silent.
                 try await persistence.commitTelegramNextOffset(0, deliveredUpdateIDs: [])
             }
-            try await candidate.start()
-            telegramSession = candidate
+            try await startTelegramSession(candidate)
         } catch {
             let transitionError = error
             await candidate.shutdown()
@@ -322,8 +336,7 @@ extension LiveHelperDaemon {
         do {
             try credentials.setToken(token)
             let restored = try makeTelegramSession(token: token, persistence: persistence)
-            try await restored.start()
-            telegramSession = restored
+            try await startTelegramSession(restored)
             return true
         } catch {
             telegramSession = nil

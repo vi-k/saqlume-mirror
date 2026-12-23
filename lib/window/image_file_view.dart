@@ -276,7 +276,7 @@ class ImageFileViewState extends State<ImageFileView> {
       setState(() => _gone = false);
       return;
     }
-    final size = await _sizeOf(bytes);
+    final size = await pictureSizeOf(bytes);
     if (!_shows(number, path)) return;
     setState(() {
       _gone = false;
@@ -522,7 +522,7 @@ class ImageFileViewState extends State<ImageFileView> {
             child: SizedBox.fromSize(
               size: shown,
               child: CustomPaint(
-                painter: _Checkerboard(Theme.of(context).brightness),
+                painter: PictureCheckerboard(Theme.of(context).brightness),
                 child: Image.memory(
                   picture.bytes,
                   key: const ValueKey('image-file-picture'),
@@ -543,7 +543,7 @@ class ImageFileViewState extends State<ImageFileView> {
 
 /// The size [bytes] say they are, by their header alone, or null when no
 /// codec here takes them.
-Future<({int width, int height})?> _sizeOf(Uint8List bytes) async {
+Future<({int width, int height})?> pictureSizeOf(Uint8List bytes) async {
   ui.ImmutableBuffer? buffer;
   ui.ImageDescriptor? descriptor;
   try {
@@ -584,8 +584,8 @@ String _folderOf(String path) {
 }
 
 /// The squares under a picture that show what is transparent in it.
-class _Checkerboard extends CustomPainter {
-  const _Checkerboard(this.brightness);
+class PictureCheckerboard extends CustomPainter {
+  const PictureCheckerboard(this.brightness);
 
   final Brightness brightness;
 
@@ -611,5 +611,5 @@ class _Checkerboard extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Checkerboard old) => old.brightness != brightness;
+  bool shouldRepaint(PictureCheckerboard old) => old.brightness != brightness;
 }

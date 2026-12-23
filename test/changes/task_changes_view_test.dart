@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -116,6 +118,119 @@ void main() {
     expect(ChangesSpot.parse(spots.last.written).file, 'lib/c.dart');
   });
 
+  testWidgets('a new file and a deleted one are said to be so, in the list '
+      'and over the file open', (tester) async {
+    helper.rows['1-null'] = [
+      changedFile('design.md', status: 'added', added: 321)
+        ..['document'] = true,
+      changedFile('lib/a.dart', old: 'old', now: 'new', added: 3),
+      changedFile('lib/c.dart', status: 'deleted', added: 0, removed: 9),
+    ];
+    await show(tester);
+    expect(said(tester, 'file-task:design.md'), 'design.md|new|+321');
+    expect(said(tester, 'file-lib/a.dart'), 'a.dart  lib|+3');
+    expect(said(tester, 'file-lib/c.dart'), 'c.dart  lib|deleted|−9');
+
+    Finder over(String word) => find.descendant(
+      of: find.ancestor(of: key('path'), matching: find.byType(Row)).first,
+      matching: find.text(word),
+    );
+    await press(tester, 'file-task:design.md');
+    expect(over('new'), findsOneWidget);
+    await press(tester, 'file-lib/a.dart');
+    expect(over('new'), findsNothing);
+  });
+
+  group('a picture', () {
+    /// A picture [width] by [height] of one colour.
+    Future<List<int>> png(int width, int height) async {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawColor(const Color(0xFF3366CC), BlendMode.src);
+      final image = await recorder.endRecording().toImage(width, height);
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      return bytes!.buffer.asUint8List();
+    }
+
+    Future<void> open(
+      WidgetTester tester, {
+      List<int>? old,
+      required List<int> now,
+      Size size = const Size(1000, 600),
+    }) async {
+      helper.rows['1-null'] = [
+        changedFile(
+          'a.png',
+          status: old == null ? 'added' : 'modified',
+          old: old == null ? null : 'p1',
+          now: 'p2',
+        )..['binary'] = true,
+      ];
+      helper.texts['p1'] = old;
+      helper.texts['p2'] = now;
+      await show(tester, size: size);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+
+    Size drawn(WidgetTester tester, String side) => tester.getSize(
+      find.descendant(of: key('picture-$side'), matching: find.byType(Image)),
+    );
+
+    testWidgets('stands as it was beside what it is, at one scale', (
+      tester,
+    ) async {
+      final (old, now) = (await tester.runAsync(
+        () async => (await png(1200, 100), await png(600, 200)),
+      ))!;
+      await open(tester, old: old, now: now);
+      expect(said(tester, 'picture-old'), startsWith('Before · 1200 × 100 · '));
+      expect(said(tester, 'picture-now'), startsWith('After · 600 × 200 · '));
+      final was = drawn(tester, 'old'), then = drawn(tester, 'now');
+      expect(was.width, lessThan(400));
+      expect(was.width, moreOrLessEquals(then.width * 2, epsilon: 0.01));
+      expect(was.height, moreOrLessEquals(then.height / 2, epsilon: 0.01));
+      expect(
+        tester.getTopLeft(key('picture-old')).dy,
+        tester.getTopLeft(key('picture-now')).dy,
+      );
+
+      // Zoomed and moved together.
+      final views = tester
+          .widgetList<InteractiveViewer>(find.byType(InteractiveViewer))
+          .toList();
+      expect(views, hasLength(2));
+      expect(
+        views.first.transformationController,
+        same(views.last.transformationController),
+      );
+    });
+
+    testWidgets('one over the other in a narrow place', (tester) async {
+      final bytes = (await tester.runAsync(() => png(40, 20)))!;
+      await open(tester, old: bytes, now: bytes, size: const Size(440, 500));
+      expect(
+        tester.getTopLeft(key('picture-old')).dy,
+        lessThan(tester.getTopLeft(key('picture-now')).dy),
+      );
+      expect(drawn(tester, 'old'), const Size(40, 20));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a new one alone, and one that does not read says so', (
+      tester,
+    ) async {
+      final bytes = (await tester.runAsync(() => png(40, 20)))!;
+      await open(tester, now: bytes);
+      expect(key('picture-old'), findsNothing);
+      expect(said(tester, 'picture-now'), startsWith('40 × 20 · '));
+
+      await open(tester, now: [1, 2, 3]);
+      expect(said(tester, 'picture-now'), contains('cannot be shown'));
+    });
+  });
+
   testWidgets('with Shift the parts up to the one pressed are taken', (
     tester,
   ) async {
@@ -232,7 +347,7 @@ void main() {
     });
 
     testWidgets('a file that is no text', (tester) async {
-      helper.rows['1-null'] = [changedFile('a.png')..['binary'] = true];
+      helper.rows['1-null'] = [changedFile('a.zip')..['binary'] = true];
       await says(tester, 'Not a text file: there are no lines to compare.');
     });
   });

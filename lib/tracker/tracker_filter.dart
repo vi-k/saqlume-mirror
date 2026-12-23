@@ -41,12 +41,19 @@ TrackerShelf? _shelfByStatus(TrackerItem item) => switch (item.status) {
 
 /// The block a live [epic] stands in by its own state, whatever its tasks
 /// (task 168, «эпик располагается в блоках только по своему статусу, а не
-/// по статусу задач», the owner): closed, the Archive; led by a session or
-/// waiting at a gate, none — In progress; otherwise the Backlog. Its pill
-/// says the same state.
+/// по статусу задач», the owner): closed, the Archive; led by a session, or
+/// waiting for the owner, at a gate or for their answer to a question
+/// ([TrackerItem.openQuestions], whoever leads it: task 454), none — In
+/// progress; otherwise the Backlog. In progress counts among those waiting
+/// each epic `trackerWaitsForOwner` names: what makes one wait there stands
+/// it there here.
 TrackerShelf? trackerEpicShelf(TrackerItem epic) {
   if (epic.closed != null) return TrackerShelf.archive;
-  if (epic.session != null || epic.atGate != null) return null;
+  if (epic.session != null ||
+      epic.atGate != null ||
+      epic.openQuestions.isNotEmpty) {
+    return null;
+  }
   return TrackerShelf.backlog;
 }
 

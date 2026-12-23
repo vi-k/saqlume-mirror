@@ -960,6 +960,9 @@ final class AppController extends ChangeNotifier {
   List<RuleDescription> _rules = const [];
   var _helperKnowsHooks = true;
   List<HookState> _hooks = const [];
+
+  /// Where the helper published `saqlume-mcp`, from the same answer.
+  McpServerPlace _mcpServerPlace = const McpServerUnsaid();
   var _helperKnowsAdb = true;
   AdbFacts _adb = AdbFacts.unknown;
   final Map<String, AdbPress> _adbUnderWay = {};
@@ -2994,8 +2997,11 @@ final class AppController extends ChangeNotifier {
         // The helper put the server beside every other hook; Claude's it only
         // reads, and the window asks Claude Code to add it. Only where nothing
         // of that name stands: one that is not ours is the owner's.
+        // By the path the helper names; with none published, no server, as
+        // the helper puts none beside another vendor's hook (task 455).
         if (vendor == AgentVendor.claude &&
-            _serverOf(vendor) == McpServerState.missing) {
+            _serverOf(vendor) == McpServerState.missing &&
+            _mcpServerPlace is! McpServerUnpublished) {
           await _changeClaudeServer(adding: true);
         }
       });
@@ -3053,7 +3059,12 @@ final class AppController extends ChangeNotifier {
     final registration = _claudeMcp;
     if (registration == null) return;
     final outcome = adding
-        ? await registration.install()
+        ? await registration.install(
+            at: switch (_mcpServerPlace) {
+              McpServerAt(:final path) => path,
+              _ => null,
+            },
+          )
         : await registration.remove();
     // The row says what Claude's file says now, whatever Claude answered.
     await refreshHooks();
@@ -3093,6 +3104,7 @@ final class AppController extends ChangeNotifier {
         payload: const {},
       );
       _hooks = HookState.listFromJson(payload);
+      _mcpServerPlace = McpServerPlace.fromJson(payload);
       _helperKnowsHooks = true;
       _hooksAnswered = true;
       _hookStampWhenAsked = _snapshot?.hookConfigurationStamp;

@@ -6709,7 +6709,13 @@ void main() {
     });
 
     group('the server beside the claude hook', () {
+      /// What the helper says of its `saqlume-mcp` (task 455): nothing, as one
+      /// from before says, unless a case gives it.
+      var serverPlace = <String, Object?>{};
+      setUp(() => serverPlace = {});
+
       Map<String, Object?> claudeWith(String mcp) => {
+        ...serverPlace,
         'hooks': [
           {
             'vendor': 'claude',
@@ -6787,6 +6793,40 @@ void main() {
 
         expect(ran.last.take(2), ['mcp', 'remove']);
         expect(controller.hooks.first.mcp, McpServerState.missing);
+      });
+
+      test('a helper from before gets the window\'s own path', () async {
+        await (await withClaude('missing')).installHook(AgentVendor.claude);
+
+        expect(jsonDecode(ran.single.last), {
+          'type': 'stdio',
+          'command': '/srv/saqlume-mcp',
+        });
+      });
+
+      test('the server is added by the path the helper names', () async {
+        // Set up under another XDG_DATA_HOME than the window sees.
+        serverPlace = {'mcp_server': '/home/owner/alt/saqlume/bin/saqlume-mcp'};
+        final controller = await withClaude('missing');
+
+        await controller.installHook(AgentVendor.claude);
+
+        expect(jsonDecode(ran.single.last), {
+          'type': 'stdio',
+          'command': '/home/owner/alt/saqlume/bin/saqlume-mcp',
+        });
+        expect(controller.hooks.first.mcp, McpServerState.installed);
+        expect(controller.operationError, isNull);
+      });
+
+      test('with no server published none is added', () async {
+        serverPlace = {'mcp_server': null};
+        final controller = await withClaude('missing');
+
+        await controller.installHook(AgentVendor.claude);
+
+        expect(ran, isEmpty);
+        expect(controller.operationError, isNull);
       });
 
       test('a server already there, or not ours, is not asked about', () async {

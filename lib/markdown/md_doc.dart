@@ -136,6 +136,7 @@ final class MdDoc {
     this.tones,
     this.symbols = false,
     this.looks,
+    this.inks,
   });
 
   /// [text] read, its parts from each of [frames] on drawn in that frame;
@@ -159,13 +160,15 @@ final class MdDoc {
   /// A code file's text has its [language], and its lines are not wrapped
   /// but scrolled sideways together; [tones], one a unit of [text], colour
   /// it once they are cut ([codeTonesAway]). A text file's [looks] are
-  /// its ANSI escape codes' ([mdAnsiRead]), the codes gone from [text].
+  /// its ANSI escape codes' ([mdAnsiRead]), the codes gone from [text]; a
+  /// markdown file's changes have its [inks].
   factory MdDoc.plain(
     String text, {
     String? language,
     Uint8List? tones,
     bool symbols = false,
     Uint16List? looks,
+    Int32List? inks,
   }) {
     final lines = text.isEmpty ? <String>[] : text.split('\n');
     if (text.endsWith('\n') && lines.isNotEmpty) lines.removeLast();
@@ -206,6 +209,7 @@ final class MdDoc {
       tones: tones != null && tones.length == text.length ? tones : null,
       symbols: symbols,
       looks: looks != null && looks.length == text.length ? looks : null,
+      inks: inks != null && inks.length == text.length ? inks : null,
     );
   }
 
@@ -300,6 +304,11 @@ final class MdDoc {
   /// The number of the look of ANSI escape codes ([mdAnsiLook]) each unit
   /// of a text file's [text] is drawn in; none when it had no code.
   final Uint16List? looks;
+
+  /// The inks ([MdInk]) each unit of [text] is drawn in, read elsewhere
+  /// (`mdSourceInks`): the lines of a markdown file and of its commit
+  /// together, which make no markdown of their own.
+  final Int32List? inks;
 
   /// What its later readers keep for it: work its width does not change.
   final cache = MdDocCache();

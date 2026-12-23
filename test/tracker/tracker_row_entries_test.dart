@@ -910,6 +910,46 @@ void main() {
       ]);
     });
 
+    test('an epic with a question and no lead stands where it is counted', () {
+      // The owner let its lead go before they answered (task 454): the
+      // heading counted it, and no row said what waits.
+      final asking = [
+        _item(
+          40,
+          isEpic: true,
+          more: {
+            'offers': [
+              {'number': 1, 'state': 'ask'},
+            ],
+          },
+        ),
+        _item(41, epic: 40),
+        _item(42, status: 'working', epic: 40),
+        _item(43, isEpic: true),
+      ];
+      expect(numbers(trackerWorkingItems(_list(asking), waitingOnly: true)), [
+        40,
+      ]);
+      expect(places(trackerWorkingPlaces(_list(asking), waitingOnly: true)), [
+        'epic 40',
+      ]);
+      expect(places(trackerWorkingPlaces(_list(asking), waitingOnly: false)), [
+        'epic 40: open 2 of 40, task 41 of 40, task 42 of 40',
+      ], reason: 'its tasks with it, the one at work not apart');
+      expect(
+        _said(
+          trackerRowEntries(
+            list: _list(asking),
+            archive: const [],
+            filter: const TrackerFilter(),
+            shelf: TrackerShelf.backlog,
+          ),
+        ),
+        ['epic 43'],
+        reason: 'in one block, not two',
+      );
+    });
+
     test('an accepted task on review does not wait', () {
       final accepted = _item(
         20,

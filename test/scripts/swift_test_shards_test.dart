@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -120,11 +121,23 @@ case " \$* " in
     else
       echo "swift-testing \${LLVM_PROFILE_FILE:-unset} \$*" >"$calls/swift-testing"
       [[ -n "\${FAKE_TESTING_FAILS:-}" ]] && { echo "✘ Test run failed"; exit 1; }
+      if [[ -n "\${FAKE_TESTING_HANGS:-}" ]]; then
+        echo "\$\$" >"$calls/hung-swift-testing"
+        echo '◇ Test "A case with a title" started.'
+        sleep 30
+      fi
     fi
     swift_ends
     echo "✔ Test run passed" ;;
   *" test "*)
     echo "serial \${LLVM_PROFILE_FILE:-unset} \$*" >"$calls/serial"
+    if [[ -n "\${FAKE_SERIAL_HANGS:-}" ]]; then
+      first=\$(head -n 1 "\$list")
+      echo "Test Case '-[\${first/\\// }]' started."
+      # A child deaf to TERM, holding the output the serial run tees.
+      [[ -n "\${FAKE_DEAF_CHILD:-}" ]] && bash -c 'trap "" TERM; sleep 30' &
+      sleep 30
+    fi
     xctest_ends
     swift_ends ;;
   *) echo "unexpected swift \$*" >&2; exit 9 ;;
@@ -135,8 +148,8 @@ esac
     // written whole and then renamed: a case watching the folder never reads
     // half of one.
     // A case named Fail fails it; FAKE_SHORT runs one case fewer; FAKE_HANG
-    // keeps it running. The self-check's call, asked to skip, is written
-    // apart, and skips.
+    // keeps it running; FAKE_HANG_CASE hangs on that case, started. The
+    // self-check's call, asked to skip, is written apart, and skips.
     File('${fakes.path}/xcrun')
       ..writeAsStringSync('''
 #!/bin/bash
@@ -145,12 +158,20 @@ spec="\$3"
 if [[ -n "\${SAQLUME_TEST_INVENTORY_PROBE:-}" ]]; then
   echo "\$spec" >"$calls/probe-\$\$"
   for c in \${spec//,/ }; do echo "Test Case '-[\${c/\\// }]' skipped (0.000 seconds)."; done
+  [[ -n "\${FAKE_PROBE_HANGS:-}" ]] && sleep 30
   exit 0
 fi
 printf '%s\\n%s\\n%s\\n' "\$spec" "\${LLVM_PROFILE_FILE:-unset}" "\$4" >"$calls/.part-\$\$"
 mv "$calls/.part-\$\$" "$calls/xctest-\$\$"
 echo "start \$spec" >>"$calls/order"
 [[ -n "\${FAKE_HANG:-}" ]] && sleep 30
+if [[ -n "\${FAKE_HANG_CASE:-}" && "\$spec" == *"\$FAKE_HANG_CASE"* ]]; then
+  for c in \${spec//,/ }; do
+    echo "Test Case '-[\${c/\\// }]' started."
+    [[ "\$c" == *"\$FAKE_HANG_CASE" ]] && sleep 30
+    echo "Test Case '-[\${c/\\// }]' passed (0.001 seconds)."
+  done
+fi
 sleep 0.2
 n=\$(tr ',' '\\n' <<<"\$spec" | wc -l | tr -d ' ')
 [[ -n "\${FAKE_SHORT:-}" && "\$spec" == *testThree* ]] && n=\$((n - 1))
@@ -201,6 +222,12 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
           _ => throw StateError('a call written wrong: $file'),
         },
   ];
+
+  /// The arguments that have Swift Testing write its events as it goes,
+  /// to the stream named [name] (task 438).
+  String events(String name) =>
+      '--event-stream-version 0 --event-stream-output-path '
+      '$bin/shards/$name.jsonl';
 
   /// The xctest calls of the shards, without the one of the class alone.
   Iterable<({List<String> cases, String profile, String bundle})> dealt() =>
@@ -282,7 +309,7 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
     expect(
       File('$calls/swift-testing').readAsStringSync().trim(),
       'swift-testing /dev/null test --package-path native --skip-build '
-      '--disable-xctest',
+      '--disable-xctest ${events('swift-testing')}',
     );
   });
 
@@ -304,7 +331,7 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
       expect(
         File('$calls/swift-testing').readAsStringSync().trim(),
         'swift-testing unset test --package-path native --skip-build '
-        '--disable-xctest --enable-code-coverage',
+        '--disable-xctest --enable-code-coverage ${events('swift-testing')}',
       );
       // The list's run of the binary still writes nothing.
       expect(File('$calls/list').readAsStringSync().trim(), 'list /dev/null');
@@ -364,7 +391,7 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
     expect(
       File('$calls/serial').readAsStringSync().trim(),
       'serial unset test --package-path native --skip-build '
-      '--enable-code-coverage',
+      '--enable-code-coverage ${events('serial')}',
     );
     expect(xctests(), isEmpty);
   });
@@ -374,7 +401,8 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
     expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
     expect(
       File('$calls/serial').readAsStringSync().trim(),
-      'serial /dev/null test --package-path native --skip-build',
+      'serial /dev/null test --package-path native --skip-build '
+      '${events('serial')}',
     );
   });
 
@@ -389,6 +417,173 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
     final result = await run(environment: {'SWIFT_TEST_SHARDS': 'all'});
     expect(result.exitCode, 2);
     expect(result.stderr, contains('SWIFT_TEST_SHARDS is no count: all'));
+    expect(xctests(), isEmpty);
+  });
+
+  test(
+    'a shard past its limit is stopped and names the case it hung on',
+    () async {
+      final result = await run(
+        environment: {
+          'SWIFT_TEST_SHARDS': '3',
+          'SAQLUME_SWIFT_STEP_LIMIT': '2',
+          'FAKE_HANG_CASE': 'ATests/testTwo',
+        },
+      );
+      expect(result.exitCode, 1);
+      final stdout = result.stdout as String;
+      // The second case goes to the second shard, with the fifth and the
+      // probe: it hung on the first of them, and never reached two.
+      expect(
+        stdout,
+        contains(
+          'timed out after 2 s: shard 2 of 3; hung: ATests.testTwo; '
+          'not reached: 2 of its 3 cases',
+        ),
+      );
+      final hung = [
+        for (final call in xctests())
+          if (call.cases.contains(cases[1])) call,
+      ];
+      expect(hung, hasLength(1));
+      for (final file in Directory(calls).listSync()) {
+        final name = file.uri.pathSegments.last;
+        if (!name.startsWith('xctest-')) continue;
+        final pid = name.substring('xctest-'.length);
+        final alive = Process.runSync('kill', ['-0', pid]).exitCode == 0;
+        expect(alive, isFalse, reason: 'xctest $pid still runs');
+      }
+    },
+  );
+
+  test('Swift Testing past its limit names its case by the title', () async {
+    final result = await run(
+      environment: {
+        'SWIFT_TEST_SHARDS': '3',
+        'SAQLUME_SWIFT_STEP_LIMIT': '2',
+        'FAKE_TESTING_HANGS': '1',
+      },
+    );
+    expect(result.exitCode, 1);
+    final stdout = result.stdout as String;
+    expect(
+      stdout,
+      contains(
+        'timed out after 2 s: Swift Testing; '
+        'hung: "A case with a title"; not reached: 2 of its 3 cases',
+      ),
+    );
+    expect(stdout, contains('Swift Testing failed'));
+    final pid = File('$calls/hung-swift-testing').readAsStringSync().trim();
+    expect(Process.runSync('kill', ['-0', pid]).exitCode, isNot(0));
+  });
+
+  test('the serial run past its limit is stopped and says so', () async {
+    final result = await run(
+      environment: {
+        'SWIFT_TEST_SHARDS': '1',
+        'SAQLUME_SWIFT_STEP_LIMIT': '2',
+        'FAKE_SERIAL_HANGS': '1',
+      },
+    );
+    expect(result.exitCode, 1);
+    expect(
+      result.stdout,
+      contains('timed out after 2 s: the serial run; hung: ATests.testOne;'),
+    );
+  });
+
+  test('the hung line reads Linux\'s XCTest and Swift Testing names', () {
+    File('${root.path}/hung.list').writeAsStringSync(
+      '${[cases[0], cases[1], cases[2], ...swiftTesting].join('\n')}\n',
+    );
+    File('${root.path}/hung.log').writeAsStringSync(
+      [
+        "Test Case 'ATests.testOne' started at 2026-12-23 12:15:05.461",
+        "Test Case 'ATests.testOne' passed (0.1 seconds)",
+        "Test Case 'ATests.testTwo' started at 2026-12-23 12:15:05.562",
+        // Another part's case cut short in the same shard's log: not this
+        // step's, so not named.
+        "Test Case 'DTests.testElsewhere' started at 2026-12-23 12:16:00.000",
+        '◇ Test first() started.',
+        '✔ Test first() passed after 0.001 seconds.',
+        '◇ Test second() started.',
+      ].join('\n'),
+    );
+    // Swift Testing's event stream, as the run writes it: the case with a
+    // title started and never ended.
+    String record(String kind, Map<String, Object> payload) =>
+        '{"kind":"$kind","payload":${jsonEncode(payload)},"version":0}';
+    File('${root.path}/hung.jsonl').writeAsStringSync(
+      [
+        record('test', {
+          'kind': 'function',
+          'id': 'Mod.Suite/titled()/Cases.swift:3:6',
+          'name': 'titled()',
+          'displayName': 'A case with a title',
+        }),
+        record('event', {
+          'kind': 'testStarted',
+          'testID': 'Mod.Suite/titled()/Cases.swift:3:6',
+        }),
+      ].join('\n'),
+    );
+    final result = Process.runSync('python3', [
+      '${root.path}/scripts/test_inventory.py',
+      'hung',
+      '--listed',
+      '${root.path}/hung.list',
+      '${root.path}/hung.log',
+      '${root.path}/hung.jsonl',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(
+      (result.stdout as String).trim(),
+      'hung: ATests.testTwo, second(), "A case with a title"; '
+      'not reached: 1 of its 5 cases',
+    );
+  });
+
+  test('a child deaf to TERM gets the KILL', () async {
+    final clock = Stopwatch()..start();
+    final result = await run(
+      environment: {
+        'SWIFT_TEST_SHARDS': '1',
+        'SAQLUME_SWIFT_STEP_LIMIT': '2',
+        'FAKE_SERIAL_HANGS': '1',
+        'FAKE_DEAF_CHILD': '1',
+      },
+    );
+    expect(result.exitCode, 1);
+    expect(result.stdout, contains('timed out after 2 s: the serial run;'));
+    // The limit, then ten seconds to TERM, then the KILL: before that the
+    // run waited for the child's own end, thirty seconds on.
+    expect(clock.elapsed, lessThan(const Duration(seconds: 25)));
+  });
+
+  test('the self-check past its limit fails the run and says so', () async {
+    final result = await run(
+      environment: {
+        'SWIFT_TEST_SHARDS': '3',
+        'SAQLUME_SWIFT_STEP_LIMIT': '2',
+        'FAKE_PROBE_HANGS': '1',
+      },
+    );
+    expect(result.exitCode, 1);
+    expect(
+      result.stdout,
+      contains('timed out after 2 s: the self-check\'s XCTest probe;'),
+    );
+    expect(result.stdout, isNot(contains('passed in 3 shards')));
+  });
+
+  test('a limit that is no count of seconds is refused', () async {
+    final result = await run(environment: {'SAQLUME_SWIFT_STEP_LIMIT': 'soon'});
+    expect(result.exitCode, 2);
+    expect(
+      result.stderr,
+      contains('SAQLUME_SWIFT_STEP_LIMIT is no count of seconds: soon'),
+    );
     expect(xctests(), isEmpty);
   });
 

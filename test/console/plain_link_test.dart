@@ -17,6 +17,7 @@ void main() {
     '/work/app/docs/records',
     '/home/development/my',
     '/work/app',
+    '/work/app/deck/local',
     '/work/app/deck/local/Нужны ли программисты, если есть ИИ.html',
   };
   final links = ConsoleLinks(
@@ -136,6 +137,17 @@ void main() {
     );
   });
 
+  /// The owner on 2026-12-23: a path with spaces and `—` in it, printed by
+  /// a command with no colour of its own, did not open.
+  test('a path with spaces in it opens whole, wrapped by the terminal too', () {
+    const name = '/work/app/deck/local/Нужны ли программисты, если есть ИИ.html';
+    final terminal = screen(['см. $name, там'], width: 40);
+
+    expect(terminal.buffer.lines[1].isWrapped, isTrue);
+    expect(clicked(terminal, cellOf(terminal, 0, 'deck')), name);
+    expect(clicked(terminal, cellOf(terminal, 1, 'есть')), name);
+  });
+
   /// The owner on 2026-11-12: `notes.md`, as a conversation wrote it, did
   /// not open, though it lay in its folder. The pattern takes no name
   /// without a slash, and the search in the project passes over a name
@@ -223,10 +235,10 @@ void main() {
       expect(clicked(terminal, cellOf(terminal, 0, 'если')), name);
     });
 
-    test('in plain text the pattern decides, as before', () {
+    test('opens whole in plain text too, where the disk has it', () {
       final terminal = screen(['⏺ Готово: файл $name'], width: 80);
 
-      expect(clicked(terminal, cellOf(terminal, 0, 'если')), isNot(name));
+      expect(clicked(terminal, cellOf(terminal, 0, 'если')), name);
     });
 
     test(

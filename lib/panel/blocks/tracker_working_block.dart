@@ -28,8 +28,8 @@ import 'tracker_new_hidden.dart';
 /// the tracker block (task 82, «Блок „В работе“» of
 /// `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`): those
 /// at work, waiting for the owner and returned, a task of an epic in its
-/// epic's section, and the epics and releases waiting at a gate, those
-/// waiting first ([trackerWorkingPlaces]); the heading counts
+/// epic's section, the epics and releases waiting at a gate and the epics
+/// asking the owner, those waiting first ([trackerWorkingPlaces]); the heading counts
 /// [trackerWorkingItems]. The
 /// person in the heading keeps only those waiting, one choice for the
 /// window ([WindowLayout.trackerWaitingOnly]); the heading counts them all
@@ -167,7 +167,7 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
             shelf: TrackerShelf.working,
           );
     // Places, not the count: a led epic with no task stands here though the
-    // heading counts no epic but one at a gate (task 168).
+    // heading counts no epic but one waiting for the owner (task 168).
     bool nothing(TrackerFilter filter) =>
         list != null &&
         trackerWorkingPlaces(
@@ -247,8 +247,8 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
                     book: tracker,
                     window: widget.window,
                     view: TrackerRowsView.working,
-                    // An epic here is led or at a gate, and its tasks stand with
-                    // it (task 168): the new one stays in this block, and the rows
+                    // An epic here is led or waits for the owner, and its tasks
+                    // stand with it (task 168): the new one stays in this block, and the rows
                     // bring it into view, or the block says its funnel hides it.
                     onAdd: tab == null
                         ? null

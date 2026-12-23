@@ -19,6 +19,19 @@ actor TelegramPoller {
     /// for both before it stops them, or the later one, come after the stop,
     /// would start polling anew.
     private(set) var runsInForTesting = 0
+    /// Every `stop` counts here before it does anything else. A run let in
+    /// before a stop sees the count moved and does not start: the stop came
+    /// for it, whichever of the two the actor took first.
+    private var stops: UInt64 = 0
+
+    var stopsForTesting: UInt64 { stops }
+
+    /// Leave to poll, given before the run itself: whoever starts polling in a
+    /// task of its own takes it first, so a stop arriving before that task
+    /// gets in is not lost (task 438).
+    struct RunTicket: Sendable {
+        fileprivate let stops: UInt64
+    }
 
     init(
         api: any TelegramPollingAPI,
@@ -32,10 +45,23 @@ actor TelegramPoller {
         self.sleep = sleep
     }
 
+    /// Polls until stopped. A run after a stop polls anew: the stop was for
+    /// whatever ran before it.
     func run() async {
+        await run(begin())
+    }
+
+    func begin() -> RunTicket {
+        desiredRunning = true
+        return RunTicket(stops: stops)
+    }
+
+    /// Polls until stopped, unless a stop came since `ticket` was given: then
+    /// it returns at once, since that stop was meant for this run.
+    func run(_ ticket: RunTicket) async {
         runsInForTesting += 1
         defer { runsInForTesting -= 1 }
-        desiredRunning = true
+        guard ticket.stops == stops else { return }
         while desiredRunning {
             if let loopTask {
                 let awaitedGeneration = loopGeneration
@@ -63,6 +89,7 @@ actor TelegramPoller {
     }
 
     func stop() async {
+        stops &+= 1
         desiredRunning = false
         generation &+= 1
         let stoppingGeneration = loopGeneration

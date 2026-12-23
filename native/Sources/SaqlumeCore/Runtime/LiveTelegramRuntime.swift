@@ -32,6 +32,15 @@ actor DefaultLiveTelegramRuntimeSession: LiveTelegramRuntimeSession {
     private let deadlineSleep: Sleep
     private var pollingTask: Task<Void, Never>?
     private var deliveryTask: Task<Void, Never>?
+    /// Every `stopAccepting` counts here first, before it waits on anything:
+    /// a `start` that sees the count moved across its own wait was stopped
+    /// while it started, and polls nothing.
+    private var stopsSeen: UInt64 = 0
+    /// Where a case puts its stop on purpose: before the poller lets this
+    /// session in, and between that and the polling task's own run. Empty
+    /// outside the cases.
+    private let beforeBegin: @Sendable () async -> Void
+    private let beforePolling: @Sendable () async -> Void
 
     init(
         poller: TelegramPoller,
@@ -39,7 +48,9 @@ actor DefaultLiveTelegramRuntimeSession: LiveTelegramRuntimeSession {
         sender: any TelegramDeliverySending,
         binding: @escaping Binding,
         sleep: @escaping Sleep = DefaultLiveTelegramRuntimeSession.defaultSleep,
-        deadlineSleep: @escaping Sleep = DefaultLiveTelegramRuntimeSession.defaultSleep
+        deadlineSleep: @escaping Sleep = DefaultLiveTelegramRuntimeSession.defaultSleep,
+        beforeBegin: @escaping @Sendable () async -> Void = {},
+        beforePolling: @escaping @Sendable () async -> Void = {}
     ) {
         self.poller = poller
         self.queue = queue
@@ -47,19 +58,37 @@ actor DefaultLiveTelegramRuntimeSession: LiveTelegramRuntimeSession {
         self.binding = binding
         self.sleep = sleep
         self.deadlineSleep = deadlineSleep
+        self.beforeBegin = beforeBegin
+        self.beforePolling = beforePolling
     }
 
     static let defaultSleep: Sleep = { seconds in
         try? await Task.sleep(for: .seconds(seconds))
     }
 
+    /// Starts delivering and polling. The poller lets the session in before
+    /// the polling task runs: a task that let itself in could do it after a
+    /// stop that came for it, and poll on with nobody left to stop it, the
+    /// stop waiting on it for ever (task 438).
     func start() async throws {
         guard pollingTask == nil, deliveryTask == nil else { return }
-        pollingTask = Task { [poller] in await poller.run() }
+        // Before the first wait: a second `start` arriving in it finds this
+        // and leaves.
         deliveryTask = Task { [weak self] in await self?.deliveryLoop() }
+        let before = stopsSeen
+        await beforeBegin()
+        let ticket = await poller.begin()
+        // Stopped while starting. That stop either spent the ticket or came
+        // before it; then nothing polls, and a later run sets itself going.
+        guard stopsSeen == before else { return }
+        pollingTask = Task { [poller, beforePolling] in
+            await beforePolling()
+            await poller.run(ticket)
+        }
     }
 
     func stopAccepting() async {
+        stopsSeen &+= 1
         await poller.stop()
         await pollingTask?.value
         pollingTask = nil

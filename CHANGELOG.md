@@ -11,11 +11,12 @@ and this project uses
 ### Added
 
 - **What a task changed.** **Changes** in the bar of a task's tab opens a tab
-  of every file the task changed, each with its lines added and removed, and
-  of the stretches of its work: before the review, after each round of it,
-  after each return of yours. What others brought in meanwhile is left out. It
-  opens from the feed and from the **Changes** block too, follows the work as
-  it goes, and stays once the task is closed and its branch is gone.
+  of every file the task changed, each with its lines added and removed, a
+  picture as it was beside what it is, and of the stretches of its work: before
+  the review, after each round of it, after each return of yours. What others
+  brought in meanwhile is left out. It opens from the feed and from the
+  **Changes** block too, follows the work as it goes, and stays once the task
+  is closed and its branch is gone.
 - **In Progress by a day.** In a project whose types of task have a date field,
   the In Progress block has the order button and the funnel of the Backlog:
   every task by its day, the nearest first, whether it waits for you or not,
@@ -1006,6 +1007,15 @@ and this project uses
 
 ### Fixed
 
+- **A path with spaces opens without backticks too.** A Command-click on a path
+  with spaces or `—` in its name opened it only when it was written in
+  backticks. Now it opens from a code block, from a command's output and from
+  plain words as well, in the Conversation and in the console, when the file is
+  there.
+- **An epic with a question and no session leading it stands in In Progress.**
+  Once you let its session go before answering, the block's heading still
+  counted the epic among those waiting for you, while the epic itself stood in
+  the Backlog. It now stays in In Progress with its tasks until you answer.
 - **A helper you unregistered stays unregistered.** **Unregister helper** held
   only until the window was opened again: saqlume then registered the helper
   itself. It now keeps it off until you press **Register helper**, which the
@@ -1019,6 +1029,13 @@ and this project uses
   takes its data folder too, named in the dialog under the window's. A folder
   the Trash cannot take is said before the window closes its terminals, and
   what stayed is named.
+- **Claude's MCP server on Linux names the helper's program.** A window that
+  saw another `XDG_DATA_HOME` than the helper's wrote Claude's `saqlume` server
+  with a path where no `saqlume-mcp` stood: Saqlume's tools never started in
+  Claude, the settings called the name taken by another server, and neither
+  removing the hook nor removing saqlume took the server away. The window now
+  writes the path the helper published the program at, and adds no server
+  while the helper has none.
 - **Removing saqlume with the helper unregistered.** The removal stopped at
   its first step with «repeat the action in a few seconds», and repeating did
   not help. It now asks whether to register the helper for the time being,

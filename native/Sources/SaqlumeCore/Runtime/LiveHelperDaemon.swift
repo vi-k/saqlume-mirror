@@ -1032,6 +1032,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var pendingSessionRecords: [String: SessionPersistenceRecord] = [:]
     var pendingSessionOrder: [String] = []
     var telegramSession: (any LiveTelegramRuntimeSession)?
+    /// Moves on each session `startTelegramSession` puts in place: a start that
+    /// failed clears the field only while it still holds that session.
+    var telegramSessionStamp: UInt64 = 0
     var isStartingTelegram = false
 
     public init(

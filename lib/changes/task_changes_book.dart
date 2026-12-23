@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
+import '../console/console_link.dart' show consoleLinkIsImage;
 import '../project/folder_watcher.dart';
 import '../project/worktree_facts.dart' show findGit;
 import '../project/worktree_watch.dart' show FolderWatch;
@@ -54,11 +56,20 @@ Future<List<int>?> changesTextOfGit(TaskChanges where, String id) async {
   return result.exitCode == 0 ? result.stdout as List<int> : null;
 }
 
-/// The file a tab of changes shows: its texts on both sides, or why there
-/// is nothing to compare.
+/// The bytes of a picture before and after; null on the side it is not.
+typedef ChangedPicture = ({Uint8List? old, Uint8List? now});
+
+/// The file a tab of changes shows: its texts on both sides, or a picture's
+/// bytes, or why there is nothing to compare.
 @immutable
 final class ShownChange {
-  const ShownChange(this.file, {this.base, this.document, this.gap});
+  const ShownChange(
+    this.file, {
+    this.base,
+    this.document,
+    this.picture,
+    this.gap,
+  });
 
   final ChangedFile file;
 
@@ -68,12 +79,15 @@ final class ShownChange {
   /// Its text after, empty for a deleted one.
   final TodoDocument? document;
 
+  /// A picture on both sides, in place of the texts.
+  final ChangedPicture? picture;
+
   final ChangeGap? gap;
 }
 
 /// Why a file's lines are not shown.
 enum ChangeGap {
-  /// It has no lines: a picture, a program.
+  /// It has no lines: a program, an archive.
   binary,
 
   /// Too large.
@@ -130,6 +144,9 @@ class TaskChangesBook extends ChangeNotifier {
 
   /// The largest text compared, in bytes.
   static const largestText = 8 * 1024 * 1024;
+
+  /// The largest picture shown, in bytes.
+  static const largestPicture = 32 * 1024 * 1024;
 
   TaskChanges? _changes;
   ChangesChoice _choice;
@@ -478,6 +495,7 @@ class TaskChangesBook extends ChangeNotifier {
         file,
         base: before.base,
         document: before.document,
+        picture: before.picture,
         gap: before.gap,
       );
       return;
@@ -494,8 +512,9 @@ class TaskChangesBook extends ChangeNotifier {
 
   Future<ShownChange> _read(ChangedFile file) async {
     if (file.large) return ShownChange(file, gap: ChangeGap.large);
-    if (file.binary) return ShownChange(file, gap: ChangeGap.binary);
     final where = _changes!;
+    if (consoleLinkIsImage(file.path)) return _readPicture(where, file);
+    if (file.binary) return ShownChange(file, gap: ChangeGap.binary);
     final (old, now) = await (
       _textOf(where, file.old),
       _textOf(where, file.now),
@@ -507,6 +526,27 @@ class TaskChangesBook extends ChangeNotifier {
       base: old.text,
       document: TodoDocument.fixed('$folder/${file.path}', now.text!),
     );
+  }
+
+  Future<ShownChange> _readPicture(TaskChanges where, ChangedFile file) async {
+    Future<Uint8List?> of(String? id) async {
+      if (id == null) return null;
+      final bytes = await _readText(where, id);
+      if (bytes == null) throw const FileSystemException('git gave no picture');
+      return bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+    }
+
+    final Uint8List? old, now;
+    try {
+      old = await of(file.old);
+      now = await of(file.now);
+    } on Object {
+      return ShownChange(file, gap: ChangeGap.unread);
+    }
+    if (math.max(old?.length ?? 0, now?.length ?? 0) > largestPicture) {
+      return ShownChange(file, gap: ChangeGap.large);
+    }
+    return ShownChange(file, picture: (old: old, now: now));
   }
 
   Future<({String? text, ChangeGap? gap})> _textOf(
