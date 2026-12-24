@@ -98,6 +98,7 @@ struct TreeCarry: Sendable {
         guard !files.isEmpty else { return [] }
         let texts = try blobs(Set(files.flatMap { [$0.base.object, $0.ours.object, $0.theirs.object] }))
         var out: [(GitPath, Entry)] = []
+        var written: [(place: Int, text: Data)] = []
         for file in files {
             guard let base = texts[file.base.object], let ours = texts[file.ours.object],
                 let theirs = texts[file.theirs.object]
@@ -110,9 +111,12 @@ struct TreeCarry: Sendable {
                 let (text, clean) = try merge(base: base, ours: ours, theirs: theirs)
                 if !clean { mixed.insert(file.path) }
                 // Not a text: the task's side stays whole.
-                if let text { object = try git.line(["hash-object", "-w", "--stdin"], input: text) }
+                if let text { written.append((out.count, text)) }
             }
             out.append((file.path, Entry(mode: mode, object: object)))
+        }
+        for (one, object) in zip(written, try git.keep(written.map(\.text))) {
+            out[one.place].1 = Entry(mode: out[one.place].1.mode, object: object)
         }
         return out
     }

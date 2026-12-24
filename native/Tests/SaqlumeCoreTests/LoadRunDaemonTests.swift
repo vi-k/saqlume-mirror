@@ -82,6 +82,24 @@ final class LoadRunDaemonTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// Every core taken by others (task 462): the run gets half a core and
+    /// stands in line for the rest of the Mac. It is noticed as one that got
+    /// them all, and its row says what it gets.
+    func testTheCycleShowsARunABusyMacStarves() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        times?.set(Self.tool.identity.pid, to: 0.5)
+        times?.starve(Self.tool.identity.pid, of: Self.ncpu)
+
+        try await cycles(26, fixture, running)
+
+        let desk = try await shownDesk(running)
+        XCTAssertEqual(desk.sessionRuns.map(\.key), ["6000-\(Self.shell.identity.startTime)"])
+        XCTAssertEqual(desk.sessionRuns.first?.cores ?? 0, 0.5, accuracy: 0.01)
+        await running.runtime.shutdown()
+    }
+
     /// A run on pause holds no place: the snapshot shows it in a list of its
     /// own, and the cycle's measures laid over the desk leave it there.
     func testTheCycleLeavesAStandingRunOnTheDesk() async throws {
@@ -347,6 +365,8 @@ private final class BurningTimes: RunTimeReading, @unchecked Sendable {
     private let clock: FixtureClock
     private var rates: [Int32: Double]
     private var burned: [Int32: Double]
+    private var starving: [Int32: Double] = [:]
+    private var waited: [Int32: Double] = [:]
     private var last: Date
 
     init(clock: FixtureClock, since: Date, rates: [Int32: Double], burned: [Int32: Double] = [:]) {
@@ -363,10 +383,19 @@ private final class BurningTimes: RunTimeReading, @unchecked Sendable {
         }
     }
 
+    /// The cores it is ready for from now on and does not get.
+    func starve(_ pid: Int32, of cores: Double) {
+        lock.withLock {
+            burnSoFar()
+            starving[pid] = cores
+        }
+    }
+
     func times(of identity: ProcessIdentity) -> RunTimes? {
         lock.withLock {
             burnSoFar()
-            return RunTimes(own: burned[identity.pid] ?? 0, reaped: 0)
+            return RunTimes(
+                own: burned[identity.pid] ?? 0, reaped: 0, waiting: waited[identity.pid] ?? 0)
         }
     }
 
@@ -374,6 +403,7 @@ private final class BurningTimes: RunTimeReading, @unchecked Sendable {
         let now = clock.now()
         let elapsed = now.timeIntervalSince(last)
         for (pid, rate) in rates { burned[pid, default: 0] += rate * elapsed }
+        for (pid, rate) in starving { waited[pid, default: 0] += rate * elapsed }
         last = now
     }
 }

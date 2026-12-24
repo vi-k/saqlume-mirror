@@ -79,7 +79,8 @@ struct LinuxProcessSystem: LibprocSystemCalling {
     }
 }
 
-/// The process's own time and its reaped children's (`stat` 14–17).
+/// The process's own time and its reaped children's (`stat` 14–17), and what
+/// its threads waited for a core (`schedstat`).
 struct LinuxRunTimes: RunTimeReading {
     var proc = ProcFileSystem()
     var system = LinuxProcessSystem()
@@ -91,7 +92,8 @@ struct LinuxRunTimes: RunTimeReading {
         let ticks = Double(linuxClockTicks)
         return RunTimes(
             own: Double(stat.userTicks &+ stat.systemTicks) / ticks,
-            reaped: Double(stat.reapedUserTicks &+ stat.reapedSystemTicks) / ticks)
+            reaped: Double(stat.reapedUserTicks &+ stat.reapedSystemTicks) / ticks,
+            waiting: Double(proc.waitedNanoseconds(of: identity.pid)) / 1_000_000_000)
     }
 }
 

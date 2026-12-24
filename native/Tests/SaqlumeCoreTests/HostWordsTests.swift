@@ -42,7 +42,7 @@ final class HostWordsTests: XCTestCase {
                 LoadRunNotices.text(LoadRunNote(
                     key: ProcessIdentity(pid: 6_000, startTime: 1_000, uid: 1000),
                     naming: LoadRunNaming(session: "row-1", thread: nil), command: ["make"], cores: 4,
-                    minutes: 3, why: why), of: 8, in: language)
+                    wanted: 8, minutes: 3, why: why), of: 8, in: language)
             }
         }
         let tools = try XCTUnwrap(String(

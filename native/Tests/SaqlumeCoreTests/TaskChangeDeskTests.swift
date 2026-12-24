@@ -69,6 +69,39 @@ final class TaskChangeDeskTests: XCTestCase {
         return out
     }
 
+    /// What was worked out last is given again with nothing taken anew, and
+    /// after a boundary nobody has looked since as that boundary has it.
+    func testWhatWasKnownIsGivenWithoutALook() throws {
+        XCTAssertNil(try desk.kept(7))
+        try keep(.start, repo.project)
+        let copy = repo.worktree("t")
+        repo.write("mine\n", "m", in: copy)
+        try keep(.review, copy, stage: "design", round: 1, named: true)
+        repo.write("mine\nmore\n", "m", in: copy)
+        let looked = try desk.summary(7, live: moment(.boundary(.end), copy), old: nil)
+        let record = desk.store(7).load()
+
+        repo.write("later\n", "l", in: copy)
+        repo.commit("later", in: copy)
+        var kept = try XCTUnwrap(desk.kept(7))
+        XCTAssertEqual(kept.stretches.map(\.count), looked.stretches.map(\.count))
+        XCTAssertEqual(kept.total?.count, looked.total?.count)
+        XCTAssertEqual(kept.uncommitted, looked.uncommitted)
+        XCTAssertEqual(desk.store(7).load(), record)
+
+        try keep(.rework, copy, stage: "trial")
+        XCTAssertNil(desk.store(7).load()?.live)
+        kept = try XCTUnwrap(desk.kept(7))
+        XCTAssertEqual(kept.stretches.map(\.from.kind), [.start, .review, .rework])
+        XCTAssertEqual(kept.stretches.last?.count, ChangeCount())
+        XCTAssertNil(kept.uncommitted)
+        let total = try XCTUnwrap(kept.total)
+        XCTAssertNil(total.to)
+        let files = try desk.files(7, .between(total.from.id, nil))
+        XCTAssertEqual(said(files), ["l added +1 −0", "m added +2 −0"])
+        XCTAssertEqual(files.count, total.count.files)
+    }
+
     func testAWorkOfTwoRoundsAcrossARebaseAndAShow() throws {
         try keep(.start, repo.project)
         let copy = repo.worktree("t")

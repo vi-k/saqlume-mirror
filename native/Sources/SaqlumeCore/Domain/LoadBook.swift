@@ -73,11 +73,12 @@ struct LoadAsk: Equatable, Sendable {
     var command: [String]
     var cwd: String
     /// The session of the window the run is of, as the route names it; nil
-    /// for a run re-registered after a restart (`reclaim`, a waiter's `since`),
-    /// which is not asked for its session again.
+    /// for a run back after a restart (`reclaim`, `park`, a waiter's `since`)
+    /// before the helper knows its sessions, till a sampling cycle finds it
+    /// (`LoadBook.name`), and for one in no session.
     var session: String?
     /// The session's name as the window shows it, for the lines a waiter
-    /// reads; nil where `session` is.
+    /// reads; nil where `session` is, or its row is not drawn yet.
     var sessionName: String?
     /// The root of the run's process tree: the wrapper's command or the
     /// holder's `owner`. A nested wrapper is let through by it, and the
@@ -93,11 +94,15 @@ struct LoadAsk: Equatable, Sendable {
     /// The wrapper's own process, which holds the lock: it is never frozen,
     /// nor stopped with its run.
     var keeper: ProcessIdentity?
+    /// The Codex thread the wrapper says it runs for, as the route heard it:
+    /// what the session is found by where the process alone does not say.
+    var thread: String?
 
     init(
         label: String, command: [String] = [], cwd: String = "", session: String? = nil,
         sessionName: String? = nil, root: ProcessIdentity? = nil, loadClass: LoadClass = .default,
-        routine: LoadRoutine? = nil, pauses: Bool = false, keeper: ProcessIdentity? = nil
+        routine: LoadRoutine? = nil, pauses: Bool = false, keeper: ProcessIdentity? = nil,
+        thread: String? = nil
     ) {
         self.label = label
         self.command = command
@@ -109,6 +114,7 @@ struct LoadAsk: Equatable, Sendable {
         self.routine = routine
         self.pauses = pauses
         self.keeper = keeper
+        self.thread = thread
     }
 }
 
@@ -495,18 +501,23 @@ struct LoadBook: Equatable, Sendable {
     /// run come back on a new connection before its old one was seen to
     /// close: the entry moves to the new connection, with its stops.
     ///
+    /// `told` is when the wrapper took its lock, which only it knows once the
+    /// helper is another: read no later than `now` and no earlier than
+    /// `since`, and as `now` from a wrapper that does not say.
+    ///
     /// No grace or hold applies: the file is locked whatever the book says.
     /// A grant of the same file to another request is taken back, that
     /// request waiting again first: its lock would fail.
     mutating func reclaim(
         place: Int, token shown: String, ask: LoadAsk, connection: LoadConnection,
-        since: Date? = nil, now: Date, token newToken: () -> String
+        since: Date? = nil, heldSince told: Date? = nil, now: Date, token newToken: () -> String
     ) -> String {
         if let same = entries[shown], same.place == place {
             var moved = same
             moved.connection = connection
             moved.ask.keeper = ask.keeper
-            moved.state = .holding(place: place, since: heldSince(same) ?? now)
+            moved.state = .holding(
+                place: place, since: heldSince(same) ?? max(same.since, min(told ?? now, now)))
             moved.goesOn()
             moved.cameBack = true
             entries[shown] = moved
@@ -517,9 +528,10 @@ struct LoadBook: Equatable, Sendable {
         for (other, entry) in entries where entry.place == place {
             if case .granted = entry.state { entries[other]?.state = .waiting }
         }
+        let stoodSince = min(since ?? now, now)
         var entry = LoadEntry(
-            token: token, connection: connection, ask: ask, since: min(since ?? now, now),
-            seq: takeSeq(), state: .holding(place: place, since: now))
+            token: token, connection: connection, ask: ask, since: stoodSince,
+            seq: takeSeq(), state: .holding(place: place, since: max(stoodSince, min(told ?? now, now))))
         entry.cameBack = true
         entries[token] = entry
         if let run = entry.run { begun.insert(run) }
@@ -557,6 +569,25 @@ struct LoadBook: Equatable, Sendable {
         entries[token] = entry
         if let run = entry.run { begun.insert(run) }
         return token
+    }
+
+    /// The runs whose session, or its name, the book does not have, and whose
+    /// process may tell it: back from a helper before this one, most of them
+    /// ahead of its first cycle. A periodic run goes by its task.
+    var unnamed: [LoadEntry] {
+        entries.values.filter {
+            $0.ask.routine == nil && $0.ask.keeper != nil
+                && ($0.ask.session == nil || $0.ask.sessionName == nil)
+        }
+    }
+
+    /// Whose run `token` is, found after it came. What is known stays, and
+    /// nothing else of the run changes: its place and its turn are not the
+    /// session's.
+    mutating func name(_ token: String, session: String, sessionName: String?) {
+        guard let ask = entries[token]?.ask, ask.session == nil || ask.session == session else { return }
+        entries[token]?.ask.session = session
+        entries[token]?.ask.sessionName = ask.sessionName ?? sessionName
     }
 
     /// The request of `token` on `connection` locked the file it was granted.

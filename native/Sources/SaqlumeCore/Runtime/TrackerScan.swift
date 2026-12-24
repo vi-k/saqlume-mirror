@@ -372,6 +372,11 @@ enum TrackerScan {
             item.advice = advice.choice.rawValue
             item.adviceReason = advice.reason
         }
+        if !other, names.contains(TrackerLineComments.file),
+           let comments = try? TrackerLineComments.read(in: folderPath)?.comments {
+            let open = comments.filter { !$0.closed }.count
+            item.openComments = open == 0 ? nil : open
+        }
         return Row(item: item, names: names)
     }
 
@@ -487,6 +492,7 @@ extension TrackerItem {
         item.heardProcess = heardProcess
         item.advice = advice
         item.adviceReason = adviceReason
+        item.openComments = openComments
         return item
     }
 }

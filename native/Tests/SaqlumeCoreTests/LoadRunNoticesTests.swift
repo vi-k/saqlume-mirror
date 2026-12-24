@@ -8,12 +8,13 @@ import XCTest
 final class LoadRunNoticesTests: XCTestCase {
     private static let key = ProcessIdentity(pid: 6_000, startTime: 1_000, uid: 501)
 
-    private static func note(_ why: LoadRunWhy, thread: String? = nil, command: [String] = ["flutter", "test"])
+    private static func note(_ why: LoadRunWhy, thread: String? = nil, command: [String] = ["flutter", "test"],
+        cores: Double = 11.6, wanted: Double? = nil)
         -> LoadRunNote
     {
         LoadRunNote(
-            key: key, naming: LoadRunNaming(session: "row-1", thread: thread), command: command, cores: 11.6,
-            minutes: 3, why: why)
+            key: key, naming: LoadRunNaming(session: "row-1", thread: thread), command: command, cores: cores,
+            wanted: wanted ?? cores, minutes: 3, why: why)
     }
 
     /// Each reason in each language: the helper's observation, never the
@@ -33,6 +34,22 @@ final class LoadRunNoticesTests: XCTestCase {
                 XCTAssertFalse(text.contains("Saqlume: the owner"), text)
                 XCTAssertFalse(text.contains("\n"), text)
             }
+        }
+    }
+
+    /// A run a busy Mac starves got two cores of fourteen, which alone reads
+    /// as a light one: the note says what it would take. A little waiting, as
+    /// on any Mac, is not worth a word (task 462).
+    func testANoteOfAStarvedRunSaysWhatItWouldTake() {
+        for why in LoadRunWhy.allCases {
+            let starved = Self.note(why, cores: 1.8, wanted: 6.6)
+            let english = LoadRunNotices.text(starved, of: 14, in: .en)
+            XCTAssertTrue(english.contains("14 cores (it would take about 7 if they were free) for 3 min"), english)
+            let russian = LoadRunNotices.text(starved, of: 14, in: .ru)
+            XCTAssertTrue(russian.contains("ест около 2 из 14 ядер"), russian)
+            XCTAssertTrue(russian.contains(" (взял бы около 7, будь они свободны) уже 3 мин"), russian)
+            let fed = LoadRunNotices.text(Self.note(why, cores: 7, wanted: 8), of: 14, in: .en)
+            XCTAssertFalse(fed.contains("would take"), fed)
         }
     }
 
@@ -77,7 +94,7 @@ final class LoadRunNoticesTests: XCTestCase {
         XCTAssertEqual(direct.process, root)
         let unnamed = LoadRunNote(
             key: Self.key, naming: LoadRunNaming(session: "row-2", thread: nil), command: ["make"], cores: 9,
-            minutes: 2, why: .noWrapper)
+            wanted: 9, minutes: 2, why: .noWrapper)
         XCTAssertNil(LoadRunNotices.addressee(of: unnamed, sessions: sessions))
     }
 }

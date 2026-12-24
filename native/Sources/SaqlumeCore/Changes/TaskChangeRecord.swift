@@ -90,6 +90,14 @@ struct TaskChangeRecord: Codable, Equatable, Sendable {
     var hasReviewsOnly = false
     /// The counts of the stretches between boundaries, `<from>-<to>`.
     var counts: [String: ChangeCount] = [:]
+    /// The counts of the stretches up to `live`, by where each begins, and
+    /// the state of it they are of.
+    var liveCounts: LiveCounts?
+
+    struct LiveCounts: Codable, Equatable, Sendable {
+        let state: String
+        var from: [Int: ChangeCount] = [:]
+    }
 
     /// A time the task was held, and the copy it was held in.
     struct Span: Codable, Equatable, Sendable {

@@ -588,6 +588,7 @@ final class TrackerItem {
     this.heardProcess,
     this.advice,
     this.adviceReason,
+    this.openComments = 0,
     this.atGate,
     this.marked = false,
     this.waitSince,
@@ -650,6 +651,7 @@ final class TrackerItem {
     // None from a helper from before task 267's advice: nothing starred.
     advice: TrackerStageAdvice.fromWire(json['advice']),
     adviceReason: json['advice_reason'] as String?,
+    openComments: (json['open_comments'] as num?)?.toInt() ?? 0,
     atGate: json['at_gate'] as String?,
     marked: json['marked'] == true,
     waitSince: (json['wait_since'] as num?)?.toInt(),
@@ -788,6 +790,10 @@ final class TrackerItem {
   /// stars that press. None for no advice, or one from an older helper.
   final TrackerStageAdvice? advice;
   final String? adviceReason;
+
+  /// How many of the owner's comments on what a task changed are open (task
+  /// 382); none from a helper that does not count them.
+  final int openComments;
 
   /// The gate an epic waits for the owner at, by key.
   final String? atGate;

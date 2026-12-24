@@ -1128,6 +1128,7 @@ class _CentrePagesState extends State<CentrePages> {
           number: number,
           summary: ({renames = false}) =>
               controller.taskChanges(project, number, renames: renames),
+          kept: () => controller.taskChanges(project, number, kept: true),
           files: ({between, required offset}) => controller.taskChangesFiles(
             project,
             number,

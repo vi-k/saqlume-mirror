@@ -345,7 +345,8 @@ class LineCommentLook {
             ],
             presses: [
               if (first && book.takes) ...[
-                if (!sent.closed && draft == null)
+                // The words left in a field closed are in it again.
+                if (!sent.closed && field == null && !(draft?.ready ?? false))
                   _Word(
                     key: ValueKey('comment-more-${sent.number}'),
                     look: this,

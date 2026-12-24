@@ -68,6 +68,20 @@ final class LinuxProcTests: XCTestCase {
         return (ProcFileSystem(root: root.path), root)
     }
 
+    /// The waiting of every thread that lives, not the first one's alone;
+    /// none from a kernel that keeps no such file (task 462).
+    func testWhatAProcessWaitedIsItsThreadsTogether() throws {
+        let (proc, root) = try fakeProc(btime: 1_700_000_000, boot: "b")
+        for (thread, line) in [("40", "900 2000000000 12\n"), ("41", "10 500000000 3\n"), ("42", nil)] as [(String, String?)] {
+            let folder = root.appendingPathComponent("40/task/\(thread)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try line?.write(to: folder.appendingPathComponent("schedstat"), atomically: true, encoding: .utf8)
+        }
+
+        XCTAssertEqual(proc.waitedNanoseconds(of: 40), 2_500_000_000)
+        XCTAssertEqual(proc.waitedNanoseconds(of: 41), 0)
+    }
+
     private func folder() -> URL {
         let made = FileManager.default.temporaryDirectory.appendingPathComponent("anchor-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: made) }

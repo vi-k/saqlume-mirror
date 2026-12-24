@@ -48,6 +48,75 @@ void main() {
     expect(helper.asked, ['1-null@0']);
   });
 
+  bookCase(
+    'what the helper knew is shown while it works out the answer, '
+    'which takes its place',
+    (async, book) {
+      expect(helper.summaries, 1);
+      expect(book.isKept, true);
+      expect(book.changes!.stretches, hasLength(1));
+      expect(book.shown!.file.key, 'lib/a.dart');
+      helper.rows['1-null'] = [
+        changedFile('lib/new.dart', now: 'c1'),
+        changedFile('lib/a.dart', old: 'a1', now: 'a3'),
+      ];
+      var told = 0;
+      book.addListener(() => told++);
+      helper.working!.complete();
+      async.flushMicrotasks();
+      expect(told, greaterThan(0));
+      expect(book.isKept, false);
+      expect(book.changes!.stretches, hasLength(greaterThan(1)));
+      expect(book.files, hasLength(2));
+      // The reader's file stays, as it is now.
+      expect(book.shown!.file.key, 'lib/a.dart');
+      expect(book.shown!.document!.text, 'text of a3\n');
+    },
+    before: (helper) {
+      helper
+        ..working = Completer()
+        ..kept = {
+          ...summaryJson(),
+          'stretches': [(summaryJson()['stretches']! as List<Object?>).first],
+        }
+        ..rows['1-null'] = [changedFile('lib/a.dart', old: 'a1', now: 'a2')];
+    },
+  );
+
+  bookCase(
+    'what the helper knew is not shown in place of the part the tab '
+    'was left at',
+    (async, book) {
+      expect(book.changes, isNull);
+      expect(book.choice, const ChangesStretches(77, 77));
+    },
+    spot: const ChangesSpot(choice: ChangesStretches(77, 77)),
+    before: (helper) {
+      helper
+        ..working = Completer()
+        ..kept = summaryJson();
+    },
+  );
+
+  bookCase(
+    'an answer that failed is said over what the helper knew',
+    (async, book) {
+      expect(book.problem, isNull);
+      helper
+        ..failure = StateError('git')
+        ..working!.complete();
+      async.flushMicrotasks();
+      expect(book.isKept, true);
+      expect(book.files, isNotEmpty);
+      expect(book.problem, isA<StateError>());
+    },
+    before: (helper) {
+      helper
+        ..kept = summaryJson()
+        ..working = Completer();
+    },
+  );
+
   bookCase('a list of several pages is read whole', (async, book) {
     expect(book.files, hasLength(3));
     expect(helper.asked, ['1-null@0', '1-null@2']);

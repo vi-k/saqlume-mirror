@@ -1065,6 +1065,27 @@ void main() {
       expect(told.last, OffersPlace(open: true, shown: _handed(5).key));
     });
 
+    testWidgets('the owner\'s comments still open are said beside the '
+        'acceptance, and hold nothing (task 382)', (tester) async {
+      await show(tester, [
+        _handed(268),
+      ], start: OffersPlace(open: true, shown: _handed(268).key));
+      expect(find.textContaining('к изменениям открыт'), findsNothing);
+      offers.offers = [
+        _handed(268, advice: const {'open_comments': 2}),
+      ];
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.textContaining('2 комментария к изменениям открыты'),
+        findsOneWidget,
+      );
+      await tester.tap(_key('conversation-accept-accept'));
+      await tester.pump();
+      expect(offers.accepted, hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+
     // Codex review of task 283, finding 4.
     testWidgets('two gone before the frame: the one right of both is shown', (
       tester,

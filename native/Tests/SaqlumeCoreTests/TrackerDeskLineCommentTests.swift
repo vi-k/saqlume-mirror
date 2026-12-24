@@ -201,6 +201,11 @@ final class TrackerDeskLineCommentTests: XCTestCase {
         _ = try await desk.apply(send("p1", [new("c1", "Раз"), new("c2", "Два")]))
         _ = try await desk.apply(.closeLineComment(number: 1, comment: 1, closed: true))
         XCTAssertEqual(try comments().comments.map(\.isDue), [false, true])
+        var open = await desk.index().item(1)?.openComments
+        XCTAssertEqual(open, 1)
+        _ = try await desk.apply(.closeLineComment(number: 1, comment: 2, closed: true))
+        open = await desk.index().item(1)?.openComments
+        XCTAssertNil(open)
         _ = try await desk.apply(send("p2", [.init(what: .more(comment: 1), text: "Ещё"), new("c3", "Три")]))
         let comments = try comments()
         XCTAssertEqual(comments.comments.map(\.number), [1, 2, 3])

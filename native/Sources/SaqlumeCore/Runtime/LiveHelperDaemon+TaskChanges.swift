@@ -379,8 +379,11 @@ extension LiveHelperDaemon {
 
     /// `describe_task_changes`: the stretches of a task's work with how much
     /// each changed; with [renames], the files that changed their names too.
+    /// With [kept] it is what was known when they were last worked out, or
+    /// `kept` false: given at once, past the turn of the project, for the
+    /// window to show while the same asked without it is worked out.
     func describeTaskChanges(
-        project: String, number: Int, renames: Bool, context: RequestContext
+        project: String, number: Int, renames: Bool, kept isKept: Bool, context: RequestContext
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
         let desk = try await trackerDesk(for: project)
@@ -388,6 +391,18 @@ extension LiveHelperDaemon {
         guard index.exists else { throw TrackerRefusal.noTracker }
         guard index.item(number) != nil || index.archive?.row(number) != nil else {
             throw TrackerRefusal.noSuchItem(number)
+        }
+        if isKept {
+            let base = baseDirectory.path
+            let home = index.project
+            let summary = try await Task.detached { try Self.changeDesk(base: base, project: home).kept(number) }.value
+            guard let summary else {
+                return HelperRouteResponse(type: "task_changes", payload: ["kept": .bool(false)])
+            }
+            var payload = Self.changesPayload(summary, project: home, number: number)
+            payload["line_comments"] = .bool(true)
+            payload["kept"] = .bool(true)
+            return HelperRouteResponse(type: "task_changes", payload: payload)
         }
         let view = await changedTask(number, desk: desk, index: index)
         let item = index.item(number)
@@ -504,7 +519,9 @@ extension LiveHelperDaemon {
     nonisolated static let changedFilesBytes = 400 * 1024
 
     /// `task_changes_files`: the files of a stretch from the place [offset],
-    /// with `next` when there are more.
+    /// with `next` when there are more. Out of the project's turn: it reads
+    /// the record, which is written whole, and waiting for another task to
+    /// be worked out would keep the window empty.
     func taskChangesFiles(
         project: String, number: Int, range: ChangeRange, offset: Int, context: RequestContext
     ) async throws -> HelperRouteResponse {
@@ -512,9 +529,9 @@ extension LiveHelperDaemon {
         let desk = try await trackerDesk(for: project)
         let home = await desk.index().project
         let base = baseDirectory.path
-        let files = try await inChangesTurn(of: home) {
+        let files = try await Task.detached {
             try Self.changeDesk(base: base, project: home).files(number, range)
-        }.value.get()
+        }.value
         var rows: [JSONValue] = []
         var bytes = 0
         var place = min(offset, files.count)

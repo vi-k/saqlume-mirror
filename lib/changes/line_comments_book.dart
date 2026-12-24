@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../console/console_link.dart' show consoleLinkIsImage;
 import '../markdown/md_diff.dart';
 import '../tracker/tracker_offers.dart' show trackerCommentsThatFit;
 import 'line_comments.dart';
@@ -286,9 +287,15 @@ class LineCommentsBook extends ChangeNotifier {
       return last.all;
     }
     final file = shown.file;
-    _compared.removeWhere(
-      (pair, _) => pair.$2 != file.old && pair.$2 != file.now,
-    );
+    final texts = {
+      file.old,
+      file.now,
+      for (final one in changes.files ?? const <ChangedFile>[]) ...[
+        one.old,
+        one.now,
+      ],
+    };
+    _compared.removeWhere((pair, _) => !texts.contains(pair.$2));
     final under = <int, List<StandingComment>>{};
     final over = <StandingComment>[], left = <StandingComment>[];
     for (final (sent, draft) in _all) {
@@ -318,16 +325,41 @@ class LineCommentsBook extends ChangeNotifier {
     return all;
   }
 
+  /// Whether the text [anchor] is of is compared with both of [file]'s, or
+  /// is one of them; begins the comparisons if not.
+  bool _isCompared(BlobLines anchor, ChangedFile file) {
+    if (anchor.blob == file.now || anchor.blob == file.old) return true;
+    final now = _compare(anchor.blob, file.now);
+    return _compare(anchor.blob, file.old) && now;
+  }
+
+  /// Whether a comment on [place] stands in [file] of the part shown, as its
+  /// lines open would show it: one put in a later part does while its lines
+  /// are there already.
+  bool _standsIn(LinePlace place, ChangedFile file) {
+    final anchor = place.anchor;
+    if (anchor == null ||
+        file.binary ||
+        file.large ||
+        consoleLinkIsImage(file.path) ||
+        _reached(place)) {
+      return true;
+    }
+    return _isCompared(anchor, file) &&
+        areLinesThere(
+          anchor,
+          old: file.old,
+          now: file.now,
+          toNow: _compared[(anchor.blob, file.now)],
+          toOld: _compared[(anchor.blob, file.old)],
+        );
+  }
+
   FoundPlace? _find(LinePlace place, ChangedFile file, MdDiff? diff) {
     final anchor = place.anchor;
     if (anchor == null) return (line: null, changed: false);
     if (diff == null) return (line: null, changed: true);
-    var made = true;
-    if (anchor.blob != file.now && anchor.blob != file.old) {
-      made = _compare(anchor.blob, file.now);
-      made = _compare(anchor.blob, file.old) && made;
-    }
-    if (!made) return null;
+    if (!_isCompared(anchor, file)) return null;
     return findLines(
       place,
       shown: diff,
@@ -369,10 +401,20 @@ class LineCommentsBook extends ChangeNotifier {
     _touch();
   }
 
+  /// The file open, when [of], whose lines the owner sees, is still it.
+  ShownChange? _still(ShownChange of) => switch (changes.shown) {
+    final shown?
+        when shown.file.key == of.file.key &&
+            shown.file.old == of.file.old &&
+            shown.file.now == of.file.now =>
+      shown,
+    _ => null,
+  };
+
   /// Opens a field for a comment on the lines [first] to [last] of [diff],
-  /// with the words left at the last of them.
-  void write(MdDiff diff, int first, int last) {
-    final shown = changes.shown;
+  /// the changes of the file [of], with the words left at the last of them.
+  void write(ShownChange of, MdDiff diff, int first, int last) {
+    final shown = _still(of);
     if (!takes || shown == null) return;
     final place = _placeAt(shown, diff, first, last);
     if (place == null) return;
@@ -388,10 +430,11 @@ class LineCommentsBook extends ChangeNotifier {
     }
   }
 
-  /// Takes the lines from those of the open field to [line] into it. False
+  /// Takes the lines from those of the open field to [line] of [diff], the
+  /// changes of the file [of], into it. False
   /// when there is no field of a new comment on these lines.
-  bool extend(MdDiff diff, int line) {
-    final shown = changes.shown, field = this.field;
+  bool extend(ShownChange of, MdDiff diff, int line) {
+    final shown = _still(of), field = this.field;
     if (shown == null || field?.place == null) return false;
     final at = standing(shown, diff).under.values
         .expand((all) => all)
@@ -597,12 +640,14 @@ class LineCommentsBook extends ChangeNotifier {
 
   /// How many comments, open or not sent, each file of the part shown has.
   Map<String, int> get perFile {
+    final files = {
+      for (final file in changes.files ?? const <ChangedFile>[]) file.key: file,
+    };
     final count = <String, int>{};
-    for (final (sent, draft) in _stops) {
-      final place = sent?.place ?? draft!.place!;
-      if (!_reached(place)) continue;
-      final file = fileOf(place);
-      count[file] = (count[file] ?? 0) + 1;
+    for (final one in _stops) {
+      final place = _placeOf(one), file = files[fileOf(place)];
+      if (file == null || !_standsIn(place, file)) continue;
+      count[file.key] = (count[file.key] ?? 0) + 1;
     }
     return count;
   }
@@ -701,51 +746,93 @@ class LineCommentsBook extends ChangeNotifier {
       return;
     }
     _at = _aim = key;
-    final place = _placeOf(one);
-    if (!_has(place)) _choosePartOf(place);
-    _follow();
+    _tried.clear();
+    _follow(asked: true);
     _touch();
   }
 
-  bool _has(LinePlace place) {
-    final file = fileOf(place);
-    return _reached(place) &&
-        (changes.files?.any((one) => one.key == file) ?? false);
+  /// The file of the part shown a comment on [place] stands in, or null.
+  ChangedFile? _fileWith(LinePlace place) {
+    final key = fileOf(place);
+    final file = changes.files?.where((file) => file.key == key).firstOrNull;
+    return file != null && _standsIn(place, file) ? file : null;
   }
 
-  void _choosePartOf(LinePlace place) {
-    final said = changes.changes;
-    changes.choose(switch ((place.uncommitted, place.from)) {
-      (true, _) when said?.uncommitted != null => const ChangesUncommitted(),
-      (false, final from?) =>
-        said?.choiceBetween(from, place.to) ?? const ChangesWhole(),
-      _ => const ChangesWhole(),
-    });
+  /// The parts of the work [one] may be shown in, the best first: the one it
+  /// was put in, that up to when it was sent, and the whole. One put on what
+  /// was there then has its file no more once that was taken back: the state
+  /// it was sent on was kept, and a part ends there.
+  List<ChangesChoice> _partsOf((LineComment?, LineDraft?) one) {
+    final said = changes.changes!, place = _placeOf(one);
+    final from = place.from ?? said.total?.from ?? said.bounds.firstOrNull?.id;
+    final packet = one.$1?.thread.firstOrNull?.packet;
+    final sent = packet == null
+        ? null
+        : said.stretches
+              .where((stretch) => stretch.start.packet == packet)
+              .lastOrNull
+              ?.from;
+    // One not sent, or sent when no state was kept: the next one kept.
+    final next = said.bounds
+        .where((bound) => !bound.at.isBefore(place.at))
+        .firstOrNull
+        ?.id;
+    return [
+      if (place.uncommitted && said.uncommitted != null)
+        const ChangesUncommitted(),
+      if (from != null) ...[
+        if (!place.uncommitted) ?said.choiceBetween(from, place.to),
+        if (place.to == null)
+          for (final edge in {?sent, ?next}) ?said.choiceBetween(from, edge),
+      ],
+      const ChangesWhole(),
+    ];
   }
 
-  /// Opens the file [_aim] is on, once the part it is in has its files.
-  void _follow() {
-    final aim = _aim;
-    final files = changes.files;
-    if (aim == null || files == null) return;
-    final one = _all.where((one) => _keyOf(one) == aim).firstOrNull;
-    if (one == null) {
-      _aim = null;
-      return;
-    }
-    final place = _placeOf(one);
-    if (_has(place)) {
-      final key = fileOf(place);
-      final file = files.firstWhere((file) => file.key == key);
-      if (changes.chosenFile != key || changes.gone) changes.open(file);
-    } else if (changes.choice is ChangesWhole) {
-      // Its file changed no more: there is nowhere to show it.
-      _aim = null;
-    } else {
-      changes.choose(const ChangesWhole());
+  /// The parts [_aim] was looked for in, and whether that was in what was
+  /// known before the changes were asked for ([TaskChangesBook.isKept]).
+  final _tried = <ChangesChoice>{};
+  bool _triedKept = false;
+
+  /// Opens the file [_aim] is on, once the part it is in has its files;
+  /// where the part shown does not have it, the next that may is chosen.
+  /// With [asked] the files of the part shown are not waited for.
+  void _follow({bool asked = false}) {
+    while (true) {
+      final aim = _aim, said = changes.changes;
+      if (aim == null || said == null) return;
+      final one = _all.where((one) => _keyOf(one) == aim).firstOrNull;
+      if (one == null) {
+        _aim = null;
+        return;
+      }
+      if (changes.files == null && !asked) return;
+      asked = false;
+      if (_fileWith(_placeOf(one)) case final file?) {
+        if (changes.chosenFile != file.key || changes.gone) changes.open(file);
+        return;
+      }
+      if (_triedKept && !changes.isKept) {
+        _triedKept = false;
+        _tried.clear();
+      }
+      final next = _partsOf(one)
+          .where((part) => !_tried.contains(part))
+          .firstOrNull;
+      if (next == null) {
+        if (changes.isKept) {
+          _triedKept = true;
+        } else {
+          // Its file is in none of them: there is nowhere to show it.
+          _aim = null;
+          changes.choose(const ChangesWhole());
+          _walkIn = changes.choice;
+        }
+        return;
+      }
+      _tried.add(next);
+      changes.choose(next);
       _walkIn = changes.choice;
-      // There may be no whole: only the stretches between rounds of review.
-      if (changes.files != null && !_has(place)) _aim = null;
     }
   }
 

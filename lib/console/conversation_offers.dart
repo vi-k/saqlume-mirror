@@ -190,7 +190,8 @@ String offerFrom(AppLocalizations words, SessionOffer offer) {
 
 /// The quiet line under where [offer] comes from: the project a finding is
 /// for when another, or the words that accept the stage as its press does
-/// ([trackerStageByWordLine]); none for any other.
+/// ([trackerStageByWordLine]) and the owner's comments still open on what
+/// the task changed; none for any other.
 String? offerAside(AppLocalizations words, SessionOffer offer) =>
     switch (offer.kind) {
       SessionOfferKind.question => null,
@@ -199,7 +200,13 @@ String? offerAside(AppLocalizations words, SessionOffer offer) =>
         null => null,
       },
       SessionOfferKind.acceptance => switch (offer.actions) {
-        final actions? => trackerStageByWordLine(words, actions),
+        final actions? => switch ([
+          ?trackerStageByWordLine(words, actions),
+          ?actions.openCommentsSaid(words),
+        ]) {
+          [] => null,
+          final said => said.join('\n'),
+        },
         null => null,
       },
       // A stale one can only be rejected; one of the command is accepted

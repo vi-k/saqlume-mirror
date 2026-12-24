@@ -66,6 +66,7 @@ final class TrackerStageActions {
     this.skip,
     this.advice,
     this.adviceReason,
+    this.openComments = 0,
   });
 
   /// Nothing to press.
@@ -168,6 +169,17 @@ final class TrackerStageActions {
   /// the session advises with a question, a judge's verdict with it.
   final TrackerStageAdvice? advice;
   final String? adviceReason;
+
+  /// The owner's open comments on what the task changed
+  /// ([TrackerItem.openComments]): said beside its acceptance, which they do
+  /// not hold.
+  final int openComments;
+
+  /// [openComments] in words; null when nothing is accepted, or none is open.
+  String? openCommentsSaid(AppLocalizations words) =>
+      openComments > 0 && (accept || acceptStage)
+      ? words.lineCommentsOpenNear(openComments)
+      : null;
 
   /// The label of «Accept», or of «Accept and skip» the next stage with
   /// [skipping], after [recommendedSign] when the session advises it.
@@ -393,6 +405,7 @@ TrackerStageActions trackerStageActions(
         ? item.advice
         : null,
     adviceReason: item.adviceReason,
+    openComments: item.openComments,
   );
 }
 

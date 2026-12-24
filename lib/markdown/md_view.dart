@@ -140,8 +140,15 @@ class MarkdownView extends StatefulWidget {
   final void Function(int count, int index)? onChanges;
 
   /// In [MdLook.changes], what stands over the changes found, at the lines
-  /// of their text ([MdGridView.over]).
-  final MdOver Function(BuildContext context, MdDiff diff, MdOverSpace space)?
+  /// of their text ([MdGridView.over]). They are of the document and [base]
+  /// given last only when [fresh]: those of a long text are found a while
+  /// after it.
+  final MdOver Function(
+    BuildContext context,
+    MdDiff diff,
+    MdOverSpace space, {
+    required bool fresh,
+  })?
   over;
 
   /// In [MdLook.changes], told the line of the changes' text under the
@@ -301,6 +308,12 @@ class _MarkdownViewState extends State<MarkdownView> {
   /// number of the ask: an answer for an older one is dropped.
   String? _askedBase, _askedText;
   var _comparing = 0;
+
+  /// The comparison [_diff] is of.
+  var _compared = 0;
+
+  /// Whether [_diff] is of the document's text and [MarkdownView.base].
+  bool get _isCompared => _shown == _asked && _compared == _comparing;
 
   /// Where in the changes' text [MarkdownView.change] went last and which
   /// change that was, the place at the top there as told last, and what
@@ -517,7 +530,7 @@ class _MarkdownViewState extends State<MarkdownView> {
     if (base.length < mdReadAwayFrom && text.length < mdReadAwayFrom) {
       final read = readsAnsi ? mdAnsiRead(base) : null;
       final baseText = read?.text ?? base;
-      _took(baseText, read?.looks, MdDiff.of(baseText, text));
+      _took(number, baseText, read?.looks, MdDiff.of(baseText, text));
       return;
     }
     unawaited(() async {
@@ -530,11 +543,12 @@ class _MarkdownViewState extends State<MarkdownView> {
       }
       final diff = await mdDiffAway(baseText, text);
       if (!mounted || number != _comparing) return;
-      setState(() => _took(baseText, looks, diff));
+      setState(() => _took(number, baseText, looks, diff));
     }());
   }
 
-  void _took(String baseText, Uint16List? looks, MdDiff diff) {
+  void _took(int number, String baseText, Uint16List? looks, MdDiff diff) {
+    _compared = number;
     _baseText = baseText;
     _baseLooks = looks;
     if (_diff case final before?) {
@@ -870,7 +884,12 @@ class _MarkdownViewState extends State<MarkdownView> {
       inks: widget.plain ? null : _inksOfDiff(diff),
       diff: diff,
       over: switch (widget.over) {
-        final over? => (context, space) => over(context, diff, space),
+        final over? => (context, space) => over(
+          context,
+          diff,
+          space,
+          fresh: _isCompared,
+        ),
         null => null,
       },
       onLine: widget.onLine,

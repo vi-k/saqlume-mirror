@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -11,6 +12,7 @@ import 'package:saqlume/changes/line_comments_book.dart';
 import 'package:saqlume/changes/line_drafts.dart';
 import 'package:saqlume/changes/line_place.dart';
 import 'package:saqlume/changes/picture_view.dart';
+import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_book.dart';
 import 'package:saqlume/changes/task_changes_view.dart';
 import 'package:saqlume/console/console_link.dart';
@@ -69,6 +71,7 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(1000, 600),
     VoidCallback? before,
+    bool settles = true,
   }) async {
     tester.view
       ..physicalSize = size
@@ -109,7 +112,11 @@ void main() {
         ),
       );
     });
-    await tester.pumpAndSettle();
+    // A bar runs over what was known before, till the changes are.
+    if (settles) return tester.pumpAndSettle().then((_) {});
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
   }
 
   Future<void> settle(WidgetTester tester) async {
@@ -458,6 +465,216 @@ void main() {
     expect(book.chosenFile, 'a.dart');
   });
 
+  testWidgets('words to a comment left by Esc are there again behind the same '
+      'word', (tester) async {
+    tracker.send(_on(3));
+    await show(tester);
+    final more = find.byKey(const ValueKey('comment-more-1'));
+    await tester.tap(more);
+    await settle(tester);
+    expect(more, findsNothing);
+    await tester.enterText(field, 'half a th');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(field, findsNothing);
+    await tester.tap(more);
+    await settle(tester);
+    expect(tester.widget<EditableText>(field).controller.text, 'half a th');
+    await write(tester, 'half a thought');
+    // Kept, they are pressed themselves.
+    expect(more, findsNothing);
+    expect(drafts.ready.single.text, 'half a thought');
+  });
+
+  group('a comment whose file changed no more since', () {
+    setUp(() {
+      helper
+        ..summary = {...summaryJson(boundaries: 6), 'line_comments': true}
+        ..rows['1-6'] = [changedFile('d.dart', old: 'd1', now: 'd2')]
+        ..rows['1-5'] = [changedFile('e.dart', old: 'd1', now: 'd2')]
+        ..texts['d1'] = utf8.encode('was\n')
+        ..texts['d2'] = utf8.encode('is\n');
+    });
+
+    testWidgets('is shown in the work up to when it was sent', (tester) async {
+      tracker.send(_on(1, file: 'd.dart', blob: 'd2', code: '+is'), packet: 3);
+      await show(tester);
+      expect(book.choice, const ChangesWhole());
+      await tester.tap(find.byKey(const ValueKey('comments-next')));
+      await settle(tester);
+      expect(book.choice, const ChangesStretches(1, 5));
+      expect(book.chosenFile, 'd.dart');
+      expect(find.text('Why so?', findRichText: true), findsOneWidget);
+      expect(comments.aim, isNull);
+    });
+
+    testWidgets('and no state was kept then, in the work up to the next '
+        'kept', (tester) async {
+      tracker.send(_on(1, file: 'e.dart', blob: 'd2', code: '+is', at: 5));
+      await show(tester);
+      comments.show('c1');
+      await settle(tester);
+      expect(book.choice, const ChangesStretches(1, 4));
+      expect(book.chosenFile, 'e.dart');
+      expect(comments.aim, isNull);
+    });
+
+    testWidgets('and is in no part of the work, is not looked for forever', (
+      tester,
+    ) async {
+      tracker.send(_on(1, file: 'gone.dart', blob: 'd2', code: '+is'));
+      await show(tester);
+      comments.show('c1');
+      await settle(tester);
+      expect(comments.aim, isNull);
+      expect(book.choice, const ChangesWhole());
+    });
+  });
+
+  testWidgets('a comment gone to before the changes are known is shown in its '
+      'part of the work', (tester) async {
+    helper
+      ..rows['2-3'] = [changedFile('d.dart', old: 'd1', now: 'd2')]
+      ..texts['d1'] = utf8.encode('was\n')
+      ..texts['d2'] = utf8.encode('is\n')
+      ..working = Completer();
+    tracker.send(
+      _on(1, file: 'd.dart', blob: 'd2', code: '+is', from: 2, to: 3),
+    );
+    await show(tester, before: () => comments.show('c1'));
+    expect(book.changes, isNull);
+    helper.working!.complete();
+    await settle(tester);
+    expect(book.choice, const ChangesStretches(2, 2));
+    expect(book.chosenFile, 'd.dart');
+    expect(comments.aim, isNull);
+  });
+
+  testWidgets('what was known before of the changes does not give a comment '
+      'up', (tester) async {
+    helper
+      ..kept = {...summaryJson(boundaries: 1), 'line_comments': true}
+      ..rows['2-3'] = [changedFile('d.dart', old: 'd1', now: 'd2')]
+      ..texts['d1'] = utf8.encode('was\n')
+      ..texts['d2'] = utf8.encode('is\n')
+      ..working = Completer();
+    tracker.send(
+      _on(1, file: 'd.dart', blob: 'd2', code: '+is', from: 2, to: 3),
+    );
+    await show(tester, before: () => comments.show('c1'), settles: false);
+    expect(book.isKept, isTrue);
+    expect(comments.aim, 'c1');
+    helper.working!.complete();
+    await settle(tester);
+    expect(book.choice, const ChangesStretches(2, 2));
+    expect(book.chosenFile, 'd.dart');
+    expect(comments.aim, isNull);
+  });
+
+  testWidgets('an earlier part of the work counts the comments it shows', (
+    tester,
+  ) async {
+    helper
+      ..rows['1-2'] = [
+        changedFile('a.dart', old: 'a1', now: 'a0'),
+        changedFile('b.dart', status: 'added', now: 'b0'),
+        changedFile('d.dart', status: 'added', now: 'd0'),
+      ]
+      ..texts['a0'] = utf8.encode('one\ntwo\n33\nfour\nfive\nsix\n')
+      ..texts['b0'] = utf8.encode('zero\nsecond\n')
+      ..texts['d0'] = utf8.encode('is\n')
+      ..texts['d2'] = utf8.encode('was\n');
+    tracker
+      // Its line is there already, and one's is not yet.
+      ..send(_on(5, code: ' five'), text: 'Five?')
+      ..send(_on(3), number: 2, text: 'Three?')
+      ..send(_on(2, file: 'b.dart', blob: 'b1', code: '+second'), number: 3)
+      ..send(_on(1, file: 'd.dart', blob: 'd2', code: '+was'), number: 4);
+    await show(tester);
+    book.choose(const ChangesStretches(1, 1));
+    await settle(tester);
+    expect(book.chosenFile, 'a.dart');
+    expect(find.text('Five?', findRichText: true), findsOneWidget);
+    expect(find.text('Three?', findRichText: true), findsNothing);
+    expect(comments.perFile, {'a.dart': 1, 'b.dart': 1});
+    book.open(book.files!.firstWhere((file) => file.path == 'b.dart'));
+    await settle(tester);
+    expect(find.text('Why so?', findRichText: true), findsOneWidget);
+    expect(comments.perFile, {'a.dart': 1, 'b.dart': 1});
+  });
+
+  testWidgets('one of many over a file is brought into sight', (tester) async {
+    for (var number = 1; number <= 12; number++) {
+      tracker.send(
+        LinePlace(file: 'c.bin', at: edgeTime(4), from: 1),
+        number: number,
+        text: 'Word $number',
+      );
+    }
+    await show(tester);
+    Future<void> goTo(int number) async {
+      comments.show('c$number');
+      await settle(tester);
+      final strip = tester.getRect(
+        find.byKey(const ValueKey('comments-strip')),
+      );
+      final card = tester.getRect(find.byKey(ValueKey('comment-c$number')));
+      expect(card.top, greaterThanOrEqualTo(strip.top - 1));
+      expect(card.bottom, lessThanOrEqualTo(strip.bottom + 1));
+    }
+
+    await goTo(12);
+    await goTo(6);
+    await goTo(1);
+  });
+
+  testWidgets('no + on the lines of a long file while its changes are found '
+      'anew', (tester) async {
+    String long(String first) =>
+        [first, for (var i = 2; i <= 30000; i++) 'line $i', ''].join('\n');
+    helper.texts
+      ..['a1'] = utf8.encode(long('was'))
+      ..['a2'] = utf8.encode(long('is'))
+      ..['a3'] = utf8.encode(long('new\nis'));
+    tracker.send(_on(1, code: '+is'));
+    // What is read away from the window comes in real time.
+    Future<void> away(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(done(), isTrue);
+      await settle(tester);
+    }
+
+    final card = find.byKey(const ValueKey('comment-c1'));
+    await show(tester);
+    await away(() => card.evaluate().isNotEmpty);
+    await withMouse(tester);
+    await point(tester, 3);
+    expect(plus.hitTestable(), findsOneWidget);
+
+    helper
+      ..rows['1-null'] = [changedFile('a.dart', old: 'a1', now: 'a3')]
+      ..moved();
+    await tester.pump(const Duration(seconds: 10));
+    await settle(tester);
+    expect(book.shown!.file.now, 'a3');
+    expect(plus.hitTestable(), findsNothing);
+    expect(card, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await settle(tester);
+    expect(field, findsNothing);
+
+    await away(() => mdGridDrawn(tester, grid).contains('new'));
+    await point(tester, 4);
+    await tester.tap(plus, kind: PointerDeviceKind.mouse);
+    await settle(tester);
+    expect(comments.field!.place!.now!.blob, 'a3');
+  });
+
   testWidgets('a refusal to close is said', (tester) async {
     tracker.send(_on(3));
     await show(tester);
@@ -796,11 +1013,12 @@ LinePlace _on(
   String code = '+3',
   int from = 1,
   int? to,
+  int at = 4,
 }) => LinePlace(
   file: file,
   now: (blob: blob, from: line, to: line),
   code: [code],
-  at: edgeTime(4),
+  at: edgeTime(at),
   from: from,
   to: to,
 );

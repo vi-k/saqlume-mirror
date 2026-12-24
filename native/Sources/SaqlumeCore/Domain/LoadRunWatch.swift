@@ -89,7 +89,9 @@ struct LoadRunCandidate: Equatable, Sendable {
 /// The pure rule of heavy runs past the queue (task 150, design §1): which
 /// processes are a session's runs, and which of those are heavy.
 enum LoadRunWatch {
-    /// A run is heavy over three quarters of a place's share of cores…
+    /// A run is heavy when it would take over three quarters of a place's
+    /// share of cores, were they free: on a busy machine a full suite gets a
+    /// core or two of the seven it is ready for (task 462)…
     static let heavyShare = 0.75
     /// …and never at a core and a half or less: one busy thread is not heavy
     /// on any machine.
@@ -116,7 +118,8 @@ enum LoadRunWatch {
     static let commandWords = 20
     static let wordLength = 200
 
-    /// The cores over which a run is heavy, for a place's share of [cpus].
+    /// The cores a heavy run would take more than, for a place's share of
+    /// [cpus].
     static func threshold(cpus: Int) -> Double {
         max(heavyShare * Double(cpus), heavyFloor)
     }
@@ -347,6 +350,8 @@ struct LoadRunNote: Equatable, Sendable {
     let naming: LoadRunNaming
     let command: [String]
     let cores: Double
+    /// The cores it would have used, had they been free.
+    let wanted: Double
     /// How long the run has been going.
     let minutes: Int
     let why: LoadRunWhy
@@ -372,7 +377,8 @@ struct LoadRunBook: Sendable {
         var command: [String]
         var why: LoadRunWhy
         let cwd: String
-        /// The short averages of the last `noticeWindow`, one a cycle.
+        /// The short averages of the cores it would take, one a cycle, over
+        /// the last `noticeWindow`.
         var shortAverages: [(at: Date, cores: Double)] = []
         var noticedAt: Date?
         /// Since when a noticed run's short average is at or below half the
@@ -433,6 +439,7 @@ struct LoadRunBook: Sendable {
             if !record.told {
                 verdict.notes.append(LoadRunNote(
                     key: run.key, naming: naming, command: record.command, cores: cores,
+                    wanted: record.meter.wantedCores(over: LoadRunWatch.smoothing, at: now) ?? cores,
                     minutes: max(1, Int(now.timeIntervalSince(Self.started(run.key)) / 60)), why: record.why))
             }
         }
@@ -479,12 +486,14 @@ struct LoadRunBook: Sendable {
     /// threshold and so is the short average on three quarters of the
     /// cycles: the first catches a run heavy in sum that dips between test
     /// files, the second keeps a minute's burst of the whole machine out.
-    /// Let go after `releaseAfter` at or below half the threshold.
+    /// Let go after `releaseAfter` at or below half the threshold. All of it
+    /// by the cores the run would take, not those it got: what others leave
+    /// it says how busy the machine is, not how heavy the run.
     private func judge(
         _ record: inout Record, run: LoadRunCandidate, at now: Date, threshold: Double,
         holdsPlace: (ProcessIdentity) -> Bool
     ) {
-        guard let short = record.meter.cores(over: LoadRunWatch.smoothing, at: now) else { return }
+        guard let short = record.meter.wantedCores(over: LoadRunWatch.smoothing, at: now) else { return }
         record.shortAverages.append((now, short))
         let from = now.addingTimeInterval(-LoadRunWatch.noticeWindow + 0.001)
         record.shortAverages.removeAll { $0.at < from }
@@ -515,7 +524,7 @@ struct LoadRunBook: Sendable {
         }
         guard !record.holdsPlace,
               now.timeIntervalSince(record.watchedSince) >= LoadRunWatch.noticeWindow - 0.5,
-              let long = record.meter.cores(over: LoadRunWatch.noticeWindow, at: now), long > threshold
+              let long = record.meter.wantedCores(over: LoadRunWatch.noticeWindow, at: now), long > threshold
         else { return }
         let over = record.shortAverages.filter { $0.cores > threshold }.count
         guard Double(over) >= LoadRunWatch.noticeCycles * Double(record.shortAverages.count) else { return }

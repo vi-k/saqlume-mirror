@@ -299,6 +299,81 @@ final class LoadBookTests: XCTestCase {
         XCTAssertEqual(book.queue.map(\.token), [a])
     }
 
+    /// A new helper counts a run's time from when its wrapper took the lock,
+    /// not from when it found the helper (task 461).
+    func testReclaimKeepsTheTimeTheWrapperTookItsLock() {
+        var book = LoadBook()
+        let now = start.addingTimeInterval(600)
+        let told = start.addingTimeInterval(120)
+        func back(_ place: Int, _ heldSince: Date?) -> LoadEntryState? {
+            let token = book.reclaim(
+                place: place, token: Tokens.name(10 + place), ask: ask("run"), connection: one,
+                since: start, heldSince: heldSince, now: now, token: Tokens().next)
+            return book.entries[token]?.state
+        }
+        XCTAssertEqual(back(1, told), .holding(place: 1, since: told))
+        XCTAssertEqual(back(2, nil), .holding(place: 2, since: now), "a wrapper that does not say")
+        XCTAssertEqual(back(3, now.addingTimeInterval(60)), .holding(place: 3, since: now), "a clock set back since")
+        XCTAssertEqual(
+            back(4, start.addingTimeInterval(-60)), .holding(place: 4, since: start), "not before it stood in the queue")
+    }
+
+    /// A run back is looked for till its session and the session's name are
+    /// known; what is known stays, and a periodic run goes by its task.
+    func testARunBackIsUnnamedTillItsSessionAndNameAreKnown() {
+        var (book, now) = readyBook()
+        let keeper = ProcessIdentity(pid: 7, startTime: 7, uid: 501)
+        let tokens = Tokens()
+        let run = book.arrive(LoadAsk(label: "run", keeper: keeper), connection: one, now: now, token: tokens.next)
+        let daily = LoadRoutine(project: "/p", key: .of("tools"), title: "t", run: "1-1", away: false)
+        _ = book.arrive(LoadAsk(label: "daily", routine: daily, keeper: keeper), connection: two, now: now, token: tokens.next)
+        XCTAssertEqual(book.unnamed.map(\.token), [run])
+        book.name(run, session: "claude 1", sessionName: nil)
+        XCTAssertEqual(book.unnamed.map(\.token), [run], "its row is not drawn yet")
+        book.name(run, session: "claude 2", sessionName: "other")
+        XCTAssertEqual(book.entries[run]?.ask.session, "claude 1")
+        XCTAssertNil(book.entries[run]?.ask.sessionName)
+        book.name(run, session: "claude 1", sessionName: "solo")
+        XCTAssertEqual(book.entries[run]?.ask.sessionName, "solo")
+        XCTAssertEqual(book.unnamed, [])
+    }
+
+    /// Back in the same helper, what the book saw counts; a grant whose lock
+    /// it did not hear of is held since the wrapper says.
+    func testReclaimInTheSameHelperKeepsTheBooksTimeAndTakesTheWrappersForAGrant() {
+        var (book, now) = readyBook()
+        let tokens = Tokens()
+        let held = book.arrive(ask("held"), connection: one, now: now, token: tokens.next)
+        let granted = book.arrive(ask("granted"), connection: one, now: now, token: tokens.next)
+        _ = book.settle(now: now, freePlaces: [1, 2])
+        book.locked(held, by: one, now: now)
+        let told = now.addingTimeInterval(1)
+        let later = now.addingTimeInterval(5)
+        for (token, place) in [(held, 1), (granted, 2)] {
+            _ = book.reclaim(
+                place: place, token: token, ask: ask("back"), connection: two, heldSince: told, now: later,
+                token: tokens.next)
+        }
+        XCTAssertEqual(book.entries[held]?.state, .holding(place: 1, since: now))
+        XCTAssertEqual(book.entries[granted]?.state, .holding(place: 2, since: told))
+    }
+
+    /// The idle run that took its place last gives it up first, in whatever
+    /// order the wrappers found the new helper.
+    func testAfterARestartTheIdleRunThatCameLatestStillGivesUpFirst() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        let late = book.reclaim(
+            place: 2, token: Tokens.name(12), ask: idle("late"), connection: two, since: start,
+            heldSince: start.addingTimeInterval(9), now: now, token: tokens.next)
+        _ = book.reclaim(
+            place: 1, token: Tokens.name(11), ask: idle("early"), connection: one, since: start,
+            heldSince: start.addingTimeInterval(1), now: now.addingTimeInterval(1), token: tokens.next)
+        now = now.addingTimeInterval(2)
+        _ = book.arrive(ask("busy"), connection: three, now: now, token: tokens.next)
+        XCTAssertEqual(book.yields(now: now, freePlaces: []).map(\.token), [late])
+    }
+
     // MARK: - Stop
 
     func testStopIsTermThenKillAndOnlyForAPlace() {

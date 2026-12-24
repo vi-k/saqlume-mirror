@@ -1060,6 +1060,16 @@ List<Widget> _stageLines(
           },
         ),
       ),
+      if (actions.openCommentsSaid(words) case final open?) ...[
+        const SizedBox(height: 3),
+        Text(
+          open,
+          key: const ValueKey('tracker-card-open-comments'),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: cardQuietColour(theme),
+          ),
+        ),
+      ],
     ],
     const SizedBox(height: 6),
   ];

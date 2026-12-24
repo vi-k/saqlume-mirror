@@ -75,6 +75,13 @@ struct TaskOwnership: Equatable, Sendable {
         // do not have stays theirs.
         var foreignKeys: Set<CommitKey> = []
         for fact in try facts(of: known, git: git) { made.add(fact) }
+        // Asked of git at once: a long work has a hundred entries, and a run
+        // for each was most of the wait.
+        let written = journal.entries.filter { entry in
+            action(entry.message).isWritten && entry.new != entry.old && spans.contains { $0.contains(entry.at) }
+        }
+        let writtenFacts = Dictionary(
+            try facts(of: Set(written.map(\.new)).sorted(), git: git).map { ($0.hash, $0) }, uniquingKeysWith: { $1 })
 
         for span in spans {
             if !span.head.isEmpty {
@@ -90,8 +97,8 @@ struct TaskOwnership: Equatable, Sendable {
             }
             for entry in journal.entries where span.contains(entry.at) && entry.new != entry.old {
                 try made.take(
-                    entry, span: span, trunks: trunks, email: email, claimed: claimed, foreignKeys: &foreignKeys,
-                    git: git)
+                    entry, fact: writtenFacts[entry.new], span: span, trunks: trunks, email: email, claimed: claimed,
+                    foreignKeys: &foreignKeys, git: git)
             }
         }
         if journal.entries.isEmpty {
@@ -133,17 +140,16 @@ struct TaskOwnership: Equatable, Sendable {
     }
 
     private mutating func take(
-        _ entry: RefJournal.Entry, span: WorkSpan, trunks: Trunks, email: String?, claimed: Set<String>,
+        _ entry: RefJournal.Entry, fact: CommitFacts?, span: WorkSpan, trunks: Trunks, email: String?, claimed: Set<String>,
         foreignKeys: inout Set<CommitKey>, git: ChangeGit
     ) throws {
         switch Self.action(entry.message) {
         case .made:
             // One of before the task amended is still that one; what the
             // amend put in is told apart by `ForeignTree`.
-            for fact in try Self.facts(of: [entry.new], git: git) where priorOriginal(of: fact) == nil { add(fact) }
+            if let fact, priorOriginal(of: fact) == nil { add(fact) }
         case .rewritten:
-            for fact in try Self.facts(of: [entry.new], git: git)
-            where priorOriginal(of: fact) == nil && !foreignKeys.contains(fact.key) { add(fact) }
+            if let fact, priorOriginal(of: fact) == nil, !foreignKeys.contains(fact.key) { add(fact) }
         case let .brought(merge):
             guard let old = entry.old else { return }
             // Merged in the copy that stands on a main branch: that branch
@@ -179,6 +185,9 @@ struct TaskOwnership: Equatable, Sendable {
         case rewritten
         /// The copy came to stand on commits made elsewhere.
         case brought(merge: Bool)
+
+        /// Whether the entry is of a commit written in the copy.
+        var isWritten: Bool { self == .made || self == .rewritten }
     }
 
     /// What an entry of the journal says was done: `commit (amend): …`,

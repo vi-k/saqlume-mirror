@@ -103,6 +103,12 @@ final class FakeChanges extends ChangeNotifier {
   final asked = <String>[];
   int summaries = 0;
 
+  /// What the helper knew before it was asked; null with nothing kept.
+  Map<String, Object?>? kept;
+
+  /// The summary waits for it.
+  Completer<void>? working;
+
   /// Whether the renames were asked for, time by time.
   final askedRenames = <bool>[];
 
@@ -138,8 +144,13 @@ final class FakeChanges extends ChangeNotifier {
         summary: ({renames = false}) async {
           summaries++;
           askedRenames.add(renames);
+          if (working case final working?) await working.future;
           if (failure case final failure?) throw failure;
           return summary;
+        },
+        kept: () async => switch (kept) {
+          final kept? => {...kept, 'kept': true},
+          null => {'kept': false},
         },
         files: ({between, required offset}) async {
           final range = between == null
@@ -191,10 +202,12 @@ final class FakeLineComments {
   LineCommentsReader reader = (live: true, stage: null, stages: const []);
   bool lost = false;
 
-  /// Adds a comment on [place], of packet 1, answered as [answer] says.
+  /// Adds a comment on [place], of packet [packet], answered as [answer]
+  /// says.
   void send(
     LinePlace place, {
     int number = 1,
+    int packet = 1,
     String text = 'Why so?',
     ({bool fixed, String text})? answer,
     bool closed = false,
@@ -202,8 +215,8 @@ final class FakeLineComments {
     sent = {
       'packets': [
         {
-          'number': 1,
-          'id': 'p1',
+          'number': packet,
+          'id': 'p$packet',
           'at': edgeTime(4).millisecondsSinceEpoch ~/ 1000,
         },
       ],
@@ -214,10 +227,10 @@ final class FakeLineComments {
           'id': 'c$number',
           'place': place.toJson(),
           'thread': [
-            {'packet': 1, 'text': text},
+            {'packet': packet, 'text': text},
             if (answer != null)
               {
-                'packet': 1,
+                'packet': packet,
                 'text': answer.text,
                 'fixed': answer.fixed,
                 'by': 's1',

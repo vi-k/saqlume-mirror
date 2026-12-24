@@ -606,8 +606,9 @@ extension LiveHelperDaemon {
             return try await trackerArchive(project: project, page: page, context: context)
         case let .trackerArchivedTask(project, number):
             return try await trackerArchivedTask(project: project, number: number, context: context)
-        case let .describeTaskChanges(project, number, renames):
-            return try await describeTaskChanges(project: project, number: number, renames: renames, context: context)
+        case let .describeTaskChanges(project, number, renames, kept):
+            return try await describeTaskChanges(
+                project: project, number: number, renames: renames, kept: kept, context: context)
         case let .keepChangeTexts(project, number, blobs):
             return try await keepChangeTexts(project: project, number: number, blobs: blobs, context: context)
         case let .taskChangesFiles(project, number, range, offset):

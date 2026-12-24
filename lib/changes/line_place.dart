@@ -270,6 +270,22 @@ FoundPlace? findLines(
   );
 }
 
+/// Whether the lines [anchor] are all in the text [old] or [now], as they
+/// were: [findLines] shows a comment on them then, whatever part it is of.
+/// False where a text is gone.
+bool areLinesThere(
+  BlobLines anchor, {
+  required String? old,
+  required String? now,
+  required MdDiff? toNow,
+  required MdDiff? toOld,
+}) =>
+    anchor.blob == now ||
+    anchor.blob == old ||
+    toNow != null &&
+        toOld != null &&
+        (_kept(toNow, anchor).all || _kept(toOld, anchor).all);
+
 /// What of the lines [of] the base of [diff] has in its file: whether all of
 /// them, the last one there, and the last line there of those above them.
 ({bool all, int? last, int? above}) _kept(MdDiff diff, BlobLines of) {

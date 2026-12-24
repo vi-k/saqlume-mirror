@@ -22,7 +22,13 @@ import 'task_changes_book.dart';
 /// What a [LineCommentsPane] lays over a file's changes: for a
 /// [MarkdownView]'s `over`, `onLine` and `lines`.
 typedef LineCommentsLaid = ({
-  MdOver Function(BuildContext context, MdDiff diff, MdOverSpace space)? over,
+  MdOver Function(
+    BuildContext context,
+    MdDiff diff,
+    MdOverSpace space, {
+    required bool fresh,
+  })?
+  over,
   ValueChanged<int?>? onLine,
   MarkdownLines lines,
 });
@@ -98,6 +104,14 @@ class LineCommentsPaneState extends State<LineCommentsPane>
   /// The changes the view drew last, and the file they are of.
   MdDiff? _diff;
   ShownChange? _diffOf;
+
+  /// The file as the lines drawn have it: the one open, or as it was before,
+  /// till its changes are found anew.
+  ShownChange? get _drawn =>
+      _diffOf?.file.key == widget.shown.file.key ? _diffOf : null;
+
+  /// Whether the strip over the file was built last.
+  bool _hasStrip = false;
 
   LineCommentsBook get _book => widget.book;
 
@@ -197,11 +211,12 @@ class LineCommentsPaneState extends State<LineCommentsPane>
       return true;
     }
     final diff = _diff;
-    if (diff == null) return false;
+    // The file changed, and its lines drawn are still those before.
+    if (diff == null || !identical(_diffOf, widget.shown)) return false;
     final selected = _lines.selected;
     final first = selected?.first ?? _line, last = selected?.last ?? _line;
     if (first == null || last == null) return false;
-    _book.write(diff, first, last);
+    _book.write(widget.shown, diff, first, last);
     return true;
   }
 
@@ -285,6 +300,7 @@ class LineCommentsPaneState extends State<LineCommentsPane>
       height += above + card.height;
       cards.add(
         Padding(
+          key: one.line == null && one.key == _book.at ? _aimed : null,
           padding: EdgeInsets.only(top: above),
           child: card.child,
         ),
@@ -296,20 +312,32 @@ class LineCommentsPaneState extends State<LineCommentsPane>
   /// The widest a card is: longer lines are hard to read.
   static const _widest = 800.0;
 
-  MdOver _over(BuildContext context, MdDiff diff, MdOverSpace space) {
-    if (!identical(_diff, diff) || !identical(_diffOf, widget.shown)) {
+  MdOver _over(
+    BuildContext context,
+    MdDiff diff,
+    MdOverSpace space, {
+    required bool fresh,
+  }) {
+    if (fresh &&
+        (!identical(_diff, diff) || !identical(_diffOf, widget.shown))) {
       final had = _diff != null;
       _diff = diff;
       _diffOf = widget.shown;
       // The strip over the file waits for its changes.
-      if (!had || _book.standing(widget.shown, diff).over.isNotEmpty) {
+      if (!had ||
+          _hasStrip ||
+          _book.standing(widget.shown, diff).over.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) setState(() {});
         });
       }
     }
     final look = LineCommentLook(context);
-    final all = _book.standing(widget.shown, diff);
+    // Till the changes of a long text are found, the lines drawn are those of
+    // the file as it was: what stands on them stays, and none is written on.
+    final shown = _drawn;
+    if (shown == null) return const MdOver();
+    final all = _book.standing(shown, diff);
     final field = _book.field;
     final rooms = <int, int>{};
     final items = <MdOverItem>[];
@@ -357,25 +385,25 @@ class LineCommentsPaneState extends State<LineCommentsPane>
         }
       }
     }
-    _land(all);
+    if (fresh) _land(all);
     return MdOver(
       rooms: rooms,
       items: items,
       picked: picked,
-      pointed: !_book.takes
+      pointed: !_book.takes || !fresh
           ? null
           : (
               line: _plusAt,
               child: _Plus(
-                onDown: () => _plusDown(diff),
+                onDown: () => _plusDown(shown, diff),
                 onMove: _plusMove,
-                onUp: () => _plusUp(diff),
+                onUp: () => _plusUp(shown, diff),
                 onCancel: () => _dragTo(null),
                 onPressed: acted(
                   const Act(OwnerAction.changesPress, what: ActOf.lineComment),
                   () {
                     final at = _plusAt.value;
-                    if (at != null) _book.write(diff, at, at);
+                    if (at != null) _book.write(shown, diff, at, at);
                   },
                 ),
               ),
@@ -383,26 +411,42 @@ class LineCommentsPaneState extends State<LineCommentsPane>
     );
   }
 
-  /// Brings the comment gone to into sight, once its place is known.
+  /// Brings the comment gone to into sight, once its line is known.
   void _land(StandingComments all) {
     final aim = _book.aim;
     if (aim == null) return;
-    for (final here in [...all.under.values, all.over]) {
-      for (final one in here) {
-        if (one.key != aim) continue;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || _book.aim != aim) return;
-          _book.landed();
-          if (one.line case final line?) {
-            _lines.show(line, lead: MarkdownView.changeLead);
-          } else if (_strip.hasClients) {
-            _strip.jumpTo(0);
-          }
-        });
-        return;
-      }
+    for (final one in all.under.values.expand((here) => here)) {
+      if (one.key != aim) continue;
+      _afterFrame(aim, () {
+        _lines.show(one.line!, lead: MarkdownView.changeLead);
+      });
+      return;
     }
   }
+
+  /// The same of one over the file, in the strip being built with [over].
+  void _landInStrip(List<StandingComment> over) {
+    final aim = _book.aim;
+    if (aim == null || !over.any((one) => one.key == aim)) return;
+    _afterFrame(aim, () {
+      if (!_strip.hasClients) return;
+      final card = _aimed.currentContext?.findRenderObject();
+      // Closed, it is a sign over the others.
+      if (card == null) return _strip.jumpTo(0);
+      unawaited(_strip.position.ensureVisible(card));
+    });
+  }
+
+  void _afterFrame(String aim, VoidCallback go) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _book.aim != aim) return;
+      _book.landed();
+      go();
+    });
+  }
+
+  /// The card in the strip of the comment gone to last.
+  final _aimed = GlobalKey(debugLabel: 'the comment gone to over a file');
 
   // The «+» ------------------------------------------------------------------
 
@@ -414,11 +458,11 @@ class LineCommentsPaneState extends State<LineCommentsPane>
     _placePlus();
   }
 
-  void _plusDown(MdDiff diff) {
+  void _plusDown(ShownChange shown, MdDiff diff) {
     final line = _plusAt.value;
     if (line == null) return;
     // Shift takes the lines up to this one into the field open.
-    if (heldModifiers().shift && _book.extend(diff, line)) {
+    if (heldModifiers().shift && _book.extend(shown, diff, line)) {
       _downAt = null;
       return;
     }
@@ -433,7 +477,7 @@ class LineCommentsPaneState extends State<LineCommentsPane>
     _dragTo((first: math.min(from, to), last: math.max(from, to)));
   }
 
-  void _plusUp(MdDiff diff) {
+  void _plusUp(ShownChange shown, MdDiff diff) {
     final drag = _drag;
     _downAt = null;
     if (drag == null) return;
@@ -445,7 +489,7 @@ class LineCommentsPaneState extends State<LineCommentsPane>
       ),
     );
     _dragTo(null);
-    _book.write(diff, drag.first, drag.last);
+    _book.write(shown, diff, drag.first, drag.last);
   }
 
   void _pointed(int? line) {
@@ -469,10 +513,12 @@ class LineCommentsPaneState extends State<LineCommentsPane>
     // The lines of a text are waited for: a comment on them would stand over
     // the file for a frame.
     final lined = shown.document != null;
-    final over = lined && (_diff == null || !identical(_diffOf, shown))
+    final drawn = lined ? _drawn : shown;
+    final over = drawn == null
         ? const <StandingComment>[]
-        : _book.standing(shown, lined ? _diff : null).over;
-    if (!lined) _land(_book.standing(shown, null));
+        : _book.standing(drawn, lined ? _diff : null).over;
+    _hasStrip = over.isNotEmpty;
+    if (identical(drawn, shown)) _landInStrip(over);
     final closed = over.where(_isClosed).toList();
     return LayoutBuilder(
       builder: (context, constraints) => Column(

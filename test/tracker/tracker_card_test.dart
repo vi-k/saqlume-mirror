@@ -664,6 +664,7 @@ void main() {
       int? waitSince = 4,
       String? accepted,
       List<String> tags = const [],
+      int openComments = 0,
     }) => TrackerItem(
       number: 24,
       folder: '24-task',
@@ -685,6 +686,7 @@ void main() {
       accepted: accepted,
       marked: true,
       waitSince: waitSince,
+      openComments: openComments,
     );
 
     Future<List<TrackerChange>> pumpStaged(
@@ -767,6 +769,24 @@ void main() {
         'number': 24,
         'stage': 'design',
       });
+    });
+
+    testWidgets('the owner\'s comments still open are said by the acceptance '
+        'and do not hold it', (tester) async {
+      final open = _key('tracker-card-open-comments');
+      final changes = await pumpStaged(tester, staged(openComments: 2));
+      expect(tester.widget<Text>(open).data, words.lineCommentsOpenNear(2));
+      await tester.tap(_key('tracker-card-stage-accept-stage'));
+      await tester.pumpAndSettle();
+      expect(changes, hasLength(1));
+      await pumpStaged(tester, staged());
+      expect(open, findsNothing);
+      // At work nothing is accepted: its tab counts them.
+      await pumpStaged(
+        tester,
+        staged(openComments: 2, status: TrackerStatus.working),
+      );
+      expect(open, findsNothing);
     });
 
     testWidgets('on its last stage the card says accept', (tester) async {

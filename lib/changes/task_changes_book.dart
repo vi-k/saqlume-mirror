@@ -108,12 +108,16 @@ enum ChangeGap {
 /// the helper comes back: no sooner than [settle] after the change and
 /// [spacing] after the last asking, or four times what that one took. What
 /// is chosen stays by what it is, not by its place in the list.
+///
+/// The first asking takes seconds where the task's copy moved since the last
+/// one: what the helper knew then is shown meanwhile ([isKept]).
 class TaskChangesBook extends ChangeNotifier {
   TaskChangesBook({
     required this.project,
     required this.number,
     required Future<Map<String, Object?>> Function({bool renames}) summary,
     required ChangedFilesAsk files,
+    Future<Map<String, Object?>> Function()? kept,
     required this._helper,
     required this._connected,
     required this._mark,
@@ -123,6 +127,7 @@ class TaskChangesBook extends ChangeNotifier {
     this.settle = const Duration(seconds: 1),
     this.spacing = const Duration(seconds: 2),
   }) : _askSummary = summary,
+       _askKept = kept,
        _askFiles = files,
        _readText = text,
        _watchFolder = watch ?? FolderWatcher.shared.watchPaths,
@@ -134,6 +139,7 @@ class TaskChangesBook extends ChangeNotifier {
   final int number;
 
   final Future<Map<String, Object?>> Function({bool renames}) _askSummary;
+  final Future<Map<String, Object?>> Function()? _askKept;
   final ChangedFilesAsk _askFiles;
   final Listenable _helper;
   final bool Function() _connected;
@@ -160,6 +166,11 @@ class TaskChangesBook extends ChangeNotifier {
 
   /// What the helper said last; null before it did.
   TaskChanges? get changes => _changes;
+
+  /// Whether [changes] is what the helper knew before it was asked: the
+  /// answer is on its way.
+  bool get isKept => _isKept;
+  bool _isKept = false;
 
   /// The part of the work shown.
   ChangesChoice get choice => _choice;
@@ -357,10 +368,37 @@ class TaskChangesBook extends ChangeNotifier {
   /// Asks again on the owner's word, after a failure.
   void retry() => _askSoon(now: true);
 
+  /// Shows what the helper knew last while it works out the first answer.
+  /// Nothing is said of a failure: the answer tells its own.
+  Future<void> _showKept() async {
+    final ask = _askKept;
+    // A part a button of the feed names is looked for in the new list only.
+    if (ask == null || _choice is ChangesNear) return;
+    try {
+      final json = await ask();
+      // Late: the answer came, or failed and said so.
+      if (_disposed || !_asking || _changes != null) return;
+      if (json['kept'] != true) return;
+      final kept = TaskChanges.fromJson(json);
+      // Nothing yet to tell, or not the part the tab was left at.
+      if (kept.stretches.isEmpty && kept.total == null ||
+          kept.settled(_choice) != _choice) {
+        return;
+      }
+      _changes = kept;
+      _isKept = true;
+      _notify();
+      await _list(fresh: true);
+    } on Object {
+      return;
+    }
+  }
+
   Future<void> _ask() async {
     if (!_connected()) return;
     _asking = true;
     final began = clock.now();
+    if (_changes == null) unawaited(_showKept());
     try {
       // Asked of a helper that says it knows: an older one refuses a key it
       // does not.
@@ -369,6 +407,7 @@ class TaskChangesBook extends ChangeNotifier {
       if (_disposed) return;
       if (_wantsRenames && !renames && changes.takesComments) _again = true;
       final first = _changes == null;
+      _isKept = false;
       // Its copy named anew, the boundaries before are worked out again.
       if (_changes?.copy != changes.copy) _kept.clear();
       _changes = changes;
@@ -491,7 +530,8 @@ class TaskChangesBook extends ChangeNotifier {
       }
     }
     _files = files;
-    _problem = null;
+    // Of before, they say nothing of an answer that failed.
+    if (!_isKept) _problem = null;
     final open = _fileOf(_file);
     _gone = false;
     if (open != null) {

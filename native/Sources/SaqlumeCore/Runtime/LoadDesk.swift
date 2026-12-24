@@ -83,6 +83,8 @@ struct LoadTake: Equatable, Sendable {
     struct Holding: Equatable, Sendable {
         let place: Int
         let token: String
+        /// When it took the lock; nil from a wrapper that does not say.
+        var heldSince: Date?
     }
 
     /// A wrapper's claim that its run stands without a place (task 152): the
@@ -252,7 +254,7 @@ actor LoadDesk {
         } else if let holding = take.holding {
             let token = book.reclaim(
                 place: holding.place, token: holding.token, ask: take.ask, connection: connection,
-                since: take.since, now: now, token: makeToken)
+                since: take.since, heldSince: holding.heldSince, now: now, token: makeToken)
             refresh(now: now)
             answer = .holding(granted(token, place: holding.place))
         } else if let parked = take.parked {
@@ -520,6 +522,16 @@ actor LoadDesk {
         let (stream, continuation) = AsyncStream<LoadStopping>.makeStream(bufferingPolicy: .unbounded)
         yieldContinuation = continuation
         return stream
+    }
+
+    /// The runs whose session is still to be found (`LoadBook.unnamed`).
+    func unnamed() -> [LoadEntry] { book.unnamed }
+
+    /// The sessions a sampling cycle found for them, by token.
+    func name(_ found: [String: (session: String, name: String?)]) {
+        let before = state()
+        for (token, whose) in found { book.name(token, session: whose.session, sessionName: whose.name) }
+        published(from: before)
     }
 
     /// The sampling cycle ran: the first one starts the grace.

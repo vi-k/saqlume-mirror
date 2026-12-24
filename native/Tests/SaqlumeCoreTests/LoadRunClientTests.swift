@@ -293,22 +293,29 @@ final class LoadRunClientTests: XCTestCase {
             }
         }
 
+        let before = Date()
         let run = start(["--", "sh", "-c", "touch '\(started.path)'; while [ ! -f '\(go.path)' ]; do sleep 0.05; done"])
         XCTAssertTrue(helper.wait { FileManager.default.fileExists(atPath: started.path) })
+        let locked = Date()
+        usleep(200_000)
         helper.close(connection: 0)
         XCTAssertTrue(helper.wait { self.helper.requests("take_load_place").count == 2 })
 
         let take = helper.requests("take_load_place")[1]
-        XCTAssertEqual(take.payload["holding"], .object(["place": .number(1), "token": .string(Self.token)]))
-        XCTAssertNotNil(take.payload["since"])
-        guard case let .takeLoadPlace(read) = try HelperRouteRequest.decode(kind: .takeLoadPlace, payload: take.payload)
-        else { return XCTFail("not a take") }
-        XCTAssertEqual(read.holding, LoadTake.Holding(place: 1, token: Self.token))
-        XCTAssertNotNil(read.since)
         XCTAssertTrue(isLocked(place: 1), "the lock went with the connection")
         FileManager.default.createFile(atPath: go.path, contents: nil)
         XCTAssertEqual(run.finish(), 0)
         XCTAssertFalse(isLocked(place: 1))
+        let held = try Self.holding(take)
+        XCTAssertEqual(held.place, 1)
+        XCTAssertEqual(held.token, Self.token)
+        let since = try XCTUnwrap(held.heldSince, "the wrapper does not say when it took the place")
+        XCTAssertGreaterThanOrEqual(since.timeIntervalSince(before), -0.01)
+        XCTAssertLessThanOrEqual(since.timeIntervalSince(locked), 0.01, "the time it came back, not the lock's")
+        XCTAssertNotNil(take.payload["since"])
+        guard case let .takeLoadPlace(read) = try HelperRouteRequest.decode(kind: .takeLoadPlace, payload: take.payload)
+        else { return XCTFail("not a take") }
+        XCTAssertNotNil(read.since)
     }
 
     /// The connection breaks after the file is locked and before the lock is
@@ -329,7 +336,10 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertEqual(run.finish(), 0)
         let takes = helper.requests("take_load_place")
         XCTAssertEqual(takes.count, 2)
-        XCTAssertEqual(takes[1].payload["holding"], .object(["place": .number(1), "token": .string(Self.token)]))
+        let held = try Self.holding(takes[1])
+        XCTAssertEqual(held.place, 1)
+        XCTAssertEqual(held.token, Self.token)
+        XCTAssertNotNil(held.heldSince, "the lock was taken, counted or not")
         XCTAssertEqual(try environment()["SAQLUME_RUN_STATE"], "held")
     }
 
@@ -427,6 +437,13 @@ final class LoadRunClientTests: XCTestCase {
 
     private func endCounting() { FileManager.default.createFile(atPath: work.appendingPathComponent("stop").path, contents: nil) }
 
+    /// What a wrapper that came back says of its place, as the helper reads it.
+    private static func holding(_ take: LoadRunHelperDouble.Request) throws -> LoadTake.Holding {
+        guard case let .takeLoadPlace(read) = try HelperRouteRequest.decode(kind: .takeLoadPlace, payload: take.payload)
+        else { throw POSIXError(.EINVAL) }
+        return try XCTUnwrap(read.holding, "\(take.payload)")
+    }
+
     private func takesAndCounts() {
         helper.reply { request in
             request.type == "take_load_place" ? .payload(Self.granted(place: 1)) : .payload(["counted": .bool(true)])
@@ -461,6 +478,65 @@ final class LoadRunClientTests: XCTestCase {
             "saqlume-run: went on after 0m00s",
         ], "\(run.lines)")
         XCTAssertEqual(helper.requests("load_place_paused").count, 1, "its lock went once")
+    }
+
+    /// A run that stood is held since it took its second place, as the desk
+    /// counts it (task 461).
+    func testARunBackAfterAPauseSaysWhenItTookItsLastPlace() throws {
+        takesAndCounts()
+        let run = start(counting)
+        let pid = try commandPID()
+        kill(pid, SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        usleep(200_000)
+        let between = Date()
+        helper.send(event: Self.granted(place: 2), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_locked").count == 2 })
+        kill(pid, SIGCONT)
+        XCTAssertTrue(helper.wait { run.lines.contains { $0.contains("went on") } })
+        helper.reply { request in
+            request.type == "take_load_place"
+                ? .payload(Self.granted(place: 2, outcome: "holding")) : .payload(["counted": .bool(true)])
+        }
+        helper.close(connection: 0)
+        XCTAssertTrue(helper.wait { helper.requests("take_load_place").count == 2 })
+
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
+        let held = try Self.holding(XCTUnwrap(helper.requests("take_load_place").last))
+        XCTAssertEqual(held.place, 2)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(held.heldSince).timeIntervalSince(between), -0.01)
+    }
+
+    /// The desk did not count the pause: to it the run held its place all
+    /// along, and so the wrapper says.
+    func testARunThatTookItsPlaceBackKeepsItsTime() throws {
+        helper.reply { request in
+            switch request.type {
+            case "take_load_place": return .payload(Self.granted(place: 1))
+            case "load_place_paused": return .payload(["counted": .bool(false)])
+            default: return .payload(["counted": .bool(true)])
+            }
+        }
+        let run = start(counting)
+        _ = try commandPID()
+        let locked = Date()
+        usleep(200_000)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { run.lines.contains { $0.contains("went on") } })
+        XCTAssertTrue(isLocked(place: 1))
+        helper.reply { request in
+            request.type == "take_load_place"
+                ? .payload(Self.granted(place: 1, outcome: "holding")) : .payload(["counted": .bool(true)])
+        }
+        helper.close(connection: 0)
+        XCTAssertTrue(helper.wait { helper.requests("take_load_place").count == 2 })
+
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
+        let held = try Self.holding(XCTUnwrap(helper.requests("take_load_place").last))
+        XCTAssertLessThanOrEqual(try XCTUnwrap(held.heldSince).timeIntervalSince(locked), 0.01)
     }
 
     /// A pause told before the lock was said to be counted is not lost, and

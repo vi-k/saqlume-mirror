@@ -1960,6 +1960,19 @@ extension LiveHelperDaemon {
                    answered: answered, sentAgain: sentAgain) {
                 tellTracker(note.holder, note.text, process: note.process, about: Self.noteNumber(of: change))
             }
+            // So are comments sent, which the window finds there and takes
+            // for sent (task 382): they part the work, and the holder hears.
+            if case let .lineComments(number, sent, _, _, _, _) = change,
+               before.item(number)?.stamp != standing.item(number)?.stamp,
+               let packet = (try? await desk.task(number))?.comments?.packet(sent.id)?.number {
+                await keepChanges(
+                    Self.changeSteps(before: before, after: standing, change: change, packet: packet), before: before,
+                    after: standing, desk: desk)
+                if let note = trackerNote(
+                    for: change, before: before, after: standing, archived: nil, typing: typing) {
+                    tellTracker(note.holder, note.text, process: note.process, about: Self.noteNumber(of: change))
+                }
+            }
             throw error
         }
         let (index, revision, archived) = applied

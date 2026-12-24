@@ -45,7 +45,10 @@ final class LoadDeskRouteTests: XCTestCase {
             "label": .string("check\nall"), "command": .array([.string(String(repeating: "y", count: 250))] + words),
             "cwd": .string("/private/project"), "class": .string("urgent"),
             "since": .string("2026-12-13T10:00:00Z"), "field_from_a_newer_build": .number(1),
-            "holding": .object(["place": .number(2), "token": .string("t")]), "owner": .number(8_080),
+            "holding": .object([
+                "place": .number(2), "token": .string("t"), "held_since": .string("2026-12-13T10:05:00Z"),
+            ]),
+            "owner": .number(8_080),
         ])
         guard case let .takeLoadPlace(place) = read else { return XCTFail("\(read)") }
         XCTAssertEqual(place.label, "check all")
@@ -53,7 +56,8 @@ final class LoadDeskRouteTests: XCTestCase {
         XCTAssertEqual(place.command.first?.count, 200)
         XCTAssertEqual(place.loadClass, .default)
         XCTAssertEqual(place.since, ProtocolCodec.moment(from: "2026-12-13T10:00:00Z"))
-        XCTAssertEqual(place.holding, LoadTake.Holding(place: 2, token: "t"))
+        XCTAssertEqual(place.holding, LoadTake.Holding(
+            place: 2, token: "t", heldSince: ProtocolCodec.moment(from: "2026-12-13T10:05:00Z")))
         XCTAssertEqual(place.owner, 8_080)
         for bad: [String: JSONValue] in [
             ["command": .array([]), "cwd": .string("/")],
@@ -128,6 +132,122 @@ final class LoadDeskRouteTests: XCTestCase {
         XCTAssertEqual(back.payload["outcome"], .string("holding"))
         XCTAssertEqual(back.payload["token"], .string(token))
         XCTAssertEqual(back.payload["place"], .number(2))
+        await running.runtime.shutdown()
+    }
+
+    /// The wrapper that came back says when it took its lock, and the desk
+    /// shows it (task 461).
+    func testARunBackIsShownHeldSinceItsWrapperSays() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let told = Self.now.addingTimeInterval(-1_200)
+
+        _ = try await running.daemon.handle(
+            Self.place(
+                since: Self.now.addingTimeInterval(-1_800),
+                holding: LoadTake.Holding(place: 1, token: String(repeating: "ab", count: 16), heldSince: told)),
+            context: caller(Self.wrapper, running))
+
+        let state = await running.daemon.loadDeskWiring.desk?.state()
+        XCTAssertEqual(state?.holders.map(\.heldSince), [told])
+        await running.runtime.shutdown()
+    }
+
+    /// The runs of the helper before find the new one ahead of its first
+    /// cycle, when it knows no session yet. The cycle names them, one that
+    /// holds a place, one that waits and one that stands alike, and their
+    /// session reads them as its own (task 461).
+    func testRunsBackBeforeTheFirstCycleAreNamedByIt() async throws {
+        let (fixture, running) = try await startUncycled()
+        defer { fixture.remove() }
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        let tokens = ["ab", "cd"].map { String(repeating: $0, count: 16) }
+        _ = try await running.daemon.handle(
+            Self.place(since: Self.now, holding: LoadTake.Holding(place: 1, token: tokens[0])),
+            context: caller(Self.wrapper, running))
+        _ = try await running.daemon.handle(Self.place(since: Self.now), context: caller(Self.step, running))
+        _ = try await running.daemon.handle(
+            .takeLoadPlace(LoadPlaceRequest(
+                label: "night", command: ["models"], cwd: "/private/project", since: Self.now,
+                parked: LoadTake.Parked(token: tokens[1], by: .owner, since: Self.now), pauses: true)),
+            context: caller(Self.holder, running))
+        _ = try await running.daemon.handle(
+            Self.place(since: Self.now), context: caller(Self.stranger, running))
+        func sessions(_ state: LoadDeskState) -> [String?] {
+            state.holders.map(\.session) + state.standing.map(\.session) + state.waiting.map(\.session)
+        }
+        let before = await desk.state()
+        XCTAssertEqual(sessions(before), [nil, nil, nil, nil], "the case is of the time before the first cycle")
+
+        await running.daemon.runSamplingCycle()
+
+        let row = try await Self.makeTheSessionOwn(running.daemon)
+        let after = await desk.state()
+        XCTAssertEqual(sessions(after), [row.id, row.id, row.id, nil], "a run in no session stays nobody's")
+        XCTAssertEqual(after.holders.first?.sessionName, after.waiting.first?.sessionName)
+        XCTAssertNotNil(after.holders.first?.sessionName)
+        XCTAssertEqual(after.holders.map(\.token), [tokens[0]])
+        XCTAssertEqual(after.waiting.map(\.position), before.waiting.map(\.position), "naming moves nobody")
+        let read = try await describeLoad(caller(Self.command, running), running)
+        XCTAssertEqual(Self.objects(read.payload["holders"]).map { $0["yours"] }, [.bool(true)])
+        await running.runtime.shutdown()
+    }
+
+    /// A session no cycle has seen yet is looked for on the next ones; one
+    /// found is not lost when its row goes.
+    func testARunNotNamedByOneCycleIsNamedByALaterAndKeepsItsName() async throws {
+        let (fixture, running) = try await startUncycled()
+        defer { fixture.remove() }
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        _ = try await running.daemon.handle(
+            Self.place(since: Self.now, holding: LoadTake.Holding(place: 1, token: String(repeating: "ab", count: 16))),
+            context: caller(Self.wrapper, running))
+        func watch(_ sessions: [TrackedAgentSession], _ rows: [AgentSession]) async -> [String?] {
+            await running.daemon.watchLoadRuns(
+                sessions: sessions, rows: rows, processes: Self.table, shape: ProcessTreeShape(), at: Self.now)
+            return await desk.state().holders.map(\.session)
+        }
+
+        let unseen = await watch([], [])
+        await running.daemon.runSamplingCycle()
+        let tracked = await running.daemon.sessionRegistry.sessionsAndShape().sessions
+        let rows = await running.daemon.shared.snapshot()?.agents ?? []
+        let seen = await watch(tracked, rows)
+        let gone = await watch([], [])
+
+        XCTAssertEqual(unseen, [nil])
+        XCTAssertEqual(seen, rows.map(\.id))
+        XCTAssertEqual(gone, rows.map(\.id))
+        await running.runtime.shutdown()
+    }
+
+    /// A run of a Codex thread under the shared server is in no session by
+    /// its process alone: it is found by the thread its wrapper named, as on
+    /// its first request.
+    func testARunBackOfACodexThreadIsNamedByItsThread() async throws {
+        let (fixture, running) = try await startUncycled()
+        defer { fixture.remove() }
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        let server = Self.process(pid: 4_300, parent: 4_242, ago: 3_000, path: "/usr/bin/node", basename: "node")
+        let run = Self.process(pid: 4_400, parent: 4_300, ago: 60, path: Self.wrapperPath, basename: "saqlume-run")
+        let thread = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"
+        _ = try await running.daemon.handle(
+            Self.place(since: Self.now, holding: LoadTake.Holding(place: 1, token: String(repeating: "ab", count: 16))),
+            context: caller(run, running).naming(thread: thread))
+        await running.daemon.runSamplingCycle()
+        let tracked = await running.daemon.sessionRegistry.sessionsAndShape().sessions
+        let rows = await running.daemon.shared.snapshot()?.agents ?? []
+
+        await running.daemon.watchLoadRuns(
+            sessions: tracked, rows: rows, processes: Self.table + [server, run],
+            shape: ProcessTreeShape(
+                detached: [server.identity], threadServers: [server.identity],
+                rootByThread: [thread: Self.agent.identity]),
+            at: Self.now)
+
+        let named = await desk.state().holders.map(\.session)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(named, rows.map(\.id))
         await running.runtime.shutdown()
     }
 
@@ -1176,6 +1296,21 @@ final class LoadDeskRouteTests: XCTestCase {
         // The first cycle ran as the helper came up; its grace is over,
         // unless the case is about the grace.
         if graceOver { fixture.clock.advance(by: LoadBook.grace + 1) }
+        return (fixture, running)
+    }
+
+    /// A helper that has not run its first cycle: what the runs of the one
+    /// before come back to.
+    private func startUncycled() async throws -> (DaemonFixture, RunningDaemon) {
+        let fixture = try DaemonFixture(
+            clock: FixtureClock(Self.now),
+            settings: Settings(sleepMode: .off, monitoringEnabled: false),
+            processes: [Self.table],
+            signalsRetireProcesses: false,
+            makeIPCServer: { _, _ in FixtureNoopIPCServer() })
+        let running = try await fixture.start()
+        _ = try await running.daemon.handle(
+            .updateSettings(Settings(sleepMode: .off, monitoringEnabled: true)), context: .inProcess)
         return (fixture, running)
     }
 

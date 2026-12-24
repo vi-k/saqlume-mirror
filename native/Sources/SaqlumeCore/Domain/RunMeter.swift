@@ -18,6 +18,12 @@ import Foundation
 /// - a member that left the tree alive, under launchd: let go without a
 ///   minus, as its parent will never reap it.
 ///
+/// Beside the time it got, the meter counts the time the run would have
+/// taken on a free machine (task 462): what it got and what its members
+/// waited for a core. The waiting of a member that went stays counted, as
+/// nobody takes it over; one that came and went between two looks waited
+/// unseen, and only its time is counted.
+///
 /// A look that would count less than nothing counts zero. Pure: the reading
 /// is the caller's (`RunTimeReading`), off the daemon's actor.
 struct RunMeter: Equatable, Sendable {
@@ -29,6 +35,7 @@ struct RunMeter: Equatable, Sendable {
     private struct Point: Equatable, Sendable {
         let at: Date
         let used: TimeInterval
+        let wanted: TimeInterval
     }
 
     /// The members of the last look and what each had then.
@@ -39,13 +46,15 @@ struct RunMeter: Equatable, Sendable {
 
     /// Processor seconds counted since the meter began.
     private(set) var used: TimeInterval = 0
+    /// Those, and the seconds its members were ready to run and had no core.
+    private(set) var wanted: TimeInterval = 0
 
     /// A meter of a run first seen now. With [since], the look before (the
     /// cycle that did not see the run yet): a member started after it is
     /// counted whole at the first look, and the averages start there.
     init(since: Date? = nil) {
         lastLook = since
-        if let since { ring = [Point(at: since, used: 0)] }
+        if let since { ring = [Point(at: since, used: 0, wanted: 0)] }
     }
 
     /// How many looks the ring holds.
@@ -58,20 +67,24 @@ struct RunMeter: Equatable, Sendable {
         at now: Date, members current: [ProcessIdentity: RunTimes], running: (ProcessIdentity) -> Bool
     ) {
         var grown: TimeInterval = 0
+        var waited: TimeInterval = 0
         for (identity, times) in current {
             if let before = members[identity] {
                 grown += times.total - before.total
+                waited += times.waiting - before.waiting
             } else if let lastLook, Self.started(identity) > lastLook {
                 grown += times.total
+                waited += times.waiting
             }
         }
         for (identity, before) in members where current[identity] == nil && !running(identity) {
             grown -= before.total
         }
         used += max(0, grown)
+        wanted += max(0, grown) + max(0, waited)
         members = current
         lastLook = now
-        let point = Point(at: now, used: used)
+        let point = Point(at: now, used: used, wanted: wanted)
         if let last = ring.last, last.at == now {
             ring[ring.count - 1] = point
         } else {
@@ -84,12 +97,24 @@ struct RunMeter: Equatable, Sendable {
     /// to [now], from the earliest look in it; a run younger than the window
     /// is averaged since its first look. Nil with no stretch to average.
     func cores(over window: TimeInterval, at now: Date) -> Double? {
+        average(of: \.used, over: window, at: now)
+    }
+
+    /// The cores it would have used on average over that time had none of
+    /// them been taken; what it used, on a free machine.
+    func wantedCores(over window: TimeInterval, at now: Date) -> Double? {
+        average(of: \.wanted, over: window, at: now)
+    }
+
+    private func average(
+        of counted: KeyPath<Point, TimeInterval>, over window: TimeInterval, at now: Date
+    ) -> Double? {
         guard let last = ring.last else { return nil }
         let from = now.addingTimeInterval(-window - 0.001)
         guard let first = ring.first(where: { $0.at >= from }) else { return nil }
         let span = last.at.timeIntervalSince(first.at)
         guard span > 0 else { return nil }
-        return (last.used - first.used) / span
+        return (last[keyPath: counted] - first[keyPath: counted]) / span
     }
 
     /// When a process started, by its identity (microseconds of the epoch).

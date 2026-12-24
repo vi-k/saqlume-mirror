@@ -224,7 +224,8 @@ extension LiveHelperDaemon {
     /// Saqlume's (R6, R7), as `run_in_app` is: a run from his terminal goes
     /// the file queue's way. A run back with its `since` or its lock stood in
     /// the queue or holds a place already, and is not asked again: its
-    /// session is named if the helper knows it, and nothing hangs on it.
+    /// session is named if the helper knows it, by a later cycle if it does
+    /// not yet (`nameReturnedRuns`), and nothing hangs on it.
     ///
     /// The root of the run is the caller, the wrapper whose command it is; a
     /// holder's (`--hold`) is its `owner`, the script it holds the place for,
@@ -274,13 +275,34 @@ extension LiveHelperDaemon {
                     LoadRoutine(
                         project: $0.project, key: $0.routineKey, title: $0.title, run: $0.run, away: $0.isAway)
                 },
-                pauses: place.pauses, keeper: caller),
+                pauses: place.pauses, keeper: caller, thread: context.thread),
             since: place.since,
             holding: place.holding,
             parked: place.parked,
             word: routine?.word,
             inside: place.inside,
             ancestry: place.inside == nil ? [] : Self.ancestry(of: caller, in: processes)))
+    }
+
+    /// Names the runs that came back while the helper did not know their
+    /// session, most of them ahead of its first cycle, by where the cycle's
+    /// own table and sessions put their wrapper: as `standing(of:)` would, a
+    /// foreign session named too. One not found is looked for on the next
+    /// cycle; until 2026-12-24 nobody looked again, and such a run was of an
+    /// unknown session to its end (task 461).
+    func nameReturnedRuns(
+        on desk: LoadDesk, sessions: [TrackedAgentSession], rows: [AgentSession],
+        processes: [ProcessSnapshot], shape: ProcessTreeShape
+    ) async {
+        var found: [String: (session: String, name: String?)] = [:]
+        for run in await desk.unnamed() {
+            guard let keeper = run.ask.keeper,
+                  let session = CallerSession.find(
+                      caller: keeper, thread: run.ask.thread, in: processes, sessions: sessions, shape: shape)
+            else { continue }
+            found[run.token] = (session.id, Self.rowName(session.id, in: rows))
+        }
+        if !found.isEmpty { await desk.name(found) }
     }
 
     /// The class of a request (task 152): a periodic run started by the

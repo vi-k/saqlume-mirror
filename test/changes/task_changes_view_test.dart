@@ -123,6 +123,28 @@ void main() {
     expect(said(tester, 'part-6'), startsWith('After the comments · '));
   });
 
+  for (final (name, size) in const [
+    ('wide', Size(1000, 600)),
+    ('folded', Size(500, 600)),
+  ]) {
+    testWidgets('what the helper knew is shown with a mark that the answer is '
+        'on its way, which moves nothing as it goes: $name', (tester) async {
+      helper
+        ..kept = summaryJson()
+        ..working = Completer();
+      await show(tester, size: size);
+      await tester.pump();
+      expect(key('awaiting'), findsOneWidget);
+      expect(find.byType(MdGridView), findsOneWidget);
+      final place = tester.getRect(grid);
+      helper.working!.complete();
+      await tester.pump();
+      await tester.pump(Duration.zero);
+      expect(key('awaiting'), findsNothing);
+      expect(tester.getRect(grid), place);
+    });
+  }
+
   testWidgets('a line stands between the parts and the files', (tester) async {
     await show(tester);
     final rule = tester.getRect(key('parts-rule'));

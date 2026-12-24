@@ -8,7 +8,8 @@ import Musl
 import Foundation
 
 /// The processor time of one process, user and system together: its own, and
-/// that of the children it reaped (task 150, design §2).
+/// that of the children it reaped (task 150, design §2), and beside them the
+/// time a busy machine made it wait.
 ///
 /// The second is what makes a run's measure whole: `flutter test` starts a
 /// tester for every file and a build a compiler for every module, each
@@ -21,6 +22,10 @@ struct RunTimes: Equatable, Sendable {
     /// Seconds of the children it waited for, theirs and their reaped
     /// children's.
     let reaped: TimeInterval
+    /// Seconds its threads were ready to run and stood in line for a core:
+    /// what a busy machine kept from it (task 462). Its own alone: neither
+    /// kernel hands a parent the waiting of a child it reaped.
+    var waiting: TimeInterval = 0
 
     var total: TimeInterval { own + reaped }
 }
@@ -49,6 +54,11 @@ extension RunTimeReading {
 /// `proc_pid_rusage(RUSAGE_INFO_V4)`: `ri_user_time + ri_system_time` and
 /// `ri_child_user_time + ri_child_system_time`, in the ticks of the machine's
 /// absolute clock. Works for a process of the same user without privileges.
+///
+/// `ri_runnable_time` counts the time its threads were runnable, running
+/// included: a process that did nothing but count for 4.15 s on a full Mac
+/// got 1.00 s of a core and read 4.15 s there (2026-12-24). The waiting is
+/// what is left of it past the process's own time.
 struct DarwinRunTimeReader: RunTimeReading {
     init() {}
 
@@ -68,9 +78,10 @@ struct DarwinRunTimeReader: RunTimeReading {
         func seconds(_ ticks: UInt64) -> TimeInterval {
             TimeInterval(timebase.nanoseconds(fromAbsolute: ticks)) / 1_000_000_000
         }
+        let own = seconds(info.ri_user_time &+ info.ri_system_time)
         return RunTimes(
-            own: seconds(info.ri_user_time &+ info.ri_system_time),
-            reaped: seconds(info.ri_child_user_time &+ info.ri_child_system_time))
+            own: own, reaped: seconds(info.ri_child_user_time &+ info.ri_child_system_time),
+            waiting: max(0, seconds(info.ri_runnable_time) - own))
     }
 }
 #endif

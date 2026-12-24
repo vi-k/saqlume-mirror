@@ -1767,17 +1767,20 @@ final class AppController extends ChangeNotifier {
   /// What task [number] of [project]'s tracker changed: the stretches of
   /// its work between rounds of review and the owner's returns (task 452);
   /// with [renames], the files that changed their names too, which a helper
-  /// before task 382 refuses.
+  /// before task 382 refuses. With [kept] it is what the helper knew last,
+  /// told at once, or `kept` false.
   Future<Map<String, Object?>> taskChanges(
     String project,
     int number, {
     bool renames = false,
+    bool kept = false,
   }) => _client.request<Map<String, Object?>>(
     type: 'describe_task_changes',
     payload: {
       'project': project,
       'number': number,
       if (renames) 'renames': true,
+      if (kept) 'kept': true,
     },
   );
 

@@ -132,6 +132,25 @@ struct ChangeGit: Sendable {
         return try body(path)
     }
 
+    /// Writes [texts] into the store in one run and gives their objects.
+    func keep(_ texts: [Data]) throws -> [String] {
+        guard !texts.isEmpty else { return [] }
+        var paths: [String] = []
+        defer { for path in paths { try? FileManager.default.removeItem(atPath: path) } }
+        for text in texts {
+            let path = scratchPath()
+            paths.append(path)
+            guard FileManager.default.createFile(atPath: path, contents: text, attributes: [.posixPermissions: 0o600])
+            else { throw ChangeGitError(what: "input", said: "cannot write \(path)") }
+        }
+        let made = try lines(
+            ["hash-object", "-w", "--no-filters", "--stdin-paths"], input: Data(paths.map { $0 + "\n" }.joined().utf8))
+        guard made.count == texts.count else {
+            throw ChangeGitError(what: "hash-object", said: "\(made.count) objects of \(texts.count)")
+        }
+        return made
+    }
+
     /// Runs [body] with the path of an index of its own, gone after it with
     /// the lock a killed git leaves beside it.
     func withIndex<T>(_ body: (String) throws -> T) throws -> T {

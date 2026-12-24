@@ -798,10 +798,13 @@ extension HelperRouteRequest {
             return .trackerArchivedTask(
                 project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]))
         case .describeTaskChanges:
-            try requireKeys(payload, kind: kind, required: ["project", "number"], optional: ["renames"])
+            try requireKeys(payload, kind: kind, required: ["project", "number"], optional: ["renames", "kept"])
+            let renames = try nullable(payload["renames"], flag) ?? false
+            let kept = try nullable(payload["kept"], flag) ?? false
+            guard !renames || !kept else { throw HelperRouteValidationError.invalidPayload }
             return .describeTaskChanges(
                 project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]),
-                renames: try nullable(payload["renames"], flag) ?? false)
+                renames: renames, kept: kept)
         case .keepChangeTexts:
             try requireKeys(payload, kind: kind, required: ["project", "number", "blobs"])
             guard case let .array(blobs)? = payload["blobs"], (1...maximumKeptTexts).contains(blobs.count) else {
@@ -2678,10 +2681,12 @@ extension HelperRouteRequest {
         var holding: LoadTake.Holding?
         if let value = payload["holding"] {
             guard case let .object(fields) = value else { throw HelperRouteValidationError.invalidPayload }
-            try requireKeys(fields, kind: kind, required: ["place", "token"])
+            try requireKeys(fields, kind: kind, required: ["place", "token"], optional: ["held_since"])
             let place = try integer(fields["place"])
             guard place > 0 else { throw HelperRouteValidationError.invalidPayload }
-            holding = LoadTake.Holding(place: place, token: try loadToken(fields["token"]))
+            holding = LoadTake.Holding(
+                place: place, token: try loadToken(fields["token"]),
+                heldSince: try fields["held_since"].map { try moment($0) })
         }
         var parked: LoadTake.Parked?
         if let value = payload["parked"] {

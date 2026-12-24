@@ -131,6 +131,20 @@ struct ProcFileSystem: Sendable {
         text("\(pid)/stat").flatMap(ProcStat.init)
     }
 
+    /// What the threads of a process now waited on a run queue in all: the
+    /// second number of each `task/<tid>/schedstat`, as the process's own
+    /// file tells of its first thread alone (task 462). Zero from a kernel
+    /// built without it. A thread that ended takes its waiting along, so the
+    /// sum may go down.
+    func waitedNanoseconds(of pid: Int32) -> UInt64 {
+        guard let threads = try? FileManager.default.contentsOfDirectory(atPath: path("\(pid)/task")) else { return 0 }
+        return threads.reduce(0) { sum, thread in
+            let numbers = text("\(pid)/task/\(thread)/schedstat")?.split(whereSeparator: \.isWhitespace) ?? []
+            guard numbers.count >= 2, let waited = UInt64(numbers[1]) else { return sum }
+            return sum &+ waited
+        }
+    }
+
     /// `argv`, split at its NULs; empty for a kernel thread or a process of
     /// another user the kernel will not show.
     func arguments(of pid: Int32) -> [String] {

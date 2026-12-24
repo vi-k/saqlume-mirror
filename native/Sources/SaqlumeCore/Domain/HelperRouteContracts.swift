@@ -697,7 +697,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     case trackerArchivedTask(project: String, number: Int)
     /// The stretches of a task's work, each with how much it changed (task
     /// 452); with `renames`, the files that changed their names (task 382).
-    case describeTaskChanges(project: String, number: Int, renames: Bool = false)
+    case describeTaskChanges(project: String, number: Int, renames: Bool = false, kept: Bool = false)
     /// Keeps the texts, by their blobs, the owner's comments stand on.
     case keepChangeTexts(project: String, number: Int, blobs: [String])
     /// The files of one stretch, or what is not committed, from place

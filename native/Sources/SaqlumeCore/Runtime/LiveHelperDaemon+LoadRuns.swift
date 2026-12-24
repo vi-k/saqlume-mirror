@@ -45,7 +45,8 @@ extension LiveHelperDaemon {
     /// runs of the owner's sessions (`LoadRunWatch.runs`) and the trees of
     /// the desk's holders are measured, each with the build daemons working
     /// for it (`BuildDaemons`), the connections and times read off this
-    /// actor, and what the book says is shown with the desk from now on.
+    /// actor, and what the book says is shown with the desk from now on. The
+    /// desk's runs of no known session are looked for first.
     ///
     /// [sessions] are the tracker's, [rows] as the snapshot draws them,
     /// `own` said; [shape] the tracker's, which names a command of codex's
@@ -58,6 +59,7 @@ extension LiveHelperDaemon {
             clearLoadRuns()
             return
         }
+        await nameReturnedRuns(on: desk, sessions: sessions, rows: rows, processes: processes, shape: shape)
         let roots = await desk.roots()
         let placeFiles = await desk.placeFileIDs()
         let holderTokens = await desk.state().holders.map(\.token)

@@ -431,6 +431,22 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     };
   }
 
+  /// What is shown is of before: the helper works out the changes as they
+  /// are.
+  bool get _isAwaiting => _book.isKept && _book.problem == null;
+
+  /// The rule under the parts while [_isAwaiting], as high as it is without.
+  Widget _awaitingRule(AppLocalizations words, double height) => SizedBox(
+    key: const ValueKey('changes-awaiting'),
+    height: height,
+    child: Center(
+      child: LinearProgressIndicator(
+        minHeight: math.min(height, 2),
+        semanticsLabel: words.changesReading,
+      ),
+    ),
+  );
+
   Widget _wide(
     BuildContext context,
     ThemeData theme,
@@ -458,12 +474,15 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                   ),
                   child: _partsList(theme, words, changes),
                 ),
-                Divider(
-                  key: const ValueKey('changes-parts-rule'),
-                  height: _ruleHeight,
-                  thickness: 1,
-                  color: panelRule(theme),
-                ),
+                if (_isAwaiting)
+                  _awaitingRule(words, _ruleHeight)
+                else
+                  Divider(
+                    key: const ValueKey('changes-parts-rule'),
+                    height: _ruleHeight,
+                    thickness: 1,
+                    color: panelRule(theme),
+                  ),
                 ?_commentsRow(theme, words),
                 ?_together(theme, words, changes),
                 ..._notes(theme, words, changes),
@@ -618,7 +637,10 @@ class _TaskChangesViewState extends State<TaskChangesView> {
             ),
           ),
         ),
-        Divider(height: 1, thickness: 1, color: panelRule(theme)),
+        if (_isAwaiting)
+          _awaitingRule(words, 1)
+        else
+          Divider(height: 1, thickness: 1, color: panelRule(theme)),
         Expanded(child: _file(context, theme, words)),
       ],
     );

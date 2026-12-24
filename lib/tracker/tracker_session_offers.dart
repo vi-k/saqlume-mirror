@@ -103,6 +103,7 @@ final class SessionOffer {
       other.optional == optional &&
       other.by == by &&
       other.actions?.stage == actions?.stage &&
+      other.actions?.openComments == actions?.openComments &&
       identical(other.question, question) &&
       identical(other.note, note) &&
       identical(other.edit, edit) &&

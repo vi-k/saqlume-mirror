@@ -74,6 +74,9 @@ final class LoadRunClient {
         var token: String
         var places: Int
         var share: LoadShare
+        /// When its lock was taken, counted by the desk or not: a helper
+        /// that comes back is told it.
+        var heldSince: Date?
     }
 
     private enum Obtained {
@@ -335,6 +338,7 @@ final class LoadRunClient {
                     fallthrough
                 case .fileless:
                     granted = given
+                    granted?.heldSince = Date()
                     guard let id = line?.send("load_place_locked", ["token": .string(given.token)]) else {
                         return lost("the helper closed the connection")
                     }
@@ -624,9 +628,11 @@ final class LoadRunClient {
                 "since": .string(ProtocolCodec.wireMoment(parked.since)),
             ])
         } else if let holding {
-            payload["holding"] = .object([
+            var held: [String: JSONValue] = [
                 "place": .number(Double(holding.number)), "token": .string(holding.token),
-            ])
+            ]
+            held["held_since"] = holding.heldSince.map { .string(ProtocolCodec.wireMoment($0)) }
+            payload["holding"] = .object(held)
         } else if let outerToken {
             payload["inside"] = .string(outerToken)
         }
@@ -940,7 +946,7 @@ final class LoadRunClient {
         }
 
         private func granted(_ payload: [String: JSONValue]) {
-            guard standing != nil, confirming == nil, !client.stopped, let given = LoadRunClient.place(payload)
+            guard standing != nil, confirming == nil, !client.stopped, var given = LoadRunClient.place(payload)
             else { return }
             switch client.lock(given.number) {
             case .busy:
@@ -951,6 +957,7 @@ final class LoadRunClient {
             case .fileless:
                 break
             }
+            given.heldSince = Date()
             if let id = client.line?.send("load_place_locked", ["token": .string(given.token)]) {
                 confirming = (id, loadRunNow() + settings.answerPatience, given)
             } else {

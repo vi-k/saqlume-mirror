@@ -340,6 +340,7 @@ struct TaskChangeDesk: Sendable {
             record.boundaries[place].capture.tree = try record.boundaries[place].capture.head.map { try git.tree($0) }
         }
         record.counts = [:]
+        record.liveCounts = nil
     }
 
     // MARK: Working out
@@ -568,7 +569,50 @@ struct TaskChangeDesk: Sendable {
         workOut(&record)
         try look(live, in: &record)
 
-        let (git, _) = try store.git(root: gitRoot(record))
+        // Git did not give the copy as it is.
+        var made = try told(&record, isLiveLost: record.isOpen && live.map { $0.capture == nil } ?? false)
+        made.isUncommittedShared = record.isOpen ? live?.isShared ?? false : record.released?.isShared ?? false
+        // Put together with something to tell, an old task is told as a new
+        // one from now on; its files are read from what is kept here.
+        if kept != nil || !made.stretches.isEmpty || !record.boundaries.contains(where: { $0.failed != nil }) {
+            try store.save(record)
+        }
+        return made
+    }
+
+    /// What was known of a task's changes when they were last worked out,
+    /// for the window to show while [summary] works them out anew: nothing
+    /// is taken, worked out or written. Nil when nothing is kept.
+    func kept(_ number: Int) throws -> TaskChangeSummary? {
+        guard var record = store(number).load() else { return nil }
+        while let last = record.boundaries.last, !last.isWhole, last.failed == nil { record.boundaries.removeLast() }
+        guard !record.boundaries.isEmpty else { return nil }
+        let isLooked = record.live != nil
+        record.live = Self.lately(record)
+        var made = try told(&record, isLiveLost: false)
+        // Of a boundary what was not committed then is not told.
+        if !isLooked { made.uncommitted = nil }
+        made.isUncommittedShared = made.uncommitted != nil && record.live?.isShared ?? false
+        return made
+    }
+
+    /// The copy as it was last looked at; since a boundary nobody has, and
+    /// it is as that boundary has it.
+    private static func lately(_ record: TaskChangeRecord) -> ChangeBoundary? {
+        if let live = record.live { return live }
+        guard record.isOpen, let last = record.boundaries.last(where: \.isWhole) else { return nil }
+        var made = ChangeBoundary(id: liveID, kind: .end, at: last.at, root: last.root)
+        made.capture = last.capture
+        made.world = last.world
+        made.mixed = last.mixed
+        made.isShared = last.isShared
+        made.isBare = last.isBare
+        return made
+    }
+
+    /// The stretches of [record] with how much each changed.
+    private func told(_ record: inout TaskChangeRecord, isLiveLost: Bool) throws -> TaskChangeSummary {
+        let (git, _) = try store(record.number).git(root: gitRoot(record))
         var made = TaskChangeSummary(isOld: record.isOld, hasReviewsOnly: record.hasReviewsOnly)
         made.repository = git.folder
         made.objects = git.objects
@@ -577,8 +621,6 @@ struct TaskChangeDesk: Sendable {
         made.hasCode = record.boundaries.contains { $0.capture.tree != nil } || record.live?.capture.tree != nil
 
         let edges = record.boundaries + (record.live.map { [$0] } ?? [])
-        // Git did not give the copy as it is.
-        let isLiveLost = record.isOpen && live.map { $0.capture == nil } ?? false
         var from: ChangeBoundary?
         var isJoined = false
         for edge in edges {
@@ -612,12 +654,6 @@ struct TaskChangeDesk: Sendable {
         }
         made.isLost = !record.boundaries.isEmpty && made.stretches.isEmpty && made.total == nil
         made.uncommitted = try uncommitted(record, git: git).map(Self.count)
-        made.isUncommittedShared = record.isOpen ? live?.isShared ?? false : record.released?.isShared ?? false
-        // Put together with something to tell, an old task is told as a new
-        // one from now on; its files are read from what is kept here.
-        if kept != nil || !made.stretches.isEmpty || !record.boundaries.contains(where: { $0.failed != nil }) {
-            try store.save(record)
-        }
         return made
     }
 
@@ -690,7 +726,7 @@ struct TaskChangeDesk: Sendable {
             return try uncommitted(record, git: git) ?? []
         case let .between(from, to):
             guard let left = record.boundaries.first(where: { $0.id == from }),
-                let right = to.map({ id in record.boundaries.first { $0.id == id } }) ?? record.live
+                let right = to.map({ id in record.boundaries.first { $0.id == id } }) ?? Self.lately(record)
             else { return [] }
             return try files(left, right, git: git)
         }
@@ -754,10 +790,19 @@ struct TaskChangeDesk: Sendable {
     private func count(
         _ from: ChangeBoundary, _ to: ChangeBoundary, of record: inout TaskChangeRecord, git: ChangeGit
     ) throws -> ChangeCount {
+        guard to.id != Self.liveID else {
+            let state = ([to.capture.tree, to.world, to.capture.documents].map { $0 ?? "-" } + to.capture.large)
+                .joined(separator: "\n")
+            if record.liveCounts?.state != state { record.liveCounts = .init(state: state) }
+            if let known = record.liveCounts?.from[from.id] { return known }
+            let made = Self.count(try files(from, to, git: git))
+            record.liveCounts?.from[from.id] = made
+            return made
+        }
         let key = "\(from.id)-\(to.id)"
-        if to.id != Self.liveID, let known = record.counts[key] { return known }
+        if let known = record.counts[key] { return known }
         let made = Self.count(try files(from, to, git: git))
-        if to.id != Self.liveID { record.counts[key] = made }
+        record.counts[key] = made
         return made
     }
 

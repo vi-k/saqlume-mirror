@@ -154,6 +154,10 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// while nil.
     var advice: String? = nil
     var adviceReason: String? = nil
+    /// How many of the owner's comments on the changes of a task are open
+    /// (`TrackerLineComments`, task 382): said beside the acceptance. On the
+    /// wire too, left out while nil: none, or a file that cannot be read.
+    var openComments: Int? = nil
 
     /// A new field of the item goes here too, or it is lost from the wire.
     private enum CodingKeys: String, CodingKey {
@@ -162,6 +166,7 @@ struct TrackerItem: Equatable, Sendable, Codable {
         case stage, entered, skipped, accepted, heard, atGate, marked, waitSince, resumedWait
         case isRelease, release, alsoIn, next, foundIn, waits, woke, offers, stamp, limits
         case heldBy, heldBefore, closeOrder, sessionProcess, heardProcess, advice, adviceReason
+        case openComments
         case isRoutine, routine, routineOrigin, reviewRun
         case routineKey = "key"
     }

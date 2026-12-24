@@ -292,6 +292,41 @@ final class TaskChangesRouteTests: XCTestCase {
         XCTAssertEqual(said.last, "rework build 3 → o")
     }
 
+    /// Comments git did not commit stand on the disk, where the window finds
+    /// them and takes them for sent: they part the work, and the session
+    /// hears of them, once.
+    func testCommentsGitDidNotCommitReachTheSession() async throws {
+        func notice() async -> String? {
+            await running.daemon.trackerNoticeBox?.take(
+                vendor: .claude, sessionID: "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b")
+        }
+        let copy = repo.worktree("t")
+        try await ask(.takeTask, ["task": .number(1), "folder": .string(copy)])
+        try await toBuild()
+        repo.write("mine\n", "m", in: copy)
+        while await notice() != nil {}
+        let lock = repo.project + "/.tracker/.git/index.lock"
+        XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
+        defer { try? FileManager.default.removeItem(atPath: lock) }
+
+        let code = await refusal { try await self.comment("one") }
+        XCTAssertEqual(code, "tracker_git_failed")
+        let sent = try await packets(.trackerTask)
+        XCTAssertEqual(sent, [1])
+        let told = await notice()
+        XCTAssertTrue(told?.contains("the owner sent you 1 comment on the changes of task 1") ?? false, told ?? "nil")
+        // Sent again, it is there already.
+        _ = await refusal { try await self.comment("one") }
+        try FileManager.default.removeItem(atPath: lock)
+        _ = try await comment("one")
+        let again = await notice()
+        XCTAssertFalse(again?.contains("the owner sent you 1 comment") ?? false, again ?? "nil")
+
+        repo.write("mine\nanswered\n", "n", in: copy)
+        let said = try await self.told()
+        XCTAssertEqual(said, ["start → design.md", "review design 1 → m", "rework build 1 → n"])
+    }
+
     /// Read, answered and owed: the session's side of the comments.
     func testTheSessionAnswersTheOwnersComments() async throws {
         let feeds = await running.daemon.feedDueBox
@@ -561,6 +596,27 @@ final class TaskChangesRouteTests: XCTestCase {
         try await ask(.setTask, ["task": .number(1), "status": .string("open")])
         let taken = try await ask(.takeTask, ["task": .number(1)])
         XCTAssertEqual(taken.payload["status"], .string("working"))
+    }
+
+    /// Asked what it knew, the helper says so, or that there is nothing.
+    func testWhatWasKnownIsAskedApart() async throws {
+        let about: [String: JSONValue] = ["project": .string(repo.project), "number": .number(1)]
+        let known = about.merging(["kept": .bool(true)]) { $1 }
+        let none = try await ask(.describeTaskChanges, known, Self.windowCaller)
+        XCTAssertEqual(none.payload, ["kept": .bool(false)])
+        let copy = repo.worktree("t")
+        try await ask(.takeTask, ["task": .number(1), "folder": .string(copy)])
+        repo.write("mine\n", "m", in: copy)
+        let looked = try await ask(.describeTaskChanges, about, Self.windowCaller)
+        repo.write("later\n", "l", in: copy)
+        let kept = try await ask(.describeTaskChanges, known, Self.windowCaller)
+        XCTAssertNil(looked.payload["kept"])
+        XCTAssertEqual(kept.payload, looked.payload.merging(["kept": .bool(true)]) { $1 })
+        let refused = await refusal { try await self.ask(.describeTaskChanges, known) }
+        XCTAssertEqual(refused, "owner_only")
+        XCTAssertThrowsError(
+            try HelperRouteRequest.decode(
+                kind: .describeTaskChanges, payload: known.merging(["renames": .bool(true)]) { $1 }))
     }
 
     func testATaskNobodyTookHasNoChanges() async throws {

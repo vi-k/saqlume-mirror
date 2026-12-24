@@ -70,6 +70,8 @@ final class LoadRunWatchTests: XCTestCase {
         var table: (TimeInterval) -> [ProcessSnapshot] = { _ in [] }
         var rates: (Int32, TimeInterval) -> Double = { _, _ in 0 }
         var reaped: (Int32, TimeInterval) -> Double = { _, _ in 0 }
+        /// The cores each was ready for and did not get.
+        var waits: (Int32, TimeInterval) -> Double = { _, _ in 0 }
         var shape: (TimeInterval) -> ProcessTreeShape = { _ in .plain }
         var deskRoots: Set<ProcessIdentity> = []
         var holders: [String: ProcessIdentity] = [:]
@@ -98,6 +100,7 @@ final class LoadRunWatchTests: XCTestCase {
         var watched = Watched()
         var own: [Int32: Double] = [:]
         var reaped: [Int32: Double] = [:]
+        var waited: [Int32: Double] = [:]
         var readings = RunEnvironmentReadings()
         let cpus = LoadShare.of(ncpu: machine.ncpu, memsize: 32 << 30, places: 2).cpus
         var t = start
@@ -106,6 +109,7 @@ final class LoadRunWatchTests: XCTestCase {
             for process in table {
                 own[process.identity.pid, default: 0] += machine.rates(process.identity.pid, t) * 5
                 reaped[process.identity.pid, default: 0] += machine.reaped(process.identity.pid, t) * 5
+                waited[process.identity.pid, default: 0] += machine.waits(process.identity.pid, t) * 5
             }
             let shape = machine.shape(t)
             let reader = FixedEnvironments(machine.environments)
@@ -119,7 +123,8 @@ final class LoadRunWatchTests: XCTestCase {
             var times: [ProcessIdentity: RunTimes] = [:]
             for process in table {
                 times[process.identity] = RunTimes(
-                    own: own[process.identity.pid] ?? 0, reaped: reaped[process.identity.pid] ?? 0)
+                    own: own[process.identity.pid] ?? 0, reaped: reaped[process.identity.pid] ?? 0,
+                    waiting: waited[process.identity.pid] ?? 0)
             }
             let running = Set(table.map(\.identity))
             let now = Self.base.addingTimeInterval(t)
@@ -195,6 +200,52 @@ final class LoadRunWatchTests: XCTestCase {
         machine.rates = { pid, t in pid == 111 ? (Int(t / 5) % 4 == 3 ? 2 : 8) : 0 }
 
         XCTAssertEqual(watch(machine, for: 130).noticed, 120)
+    }
+
+    // MARK: - A busy machine (task 462)
+
+    /// A full suite on a Mac whose cores are all taken gets a core and a
+    /// half and stands in line for five more: it is heavy by what it would
+    /// take, and its row says what it gets.
+    func testASuiteABusyMachineStarvesIsNoticed() throws {
+        var machine = claudeRun(cores: 1.5)
+        machine.waits = { pid, _ in pid == 111 ? 5 : 0 }
+        let watched = watch(machine, for: 130)
+
+        XCTAssertEqual(watched.noticed, 120)
+        let row = try XCTUnwrap(watched.last.rows.first)
+        XCTAssertEqual(row.cores, 1.5, accuracy: 0.01)
+        XCTAssertEqual(watched.last.notes.count, 1)
+    }
+
+    /// A light command waits on a busy machine too: one test with its
+    /// compiler would take two or three cores, and is not heavy.
+    func testALightCommandOnABusyMachineIsNotNoticed() {
+        var machine = claudeRun(cores: 0.7)
+        machine.waits = { pid, _ in pid == 111 ? 2.3 : 0 }
+
+        XCTAssertNil(watch(machine, for: 400).noticed)
+    }
+
+    /// One thread starved for minutes would take one core, no more.
+    func testOneStarvedThreadIsNeverHeavy() {
+        for ncpu in [2, 4, 14] {
+            var machine = claudeRun(cores: 0.2, ncpu: ncpu)
+            machine.waits = { pid, _ in pid == 111 ? 0.8 : 0 }
+            XCTAssertNil(watch(machine, for: 300).noticed, "\(ncpu)")
+        }
+    }
+
+    /// The same run, now with the cores it asks for and now starved, for
+    /// four minutes each: it is noticed once and its row stands throughout.
+    func testARowStandsWhileTheMachineIsBusyAndFreeInTurn() {
+        var machine = claudeRun(cores: 0)
+        machine.rates = { pid, t in pid == 111 ? (Int(t / 240) % 2 == 0 ? 6.5 : 1.5) : 0 }
+        machine.waits = { pid, t in pid == 111 ? (Int(t / 240) % 2 == 0 ? 0 : 5) : 0 }
+        let watched = watch(machine, for: 1_200)
+
+        XCTAssertEqual(watched.noticed, 120)
+        XCTAssertTrue(watched.verdicts.filter { $0.at >= 120 }.allSatisfy { $0.verdict.rows.count == 1 })
     }
 
     /// One busy thread is heavy on no machine.
