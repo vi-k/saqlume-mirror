@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
@@ -67,11 +68,29 @@ class LineCommentsPaneState extends State<LineCommentsPane>
   int? _line;
   ({int first, int last})? _drag;
 
-  /// The line the «+» stands by. A scroll puts another under the pointer on
-  /// each frame: said by a [setState], the whole view was built anew on each,
-  /// and a frame took up to four times as long.
+  /// The line the «+» stands by; none while the text scrolls, unless a drag
+  /// from it holds it. Not said by a [setState]: that built the whole view
+  /// anew, and as a scroll puts another line under the pointer on each frame,
+  /// one took up to four times as long.
   final _plusAt = ValueNotifier<int?>(null);
-  void _placePlus() => _plusAt.value = _drag?.first ?? _line;
+  void _placePlus() =>
+      _plusAt.value = _drag?.first ?? (_still == null ? _line : null);
+
+  /// Runs while the text scrolls and until it has stood for [_stands]: a
+  /// wheel turns by steps, each a scroll of its own.
+  Timer? _still;
+  static const _stands = Duration(milliseconds: 200);
+
+  bool _scrolled(ScrollUpdateNotification step) {
+    if (step.metrics.axis != Axis.vertical) return false;
+    _still?.cancel();
+    _still = Timer(_stands, () {
+      _still = null;
+      _placePlus();
+    });
+    _placePlus();
+    return false;
+  }
 
   /// The closed comments shown.
   final _unfolded = <String>{};
@@ -106,6 +125,7 @@ class LineCommentsPaneState extends State<LineCommentsPane>
     _text.dispose();
     _focus.dispose();
     _strip.dispose();
+    _still?.cancel();
     _plusAt.dispose();
     super.dispose();
   }
@@ -487,7 +507,12 @@ class LineCommentsPaneState extends State<LineCommentsPane>
                 ),
               ),
             ),
-          Expanded(child: laid),
+          Expanded(
+            child: NotificationListener<ScrollUpdateNotification>(
+              onNotification: _scrolled,
+              child: laid,
+            ),
+          ),
         ],
       ),
     );

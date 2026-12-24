@@ -730,8 +730,8 @@ void main() {
     expect(comments.at, 'c2');
   });
 
-  testWidgets('a scroll under the pointer takes the + to the line come there '
-      'and builds nothing of the text anew', (tester) async {
+  testWidgets('no + while the text scrolls, which builds nothing of it anew; '
+      'once it stands the + is at the line come there', (tester) async {
     final lines = [for (var i = 1; i <= 200; i++) 'line $i'];
     helper.texts['a2'] = utf8.encode('${lines.join('\n')}\n');
     helper.texts['a1'] = utf8.encode('${lines.skip(1).join('\n')}\n');
@@ -741,16 +741,32 @@ void main() {
     await point(tester, 20);
     final state = tester.state<MdGridViewState>(grid);
     state.scrollTo(40);
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     final before = tester.widget(grid), top = tester.getTopLeft(plus).dy;
     final line = mdGridUnder(tester, grid).cellSize.height;
     state.scrollTo(40 + 3 * line);
     await tester.pump();
     expect(tester.widget(grid), same(before));
+    expect(plus.hitTestable(), findsNothing);
+    // A wheel's next step comes before it stands.
+    await tester.pump(const Duration(milliseconds: 150));
+    state.scrollTo(40 + 6 * line);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(plus.hitTestable(), findsNothing);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.widget(grid), same(before));
+    expect(plus.hitTestable(), findsOneWidget);
     expect(tester.getTopLeft(plus).dy, moreOrLessEquals(top));
-    await tester.tap(plus, kind: PointerDeviceKind.mouse);
+    // A drag from it holds it, though the text scrolls on.
+    await mouse.moveTo(tester.getCenter(plus));
+    await mouse.down(tester.getCenter(plus));
+    await tester.pump();
+    state.scrollTo(40 + 7 * line);
+    await tester.pump();
+    expect(plus.hitTestable(), findsOneWidget);
+    await mouse.up();
     await settle(tester);
-    expect(comments.field!.place!.now!.from, greaterThan(21));
+    expect(comments.field!.place!.now!.from, greaterThan(24));
   });
 
   testWidgets('no whole line is left empty under a comment', (tester) async {

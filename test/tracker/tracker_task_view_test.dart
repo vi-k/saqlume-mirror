@@ -11540,6 +11540,97 @@ void main() {
       expect(low, lessThan(tall));
     });
 
+    // The review of task 439, round 1, finding 2: a task the run going on
+    // added, while it goes on, named the run before it, a missed one whose
+    // line ends when the run catching up begins. Its tip names the start
+    // of the run going on.
+    testWidgets('a task the run going on added names its start in its tip', (
+      tester,
+    ) async {
+      final log = '${scratch.path}/mail-2.log';
+      File(log).writeAsStringSync('one letter\n');
+      final answer = routineTask(
+        log,
+        more: const {
+          'run': 'mail-4',
+          'phase': 'command',
+          'run_started': '2026-12-14T10:05:00+05:00',
+        },
+      );
+      await pumpTab(
+        tester,
+        ref: const TrackerRoutineKey('mail'),
+        answer: {
+          ...answer,
+          'runs': [
+            ...(answer['runs']! as List),
+            {
+              'id': 'mail-3',
+              'started': '2026-12-14T09:30:00+05:00',
+              'ended': '2026-12-14T10:05:00+05:00',
+              'by': 'schedule',
+              'outcome': 'missed',
+            },
+          ],
+        },
+        list: _list(
+          items: [taskOf(30, created: '2026-12-14T10:05:30+05:00')],
+          routines: [routineItem()],
+        ),
+      );
+      final tip = tester
+          .widget<Tooltip>(
+            find
+                .ancestor(
+                  of: find.descendant(
+                    of: _key('tracker-periodic-tasks'),
+                    matching: _key('held-30-line-plate'),
+                  ),
+                  matching: find.byType(Tooltip),
+                )
+                .first,
+          )
+          .message!;
+      final near = formatTimeNear(
+        _en,
+        DateTime.parse('2026-12-14T10:05:00+05:00'),
+        now: clock.now(),
+      );
+      expect(tip, startsWith('#30 $near · Task 30'));
+    });
+
+    // The review of task 439, round 1, finding 1: in a low tab the runs,
+    // the tasks and a comment of eight lines left the feed no room, and
+    // the field's bottom went past the tab's. The tasks give way: half the
+    // room under the runs at most, the field whole within the tab.
+    testWidgets('its tasks give way to the feed and a long comment in a '
+        'low tab', (tester) async {
+      final log = '${scratch.path}/mail-2.log';
+      File(log).writeAsStringSync('one letter\n');
+      final items = [for (var n = 20; n < 60; n++) taskOf(n)];
+      tester.view.physicalSize = const Size(800, 420);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpTab(
+        tester,
+        ref: const TrackerRoutineKey('mail'),
+        answer: routineTask(log),
+        list: _list(items: items, routines: [routineItem()]),
+      );
+      await tester.enterText(
+        _key('tracker-comment'),
+        [for (var n = 1; n <= 8; n++) 'line $n'].join('\n'),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      final tasks = tester.getRect(_key('tracker-periodic-tasks'));
+      final feed = tester.getRect(_key('tracker-feed'));
+      final field = tester.getRect(_key('tracker-comment'));
+      expect(feed.height, greaterThanOrEqualTo(tasks.height));
+      expect(feed.height, greaterThan(20));
+      expect(field.bottom, lessThanOrEqualTo(420));
+    });
+
     // Task 324: its header and the plate over a console wear its violet
     // alarm clock, which takes no press.
     testWidgets('its header wears its violet alarm clock, and its plate '

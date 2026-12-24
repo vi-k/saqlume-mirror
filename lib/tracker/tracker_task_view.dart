@@ -3351,141 +3351,163 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       key: const ValueKey('tracker-task-drop'),
       onDrop: (paths) => unawaited(_dropped(paths)),
       child: LayoutBuilder(
-        builder: (context, constraints) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (archived != null)
-              _banner(context, words, grid, archived, lost: false),
-            ?unsent,
-            _heading(context, words, task, inks, tab),
-            ?_routineRuns(context, task, tab),
-            ?_offersAsked(),
-            Expanded(
-              key: const ValueKey('tracker-feed'),
-              child: TrackerFeed(
-                key: _feed,
-                task: task,
-                project: widget.project,
-                links: widget.links,
-                pictures: _sizes,
-                spot: widget.book.spot(_tab),
-                onSpot: (spot) => widget.book.keepSpot(_tab, spot),
-                opened: widget.book.opened(_tab),
-                onOpened: (key) =>
-                    setState(() => widget.book.toggleOpened(_tab, key)),
-                numbers: switch (widget.book.list(widget.project)) {
-                  final list? => trackerKnownNumbers(
-                    list,
-                    widget.book.archive(widget.project),
-                  ).links,
-                  null => null,
-                },
-                onOpenFile: widget.onOpenFile,
-                onOpenTask: widget.onOpenTask,
-                onOpenChanges: switch (widget.links.taskChanges) {
-                  final open? when task.item.isTask => (at) => open(
-                    widget.project,
-                    task.item.number,
-                    at: at,
-                  ),
-                  _ => null,
-                },
-                onOpenComment: switch (widget.links.taskChanges) {
-                  final open? when task.item.isTask => (id) => open(
-                    widget.project,
-                    task.item.number,
-                    comment: id,
-                  ),
-                  _ => null,
-                },
-                onOpenRoutine: (key) => widget.links.trackerItem?.call(
-                  widget.project,
-                  TrackerRoutineKey(key),
-                ),
-                readOnly: readOnly,
-                // The owner decides an open offer under its card (task
-                // 167).
-                onDecideOffer: readOnly || !_writable
-                    ? null
-                    : (offer, decision) => unawaited(
-                        _decideOffer(task.item.number, offer, decision),
-                      ),
-                // A session's edit of a periodic task is decided under its
-                // card (task 334).
-                onDecideEdit: readOnly || !_writable
-                    ? null
-                    : (edit, decision) =>
-                          unawaited(_decideEdit(task, edit, decision)),
-                decidingOffers: {
-                  for (final (number, offer) in _decidingOffers)
-                    if (number == task.item.number) offer,
-                },
-                // «Accept» under the owner's words the tracker did not
-                // count, a task's in its epic's feed too (task 256).
-                // A session's question is answered under its card (task
-                // 267).
-                onAnswerQuestion: readOnly || !_writable
-                    ? null
-                    : (question, option, said) => unawaited(
-                        _answerQuestion(
-                          task.item.number,
-                          question,
-                          option,
-                          said,
-                        ),
-                      ),
-                answerTyped: (question) =>
-                    TrackerAnswerTyped.of(widget.book, _tab, question),
-                acceptNear: readOnly ? const {} : _acceptNears(task),
-                acceptingNear: _acceptingNear,
-                typedShown: _typedShown,
-                toSession: _toSession(task),
-                request: _requestShown(task),
-                requestEdits: _writable && !_requestLocked,
-                fileRows: task.files.isEmpty
-                    ? null
-                    : (columns) => _fileRows(words, task, grid, columns),
-                files: task.files.isEmpty
-                    ? null
-                    : (context) => _files(context, words, task, grid),
-                onReply: _startReply,
-                // The request is edited by its words as the file has
-                // them, its pictures' links among them: a change of it
-                // takes no pictures.
-                onEdit: (name, caption, pictures) =>
-                    name.entry == trackerRequestEntry
-                    ? _startEdit(
-                        name,
-                        _requestOf(_requestBodyOf(task)),
-                        const [],
-                        words.todoTrackerEditingRequest,
-                      )
-                    : _startEdit(
-                        name,
-                        caption,
-                        pictures,
-                        words.todoTrackerEditing,
-                      ),
-                onDelete: (name) => unawaited(_deleteEntry(name)),
-                onRemovePicture: (name, picture, pictures) =>
-                    unawaited(_removePicture(name, picture, pictures)),
-                stages: task.item.isRoutine
-                    ? null
-                    : _workflow?.cycleOf(task.item, type: _pressedType),
+        builder: (context, constraints) {
+          final feed = TrackerFeed(
+            key: _feed,
+            task: task,
+            project: widget.project,
+            links: widget.links,
+            pictures: _sizes,
+            spot: widget.book.spot(_tab),
+            onSpot: (spot) => widget.book.keepSpot(_tab, spot),
+            opened: widget.book.opened(_tab),
+            onOpened: (key) =>
+                setState(() => widget.book.toggleOpened(_tab, key)),
+            numbers: switch (widget.book.list(widget.project)) {
+              final list? => trackerKnownNumbers(
+                list,
+                widget.book.archive(widget.project),
+              ).links,
+              null => null,
+            },
+            onOpenFile: widget.onOpenFile,
+            onOpenTask: widget.onOpenTask,
+            onOpenChanges: switch (widget.links.taskChanges) {
+              final open? when task.item.isTask => (at) => open(
+                widget.project,
+                task.item.number,
+                at: at,
               ),
+              _ => null,
+            },
+            onOpenComment: switch (widget.links.taskChanges) {
+              final open? when task.item.isTask => (id) => open(
+                widget.project,
+                task.item.number,
+                comment: id,
+              ),
+              _ => null,
+            },
+            onOpenRoutine: (key) => widget.links.trackerItem?.call(
+              widget.project,
+              TrackerRoutineKey(key),
             ),
-            ?_stageLine(context, words, task, grid, inks),
-            if (!readOnly)
-              _commentField(
-                context,
-                words,
-                task,
-                grid,
-                inks,
-                tab: constraints.maxHeight,
+            readOnly: readOnly,
+            // The owner decides an open offer under its card (task
+            // 167).
+            onDecideOffer: readOnly || !_writable
+                ? null
+                : (offer, decision) => unawaited(
+                    _decideOffer(task.item.number, offer, decision),
+                  ),
+            // A session's edit of a periodic task is decided under its
+            // card (task 334).
+            onDecideEdit: readOnly || !_writable
+                ? null
+                : (edit, decision) =>
+                      unawaited(_decideEdit(task, edit, decision)),
+            decidingOffers: {
+              for (final (number, offer) in _decidingOffers)
+                if (number == task.item.number) offer,
+            },
+            // «Accept» under the owner's words the tracker did not
+            // count, a task's in its epic's feed too (task 256).
+            // A session's question is answered under its card (task
+            // 267).
+            onAnswerQuestion: readOnly || !_writable
+                ? null
+                : (question, option, said) => unawaited(
+                    _answerQuestion(task.item.number, question, option, said),
+                  ),
+            answerTyped: (question) =>
+                TrackerAnswerTyped.of(widget.book, _tab, question),
+            acceptNear: readOnly ? const {} : _acceptNears(task),
+            acceptingNear: _acceptingNear,
+            typedShown: _typedShown,
+            toSession: _toSession(task),
+            request: _requestShown(task),
+            requestEdits: _writable && !_requestLocked,
+            fileRows: task.files.isEmpty
+                ? null
+                : (columns) => _fileRows(words, task, grid, columns),
+            files: task.files.isEmpty
+                ? null
+                : (context) => _files(context, words, task, grid),
+            onReply: _startReply,
+            // The request is edited by its words as the file has
+            // them, its pictures' links among them: a change of it
+            // takes no pictures.
+            onEdit: (name, caption, pictures) =>
+                name.entry == trackerRequestEntry
+                ? _startEdit(
+                    name,
+                    _requestOf(_requestBodyOf(task)),
+                    const [],
+                    words.todoTrackerEditingRequest,
+                  )
+                : _startEdit(name, caption, pictures, words.todoTrackerEditing),
+            onDelete: (name) => unawaited(_deleteEntry(name)),
+            onRemovePicture: (name, picture, pictures) =>
+                unawaited(_removePicture(name, picture, pictures)),
+            stages: task.item.isRoutine
+                ? null
+                : _workflow?.cycleOf(task.item, type: _pressedType),
+          );
+          final routine = _routineRuns(context, task, tab);
+          // The tasks a routine's runs added give way to the feed: they
+          // take half the room under the runs at most, and a low window
+          // with a long comment keeps its feed (the review of task 439,
+          // round 1, finding 1).
+          final placed = switch (routine?.tasks) {
+            final tasks? => [
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, room) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: room.maxHeight / 2,
+                        ),
+                        child: tasks,
+                      ),
+                      ?_offersAsked(),
+                      Expanded(
+                        key: const ValueKey('tracker-feed'),
+                        child: feed,
+                      ),
+                    ],
+                  ),
+                ),
               ),
-          ],
-        ),
+            ],
+            null => [
+              ?_offersAsked(),
+              Expanded(key: const ValueKey('tracker-feed'), child: feed),
+            ],
+          };
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (archived != null)
+                _banner(context, words, grid, archived, lost: false),
+              ?unsent,
+              _heading(context, words, task, inks, tab),
+              ?routine?.runs,
+              ...placed,
+              ?_stageLine(context, words, task, grid, inks),
+              if (!readOnly)
+                _commentField(
+                  context,
+                  words,
+                  task,
+                  grid,
+                  inks,
+                  tab: constraints.maxHeight,
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -4406,8 +4428,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   }
 
   /// The runs of a periodic task over its feed ([TrackerRoutineRuns]), on
-  /// the heading's ground; none for any other item.
-  Widget? _routineRuns(BuildContext context, TrackerTask task, double tab) {
+  /// the heading's ground, and the tasks they added ([_routineTasks]),
+  /// which the tab places to give way to its feed; none for any other
+  /// item.
+  ({Widget runs, Widget? tasks})? _routineRuns(
+    BuildContext context,
+    TrackerTask task,
+    double tab,
+  ) {
     final routine = task.item.routine;
     if (routine == null) return null;
     final theme = Theme.of(context);
@@ -4444,15 +4472,22 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             },
     );
     final tasks = _routineTasks(task, paint, look, tab);
-    return Container(
-      color: panelGround(theme.brightness),
-      padding: HeldHeader.inset.copyWith(top: 4, bottom: 6),
-      child: tasks == null
-          ? runs
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [runs, const SizedBox(height: 6), tasks],
+    final ground = panelGround(theme.brightness);
+    return (
+      runs: Container(
+        color: ground,
+        padding: HeldHeader.inset.copyWith(
+          top: 4,
+          bottom: tasks == null ? 6 : 0,
+        ),
+        child: runs,
+      ),
+      tasks: tasks == null
+          ? null
+          : Container(
+              color: ground,
+              padding: HeldHeader.inset.copyWith(top: 6, bottom: 6),
+              child: tasks,
             ),
     );
   }
@@ -4488,14 +4523,23 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     String? ran(TrackerItem item) {
       final made = DateTime.tryParse(item.created ?? '');
       if (made == null) return null;
-      final run = task.runs
-          .where(
-            (run) =>
-                !made.isBefore(run.started) &&
-                !made.isAfter(run.ended.add(const Duration(minutes: 1))),
-          )
-          .lastOrNull;
-      return formatTimeNear(words, run?.started ?? made, now: now);
+      // The run going on, whose start the routine holds, when it was made
+      // since; else an ended one, never a run missed, whose line ends when
+      // the run catching up begins (the review of task 439, round 1,
+      // finding 2).
+      final going = task.item.routine?.runStarted;
+      final run = going != null && !made.isBefore(going)
+          ? going
+          : task.runs
+                .where(
+                  (run) =>
+                      run.outcome != RoutineOutcome.missed &&
+                      !made.isBefore(run.started) &&
+                      !made.isAfter(run.ended.add(const Duration(minutes: 1))),
+                )
+                .lastOrNull
+                ?.started;
+      return formatTimeNear(words, run ?? made, now: now);
     }
 
     ClosedTask closedOf(TrackerItem item) {
@@ -4544,24 +4588,26 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           style: style.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 2),
-        _scrolling(
-          _routineTasksScroll,
-          math.min(
-            lineHeight * _routineTaskLines,
-            _quarterOf(TrackerGrid.of(ConsoleFont.of(context)), tab),
-          ),
-          Wrap(
-            spacing: HeldHeader.gap,
-            runSpacing: HeldHeader.gap,
-            children: [
-              for (final each in closed)
-                HeldClosedChip(
-                  each,
-                  tint: look.colour,
-                  chipKey: ValueKey('tracker-archived-task-${each.number}'),
-                ),
-              for (final keyed in open) HeldLinePlate(keyed, on: paint),
-            ],
+        Flexible(
+          child: _scrolling(
+            _routineTasksScroll,
+            math.min(
+              lineHeight * _routineTaskLines,
+              _quarterOf(TrackerGrid.of(ConsoleFont.of(context)), tab),
+            ),
+            Wrap(
+              spacing: HeldHeader.gap,
+              runSpacing: HeldHeader.gap,
+              children: [
+                for (final each in closed)
+                  HeldClosedChip(
+                    each,
+                    tint: look.colour,
+                    chipKey: ValueKey('tracker-archived-task-${each.number}'),
+                  ),
+                for (final keyed in open) HeldLinePlate(keyed, on: paint),
+              ],
+            ),
           ),
         ),
       ],
