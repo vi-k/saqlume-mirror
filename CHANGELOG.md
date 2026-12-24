@@ -142,7 +142,8 @@ and this project uses
   a run. The cores of a Gradle or Kotlin daemon left from an earlier build
   count as the cores of the command it works for. A heavy run of a session that
   went past the queue stands there under **outside the queue** with its reason,
-  and the session is told once.
+  and the session is told once. It is judged by the cores it asks for, so one
+  that a busy Mac leaves a core or two is noticed too.
 - **Runs for when you're away.** A routine with **Only when you're away from
   the Mac** ticked waits until you leave: the screen is locked, the lid is
   closed with no external display, or there has been no input for the Mac's own
@@ -613,6 +614,13 @@ and this project uses
 
 ### Changed
 
+- **A busy device's answer names the others.** A session that finds its
+  simulator, emulator or phone taken is told which others of the same kind run,
+  which are free, and who has the rest. One that takes a second device is
+  reminded of the first and asked to give it back if nothing runs on it, and
+  one that names a shut down simulator or emulator is told to start it, not
+  that there is no such phone. Sessions are also told to create no simulator or
+  emulator without your word.
 - **Wide tables keep their words whole.** In the Conversation, a task's feed
   and Markdown files a table's columns no longer shrink to scraps of words, in
   any language: a path or a name made of parts is cut after its signs when room
@@ -1025,6 +1033,11 @@ and this project uses
 
 ### Fixed
 
+- **The queue for a phone survives a restart of saqlume.** Each restart, an
+  update's included, emptied the queues for the phones, emulators and
+  simulators without a word to the sessions in them, and a phone could then go
+  to whoever asked first. The places are now kept with the lease: the same
+  sessions in the same order, and none has to ask again.
 - **A Telegram alert waits out a lost network.** With no network for about a
   minute saqlume gave up on the alert and nobody ever saw it. It now waits,
   however long that takes, and goes out once Telegram answers; the same while

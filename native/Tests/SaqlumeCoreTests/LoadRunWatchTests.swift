@@ -227,6 +227,25 @@ final class LoadRunWatchTests: XCTestCase {
         XCTAssertNil(watch(machine, for: 400).noticed)
     }
 
+    /// The same light command on every machine: on a small one its three
+    /// cores are over a place's share, and it is still one test.
+    func testALightCommandIsNotNoticedOnABusySmallMachine() {
+        for ncpu in [2, 4, 6, 8, 10] {
+            var machine = claudeRun(cores: 0.7, ncpu: ncpu)
+            machine.waits = { pid, _ in pid == 111 ? 2.3 : 0 }
+            XCTAssertNil(watch(machine, for: 400).noticed, "\(ncpu)")
+        }
+    }
+
+    /// A full suite, a job a core, is noticed on a busy small machine.
+    func testAStarvedSuiteIsNoticedOnASmallMachine() {
+        for ncpu in [4, 6, 8] {
+            var machine = claudeRun(cores: 1, ncpu: ncpu)
+            machine.waits = { pid, _ in pid == 111 ? Double(ncpu) - 1 : 0 }
+            XCTAssertEqual(watch(machine, for: 130).noticed, 120, "\(ncpu)")
+        }
+    }
+
     /// One thread starved for minutes would take one core, no more.
     func testOneStarvedThreadIsNeverHeavy() {
         for ncpu in [2, 4, 14] {

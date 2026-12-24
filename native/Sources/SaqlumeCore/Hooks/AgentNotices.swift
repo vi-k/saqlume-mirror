@@ -298,16 +298,20 @@ enum AgentNotices {
         }
     }
 
-    /// A phone waited for is the session's.
+    /// A phone waited for is the session's. What else the session holds is not
+    /// named: the window finds the note in the box by its whole text, made
+    /// again from the lease, so nothing in it may change while it lies there.
     static func grant(device: String, until: String, in language: AppLanguage.Resolved) -> String {
         switch language {
         case .en:
             "Saqlume: the phone \(device) you waited for is yours until \(until). "
-                + "Call take_device for it to keep it; otherwise it goes to the next in line."
+                + "Call take_device for it to keep it; otherwise it goes to the next in line. "
+                + "If you hold another device and run nothing on it now, call drop_device for that one."
         case .ru:
             "Saqlume: телефон \(device), которого ты ждал, твой до \(until). "
                 + "Чтобы оставить его за собой, вызови для него take_device; иначе он перейдёт "
-                + "следующему в очереди."
+                + "следующему в очереди. Если держишь другое устройство и сейчас на нём ничего "
+                + "не идёт, отпусти его: drop_device."
         }
     }
 

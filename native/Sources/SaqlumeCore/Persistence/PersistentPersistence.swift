@@ -53,11 +53,12 @@ protocol PersistentPersistenceBackend: AnyObject, Sendable {
     /// The row of that phone, taken out by a press of the owner's. Nothing else
     /// ever prunes this table.
     func forgetIosDevice(_ udid: String) async throws
-    /// Every phone lease on file. See `017_device_leases.sql`.
-    func deviceLeases() async throws -> [DeviceLease]
-    /// The lease of that phone, replacing whatever was on file for it.
-    func saveDeviceLease(_ lease: DeviceLease) async throws
-    func deleteDeviceLease(device: String) async throws
+    /// Every phone's lease and queue on file. See `017_device_leases.sql`
+    /// and `027_device_lease_queue.sql`.
+    func deviceLeaseRecords() async throws -> [DeviceLeaseRecord]
+    /// The lease and the queue of that phone, replacing whatever was on file
+    /// for it; an empty record leaves nothing.
+    func writeDeviceLeaseRecord(_ record: DeviceLeaseRecord) async throws
     /// The lease journal, newest first. See `018_device_lease_journal.sql`.
     func deviceLeaseJournal() async throws -> [DeviceLeaseJournalRecord]
     func appendDeviceLeaseJournal(_ records: [DeviceLeaseJournalRecord]) async throws
@@ -91,15 +92,11 @@ protocol PersistentPersistenceBackend: AnyObject, Sendable {
 extension PersistentPersistenceBackend {
     // Refused rather than answered with nothing, for the reason given below:
     // a backend that cannot keep a lease must not look like one that kept it.
-    func deviceLeases() async throws -> [DeviceLease] {
+    func deviceLeaseRecords() async throws -> [DeviceLeaseRecord] {
         throw DeviceLeasePersistenceError.unsupported
     }
 
-    func saveDeviceLease(_: DeviceLease) async throws {
-        throw DeviceLeasePersistenceError.unsupported
-    }
-
-    func deleteDeviceLease(device _: String) async throws {
+    func writeDeviceLeaseRecord(_: DeviceLeaseRecord) async throws {
         throw DeviceLeasePersistenceError.unsupported
     }
 
@@ -435,16 +432,12 @@ final class PersistentPersistence: PersistentPersistenceBackend, Sendable {
         try await iosNames.forget(udid: udid)
     }
 
-    func deviceLeases() async throws -> [DeviceLease] {
-        try await deviceLeaseStore.all()
+    func deviceLeaseRecords() async throws -> [DeviceLeaseRecord] {
+        try await deviceLeaseStore.records()
     }
 
-    func saveDeviceLease(_ lease: DeviceLease) async throws {
-        try await deviceLeaseStore.save(lease)
-    }
-
-    func deleteDeviceLease(device: String) async throws {
-        try await deviceLeaseStore.delete(device: device)
+    func writeDeviceLeaseRecord(_ record: DeviceLeaseRecord) async throws {
+        try await deviceLeaseStore.write(record)
     }
 
     func deviceLeaseJournal() async throws -> [DeviceLeaseJournalRecord] {

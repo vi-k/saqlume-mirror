@@ -280,6 +280,20 @@ final class AgentLanguageTests: XCTestCase {
         }
     }
 
+    /// A session whose turn came is asked to give back another device it does
+    /// not use, in words that never change: the window looks the note up in
+    /// the box by its whole text (task 472).
+    func testTheGrantAsksForAnIdleDeviceBack() {
+        for (language, asked) in [
+            (AppLanguage.Resolved.en, "If you hold another device and run nothing on it now"),
+            (.ru, "Если держишь другое устройство и сейчас на нём ничего не идёт"),
+        ] {
+            let notice = AgentNotices.grant(device: "R5CX", until: "14:00", in: language)
+            XCTAssertTrue(notice.contains(asked), notice)
+            XCTAssertTrue(notice.contains("drop_device"), notice)
+        }
+    }
+
     /// Every refusal of the guard in both languages, the command quoted
     /// first and the phone named as the helper lists it.
     func testEveryGuardRefusalHasBothLanguages() {

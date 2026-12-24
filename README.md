@@ -1810,9 +1810,15 @@ Three MCP tools work it, for every session, saqlume's or not:
   in the queue. The place stays until the phone comes to the session, the
   session ends or gives the place up with `drop_device`, however long the
   leases ahead of it run. Taking a phone you hold extends the lease, unless
-  another session waits for it: then the lease keeps its end. `device` can be
-  left out when exactly one phone is connected; a phone is known by whatever
-  name adb or Xcode gives it.
+  another session waits for it: then the lease keeps its end. When someone else
+  has the phone, the answer lists the other running devices of its kind in
+  `others` (simulators for a simulator, emulators for an emulator), each free
+  or with its holder and how many wait for it. A session that holds something
+  else already is told so in `you_hold` and asked to give back what it does not
+  use. A simulator or an emulator that is shut down has to be started before it
+  can be leased, and the answer says so. `device` can be left out when exactly
+  one phone is connected; a phone is known by whatever name adb or Xcode gives
+  it.
 - `drop_device` gives the phone back. Given a phone the session waits for
   rather than holds, it takes the session's place in the queue instead
   (`unqueued`). An agent never ends another session's lease.
@@ -1827,14 +1833,17 @@ the first five minutes after saqlume starts do not count. A session that goes
 on under another id keeps its phones: Claude Code after `/clear` or `/resume`,
 and a Codex window after `/new` or `/resume`, from the moment Codex names the
 new thread. A Codex conversation left while its turn runs keeps its phones and
-its tasks itself, in a row of its own, and the window's new one gets neither.
-A Codex started with a server of its own (`--no-daemon`) hands nothing on: its
+its tasks itself, in a row of its own, and the window's new one gets neither. A
+Codex started with a server of its own (`--no-daemon`) hands nothing on: its
 old thread's phones go five minutes later. A lease survives a restart of
-saqlume and of the Mac; the queue does not survive a restart of saqlume. If a
-lease could not be written down, the answer still says what was done and
-carries `saved: false`: the lease holds until saqlume restarts. When the Mac
-sleeps past the end of a lease, the phone goes to the first in the queue who
-was waiting when the lease ended, as if the Mac had been awake.
+saqlume and of the Mac. The queue survives a restart of saqlume: the sessions
+that still run keep their places and their order and need not ask again. For
+the first five minutes a phone that comes free may wait for the first in the
+queue, until saqlume has found that session. If a lease or a place in the queue
+could not be written down, the answer still says what was done and carries
+`saved: false`: it holds until saqlume restarts. When the Mac sleeps past the
+end of a lease, the phone goes to the first in the queue who was waiting when
+the lease ended, as if the Mac had been awake.
 
 A running Android emulator is leased the same way. It is named by its port,
 `emulator-5554`, or by its AVD name, `Pixel_4`, and the lease is kept under the

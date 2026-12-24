@@ -33,9 +33,14 @@
 (*    нитях окна Codex после /new, которые цикл видит разом, и о паре,     *)
 (*    которую цикл переносит (goingOn). Модель сводит оба случая к moves;  *)
 (*  - память о сменах бесед (ClaudeRowConversations) лежит в SQLite        *)
-(*    (claude_row_conversations) и переживает перезапуск хелпера; очередь  *)
-(*    и передачи живут в памяти и пропадают; аренды берутся из SQLite      *)
-(*    вместе с признаком заявки;                                           *)
+(*    (claude_row_conversations) и переживает перезапуск хелпера; аренды   *)
+(*    с признаком заявки и очереди берутся из SQLite (очереди — задача     *)
+(*    467); передачи живут в памяти и пропадают;                           *)
+(*  - ждущий, поднятый из SQLite, не найден (unfound), пока цикл обхода не *)
+(*    увидит его живым: место стоит, а свободный телефон ждёт первого      *)
+(*    в очереди до goneGrace от старта. В коде ждущего с известным         *)
+(*    процессом первый же обход судит по таблице процессов, и мёртвый      *)
+(*    уходит сразу; модель ждёт любого: допускает больше, чем код;         *)
 (*  - умершего держателя замечает цикл обхода (Notice): с этого шага у его *)
 (*    аренд отсчёт gone, и на нуле settle отпускает их, если он всё ещё    *)
 (*    мёртв. В коде цикл начинает отсчёт не раньше goneGrace после старта  *)
@@ -110,6 +115,9 @@ VARIABLES
     queue,      \* книга: телефон -> очередь ждущих (в памяти)
     handover,   \* книга: телефон -> начатая передача или None (в памяти)
     store,      \* таблица device_leases в SQLite
+    places,     \* таблица device_lease_queue в SQLite: телефон -> очередь
+    unfound,    \* id ждущего, поднятого из SQLite -> сколько ещё ждать, что
+                \* цикл его найдёт, или None (в памяти)
     idx,        \* процесс -> номер его текущего id в IdsOf[p]
     alive,      \* процесс -> жив ли
     moves,      \* замеченные хуком, но ещё не перенесённые смены id: <<p, i>>
@@ -120,7 +128,7 @@ VARIABLES
     quit        \* вспомогательная: место, которое сессия сняла сама этим
                 \* шагом (drop_device), <<h, d>>, или None
 
-vars == <<lease, queue, handover, store, idx, alive, moves, watch, gone, call, renamed, quit>>
+vars == <<lease, queue, handover, store, places, unfound, idx, alive, moves, watch, gone, call, renamed, quit>>
 
 Cur(p) == IdsOf[p][idx[p]]
 
@@ -178,6 +186,11 @@ GoneDue(l, g) == l.holder # Owner /\ g[l.holder] = 0 /\ ~IsLive(l.holder)
 \* держатель пропал. Пока так, ожидание очереди не идёт.
 Overdue(d) == lease[d] # None /\ (lease[d].left = 0 \/ GoneDue(lease[d], gone))
 
+\* Свободный телефон с очередью ждёт первого, кого после перезапуска ещё
+\* не нашли (awaited): иначе settle его уже отдал бы. Аренды, которая держала
+\* бы места, у него нет, и терпение ждущих не идёт, сколько бы ни спал Mac.
+Awaited(d) == lease[d] = None /\ queue[d] # << >>
+
 ---------------------------------------------------------------------------
 (* Правила книги: чистые функции от книги, как в DeviceLeaseBook.          *)
 
@@ -188,9 +201,15 @@ DropExpired(b, g, d) ==
     THEN Seen("DropExpired: its holder gone", [b EXCEPT !.lease[d] = None])
     ELSE Seen("DropExpired: in force or none", b)
 
+\* Ждущего h не нашли с перезапуска, и время на это не вышло. Отсчёт
+\* на нуле — уже не ждём: settle его снимет.
+MayCome(h) == unfound[h] # None /\ unfound[h] > 0
+
+\* stands: ждущий на месте или ещё может найтись.
+Stands(w) == w.left > 0 /\ (IsLive(w.holder) \/ MayCome(w.holder))
+
 \* pruneQueue: выбывают мёртвые и те, чьё ожидание вышло.
-Prune(b, d) ==
-    [b EXCEPT !.queue[d] = SelectSeq(@, LAMBDA w : w.left > 0 /\ IsLive(w.holder))]
+Prune(b, d) == [b EXCEPT !.queue[d] = SelectSeq(@, Stands)]
 
 RemoveWaiter(b, h, d) ==
     [b EXCEPT !.queue[d] = SelectSeq(@, LAMBDA w : w.holder # h)]
@@ -287,9 +306,12 @@ HandOver(b, d, target) ==
 
 \* settle для одного телефона: снять истёкшее и аренду пропавшего
 \* держателя, завершить передачу, отдать свободный телефон первому живому
-\* ждущему на Claim. Телефоны независимы, а живость в пределах шага
+\* ждущему на Claim. Первого, кого после перезапуска ещё не нашли (u),
+\* телефон ждёт. Телефоны независимы, а живость в пределах шага
 \* не меняется, так что порядок обхода не важен.
-SettleDev(l0, q0, h0, g) ==
+Waited(u, h) == u[h] # None /\ u[h] > 0
+
+SettleDev(l0, q0, h0, g, u) ==
     LET l1 == IF l0 # None /\ l0.left = 0
               THEN Seen("Settle: expired", None)
               ELSE IF l0 # None /\ GoneDue(l0, g)
@@ -302,16 +324,18 @@ SettleDev(l0, q0, h0, g) ==
         h2 == IF h0 # None /\ l1 = None
               THEN Seen("Settle: handover ended", None)
               ELSE Seen("Settle: handover stands or none", h0)
-        q1 == SelectSeq(q0, LAMBDA w : w.left > 0 /\ IsLive(w.holder))
-    IN IF l2 = None /\ q1 # << >>
+        q1 == SelectSeq(q0, LAMBDA w : w.left > 0 /\ (IsLive(w.holder) \/ Waited(u, w.holder)))
+    IN IF l2 = None /\ q1 # << >> /\ Waited(u, Head(q1).holder)
+       THEN Seen("Settle: waits for one not found yet", [l |-> l2, q |-> q1, h |-> h2])
+       ELSE IF l2 = None /\ q1 # << >>
        THEN Seen("Settle: claimed by the first waiter",
                  [l |-> [holder |-> Head(q1).holder, left |-> Claim, claim |-> TRUE],
                   q |-> SelectSeq(q1, LAMBDA w : w.holder # Head(q1).holder),
                   h |-> h2])
        ELSE Seen("Settle: nobody to claim", [l |-> l2, q |-> q1, h |-> h2])
 
-Settle(b, g) ==
-    LET r == [d \in Devices |-> SettleDev(b.lease[d], b.queue[d], b.handover[d], g)]
+Settle(b, g, u) ==
+    LET r == [d \in Devices |-> SettleDev(b.lease[d], b.queue[d], b.handover[d], g, u)]
     IN [lease    |-> [d \in Devices |-> r[d].l],
         queue    |-> [d \in Devices |-> r[d].q],
         handover |-> [d \in Devices |-> r[d].h]]
@@ -353,15 +377,16 @@ Rename(b, old, new) ==
 ---------------------------------------------------------------------------
 (* Стол: каждый вызов — операция, settle и запись разницы в SQLite.        *)
 
-\* commit: пишет аренды, которые изменились в этом вызове, и те, чья
-\* прошлая запись не дошла (unwritten): каждый вызов дописывает всё, чем
-\* SQLite отстал от книги.
-Commit(after) ==
-    LET changed == {d \in Devices : after[d] # store[d]}
-    IN IF WritesMayFail
-       THEN \E S \in SUBSET changed :
-                store' = [d \in Devices |-> IF d \in S THEN after[d] ELSE store[d]]
-       ELSE store' = [d \in Devices |-> IF d \in changed THEN after[d] ELSE store[d]]
+\* commit: пишет телефоны, чья аренда или очередь изменилась в этом вызове,
+\* и те, чья прошлая запись не дошла (unwritten): каждый вызов дописывает
+\* всё, чем SQLite отстал от книги. Аренда и очередь телефона идут одной
+\* транзакцией: доходят обе или ни одна.
+Commit(l, q) ==
+    LET changed == {d \in Devices : l[d] # store[d] \/ q[d] # places[d]}
+        Written(S) ==
+            /\ store' = [d \in Devices |-> IF d \in S THEN l[d] ELSE store[d]]
+            /\ places' = [d \in Devices |-> IF d \in S THEN q[d] ELSE places[d]]
+    IN IF WritesMayFail THEN \E S \in SUBSET changed : Written(S) ELSE Written(changed)
 
 \* Отсчёт пропавших — только у тех, кто что-то держит.
 Holding(l, h) == \E d \in Devices : l[d] # None /\ l[d].holder = h
@@ -370,8 +395,8 @@ Holding(l, h) == \E d \in Devices : l[d] # None /\ l[d].holder = h
 \* и заявки на телефон после неё (задача 46 трекера, 2026-12-01). Новая аренда, начатая при очереди (заявка, отданная
 \* первому, её первый take, рука владельца), продлевает места оставшихся.
 \* Истёкшая аренда мест не держит: settle её уже снял.
-\* Очереди без аренды в силе после Settle не бывает (покрытие этой ветки
-\* не достигает): живому ждущему телефон уже выдан, мёртвых сняли. Пустая
+\* Очередь без аренды в силе после Settle бывает только у телефона, который
+\* ждёт ненайденного (Waited): её места продлевает сам перезапуск. Пустая
 \* очередь остаётся <<>>: отображение по пустому DOMAIN TLC печатает << >>,
 \* и записанные контрпримеры lost_* разошлись бы с ним.
 HoldPlaces(l, q) ==
@@ -381,15 +406,23 @@ HoldPlaces(l, q) ==
     ELSE q
 KeptGone(l, g) == [h \in SessionHolders |-> IF Holding(l, h) THEN g[h] ELSE None]
 
-DeskWith(b, g) ==
-    LET s == Settle(b, g) IN
+\* Не найденным числится только ждущий; кого цикл нашёл или чей отсчёт
+\* вышел, тот судится как все.
+KeptUnfound(q, u) ==
+    [h \in SessionHolders |->
+        IF Waited(u, h) /\ \E d \in Devices : h \in Waiters(q[d]) THEN u[h] ELSE None]
+
+DeskWith(b, g, u) ==
+    LET s == Settle(b, g, u)
+        q == [d \in Devices |-> HoldPlaces(s.lease[d], s.queue[d])] IN
     /\ lease' = s.lease
-    /\ queue' = [d \in Devices |-> HoldPlaces(s.lease[d], s.queue[d])]
+    /\ queue' = q
     /\ handover' = s.handover
     /\ gone' = KeptGone(s.lease, g)
-    /\ Commit(s.lease)
+    /\ unfound' = KeptUnfound(q, u)
+    /\ Commit(s.lease, q)
 
-Desk(b) == DeskWith(b, gone)
+Desk(b) == DeskWith(b, gone, unfound)
 
 SessionTake(p, d, term, joins) ==
     /\ alive[p]
@@ -410,7 +443,8 @@ SessionAsk(p, d) ==
     /\ CallsInFlight
     /\ alive[p] /\ call[p] = None
     /\ call' = [call EXCEPT ![p] = [d |-> d, as |-> Me(p)]]
-    /\ UNCHANGED <<lease, queue, handover, store, idx, alive, moves, watch, gone, renamed>>
+    /\ UNCHANGED <<lease, queue, handover, store, places, unfound, idx, alive, moves, watch, gone,
+                   renamed>>
     /\ quit' = None
 
 \* Вызов, названный старым id до /clear, может приземлиться до переноса
@@ -454,7 +488,7 @@ OwnerHandOver(d, t) ==  \* hand_over_device_lease
 TimerDue ==
     \E d \in Devices :
         \/ Overdue(d)
-        \/ \E i \in DOMAIN queue[d] : queue[d][i].left = 0
+        \/ \E i \in DOMAIN queue[d] : queue[d][i].left = 0 \/ unfound[queue[d][i].holder] = 0
 
 \* Таймер стола просыпается к ближайшему сроку (nextDeadline) и делает settle.
 \* С TimerMayBeLate он может и опоздать: Tick его не ждёт. Без неё время
@@ -475,13 +509,19 @@ Noticed(b, g) ==
         ELSE IF g[h] = None THEN Seen("Notice: gone from now", GoneGrace)
         ELSE Seen("Notice: still gone", g[h])]
 
-NoticeDue == Noticed(Book, gone) # gone
+\* DeviceLeaseBook.look: цикл обхода смотрит, кто из поднятых ждущих жив.
+Looked(u) ==
+    [h \in SessionHolders |->
+        IF u[h] # None /\ IsLive(h) THEN Seen("Look: found", None)
+        ELSE Seen("Look: not found or not looked for", u[h])]
 
-\* Ход стола в цикле обхода (DeviceLeaseDesk.tick): notice и settle. Цикл
+NoticeDue == Noticed(Book, gone) # gone \/ Looked(unfound) # unfound
+
+\* Ход стола в цикле обхода (DeviceLeaseDesk.tick): look, notice и settle. Цикл
 \* идёт раз в несколько секунд, так что без TimerMayBeLate время мимо
 \* неувиденного пропавшего не идёт, как и мимо наступившего срока.
 Notice ==
-    /\ DeskWith(Book, Noticed(Book, gone))
+    /\ DeskWith(Book, Noticed(Book, gone), Looked(unfound))
     /\ UNCHANGED <<idx, alive, moves, watch, call, renamed>>
     /\ quit' = None
 
@@ -493,6 +533,9 @@ DecQ(q) == [i \in DOMAIN q |-> [q[i] EXCEPT !.left = IF @ > 0 THEN @ - 1 ELSE 0]
 DecN(n) == IF n = None THEN None ELSE IF n > 0 THEN n - 1 ELSE 0
 
 \* Очередь просроченного телефона не ждёт: её ожидание замерло (Overdue).
+\* Замерло оно и у телефона, который ждёт ненайденного (Awaited).
+Frozen(d) == Overdue(d) \/ Awaited(d)
+
 Tick ==
     \* Не \/: TLC перебрал бы его ветви дважды.
     /\ ~TimerMayBeLate => ~TimerDue /\ ~NoticeDue
@@ -500,9 +543,11 @@ Tick ==
        \/ \E d \in Devices : \E i \in DOMAIN queue[d] : queue[d][i].left > 0
     /\ lease' = [d \in Devices |-> DecL(lease[d])]
     /\ store' = [d \in Devices |-> DecL(store[d])]
+    /\ places' = [d \in Devices |-> IF Frozen(d) THEN places[d] ELSE DecQ(places[d])]
+    /\ unfound' = [h \in SessionHolders |-> DecN(unfound[h])]
     /\ handover' = [d \in Devices |-> DecL(handover[d])]
-    /\ queue' = [d \in Devices |-> IF Overdue(d) THEN queue[d] ELSE DecQ(queue[d])]
-    /\ watch' = {IF Overdue(r.d) THEN r
+    /\ queue' = [d \in Devices |-> IF Frozen(d) THEN queue[d] ELSE DecQ(queue[d])]
+    /\ watch' = {IF Frozen(r.d) THEN r
                  ELSE [r EXCEPT !.left = IF @ > 0 THEN @ - 1 ELSE 0] : r \in watch}
     /\ gone' = [h \in SessionHolders |-> DecN(gone[h])]
     /\ UNCHANGED <<idx, alive, moves, call, renamed>>
@@ -514,7 +559,7 @@ Die(p) ==
     /\ alive' = [alive EXCEPT ![p] = FALSE]
     /\ watch' = {r \in watch : r.p # p}
     /\ call' = [call EXCEPT ![p] = None]
-    /\ UNCHANGED <<lease, queue, handover, store, idx, moves, gone, renamed>>
+    /\ UNCHANGED <<lease, queue, handover, store, places, unfound, idx, moves, gone, renamed>>
     /\ quit' = None
 
 \* /clear или /resume: тот же процесс продолжает под следующим id. Хук сразу
@@ -532,7 +577,7 @@ Clear(p) ==
           {[p |-> p, d |-> d, h |-> Me(p),
             left |-> queue[d][IndexOf(queue[d], Me(p))].left] :
               d \in {e \in Devices : Me(p) \in Waiters(queue[e])}}
-    /\ UNCHANGED <<lease, queue, handover, store, alive, gone, call, renamed>>
+    /\ UNCHANGED <<lease, queue, handover, store, places, unfound, alive, gone, call, renamed>>
     /\ quit' = None
 
 \* Отсчёт пропавшего идёт за ним на новый id: это та же сессия, и пропала
@@ -544,6 +589,12 @@ CarryGone(g, old, new) ==
     ELSE Seen("Rekey: the countdown carried",
               [g EXCEPT ![new] = MinGone(g[old], @), ![old] = None])
 
+\* Ненайденный остаётся ненайденным и под новым id: место его, а цикл
+\* нового id ещё не видел.
+CarryUnfound(u, old, new) ==
+    IF u[old] = None THEN Seen("Rekey: nobody unfound to carry", u)
+    ELSE Seen("Rekey: one not found yet carried", [u EXCEPT ![new] = u[old], ![old] = None])
+
 \* DeviceLeaseDesk.rekey: ничего не изменилось — ни settle, ни записи.
 Rekey(m) ==
     /\ m \in moves
@@ -552,8 +603,9 @@ Rekey(m) ==
            b == Rename(Book, old, new)
        IN /\ IF b = Book
              THEN Seen("Rekey: nothing moved",
-                       UNCHANGED <<lease, queue, handover, store, gone>>)
-             ELSE Seen("Rekey: moved", DeskWith(b, CarryGone(gone, old, new)))
+                       UNCHANGED <<lease, queue, handover, store, places, unfound, gone>>)
+             ELSE Seen("Rekey: moved",
+                       DeskWith(b, CarryGone(gone, old, new), CarryUnfound(unfound, old, new)))
           /\ watch' = {r \in watch : r.h # old}
           /\ renamed' = {IF r[2] = old THEN <<r[1], new>> ELSE r : r \in renamed}
                          \cup {<<old, new>>}
@@ -561,23 +613,30 @@ Rekey(m) ==
     /\ UNCHANGED <<idx, alive, call>>
     /\ quit' = None
 
-\* Перезапуск хелпера: load() берёт аренды с заявками из SQLite, очередь,
-\* передачи и отсчёт пропавших начинаются пустыми. Память о сменах бесед
-\* читается из SQLite до первого цикла, так что незавершённые переносы
-\* (moves) остаются.
+\* Перезапуск хелпера: load() берёт из SQLite аренды с заявками и очереди;
+\* передачи и отсчёт пропавших начинаются пустыми. Ждущие ещё не найдены,
+\* и никому из них load() телефона не отдаёт. Место, срок которого вышел,
+\* стоит дальше (adopt): в коде — claim от старта, а claim дольше goneGrace,
+\* так что место переживает ожидание ненайденного; здесь это GoneGrace + 1.
+\* Память о сменах бесед читается из SQLite до первого цикла, так что
+\* незавершённые переносы (moves) остаются. Обещание месту (watch)
+\* перезапуск держит там, где SQLite не отстал.
 NoneGone == [h \in SessionHolders |-> None]
+
+Adopted(q) ==
+    [i \in DOMAIN q |-> [q[i] EXCEPT !.left = Max(@, Max(Claim, GoneGrace + 1))]]
 
 Restart ==
     /\ AllowRestart
-    /\ LET s == Settle([lease |-> store,
-                        queue |-> [d \in Devices |-> << >>],
-                        handover |-> [d \in Devices |-> None]], NoneGone)
-       IN /\ lease' = s.lease
-          /\ queue' = s.queue
-          /\ handover' = s.handover
-          /\ Commit(s.lease)
-    /\ watch' = {}
-    /\ gone' = NoneGone
+    /\ DeskWith([lease |-> store,
+                 queue |-> [d \in Devices |->
+                              IF places[d] = << >> THEN Seen("Restart: no queue", << >>)
+                              ELSE Seen("Restart: a queue taken up", Adopted(places[d]))],
+                 handover |-> [d \in Devices |-> None]],
+                NoneGone,
+                [h \in SessionHolders |->
+                    IF \E d \in Devices : h \in Waiters(places[d]) THEN GoneGrace ELSE None])
+    /\ watch' = {r \in watch : store[r.d] = lease[r.d] /\ places[r.d] = queue[r.d]}
     /\ call' = [p \in Procs |-> None]
     /\ renamed' = {}
     /\ UNCHANGED <<idx, alive, moves>>
@@ -590,6 +649,8 @@ Init ==
     /\ queue = [d \in Devices |-> << >>]
     /\ handover = [d \in Devices |-> None]
     /\ store = [d \in Devices |-> None]
+    /\ places = [d \in Devices |-> << >>]
+    /\ unfound = NoneGone
     /\ idx = [p \in Procs |-> 1]
     /\ alive = [p \in Procs |-> TRUE]
     /\ moves = {}
@@ -648,8 +709,10 @@ TypeOK ==
           /\ store[d] \in Lease \cup {None}
           /\ handover[d] \in Handover \cup {None}
           /\ \A i \in DOMAIN queue[d] : queue[d][i] \in Waiter
+          /\ \A i \in DOMAIN places[d] : places[d][i] \in Waiter
     /\ \A p \in Procs : idx[p] \in DOMAIN IdsOf[p]
     /\ \A h \in SessionHolders : gone[h] \in {None} \cup 0..GoneGrace
+    /\ \A h \in SessionHolders : unfound[h] \in {None} \cup 0..GoneGrace
     /\ \A p \in Procs : call[p] \in {None} \cup [d : Devices, as : SessionHolders]
     /\ renamed \subseteq SessionHolders \X SessionHolders
     /\ quit \in {None} \cup (SessionHolders \X Devices)
@@ -663,9 +726,12 @@ QueueDistinct ==
         i # j => Seen("QueueDistinct: two waiters",
                       queue[d][i].holder # queue[d][j].holder)
 
-\* Свободный телефон не простаивает, пока его ждёт живой.
+\* Свободный телефон не простаивает, пока его ждёт живой, — кроме телефона,
+\* первого в очереди к которому ещё не нашли после перезапуска. Отсчёт
+\* ненайденного на нуле снимает settle, так что здесь довольно # None.
 NoIdlePhoneWithLiveWaiter ==
-    \A d \in Devices : lease[d] = None =>
+    \A d \in Devices :
+        (lease[d] = None /\ (queue[d] = << >> \/ unfound[Head(queue[d]).holder] = None)) =>
         Seen("NoIdlePhoneWithLiveWaiter: a free phone",
              ~\E i \in DOMAIN queue[d] : queue[d][i].left > 0 /\ IsLive(queue[d][i].holder))
 
@@ -678,9 +744,10 @@ HandoverOnLease ==
              /\ lease[d].holder # Owner
              /\ lease[d].left <= handover[d].left)
 
-\* Без сбоев записи SQLite совпадает с книгой, заявки тоже.
+\* Без сбоев записи SQLite совпадает с книгой, заявки и очереди тоже.
 StoreMatchesBook ==
-    ~WritesMayFail => Seen("StoreMatchesBook: writes never fail", store = lease)
+    ~WritesMayFail =>
+        Seen("StoreMatchesBook: writes never fail", store = lease /\ places = queue)
 
 \* Аренду живого держателя правило пропавших не трогает: отсчёт идёт только
 \* у мёртвого, а settle проверяет живость ещё раз.
@@ -716,8 +783,8 @@ PlaceOutlastsTheLease ==
 \* шага: место старого id, ожидание которого не вышло, не пропадает ни на
 \* каком шаге, кроме того, что отдаёт ему телефон, и того, которым сессия
 \* сама ушла из очереди: drop_device новым id снимает место старого (Own).
-\* rekey, Die и Restart снимают запись из watch сами: на них обещание
-\* кончается. Инвариант «до rekey место на месте» не годится: место законно
+\* rekey и Die снимают запись из watch сами: на них обещание кончается,
+\* а Restart — только там, где SQLite отстал. Инвариант «до rekey место на месте» не годится: место законно
 \* становится арендой, а аренду законно снимает рука владельца.
 PlaceKeptStep ==
     [][\A r \in watch :
@@ -777,6 +844,18 @@ LosesNothing ==
 RestartGivesNothingBack == [][Restart => GivesNothingBack]_vars
 RestartLosesNothing == [][Restart => LosesNothing]_vars
 
+\* Перезапуск не трогает очередей: те же ждущие в том же порядке, кто бы
+\* из них ни умер, пока хелпера не было (задача 467). Мёртвого снимет цикл
+\* или конец ожидания ненайденных.
+HoldersOf(q) == [i \in DOMAIN q |-> q[i].holder]
+
+KeepsTheQueues ==
+    \A d \in Devices :
+        Seen("KeepsTheQueues: a queue before a restart",
+             HoldersOf(queue'[d]) = HoldersOf(queue[d]))
+
+RestartKeepsTheQueue == [][Restart => KeepsTheQueues]_vars
+
 \* Аренда живого процесса не остаётся под его старым id без переноса.
 NoStrandedLease ==
     \A d \in Devices, p \in Procs :
@@ -803,11 +882,18 @@ HandoverCompletes ==
 \* Истёкшая, но ещё не снятая аренда при живом ждущем не стоит вечно:
 \* телефон получает кто-то, или ждать становится некому. Посылка не
 \* «свободный телефон при живом ждущем»: такого состояния нет
-\* (NoIdlePhoneWithLiveWaiter), и свойство было бы пустым.
+\* (NoIdlePhoneWithLiveWaiter), и свойство было бы пустым. Телефон, который
+\* ждёт ненайденного после перезапуска, в следствии назван сам: перезапуски
+\* подряд начинают это ожидание заново, и мёртвый первый держал бы его
+\* сколько угодно.
+WaitsForUnfound(d) ==
+    lease[d] = None /\ queue[d] # << >> /\ unfound[Head(queue[d]).holder] # None
+
 ExpiredWithWaiter(d) == lease[d] # None /\ lease[d].left = 0 /\ LiveWaiting(d)
 
 ExpiredPhoneServes ==
-    \A d \in Devices : ExpiredWithWaiter(d) ~> (Held(d) \/ ~LiveWaiting(d))
+    \A d \in Devices :
+        ExpiredWithWaiter(d) ~> (Held(d) \/ ~LiveWaiting(d) \/ WaitsForUnfound(d))
 
 \* Живой ждущий у телефона в аренде рано или поздно получает телефон:
 \* держатель при живой очереди аренду не продлевает, а место не кончается раньше аренды (HoldPlaces), и той,

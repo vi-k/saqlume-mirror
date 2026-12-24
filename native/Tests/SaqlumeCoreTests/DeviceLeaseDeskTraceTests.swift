@@ -314,16 +314,20 @@ private final class FailingLeaseStore: DeviceLeaseStore, @unchecked Sendable {
 
     private func refuses(_ device: String) -> Bool { lock.withLock { failing.contains(device) } }
 
-    func all() async throws -> [DeviceLease] { try await inner.all() }
-
-    func save(_ lease: DeviceLease) async throws {
-        if refuses(lease.device) { throw Refused() }
-        try await inner.save(lease)
+    /// The leases alone: the traces were walked by a model whose restart lost
+    /// the queues, as the helper's did before task 467, and a desk begun on
+    /// such a store goes on as they do. The model has the queues stored since,
+    /// and its traces are to be walked anew once its runs are let again;
+    /// then the queues are read here too.
+    func records() async throws -> [DeviceLeaseRecord] {
+        try await inner.records().compactMap { record in
+            record.lease.map { DeviceLeaseRecord(device: record.device, lease: $0) }
+        }
     }
 
-    func delete(device: String) async throws {
-        if refuses(device) { throw Refused() }
-        try await inner.delete(device: device)
+    func write(_ record: DeviceLeaseRecord) async throws {
+        if refuses(record.device) { throw Refused() }
+        try await inner.write(record)
     }
 }
 

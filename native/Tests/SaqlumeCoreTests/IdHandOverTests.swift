@@ -101,7 +101,6 @@ final class IdHandOverTests: XCTestCase {
 
 /// A store with no leases: the cases hand ids on with nothing to move.
 private struct NoLeases: DeviceLeaseStore {
-    func all() async throws -> [DeviceLease] { [] }
-    func save(_ lease: DeviceLease) async throws {}
-    func delete(device: String) async throws {}
+    func records() async throws -> [DeviceLeaseRecord] { [] }
+    func write(_ record: DeviceLeaseRecord) async throws {}
 }

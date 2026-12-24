@@ -36,8 +36,9 @@ struct DeviceLeaseUnsaved<Outcome: Sendable>: Error {
 /// died goes within a cycle, and the timer no longer wakes for it; and the
 /// cycle says which holders are gone, whose phones go `goneGrace` later.
 ///
-/// The queue is not stored: after `load()` it is empty. A claim is, with its
-/// lease.
+/// A phone's queue is stored with its lease, and a claim is a lease: a restart
+/// takes nobody's place (task 467). What is not stored is the owner's request
+/// to let a phone go and the count of a holder gone.
 actor DeviceLeaseDesk {
     private let store: any DeviceLeaseStore
     private let clock: @Sendable () -> Date
@@ -78,7 +79,8 @@ actor DeviceLeaseDesk {
     /// has just started may not see every session yet, so nobody is counted
     /// gone (`DeviceLeaseBook.notice`) until `goneGrace` after it: the
     /// owner's word of 2026-11-28, «первые минуты после перезапуска helper
-    /// не в счёт».
+    /// не в счёт». A place read from the store stands as long for a session
+    /// not found yet (`DeviceLeaseBook.unfound`).
     private let startedAt: Date
     /// The id each process `rekey` renamed goes by now, and the ids it left,
     /// while it runs. A call names its caller two awaits before it reaches
@@ -128,8 +130,9 @@ actor DeviceLeaseDesk {
         changeContinuation?.finish()
     }
 
-    /// Reads the leases the last run left. Those that ran out meanwhile are
-    /// removed from the store at once; the queue starts empty.
+    /// Reads the leases and the queues the last run left. Leases that ran out
+    /// meanwhile are removed from the store at once. No phone is handed to a
+    /// waiter here: who of them runs, the cycle says (`tick`).
     ///
     /// A read that fails leaves the book as it is and `unread` set, and the
     /// desk works on: leasing does not wait on the store. Read again later,
@@ -142,9 +145,9 @@ actor DeviceLeaseDesk {
     /// read it again: the book is newer than any row.
     func load() async throws {
         guard decided != nil else { return }
-        let rows: [DeviceLease]
+        let rows: [DeviceLeaseRecord]
         do {
-            rows = try await store.all()
+            rows = try await store.records()
         } catch {
             unread = true
             throw error
@@ -153,34 +156,51 @@ actor DeviceLeaseDesk {
         // counts, and a load that ran meanwhile has laid the store over.
         guard let mine = decided else { return }
         let before = book
-        var read: [String: DeviceLease] = [:]
+        let now = clock()
+        var read: [String: DeviceLeaseRecord] = [:]
         for row in rows { read[row.device] = row }
         // The store holds what was just read for the phones nobody decided,
         // and what settle removes from those is measured against that.
-        var written = before.leases
+        var written = before.records
         for (device, row) in read where !mine.contains(device) {
             written[device] = row
-            let holder = current(row.holder, process: row.process)
-            book.adopt(holder == row.holder ? row : DeviceLease(
-                device: row.device, platform: row.platform, holder: holder,
-                until: row.until, apps: row.apps, takenAt: row.takenAt, claim: row.claim,
-                process: row.process))
+            book.adopt(
+                handedOn(row), now: now, unfoundUntil: startedAt.addingTimeInterval(DeviceLeaseBook.goneGrace))
         }
-        for device in mine where read[device] != book.leases[device] {
+        for device in mine where (read[device] ?? DeviceLeaseRecord(device: device)) != book.record(of: device) {
             unwritten.insert(device)
         }
         decided = nil
         unread = false
-        settle(now: clock())
+        settle(now: now)
         try await commit(from: before, written: written)
     }
 
-    /// The sampling cycle's turn at the desk: says which holders are gone,
-    /// once the helper has run for `goneGrace`, settles the book as the timer
-    /// would and writes again what failed to be written.
+    /// `row` with its holder and its waiters under the ids `rekey` handed them
+    /// on to while the store was unread.
+    private func handedOn(_ row: DeviceLeaseRecord) -> DeviceLeaseRecord {
+        var row = row
+        row.lease = row.lease.map {
+            DeviceLease(
+                device: $0.device, platform: $0.platform, holder: current($0.holder, process: $0.process),
+                until: $0.until, apps: $0.apps, takenAt: $0.takenAt, claim: $0.claim, process: $0.process)
+        }
+        row.queue = row.queue.map {
+            LeaseWaiter(
+                holder: current($0.holder, process: $0.process), until: $0.until, since: $0.since,
+                process: $0.process)
+        }
+        return row
+    }
+
+    /// The sampling cycle's turn at the desk: finds the waiters a start left
+    /// unfound, says which holders are gone, once the helper has run for
+    /// `goneGrace`, settles the book as the timer would and writes again what
+    /// failed to be written.
     func tick() async throws {
         let before = book
         let now = clock()
+        book.look(isLive: isLive)
         if now.timeIntervalSince(startedAt) >= DeviceLeaseBook.goneGrace {
             book.notice(now: now, isLive: isLive, running: isRunning)
         }
@@ -461,9 +481,9 @@ actor DeviceLeaseDesk {
         if !given.isEmpty { granted(given) }
     }
 
-    /// Writes the leases that differ from `written` (the book's before the
-    /// call, unless the store is known to hold something else) and those whose
-    /// last write failed, wakes the subscriber if the book changed and re-arms
+    /// Writes the phones whose lease or queue differs from `written` (the
+    /// book's before the call, unless the store is known to hold something
+    /// else) and those whose last write failed, wakes the subscriber if the book changed and re-arms
     /// the timer. The timer and the wake come first and survive a failed
     /// write, because the book has already changed.
     ///
@@ -482,11 +502,11 @@ actor DeviceLeaseDesk {
     /// `code_alarm.cfg`). Nil, for the cycle, the timer and the calls about
     /// many phones, throws any failure.
     private func commit(
-        from before: DeviceLeaseBook, written: [String: DeviceLease]? = nil,
+        from before: DeviceLeaseBook, written: [String: DeviceLeaseRecord]? = nil,
         own: String? = nil
     ) async throws {
-        let stored = written ?? before.leases
-        let after = book.leases
+        let stored = written ?? before.records
+        let after = book.records
         rearm()
         if book != before { changeContinuation?.yield() }
         let changed = Set(stored.keys).union(after.keys).filter { stored[$0] != after[$0] }
@@ -494,32 +514,19 @@ actor DeviceLeaseDesk {
         if let own { decided?.insert(own) }
         let devices = changed.union(unwritten).sorted()
         if devices.isEmpty { return }
-        let saves = devices.compactMap { after[$0] }
-        let deletes = devices.filter { after[$0] == nil }
+        let records = devices.map { after[$0] ?? DeviceLeaseRecord(device: $0) }
         let previous = writeTail
         let store = self.store
         let next = Task<Void, Error> { [weak self] in
             _ = await previous?.result
             var failure: (any Error)?
-            func failed(_ device: String, _ error: any Error) {
-                if own == nil || own == device { failure = failure ?? error }
-            }
-            for lease in saves {
+            for record in records {
                 do {
-                    try await store.save(lease)
-                    await self?.wrote(lease.device, failed: false)
+                    try await store.write(record)
+                    await self?.wrote(record.device, failed: false)
                 } catch {
-                    await self?.wrote(lease.device, failed: true)
-                    failed(lease.device, error)
-                }
-            }
-            for device in deletes {
-                do {
-                    try await store.delete(device: device)
-                    await self?.wrote(device, failed: false)
-                } catch {
-                    await self?.wrote(device, failed: true)
-                    failed(device, error)
+                    await self?.wrote(record.device, failed: true)
+                    if own == nil || own == record.device { failure = failure ?? error }
                 }
             }
             if let failure { throw failure }

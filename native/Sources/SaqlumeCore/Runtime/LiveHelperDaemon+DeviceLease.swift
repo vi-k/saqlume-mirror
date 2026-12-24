@@ -115,7 +115,7 @@ extension LiveHelperDaemon {
         let queue = try Self.leaseDuration(take.wait, longest: .infinity) != nil
         let (holder, process) = try await callerHolderAndProcess(context)
         let desk = try requireDeviceLeaseDesk()
-        let phone = try await phone(named: take.device, at: desk, for: holder)
+        let (phone, listing) = try await phone(named: take.device, at: desk, for: holder)
         let (outcome, stored) = try await saved {
             try await desk.take(phone, by: holder, process: process, for: term, apps: take.apps, queue: queue)
         }
@@ -124,7 +124,11 @@ extension LiveHelperDaemon {
         // another id of the same session that holds or waits for the phone.
         let caller = await desk.caller(holder, at: phone.key, process: process)
         let answer = await takeAnswer("device_take", outcome, device: phone.key, caller: caller, desk: desk)
-        return Self.marked(answer, saved: stored)
+        let hints = await takeHints(
+            outcome, phone: phone, listing: listing, caller: caller, process: process, desk: desk)
+        return Self.marked(
+            HelperRouteResponse(type: answer.type, payload: answer.payload.merging(hints) { said, _ in said }),
+            saved: stored)
     }
 
     func dropDevice(_ device: String?, context: RequestContext) async throws -> HelperRouteResponse {
@@ -215,7 +219,7 @@ extension LiveHelperDaemon {
     func setDeviceLease(_ device: String, context: RequestContext) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
         let desk = try requireDeviceLeaseDesk()
-        let phone = try await phone(named: device, at: desk, for: .owner)
+        let (phone, _) = try await phone(named: device, at: desk, for: .owner)
         let (outcome, stored) = try await saved {
             try await desk.take(phone, by: .owner, for: DeviceLeaseBook.defaultTerm, apps: nil, queue: false)
         }
@@ -244,7 +248,7 @@ extension LiveHelperDaemon {
     func seizeDeviceLease(_ device: String, context: RequestContext) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
         let desk = try requireDeviceLeaseDesk()
-        let phone = try await phone(named: device, at: desk, for: .owner)
+        let (phone, _) = try await phone(named: device, at: desk, for: .owner)
         let before = await desk.snapshot().leases.first { $0.device == phone.key }
         let (lease, stored) = try await saved { try await desk.seize(device: phone.key, platform: phone.platform) }
         var notice: [String: JSONValue] = [:]
@@ -1120,8 +1124,15 @@ extension LiveHelperDaemon {
     ///
     /// The answer is kept for the guard, which lists nothing itself.
     func leasablePhones() async throws -> [LeasablePhone] {
+        try await leaseListing().phones
+    }
+
+    /// `leasablePhones()`, with what a take says of the devices that do not
+    /// run (task 472).
+    private func leaseListing() async throws -> LeaseListing {
         let listing = deviceLeaseState.beginPhoneListing()
-        let android = Self.androidPhones(await adbFacts())
+        let facts = await adbFacts()
+        let android = Self.androidPhones(facts)
         let actions = dependencies.iosActions
         let attached = await Self.awayFromActor { (try? actions.devices()) ?? [] }
         let remembered = (try? await requireStore().persistence.rememberedIosDevices()) ?? []
@@ -1142,13 +1153,17 @@ extension LiveHelperDaemon {
         let leased = Set(await deviceLeaseDesk?.snapshot().leases.map(\.device) ?? [])
         // Beside the iPhones, so that a name an iPhone and a simulator share
         // names neither.
-        let ios = Self.namedByTitle(iPhones + Self.simulatorPhones(await simulators(), leased: leased))
+        let simulators = await self.simulators()
+        let ios = Self.namedByTitle(iPhones + Self.simulatorPhones(simulators, leased: leased))
         let phones = Self.naming(
             android + ios, identifiers: deviceLeaseState.coreDeviceIdentifiers,
             spellings: deviceLeaseState.coreDeviceSpellings
         )
         deviceLeaseState.set(phones: phones, at: dependencies.clock(), listing: listing)
-        return phones
+        return LeaseListing(
+            phones: phones, avds: Set(facts.avds),
+            idleSimulators: simulators.filter { !$0.booted && !leased.contains($0.udid) }
+        )
     }
 
     /// How old the last listing may grow while no lease or queue stands
@@ -1330,22 +1345,27 @@ extension LiveHelperDaemon {
 
     /// The phone a take means. A name the helper cannot place is still a
     /// phone when a lease is kept under it: the phone has left every list, and
-    /// its holder may extend or its waiters queue all the same.
+    /// its holder may extend or its waiters queue all the same. A simulator
+    /// or an emulator that does not run is refused with what to do first.
     private func phone(
         named name: String?, at desk: DeviceLeaseDesk, for holder: LeaseHolder
-    ) async throws -> LeasablePhone {
-        let phones = try await leasablePhones()
+    ) async throws -> (LeasablePhone, LeaseListing) {
+        let listing = try await leaseListing()
         do {
-            if let found = try await desk.resolve(name, among: phones, holder: holder) { return found }
+            if let found = try await desk.resolve(name, among: listing.phones, holder: holder) {
+                return (found, listing)
+            }
         } catch let DeviceChoiceError.whichDevice(candidates) {
             throw DeviceLeaseRefusal.whichDevice(candidates)
         }
         if let name, let lease = await desk.snapshot().leases.first(where: { $0.device == name }) {
-            return LeasablePhone(
+            let phone = LeasablePhone(
                 key: lease.device, platform: lease.platform, names: [lease.device],
                 title: nil, connected: false
             )
+            return (phone, listing)
         }
+        if let idle = name.flatMap(listing.idle(named:)) { throw DeviceLeaseRefusal.notRunning(idle) }
         throw DeviceLeaseRefusal.noSuchDevice
     }
 
@@ -1732,6 +1752,70 @@ extension LiveHelperDaemon {
         }
         return HelperRouteResponse(type: type, payload: payload)
     }
+
+    /// What a take tells a session beside its outcome (task 472), nothing
+    /// where there is nothing to tell:
+    ///
+    /// - `connected` false, when the phone is not within reach;
+    /// - `others`, when someone else has the phone: the running devices of its
+    ///   kind, each free or with its holder and how many wait for it. Whether
+    ///   one suits, saqlume cannot tell and does not say;
+    /// - `you_hold` and `note`, when the phone is the caller's: what else it
+    ///   holds, and a word to give back what it does not use.
+    private func takeHints(
+        _ outcome: TakeOutcome, phone: LeasablePhone, listing: LeaseListing,
+        caller: LeaseHolder, process: ProcessIdentity?, desk: DeviceLeaseDesk
+    ) async -> [String: JSONValue] {
+        let (leases, queues, _) = await desk.snapshot()
+        var hints: [String: JSONValue] = [:]
+        if !phone.connected { hints["connected"] = .bool(false) }
+        func entry(_ key: String, title: String?) -> [String: JSONValue] {
+            var entry: [String: JSONValue] = [
+                "device": .string(key), "waiting_count": .number(Double(queues[key]?.count ?? 0)),
+            ]
+            if let title { entry["title"] = .string(title) }
+            return entry
+        }
+        switch outcome {
+        case .taken, .extended, .kept:
+            let titles = Dictionary(
+                listing.phones.map { ($0.key, $0.title) }, uniquingKeysWith: { first, _ in first })
+            let mine = leases
+                .filter { $0.device != phone.key }
+                .filter { ours($0.holder, process: $0.process, caller, process: process) }
+                .sorted { $0.device < $1.device }
+            guard !mine.isEmpty else { break }
+            hints["you_hold"] = .array(mine.map { .object(entry($0.device, title: titles[$0.device] ?? nil)) })
+            hints["note"] = .string(Self.holdsMoreNote)
+        case .held, .queued:
+            let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
+            let held = Dictionary(leases.map { ($0.device, $0) }, uniquingKeysWith: { first, _ in first })
+            let kind = listing.kind(of: phone)
+            let others = listing.phones
+                .filter { $0.connected && $0.key != phone.key && listing.kind(of: $0) == kind }
+                .sorted { $0.key < $1.key }
+            guard !others.isEmpty else { break }
+            hints["others"] = .array(others.map { other in
+                var said = entry(other.key, title: other.title)
+                guard let lease = held[other.key] else {
+                    said["free"] = .bool(true)
+                    return .object(said)
+                }
+                said["until_local"] = .string(Self.leaseClock(lease.until))
+                if ours(lease.holder, process: lease.process, caller, process: process) {
+                    said["yours"] = .bool(true)
+                } else {
+                    said["holder"] = Self.wire(namer.view(lease.holder))
+                }
+                return .object(said)
+            })
+        }
+        return hints
+    }
+
+    /// Said beside `you_hold`.
+    static let holdsMoreNote = "You also hold the devices in you_hold. Call drop_device for each one nothing "
+        + "of yours runs on now: other sessions may need it. Take it again when you are ready to run."
 
     /// The hand-over of a lease as an agent reads it: `handover` with whom
     /// the phone goes to and when, or nothing while none is under way.
@@ -2137,8 +2221,9 @@ final class DeviceLeaseState: @unchecked Sendable {
     }
 }
 
-/// Why a lease route refused. Fixed sentences, apart from the list of phones
-/// in `which_device`, which holds only keys the helper read itself.
+/// Why a lease route refused. Fixed sentences, apart from the phones named in
+/// `which_device` and for a device that does not run: only keys the helper
+/// read itself.
 enum DeviceLeaseRefusal: Error, Equatable, Sendable {
     case notInASession
     /// The caller is in a session the helper sees, under no id yet.
@@ -2149,6 +2234,9 @@ enum DeviceLeaseRefusal: Error, Equatable, Sendable {
     case whichLease([String])
     case badDuration
     case noSuchDevice
+    /// The name is of a simulator or an emulator of this machine that does
+    /// not run. The code is `no_such_device` still: the window reads it.
+    case notRunning(IdleDevices)
     /// Saqlume watches no sessions, so it cannot tell whose a lease is.
     case monitoringOff
     /// A lease route of the owner's window, asked by someone else.
@@ -2162,7 +2250,7 @@ extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .sessionNotNamed: "session_not_named"
         case .whichDevice, .whichLease: "which_device"
         case .badDuration: "bad_duration"
-        case .noSuchDevice: "no_such_device"
+        case .noSuchDevice, .notRunning: "no_such_device"
         case .monitoringOff: "monitoring_off"
         case .ownerOnly: "owner_only"
         }
@@ -2185,6 +2273,14 @@ extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
             "A duration is a whole number with s, m or h, like 90m: above zero, and at most 24h for `for`."
         case .noSuchDevice:
             "saqlume knows no phone by that name. describe_devices lists the ones it knows."
+        case let .notRunning(.emulator(avd)):
+            "The emulator \(avd) is not running, or has not finished booting. Start it, wait until it "
+                + "has booted, then call take_device again."
+        case let .notRunning(.simulators(udids)) where udids.count == 1:
+            "The simulator \(udids[0]) is shut down. Boot it first, then call take_device again."
+        case let .notRunning(.simulators(udids)):
+            "Several simulators go by that name, all shut down: \(udids.joined(separator: ", ")). "
+                + "Boot one first, then call take_device with its UDID."
         case .monitoringOff:
             "Saqlume's monitoring is off; the owner can turn it on"
         case .ownerOnly:

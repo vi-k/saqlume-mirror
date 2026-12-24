@@ -9,8 +9,8 @@ import XCTest
 /// The model was retold from the code by hand and does not follow the code
 /// when it changes; this test does. A step is what the desk does: one call,
 /// then `settle` at the same moment. The timer is a bare `settle`, the
-/// cycle's turn `notice` and `settle`; a restart is a book built from the
-/// leases alone, as `DeviceLeaseDesk.load` builds it.
+/// cycle's turn `look`, `notice` and `settle`; a restart is a book that takes
+/// up the records of the last, as `DeviceLeaseDesk.load` builds it.
 /// The world around the book is the model's, a little wider: two phones, three
 /// processes going through `/clear` one at a time, a process that ended
 /// replaced by a new one, time in seconds and a timer that may be late, as
@@ -35,6 +35,8 @@ final class DeviceLeaseBookChainTests: XCTestCase {
         "rekey: the new id waits for the old id's phone",
         "rekey: the new id waits behind the old id's expired lease",
         "restart", "die", "clear",
+        "RestartKeepsTheQueue: a queue", "RestartKeepsTheQueue: a dead waiter",
+        "UnfoundIsWaitedFor: a free phone", "OnlyTheUnfoundStandDead: a dead waiter",
         "QueueDistinct: a queue of two",
         "NoIdlePhoneWithLiveWaiter: a lease ended with a queue",
         "HandoverOnLease: a handover",
@@ -140,7 +142,7 @@ private enum ChainStep: CustomStringConvertible {
 }
 
 /// A place of an old id that `/clear` left for `rekey` to move: the model's
-/// `watch`. `rekey`, the end of the process and a restart end the promise.
+/// `watch`. `rekey` and the end of the process end the promise.
 private struct WatchedPlace: Equatable {
     let process: Int
     let phone: String
@@ -170,6 +172,9 @@ private struct ChainWorld {
     var known = Array(repeating: 0, count: processes)
     var alive = Array(repeating: true, count: processes)
     var watch: [WatchedPlace] = []
+    /// When the helper last started; the first start has nothing to find.
+    var startedAt = Date.distantPast
+    var unfoundUntil: Date { startedAt.addingTimeInterval(DeviceLeaseBook.goneGrace) }
 
     var elapsed: TimeInterval { now.timeIntervalSince(Self.start) }
 
@@ -291,6 +296,7 @@ private struct ChainWorld {
         case .timer:
             return "settled" + settle(isLive, counts: &counts)
         case .notice:
+            book.look(isLive: isLive)
             book.notice(now: now, isLive: isLive)
             counts["notice", default: 0] += 1
             return "\(book.goneSince.count) gone" + settle(isLive, counts: &counts)
@@ -334,8 +340,10 @@ private struct ChainWorld {
             return moved
                 ? what + " moved" + settle(isLive, counts: &counts) : what + " nothing moved"
         case .restart:
-            book = DeviceLeaseBook(leases: Array(book.leases.values))
-            watch = []
+            let records = book.records
+            book = DeviceLeaseBook()
+            startedAt = now
+            for record in records.values { book.adopt(record, now: now, unfoundUntil: unfoundUntil) }
             counts["restart", default: 0] += 1
             return "restarted" + settle(isLive, counts: &counts)
         }
@@ -358,7 +366,37 @@ private struct ChainWorld {
             else { continue }
             counts["NoIdlePhoneWithLiveWaiter: a lease ended with a queue", default: 0] += 1
         }
+        if case .restart = step {
+            for (phone, queue) in before.book.queues {
+                counts["RestartKeepsTheQueue: a queue", default: 0] += 1
+                if queue.contains(where: { !live.contains($0.holder) }) {
+                    counts["RestartKeepsTheQueue: a dead waiter", default: 0] += 1
+                }
+                let kept = book.queues[phone] ?? []
+                if kept.map(\.holder) != queue.map(\.holder) || kept.map(\.since) != queue.map(\.since) {
+                    return "RestartKeepsTheQueue: the queue for \(phone) is not what it was"
+                }
+            }
+        }
+        switch step {
+        case .timer, .notice:
+            for (phone, queue) in book.queues {
+                guard let dead = queue.first(where: { !live.contains($0.holder) }) else { continue }
+                counts["OnlyTheUnfoundStandDead: a dead waiter", default: 0] += 1
+                if now >= unfoundUntil || !book.unfound.contains(LeaseParty(dead)) {
+                    return "OnlyTheUnfoundStandDead: \(Self.name(dead.holder)) waits for \(phone)"
+                }
+            }
+        default:
+            break
+        }
         for phone in Self.phones where book.leases[phone] == nil {
+            // A free phone waits for its first waiter to be found; the end of
+            // that wait comes with the settle after it.
+            if let first = book.queues[phone]?.first, book.unfound.contains(LeaseParty(first)) {
+                counts["UnfoundIsWaitedFor: a free phone", default: 0] += 1
+                continue
+            }
             if let waiter = book.queues[phone]?.first(where: {
                 $0.until > now && live.contains($0.holder)
             }) {
@@ -426,8 +464,8 @@ private struct ChainWorld {
                 let due = before.dueAt(lease, at: now)
                 guard due <= now,
                     let first = before.book.queues[phone]?.first(where: {
-                        $0.until > due && live.contains($0.holder)
-                    })
+                        $0.until > due && (live.contains($0.holder) || before.mayCome($0, at: now))
+                    }), !before.mayCome(first, at: now)
                 else { continue }
                 counts["OverdueServesTheWaiter: a waiter at an overdue phone", default: 0] += 1
                 if book.leases[phone]?.holder != first.holder {
@@ -533,6 +571,11 @@ private struct ChainWorld {
         guard let since = book.goneSince[lease.holder], !liveHolders.contains(lease.holder)
         else { return false }
         return since.addingTimeInterval(DeviceLeaseBook.goneGrace) <= date
+    }
+
+    /// Whether `waiter` was not found since the start and is waited for still.
+    func mayCome(_ waiter: LeaseWaiter, at date: Date) -> Bool {
+        date < unfoundUntil && book.unfound.contains(LeaseParty(waiter))
     }
 
     /// When `lease`'s phone came due for its queue, as the book has it: the

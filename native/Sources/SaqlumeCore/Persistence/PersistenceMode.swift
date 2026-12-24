@@ -90,9 +90,6 @@ actor BoundedMemoryPersistence {
     /// One row per iOS device, the same shape the database holds, and bounded
     /// the same way: by the number of phones the owner has.
     private var iosNames: [String: RememberedIosDevice] = [:]
-    /// One lease per phone, the same shape the database holds, bounded by the
-    /// number of phones.
-    private var deviceLeaseRows: [String: DeviceLease] = [:]
     /// The lease journal, newest first, pruned as the table is: by phone and
     /// by age, so no capacity applies.
     private var deviceLeaseJournalRows: [DeviceLeaseJournalRecord] = []
@@ -264,18 +261,6 @@ actor BoundedMemoryPersistence {
     /// itself an address, and the owner presses a place rather than a name.
     func forgetAdbAddress(_ address: String) {
         adbAddresses = adbAddresses.filter { $0.value.address != address }
-    }
-
-    func saveDeviceLease(_ lease: DeviceLease) {
-        deviceLeaseRows[lease.device] = lease
-    }
-
-    func deleteDeviceLease(_ device: String) {
-        deviceLeaseRows[device] = nil
-    }
-
-    func deviceLeases() -> [DeviceLease] {
-        deviceLeaseRows.values.sorted { ($0.takenAt, $0.device) < ($1.takenAt, $1.device) }
     }
 
     /// The table's order: by moment, and the last written first among records
@@ -1213,70 +1198,43 @@ actor PersistenceMode {
         }
     }
 
-    /// A lease taken while the database is unavailable lives in memory until
-    /// the mode promotes itself back; the helper's restart forgets it either
-    /// way, and a forgotten lease frees a phone rather than locking one.
-    func saveDeviceLease(_ lease: DeviceLease) async throws {
+    /// Leases and queues have no copy in the bounded memory: the desk's book is
+    /// one already. While the database is unavailable the write and the read
+    /// fail, so the caller is told `saved: false`, and the desk writes the
+    /// phone, or reads the store, again each cycle until the mode has promoted
+    /// itself back. A write the memory took in its place was called saved and
+    /// never reached the database, and an empty answer passed for a store
+    /// with no queues in it (the review of task 467).
+    func writeDeviceLeaseRecord(_ record: DeviceLeaseRecord) async throws {
+        try await withLeaseStore { try await $0.writeDeviceLeaseRecord(record) }
+    }
+
+    func deviceLeaseRecords() async throws -> [DeviceLeaseRecord] {
+        try await withLeaseStore { try await $0.deviceLeaseRecords() }
+    }
+
+    private func withLeaseStore<Answer: Sendable>(
+        _ ask: @Sendable (any PersistentPersistenceBackend) async throws -> Answer
+    ) async throws -> Answer {
         switch backend {
         case let .persistent(store):
             do {
-                try await store.saveDeviceLease(lease)
+                return try await ask(store)
             } catch {
-                let disposition = beginFailoverIfUnavailable(error, from: store)
-                guard disposition != .none else { throw error }
-                await memory.saveDeviceLease(lease)
-                startCleanupIfNeeded(disposition, store: store)
+                startCleanupIfNeeded(beginFailoverIfUnavailable(error, from: store), store: store)
+                throw error
             }
         case .boundedMemory:
-            await memory.saveDeviceLease(lease)
+            throw DeviceLeasePersistenceError.unavailable
         case let .installing(_, task):
             _ = await task.value
-            try await saveDeviceLease(lease)
+            return try await withLeaseStore(ask)
         }
     }
 
-    func deviceLeases() async throws -> [DeviceLease] {
-        switch backend {
-        case let .persistent(store):
-            do {
-                return try await store.deviceLeases()
-            } catch {
-                let disposition = beginFailoverIfUnavailable(error, from: store)
-                guard disposition != .none else { throw error }
-                startCleanupIfNeeded(disposition, store: store)
-                return await memory.deviceLeases()
-            }
-        case .boundedMemory:
-            return await memory.deviceLeases()
-        case let .installing(_, task):
-            _ = await task.value
-            return try await deviceLeases()
-        }
-    }
-
-    /// Dropped in both places, for the reason `forgetAdbAddress` gives.
-    func deleteDeviceLease(device: String) async throws {
-        await memory.deleteDeviceLease(device)
-        switch backend {
-        case let .persistent(store):
-            do {
-                try await store.deleteDeviceLease(device: device)
-            } catch {
-                let disposition = beginFailoverIfUnavailable(error, from: store)
-                guard disposition != .none else { throw error }
-                startCleanupIfNeeded(disposition, store: store)
-            }
-        case .boundedMemory:
-            return
-        case let .installing(_, task):
-            _ = await task.value
-            try await deleteDeviceLease(device: device)
-        }
-    }
-
-    /// A record written while the database is unavailable lives in memory, as
-    /// a lease does: the journal is a week of hints, and losing a failover's
-    /// worth of them to a restart costs less than replaying them.
+    /// A record written while the database is unavailable lives in memory: the
+    /// journal is a week of hints, and losing a failover's worth of them to a
+    /// restart costs less than replaying them.
     func appendDeviceLeaseJournal(_ records: [DeviceLeaseJournalRecord]) async throws {
         switch backend {
         case let .persistent(store):

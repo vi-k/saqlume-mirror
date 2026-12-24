@@ -71,7 +71,9 @@ struct RunMeter: Equatable, Sendable {
         for (identity, times) in current {
             if let before = members[identity] {
                 grown += times.total - before.total
-                waited += times.waiting - before.waiting
+                // Each by itself: on Linux a process whose threads ended
+                // says less than before, and that is no other's.
+                waited += max(0, times.waiting - before.waiting)
             } else if let lastLook, Self.started(identity) > lastLook {
                 grown += times.total
                 waited += times.waiting
@@ -81,7 +83,7 @@ struct RunMeter: Equatable, Sendable {
             grown -= before.total
         }
         used += max(0, grown)
-        wanted += max(0, grown) + max(0, waited)
+        wanted += max(0, grown) + waited
         members = current
         lastLook = now
         let point = Point(at: now, used: used, wanted: wanted)

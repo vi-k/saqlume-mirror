@@ -134,7 +134,7 @@ Writing == {"take", "land", "drop", "owner take", "owner drop", "seize",
 \* запись: шаг стола, после которого SQLite отстал от книги, проходит
 \* только в одном случае из FailOdds.
 WrittenOrRare ==
-    step'.act \in Writing /\ store' # lease' => Rare(FailOdds)
+    step'.act \in Writing /\ (store' # lease' \/ places' # queue') => Rare(FailOdds)
 
 TraceNext == Acts /\ WrittenOrRare /\ live' = LiveSet'
 

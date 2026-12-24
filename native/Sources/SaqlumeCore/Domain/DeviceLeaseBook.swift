@@ -5,9 +5,9 @@ import Foundation
 ///
 /// Time comes in as an argument and liveness of a holder as a closure, so every
 /// rule is a plain function of its inputs and a test can set the world by hand.
-/// The actor that owns a book persists `leases`, keeps the queue in memory,
-/// arms a timer on `nextDeadline(isLive:)` and lets the sampling cycle say who
-/// is gone (`notice`).
+/// The actor that owns a book persists its leases and queues (`record`), arms
+/// a timer on `nextDeadline(isLive:)` and lets the sampling cycle say who is
+/// gone (`notice`) and, after a start, who of the waiters is there (`look`).
 ///
 /// Durations are not validated here: the limit (`longestTerm`) is the route
 /// layer's to enforce by rejecting a request, and a book handed a longer one
@@ -44,6 +44,18 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// its own time (task 179). Kept in memory only: after a restart the
     /// count starts again from the cycle's first look.
     private(set) var gone: [LeaseParty: Date]
+    /// The waiters whose places came from the store and whom the cycle has
+    /// not found since (`look`). A helper that has just started does not see
+    /// every session yet, so until `unfoundUntil` such a place stands, and a
+    /// phone that comes free waits for its first waiter to be found rather
+    /// than pass it by or be handed to a session that may be gone (task 467).
+    private(set) var unfound: Set<LeaseParty> = []
+    private var unfoundUntil = Date.distantPast
+    /// The free phones `settle` left waiting for a first waiter `unfound`.
+    /// Their queues have no lease to be held on by (`holdPlaces`), so nobody's
+    /// patience runs out there: a Mac that slept past the wait would else have
+    /// thrown out everyone, those who run included.
+    private var awaited: Set<String> = []
 
     /// `gone` by id, the earliest of an id's processes.
     var goneSince: [LeaseHolder: Date] {
@@ -60,11 +72,35 @@ struct DeviceLeaseBook: Equatable, Sendable {
         self.gone = [:]
     }
 
-    /// Puts `lease` in the book as it stands, for a row of the store read
-    /// after the desk began: the phone is one the desk decided nothing
-    /// about, so it has no queue or hand-over to keep in step.
-    mutating func adopt(_ lease: DeviceLease) {
-        leases[lease.device] = lease
+    /// Puts what the store keeps of a phone in the book: the lease as it
+    /// stands, and the queue in its order, `unfound` until the cycle finds
+    /// each waiter or `unfoundUntil` comes. The phone is one the desk decided
+    /// nothing about, so the book has nothing of it to keep in step.
+    ///
+    /// A place whose end passed while the helper was away stands on: it ran
+    /// out for want of a helper, and not of patience, since no place ends
+    /// before the lease ahead of it (`holdPlaces`).
+    mutating func adopt(_ record: DeviceLeaseRecord, now: Date, unfoundUntil: Date) {
+        leases[record.device] = record.lease
+        guard let platform = record.queuePlatform, !record.queue.isEmpty else { return }
+        let end = now.addingTimeInterval(Self.claim)
+        queues[record.device] = record.queue.map {
+            LeaseWaiter(holder: $0.holder, until: max($0.until, end), since: $0.since, process: $0.process)
+        }
+        platforms[record.device] = platform
+        self.unfoundUntil = unfoundUntil
+        if now < unfoundUntil { unfound.formUnion(record.queue.map(LeaseParty.init)) }
+    }
+
+    /// What the store is to keep of `device`.
+    func record(of device: String) -> DeviceLeaseRecord {
+        DeviceLeaseRecord(
+            device: device, lease: leases[device], queue: queues[device] ?? [], queuePlatform: platforms[device])
+    }
+
+    /// `record` of every phone with anything to keep.
+    var records: [String: DeviceLeaseRecord] {
+        Dictionary(uniqueKeysWithValues: Set(leases.keys).union(queues.keys).map { ($0, record(of: $0)) })
     }
 
     /// Whether a holder or a waiter is there: one of a known process while
@@ -295,11 +331,16 @@ struct DeviceLeaseBook: Equatable, Sendable {
         for device in handovers.keys.sorted() {
             if let lease = completeHandover(device, now: now) { granted.append(lease) }
         }
+        if now >= unfoundUntil { unfound = [] }
         for device in queues.keys.sorted() {
             pruneQueue(device, now: now, isLive: isLive, running: running)
-            guard leases[device] == nil, let first = queues[device]?.first,
-                let platform = platforms[device]
+            awaited.remove(device)
+            guard leases[device] == nil, let first = queues[device]?.first, let platform = platforms[device]
             else { continue }
+            if unfound.contains(LeaseParty(first)) {
+                awaited.insert(device)
+                continue
+            }
             leases[device] = DeviceLease(
                 device: device, platform: platform, holder: first.holder,
                 until: now.addingTimeInterval(Self.claim), apps: [], takenAt: now, claim: true,
@@ -308,10 +349,22 @@ struct DeviceLeaseBook: Equatable, Sendable {
             granted.append(leases[device]!)
         }
         for device in Array(queues.keys) { holdPlaces(device, now: now) }
+        if !unfound.isEmpty {
+            unfound.formIntersection(queues.values.flatMap { $0.map(LeaseParty.init) })
+        }
         // A count is kept for a holder of something only.
         let holders = Set(leases.values.map(LeaseParty.init))
         gone = gone.filter { holders.contains($0.key) }
         return granted
+    }
+
+    /// The sampling cycle's look at the waiters `unfound` after a start. One
+    /// of a known process is told by the cycle's table at once: it runs or it
+    /// is gone. One known by its id alone is found once the tracker names the
+    /// id; until then it may be on its way. A waiter told is judged as any
+    /// other from here on.
+    mutating func look(isLive: (LeaseHolder) -> Bool) {
+        unfound = unfound.filter { $0.process == nil && !isLive($0.holder) }
     }
 
     /// The sampling cycle's look at the holders: one the tracker no longer
@@ -400,6 +453,9 @@ struct DeviceLeaseBook: Equatable, Sendable {
         }
         if changed {
             for old in left {
+                if unfound.remove(old) != nil {
+                    unfound.insert(LeaseParty(holder: new, process: process ?? old.process))
+                }
                 guard let since = gone.removeValue(forKey: old) else { continue }
                 let moved = LeaseParty(holder: new, process: process ?? old.process)
                 gone[moved] = min(since, gone[moved] ?? since)
@@ -419,11 +475,14 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// the last settle still counts, until the sampling cycle settles the book
     /// (`DeviceLeaseDesk.tick`). A gone holder seen again is due at the end of
     /// its term, so a count the cycle has yet to clear wakes the timer once.
+    /// The end of the wait for the waiters not found after a start is one too:
+    /// a free phone passes on then.
     func nextDeadline(
         isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool = { _ in true }
     ) -> Date? {
         let ends = leases.values.map { dueAt($0, isLive: isLive, running: running) }
             + queues.values.flatMap { $0.map(\.until) }
+            + (unfound.isEmpty ? [] : [unfoundUntil])
         return ends.min()
     }
 
@@ -444,10 +503,11 @@ struct DeviceLeaseBook: Equatable, Sendable {
         now: Date, isLive: (LeaseHolder) -> Bool,
         running: (ProcessIdentity) -> Bool = { _ in true }
     ) -> [String: [LeaseWaiter]] {
-        return queues.compactMapValues { queue in
-            let standing = queue.filter { $0.until > now && stands($0, isLive: isLive, running: running) }
-            return standing.isEmpty ? nil : standing
-        }
+        return Dictionary(uniqueKeysWithValues: queues.keys.compactMap { device in
+            let standing = waiting(for: device, now: now)
+                .filter { stands($0, now: now, isLive: isLive, running: running) }
+            return standing.isEmpty ? nil : (device, standing)
+        })
     }
 
     // MARK: - Internals
@@ -543,15 +603,34 @@ struct DeviceLeaseBook: Equatable, Sendable {
     private mutating func pruneQueue(
         _ device: String, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool
     ) {
-        guard let queue = queues[device] else { return }
-        setQueue(queue.filter { $0.until > now && stands($0, isLive: isLive, running: running) }, for: device)
+        guard queues[device] != nil else { return }
+        setQueue(
+            waiting(for: device, now: now).filter { stands($0, now: now, isLive: isLive, running: running) },
+            for: device)
     }
 
-    /// Whether a waiter is still there to be handed a phone.
+    /// The queue without the places whose wait ran out. At a phone `awaited`
+    /// none does: one past its end stands on for `claim`, as `adopt` gives it.
+    /// So too where this very call has just leased the phone, before `settle`.
+    private func waiting(for device: String, now: Date) -> [LeaseWaiter] {
+        let queue = queues[device] ?? []
+        guard awaited.contains(device) else { return queue.filter { $0.until > now } }
+        return queue.map {
+            $0.until > now
+                ? $0
+                : LeaseWaiter(
+                    holder: $0.holder, until: now.addingTimeInterval(Self.claim), since: $0.since,
+                    process: $0.process)
+        }
+    }
+
+    /// Whether a waiter is still there to be handed a phone, or may be: one
+    /// not found since the start keeps its place until `unfoundUntil`.
     private func stands(
-        _ waiter: LeaseWaiter, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool
+        _ waiter: LeaseWaiter, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool
     ) -> Bool {
-        Self.live(waiter.holder, waiter.process, isLive, running)
+        if now < unfoundUntil, unfound.contains(LeaseParty(waiter)) { return true }
+        return Self.live(waiter.holder, waiter.process, isLive, running)
     }
 
     /// Takes [holder]'s place of [process] out of the queue: not a place

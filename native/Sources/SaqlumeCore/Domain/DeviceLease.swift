@@ -53,6 +53,21 @@ struct LeaseWaiter: Equatable, Sendable {
     var process: ProcessIdentity? = nil
 }
 
+/// What is kept of one phone between the helper's runs: its lease and the
+/// queue for it, written together. A free phone may have a queue, while the
+/// first in it is waited for after a start (`DeviceLeaseBook.unfound`).
+struct DeviceLeaseRecord: Equatable, Sendable {
+    let device: String
+    var lease: DeviceLease?
+    var queue: [LeaseWaiter] = []
+    /// The phone's platform, for the lease a waiter is granted. Nil with an
+    /// empty queue, whose phone has none to grant.
+    var queuePlatform: DevicePlatform?
+
+    /// Nothing to keep: the phone is free and nobody waits for it.
+    var isEmpty: Bool { lease == nil && queue.isEmpty }
+}
+
 /// Whom a phone goes to when the owner has asked its holder to let it go.
 enum HandoverTarget: String, Sendable, Codable {
     /// To the owner, past the queue: «забираю себе».

@@ -144,6 +144,23 @@ final class RunMeterTests: XCTestCase {
         XCTAssertEqual(meter.wanted, 5, accuracy: 0.001)
     }
 
+    /// Nor from the others': on Linux a process whose threads ended says
+    /// less than before, and what the rest of the run waited stays.
+    func testAWaitingThatWentDownLeavesTheOthersTheirs() {
+        let other = Self.member(101, startedAt: -30)
+        var meter = RunMeter()
+        meter.look(
+            at: Self.at(0),
+            members: [Self.root: RunTimes(own: 0, reaped: 0, waiting: 0), other: RunTimes(own: 0, reaped: 0, waiting: 16)],
+            running: { _ in true })
+        meter.look(
+            at: Self.at(5),
+            members: [Self.root: RunTimes(own: 5, reaped: 0, waiting: 16), other: RunTimes(own: 0, reaped: 0, waiting: 0)],
+            running: { _ in true })
+
+        XCTAssertEqual(meter.wanted, 21, accuracy: 0.001)
+    }
+
     /// A cycle never takes time away: a reading that went down counts zero.
     func testACycleNeverCountsLessThanNothing() {
         var meter = RunMeter()

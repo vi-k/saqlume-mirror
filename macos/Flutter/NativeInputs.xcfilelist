@@ -223,6 +223,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/023_rate_limits.
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/024_tracker_projects.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/025_device_lease_holder_process.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/026_rate_limit_polls.sql
+$(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/027_device_lease_queue.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceConformances.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceFileSystem.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceMode.swift

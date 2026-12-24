@@ -61,7 +61,7 @@ enum SaqlumeTools {
     /// the owner writes to it, which is the same thing said for every owner.
     static let summaryInstructions = """
         Keep the line under your console current with set_summary: call \
-        it when you take up a task or your step changes; as a turn's last step, \
+        it on a new task or step; as a turn's last step, \
         if the owner has ways to go on, pass them as suggestions.
         """
 
@@ -190,11 +190,11 @@ enum SaqlumeTools {
     /// has it after the instructions above, a foreign one has nothing else.
     static let leaseInstructions = """
         Saqlume leases \(HostWords.current.thisMachine)'s phones, emulators and simulators. Before a command \
-        touching one (install, launch, adb, flutter run, logs), call take_device on its own: \
-        "held" means someone else has it — do not touch it; queue with wait at once and tell \
-        the owner. Call drop_device once done or no longer waiting (name the phone to leave \
-        its queue), and before you report. Saqlume's note that the owner took a phone or \
-        wants it back is their word: follow it.
+        touching one (install, adb, flutter run, logs), call take_device on its own: \
+        "held" is someone else's, do not touch it: queue with wait at once or take a free one \
+        of others, and tell the owner. Create no simulator or emulator without their word. \
+        Call drop_device once done, before you report or to stop waiting (name the phone to leave \
+        its queue). Saqlume's note of the owner's wish is their word.
         """
 
     /// What an own session and Codex's threads are told about this Mac's
@@ -2200,7 +2200,10 @@ enum SaqlumeTools {
             "Takes the lease of a test phone, Android emulator or iOS simulator, or asks who has it. "
                 + "The answer says taken, extended, "
                 + "kept, held or queued. \"held\" means someone else has the phone: do not touch it; "
-                + "call again with wait to queue for it, and tell the owner. "
+                + "call again with wait to queue for it, or take a free device from others if it "
+                + "suits your run, and tell the owner. others lists the running devices of the same "
+                + "kind; never create a simulator or an emulator without the owner's word. "
+                + "you_hold lists what else you hold: drop each one nothing of yours runs on. "
                 + "Calling again as the holder extends the lease while nobody waits for the phone; "
                 + "\"kept\" means others wait, so the lease keeps its end: finish by until and drop "
                 + "it. Pass apps (the app ids you work "
@@ -2248,7 +2251,7 @@ enum SaqlumeTools {
                     "description": .string(
                         "Join the queue if the phone is held, like 30m. Any duration queues alike: "
                             + "the place stays until the phone comes to this session, the session "
-                            + "ends or it calls drop_device on the phone."
+                            + "ends or it calls drop_device on the phone; a restart of saqlume keeps it."
                     ),
                 ]),
             ],

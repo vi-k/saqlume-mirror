@@ -153,6 +153,17 @@ final class MCPServerTests: XCTestCase {
         }
     }
 
+    /// A session whose simulator another had taken made one of its own unasked
+    /// (task 472): every session is told what to do instead.
+    func testEverySessionIsToldToCreateNoSimulator() throws {
+        for told in [
+            SaqlumeTools.instructions, SaqlumeTools.threadInstructions, SaqlumeTools.foreignInstructions,
+        ] {
+            XCTAssertTrue(told.contains("Create no simulator or emulator without their word"))
+            XCTAssertTrue(told.contains("queue with wait at once or take a free one of others"))
+        }
+    }
+
     /// What a thread not the owner's does on `foreign_session` is said with
     /// the refusal, not in every thread's instructions (task 149, R3).
     func testAForeignSessionRefusalSaysNotToTryAgain() throws {

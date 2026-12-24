@@ -11,8 +11,8 @@ book: leases, queues, handovers and the countdowns of gone holders, each only
 when the step changed it (`delta`). Their time left is told as the step it
 runs out at, counted in ticks from the start of the trace (`absolute`), so a
 tick changes nothing but a late phone's queue. SQLite (`store`) comes as
-`lag`: the phones whose write failed, with what SQLite still holds for them
-(null for none); a phone not in it holds what the book does. What the book
+`lag`: the phones whose write failed, their queue's alone included, with the
+lease SQLite still holds for them (null for none); a phone not in it holds what the book does. What the book
 does not hold (alive, idx, moves, watch, call, renamed) stays out: liveness
 comes as `live`.
 """
@@ -137,7 +137,8 @@ def compact(variables, end):
     gone = {h: end(("gone", h), n) for h, n in variables["gone"].items() if n != "None"}
     lag = {d: None if s == "None" else [s["holder"], end(("store", d, s["holder"]), s["left"]),
                                          s["claim"]]
-           for d, s in variables["store"].items() if s != variables["lease"][d]}
+           for d, s in variables["store"].items()
+           if s != variables["lease"][d] or variables["places"][d] != variables["queue"][d]}
     for key, value in (("lease", leases), ("queue", queues),
                        ("handover", handovers), ("gone", gone), ("lag", lag)):
         if value:

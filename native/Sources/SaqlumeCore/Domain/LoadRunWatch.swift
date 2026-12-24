@@ -96,6 +96,10 @@ enum LoadRunWatch {
     /// …and never at a core and a half or less: one busy thread is not heavy
     /// on any machine.
     static let heavyFloor = 1.5
+    /// Nor for asking alone at three and a half or less: one test with its
+    /// compiler is ready for three on any machine, over a place's share of a
+    /// small one, and gets them on none that is busy.
+    static let wantedFloor = 3.5
     /// The short average.
     static let smoothing: TimeInterval = 30
     /// How long a run is heavy before it is noticed.
@@ -122,6 +126,13 @@ enum LoadRunWatch {
     /// [cpus].
     static func threshold(cpus: Int) -> Double {
         max(heavyShare * Double(cpus), heavyFloor)
+    }
+
+    /// How heavy a run is that [got] and [wanted] so many cores, where over
+    /// one is heavy: the cores it got against [threshold], and those it
+    /// would take against the same, never less than `wantedFloor`.
+    static func level(got: Double, wanted: Double, threshold: Double) -> Double {
+        max(got / threshold, wanted / max(threshold, wantedFloor))
     }
 
     // MARK: - Runs
@@ -377,9 +388,9 @@ struct LoadRunBook: Sendable {
         var command: [String]
         var why: LoadRunWhy
         let cwd: String
-        /// The short averages of the cores it would take, one a cycle, over
-        /// the last `noticeWindow`.
-        var shortAverages: [(at: Date, cores: Double)] = []
+        /// How heavy it was by the short average (`LoadRunWatch.level`), one
+        /// a cycle, over the last `noticeWindow`.
+        var shortLevels: [(at: Date, level: Double)] = []
         var noticedAt: Date?
         /// Since when a noticed run's short average is at or below half the
         /// threshold.
@@ -487,21 +498,26 @@ struct LoadRunBook: Sendable {
     /// cycles: the first catches a run heavy in sum that dips between test
     /// files, the second keeps a minute's burst of the whole machine out.
     /// Let go after `releaseAfter` at or below half the threshold. All of it
-    /// by the cores the run would take, not those it got: what others leave
-    /// it says how busy the machine is, not how heavy the run.
+    /// by the cores the run would take, not those it got alone: what others
+    /// leave it says how busy the machine is, not how heavy the run.
     private func judge(
         _ record: inout Record, run: LoadRunCandidate, at now: Date, threshold: Double,
         holdsPlace: (ProcessIdentity) -> Bool
     ) {
-        guard let short = record.meter.wantedCores(over: LoadRunWatch.smoothing, at: now) else { return }
-        record.shortAverages.append((now, short))
+        func level(over window: TimeInterval) -> Double? {
+            guard let got = record.meter.cores(over: window, at: now),
+                  let wanted = record.meter.wantedCores(over: window, at: now) else { return nil }
+            return LoadRunWatch.level(got: got, wanted: wanted, threshold: threshold)
+        }
+        guard let short = level(over: LoadRunWatch.smoothing) else { return }
+        record.shortLevels.append((now, short))
         let from = now.addingTimeInterval(-LoadRunWatch.noticeWindow + 0.001)
-        record.shortAverages.removeAll { $0.at < from }
+        record.shortLevels.removeAll { $0.at < from }
         // Never named, it is no session's to judge: measured all the same,
         // so the measure does not start over when a name comes.
         guard record.naming != nil else { return }
         if record.noticedAt != nil {
-            if short <= threshold * LoadRunWatch.releaseLevel {
+            if short <= LoadRunWatch.releaseLevel {
                 let low = record.lowSince ?? now
                 record.lowSince = low
                 if now.timeIntervalSince(low) >= LoadRunWatch.releaseAfter {
@@ -513,7 +529,7 @@ struct LoadRunBook: Sendable {
             }
             return
         }
-        guard short > threshold || record.shortAverages.contains(where: { $0.cores > threshold }) else { return }
+        guard record.shortLevels.contains(where: { $0.level > 1 }) else { return }
         if !record.holdsPlace {
             for member in run.members where record.askedForPlaces.insert(member).inserted {
                 if holdsPlace(member) {
@@ -524,10 +540,10 @@ struct LoadRunBook: Sendable {
         }
         guard !record.holdsPlace,
               now.timeIntervalSince(record.watchedSince) >= LoadRunWatch.noticeWindow - 0.5,
-              let long = record.meter.wantedCores(over: LoadRunWatch.noticeWindow, at: now), long > threshold
+              let long = level(over: LoadRunWatch.noticeWindow), long > 1
         else { return }
-        let over = record.shortAverages.filter { $0.cores > threshold }.count
-        guard Double(over) >= LoadRunWatch.noticeCycles * Double(record.shortAverages.count) else { return }
+        let over = record.shortLevels.filter { $0.level > 1 }.count
+        guard Double(over) >= LoadRunWatch.noticeCycles * Double(record.shortLevels.count) else { return }
         record.noticedAt = now
     }
 

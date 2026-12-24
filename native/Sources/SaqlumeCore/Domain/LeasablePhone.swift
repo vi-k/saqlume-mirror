@@ -78,6 +78,57 @@ struct LeasablePhone: Equatable, Sendable {
     }
 }
 
+/// What a device is to a session that looks for another of its kind: an iOS
+/// simulator does not stand in for an iPhone, nor an emulator for a phone,
+/// though the platform is one (task 472).
+enum LeaseDeviceKind: Equatable, Sendable {
+    case simulator
+    case emulator
+    case iPhone
+    case androidPhone
+}
+
+/// The phones of one listing, and what a take needs to know of the devices
+/// that do not run.
+struct LeaseListing: Sendable {
+    let phones: [LeasablePhone]
+    /// The AVDs of this machine, running or not.
+    let avds: Set<String>
+    /// The simulators neither booted nor leased.
+    let idleSimulators: [IosSimulatorFact]
+
+    /// The kind of `phone`. An emulator that runs goes by its port; one that
+    /// does not, and is still leased, is known by its AVD alone.
+    func kind(of phone: LeasablePhone) -> LeaseDeviceKind {
+        switch phone.platform {
+        case .ios: phone.simulator ? .simulator : .iPhone
+        case .android:
+            avds.contains(phone.key) || phone.names.contains(where: LeasablePhone.isEmulatorSerial)
+                ? .emulator : .androidPhone
+        }
+    }
+
+    /// The devices of this machine that `name`, which no listed phone goes
+    /// by, would name if they ran; nil for a name of none. A name that two
+    /// listed devices share names neither, and nothing is said of a third,
+    /// idle one: booting it would not help.
+    func idle(named name: String) -> IdleDevices? {
+        if avds.contains(name) { return .emulator(name) }
+        if let one = idleSimulators.first(where: { $0.udid == name }) { return .simulators([one.udid]) }
+        guard !phones.contains(where: { $0.title == name }) else { return nil }
+        let named = idleSimulators.filter { $0.name == name }.map(\.udid).sorted()
+        return named.isEmpty ? nil : .simulators(named)
+    }
+}
+
+/// The devices a name means that do not run, and so cannot be leased yet.
+enum IdleDevices: Equatable, Sendable {
+    /// An emulator, by its AVD.
+    case emulator(String)
+    /// The simulators of one name, by their UDIDs, or the one of a UDID.
+    case simulators([String])
+}
+
 /// The agent left the phone unnamed and the helper cannot tell which is meant.
 enum DeviceChoiceError: Error, Equatable {
     /// `candidates` are the keys of the phones (or leases) to choose from, sorted;

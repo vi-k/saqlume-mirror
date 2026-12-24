@@ -4,19 +4,19 @@ import XCTest
 
 /// A store that lives in memory, so a test sees exactly what the desk wrote.
 private actor MemoryLeaseStore: DeviceLeaseStore {
-    private var rows: [String: DeviceLease] = [:]
+    private var rows: [String: DeviceLeaseRecord] = [:]
 
     init(_ leases: [DeviceLease] = []) {
-        for lease in leases { rows[lease.device] = lease }
+        for lease in leases { rows[lease.device] = DeviceLeaseRecord(device: lease.device, lease: lease) }
     }
 
-    func all() async throws -> [DeviceLease] {
+    func records() async throws -> [DeviceLeaseRecord] {
         rows.values.sorted { $0.device < $1.device }
     }
 
-    func save(_ lease: DeviceLease) async throws { rows[lease.device] = lease }
-
-    func delete(device: String) async throws { rows[device] = nil }
+    func write(_ record: DeviceLeaseRecord) async throws {
+        rows[record.device] = record.isEmpty ? nil : record
+    }
 }
 
 /// A store whose next `save` stops until the test lets it go, so a test can
@@ -29,9 +29,9 @@ private actor GatedLeaseStore: DeviceLeaseStore {
 
     func arm() { armed = true }
 
-    func all() async throws -> [DeviceLease] { try await inner.all() }
+    func records() async throws -> [DeviceLeaseRecord] { try await inner.records() }
 
-    func save(_ lease: DeviceLease) async throws {
+    func write(_ record: DeviceLeaseRecord) async throws {
         if armed {
             armed = false
             held = true
@@ -40,10 +40,8 @@ private actor GatedLeaseStore: DeviceLeaseStore {
             }
             held = false
         }
-        try await inner.save(lease)
+        try await inner.write(record)
     }
-
-    func delete(device: String) async throws { try await inner.delete(device: device) }
 
     func release() {
         gate?.resume()
@@ -62,19 +60,14 @@ private actor FlakyLeaseStore: DeviceLeaseStore {
 
     func failReads(_ on: Bool) { unreadable = on }
 
-    func all() async throws -> [DeviceLease] {
+    func records() async throws -> [DeviceLeaseRecord] {
         if unreadable { throw CocoaError(.fileReadUnknown) }
-        return try await inner.all()
+        return try await inner.records()
     }
 
-    func save(_ lease: DeviceLease) async throws {
-        if failing.contains(lease.device) { throw CocoaError(.fileWriteUnknown) }
-        try await inner.save(lease)
-    }
-
-    func delete(device: String) async throws {
-        if failing.contains(device) { throw CocoaError(.fileWriteUnknown) }
-        try await inner.delete(device: device)
+    func write(_ record: DeviceLeaseRecord) async throws {
+        if failing.contains(record.device) { throw CocoaError(.fileWriteUnknown) }
+        try await inner.write(record)
     }
 }
 
@@ -336,7 +329,7 @@ final class DeviceLeaseDeskTests: XCTestCase {
         XCTAssertEqual(taken, 1)
     }
 
-    func testReloadKeepsLeasesAndLosesQueue() async throws {
+    func testReloadKeepsLeasesAndQueues() async throws {
         let store = MemoryLeaseStore()
         let (first, clock, _) = makeDesk(store: store)
         let p = phone(serial)
@@ -348,7 +341,7 @@ final class DeviceLeaseDeskTests: XCTestCase {
         let snapshot = await second.snapshot()
         XCTAssertEqual(snapshot.leases.map(\.holder), [alice])
         XCTAssertEqual(snapshot.leases.first?.apps, ["com.a"])
-        XCTAssertEqual(snapshot.queues[serial] ?? [], [])
+        XCTAssertEqual(snapshot.queues[serial]?.map(\.holder), [bob])
     }
 
     func testLoadDeletesLeasesThatRanOutWhileDown() async throws {
@@ -707,6 +700,34 @@ final class DeviceLeaseDeskTests: XCTestCase {
         XCTAssertEqual(leases.map(\.holder), [bob])
         let rows = try await store.all()
         XCTAssertEqual(rows.map(\.holder), [bob])
+    }
+
+    /// A queue read late comes into the book with its lease, and a waiter
+    /// handed on to another id meanwhile stands under that id.
+    func testAQueueReadLateComesBack() async throws {
+        let store = FlakyLeaseStore()
+        let (first, clock, _) = makeDesk(store: store)
+        let carol = LeaseHolder.session(vendor: .claude, sessionID: "carol")
+        let next = LeaseHolder.session(vendor: .claude, sessionID: "carol-2")
+        _ = try await first.take(phone("P1"), by: alice, for: nil, apps: nil, queue: false)
+        _ = try await first.take(phone("P1"), by: carol, process: leftIn, for: nil, apps: nil, queue: true)
+        _ = try await first.take(phone("P1"), by: bob, for: nil, apps: nil, queue: true)
+
+        await store.failReads(true)
+        let (desk, _, _) = makeDesk(store: store, clock: clock)
+        do {
+            try await desk.load()
+            XCTFail("the read was to fail")
+        } catch {}
+        _ = try await desk.rekey(from: carol, to: next, process: leftIn)
+        await store.failReads(false)
+        try await desk.load()
+        try await desk.tick()
+
+        let queue = await desk.snapshot().queues["P1"]
+        XCTAssertEqual(queue?.map(\.holder), [next, bob])
+        let rows = try await store.records()
+        XCTAssertEqual(rows.first?.queue.map(\.holder), [next, bob])
     }
 
     /// One phone's failed write does not keep the others of the batch from

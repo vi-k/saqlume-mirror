@@ -66,16 +66,12 @@ extension PersistenceMode: TelegramStatePersisting {
 /// that fails over to memory takes the leases with it rather than leaving the
 /// desk writing to a file nobody reads.
 extension PersistenceMode: DeviceLeaseStore {
-    func all() async throws -> [DeviceLease] {
-        try await deviceLeases()
+    func records() async throws -> [DeviceLeaseRecord] {
+        try await deviceLeaseRecords()
     }
 
-    func save(_ lease: DeviceLease) async throws {
-        try await saveDeviceLease(lease)
-    }
-
-    func delete(device: String) async throws {
-        try await deleteDeviceLease(device: device)
+    func write(_ record: DeviceLeaseRecord) async throws {
+        try await writeDeviceLeaseRecord(record)
     }
 }
 
