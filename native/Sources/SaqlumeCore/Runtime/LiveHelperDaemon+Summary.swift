@@ -19,7 +19,7 @@ extension LiveHelperDaemon {
 
     func setSummary(
         overall: String?, now: String?, suggestions: [String]? = nil, recommended: [String]? = nil,
-        drafts: [String]? = nil, context: RequestContext
+        drafts: [String]? = nil, folder: String? = nil, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let holder: LeaseHolder
         do {
@@ -31,6 +31,14 @@ extension LiveHelperDaemon {
         // A way the tracker would not count is refused before anything
         // changes (task 256).
         if let suggestions { try await checkSuggestedWords(suggestions, drafts: drafts ?? [], context: context) }
+        // The copy it names is one before anything changes (task 453).
+        if let folder {
+            let root = await Task.detached {
+                HookSanitizer.folder(folder).flatMap { ProjectGit.root(of: $0) }
+            }.value
+            guard let root else { throw SessionSummaryRefusal.folder(folder) }
+            nameCopy(root, of: holder)
+        }
         if suggestions != nil { summaryDueBox?.remove(vendor: vendor, sessionID: sessionID) }
         let moment = dependencies.clock()
         var saved = true
@@ -72,8 +80,19 @@ extension LiveHelperDaemon {
         if let recommended = summary.recommended { payload["recommended"] = .array(recommended.map(JSONValue.string)) }
         if let drafts = summary.drafts { payload["drafts"] = .array(drafts.map(JSONValue.string)) }
         if !saved { payload["saved"] = .bool(false) }
+        if folder == nil, await isCopyUnsure(of: holder) {
+            payload["folder_unsure"] = .bool(true)
+            payload["folder_ask"] = .string(Self.folderAsk)
+        }
         return HelperRouteResponse(type: "summary_set", payload: payload)
     }
+
+    /// What a session in the main copy of a project with others is asked,
+    /// once.
+    nonisolated static let folderAsk =
+        "Saqlume shows the owner your changes by the working copy you are in, and you stand in the project's main "
+        + "copy, which has others beside it. If you work in one of them, call set_summary with folder, its full "
+        + "path; if you do work here, with the path of this one."
 
     /// A session says it has wrapped up and may be ended: the `ready_to_end`
     /// route behind the MCP tool of the same name. Kept on its summary
@@ -555,6 +574,8 @@ enum SessionSummaryRefusal: Error, Equatable, Sendable {
     case notInASession
     case sessionNotNamed
     case monitoringOff
+    /// The folder it named is in no copy of a repository.
+    case folder(String)
 
     init?(_ refusal: DeviceLeaseRefusal) {
         switch refusal {
@@ -572,6 +593,7 @@ extension SessionSummaryRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .notInASession: "not_in_a_session"
         case .sessionNotNamed: "session_not_named"
         case .monitoringOff: "monitoring_off"
+        case .folder: "summary_folder"
         }
     }
 
@@ -585,6 +607,9 @@ extension SessionSummaryRefusal: HelperRouteFailure, DiagnosticallyNameable {
                 + "starts. Say it again after your next tool call: its hook names the session."
         case .monitoringOff:
             "Saqlume's monitoring is off, so it shows no sessions; the owner can turn it on"
+        case let .folder(path):
+            "folder is the full path of the working copy your work is in, and \(path) is in no git "
+                + "repository. Leave it out when you work where you stand."
         }
     }
 

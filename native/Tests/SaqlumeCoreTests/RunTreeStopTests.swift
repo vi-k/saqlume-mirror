@@ -47,7 +47,11 @@ final class RunTreeStopTests: XCTestCase {
     func testAChildWithAGroupOfItsOwnGoesOutWithTheCommand() throws {
         let note = folder + "/child"
         let ended = expectation(description: "ended")
-        let command = "set -m; (trap '' TERM; exec sleep 300) & echo $! > '\(note)'; wait"
+        // bash: Ubuntu's sh, dash, gives no groups without a terminal.
+        let script = folder + "/groups.sh"
+        try "set -m; (trap '' TERM; exec sleep 300) & echo $! > '\(note)'; wait"
+            .write(toFile: script, atomically: true, encoding: .utf8)
+        let command = "/bin/bash '\(script)'"
         let start = try XCTUnwrap(runner.start(
             RoutineCommandOrder(project: folder + "/project", owner: .routine(.of("tools")), id: "1-1", command: command)
         ) { _ in ended.fulfill() })
@@ -60,9 +64,15 @@ final class RunTreeStopTests: XCTestCase {
 
         // The old kill of the command's group left this child alive and
         // holding the log's pipe: the run never ended.
+        let stopped = Date()
         runner.stop(try XCTUnwrap(start.identity), grace: 1)
         usleep(300_000)
-        XCTAssertTrue(alive(child), "the child ignores TERM and lives through the grace")
+        let lives = alive(child)
+        // On a loaded machine this thread may wake past the grace, with the
+        // child rightly gone: then there is nothing to say of the grace.
+        if Date().timeIntervalSince(stopped) < 1 {
+            XCTAssertTrue(lives, "the child ignores TERM and lives through the grace")
+        }
         wait(for: [ended], timeout: 5)
         XCTAssertTrue(waitFor(5) { !alive(child) }, "KILL after the grace reaches it")
     }

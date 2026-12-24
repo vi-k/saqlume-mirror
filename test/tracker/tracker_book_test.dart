@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/changes/line_drafts.dart';
 import 'package:saqlume/changes/line_place.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/agent_session.dart';
@@ -13,6 +14,7 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_numbers.dart';
+import 'package:saqlume/tracker/tracker_offers.dart' show trackerRefusalSaid;
 import 'package:saqlume/tracker/tracker_sessions.dart';
 import 'package:saqlume/window/window_tracker_sessions.dart';
 
@@ -2552,6 +2554,233 @@ void main() {
         final sent = packets();
         expect(sent, hasLength(2));
         expect(sent.last['id'], sent.first['id']);
+      });
+    });
+
+    group("the owner's comments on what a session changed (task 453)", () {
+      final place = LinePlace(
+        file: 'a.dart',
+        now: (blob: 'n1', from: 3, to: 4),
+        code: const ['+one', '+two'],
+        at: DateTime(2026, 12, 24, 12),
+      );
+      const process = TrackerProcess(pid: 7, startTime: 1);
+      late FakeSessionInput console;
+      late TrackerBook book;
+
+      List<Map<String, Object?>> packets() => [
+        for (final request in helper.requests)
+          if (request.type == 'session_comments_send') request.payload,
+      ];
+
+      List<Object?> idsOf(String type) => [
+        for (final request in helper.requests)
+          if (request.type == type) ...(request.payload['ids']! as List),
+      ];
+
+      /// What the helper keeps once the last packet is there.
+      void there() => helper.replyBy(
+        'session_comments',
+        (_) => {
+          'line_comments': {
+            'packets': [
+              {
+                'number': 1,
+                'id': (packets().last['packet']! as Map)['id'],
+                'at': 1,
+              },
+            ],
+            'comments': <Object?>[],
+          },
+        },
+      );
+
+      setUp(() async {
+        console = FakeSessionInput();
+        book = await over([], fakeSessions(inputs: {'claude s1': console}));
+        final drafts = book.sessionLineDrafts(project, 'claude-s1', 'k3f9');
+        final id = drafts.begin(place: place).id;
+        drafts
+          ..type(id, 'Why two?')
+          ..accept(id)
+          ..words = 'All.';
+        helper
+          ..replyBy(
+            'session_comments_send',
+            (payload) => {
+              'record': 'k3f9',
+              'packet': 1,
+              if (payload['typed'] == true) ...{
+                'text': 'Saqlume: the owner sent 1 comment.',
+                'word': {'id': 'changes-k3f9-1', 'session': 'claude s1'},
+              },
+            },
+          )
+          ..replyBy('tracker_events_wait', (payload) => {'gone': <Object?>[]});
+      });
+
+      LineDrafts drafts() =>
+          book.sessionLineDrafts(project, 'claude-s1', 'k3f9');
+
+      Future<void> send() => book.sendSessionComments(
+        project,
+        'claude-s1',
+        'k3f9',
+        process: process,
+      );
+
+      test('go in one packet, printed once and told as heard', () async {
+        final id = drafts().all.single.id;
+        await send();
+        await pumpEventQueue();
+        final sent = packets().single;
+        expect(sent, {
+          'session': 'claude-s1',
+          'record': 'k3f9',
+          'typed': true,
+          'packet': {
+            'id': (sent['packet']! as Map)['id'],
+            'words': 'All.',
+            'comments': [
+              {'id': id, 'place': place.toJson(), 'text': 'Why two?'},
+            ],
+          },
+          'process': process.toJson(),
+        });
+        expect(console.sent, ['Saqlume: the owner sent 1 comment.']);
+        expect(idsOf('tracker_events_seen'), ['changes-k3f9-1']);
+        expect(drafts().all, isEmpty);
+        expect(drafts().words, isEmpty);
+      });
+
+      test('with no console, or one the window never types into, the helper '
+          'leaves the note', () async {
+        console.types = false;
+        await send();
+        expect(packets().single['typed'], isFalse);
+        expect(console.sent, isEmpty);
+
+        book.sessions = fakeSessions(live: {'claude s1'});
+        final id = drafts().begin(place: place).id;
+        drafts()
+          ..type(id, 'And?')
+          ..accept(id);
+        await send();
+        expect(packets().last['typed'], isFalse);
+      });
+
+      test('a console that takes no words yet is waited for', () async {
+        console.ready = false;
+        await send();
+        await pumpEventQueue();
+        expect(drafts().all, isEmpty, reason: 'they went');
+        expect(console.sent, isEmpty);
+        console.ready = true;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(console.sent, hasLength(1));
+        expect(idsOf('tracker_events_seen'), ['changes-k3f9-1']);
+      });
+
+      test('a console with a question gets them once it goes', () async {
+        console
+          ..ready = false
+          ..asksInstead = true;
+        await send();
+        await pumpEventQueue();
+        expect(console.sent, isEmpty);
+        console
+          ..asksInstead = false
+          ..ready = true;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(console.sent, hasLength(1));
+      });
+
+      test('an answer lost: they got there, and do not go twice', () async {
+        helper.refuse(
+          'session_comments_send',
+          code: 'internal_error',
+          message: 'Lost.',
+        );
+        there();
+        await send();
+        expect(drafts().all, isEmpty);
+        expect(packets(), hasLength(1));
+      });
+
+      test(
+        'on changes kept no more they stay, and are found as lost',
+        () async {
+          for (final route in ['session_comments_send', 'session_comments']) {
+            helper.refuse(
+              route,
+              code: 'session_changes_gone',
+              message: 'Gone.',
+            );
+          }
+          await expectLater(send(), throwsA(isA<HelperProtocolException>()));
+          expect(drafts().ready, hasLength(1));
+          expect(
+            trackerRefusalSaid(
+              en,
+              const HelperProtocolException('session_changes_gone', 'Gone.'),
+            ),
+            en.sessionChangesGone,
+          );
+        },
+      );
+
+      test('those never sent whose changes are gone are found after a '
+          'restart, by their project', () async {
+        final dir = Directory.systemTemp.createTempSync('lost-comments-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final (controller, _) = await connected();
+        final store = TrackerDrafts(dir.path);
+        final before = TrackerBook(controller, drafts: store);
+        for (final record in ['gone', 'kept', 'half', 'none']) {
+          final drafts = before.sessionLineDrafts(project, 'claude-s1', record);
+          final id = drafts.begin(place: place).id;
+          drafts.type(id, record == 'none' ? ' ' : 'On $record');
+          if (record != 'half') drafts.accept(id);
+        }
+        before
+          ..saveDrafts()
+          ..dispose();
+        helper
+          ..reply('session_comments', {
+            'line_comments': {'packets': <Object?>[], 'comments': <Object?>[]},
+          })
+          ..refuseIf(
+            'session_comments',
+            (payload) => payload['record'] != 'kept',
+            code: 'session_changes_gone',
+            message: 'Gone.',
+          );
+        final long = DateTime.now().subtract(const Duration(days: 20));
+        for (final file in dir.listSync().whereType<File>()) {
+          file.setLastModifiedSync(long);
+        }
+        final after = TrackerBook(controller, drafts: store);
+        addTearDown(after.dispose);
+        final lost = await after.lostComments(project);
+        expect(
+          [
+            for (final drafts in lost)
+              for (final one in drafts.written) one.text,
+          ],
+          ['On gone', 'On half'],
+        );
+        expect(await after.lostComments('/other'), isEmpty);
+        // Looking for them at every start does not put off their end.
+        for (final file in dir.listSync().whereType<File>()) {
+          expect(
+            DateTime.now().difference(file.lastModifiedSync()).inDays,
+            20,
+            reason: file.path,
+          );
+        }
+        lost.first.forget();
+        expect(await after.lostComments(project), hasLength(1));
+        expect(store.sessionsLines(project), hasLength(2));
       });
     });
 

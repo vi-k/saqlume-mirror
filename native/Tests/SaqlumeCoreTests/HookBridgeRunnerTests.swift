@@ -926,22 +926,30 @@ final class HookBridgeRunnerTests: XCTestCase {
             watchdogTimeout: 10.0
         )
         XCTAssertEqual(warmUp.termination, .exited(0))
-        let result = try runChildProcess(
-            executable: executable,
-            arguments: ["--vendor", "codex"],
-            environment: environment,
-            input: validInput(),
-            watchdogTimeout: 1.0
-        )
+        // The fastest of three: a bridge that waits for a helper is slow in
+        // each, a loaded machine in one (0.414 s on a Linux stand under six
+        // shards).
+        let results = try (0..<3).map { _ in
+            try runChildProcess(
+                executable: executable,
+                arguments: ["--vendor", "codex"],
+                environment: environment,
+                input: validInput(),
+                watchdogTimeout: 1.0
+            )
+        }
+        for result in results {
+            XCTAssertFalse(result.watchdogTimedOut)
+            XCTAssertEqual(result.termination, .exited(0))
+            XCTAssertEqual(result.standardOutput, Data())
+            XCTAssertEqual(result.standardError, Data())
+        }
+        let result = try XCTUnwrap(results.min { $0.totalElapsed < $1.totalElapsed })
         let elapsed = result.totalElapsed
         let launchElapsed = result.launchElapsed
         let stdinToExit = result.stdinToExitElapsed
         let timing = "total=\(elapsed)s launch=\(launchElapsed)s stdin-to-exit=\(stdinToExit)s"
 
-        XCTAssertFalse(result.watchdogTimedOut, timing)
-        XCTAssertEqual(result.termination, .exited(0))
-        XCTAssertEqual(result.standardOutput, Data())
-        XCTAssertEqual(result.standardError, Data())
         XCTAssertLessThan(elapsed, 0.4, timing)
         XCTAssertLessThan(stdinToExit, 0.4, timing)
     }

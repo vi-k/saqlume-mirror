@@ -45,6 +45,9 @@ done
 
 step() { printf '\n\033[1m▸ %s\033[0m\n' "$1"; }
 die() { echo "$*" >&2; exit 1; }
+# Its words are translated («Nom:» for «Name:» in French), and the checks below
+# look for the English ones.
+readelf() { LC_ALL=C command readelf "$@"; }
 
 VERSION="$(sed -n 's/^version:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' "${ROOT}/pubspec.yaml")"
 [[ -n "${VERSION}" ]] || die "no version in pubspec.yaml"
@@ -87,7 +90,12 @@ PAGE="${BUNDLE}/lib/saqlume-page"
 [[ -x "${PAGE}" ]] || die "no lib/saqlume-page in the bundle: install Qt 6 WebEngine's development package (docs/development.md) and build anew"
 readelf -dW "${PAGE}" 2>/dev/null | grep -q 'NEEDED.*\[libQt6WebEngineWidgets\.so\.6\]' ||
   die "lib/saqlume-page does not ask for libQt6WebEngineWidgets.so.6"
-printf '  lib/saqlume-page on libQt6WebEngineWidgets.so.6\n'
+# Any Qt 6 has the version Qt_6; one with a minor number (Qt_6.12) keeps the
+# program from starting on every Qt older than that.
+versions="$(readelf -VW "${PAGE}")" || die "readelf cannot read the versions lib/saqlume-page asks for"
+newer="$(grep -o 'Name: Qt_6\.[0-9.]*' <<<"${versions}" | sed 's/Name: //' | sort -Vu | tail -1)"
+[[ -z "${newer}" ]] || die "lib/saqlume-page asks for ${newer}: it would not start on an older Qt 6 (QT_NO_VERSION_TAGGING in linux/page/CMakeLists.txt)"
+printf '  lib/saqlume-page on libQt6WebEngineWidgets.so.6, no minor Qt version asked\n'
 
 step "glibc no newer than ${GLIBC_LIMIT}"
 # What each part asks of the system's glibc: the versions it needs, from

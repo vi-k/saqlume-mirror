@@ -5,6 +5,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/agents/desk/screen_capture.dart';
+import 'package:saqlume/core/platform/places.dart';
 
 /// `0600` and `0700`: Dart has no octal literals.
 const _fileMode = 0x180;
@@ -106,8 +107,18 @@ void main() {
 
   test('the folder is the owner\'s own, under his home', () {
     expect(
-      captureDirectoryPath(environment: {'HOME': '/Users/owner'}),
+      captureDirectoryPath(
+        environment: {'HOME': '/Users/owner'},
+        system: PlacesSystem.macos,
+      ),
       '/Users/owner/Library/Application Support/Saqlume/captures',
+    );
+    expect(
+      captureDirectoryPath(
+        environment: {'HOME': '/home/owner'},
+        system: PlacesSystem.linux,
+      ),
+      '/home/owner/.local/share/saqlume/captures',
     );
   });
 

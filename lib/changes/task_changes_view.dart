@@ -21,6 +21,8 @@ import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/files_block.dart' show GitSign;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart';
+import '../panel/hover_card.dart' show HoverCardSurface;
+import '../shared/anchored_card.dart';
 import '../shared/side_divider.dart';
 import '../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import 'changes_row.dart';
@@ -86,8 +88,40 @@ typedef StageNames = String Function(String key);
   };
 }
 
-/// The tab of what a task changed (task 452): on the left the parts of its
-/// work and the files of the part chosen, on the right the open file with
+/// What [stretch] of a session's work is called (task 453): by the owner's
+/// message it begins with, its first words, or by the tasks the session held.
+({String name, String? time}) changeSessionStretchName(
+  AppLocalizations words,
+  ChangeStretch stretch,
+) {
+  // As much as a row could ever show.
+  final said = stretch.said.characters
+      .take(300)
+      .string
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final name = stretch.tasks.isNotEmpty
+      ? stretch.tasks.map((task) => '#$task').join(', ')
+      : stretch.comments > 0
+      ? words.lineCommentsPacket(stretch.comments)
+      : said.isEmpty
+      ? words.changesMessageBare
+      : said;
+  return (
+    name: switch (stretch.folder) {
+      final folder? when stretch.continued => '${_lastOf(folder)} · $name',
+      _ => name,
+    },
+    time: formatTimeNear(words, stretch.start.at, now: clock.now()),
+  );
+}
+
+/// The last name of the path [folder].
+String _lastOf(String folder) =>
+    folder.split('/').where((part) => part.isNotEmpty).lastOrNull ?? folder;
+
+/// The tab of what a task changed (task 452), or a session (task 453): on the
+/// left the parts of its work and the files of the part chosen, on the right the open file with
 /// its lines added and removed, as [MarkdownView] draws a file's changes.
 /// In less than [narrow] points the left side folds into two menus over the
 /// file. See `docs/records/2026-12-23-task-changes-design.md`.
@@ -104,6 +138,7 @@ class TaskChangesView extends StatefulWidget {
     this.onSideEnd,
     this.pictureView = const AlwaysStoppedAnimation(PictureView.diff),
     this.onPictureView,
+    this.onTask,
     this.tonesOf = codeTonesAway,
   });
 
@@ -129,6 +164,9 @@ class TaskChangesView extends StatefulWidget {
   final ValueListenable<PictureView> pictureView;
   final ValueChanged<PictureView>? onPictureView;
 
+  /// Opens the changes of a task a session held.
+  final ValueChanged<int>? onTask;
+
   /// See [MarkdownView.tonesOf].
   final Future<Uint8List?> Function(String code, String language) tonesOf;
 
@@ -145,6 +183,99 @@ class TaskChangesView extends StatefulWidget {
 const _rowHeight = ChangesRow.height;
 const _headHeight = 24.0;
 const _ruleHeight = 7.0;
+
+/// A row of the list of parts, by [id] where it is of one.
+sealed class _PartRow {
+  const _PartRow();
+
+  String? get id => null;
+  double get height => _rowHeight;
+}
+
+final class _PartsHead extends _PartRow {
+  const _PartsHead();
+
+  @override
+  double get height => _headHeight;
+}
+
+/// Between the wholes of the work and its stretches.
+final class _PartsRule extends _PartRow {
+  const _PartsRule();
+
+  @override
+  double get height => _ruleHeight;
+}
+
+final class _Part extends _PartRow {
+  const _Part(
+    this.choice, {
+    required this.id,
+    required this.name,
+    this.time,
+    required this.count,
+    this.lost = false,
+    required this.on,
+    this.stretch,
+  });
+
+  final ChangesChoice choice;
+  @override
+  final String id;
+  final String name;
+  final String? time;
+  final ChangeCount count;
+  final bool lost, on;
+  final ChangeStretch? stretch;
+}
+
+/// [count] messages in a row without edits, the rows of which follow it
+/// while it is [open].
+final class _IdleParts extends _PartRow {
+  const _IdleParts(this.from, this.count, {required this.open});
+
+  final int from, count;
+  final bool open;
+
+  @override
+  String get id => 'idle-$from';
+}
+
+/// The owner's message whole, beside the row of its stretch.
+class _SaidCard extends StatelessWidget {
+  const _SaidCard(this.stretch);
+
+  final ChangeStretch stretch;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 360),
+      child: HoverCardSurface(
+        children: [
+          Text(
+            words.changesMessageAt(
+              formatTimeNear(words, stretch.start.at, now: clock.now()),
+            ),
+            style: quieted(theme, theme.textTheme.labelSmall),
+          ),
+          const SizedBox(height: 4),
+          Flexible(
+            child: SingleChildScrollView(
+              primary: false,
+              child: Text(
+                stretch.saidCut ? '${stretch.said}…' : stretch.said,
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class _TaskChangesViewState extends State<TaskChangesView> {
   final _files = ScrollController();
@@ -165,6 +296,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
   String? _told;
 
   TaskChangesBook get _book => widget.book;
+  bool get _isSession => _book.of is ChangesOfSession;
 
   @override
   void initState() {
@@ -200,6 +332,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       ..leave();
     widget.comments?.leave();
     _files.dispose();
+    _parts.dispose();
     _keys.dispose();
     super.dispose();
   }
@@ -264,7 +397,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     };
     final writes =
         event.physicalKey == PhysicalKeyboardKey.keyC &&
-        (widget.comments?.takes ?? false);
+        (widget.comments?.adds ?? false);
     final held = heldModifiers();
     if ((forward == null && !turns && !writes) ||
         held.control ||
@@ -342,7 +475,13 @@ class _TaskChangesViewState extends State<TaskChangesView> {
           );
         } else if (changes.stretches.isEmpty && changes.total == null) {
           child = _Said(
-            changes.old
+            _isSession
+                ? _book.wasForgotten
+                      ? words.changesSessionForgotten
+                      : changes.code
+                      ? words.changesSessionNone
+                      : words.changesSessionNoCode
+                : changes.old
                 ? words.changesNothingOld
                 : changes.lost
                 ? words.changesLost
@@ -417,13 +556,22 @@ class _TaskChangesViewState extends State<TaskChangesView> {
   /// The helper does not know the question.
   bool get _old => switch (_book.problem) {
     HelperProtocolException(code: 'unknown_request') => true,
+    // One that keeps those of tasks alone refuses to be asked of a session.
+    HelperProtocolException(code: 'invalid_request') => _isSession,
     _ => false,
   };
+
+  /// Git no longer has what the part chosen is told by.
+  bool get _isLost => _book.changes?.isLost(_book.choice) ?? false;
 
   /// Why nothing new is read, or null.
   String? _trouble(AppLocalizations words) {
     if (!_book.connected) return words.changesNoHelper;
-    if (_old) return words.changesOldHelper;
+    if (_old) {
+      return _isSession
+          ? words.changesOldHelperSession
+          : words.changesOldHelper;
+    }
     return switch (_book.problem) {
       null => null,
       HelperProtocolException(:final message) => words.changesProblem(message),
@@ -468,12 +616,16 @@ class _TaskChangesViewState extends State<TaskChangesView> {
             builder: (context, constraints) => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: constraints.maxHeight * 0.45,
-                  ),
-                  child: _partsList(theme, words, changes),
-                ),
+                () {
+                  final most =
+                      constraints.maxHeight * (_isSession ? 0.5 : 0.45);
+                  final rows = _partRows(words, changes);
+                  _holdParts(rows, most);
+                  return ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: most),
+                    child: _partsList(theme, words, rows, controller: _parts),
+                  );
+                }(),
                 if (_isAwaiting)
                   _awaitingRule(words, _ruleHeight)
                 else
@@ -612,8 +764,9 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                     _ => null,
                   },
                   what: ActOf.menu,
-                  height: _partsHeight(changes),
-                  list: () => _partsList(theme, words, changes),
+                  height: _partsHeight(_partRows(words, changes)),
+                  list: () =>
+                      _partsList(theme, words, _partRows(words, changes)),
                 ),
                 menu(
                   key: const ValueKey('changes-files-menu'),
@@ -657,143 +810,299 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     return switch (_book.choice) {
       ChangesUncommitted() => words.changesUncommitted,
       ChangesStretches() => switch (changes.chosen(_book.choice)) {
-        [] => words.changesWhole,
+        [] => _wholeSaid(words, null),
         [final one] => said(one),
         [final first, ..., final last] => '${said(first)} — ${said(last)}',
       },
-      _ => words.changesWhole,
+      final ChangesWhole whole => _wholeSaid(words, changes.wholeOf(whole)),
+      ChangesNear() => _wholeSaid(words, null),
     };
   }
+
+  /// The whole of the work, [of] a copy where a session's stands in several.
+  String _wholeSaid(AppLocalizations words, ChangeStretch? of) => !_isSession
+      ? words.changesWhole
+      : switch (of?.folder) {
+          final folder? => '${words.changesWholeSession} · ${_lastOf(folder)}',
+          null => words.changesWholeSession,
+        };
 
   ({String name, String? time}) _nameOf(
     AppLocalizations words,
     TaskChanges changes,
     ChangeStretch stretch,
-  ) => changeStretchName(
-    words,
-    stretch,
-    first: identical(stretch, changes.stretches.firstOrNull),
-    stageName: widget.stageName,
-  );
+  ) => _isSession
+      ? changeSessionStretchName(words, stretch)
+      : changeStretchName(
+          words,
+          stretch,
+          first: identical(stretch, changes.stretches.firstOrNull),
+          stageName: widget.stageName,
+        );
 
-  /// Whether a rule stands between the whole of the work and its stretches.
-  static bool _parted(TaskChanges changes) =>
-      changes.stretches.isNotEmpty &&
-      (changes.total != null || changes.uncommitted != null);
+  /// The rows of the list of parts as it stands: the wholes, the uncommitted,
+  /// and under a rule the stretches, a session's the last one first and its
+  /// messages without edits folded.
+  List<_PartRow> _partRows(AppLocalizations words, TaskChanges changes) {
+    final chosen = changes.chosen(_book.choice).map((one) => one.from).toSet();
+    final wholes = [?changes.total, ...changes.earlier.reversed];
+    _Part whole(ChangeStretch of, {required bool goesOn}) {
+      final choice = goesOn ? const ChangesWhole() : ChangesWhole(of.from);
+      return _Part(
+        choice,
+        name: _wholeSaid(words, of),
+        count: of.count,
+        lost: of.lost,
+        id: goesOn ? 'whole' : 'whole-${of.from}',
+        on: _book.choice == choice,
+      );
+    }
 
-  static double _partsHeight(TaskChanges changes) =>
-      _headHeight +
-      _rowHeight *
-          (changes.stretches.length +
-              (changes.total == null ? 0 : 1) +
-              (changes.uncommitted == null ? 0 : 1)) +
-      (_parted(changes) ? _ruleHeight : 0);
+    _Part part(ChangeStretch stretch) {
+      final (:name, :time) = _nameOf(words, changes, stretch);
+      return _Part(
+        ChangesStretches(stretch.from, stretch.from),
+        name: name,
+        time: time,
+        count: stretch.count,
+        lost: stretch.lost,
+        id: '${stretch.from}',
+        on: chosen.contains(stretch.from),
+        stretch: stretch,
+      );
+    }
+
+    final top = <_PartRow>[
+      for (final (index, of) in wholes.indexed) whole(of, goesOn: index == 0),
+      if (changes.uncommitted case final count?)
+        _Part(
+          const ChangesUncommitted(),
+          name: words.changesUncommitted,
+          count: count,
+          id: 'uncommitted',
+          on: _book.choice is ChangesUncommitted,
+        ),
+    ];
+    final rows = <_PartRow>[
+      const _PartsHead(),
+      ...top,
+      if (top.isNotEmpty && changes.stretches.isNotEmpty) const _PartsRule(),
+    ];
+    if (!_isSession) return rows..addAll(changes.stretches.map(part));
+    final stretches = changes.stretches.reversed.toList();
+    for (var at = 0; at < stretches.length;) {
+      var end = at;
+      while (end < stretches.length && stretches[end].idle) {
+        end++;
+      }
+      if (end - at < 2) {
+        rows.add(part(stretches[at++]));
+        continue;
+      }
+      final run = stretches.sublist(at, end);
+      // By its earliest: later ones join it.
+      final from = run.last.from;
+      final open =
+          _unfolded.contains(from) ||
+          run.any((one) => chosen.contains(one.from));
+      rows
+        ..add(_IdleParts(from, run.length, open: open))
+        ..addAll([if (open) ...run.map(part)]);
+      at = end;
+    }
+    return rows;
+  }
+
+  /// The runs of messages without edits unfolded, by their earliest.
+  final _unfolded = <int>{};
+
+  void _foldIdle(_IdleParts idle) => setState(() {
+    if (!_unfolded.remove(idle.from)) _unfolded.add(idle.from);
+    // The owner's own press moves the rows under it, and nothing holds.
+    _partTops = const {};
+  });
+
+  final _parts = ScrollController();
+
+  /// Where each part's row stood when the list was laid out last.
+  var _partTops = const <String, double>{};
+
+  /// Keeps the stretch chosen where it stands on the screen, or else the
+  /// first row in sight, as a row comes over it: [most] is as high as the
+  /// list may be.
+  void _holdParts(List<_PartRow> rows, double most) {
+    final was = _partTops, tops = <String, double>{};
+    var height = 0.0;
+    for (final row in rows) {
+      if (row.id case final id?) tops[id] = height;
+      height += row.height;
+    }
+    _partTops = tops;
+    if (!_parts.hasClients) return;
+    final at = _parts.position;
+    bool seen(String id) => switch (was[id]) {
+      final top? =>
+        tops.containsKey(id) &&
+            top + _rowHeight > at.pixels &&
+            top < at.pixels + at.viewportDimension,
+      null => false,
+    };
+    final id =
+        rows
+            .whereType<_Part>()
+            .where((row) => row.on && row.stretch != null && seen(row.id))
+            .firstOrNull
+            ?.id ??
+        (at.pixels > 0 ? was.keys.where(seen).firstOrNull : null);
+    if (id == null) return;
+    final to = (at.pixels + tops[id]! - was[id]!).clamp(
+      0.0,
+      math.max(0.0, height - most),
+    );
+    if (to != at.pixels) at.correctBy(to - at.pixels);
+  }
+
+  static double _partsHeight(List<_PartRow> rows) =>
+      rows.fold(0, (height, row) => height + row.height);
 
   Widget _partsList(
     ThemeData theme,
     AppLocalizations words,
-    TaskChanges changes,
-  ) {
+    List<_PartRow> rows, {
+    ScrollController? controller,
+  }) => ListView.builder(
+    key: const ValueKey('changes-parts'),
+    controller: controller,
+    primary: false,
+    shrinkWrap: true,
+    padding: EdgeInsets.zero,
+    itemCount: rows.length,
+    itemExtentBuilder: (index, _) =>
+        index >= rows.length ? null : rows[index].height,
+    itemBuilder: (context, index) => switch (rows[index]) {
+      _PartsHead() => _head(theme, words.changesParts),
+      _PartsRule() => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Divider(height: _ruleHeight, color: panelRule(theme)),
+      ),
+      final _IdleParts idle => _idleRow(theme, words, idle),
+      final _Part part => switch (part.stretch) {
+        final stretch? when _isSession && stretch.said.isNotEmpty =>
+          AnchoredCard(
+            key: ValueKey('changes-said-${part.id}'),
+            of: stretch.from,
+            region: ValueKey('changes-card-${part.id}'),
+            beside: true,
+            card: (context) => _SaidCard(stretch),
+            child: _partRow(theme, words, part),
+          ),
+        _ => _partRow(theme, words, part),
+      },
+    },
+  );
+
+  Widget _idleRow(ThemeData theme, AppLocalizations words, _IdleParts idle) {
+    final quiet = quietIn(theme, theme.textTheme.bodySmall, null);
+    return ChangesRow(
+      key: ValueKey('changes-${idle.id}'),
+      act: _act(ActOf.more),
+      onTap: () => _foldIdle(idle),
+      child: Row(
+        children: [
+          Icon(
+            idle.open ? Icons.expand_more : Icons.chevron_right,
+            size: 14,
+            color: quiet?.color,
+          ),
+          Expanded(
+            child: Text(
+              words.changesIdle(idle.count),
+              style: quiet,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _partRow(ThemeData theme, AppLocalizations words, _Part part) {
     final small = theme.textTheme.bodySmall;
     final quiet = quietIn(theme, small, null);
-    final loud = loudIn(theme, small, null);
-    final chosen = changes.chosen(_book.choice).map((one) => one.from).toSet();
-    Widget part(
-      ChangesChoice choice,
-      String name,
-      String? time,
-      ChangeCount count, {
-      required String key,
-      required bool on,
-    }) {
-      final empty = count.files == 0;
-      return ChangesRow(
-        key: ValueKey('changes-part-$key'),
-        act: _act(ActOf.changes),
-        chosen: on,
-        onTap: () => _choosePart(choice),
-        child: Row(
-          children: [
-            // The name gives way to its time, which is what tells two alike
-            // apart.
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) => Row(
-                  children: [
-                    Flexible(
+    final style = part.on
+        ? loudIn(theme, small, null)
+        : part.count.files == 0
+        ? quiet
+        : small;
+    final tasks = widget.onTask == null
+        ? const <int>[]
+        : part.stretch?.tasks ?? const [];
+    return ChangesRow(
+      key: ValueKey('changes-part-${part.id}'),
+      act: _act(ActOf.changes),
+      chosen: part.on,
+      onTap: () => _choosePart(part.choice),
+      child: Row(
+        children: [
+          // The name gives way to its time, which is what tells two alike
+          // apart.
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) => Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      part.name,
+                      style: style,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (part.time case final time?)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: constraints.maxWidth,
+                      ),
                       child: Text(
-                        name,
-                        style: on ? loud : (empty ? quiet : small),
+                        ', $time',
+                        style: style,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (time != null)
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: constraints.maxWidth,
-                        ),
-                        child: Text(
-                          ', $time',
-                          style: on ? loud : (empty ? quiet : small),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                  for (final (index, task) in tasks.indexed)
+                    Flexible(
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: PlainPress(
+                          key: ValueKey('changes-task-$task'),
+                          act: Act(
+                            OwnerAction.itemOpen,
+                            place: ActOf.changes,
+                            what: ActOf.changes,
+                            item: task,
+                          ),
+                          onPressed: () => widget.onTask?.call(task),
+                          child: Text(
+                            index == 0 ? words.changesOpenTask(task) : '#$task',
+                            style: small?.copyWith(
+                              color: theme.colorScheme.primary,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
-            const SizedBox(width: 6),
-            Text(_countSaid(words, count), style: quiet),
-          ],
-        ),
-      );
-    }
-
-    return ListView(
-      key: const ValueKey('changes-parts'),
-      primary: false,
-      shrinkWrap: true,
-      padding: EdgeInsets.zero,
-      children: [
-        _head(theme, words.changesParts),
-        if (changes.total case final total?)
-          part(
-            const ChangesWhole(),
-            words.changesWhole,
-            null,
-            total.count,
-            key: 'whole',
-            on: _book.choice is ChangesWhole,
           ),
-        if (changes.uncommitted case final count?)
-          part(
-            const ChangesUncommitted(),
-            words.changesUncommitted,
-            null,
-            count,
-            key: 'uncommitted',
-            on: _book.choice is ChangesUncommitted,
-          ),
-        if (_parted(changes))
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Divider(height: _ruleHeight, color: panelRule(theme)),
-          ),
-        for (final stretch in changes.stretches)
-          () {
-            final (:name, :time) = _nameOf(words, changes, stretch);
-            return part(
-              ChangesStretches(stretch.from, stretch.from),
-              name,
-              time,
-              stretch.count,
-              key: '${stretch.from}',
-              on: chosen.contains(stretch.from),
-            );
-          }(),
-      ],
+          const SizedBox(width: 6),
+          Text(part.lost ? '—' : _countSaid(words, part.count), style: quiet),
+        ],
+      ),
     );
   }
 
@@ -866,12 +1175,28 @@ class _TaskChangesViewState extends State<TaskChangesView> {
         ?_trouble(words),
         if (!changes.code) words.changesNoCode,
         if (changes.reviewsOnly) words.changesReviewsOnly,
-        if (notes.shared) words.changesShared,
+        if (_isLost)
+          words.changesStretchLost
+        else if (notes.shared)
+          words.changesShared
+        else if (_isSession)
+          if (_folderOf(changes) case final folder?)
+            words.changesSessionFolder(_lastOf(folder)),
         if (notes.bare) words.changesBare,
-        if (notes.joined) words.changesJoined,
+        if (notes.joined)
+          _isSession ? words.changesSessionJoined : words.changesJoined,
+        if (changes.late)
+          if (_book.choice is ChangesWhole)
+            words.changesLateWhole
+          else if (changes.chosen(_book.choice).firstOrNull?.from ==
+              changes.stretches.firstOrNull?.from)
+            words.changesLate,
         if (notes.cut) words.changesCut,
         if (widget.comments case final comments?) ...[
-          if (comments.unread) words.lineCommentsUnread,
+          if (comments.unread)
+            _isSession
+                ? words.lineCommentsUnreadSession
+                : words.lineCommentsUnread,
           if (comments.problem case final problem?)
             trackerRefusalSaid(words, problem),
         ],
@@ -885,6 +1210,14 @@ class _TaskChangesViewState extends State<TaskChangesView> {
         ),
     ];
   }
+
+  /// The copy the part shown is of.
+  String? _folderOf(TaskChanges changes) => switch (_book.choice) {
+    final ChangesWhole whole => changes.wholeOf(whole)?.folder ?? changes.copy,
+    ChangesStretches() =>
+      changes.chosen(_book.choice).firstOrNull?.folder ?? changes.copy,
+    _ => changes.copy,
+  };
 
   /// How many comments there are, the way from one to the next, and in a
   /// task that takes no more, the ones not sent to be copied; null with
@@ -1014,7 +1347,10 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       return Padding(
         padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
         child: Text(
-          files != null
+          // Said over the list already.
+          _isLost
+              ? ''
+              : files != null
               ? words.changesEmpty
               : _book.problem == null
               ? words.changesReading
@@ -1219,7 +1555,9 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     final files = _book.files;
     if (shown == null) {
       return _Said(
-        files != null && files.isEmpty
+        _isLost
+            ? words.changesStretchLost
+            : files != null && files.isEmpty
             ? words.changesEmpty
             : _trouble(words) ?? words.changesReading,
       );
@@ -1291,7 +1629,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                 style: quietIn(theme, small, null),
               ),
               const SizedBox(width: 2),
-              if (widget.comments case final comments? when comments.takes)
+              if (widget.comments case final comments? when comments.adds)
                 Tooltip(
                   message: words.lineCommentFile,
                   waitDuration: const Duration(milliseconds: 500),

@@ -232,13 +232,31 @@ String trackerChangesTabPath(String project, int number) =>
   return (project: path.substring(_changesTab.length, hash), number: number);
 }
 
-/// Whether a tab's [path] is the tracker's own — a task's, a new item's or
-/// a task's changes' — rather than a file's. The archive's and the deferred tasks' tabs gave
+const _sessionChangesTab = 'session-changes:';
+
+/// The path of the tab of what a session changed (task 453): [key] is its
+/// `AgentSession.changesKey`.
+String sessionChangesTabPath(String key) => '$_sessionChangesTab$key';
+
+/// The session whose changes a tab's [path] shows ([sessionChangesTabPath]),
+/// or null for any other tab.
+String? sessionChangesTabOf(String path) =>
+    path.startsWith(_sessionChangesTab) &&
+        path.length > _sessionChangesTab.length
+    ? path.substring(_sessionChangesTab.length)
+    : null;
+
+/// Whether a tab's [path] shows changes, a task's or a session's.
+bool isChangesTab(String path) =>
+    trackerChangesTabOf(path) != null || sessionChangesTabOf(path) != null;
+
+/// Whether a tab's [path] is the window's own — a task's, a new item's or
+/// the changes of a task or a session — rather than a file's. The archive's and the deferred tasks' tabs gave
 /// way to the tracker block (task 82).
 bool isTrackerTab(String path) =>
     trackerTabOf(path) != null ||
     trackerNewTabOf(path) != null ||
-    trackerChangesTabOf(path) != null;
+    isChangesTab(path);
 
 /// `![](img-1.png)`: a picture of a feed entry, by its name in the item's
 /// folder.

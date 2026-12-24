@@ -600,6 +600,9 @@ private final class FakeSystemd: SystemdUser, @unchecked Sendable {
     var actions: [String] = []
     /// The file each pid was started from.
     var started: [Int32: FileStamp] = [:]
+    /// Those files, held open as a running program holds its own: else ext4
+    /// gives the number of one replaced to the very next file.
+    private var held: [FileHandle] = []
     var nextPID: Int32 = 1000
     /// A start that fails with this code.
     var failsOnStart: Int32?
@@ -672,6 +675,7 @@ private final class FakeSystemd: SystemdUser, @unchecked Sendable {
         mainPID = nextPID
         active = "active"
         started[mainPID] = FileStamp(path: program)
+        if let file = FileHandle(forReadingAtPath: program) { held.append(file) }
     }
 
     func resetFailed(_ unit: String) throws {

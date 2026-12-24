@@ -114,6 +114,16 @@ for entry in "${ALPINE_PACKAGES[@]}"; do
   sha256 "${package}.apk" "${sum}"
   tar -xzf "${CACHE}/${package}.apk" -C "${musl}" usr 2>/dev/null || die "${package}.apk: not an archive"
 done
+# SwiftPM reads sqlite3.pc and zlib.pc wherever it finds them. Ubuntu's
+# zlib.pc says -L/usr/lib/x86_64-linux-gnu, and that folder's libc.a and
+# libcurl.a, built for glibc, came before the SDK's: the link failed. The
+# packages' own files go first, and name the packages' own folder.
+for pc in "${musl}"/usr/lib/pkgconfig/*.pc; do
+  # Not sed: the cache's path may hold what sed reads as its own.
+  { echo "prefix=${musl}/usr"; grep -v '^prefix=' "${pc}"; } >"${pc}.new"
+  mv "${pc}.new" "${pc}"
+done
+export PKG_CONFIG_PATH="${musl}/usr/lib/pkgconfig"
 
 # The build. The version is the app's, before its build number: `0.5.0` of
 # `version: 0.5.0+6` (task 110). Linux has no bundle to read it from.

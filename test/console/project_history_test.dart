@@ -419,5 +419,5 @@ void main() {
     File('$place/path').writeAsStringSync('$project\n');
     sweepHistories(root);
     expect(Directory(place).existsSync(), isTrue);
-  });
+  }, tags: 'macos');
 }

@@ -305,6 +305,9 @@ final class _ClaudeInput implements TrackerSessionInput {
   };
 
   @override
+  bool get types => true;
+
+  @override
   bool get drafting => _consoles.consoleShowing(_job)?.hasDraft ?? false;
 
   @override
@@ -447,6 +450,9 @@ final class _CodexInput implements TrackerSessionInput {
   }
 
   @override
+  bool get types => true;
+
+  @override
   bool get drafting {
     final screen = _terminal.shell.terminal;
     return showsCodexComposer(screen) && showsCodexDraft(screen);
@@ -545,6 +551,9 @@ final class _ClaudeTerminal implements TrackerSessionInput {
   bool get ready => false;
 
   @override
+  bool get types => false;
+
+  @override
   bool get drafting => false;
 
   @override
@@ -611,6 +620,9 @@ final class _ResumedThread implements TrackerSessionInput {
 
   @override
   bool get ready => false;
+
+  @override
+  bool get types => false;
 
   @override
   bool get drafting => false;

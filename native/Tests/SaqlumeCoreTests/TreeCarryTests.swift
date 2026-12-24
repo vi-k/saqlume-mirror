@@ -25,12 +25,12 @@ final class TreeCarryTests: XCTestCase {
     }
 
     private func carry(
-        _ base: [String: String], theirs: [String: String], ours: [String: String]
+        _ base: [String: String], theirs: [String: String], ours: [String: String], followsRenames: Bool = false
     ) throws -> (files: [String: String], mixed: [String]) {
         let (b, t, o) = (tree(base), tree(theirs), tree(ours))
         let before = try repo.gitFolder()
         let git = try repo.changes()
-        let result = try TreeCarry(git: git).carry(from: b, to: t, onto: o)
+        let result = try TreeCarry(git: git, followsRenames: followsRenames).carry(from: b, to: t, onto: o)
         XCTAssertEqual(try repo.gitFolder(), before, "the project's repository was written to")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: repo.store + "/scratch"), [])
         var files: [String: String] = [:]
@@ -56,6 +56,20 @@ final class TreeCarryTests: XCTestCase {
             ours: ["a": ChangeRepo.lines(30, [25: "mine"])])
         XCTAssertEqual(made.files, ["a": ChangeRepo.lines(30, [3: "their", 25: "mine"])])
         XCTAssertEqual(made.mixed, [])
+    }
+
+    /// A file they renamed takes our lines with it, when asked to: a session's
+    /// steps are laid so, a task's are not.
+    func testAFileTheyRenamed() throws {
+        let base = ["a": ChangeRepo.lines(), "b": "2\n"]
+        let theirs = ["dir/c": ChangeRepo.lines(30, [3: "their"]), "b": "2\n"]
+        let ours = ["a": ChangeRepo.lines(30, [25: "mine"]), "b": "2\n"]
+        let followed = try carry(base, theirs: theirs, ours: ours, followsRenames: true)
+        XCTAssertEqual(followed.files, ["dir/c": ChangeRepo.lines(30, [3: "their", 25: "mine"]), "b": "2\n"])
+        XCTAssertEqual(followed.mixed, [])
+        let plain = try carry(base, theirs: theirs, ours: ours)
+        XCTAssertEqual(plain.files, ours.merging(["dir/c": theirs["dir/c"]!]) { $1 })
+        XCTAssertEqual(plain.mixed, ["a"])
     }
 
     /// The task's lines stay and the path is told: too much of others may be

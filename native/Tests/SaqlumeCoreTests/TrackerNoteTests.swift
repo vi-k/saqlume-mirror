@@ -324,9 +324,12 @@ final class TrackerNoteTests: XCTestCase {
     /// session's post, and the owner's comments on the changes.
     func testANoteIsWrittenOnlyAsATrackerNote() throws {
         let sources = Self.root.appendingPathComponent("native/Sources")
-        let files = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        let found = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        // By name: Linux hands them over in the order the disk keeps them.
+        let files = found.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+            .sorted { $0.deletingPathExtension().path < $1.deletingPathExtension().path }
         var made: [String] = []
-        for case let file as URL in files where file.pathExtension == "swift" {
+        for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             for line in text.split(separator: "\n") 
             where ["entry(author:", #"author: "note""#, #"author: "owner""#].contains(where: line.contains) {

@@ -179,6 +179,8 @@ actor LoadDesk {
     private var toldWorld = FreezeWorld()
     /// The runs whose connection ended and whose wrapper may live on.
     private var parted: [PartedRun] = []
+    /// The runs that ended light, for the next cycle to take (`endedLight`).
+    private var endings: [LightRunEnding] = []
     /// The processes of commands stopped that no run here is of
     /// (`treesStopped`): a wrapper among them may come back later.
     private var stopped: Set<ProcessIdentity> = []
@@ -243,13 +245,17 @@ actor LoadDesk {
         let (events, continuation) = AsyncStream<LoadEvent>.makeStream(bufferingPolicy: .unbounded)
         streams[connection] = continuation
         let now = clock()
-        if let keeper = take.ask.keeper { parted.removeAll { $0.keeper == keeper } }
+        if let keeper = take.ask.keeper {
+            parted.removeAll { $0.keeper == keeper }
+            endings.removeAll { $0.keeper == keeper }
+        }
         if let run = take.ask.routine, let word = take.word {
             book.meet(RunKey(project: run.project, run: run.run), word)
         }
 
         let answer: LoadAnswer
         if let inside = take.inside, book.nests(inside: inside, ancestry: take.ancestry) {
+            book.nested(inside: inside)
             answer = .nested(share)
         } else if let holding = take.holding {
             let token = book.reclaim(
@@ -311,8 +317,10 @@ actor LoadDesk {
     /// places it held go to the next in line.
     func leave(_ connection: LoadConnection) {
         let before = state()
+        let now = clock()
         for entry in book.leave(connection) {
             told[entry.token] = nil
+            if let ending = entry.light(at: now) { endings.append(ending) }
             // One told to stop is not to be left as it stands.
             if entry.stops == 0, entry.stands || entry.ask.routine != nil, let root = entry.ask.root, let keeper = entry.ask.keeper {
                 parted.append(PartedRun(root: root, keeper: keeper))
@@ -321,6 +329,20 @@ actor LoadDesk {
         streams.removeValue(forKey: connection)?.finish()
         refresh(now: clock())
         published(from: before)
+    }
+
+    /// The runs that ended light since the last cycle, by the processes
+    /// [running] in this one's table. A wrapper still there may only be on
+    /// its way out: it is waited for one cycle, and one alive after that
+    /// lost its connection, not its run.
+    func endedLight(running: Set<ProcessIdentity>) -> [HeavyRunFingerprint] {
+        let ended = endings.filter { !running.contains($0.keeper) }.map(\.run)
+        endings = endings.filter { running.contains($0.keeper) && !$0.seenAlive }.map {
+            var ending = $0
+            ending.seenAlive = true
+            return ending
+        }
+        return ended
     }
 
     /// The owner holds the queue or lets it go. Returns whether the flag

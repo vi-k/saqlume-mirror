@@ -496,7 +496,11 @@ final class UnixSocketServerTests: XCTestCase {
         defer { replacement.close() }
         let hooks = UnixSocketServerLifecycleHooks(
             afterStaleProbeBeforeRemoval: {
-                try FileManager.default.removeItem(at: fixture.paths.socketURL)
+                // Moved aside, not removed: ext4 would give its number to
+                // the next socket.
+                try FileManager.default.moveItem(
+                    at: fixture.paths.socketURL,
+                    to: fixture.paths.socketURL.appendingPathExtension("stale"))
                 let descriptor = try fixture.bindSocket()
                 guard Libc.listen(descriptor, 1) == 0 else {
                     Libc.close(descriptor)

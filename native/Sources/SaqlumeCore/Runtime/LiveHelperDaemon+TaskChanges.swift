@@ -159,7 +159,7 @@ extension LiveHelperDaemon {
     }
 
     /// Where the live sessions stand.
-    private func sessionPlaces() async -> [SessionPlace] {
+    func sessionPlaces() async -> [SessionPlace] {
         guard let processes = try? await processScans.fresh() else { return [] }
         let byPID = Dictionary(processes.map { ($0.identity.pid, $0) }, uniquingKeysWith: { $1 })
         return sessionRegistry.sessions().compactMap { session in
@@ -277,7 +277,7 @@ extension LiveHelperDaemon {
     }
 
     /// Runs [work] after everything asked for [project] before it.
-    private func inChangesTurn<T: Sendable>(
+    func inChangesTurn<T: Sendable>(
         of project: String, _ work: @escaping @Sendable () async throws -> T
     ) -> Task<Result<T, Error>, Never> {
         let prior = trackerState.changes.work[project]
@@ -436,15 +436,17 @@ extension LiveHelperDaemon {
         var payload = Self.changesPayload(summary, project: home, number: number)
         // The owner may comment on the lines (task 382).
         payload["line_comments"] = .bool(true)
-        if let renamed {
-            payload["renames"] = .array(renamed.prefix(Self.mostRenames).map { one in
-                .object([
-                    "from": .number(Double(one.from)), "to": one.to.map { .number(Double($0)) } ?? .null,
-                    "was": .string(one.was), "now": .string(one.now),
-                ])
-            })
-        }
+        if let renamed { payload["renames"] = Self.renamesPayload(renamed) }
         return HelperRouteResponse(type: "task_changes", payload: payload)
+    }
+
+    nonisolated static func renamesPayload(_ renamed: [TaskChangeDesk.Rename]) -> JSONValue {
+        .array(renamed.prefix(mostRenames).map { one in
+            .object([
+                "from": .number(Double(one.from)), "to": one.to.map { .number(Double($0)) } ?? .null,
+                "was": .string(one.was), "now": .string(one.now),
+            ])
+        })
     }
 
     /// The most renames an answer names: past them a folder of a thousand
@@ -532,13 +534,18 @@ extension LiveHelperDaemon {
         let files = try await Task.detached {
             try Self.changeDesk(base: base, project: home).files(number, range)
         }.value
+        return Self.changedFilesResponse(files, offset: offset)
+    }
+
+    /// A page of [files] from the place [offset].
+    nonisolated static func changedFilesResponse(_ files: [ChangedFile], offset: Int) -> HelperRouteResponse {
         var rows: [JSONValue] = []
         var bytes = 0
         var place = min(offset, files.count)
-        while place < files.count, rows.count < Self.changedFilesPage, bytes < Self.changedFilesBytes {
+        while place < files.count, rows.count < changedFilesPage, bytes < changedFilesBytes {
             let file = files[place]
             bytes += file.path.utf8.count + (file.oldPath?.utf8.count ?? 0)
-            rows.append(Self.changedFile(file))
+            rows.append(changedFile(file))
             place += 1
         }
         return HelperRouteResponse(type: "task_changes_files", payload: [

@@ -1784,6 +1784,109 @@ final class AppController extends ChangeNotifier {
     },
   );
 
+  /// What the session [key] (`AgentSession.changesKey`) changed: the
+  /// stretches of its work between the owner's messages (task 453), as
+  /// [taskChanges] says a task's.
+  Future<Map<String, Object?>> sessionChanges(
+    String key, {
+    bool renames = false,
+    bool kept = false,
+  }) => _client.request<Map<String, Object?>>(
+    type: 'describe_task_changes',
+    payload: {
+      'session': key,
+      if (renames) 'renames': true,
+      if (kept) 'kept': true,
+    },
+  );
+
+  /// [keepChangeTexts] with what is kept of session [key] under the name
+  /// [record].
+  Future<void> keepSessionTexts(
+    String key,
+    String record,
+    List<String> blobs,
+  ) => _client.request<Map<String, Object?>>(
+    type: 'keep_change_texts',
+    payload: {'session': key, 'record': record, 'blobs': blobs},
+  );
+
+  /// [taskChangesFiles] of session [key], from what is kept of it under the
+  /// name [record].
+  Future<Map<String, Object?>> sessionChangesFiles(
+    String key, {
+    String? record,
+    ({int from, int? to})? between,
+    int offset = 0,
+  }) => _client.request<Map<String, Object?>>(
+    type: 'task_changes_files',
+    payload: {
+      'session': key,
+      'record': ?record,
+      ..._changedBetween(between, offset),
+    },
+  );
+
+  /// The owner's comments sent on what is kept of session [key] under the
+  /// name [record] (task 453): `line_comments`.
+  Future<Map<String, Object?>> sessionComments(String key, String record) =>
+      _client.request<Map<String, Object?>>(
+        type: 'session_comments',
+        payload: {'session': key, 'record': record},
+      );
+
+  /// Sends the owner's [packet] of comments on what is kept of session [key]
+  /// under the name [record], for the session in [process]. With [typed] the
+  /// window has a console to type it into, and is answered the `text` and
+  /// the `word` it says that by ([trackerEventsSeen]); else the helper
+  /// leaves the session a note at once.
+  Future<Map<String, Object?>> sendSessionComments(
+    String key,
+    String record,
+    Map<String, Object?> packet, {
+    required bool typed,
+    TrackerProcess? process,
+  }) => _client.request<Map<String, Object?>>(
+    type: 'session_comments_send',
+    payload: {
+      'session': key,
+      'record': record,
+      'typed': typed,
+      'packet': packet,
+      'process': ?process?.toJson(),
+    },
+  );
+
+  /// Closes the owner's comment [comment] of [sessionComments], or opens it
+  /// again.
+  Future<void> closeSessionComment(
+    String key,
+    String record,
+    int comment, {
+    required bool closed,
+  }) => _client.request<Map<String, Object?>>(
+    type: 'session_comment_closed',
+    payload: {
+      'session': key,
+      'record': record,
+      'comment': comment,
+      'closed': closed,
+    },
+  );
+
+  static Map<String, Object?> _changedBetween(
+    ({int from, int? to})? between,
+    int offset,
+  ) => {
+    if (between == null)
+      'uncommitted': true
+    else ...{
+      'from': between.from,
+      'to': between.to,
+    },
+    'offset': offset,
+  };
+
   /// Keeps the texts [blobs] with the changes of task [number] of
   /// [project]: the owner's comments stand on them (task 382).
   Future<void> keepChangeTexts(
@@ -1808,13 +1911,7 @@ final class AppController extends ChangeNotifier {
     payload: {
       'project': project,
       'number': number,
-      if (between == null)
-        'uncommitted': true
-      else ...{
-        'from': between.from,
-        'to': between.to,
-      },
-      'offset': offset,
+      ..._changedBetween(between, offset),
     },
   );
 

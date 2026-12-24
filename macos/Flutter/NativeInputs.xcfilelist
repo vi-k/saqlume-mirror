@@ -10,7 +10,11 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Adb/AdbHostConversation.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Adb/AdbServerLauncher.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Adb/IPv4Network.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Adb/VirtualDevices.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/HeavyRunCalls.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/HeavyRunMemory.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ScalarComponents.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/HeavyRunGuard.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/HeavyRunParser.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Ios/CoreDeviceActions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Ios/IosActions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Ios/UsbmuxConversation.swift
@@ -19,6 +23,10 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Changes/ChangeGit.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Changes/ForeignTree.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Changes/OldTask.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Changes/RefJournal.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/SessionChangeDesk.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/SessionChangeRecord.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/SessionLineComments.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Changes/SessionTurns.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Changes/TaskChangeDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Changes/TaskChangeRecord.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Changes/TaskOwnership.swift
@@ -322,6 +330,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LimitsProbe.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Adb.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+AgentDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+DeviceLease.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+HeavyRuns.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ios.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Limits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadDesk.swift
@@ -334,6 +343,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Picker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+PrivacyPrompts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Requests.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Sampling.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SessionChanges.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SessionComments.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Summary.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TaskChanges.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Telegram.swift

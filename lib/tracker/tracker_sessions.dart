@@ -44,6 +44,11 @@ abstract interface class TrackerSessionInput {
   /// a session the window can show and not type into.
   bool get ready;
 
+  /// Whether the window ever types into the session: not into Claude Code in
+  /// a terminal of the owner's, nor into a conversation of codex's server
+  /// no terminal shows. Those hear by the helper's note.
+  bool get types;
+
   /// Whether the owner's own words stand in the session's prompt: words
   /// typed or put there would be glued to them, so none are, not even
   /// after [TrackerSessions.typingPatience], and the word goes as a note

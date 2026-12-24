@@ -655,17 +655,70 @@ final class TrackerDrafts {
   /// be sent (task 382): `<project>-<N>.lines.json`. They are never swept:
   /// there may be a dozen of them, and they go with their task.
   LineDraftStore lines(String project, int number) => _LinesFile(
-    project,
-    number,
     File('$directory/${_nameOf(project)}-$number.lines.json'),
+    {'project': project, 'number': number},
   );
+
+  static final _sessionLines = RegExp(r'^session-([A-Za-z0-9]+)\.lines\.json$');
+
+  /// Where the comments on what is kept of session [session] under the name
+  /// [record] wait to be sent (task 453): `session-<record>.lines.json`.
+  /// They outlive what they are on ([sessionsLines]), and go [kept] after they
+  /// were last touched.
+  /// Looking for the lost ones is no touch: [looks].
+  LineDraftStore sessionLines(
+    String project,
+    String session,
+    String record, {
+    bool looks = false,
+  }) => _LinesFile(File('$directory/session-$record.lines.json'), {
+    'project': project,
+    'session': session,
+  }, reads: !looks);
+
+  /// The kept comments on the changes of sessions of [project]: the session
+  /// and the name of its changes of each.
+  List<({String session, String record})> sessionsLines(
+    String project, {
+    DateTime? now,
+  }) {
+    try {
+      if (!Directory(directory).existsSync()) return const [];
+      if (_swept.add(directory)) _sweep(now ?? DateTime.now());
+      final found = <({String session, String record})>[];
+      for (final file in Directory(directory).listSync().whereType<File>()) {
+        final name = file.path.substring(file.path.lastIndexOf('/') + 1);
+        final record = _sessionLines.firstMatch(name)?[1];
+        if (record == null) continue;
+        try {
+          if (jsonDecode(file.readAsStringSync())
+              case {'project': final String of, 'session': final String session}
+              when of == project) {
+            found.add((session: session, record: record));
+          }
+        } on FileSystemException {
+          // Gone already.
+        } on FormatException {
+          // Not the window's.
+        }
+      }
+      return found..sort((a, b) => a.record.compareTo(b.record));
+    } on FileSystemException {
+      return const [];
+    }
+  }
 
   /// Drops the drafts untouched for more than [kept], and the pictures
   /// pasted for none of those left that are as old.
   void _sweep(DateTime now) {
     final named = <String>{};
     for (final file in Directory(directory).listSync().whereType<File>()) {
-      if (!file.path.endsWith('.json') || file.path.endsWith('.lines.json')) {
+      if (!file.path.endsWith('.json')) continue;
+      final isLines = file.path.endsWith('.lines.json');
+      if (isLines &&
+          !_sessionLines.hasMatch(
+            file.path.substring(file.path.lastIndexOf('/') + 1),
+          )) {
         continue;
       }
       try {
@@ -673,6 +726,7 @@ final class TrackerDrafts {
           file.deleteSync();
           continue;
         }
+        if (isLines) continue;
         final draft = TrackerDraft.fromJson(
           jsonDecode(file.readAsStringSync()),
         );
@@ -703,21 +757,32 @@ final class TrackerDrafts {
 }
 
 final class _LinesFile implements LineDraftStore {
-  _LinesFile(this.project, this.number, this.file);
+  _LinesFile(this.file, this.of, {this.reads = false});
 
-  final String project;
-  final int number;
   final File file;
+
+  /// What the file says it is of, beside the drafts.
+  final Map<String, Object> of;
+
+  /// Whether reading it puts off its sweep.
+  final bool reads;
 
   @override
   Map<String, Object?>? read() {
     try {
       final json = jsonDecode(file.readAsStringSync());
-      return json is Map<String, Object?> &&
-              json['project'] == project &&
-              json['number'] == number
-          ? json
-          : null;
+      if (json is! Map<String, Object?> ||
+          of.entries.any((one) => json[one.key] != one.value)) {
+        return null;
+      }
+      if (reads) {
+        try {
+          file.setLastModifiedSync(DateTime.now());
+        } on FileSystemException {
+          // Read all the same; swept a little sooner.
+        }
+      }
+      return json;
     } on FileSystemException {
       return null;
     } on FormatException {
@@ -734,10 +799,7 @@ final class _LinesFile implements LineDraftStore {
       }
       file.parent.createSync(recursive: true);
       final next = File('${file.path}.next')
-        ..writeAsStringSync(
-          jsonEncode({'project': project, 'number': number, ...json}),
-          flush: true,
-        );
+        ..writeAsStringSync(jsonEncode({...of, ...json}), flush: true);
       next.renameSync(file.path);
       return true;
     } on FileSystemException {

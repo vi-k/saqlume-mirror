@@ -148,6 +148,14 @@ extension LiveHelperDaemon {
             guard sessions?.acceptHookEvent(event) == true else {
                 throw LiveHelperDaemonError.stageUnavailable
             }
+            if let run = event.run {
+                heavyRunCalls.note(run, vendor: event.vendor, sessionID: event.sessionID, at: event.timestamp)
+            } else if event.event == "SessionEnd" {
+                heavyRunCalls.drop(vendor: event.vendor, sessionID: event.sessionID)
+            }
+            // The copy it works in is taken from here on (task 453).
+            let saidPlace = noteSessionTurn(event)
+            defer { saidPlace?.say(nil) }
             await takeModel(of: event)
             // Every end of the main agent's turn, a cut one too: the prompt
             // after Esc is a new turn's (the codex review of task 130,
@@ -174,6 +182,7 @@ extension LiveHelperDaemon {
             // conversation nobody adds to is forgotten in time instead.
             if event.event == "SessionEnd", event.stopReason == "clear" {
                 sessionConversations.drop(vendor: event.vendor, sessionID: event.sessionID)
+                forgetSessionChanges(vendor: event.vendor, sessionID: event.sessionID)
             }
             let moment = dependencies.clock()
             // A working session whose line «Сейчас» stands still is told so at
@@ -318,6 +327,7 @@ extension LiveHelperDaemon {
                     .prompt, text: prompt, vendor: event.vendor, sessionID: event.sessionID, at: moment,
                     pictures: pictures
                 )
+                saidPlace?.say(sessionConversations.lastPrompt(vendor: event.vendor, sessionID: event.sessionID))
                 if Self.isWindowsLine(prompt) {
                     noteNoticeTurn(vendor: event.vendor, sessionID: event.sessionID)
                 } else {
@@ -490,6 +500,8 @@ extension LiveHelperDaemon {
             return try await takeLeaseNotice(device, of: holder, process: process, back: back, context: context)
         case let .checkDeviceCommand(check):
             return try await checkDeviceCommand(check)
+        case let .checkHeavyRun(check):
+            return checkHeavyRun(check)
         case .readyToEnd:
             return try await readyToEnd(context: context)
         case let .askPicker(ask):
@@ -504,10 +516,10 @@ extension LiveHelperDaemon {
             return await askPermission(ask)
         case let .answerPermission(answer):
             return try await answerPermission(answer, context: context)
-        case let .setSummary(overall, now, suggestions, recommended, drafts):
+        case let .setSummary(overall, now, suggestions, recommended, drafts, folder):
             return try await setSummary(
                 overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts,
-                context: context
+                folder: folder, context: context
             )
         case .describeHooks:
             await initialHookSetup?.value
@@ -606,14 +618,29 @@ extension LiveHelperDaemon {
             return try await trackerArchive(project: project, page: page, context: context)
         case let .trackerArchivedTask(project, number):
             return try await trackerArchivedTask(project: project, number: number, context: context)
-        case let .describeTaskChanges(project, number, renames, kept):
+        case let .describeTaskChanges(.task(project, number), renames, kept):
             return try await describeTaskChanges(
                 project: project, number: number, renames: renames, kept: kept, context: context)
-        case let .keepChangeTexts(project, number, blobs):
+        case let .describeTaskChanges(.session(session, _), renames, kept):
+            return try await describeSessionChanges(session, renames: renames, kept: kept, context: context)
+        case let .keepChangeTexts(.task(project, number), blobs):
             return try await keepChangeTexts(project: project, number: number, blobs: blobs, context: context)
-        case let .taskChangesFiles(project, number, range, offset):
+        case let .keepChangeTexts(.session(session, record), blobs):
+            return try await keepSessionTexts(session, record: record, blobs: blobs, context: context)
+        case let .taskChangesFiles(.task(project, number), range, offset):
             return try await taskChangesFiles(
                 project: project, number: number, range: range, offset: offset, context: context)
+        case let .taskChangesFiles(.session(session, record), range, offset):
+            return try await sessionChangesFiles(
+                session, record: record, range: range, offset: offset, context: context)
+        case let .sessionComments(session, record):
+            return try await sessionComments(session, record: record, context: context)
+        case let .sendSessionComments(session, record, packet, process, isTyped):
+            return try await sendSessionComments(
+                session, record: record, packet: packet, process: process, isTyped: isTyped, context: context)
+        case let .closeSessionComment(session, record, comment, closed):
+            return try await closeSessionComment(
+                session, record: record, comment: comment, closed: closed, context: context)
         case let .trackerAnalytics(project, asked, type):
             return try await trackerAnalytics(project: project, asked: asked, type: type, context: context)
         case let .trackerEventsSeen(project, ids):
@@ -732,6 +759,8 @@ extension LiveHelperDaemon {
             return try await setQuestion(target, question: number, end: end, context: context)
         case let .answerComments(task, answers):
             return try await answerComments(task, answers: answers, context: context)
+        case let .answerSessionComments(record, answers):
+            return try await answerSessionComments(record, answers: answers, context: context)
         case let .setOffer(target, offer, added, quote):
             return try await setOffer(target, offer: offer, added: added, quote: quote, context: context)
         case let .proposeEdit(routine, proposal, unfit):
@@ -945,7 +974,10 @@ extension LiveHelperDaemon {
             return HelperRouteResponse(type: "sleep_choices_set", payload: [:])
         case .prepareUninstall:
             return HelperRouteResponse(type: "uninstall_plan", payload: [
-                "integrations": .array([.string("codex_hook"), .string("claude_hook"), .string("telegram")]),
+                // Every hook `remove_integrations` takes out, then Telegram.
+                "integrations": .array(
+                    AgentVendor.installationOrder.map { .string("\($0.rawValue)_hook") } + [.string("telegram")]
+                ),
                 "data_directory_basename": .string(baseDirectory.lastPathComponent),
                 // The whole folder, links resolved: on Linux the window takes
                 // it to the Trash too when it is not its own, a helper set up

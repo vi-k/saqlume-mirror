@@ -355,6 +355,9 @@ final class RuntimeRequestRouterTests: XCTestCase {
                     "package_only": .bool(false), "app": .null,
                 ])]),
             ], .checkDeviceCommand),
+            ("check_heavy_run", [
+                "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d-4f5e-9a2b-8c1d2e3f4a5b"),
+            ], .checkHeavyRun),
         ]
 
         for (index, item) in cases.enumerated() {
@@ -383,7 +386,7 @@ final class RuntimeRequestRouterTests: XCTestCase {
             "recommended": .array([.number(3), .number(1)]),
             "drafts": .array([.number(2)]),
         ])
-        guard case let .setSummary(_, _, suggestions, recommended, drafts) = request else {
+        guard case let .setSummary(_, _, suggestions, recommended, drafts, _) = request else {
             return XCTFail("not a summary: \(request)")
         }
         XCTAssertEqual(suggestions, ["run the checks", "show it", "merge it"])

@@ -719,8 +719,11 @@ final class HookConfigurationEditorTests: XCTestCase {
         let editor = makeEditor(beforeDirectorySync: { url in
             guard url == self.codexHooksURL else { return }
             let installedBytes = try Data(contentsOf: url)
-            try FileManager.default.removeItem(at: url)
-            try self.writeData(installedBytes, to: url, permissions: 0o600)
+            // Renamed over, as editors save: a file removed first would give
+            // its number to the next one on ext4.
+            let external = url.deletingLastPathComponent().appendingPathComponent("external")
+            try self.writeData(installedBytes, to: external, permissions: 0o600)
+            guard Libc.rename(external.path, url.path) == 0 else { throw HookEditorFixtureError.renameFailed }
             externalFileNumber = try self.fileNumber(of: url)
             throw HookEditorFixtureError.storageExhausted
         })

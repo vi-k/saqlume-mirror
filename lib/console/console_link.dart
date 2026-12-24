@@ -787,6 +787,10 @@ typedef ConsoleFile = ({
   ({int line, int? column})? place,
 });
 
+/// A packet of the owner's comments on what a session changed (task 453):
+/// its number, and the name the helper keeps those changes under.
+typedef SessionPacket = ({String record, int number});
+
 final class ConsoleLinks {
   ConsoleLinks({
     required this._opener,
@@ -845,6 +849,23 @@ final class ConsoleLinks {
   /// up.
   void Function(String project, int number, {ChangesNear? at, String? comment})?
   taskChanges;
+
+  /// Opens the tab of what the session [key] (`AgentSession.changesKey`)
+  /// changed beside what the centre shows (task 453), on the stretch the
+  /// boundary [from] begins, if one is said, or on the first of the owner's
+  /// comments of [packet]. Set while the window is up.
+  void Function(String key, {int? from, SessionPacket? packet})? sessionChanges;
+
+  /// After which of the owner's messages the session [key] changed
+  /// something, and the boundary [sessionChanges] opens each by
+  /// (`TaskChanges.afterMessages`); throws when the helper could not say.
+  /// Set while the window is up.
+  Future<Map<int, int>> Function(String key)? sessionChangedAfter;
+
+  /// The session whose console the centre shows, by its
+  /// `AgentSession.changesKey`; none on any other page, and for a session
+  /// that has no changes of its own. Set while the window is up.
+  String? Function()? centreSession;
 
   /// [trackerItem] of a task, an epic or a release by its [number]; none
   /// while the window is down.

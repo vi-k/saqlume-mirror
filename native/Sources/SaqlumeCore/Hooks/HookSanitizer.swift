@@ -166,8 +166,20 @@ enum HookSanitizer {
             compaction: compaction,
             model: model,
             interruptSource: interruptSource,
-            pictures: pictures
+            pictures: pictures,
+            cwd: subagentID == nil && tellsTheFolder(event: event, in: object) ? folder(cwd) : nil,
+            run: bashRun(event: event, in: object, cwd: cwd, home: home)
         )
+    }
+
+    /// The run of a Bash call that is about to start (`HookEvent.run`), a
+    /// subagent's too: its processes are the session's.
+    static func bashRun(event: String, in object: [String: Any], cwd: String, home: String) -> HeavyRunCall? {
+        guard event == "PreToolUse", object["tool_name"] as? String == "Bash" else { return nil }
+        guard let command = (object["tool_input"] as? [String: Any])?["command"] as? String else {
+            return HeavyRunCall(nil)
+        }
+        return HeavyRunCall(command: command, cwd: cwd, home: home)
     }
 
     /// The model the session itself named in its event (task 329), checked
@@ -610,6 +622,25 @@ enum HookSanitizer {
             throw HookSanitizationError.invalidPayload
         }
         return date
+    }
+
+    /// Whether the event says where the session stands (`HookEvent.cwd`): a
+    /// turn begins or ends, or Claude Code goes into a worktree or out of
+    /// it. Any other event may name a folder the session looked into for one
+    /// command.
+    private static func tellsTheFolder(event: String, in object: [String: Any]) -> Bool {
+        event == "UserPromptSubmit" || event == "Stop"
+            || event == "PostToolUse" && ["EnterWorktree", "ExitWorktree"].contains(object["tool_name"] as? String)
+    }
+
+    /// [path] as `HookEvent.cwd` carries it: whole, with no step back in it
+    /// and nothing that is not seen; nil for any other.
+    static func folder(_ path: String) -> String? {
+        guard path.hasPrefix("/"), path.utf8.count <= 4_096,
+              !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+        else { return nil }
+        return path
     }
 
     private static func cwdBasename(_ cwd: String) throws -> String {

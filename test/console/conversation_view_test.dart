@@ -223,6 +223,176 @@ void main() {
     expect(tasks.opened, isEmpty);
   });
 
+  // «Правки» of the feed of a task, for a session (task 453).
+  testWidgets('under a message after which the session changed something is '
+      'the way to its changes', (tester) async {
+    final said = [
+      for (final (index, (kind, text)) in const [
+        (ConversationEntryKind.prompt, 'do it'),
+        (ConversationEntryKind.answer, 'done'),
+        (ConversationEntryKind.prompt, 'thanks'),
+        (ConversationEntryKind.answer, 'welcome'),
+      ].indexed)
+        ConversationEntry(
+          kind: kind,
+          text: text,
+          at: DateTime.utc(2026, 12, 24, 10, index),
+          place: 70 + index,
+        ),
+    ];
+    AgentSession of({int? changes = 3, String state = 'idleInferred'}) =>
+        AgentSession.fromJson({
+          ...agentSessionJson(state: state),
+          'conversation': {'key': 'claude:changed', 'length': 4},
+          'changes': changes,
+        });
+    final asked = <String>[];
+    final opened = <(String, int?)>[];
+    var after = {70: 5};
+    var fails = true;
+    final own =
+        ConsoleLinks(
+            opener: opener,
+            home: '/tmp',
+            hostNames: const {},
+            note: (_) {},
+            beep: () {},
+          )
+          ..sessionChangedAfter = (key) async {
+            asked.add(key);
+            if (fails) throw StateError('no helper');
+            return after;
+          }
+          ..sessionChanges = (key, {from, packet}) => opened.add((key, from));
+    Finder word(int place) =>
+        find.byKey(ValueKey('conversation-changes-$place'));
+
+    await show(tester, said: said, of: of(), ownLinks: own);
+    final page = conversationPage(said, time: (_) => '');
+    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(pointer.removePointer);
+    await pointer.addPointer(location: const Offset(-10, -10));
+    Future<void> over(int entry) async {
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final span = view.linesBetween(
+        page.frames[entry].start,
+        entry + 1 < said.length ? page.frames[entry + 1].start : null,
+      )!;
+      await pointer.moveTo(Offset(grid.left + 80, grid.top + span.top + 5));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    // The helper did not answer: asked again as the pointer comes.
+    fails = false;
+    await over(0);
+    expect(asked, ['claude-changed', 'claude-changed']);
+    expect(word(70), findsOneWidget);
+    // The word stands in the blank line, and the way to it keeps it.
+    await pointer.moveTo(tester.getCenter(word(70)));
+    await tester.pump();
+    expect(word(70), findsOneWidget);
+    await pointer.down(tester.getCenter(word(70)));
+    await pointer.up();
+    await tester.pump();
+    expect(opened, [('claude-changed', 5)]);
+    await over(1);
+    expect(word(70), findsNothing, reason: "an answer is not the owner's");
+    await over(2);
+    expect(word(72), findsNothing, reason: 'nothing changed after it');
+
+    // A boundary more, and the end of a turn, ask it anew.
+    after = {70: 5, 72: 6};
+    await show(tester, said: said, of: of(changes: 4), ownLinks: own);
+    await over(2);
+    expect(word(72), findsOneWidget);
+    expect(asked, hasLength(3));
+    await show(
+      tester,
+      said: said,
+      of: of(changes: 4, state: 'activeInferred'),
+      ownLinks: own,
+    );
+    expect(asked, hasLength(3));
+    await show(tester, said: said, of: of(changes: 4), ownLinks: own);
+    expect(asked, hasLength(4));
+
+    // A drag that selects has the page to itself.
+    await over(2);
+    await pointer.down(tester.getRect(find.byType(MdGridView)).center);
+    await pointer.moveBy(const Offset(60, 10));
+    await tester.pump();
+    expect(word(72), findsNothing);
+    await pointer.up();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets("a packet of the owner's comments on the changes is one line, "
+      'and a press on it opens them', (tester) async {
+    final said = [
+      ConversationEntry(
+        kind: ConversationEntryKind.prompt,
+        text:
+            'Saqlume: the owner sent 3 comments on your changes k3f9x2ab, '
+            'packet 2. Answer each with answer_comments.\n\nWhy two?',
+        at: DateTime.utc(2026, 12, 24, 10),
+        place: 70,
+      ),
+      ConversationEntry(
+        kind: ConversationEntryKind.answer,
+        text: 'done',
+        at: DateTime.utc(2026, 12, 24, 10, 1),
+        place: 71,
+      ),
+    ];
+    final opened = <(String, int?, SessionPacket?)>[];
+    final own =
+        ConsoleLinks(
+            opener: opener,
+            home: '/tmp',
+            hostNames: const {},
+            note: (_) {},
+            beep: () {},
+          )
+          ..sessionChanges = (key, {from, packet}) =>
+              opened.add((key, from, packet));
+    await show(
+      tester,
+      said: said,
+      ownLinks: own,
+      of: AgentSession.fromJson({
+        ...agentSessionJson(state: 'idleInferred'),
+        'conversation': {'key': 'claude:changed', 'length': 2},
+        'changes': 1,
+      }),
+    );
+    expect(
+      mdGridDrawn(tester, find.byType(MdGridView)).join('\n'),
+      allOf(
+        contains('3 комментария к изменениям'),
+        isNot(contains('Why two?')),
+      ),
+    );
+    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(pointer.removePointer);
+    await pointer.addPointer(location: const Offset(-10, -10));
+    final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+    final grid = tester.getRect(find.byType(MdGridView));
+    final span = view.linesBetween(0, null)!;
+    await pointer.moveTo(Offset(grid.left + 80, grid.top + span.top + 5));
+    await tester.pump();
+    await tester.pump();
+    final press = find.byKey(const ValueKey('conversation-packet-70'));
+    await pointer.moveTo(tester.getCenter(press));
+    await tester.pump();
+    await pointer.down(tester.getCenter(press));
+    await pointer.up();
+    await tester.pump();
+    expect(opened, [('claude-changed', null, (record: 'k3f9x2ab', number: 2))]);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   testWidgets("a task's number stands as a link, the number alone, ⌘-click "
       'opens it', (tester) async {
     final said = [

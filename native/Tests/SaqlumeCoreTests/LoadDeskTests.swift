@@ -769,6 +769,123 @@ final class LoadDeskTests: XCTestCase {
             ["outcome": .string("pause"), "by": .string("yield"), "silent": .bool(false), "token": .string("t")])
     }
 
+    // MARK: - Light runs (task 463)
+
+    private let keeper = ProcessIdentity(pid: 900, startTime: 9, uid: 501)
+    private let run = HeavyRunFingerprint(run: String(repeating: "a", count: 32), words: String(repeating: "b", count: 32))
+
+    /// A run that holds a place, locked; its token.
+    private func holding(
+        _ desk: LoadDesk, holding: LoadTake.Holding? = nil, pauses: Bool = false
+    ) async -> String {
+        var ask = ask("a", root: keeper)
+        ask.keeper = keeper
+        ask.heavyRun = run
+        if pauses {
+            ask.pauses = true
+            ask.loadClass = .idle
+        }
+        let (answer, _) = await desk.take(LoadTake(ask: ask, holding: holding), connection: one)
+        switch answer {
+        case let .granted(given):
+            await desk.locked(given.token, connection: one)
+            return given.token
+        case let .holding(given): return given.token
+        default:
+            XCTFail("\(answer)")
+            return ""
+        }
+    }
+
+    func testARunOverInTheQueueInLessThanTwoMinutesIsLight() async {
+        let desk = await readyDesk()
+        _ = await holding(desk)
+        clock.advance(HeavyRunMemory.lightLimit - 1)
+        await desk.leave(one)
+        let ended = await desk.endedLight(running: [])
+        XCTAssertEqual(ended, [run])
+        let again = await desk.endedLight(running: [])
+        XCTAssertEqual(again, [])
+
+        _ = await holding(desk)
+        clock.advance(HeavyRunMemory.lightLimit)
+        await desk.leave(one)
+        let long = await desk.endedLight(running: [])
+        XCTAssertEqual(long, [], "as long as a heavy one is watched")
+    }
+
+    func testAWaiterThatLeavesSaysNothing() async {
+        let files = HandPlaceFiles()
+        files.take(1, label: nil)
+        files.take(2, label: nil)
+        let desk = await readyDesk(files: files)
+        var ask = ask("a")
+        ask.keeper = keeper
+        ask.heavyRun = run
+        _ = await desk.take(LoadTake(ask: ask), connection: one)
+        await desk.leave(one)
+        let ended = await desk.endedLight(running: [])
+        XCTAssertEqual(ended, [])
+    }
+
+    func testAStoppedRunAndOneThatStoodSayNothing() async throws {
+        let desk = await readyDesk()
+        let token = await holding(desk)
+        _ = await desk.stop(token)
+        await desk.leave(one)
+        let stopped = await desk.endedLight(running: [])
+        XCTAssertEqual(stopped, [])
+
+        let idle = await holding(desk, pauses: true)
+        let paused = await desk.pause(idle, true)
+        XCTAssertEqual(paused, .done)
+        _ = await desk.pause(idle, false)
+        await desk.leave(one)
+        let stood = await desk.endedLight(running: [])
+        XCTAssertEqual(stood, [])
+    }
+
+    /// A connection that broke ends no run: the wrapper alive a cycle later
+    /// runs on, and one that came back is measured no more, its time told by
+    /// itself.
+    func testABrokenConnectionIsNoEnd() async {
+        let desk = await readyDesk()
+        _ = await holding(desk)
+        await desk.leave(one)
+        for running: Set<ProcessIdentity> in [[keeper], [keeper], []] {
+            let ended = await desk.endedLight(running: running)
+            XCTAssertEqual(ended, [])
+        }
+
+        // On its way out as the table was read: gone by the next.
+        _ = await holding(desk)
+        await desk.leave(one)
+        _ = await desk.endedLight(running: [keeper])
+        let gone = await desk.endedLight(running: [])
+        XCTAssertEqual(gone, [run])
+
+        let token = await holding(desk)
+        await desk.leave(one)
+        _ = await holding(desk, holding: LoadTake.Holding(place: 1, token: token))
+        let back = await desk.endedLight(running: [])
+        XCTAssertEqual(back, [], "the run goes on")
+        await desk.leave(one)
+        let ended = await desk.endedLight(running: [])
+        XCTAssertEqual(ended, [])
+    }
+
+    func testARunThatQueuesInsideIsLightHoweverLong() async {
+        let desk = await readyDesk()
+        let token = await holding(desk)
+        let (inner, _) = await desk.take(
+            LoadTake(ask: ask("inner"), inside: token, ancestry: [keeper]), connection: two)
+        XCTAssertEqual(inner, .nested(share))
+        clock.advance(3_600)
+        await desk.leave(one)
+        let ended = await desk.endedLight(running: [])
+        XCTAssertEqual(ended, [run])
+    }
+
     // MARK: - Streams and changes
 
     /// The route writes the first answer after `take` returns; what happens

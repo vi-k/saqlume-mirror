@@ -229,7 +229,12 @@ List<ConversationEntry> turnTextsInPlace(List<ConversationEntry> entries) {
     placed.add(
       kind == entry.kind
           ? entry
-          : ConversationEntry(kind: kind, text: entry.text, at: entry.at),
+          : ConversationEntry(
+              kind: kind,
+              text: entry.text,
+              at: entry.at,
+              place: entry.place,
+            ),
     );
   }
   return placed == null ? entries : List.unmodifiable(placed);
@@ -243,6 +248,7 @@ final class ConversationEntry {
     required this.text,
     required this.at,
     this.pictures = const [],
+    this.place,
   });
 
   final ConversationEntryKind kind;
@@ -256,9 +262,29 @@ final class ConversationEntry {
   /// review of task 405, round 1, finding 6).
   final List<String> pictures;
 
+  /// Its number in the whole conversation, those gone past the helper's
+  /// most counted: what `said_of` of a session's changes names (task 453).
+  /// Null for one the window made, and from a helper too old to say. No part
+  /// of what the entry is, as [pictures].
+  final int? place;
+
   /// This entry with [pictures].
-  ConversationEntry withPictures(List<String> pictures) =>
-      ConversationEntry(kind: kind, text: text, at: at, pictures: pictures);
+  ConversationEntry withPictures(List<String> pictures) => ConversationEntry(
+    kind: kind,
+    text: text,
+    at: at,
+    pictures: pictures,
+    place: place,
+  );
+
+  /// This entry at [place].
+  ConversationEntry placed(int place) => ConversationEntry(
+    kind: kind,
+    text: text,
+    at: at,
+    pictures: pictures,
+    place: place,
+  );
 
   /// Whether this is a prompt that is not the owner's message to the
   /// session, which the helper keeps out of the summary: its prompts are
@@ -280,6 +306,21 @@ final class ConversationEntry {
   bool get notInTheSummary =>
       kind == ConversationEntryKind.prompt &&
       (text.startsWith('!') || _windowsLine.hasMatch(text.trim()));
+
+  /// The packet of the owner's comments on what the session changed this
+  /// prompt is, which the window typed into its console (task 453): how many
+  /// there are, the name the helper keeps those changes under, and the
+  /// packet's number. Null for any other entry.
+  ({int count, String record, int number})? get commentsPacket {
+    if (kind != ConversationEntryKind.prompt) return null;
+    final found = _commentsPacket.firstMatch(text.trimLeft());
+    if (found == null) return null;
+    return (
+      count: int.parse(found[1]!),
+      record: found[2]!,
+      number: int.parse(found[3]!),
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -515,6 +556,12 @@ String unmarkPasted(String prompt) {
 
 /// How a line the window typed starts ([ConversationEntry.notInTheSummary]):
 /// the helper's `windowsMark` and `windowsEventMark`.
+/// How `SessionCommentDesk.text` of the helper begins.
+final _commentsPacket = RegExp(
+  r'^Saqlume: the owner sent ([0-9]{1,6}) comments? on your changes '
+  r'([A-Za-z0-9]+), packet ([0-9]{1,9})\.',
+);
+
 final _windowsLine = RegExp(r'^(?:\[event [0-9]+-[0-9]+\] )?Saqlume: ');
 
 final _pastedStart = RegExp(r'<pasted_content(?: id="[^"\n]*")?>[ \t]*\n?');

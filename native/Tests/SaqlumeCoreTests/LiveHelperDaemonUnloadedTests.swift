@@ -322,7 +322,10 @@ final class LiveHelperDaemonUnloadedTests: XCTestCase {
             event: event,
             sessionID: "conversation-1",
             cwdBasename: "dartboard",
-            timestamp: date
+            timestamp: date,
+            // As the bridge says it: asked of the processes otherwise, which
+            // takes a scan of those the case lines up.
+            cwd: "/private/dartboard"
         )))
     }
 

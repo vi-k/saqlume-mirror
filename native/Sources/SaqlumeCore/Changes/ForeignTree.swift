@@ -46,6 +46,24 @@ struct ForeignTree: Sendable {
             base = String(decoding: common.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             line = "\(base)..\(head)"
         }
+        var world = try others(along: line, from: base, left: left)
+        for (index, span) in spans.enumerated() {
+            guard let tree = span.tree else { continue }
+            var from = span.head.isEmpty ? try git.emptyTree() : try git.tree(span.head)
+            // What the task itself had left there uncommitted is its own
+            // when it comes back to it.
+            if index > 0, let end = spans[index - 1].endTree {
+                from = try sharing(from, tree, with: end)
+            }
+            let laid = try TreeCarry(git: git).carry(from: from, to: tree, onto: world.tree)
+            world = Result(tree: laid.tree, mixed: world.mixed.union(laid.mixed), squashes: world.squashes)
+        }
+        return world
+    }
+
+    /// The state [base] with what others brought along [line], a range of
+    /// commits or a commit with all before it; nil for no commits.
+    func others(along line: String?, from base: String, left: (head: String, tree: String)? = nil) throws -> Result {
         let chain = try line.map { line in
             TaskOwnership.parse(
                 try git.output(["log", "--reverse", "--first-parent", "--format=" + TaskOwnership.format, line, "--"]))
@@ -76,17 +94,6 @@ struct ForeignTree: Sendable {
             if case let .foreign(from, to) = step { try lay(from, to) }
         }
         if let laid = run { try lay(laid.from, laid.to) }
-
-        for (index, span) in spans.enumerated() {
-            guard let tree = span.tree else { continue }
-            var from = span.head.isEmpty ? try git.emptyTree() : try git.tree(span.head)
-            // What the task itself had left there uncommitted is its own
-            // when it comes back to it.
-            if index > 0, let end = spans[index - 1].endTree {
-                from = try sharing(from, tree, with: end)
-            }
-            try lay(from, tree)
-        }
         return Result(tree: world.tree, mixed: world.mixed, squashes: squashes)
     }
 

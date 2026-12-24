@@ -48,6 +48,12 @@ public struct LeaseNoticeBox: Sendable {
     /// words reach the session and gone as it writes.
     public static let feedDueFolder = "feed-due"
 
+    /// The folder of what the owner sent a session about its changes that the
+    /// window did not type into its console (task 453): taken by the
+    /// session's calls, and by the end of its turn and the owner's message
+    /// too. It lives no longer than the changes, and goes to no other id.
+    public static let commentFolder = "comment-notices"
+
     /// The folder of the writing systems of the owner's last messages
     /// (`WritingScript`): one word a session, left at the owner's message and
     /// read, not taken, at the end of each of the session's turns
@@ -434,6 +440,14 @@ public struct LeaseNoticeBox: Sendable {
         }
     }
 
+    /// Takes away the notice left under [name]; true when it was there.
+    @discardableResult
+    func remove(named name: String) -> Bool {
+        moveAside(directory.appendingPathComponent(name, isDirectory: false), as: "withdrawn").map {
+            try? FileManager.default.removeItem(at: $0)
+        } != nil
+    }
+
     /// Takes away the session's notices unread, if there are any.
     func remove(vendor: AgentVendor, sessionID: String) {
         for url in waiting(vendor: vendor, sessionID: sessionID) {
@@ -500,13 +514,25 @@ public struct LeaseNoticeBox: Sendable {
     /// A notice that wakes its session (`wakeMark`) leaves a receipt in its
     /// place, in the same rename that takes it (`receiptMark`): the helper
     /// counts the session woken by it (task 277).
-    func take(vendor: AgentVendor, sessionID: String, reader: NoticeReader? = nil) -> String? {
-        gather(vendor: vendor, sessionID: sessionID, reader: reader) { url in
+    ///
+    /// With [underItsID] nothing told the processes under another id is.
+    func take(
+        vendor: AgentVendor, sessionID: String, reader: NoticeReader? = nil, underItsID: Bool = false
+    ) -> String? {
+        gather(vendor: vendor, sessionID: sessionID, reader: reader, underItsID: underItsID) { url in
             let name = url.lastPathComponent
             guard Self.wake(ofNotice: name) != nil else { return moveAside(url, as: "taken") }
             let receipt = directory.appendingPathComponent(Self.receiptMark + name, isDirectory: false)
             return rename(url.path, receipt.path) == 0 ? receipt : nil
         }
+    }
+
+    /// [take] of a session's own notices ([commentFolder]) by a bridge that
+    /// knows its processes only by [reader], which is asked when there is
+    /// anything to take: reading them takes its time.
+    func takeAtHand(vendor: AgentVendor, sessionID: String, reader: (AgentVendor) -> NoticeReader) -> String? {
+        guard !waiting(vendor: vendor, sessionID: sessionID).isEmpty else { return nil }
+        return take(vendor: vendor, sessionID: sessionID, reader: reader(vendor), underItsID: true)
     }
 
     // MARK: Receipts of the bridge (task 277)
@@ -564,11 +590,12 @@ public struct LeaseNoticeBox: Sendable {
     /// itself, or nil to pass it by. A file that is not the notice itself is
     /// removed once read.
     private func gather(
-        vendor: AgentVendor, sessionID: String, reader: NoticeReader? = nil, reach: (URL) -> URL?
+        vendor: AgentVendor, sessionID: String, reader: NoticeReader? = nil, underItsID: Bool = false,
+        reach: (URL) -> URL?
     ) -> String? {
         var texts: [String] = []
         var left = Self.maximumBytes
-        for url in waiting(vendor: vendor, sessionID: sessionID, reader: reader) {
+        for url in waiting(vendor: vendor, sessionID: sessionID, reader: reader, underItsID: underItsID) {
             guard left > 0 else { break }
             guard let source = reach(url) else { continue }
             // A receipt stays for the helper to count (`receiptMark`).
@@ -589,14 +616,16 @@ public struct LeaseNoticeBox: Sendable {
     /// The files of the session's notices, oldest first: its own file, when a
     /// box of one word or an older helper left it, then the notices [post]
     /// left, by the moments in their names. With [reader], as `take` says.
-    private func waiting(vendor: AgentVendor, sessionID: String, reader: NoticeReader? = nil) -> [URL] {
+    private func waiting(
+        vendor: AgentVendor, sessionID: String, reader: NoticeReader? = nil, underItsID: Bool = false
+    ) -> [URL] {
         let own = file(vendor: vendor, sessionID: sessionID).lastPathComponent
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return [] }
         func ownName(_ name: String) -> Bool {
             name.hasPrefix(own + Self.noticeMark) || name.hasPrefix(own + Self.processNoticeMark)
         }
         var notices = names.filter { ownName($0) && reader?.takes(Self.process(ofNotice: $0)) ?? true }
-        if let reader, !reader.ancestors.isEmpty {
+        if let reader, !reader.ancestors.isEmpty, !underItsID {
             notices += names.filter { name in
                 name.hasPrefix(vendor.rawValue + "-") && !ownName(name)
                     && Self.process(ofNotice: name).map(reader.ancestors.contains) == true

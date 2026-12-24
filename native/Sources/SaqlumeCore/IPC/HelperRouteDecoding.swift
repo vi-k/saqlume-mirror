@@ -46,7 +46,7 @@ extension HelperRouteKind {
              // and the guard's answer lets a command through: a field this
              // build cannot name is an intent it would honour misread.
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
-             .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand,
+             .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
              // Words the owner reads as the session's own: a field this build
              // cannot name is a word that would go unshown.
              .setSummary,
@@ -62,6 +62,7 @@ extension HelperRouteKind {
              // cannot name is a change it would make misread.
              .trackerList, .trackerTask, .trackerChange, .trackerArchive, .trackerArchivedTask,
              .describeTaskChanges, .taskChangesFiles, .keepChangeTexts,
+             .sessionComments, .sendSessionComments, .closeSessionComment,
              .trackerArchivedRoutine,
              .trackerAnalytics,
              // The window's word on events it printed or did not: a field
@@ -617,19 +618,22 @@ extension HelperRouteRequest {
             return .describeLoad
         case .setSummary:
             try requireKeys(
-                payload, kind: kind, required: [], optional: ["overall", "now", "suggestions", "recommended", "drafts"]
+                payload, kind: kind, required: [],
+                optional: ["overall", "now", "suggestions", "recommended", "drafts", "folder"]
             )
             let overall = try payload["overall"].map(summaryLine)
             let now = try payload["now"].map(summaryLine)
             let suggestions = try payload["suggestions"].map(summarySuggestions)
-            guard overall != nil || now != nil || suggestions != nil else {
+            let folder = try payload["folder"].map { try string($0, maximum: 4_096) }
+            guard overall != nil || now != nil || suggestions != nil || folder != nil else {
                 throw HelperRouteValidationError.invalidPayload
             }
             // A mark goes with the ways it marks, in the same call, by number.
             let recommended = try payload["recommended"].map { try markedWays($0, of: suggestions) }
             let drafts = try payload["drafts"].map { try markedWays($0, of: suggestions) }
             return .setSummary(
-                overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts
+                overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts,
+                folder: folder
             )
         case .readyToEnd:
             try requireEmpty(payload, kind: kind)
@@ -767,6 +771,14 @@ extension HelperRouteRequest {
                 process: try trackerProcess(payload["process"]),
                 touches: try values.map(deviceTouch)
             ))
+        case .checkHeavyRun:
+            try requireKeys(payload, kind: kind, required: ["vendor", "session_id"], optional: ["process"])
+            guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .checkHeavyRun(HeavyRunCheck(
+                vendor: vendor, sessionID: try identifierValue(payload["session_id"]),
+                process: try trackerProcess(payload["process"])))
         case .trackerList:
             try requireKeys(payload, kind: kind, required: ["project"])
             return .trackerList(project: try projectPath(payload["project"]))
@@ -798,26 +810,43 @@ extension HelperRouteRequest {
             return .trackerArchivedTask(
                 project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]))
         case .describeTaskChanges:
-            try requireKeys(payload, kind: kind, required: ["project", "number"], optional: ["renames", "kept"])
+            let (subject, named) = try changeSubject(payload, hasRecord: false)
+            try requireKeys(payload, kind: kind, required: named, optional: ["renames", "kept"])
             let renames = try nullable(payload["renames"], flag) ?? false
             let kept = try nullable(payload["kept"], flag) ?? false
             guard !renames || !kept else { throw HelperRouteValidationError.invalidPayload }
-            return .describeTaskChanges(
-                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]),
-                renames: renames, kept: kept)
+            return .describeTaskChanges(subject, renames: renames, kept: kept)
         case .keepChangeTexts:
-            try requireKeys(payload, kind: kind, required: ["project", "number", "blobs"])
+            let (subject, named) = try changeSubject(payload, hasRecord: true)
+            try requireKeys(payload, kind: kind, required: named.union(["blobs"]))
             guard case let .array(blobs)? = payload["blobs"], (1...maximumKeptTexts).contains(blobs.count) else {
                 throw HelperRouteValidationError.invalidPayload
             }
-            return .keepChangeTexts(
-                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]),
-                blobs: try blobs.map(blobName))
+            return .keepChangeTexts(subject, blobs: try blobs.map(blobName))
+        case .sessionComments, .sendSessionComments, .closeSessionComment:
+            guard case let (.session(session, record?), named) = try changeSubject(payload, hasRecord: true) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            switch kind {
+            case .sendSessionComments:
+                try requireKeys(payload, kind: kind, required: named.union(["packet", "typed"]), optional: ["process"])
+                return .sendSessionComments(
+                    session, record: record, packet: try linePacket(payload["packet"], kind: kind),
+                    process: try trackerProcess(payload["process"]), isTyped: try flag(payload["typed"]))
+            case .closeSessionComment:
+                try requireKeys(payload, kind: kind, required: named.union(["comment", "closed"]))
+                return .closeSessionComment(
+                    session, record: record, comment: try itemNumber(payload["comment"]),
+                    closed: try flag(payload["closed"]))
+            default:
+                try requireKeys(payload, kind: kind, required: named)
+                return .sessionComments(session, record: record)
+            }
         case .taskChangesFiles:
             // Two boundaries, or what is not committed; `to` null is the
             // copy as it is.
-            try requireKeys(
-                payload, kind: kind, required: ["project", "number"], optional: ["from", "to", "uncommitted", "offset"])
+            let (subject, named) = try changeSubject(payload, hasRecord: true)
+            try requireKeys(payload, kind: kind, required: named, optional: ["from", "to", "uncommitted", "offset"])
             let from = try nullable(payload["from"], integer)
             let to = try nullable(payload["to"], integer)
             let isUncommitted = try nullable(payload["uncommitted"], flag) ?? false
@@ -826,8 +855,7 @@ extension HelperRouteRequest {
                 throw HelperRouteValidationError.invalidPayload
             }
             return .taskChangesFiles(
-                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]),
-                range: from.map { .between($0, to) } ?? .uncommitted, offset: offset)
+                subject, range: from.map { .between($0, to) } ?? .uncommitted, offset: offset)
         case .trackerArchivedRoutine:
             try requireKeys(payload, kind: kind, required: ["project", "routine"])
             return .trackerArchivedRoutine(
@@ -1139,6 +1167,14 @@ extension HelperRouteRequest {
             }
             return .setQuestion(target, number: try itemNumber(payload["question"]), end: end)
         case .answerComments:
+            // Of a task, or of the session's own changes: these are asked
+            // what waits with no answers (task 453).
+            if payload["task"] == nil {
+                try requireKeys(payload, kind: kind, required: ["answers"], optional: ["changes"])
+                return .answerSessionComments(
+                    try nullable(payload["changes"]) { try string($0, maximum: 16) },
+                    answers: payload["answers"] == .array([]) ? [] : try commentAnswers(payload["answers"]))
+            }
             try requireKeys(payload, kind: kind, required: ["task", "answers"])
             return .answerComments(
                 task: try itemNumber(payload["task"]), answers: try commentAnswers(payload["answers"]))
@@ -1385,6 +1421,27 @@ extension HelperRouteRequest {
         }
         if add, from != nil || target == .none { throw HelperRouteValidationError.invalidPayload }
         return (from, add)
+    }
+
+    /// Whose changes are asked for, and the keys that say so: a task by its
+    /// project and number, or a session (task 453), with the name of its
+    /// record where that [hasRecord].
+    private static func changeSubject(
+        _ payload: [String: JSONValue], hasRecord: Bool
+    ) throws -> (subject: ChangeSubject, named: Set<String>) {
+        guard payload["session"] != nil else {
+            guard payload["project"] != nil, payload["number"] != nil else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return (
+                .task(project: try projectPath(payload["project"]), number: try itemNumber(payload["number"])),
+                ["project", "number"]
+            )
+        }
+        let session = try string(payload["session"], maximum: 128)
+        guard ChangeOwner.isSession(session) else { throw HelperRouteValidationError.invalidPayload }
+        guard hasRecord else { return (.session(session, record: nil), ["session"]) }
+        return (.session(session, record: try string(payload["record"], maximum: 16)), ["session", "record"])
     }
 
     private static func projectPath(_ value: JSONValue?) throws -> String {
@@ -3333,6 +3390,11 @@ extension HelperRouteRequest {
             else { return false }
             if let what = event.askedWhat, PermissionAsk.cut(what) != what { return false }
         }
+        // As the bridge takes it, never a subagent's (task 453).
+        if let cwd = event.cwd {
+            guard event.subagentID == nil, ["UserPromptSubmit", "PostToolUse", "Stop"].contains(event.event),
+                  HookSanitizer.folder(cwd) == cwd else { return false }
+        }
         // As the bridge takes it: from Claude Code's `Interrupt` alone, a
         // word in the letters of an id (task 189).
         if let source = event.interruptSource {
@@ -3360,6 +3422,11 @@ extension HelperRouteRequest {
             guard event.event == "UserPromptSubmit", event.vendor == .claude, event.prompt != nil,
                   (1...HookSanitizer.maximumPictures).contains(pictures.count),
                   pictures.allSatisfy(HookSanitizer.isPicturePath) else { return false }
+        }
+        // As the bridge takes it: from a call about to start, two digests or
+        // none (task 463).
+        if let run = event.run {
+            guard event.event == "PreToolUse", event.vendor != .agy, run.isWellFormed else { return false }
         }
         if let answer = event.answer {
             guard event.event == "Stop",

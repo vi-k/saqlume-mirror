@@ -305,7 +305,7 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertTrue(isLocked(place: 1), "the lock went with the connection")
         FileManager.default.createFile(atPath: go.path, contents: nil)
         XCTAssertEqual(run.finish(), 0)
-        XCTAssertFalse(isLocked(place: 1))
+        XCTAssertTrue(isLetGo(place: 1))
         let held = try Self.holding(take)
         XCTAssertEqual(held.place, 1)
         XCTAssertEqual(held.token, Self.token)
@@ -410,13 +410,15 @@ final class LoadRunClientTests: XCTestCase {
     }
 
     /// A command that counts on, one line a step, till its `stop` file is
-    /// there.
+    /// there, or the case's folder is gone: left by a case that failed, it
+    /// would hold the suite's output open for good.
     private var counting: [String] {
         let steps = work.appendingPathComponent("steps").path
         let stop = work.appendingPathComponent("stop").path
         return [
             "--", "sh", "-c",
-            "echo $$ > '\(work.path)/pid'; while [ ! -e '\(stop)' ]; do echo x >> '\(steps)'; sleep 0.02; done",
+            "echo $$ > '\(work.path)/pid'; while [ -d '\(work.path)' ] && [ ! -e '\(stop)' ]; do "
+                + "echo x >> '\(steps)'; sleep 0.02; done",
         ]
     }
 
@@ -430,9 +432,9 @@ final class LoadRunClientTests: XCTestCase {
         ((try? String(contentsOf: work.appendingPathComponent("steps"), encoding: .utf8)) ?? "").count
     }
 
-    private func moves() -> Bool {
+    private func moves(within seconds: Double = 2) -> Bool {
         let before = steps
-        return helper.wait(2) { steps > before + 1 }
+        return helper.wait(seconds) { steps > before + 1 }
     }
 
     private func endCounting() { FileManager.default.createFile(atPath: work.appendingPathComponent("stop").path, contents: nil) }
@@ -462,14 +464,14 @@ final class LoadRunClientTests: XCTestCase {
 
         XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
         XCTAssertEqual(helper.requests("load_place_paused").first?.payload, ["token": .string(Self.token)])
-        XCTAssertFalse(isLocked(place: 1))
+        XCTAssertTrue(isLetGo(place: 1))
         helper.send(event: Self.pause("yield"), to: 0)
         helper.send(event: Self.granted(place: 2), to: 0)
         XCTAssertTrue(helper.wait { helper.requests("load_place_locked").count == 2 })
         XCTAssertTrue(isLocked(place: 2))
         XCTAssertFalse(moves(), "the wrapper woke what the helper is to wake")
         kill(pid, SIGCONT)
-        XCTAssertTrue(moves())
+        XCTAssertTrue(moves(within: 10))
         endCounting()
 
         XCTAssertEqual(run.finish(), 0)
@@ -554,7 +556,7 @@ final class LoadRunClientTests: XCTestCase {
         }
         let run = start(counting)
         XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
-        XCTAssertFalse(isLocked(place: 1))
+        XCTAssertTrue(isLetGo(place: 1))
         endCounting()
         XCTAssertEqual(run.finish(), 0)
         XCTAssertTrue(run.lines.contains("saqlume-run: paused: \(HostWords.current.theMachine) is too hot"), "\(run.lines)")
@@ -674,17 +676,21 @@ final class LoadRunClientTests: XCTestCase {
     /// goes on by itself, past one that is taken.
     func testAStandingRunWhoseHelperStaysGoneGoesOnByItself() throws {
         takesAndCounts()
-        let run = start(counting)
+        // Patient: on a loaded machine an answer later than two seconds is a
+        // helper gone too, and the run takes the first place before this
+        // case has it.
+        let run = start(counting, patience: 60)
         kill(try commandPID(), SIGSTOP)
         helper.send(event: Self.pause("owner"), to: 0)
         XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        XCTAssertTrue(isLetGo(place: 1), "the pause left the place locked: \(run.lines)")
         let first = try takePlace(1), second = try takePlace(2)
         helper.shutdown()
         XCTAssertTrue(helper.wait { run.lines.contains { $0.contains("taking a place without it") } }, "\(run.lines)")
         XCTAssertFalse(moves(), "it went on without a place")
 
         close(second)
-        XCTAssertTrue(moves(), "\(run.lines)")
+        XCTAssertTrue(moves(within: 10), "\(run.lines)")
         XCTAssertTrue(isLocked(place: 2))
         close(first)
         endCounting()
@@ -702,7 +708,7 @@ final class LoadRunClientTests: XCTestCase {
         helper.send(event: Self.granted(place: 1), to: 0)
         XCTAssertTrue(helper.wait { run.lines.contains { $0.contains("went on") } })
         helper.shutdown()
-        XCTAssertTrue(moves(), "\(run.lines)")
+        XCTAssertTrue(moves(within: 10), "\(run.lines)")
         endCounting()
         XCTAssertEqual(run.finish(), 0)
     }
@@ -742,7 +748,7 @@ final class LoadRunClientTests: XCTestCase {
         helper.shutdown()
         Thread.sleep(forTimeInterval: 2)
         XCTAssertFalse(run.lines.contains { $0.contains("lost the helper") }, "\(run.lines)")
-        XCTAssertTrue(moves())
+        XCTAssertTrue(moves(within: 10))
         XCTAssertTrue(isLocked(place: 1))
         endCounting()
         XCTAssertEqual(run.finish(), 0)
@@ -959,7 +965,7 @@ final class LoadRunClientTests: XCTestCase {
 
         ownerAlive.clear()
         XCTAssertEqual(run.finish(), 0)
-        XCTAssertFalse(isLocked(place: 2))
+        XCTAssertTrue(isLetGo(place: 2))
     }
 
     /// Outside the queue, a holder says so in `ready` and holds nothing.
@@ -999,7 +1005,7 @@ final class LoadRunClientTests: XCTestCase {
 
         XCTAssertEqual(kill(command, 0), 0, "the command died with its wrapper")
         XCTAssertTrue(helper.wait(2) { self.helper.isClosed(0) }, "the command holds the wrapper's socket")
-        XCTAssertFalse(isLocked(place: 1), "the command holds the wrapper's lock")
+        XCTAssertTrue(isLetGo(place: 1), "the command holds the wrapper's lock")
     }
 
     /// INT, TERM and HUP sent to the wrapper alone reach its command.
@@ -1046,7 +1052,7 @@ final class LoadRunClientTests: XCTestCase {
                 owner.waitUntilExit()
                 XCTAssertTrue(helper.wait(3) { kill(holder, 0) != 0 }, "the holder outlived its owner")
             }
-            XCTAssertTrue(helper.wait(2) { !self.isLocked(place: 1) }, ending)
+            XCTAssertTrue(isLetGo(place: 1), ending)
         }
     }
 
@@ -1061,7 +1067,7 @@ final class LoadRunClientTests: XCTestCase {
         kill(owner.processIdentifier, SIGSTOP)
         helper.send(event: Self.pause("owner"), to: 0)
         XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
-        XCTAssertFalse(isLocked(place: 1))
+        XCTAssertTrue(isLetGo(place: 1))
 
         let holder = try XCTUnwrap(
             Int32(String(contentsOf: holderFile, encoding: .utf8).trimmingCharacters(in: .newlines)))
@@ -1128,6 +1134,11 @@ final class LoadRunClientTests: XCTestCase {
         guard descriptor >= 0, flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw POSIXError(.EBUSY) }
         return descriptor
     }
+
+    /// Whether the place's lock is gone, at once or a moment later: closed by
+    /// the wrapper, the file was still taken for an instant on a loaded
+    /// machine, in 2 runs of 96.
+    private func isLetGo(place: Int) -> Bool { helper.wait(2) { !isLocked(place: place) } }
 
     private func isLocked(place: Int) -> Bool {
         let descriptor = open(places.appendingPathComponent("\(place)").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)

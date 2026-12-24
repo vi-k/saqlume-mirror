@@ -124,7 +124,9 @@ struct TaskChangeDesk: Sendable {
     /// The project's main copy.
     let project: String
 
-    func store(_ number: Int) -> TaskChangeStore { TaskChangeStore(base: base, project: project, number: number) }
+    func store(_ number: Int) -> TaskChangeStore {
+        TaskChangeStore(base: base, project: project, owner: .task(number))
+    }
 
     /// Git over the copy [root] with the store of task [number]; nil when
     /// the copy is gone or in no repository.
@@ -405,7 +407,7 @@ struct TaskChangeDesk: Sendable {
         return Set(local.isEmpty ? trunks.tips : local).sorted()
     }
 
-    private func trunks(_ git: ChangeGit, root: String?) throws -> Trunks {
+    func trunks(_ git: ChangeGit, root: String?) throws -> Trunks {
         let branch = root == project ? nil : ProjectGit.main(of: project)?.branch
         return try Trunks.read(git: git, mainCopyBranch: branch.map { "refs/heads/" + $0 })
     }
@@ -444,11 +446,13 @@ struct TaskChangeDesk: Sendable {
 
     /// The commits of the project's other tasks, those at work now by their
     /// copies' journals as they are.
-    private func claimed(besides number: Int, trunks: Trunks) -> Set<String> {
+    func claimed(besides number: Int, trunks: Trunks) -> Set<String> { claimed(besides: [number], trunks: trunks) }
+
+    func claimed(besides numbers: Set<Int>, trunks: Trunks) -> Set<String> {
         let folder = TaskChangeStore.folder(base: base, project: project)
         var out: Set<String> = []
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] {
-            guard let other = Int(name), other != number, let record = store(other).load() else { continue }
+            guard let other = Int(name), !numbers.contains(other), let record = store(other).load() else { continue }
             out.formUnion(record.own)
             guard record.isOpen, let root = record.root, root != project,
                 let git = codeGit(other, root: root),
@@ -668,7 +672,7 @@ struct TaskChangeDesk: Sendable {
     private func uncommitted(_ record: TaskChangeRecord, git: ChangeGit) throws -> [ChangedFile]? {
         guard let live = record.live, let tree = live.capture.tree else { return nil }
         let head = try live.capture.head.map { try git.tree($0) } ?? git.emptyTree()
-        return try files(from: head, to: tree, git: git) + Self.large(live.capture.large)
+        return try Self.files(from: head, to: tree, git: git) + Self.large(live.capture.large)
     }
 
     /// Git runs in the task's copy while it is there, and in the project's
@@ -767,7 +771,7 @@ struct TaskChangeDesk: Sendable {
             guard let tree = edge.capture.tree else { continue }
             if let last, let before = last.capture.tree {
                 let key = "\(last.id)-\(edge.id)", isLive = edge.id == Self.liveID
-                let found = try (isLive ? nil : known[key]) ?? renamed(from: before, to: tree, git: git)
+                let found = try (isLive ? nil : known[key]) ?? Self.renamed(from: before, to: tree, git: git)
                 if !isLive { known[key] = found }
                 out += found.map { .init(from: last.id, to: isLive ? nil : edge.id, was: $0[0], now: $0[1]) }
             }
@@ -780,7 +784,7 @@ struct TaskChangeDesk: Sendable {
         return out
     }
 
-    private func renamed(from old: String, to new: String, git: ChangeGit) throws -> [[String]] {
+    static func renamed(from old: String, to new: String, git: ChangeGit) throws -> [[String]] {
         guard old != new else { return [] }
         let data = try git.output(["diff-tree", "-r", "-z", "-M", "--diff-filter=R", "--name-status", old, new])
         let fields = data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
@@ -806,7 +810,7 @@ struct TaskChangeDesk: Sendable {
         return made
     }
 
-    private static func count(_ files: [ChangedFile]) -> ChangeCount {
+    static func count(_ files: [ChangedFile]) -> ChangeCount {
         ChangeCount(files: files.count, added: files.map(\.added).reduce(0, +), removed: files.map(\.removed).reduce(0, +))
     }
 
@@ -816,7 +820,7 @@ struct TaskChangeDesk: Sendable {
         var out: [ChangedFile] = []
         if let new = to.capture.documents {
             let old = try from.capture.documents ?? git.emptyTree()
-            out += try files(from: old, to: new, git: git).map { file in
+            out += try Self.files(from: old, to: new, git: git).map { file in
                 var file = file
                 file.isDocument = true
                 return file
@@ -828,7 +832,7 @@ struct TaskChangeDesk: Sendable {
         let left = try from.capture.tree ?? git.emptyTree(), old = try from.world ?? git.emptyTree()
         let carried = try TreeCarry(git: git).carry(from: old, to: new, onto: left)
         let mixed = Set(carried.mixed.map(\.text)).union(Set(to.mixed).subtracting(from.id == to.id ? [] : from.mixed))
-        out += try files(from: carried.tree, to: right, git: git).map { file in
+        out += try Self.files(from: carried.tree, to: right, git: git).map { file in
             var file = file
             file.isMixed = mixed.contains(file.path) || file.oldPath.map { mixed.contains($0) } ?? false
             return file
@@ -836,12 +840,12 @@ struct TaskChangeDesk: Sendable {
         return out + Self.large(to.capture.large.filter { !from.capture.large.contains($0) })
     }
 
-    private static func large(_ paths: [String]) -> [ChangedFile] {
+    static func large(_ paths: [String]) -> [ChangedFile] {
         paths.map { ChangedFile(path: $0, status: .added, isLarge: true) }
     }
 
     /// The files that differ between two trees, a file moved told as one.
-    private func files(from old: String, to new: String, git: ChangeGit) throws -> [ChangedFile] {
+    static func files(from old: String, to new: String, git: ChangeGit) throws -> [ChangedFile] {
         guard old != new else { return [] }
         let data = try git.output([
             "diff-tree", "-r", "-z", "-M", "--raw", "--numstat", "--full-index", "--no-ext-diff", "--no-textconv", old, new,

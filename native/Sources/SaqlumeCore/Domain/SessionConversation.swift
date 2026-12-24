@@ -183,6 +183,9 @@ final class SessionConversationBook: @unchecked Sendable {
     static let mostBorrowed = 64
 
     private let folder: URL?
+    /// Whether what was kept on the disk is known: a book that could not
+    /// read its folder does not say what is forgotten.
+    let isRead: Bool
     private let lock = NSLock()
     private var kept: [String: Kept] = [:]
     /// Conversations the book has none of, as their agent's own record
@@ -215,8 +218,9 @@ final class SessionConversationBook: @unchecked Sendable {
     /// there before read now; none, in memory only.
     init(folder: URL?, now: Date = Date()) {
         self.folder = folder
-        guard let folder,
-              let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        let found = folder.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) }
+        isRead = found != nil || folder.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
+        guard let folder, let names = found else { return }
         for name in names where !name.hasPrefix(".") {
             let url = folder.appendingPathComponent(name)
             let read: (key: String, entries: [ConversationEntry], dropped: Int, whole: Bool)?
@@ -557,6 +561,18 @@ final class SessionConversationBook: @unchecked Sendable {
     ) -> Date? {
         lock.withLock {
             kept[Self.key(vendor, sessionID)]?.entries.last(where: { kinds.contains($0.kind) })?.at
+        }
+    }
+
+    /// The number of the owner's last message in the session's conversation,
+    /// those gone past the most counted, and whether it had one before
+    /// (`ConversationEntry.of` counts the same way).
+    func lastPrompt(vendor: AgentVendor, sessionID: String) -> (place: Int, isFirst: Bool)? {
+        lock.withLock {
+            guard let found = kept[Self.key(vendor, sessionID)],
+                  let last = found.entries.lastIndex(where: { $0.kind == .prompt }) else { return nil }
+            let isFirst = found.dropped == 0 && !found.entries[..<last].contains { $0.kind == .prompt }
+            return (found.dropped + last, isFirst)
         }
     }
 

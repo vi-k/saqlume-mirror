@@ -1790,7 +1790,7 @@ extension LiveHelperDaemon {
         case .held, .queued:
             let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
             let held = Dictionary(leases.map { ($0.device, $0) }, uniquingKeysWith: { first, _ in first })
-            let kind = listing.kind(of: phone)
+            guard let kind = listing.kind(of: phone) else { break }
             let others = listing.phones
                 .filter { $0.connected && $0.key != phone.key && listing.kind(of: $0) == kind }
                 .sorted { $0.key < $1.key }

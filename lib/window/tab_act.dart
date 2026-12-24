@@ -1,6 +1,6 @@
 import '../app/action_log.dart';
 import '../tracker/tracker_model.dart'
-    show isTrackerTab, trackerChangesTabOf, trackerTabOf;
+    show isTrackerTab, sessionChangesTabOf, trackerChangesTabOf, trackerTabOf;
 
 /// [action] over the tab of [path] in the bar over the centre, as the
 /// journal tells of it: an item of a tracker by its number, a new one not
@@ -18,6 +18,9 @@ Act tabAct(OwnerAction action, String path, {ActBy? by, Enum? place}) {
   }
   if (trackerChangesTabOf(path) case (project: _, :final number)) {
     return Act(action, by: by, place: place, what: ActOf.changes, item: number);
+  }
+  if (sessionChangesTabOf(path) != null) {
+    return Act(action, by: by, place: place, what: ActOf.changes);
   }
   return isTrackerTab(path)
       ? Act(action, by: by, place: place, what: ActOf.newItem)

@@ -1,10 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/core/platform/host_commands.dart';
+import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/project/worktree_facts.dart';
 
 void main() {
   group('findGit', () {
+    const mac = HostCommands(PlacesSystem.macos);
+
     test('never the stub, and Homebrew before the developer tools', () {
       final asked = <String>[];
       final found = findGit(
@@ -13,6 +17,7 @@ void main() {
           return path != '/opt/homebrew/bin/git';
         },
         linkTarget: (_) => '/Applications/Xcode-beta.app/Contents/Developer',
+        host: mac,
       );
       expect(found, '/usr/local/bin/git');
       expect(asked, isNot(contains('/usr/bin/git')));
@@ -25,6 +30,7 @@ void main() {
                 '/Applications/Xcode-beta.app/Contents/Developer/usr/bin/git' ||
             path == '/Library/Developer/CommandLineTools/usr/bin/git',
         linkTarget: (_) => '/Applications/Xcode-beta.app/Contents/Developer',
+        host: mac,
       );
       expect(
         found,
@@ -34,7 +40,7 @@ void main() {
 
     test('none at all', () {
       expect(
-        findGit(isExecutable: (_) => false, linkTarget: (_) => null),
+        findGit(isExecutable: (_) => false, linkTarget: (_) => null, host: mac),
         isNull,
       );
     });

@@ -664,9 +664,9 @@ final class TaskChangesRouteTests: XCTestCase {
     func testARemovedTaskLeavesNothing() async throws {
         try await ask(.takeTask, ["task": .number(1)])
         _ = try await told()
-        let store = TaskChangeStore(base: fixture.root.path, project: repo.project, number: 1)
+        let store = TaskChangeStore(base: fixture.root.path, project: repo.project, owner: .task(1))
         let base = await running.daemon.baseDirectory.path
-        let folder = TaskChangeStore(base: base, project: repo.project, number: 1).folder
+        let folder = TaskChangeStore(base: base, project: repo.project, owner: .task(1)).folder
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder), store.folder)
         try await owner(["kind": .string("remove"), "number": .number(1)])
         try await owner(["kind": .string("add_task"), "title": .string("Another")])

@@ -1071,6 +1071,9 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   /// out.
   double? get linePitch => _grid?.cellSize.height;
 
+  /// How wide a column of the text is, as [linePitch].
+  double? get columnPitch => _grid?.cellSize.width;
+
   /// The source offset under [global], a point on the screen, as a press
   /// there puts the caret; null before the text is laid out.
   int? sourceAt(Offset global) => _caretAt(global);

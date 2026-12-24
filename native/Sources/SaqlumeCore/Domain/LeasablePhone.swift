@@ -98,14 +98,16 @@ struct LeaseListing: Sendable {
     let idleSimulators: [IosSimulatorFact]
 
     /// The kind of `phone`. An emulator that runs goes by its port; one that
-    /// does not, and is still leased, is known by its AVD alone.
-    func kind(of phone: LeasablePhone) -> LeaseDeviceKind {
-        switch phone.platform {
-        case .ios: phone.simulator ? .simulator : .iPhone
-        case .android:
-            avds.contains(phone.key) || phone.names.contains(where: LeasablePhone.isEmulatorSerial)
-                ? .emulator : .androidPhone
+    /// does not, and is still leased, is known by its AVD alone. Nil for a
+    /// device only a lease still knows, such as a simulator deleted since:
+    /// the lease keeps the platform, and an iPhone's is the same.
+    func kind(of phone: LeasablePhone) -> LeaseDeviceKind? {
+        if phone.simulator { return .simulator }
+        if avds.contains(phone.key) || phone.names.contains(where: LeasablePhone.isEmulatorSerial) {
+            return .emulator
         }
+        guard phones.contains(where: { $0.key == phone.key }) else { return nil }
+        return phone.platform == .ios ? .iPhone : .androidPhone
     }
 
     /// The devices of this machine that `name`, which no listed phone goes

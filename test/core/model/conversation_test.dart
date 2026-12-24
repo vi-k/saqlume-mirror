@@ -207,13 +207,43 @@ void main() {
     expect(HistoryFilter.tasks.shows(ConversationEntryKind.message), isFalse);
 
     ({String text, List<MdFrame> frames}) page(ConversationEntryKind kind) =>
-        conversationPage([
-          entry(kind, asked, 2),
-        ], time: (at) => '${at.second}');
+        conversationPage([entry(kind, asked, 2)], time: (at) => '${at.second}');
     final message = page(ConversationEntryKind.message);
     final answer = page(ConversationEntryKind.answer);
     expect(message.text, answer.text);
     expect(message.frames, answer.frames);
+  });
+
+  test("a packet of the owner's comments on what the session changed is one "
+      'line, known by its first line alone', () {
+    const line =
+        'Saqlume: the owner sent 3 comments on your changes k3f9x2ab, '
+        'packet 2. Answer each with answer_comments.';
+    ConversationEntry of(String text, [ConversationEntryKind? kind]) =>
+        ConversationEntry(
+          kind: kind ?? ConversationEntryKind.prompt,
+          text: text,
+          at: DateTime.utc(2026, 12, 24, 18, 7),
+        );
+    final packet = of('$line\n\n1. a.dart, line 2\nWhy two?');
+    expect(packet.commentsPacket, (count: 3, record: 'k3f9x2ab', number: 2));
+    expect(
+      of(
+        'Saqlume: the owner sent 1 comment on your changes k3, packet 1. '
+        'Answer it with answer_comments.',
+      ).commentsPacket,
+      (count: 1, record: 'k3', number: 1),
+    );
+    expect(of('look: $line').commentsPacket, isNull);
+    expect(of(line, ConversationEntryKind.answer).commentsPacket, isNull);
+    final page = conversationPage(
+      [packet, of('and this')],
+      time: (_) => '',
+      packet: (count) => '$count comments',
+    );
+    expect(page.text, contains('3 comments'));
+    expect(page.text, isNot(contains('Why two?')));
+    expect(page.text, contains('and this'));
   });
 
   // «время у серых ставь» (the owner on the trial of task 340): a quiet

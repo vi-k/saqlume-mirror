@@ -9,6 +9,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/app_dialog.dart';
 import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/changes/line_comments_book.dart' show LineCommentsTo;
+import 'package:saqlume/changes/line_place.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_book.dart';
 import 'package:saqlume/changes/task_changes_view.dart';
@@ -2842,6 +2844,173 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(TaskChangesView), findsNothing);
       expect(() => book.addListener(() {}), throwsFlutterError);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('what a session changed stands in a tab by its name, on the '
+        'message asked for, and leads to the changes of a task it held', (
+      tester,
+    ) async {
+      const project = '/Users/owner/dev/app';
+      const job = 'job:975e0f1b';
+      final summary = summaryJson();
+      final stretches = summary['stretches']! as List<Object?>;
+      helper
+        ..reply('describe_task_changes', {
+          ...summary,
+          'record': 'k3f9x2ab',
+          'project': project,
+          'stretches': [
+            for (final (index, stretch) in stretches.indexed)
+              {
+                ...stretch! as Map<String, Object?>,
+                'kind': index == 0 ? 'task' : 'message',
+                if (index == 0) 'tasks': [13] else 'said': 'do $index',
+                'said_of': index,
+              },
+          ],
+          'totals': [summary['total']],
+        })
+        ..reply('task_changes_files', {
+          'files': [changedFile('lib/a.dart', old: 'a1', now: 'a2')],
+        });
+      await console(tester, tracker: TrackerBook.new);
+      final links = tester.widget<CentrePages>(find.byType(CentrePages)).links;
+      expect(
+        await tester.runAsync(() => links.sessionChangedAfter!('claude-s1')),
+        {0: 1, 1: 2, 2: 3},
+      );
+      links.sessionChanges!('claude-s1', from: 2);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      final path = sessionChangesTabPath('claude-s1');
+      expect(window.layout.fileTabs[job]?.shown, path);
+      expect(
+        find.descendant(
+          of: find.byType(FileTabsBar),
+          matching: find.text('Session changes'),
+        ),
+        findsOneWidget,
+      );
+      final book = tester
+          .widget<TaskChangesView>(find.byType(TaskChangesView))
+          .book;
+      expect(book.of, const ChangesOfSession('claude-s1'));
+      expect(book.choice, const ChangesStretches(2, 2));
+      await tester.tap(
+        find.byKey(const ValueKey('changes-task-13')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(
+        window.layout.fileTabs[job]?.shown,
+        trackerChangesTabPath(project, 13),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets("the comments on a session's changes go by the name those "
+        'are kept under, and a packet opens on its first', (tester) async {
+      const project = '/Users/owner/dev/app';
+      final summary = summaryJson();
+      Map<String, Object?> changes(String record) => {
+        ...summary,
+        'record': record,
+        'project': project,
+        'line_comments': true,
+        'stretches': [
+          for (final stretch in summary['stretches']! as List<Object?>)
+            {...stretch! as Map<String, Object?>, 'kind': 'message'},
+        ],
+        'totals': [summary['total']],
+      };
+      final place = LinePlace(
+        file: 'lib/a.dart',
+        now: (blob: 'a2', from: 1, to: 1),
+        code: const ['+one'],
+        at: edgeTime(1),
+      );
+      final asked = <Object?>[];
+      helper
+        ..reply('describe_task_changes', changes('k3f9x2ab'))
+        ..reply('task_changes_files', {
+          'files': [changedFile('lib/a.dart', old: 'a1', now: 'a2')],
+        })
+        ..replyBy('session_comments', (payload) {
+          asked.add(payload['record']);
+          return {
+            'line_comments': {
+              'packets': [
+                {'number': 2, 'id': 'p2', 'at': 1, 'delivered': 1},
+              ],
+              'comments': [
+                {
+                  'number': 1,
+                  'id': 'c1',
+                  'place': place.toJson(),
+                  'thread': [
+                    {'packet': 2, 'text': 'Why?'},
+                  ],
+                  'closed': false,
+                },
+              ],
+            },
+          };
+        });
+      await console(tester, tracker: TrackerBook.new);
+      Future<void> settle() async {
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+      }
+
+      final links = tester.widget<CentrePages>(find.byType(CentrePages)).links;
+      links.sessionChanges!(
+        'claude-s1',
+        packet: (record: 'k3f9x2ab', number: 2),
+      );
+      for (var i = 0; i < 3; i++) {
+        await settle();
+      }
+      TaskChangesView view() =>
+          tester.widget<TaskChangesView>(find.byType(TaskChangesView));
+      final comments = view().comments!;
+      expect(comments.takes, isTrue);
+      expect(comments.at, 'c1');
+      expect(asked.toSet(), {'k3f9x2ab'});
+      expect(
+        comments.reader.to,
+        LineCommentsTo.nobody,
+        reason: 'no row has this conversation',
+      );
+      for (final (state, to, working) in [
+        ('activeInferred', LineCommentsTo.noteAtWork, true),
+        ('idleInferred', LineCommentsTo.noteWhenWritten, false),
+      ]) {
+        helper.publish(
+          snapshotJson(
+            agents: [
+              {
+                ...agentSessionJson(id: 'it', jobId: '975e0f1b', state: state),
+                'conversation': {'key': 'claude:s1', 'length': 1},
+                'changes': 3,
+              },
+            ],
+          ),
+        );
+        await settle();
+        expect(view().comments, same(comments));
+        expect(comments.reader.to, to, reason: 'the window types into none');
+        expect(comments.reader.working, working);
+      }
+
+      // Cleared and begun anew: other changes, other comments.
+      helper.reply('describe_task_changes', changes('m7new'));
+      view().book.retry();
+      await settle();
+      expect(view().comments, isNot(same(comments)));
+      expect(asked.last, 'm7new');
+      expect(() => comments.addListener(() {}), throwsFlutterError);
       expect(tester.takeException(), isNull);
     });
 

@@ -13,6 +13,10 @@ final class FakeSessionInput implements TrackerSessionInput {
     this.readyToEndAt,
   });
 
+  /// Whether the window ever types into it.
+  @override
+  bool types = true;
+
   @override
   bool canEnd;
 

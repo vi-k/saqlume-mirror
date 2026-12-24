@@ -200,6 +200,136 @@ final class LoadRunDaemonTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    // MARK: - The memory of heavy runs (task 463)
+
+    private static let heavy = HeavyRunFingerprint(
+        run: String(repeating: "a", count: 32),
+        words: HeavyRunFingerprint.words(
+            of: HeavyRunParser.runs(in: "java -jar big.jar", cwd: nil, home: nil)[0]))
+
+    private func call(_ run: HeavyRunFingerprint?, ago: TimeInterval, _ running: RunningDaemon) async throws {
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .codex, event: "PreToolUse", sessionID: Self.conversation, cwdBasename: "project",
+            timestamp: Self.now.addingTimeInterval(-ago), run: HeavyRunCall(run))), context: .inProcess)
+    }
+
+    private func remembered(_ running: RunningDaemon) async throws -> HeavyRunMemory {
+        HeavyRunMemory.read(boxes: try await running.daemon.requireFoundation().paths.runURL)
+    }
+
+    /// A run noticed past the queue is remembered as the bridge named its
+    /// call, though a later call and a composite one came between; the file
+    /// is where the bridge reads it.
+    func testARunNoticedPastTheQueueIsRemembered() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        try await call(Self.heavy, ago: 30.2, running)
+        try await call(nil, ago: 30.1, running)
+        try await call(HeavyRunFingerprint(run: String(repeating: "c", count: 32), words: Self.heavy.words), ago: 5, running)
+
+        try await cycles(21, fixture, running)
+        let early = try await remembered(running)
+        XCTAssertEqual(early.entries.count, 0)
+        try await cycles(2, fixture, running)
+
+        let memory = try await remembered(running)
+        XCTAssertEqual(memory.entries.mapValues(\.verdict), [Self.heavy.run: .heavy])
+        await running.runtime.shutdown()
+    }
+
+    /// A script with a run of the desk under it asks for places itself.
+    func testARunThatQueuesItselfIsNotRemembered() async throws {
+        let inner = Self.process(pid: 6_100, parent: 6_000, ago: 20, path: Self.wrapperPath, basename: "saqlume-run")
+        let (fixture, running) = try await start(extra: [inner])
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        try await call(Self.heavy, ago: 30.2, running)
+        nextConnection += 1
+        running.daemon.connectionOpened(nextConnection)
+        _ = try await running.daemon.handle(
+            .takeLoadPlace(LoadPlaceRequest(label: "in", command: ["x"], cwd: "/private/project")),
+            context: RequestContext(callerIdentity: inner.identity, connection: nextConnection))
+
+        try await cycles(26, fixture, running)
+
+        let desk = try await shownDesk(running)
+        XCTAssertEqual(desk.sessionRuns.count, 1, "it is shown as before")
+        let memory = try await remembered(running)
+        XCTAssertEqual(memory.entries.count, 0)
+        await running.runtime.shutdown()
+    }
+
+    /// The wrapper's own command line names the run, whole, in the folder it
+    /// asked from; the bridge makes the same of the same command.
+    func testARunShortInTheQueueIsRememberedLight() async throws {
+        let (fixture, running) = try await start(
+            lines: [5_151: [Self.wrapperPath, "--label", "t", "--", "flutter", "test", "--no-pub"]])
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        let folder = fixture.root.path
+        nextConnection += 1
+        running.daemon.connectionOpened(nextConnection)
+        let context = RequestContext(callerIdentity: Self.wrapper.identity, connection: nextConnection)
+        let granted = try await running.daemon.handle(.takeLoadPlace(LoadPlaceRequest(
+            label: "t", command: ["flutter"], cwd: folder)), context: context)
+        guard case let .string(token)? = granted.payload["token"] else { return XCTFail("\(granted.payload)") }
+        _ = try await running.daemon.handle(.loadPlaceLocked(token: token), context: context)
+        fixture.clock.advance(by: 60)
+        await running.daemon.connectionClosed(nextConnection)
+
+        // The wrapper is still in the fixture's table: its end is not seen.
+        try await cycles(1, fixture, running)
+        let alive = try await remembered(running)
+        XCTAssertEqual(alive.entries.count, 0)
+        fixture.processProvider.list(Self.table.filter { $0.identity != Self.wrapper.identity })
+        try await cycles(1, fixture, running)
+
+        let memory = try await remembered(running)
+        let bridge = try XCTUnwrap(HeavyRunCall(command: "flutter test > log", cwd: folder, home: nil).fingerprint)
+        XCTAssertEqual(memory.verdict(of: bridge), .light)
+        await running.runtime.shutdown()
+    }
+
+    func testAWrappersCommandAfterAnotherStepIsNoRunToMeasure() async throws {
+        let (fixture, running) = try await start(lines: [
+            5_151: [Self.wrapperPath, "--", "sh", "-c", "flutter pub get && flutter test"],
+            5_454: [Self.wrapperPath, "--", "sh", "-c", "cd . && flutter test"],
+        ])
+        defer { fixture.remove() }
+        let folder = fixture.root.path
+        XCTAssertNil(running.daemon.heavyRun(ofWrapper: Self.wrapper.identity, cwd: folder))
+        XCTAssertNotNil(running.daemon.heavyRun(ofWrapper: Self.nested.identity, cwd: folder))
+        XCTAssertNil(running.daemon.heavyRun(ofWrapper: Self.command.identity, cwd: folder))
+        await running.runtime.shutdown()
+    }
+
+    /// The queue is there for a session the owner made Saqlume's, watched:
+    /// for any other the bridge lets the command go.
+    func testTheGuardIsToldWhoseRunsQueue() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        func verdict(_ check: HeavyRunCheck) async throws -> JSONValue? {
+            try await running.daemon.handle(.checkHeavyRun(check), context: .unknown).payload["verdict"]
+        }
+        let mine = HeavyRunCheck(vendor: .codex, sessionID: Self.conversation)
+        let foreign = try await verdict(mine)
+        XCTAssertEqual(foreign, .string("allow"))
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        let own = try await verdict(mine)
+        XCTAssertEqual(own, .string("deny"))
+        let byProcess = try await verdict(HeavyRunCheck(vendor: .codex, sessionID: "x", process: Self.agent.identity))
+        XCTAssertEqual(byProcess, .string("deny"))
+        let unknown = try await verdict(HeavyRunCheck(vendor: .claude, sessionID: Self.conversation))
+        XCTAssertEqual(unknown, .string("allow"))
+
+        _ = try await running.daemon.handle(
+            .updateSettings(Settings(sleepMode: .off, monitoringEnabled: false)), context: .inProcess)
+        let unwatched = try await verdict(mine)
+        XCTAssertEqual(unwatched, .string("allow"))
+        await running.runtime.shutdown()
+    }
+
     /// A session that is not the owner's own is not judged: no row, no note.
     func testASessionNotTheOwnersIsLeftAlone() async throws {
         let (fixture, running) = try await start()

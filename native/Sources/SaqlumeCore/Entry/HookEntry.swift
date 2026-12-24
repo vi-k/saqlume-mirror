@@ -46,7 +46,7 @@ public enum HookEntry {
                 // signal.
                 signal(SIGPIPE, SIG_IGN)
                 if let answer = runner.guardAnswer(
-                    arguments: arguments, input: input, socketURL: socketURL, boxes: places.boxes,
+                    arguments: arguments, input: input, socketURL: socketURL, boxes: places.boxes, bin: places.binURL,
                     startedAt: startedAt,
                     bridge: HookBridgeRunner.ownExecutable()
                 ) {

@@ -1452,7 +1452,7 @@ final class MCPServerTests: XCTestCase {
             .string("start_review"), .string("fates"), .string("finding"),
             .string("add_release"), .string("release_moves"), .string("composition"),
             .string("routine_key"), .string("release_sets"), .string("type_fields"), .string("owner_words"),
-            .string("task_folder"), .string("line_comments"),
+            .string("task_folder"), .string("line_comments"), .string("session_folder"),
         ]))
     }
 
@@ -1608,6 +1608,35 @@ final class MCPServerTests: XCTestCase {
                 XCTAssertTrue(text(of: result).contains("tracker_fields_unsupported"), text(of: result))
                 XCTAssertEqual(helper.asked.count, asked)
             }
+        }
+    }
+
+    /// The twelfth group (task 453): a session names its working copy only to
+    /// a helper that keeps its changes.
+    func testTheCopyOfASessionIsNamedOnlyToAHelperThatKnowsIt() async throws {
+        for known in [false, true] {
+            let helper = FakeHelperLine()
+            guard case var .object(caller) = typeFieldsCaller(ownCaller, typeFields: true),
+                case let .array(named)? = caller["tracker_fields"]
+            else { return XCTFail("no fields") }
+            let groups = TrackerFields.ownersWords + TrackerFields.lineComments
+                + (known ? TrackerFields.sessionFolders : [])
+            caller["tracker_fields"] = .array(named + groups.map(JSONValue.string))
+            helper.answer("describe_caller", .object(caller))
+            helper.answer("set_summary", .object(["shown": .bool(true)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+            let listed = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
+            let tool = tools.first { $0["name"] as? String == "set_summary" }
+            let properties = (tool?["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+            XCTAssertEqual(properties?["folder"] != nil, known)
+            _ = await server.handle(call(3, "set_summary", ["now": .string("reading"), "folder": .string("/app/w")]))
+            XCTAssertEqual(helper.asked.last?.arguments["folder"], known ? .string("/app/w") : nil)
+            // And the comments on its changes (`answer_comments`).
+            let answer = tools.first { $0["name"] as? String == "answer_comments" }?["inputSchema"] as? [String: Any]
+            XCTAssertEqual((answer?["properties"] as? [String: Any])?["changes"] != nil, known)
+            XCTAssertEqual(answer?["required"] as? [String], known ? ["answers"] : ["task", "answers"])
         }
     }
 

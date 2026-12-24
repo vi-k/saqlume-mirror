@@ -11,6 +11,11 @@ import Foundation
 /// A helper for `saqlume-run` on a real Unix socket: every request is
 /// recorded and answered by the case's `reply`, and the case writes the
 /// desk's events into a connection, or closes it, when it likes.
+///
+/// A descriptor is closed only by the thread that polls it, everyone else
+/// shuts it down. Closed by another, its number went to the next socket
+/// while the thread still waited: Linux looks the number up again as `poll`
+/// ends, and a double that was gone accepted the next one's connection.
 final class LoadRunHelperDouble: @unchecked Sendable {
     struct Request: Sendable {
         let connection: Int
@@ -103,34 +108,22 @@ final class LoadRunHelperDouble: @unchecked Sendable {
     }
 
     func close(connection number: Int) {
-        let descriptor: Int32? = lock.withLock {
+        lock.withLock {
             ended.insert(number)
-            return connections.removeValue(forKey: number)
-        }
-        if let descriptor {
-            Libc.shutdown(descriptor, SHUT_RDWR)
-            Libc.close(descriptor)
+            if let descriptor = connections.removeValue(forKey: number) { Libc.shutdown(descriptor, SHUT_RDWR) }
         }
     }
 
     func shutdown() {
-        let (open, listening): ([Int32], Int32) = lock.withLock {
-            stopping = true
-            defer {
-                connections = [:]
-                listener = -1
-            }
-            return (Array(connections.values), listener)
-        }
-        for descriptor in open {
-            Libc.shutdown(descriptor, SHUT_RDWR)
-            Libc.close(descriptor)
-        }
         // Once: shut down again as it goes, it would take away the socket of
         // a double made at the same path since.
-        guard listening >= 0 else { return }
-        Libc.close(listening)
-        unlink(socketPath)
+        let first: Bool = lock.withLock {
+            defer { stopping = true }
+            for descriptor in connections.values { Libc.shutdown(descriptor, SHUT_RDWR) }
+            connections = [:]
+            return !stopping
+        }
+        if first, listener >= 0 { unlink(socketPath) }
     }
 
     /// Waits up to `timeout` seconds for `condition`.
@@ -147,25 +140,35 @@ final class LoadRunHelperDouble: @unchecked Sendable {
     // MARK: - The socket
 
     private func accepting() {
-        while true {
-            let listening: Int32? = lock.withLock { stopping ? nil : listener }
-            guard let listening else { return }
+        let listening = listener
+        defer { Libc.close(listening) }
+        while !lock.withLock({ stopping }) {
             var poller = pollfd(fd: listening, events: Int16(POLLIN), revents: 0)
             guard poll(&poller, 1, 50) > 0 else { continue }
             let accepted = accept(listening, nil, nil)
             guard accepted >= 0 else { continue }
             keepTestSocketFromSigPipe(accepted)
-            let number: Int = lock.withLock {
+            let number: Int? = lock.withLock {
+                guard !stopping else { return nil }
                 let number = nextConnection
                 nextConnection += 1
                 connections[number] = accepted
                 return number
+            }
+            guard let number else {
+                Libc.close(accepted)
+                return
             }
             Thread.detachNewThread { [self] in reading(number, accepted) }
         }
     }
 
     private func reading(_ number: Int, _ descriptor: Int32) {
+        // Off the list first: a write finds its descriptor there.
+        defer {
+            lock.withLock { if connections[number] == descriptor { connections[number] = nil } }
+            Libc.close(descriptor)
+        }
         var pending = Data()
         var chunk = [UInt8](repeating: 0, count: 65_536)
         while true {
@@ -175,11 +178,10 @@ final class LoadRunHelperDouble: @unchecked Sendable {
             guard poll(&poller, 1, 50) > 0 else { continue }
             let count = read(descriptor, &chunk, chunk.count)
             guard count > 0 else {
-                let mine: Int32? = lock.withLock {
+                lock.withLock {
                     ended.insert(number)
-                    return connections[number] == descriptor ? connections.removeValue(forKey: number) : nil
+                    if connections[number] == descriptor { connections[number] = nil }
                 }
-                if let mine { Libc.close(mine) }
                 return
             }
             pending.append(contentsOf: chunk[0..<count])

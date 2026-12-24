@@ -184,6 +184,15 @@ final class LineDrafts extends ChangeNotifier {
   /// Those to be sent.
   Iterable<LineDraft> get ready => _drafts.where((draft) => draft.ready);
 
+  /// Everything the owner wrote here, the words left in a field too; those
+  /// to all of them last, with no place, as more words to one sent have none.
+  List<({LinePlace? place, String text})> get written => [
+    for (final draft in _drafts)
+      if (draft.inField.trim().isNotEmpty)
+        (place: draft.place, text: draft.inField),
+    if (_words.trim().isNotEmpty) (place: null, text: _words),
+  ];
+
   LineDraft? operator [](String id) =>
       _drafts.where((draft) => draft.id == id).firstOrNull;
 

@@ -114,9 +114,37 @@ struct TaskChangeRecord: Codable, Equatable, Sendable {
     var isOpen: Bool { spans.last.map { $0.work.end == nil } ?? false }
 }
 
-/// The folder of one task's changes: its objects, its record and the files
+/// Whose work a folder of changes is of: a task's by its number, or a
+/// session's by its vendor and id (task 453).
+enum ChangeOwner: Hashable, Sendable {
+    case task(Int)
+    case session(String)
+
+    /// The owner that is the session [id] of [vendor]; nil for an id that is
+    /// no plain name: it stands in a path.
+    static func session(vendor: AgentVendor, id: String) -> ChangeOwner? {
+        let name = "\(vendor.rawValue)-\(id.lowercased())"
+        return isSession(name) ? .session(name) : nil
+    }
+
+    /// Whether [name] can be a session's folder: a vendor, and an id. One of
+    /// digits alone would be a task's.
+    static func isSession(_ name: String) -> Bool {
+        name.range(of: #"^[a-z][a-z0-9]*-[a-z0-9][a-z0-9_-]{0,99}$"#, options: .regularExpression) != nil
+    }
+
+    /// The name of its folder in the project's.
+    var folder: String {
+        switch self {
+        case let .task(number): String(number)
+        case let .session(name): name
+        }
+    }
+}
+
+/// The folder of one owner's changes: its objects, its record and the files
 /// of a run. Nothing of it is in the project or its tracker, and taking the
-/// folder away takes everything kept of the task.
+/// folder away takes everything kept of the work.
 struct TaskChangeStore: Sendable {
     let folder: String
 
@@ -133,8 +161,8 @@ struct TaskChangeStore: Sendable {
         return base + "/changes/\((project as NSString).lastPathComponent)-\(digest)"
     }
 
-    init(base: String, project: String, number: Int) {
-        folder = Self.folder(base: base, project: project) + "/\(number)"
+    init(base: String, project: String, owner: ChangeOwner) {
+        folder = Self.folder(base: base, project: project) + "/" + owner.folder
     }
 
     func prepare() throws {
@@ -165,20 +193,18 @@ struct TaskChangeStore: Sendable {
 
     /// The record, nil when there is none. One that cannot be read is put
     /// aside, and the task goes by the tracker's records as an old one.
-    func load() -> TaskChangeRecord? {
+    func load() -> TaskChangeRecord? { load(TaskChangeRecord.self) { $0.version == TaskChangeRecord.version } }
+
+    func load<Record: Decodable>(_ type: Record.Type, isKnown: (Record) -> Bool) -> Record? {
         guard let data = FileManager.default.contents(atPath: recordPath) else { return nil }
-        if let record = try? JSONDecoder().decode(TaskChangeRecord.self, from: data),
-            record.version == TaskChangeRecord.version
-        {
-            return record
-        }
+        if let record = try? JSONDecoder().decode(type, from: data), isKnown(record) { return record }
         let aside = recordPath + ".unread"
         try? FileManager.default.removeItem(atPath: aside)
         try? FileManager.default.moveItem(atPath: recordPath, toPath: aside)
         return nil
     }
 
-    func save(_ record: TaskChangeRecord) throws {
+    func save(_ record: some Encodable) throws {
         try prepare()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

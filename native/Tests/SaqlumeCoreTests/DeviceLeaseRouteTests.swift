@@ -3675,20 +3675,50 @@ final class DeviceLeaseRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// A leased simulator deleted since is known by its lease alone, which
+    /// does not say what it was: the answer offers no iPhone in its place,
+    /// though one is connected and free (review of task 472).
+    func testADeletedSimulatorsAnswerOffersNoIphone() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let wired = CoreDeviceActionsTests.device(
+            Self.udid, mode: "enabled", tunnel: "disconnected", transport: "wired")
+        fixture.coreDevice = try stagedCoreDevice(
+            in: fixture.root, runs: RunLog(writing: try CoreDeviceActionsTests.listing([wired])),
+            listing: ListingLog(answer: Self.threeSimulators), simctl: true
+        )
+        let running = try await Self.start(fixture)
+        _ = try await running.daemon.handle(.describeIos)
+        let phones = try await running.daemon.leasablePhones()
+        XCTAssertEqual(phones.first { $0.key == Self.udid }?.connected, true, "the iPhone is within reach")
+        let desk = try XCTUnwrap(running.daemon.deviceLeaseDesk)
+        _ = try await desk.take(
+            LeasablePhone(key: "DELETED", platform: .ios, names: ["DELETED"], title: nil, connected: false),
+            by: .session(vendor: .codex, sessionID: Self.sessionA), for: nil, apps: nil, queue: false)
+
+        let held = try await running.daemon.handle(
+            try Self.take(["device": .string("DELETED")]), context: Self.callerB)
+        XCTAssertEqual(held.payload["result"], .string("held"))
+        XCTAssertNil(held.payload["others"])
+        await running.runtime.shutdown()
+    }
+
     /// The four kinds, told apart though the platforms are two; an emulator
     /// that does not run is known by its AVD.
     func testAListingTellsTheKindsApart() {
-        let phones = LiveHelperDaemon.androidPhones(Self.facts([Self.emulator(avd: "Pixel_4")]))
-            + LiveHelperDaemon.simulatorPhones([Self.bench], leased: [])
-        let listing = LeaseListing(phones: phones, avds: ["Medium", "Pixel_4"], idleSimulators: [])
         func phone(_ key: String, _ platform: DevicePlatform) -> LeasablePhone {
             LeasablePhone(key: key, platform: platform, names: [key], title: nil, connected: false)
         }
+        let phones = LiveHelperDaemon.androidPhones(Self.facts([Self.emulator(avd: "Pixel_4")]))
+            + LiveHelperDaemon.simulatorPhones([Self.bench], leased: [])
+            + [phone(Self.phone, .android), phone(Self.udid, .ios)]
+        let listing = LeaseListing(phones: phones, avds: ["Medium", "Pixel_4"], idleSimulators: [])
 
-        XCTAssertEqual(phones.map(listing.kind(of:)), [.emulator, .simulator])
+        XCTAssertEqual(phones.map(listing.kind(of:)), [.emulator, .simulator, .androidPhone, .iPhone])
         XCTAssertEqual(listing.kind(of: phone("Medium", .android)), .emulator)
-        XCTAssertEqual(listing.kind(of: phone(Self.phone, .android)), .androidPhone)
-        XCTAssertEqual(listing.kind(of: phone(Self.udid, .ios)), .iPhone)
+        // Known by a lease alone: a deleted simulator reads as an iPhone does.
+        XCTAssertNil(listing.kind(of: phone("DELETED", .ios)))
+        XCTAssertNil(listing.kind(of: phone("Deleted_AVD", .android)))
         // An emulator whose AVD folder is elsewhere still goes by its port.
         XCTAssertEqual(
             LeaseListing(phones: [], avds: [], idleSimulators: []).kind(of: phones[0]), .emulator)

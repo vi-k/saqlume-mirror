@@ -188,6 +188,7 @@ class AgentSession {
     this.jobDetail,
     this.summary,
     this.conversation,
+    this.changes,
     this.picker,
     this.contextWindow,
     this.unloaded,
@@ -509,6 +510,21 @@ class AgentSession {
   /// to keep them. See [ConversationMark].
   final ConversationMark? conversation;
 
+  /// Grows with every boundary of what the helper keeps of what the session
+  /// changed (task 453): the window asks for it again then. Nothing before
+  /// the first, and from a helper too old to keep any.
+  final int? changes;
+
+  /// What the helper's store calls the changes of this session, or null for
+  /// one that has none of its own: agy tells nothing of its turns, and what
+  /// another session's work changed is that one's.
+  String? get changesKey => switch ((vendor, conversation?.key)) {
+    (AgentVendor.claude || AgentVendor.codex, final key?)
+        when parentSessionId == null && key.contains(':') =>
+      key.replaceFirst(':', '-'),
+    _ => null,
+  };
+
   /// The picker the session waits on while Saqlume's picker guard holds
   /// it, shown and answered at the foot of its conversation; nothing when
   /// it waits on none, or the guard is not installed. See [PendingPicker].
@@ -659,6 +675,7 @@ class AgentSession {
     jobDetail: jobDetail,
     summary: summary,
     conversation: conversation,
+    changes: changes,
     picker: picker,
     contextWindow: measured ? contextWindow : null,
     unloaded: unloaded,
@@ -784,6 +801,7 @@ class AgentSession {
       _ => null,
     },
     conversation: ConversationMark.fromJson(json['conversation']),
+    changes: json['changes'] == null ? null : requiredInt(json, 'changes'),
     picker: PendingPicker.fromJson(json['picker']),
     contextWindow: ContextWindow.fromJson(json['context_window']),
   );
@@ -845,6 +863,7 @@ class AgentSession {
       other.summary == summary &&
       other.conversation == conversation &&
       other.picker == picker &&
+      other.changes == changes &&
       other.contextWindow == contextWindow &&
       other.unloaded == unloaded &&
       other.viewer == viewer;
@@ -904,6 +923,7 @@ class AgentSession {
     jobDetail,
     summary,
     conversation,
+    changes,
     picker,
     contextWindow,
     unloaded,

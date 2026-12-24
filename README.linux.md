@@ -87,12 +87,22 @@ afterwards.
 - **Only saqlume's own sessions.** On the Mac saqlume sees every agent session
   on the machine. On Linux the panel shows the sessions started in saqlume's
   own consoles; sessions in other terminals are not shown.
+- **After you log in, the window may reach under Plasma's panel.** With **Open
+  at login** on, a maximized window sometimes opens before the panel does and
+  keeps the height of the whole screen, so the panel covers the status bar.
+  Double-click the window's title, then double-click it again: the window comes
+  back at the right height.
 - **Agent screenshots go through KDE's dialog.** When an agent asks for a
   picture of the screen or of another app's window, Plasma asks you each time
   what to share. A picture of saqlume's own window needs no dialog.
 - **Keeping awake.** saqlume keeps the computer from sleeping while agents
-  work, through Plasma's power management; the screen still turns off. Keeping
-  a closed laptop awake is not there yet.
+  work, through Plasma's power management; the screen still turns off. It holds
+  a closed lid too, if you turn on **Settings → Stay awake → Hold a closed lid
+  too**. It does not hold the lid when Plasma is set to shut down or log out on
+  closing it. While the lid is held, neither the sleep key nor the menu puts
+  the laptop to sleep. Once saqlume lets the lid go, the laptop does what
+  Plasma's power settings say. This has been tried only on a virtual lid, not
+  on a real laptop.
 - **Emulators have no Show button**: the window cannot raise another program's
   window under Wayland.
 - **The menu bar sits under the window's title**, and the right panel's tabs

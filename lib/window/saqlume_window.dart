@@ -86,6 +86,7 @@ import '../todo/todo_text.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart'
     show
+        isChangesTab,
         isTrackerTab,
         trackerChangesTabOf,
         trackerPageKey,
@@ -1012,7 +1013,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 : ActOf.conversation
           : opened != null
           ? ActOf.item
-          : trackerChangesTabOf(path) != null
+          : isChangesTab(path)
           ? ActOf.changes
           : isTrackerTab(path)
           ? ActOf.newItem
@@ -1048,7 +1049,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
               ? null
               : path == conversationTab
               ? ActOf.conversation
-              : trackerChangesTabOf(path) != null
+              : isChangesTab(path)
               ? ActOf.changes
               : isTrackerTab(path)
               ? ActOf.item

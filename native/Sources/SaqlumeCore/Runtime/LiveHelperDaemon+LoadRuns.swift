@@ -127,6 +127,10 @@ extension LiveHelperDaemon {
                 return holds
             })
         state.holdsPlace = answers
+        rememberRuns(
+            noticed: verdict.noticed,
+            sessions: Dictionary(judged.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            lines: commands.mapValues(\.words), ended: await desk.endedLight(running: running), at: now)
         // One note a run, told once it is in the box: a note the box did
         // not take is owed again next cycle.
         let cpus = Self.loadMachine().ncpu

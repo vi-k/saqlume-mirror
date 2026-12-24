@@ -137,46 +137,45 @@ final class FakeChanges extends ChangeNotifier {
     notifyListeners();
   }
 
-  TaskChangesBook book({ChangesSpot spot = const ChangesSpot()}) =>
-      TaskChangesBook(
-        project: '/project',
-        number: 13,
-        summary: ({renames = false}) async {
-          summaries++;
-          askedRenames.add(renames);
-          if (working case final working?) await working.future;
-          if (failure case final failure?) throw failure;
-          return summary;
-        },
-        kept: () async => switch (kept) {
-          final kept? => {...kept, 'kept': true},
-          null => {'kept': false},
-        },
-        files: ({between, required offset}) async {
-          final range = between == null
-              ? 'uncommitted'
-              : '${between.from}-${between.to}';
-          asked.add('$range@$offset');
-          if (holding case final holding?) await holding;
-          final all = rows[range] ?? _usual;
-          return {
-            'files': all.skip(offset).take(page).toList(),
-            'next': offset + page < all.length ? offset + page : null,
-          };
-        },
-        helper: this,
-        connected: () => _connected,
-        mark: () => _mark,
-        text: (_, id) async {
-          if (reading case final reading?) await reading;
-          return texts.containsKey(id)
-              ? texts[id]
-              : utf8.encode('text of $id\n');
-        },
-        watch: (folder) =>
-            (watches[folder] ??= StreamController.broadcast(sync: true)).stream,
-        spot: spot,
-      );
+  TaskChangesBook book({
+    ChangesSpot spot = const ChangesSpot(),
+    ChangesOf of = const ChangesOfTask('/project', 13),
+  }) => TaskChangesBook(
+    of: of,
+    summary: ({renames = false}) async {
+      summaries++;
+      askedRenames.add(renames);
+      if (working case final working?) await working.future;
+      if (failure case final failure?) throw failure;
+      return summary;
+    },
+    kept: () async => switch (kept) {
+      final kept? => {...kept, 'kept': true},
+      null => {'kept': false},
+    },
+    files: ({between, required offset, record}) async {
+      final range = between == null
+          ? 'uncommitted'
+          : '${between.from}-${between.to}';
+      asked.add('$range@$offset');
+      if (holding case final holding?) await holding;
+      final all = rows[range] ?? _usual;
+      return {
+        'files': all.skip(offset).take(page).toList(),
+        'next': offset + page < all.length ? offset + page : null,
+      };
+    },
+    helper: this,
+    connected: () => _connected,
+    mark: () => _mark,
+    text: (_, id) async {
+      if (reading case final reading?) await reading;
+      return texts.containsKey(id) ? texts[id] : utf8.encode('text of $id\n');
+    },
+    watch: (folder) =>
+        (watches[folder] ??= StreamController.broadcast(sync: true)).stream,
+    spot: spot,
+  );
 }
 
 /// The tracker behind the comments on [changes], for the cases of their
@@ -199,7 +198,12 @@ final class FakeLineComments {
   /// The packets sent, and what [LineCommentsBook.reader] says. With
   /// [lost] a packet gets there and its answer does not.
   final packs = <LinePack>[];
-  LineCommentsReader reader = (live: true, stage: null, stages: const []);
+  LineCommentsReader reader = (
+    to: LineCommentsTo.session,
+    working: false,
+    stage: null,
+    stages: const [],
+  );
   bool lost = false;
 
   /// Adds a comment on [place], of packet [packet], answered as [answer]

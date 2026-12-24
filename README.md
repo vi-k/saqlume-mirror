@@ -158,6 +158,22 @@ for all that went together, with what became of each, and a click on a place
 opens it in the changes. Comments accept nothing, whatever their words.
 **Accept** asks first when some are not sent.
 
+**What a session changed.** A session that holds no task has the same tab:
+**Session changes** in the **Changes** block, while its console is shown, or
+**Edits** under a message of yours in its Conversation. The stretches go by
+your messages, the last one first, and the messages after which nothing changed
+are folded into one row. The time the session held a task is one stretch with
+the task's number, which leads to the task's own changes. What you or others
+changed between its turns is left out; what anyone edits in the session's
+folder while it works counts as its work, and the tab says so. Comments go
+straight to the session's console, and its Conversation shows them as one line,
+which opens them. Where saqlume has no console to type into, in a terminal of
+your own, the session reads them as it works or when you write to it, and until
+then they are marked **Not there yet**. saqlume keeps a session's changes as
+long as its Conversation: three days without a message, or till `/clear`.
+Comments you had not sent by then wait 30 days more, under **Comments not
+sent** in the **Changes** block, to copy or delete.
+
 **Task tracker.** A project can keep its tasks in a `.tracker/` folder instead
 of a to-do file: each task is a folder with a `task.md` that holds the request
 and the conversation about it, an epic is a folder with its tasks inside, and
@@ -1989,6 +2005,20 @@ Where the variable is not set, the line does nothing and the script goes on as
 usual. Whether a run waits is the wrapper's to decide: one you start by hand,
 outside saqlume's sessions, goes at once, and one inside a run that already
 holds a place takes no second place.
+
+A session that forgets the queue is reminded of it. When a command of one of
+saqlume's own sessions, in Claude Code or Codex, would start a heavy run past
+the queue, saqlume does not let it start and tells the session how to run it
+through the queue; the session repeats the command so by itself. Whole test
+suites and application builds count as heavy until saqlume has measured them:
+one that is over in the queue in less than two minutes goes freely from then
+on, and any other command noticed heavy past the queue is refused the next
+time. What is measured in one worktree of a project holds for all of them. One
+test, an analyzer and a formatter are never refused, nor is a command you type
+yourself with `!`. A session that is sure its run is light adds the comment
+`# saqlume: light` at the end of the command and goes at once. While monitoring
+is off or the helper does not answer, nothing is refused. saqlume keeps no text
+of the commands, only their fingerprints.
 
 saqlume also notices a heavy run of one of its own sessions that goes past the
 queue: started without the wrapper, kept off the socket by a sandbox, or gone

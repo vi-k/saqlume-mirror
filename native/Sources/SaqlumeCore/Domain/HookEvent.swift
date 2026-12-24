@@ -105,6 +105,17 @@ struct HookEvent: Codable, Equatable, Sendable {
     /// and later, `HookSanitizer.pictures`). Nil with none. The helper
     /// copies them beside the words, into every feed these go to (task 401).
     let pictures: [String]?
+    /// The folder the session stands in, whole, where a turn begins and
+    /// ends and where it goes into a worktree or out of one
+    /// (`HookSanitizer.folder`): the helper tells by it which of the
+    /// project's copies the session works in (task 453). [cwdBasename] does
+    /// not name the copy. Never a subagent's.
+    let cwd: String?
+    /// The run of a Bash call, on its `PreToolUse`, as fingerprints: what the
+    /// helper finds a run it noticed heavy by (task 463). There, and empty,
+    /// for a call with no run or several; nil for any other tool. No word of
+    /// the command is in it.
+    let run: HeavyRunCall?
 
     /// The process of the session the owner typed into, as its bridge found
     /// it above itself (`NoticeReader.session`), on `UserPromptSubmit`: the
@@ -158,7 +169,9 @@ struct HookEvent: Codable, Equatable, Sendable {
         compaction: String? = nil,
         model: String? = nil,
         interruptSource: String? = nil,
-        pictures: [String]? = nil
+        pictures: [String]? = nil,
+        cwd: String? = nil,
+        run: HeavyRunCall? = nil
     ) {
         self.vendor = vendor
         self.event = event
@@ -183,6 +196,8 @@ struct HookEvent: Codable, Equatable, Sendable {
         self.model = model
         self.interruptSource = interruptSource
         self.pictures = pictures?.isEmpty == true ? nil : pictures
+        self.cwd = cwd
+        self.run = run
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -209,6 +224,8 @@ struct HookEvent: Codable, Equatable, Sendable {
         case model
         case interruptSource
         case pictures
+        case cwd
+        case run
         case process
     }
 }
@@ -329,6 +346,12 @@ extension HookEvent.CodingKeys {
         // A helper before task 401 puts the words into the feeds without
         // their pictures, as it did.
         case .pictures:
+            .ignorable
+        // A helper before task 453 keeps no changes of sessions.
+        case .cwd:
+            .ignorable
+        // A helper before task 463 measures no runs.
+        case .run:
             .ignorable
         }
     }

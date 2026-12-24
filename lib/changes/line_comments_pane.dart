@@ -205,7 +205,7 @@ class LineCommentsPaneState extends State<LineCommentsPane>
   /// Opens a field on the lines selected, or on the one under the pointer;
   /// on the file, where it has none. False with nothing to write on.
   bool write() {
-    if (!_book.takes) return false;
+    if (!_book.adds) return false;
     if (widget.shown.document == null) {
       _book.writeOnFile();
       return true;
@@ -390,7 +390,7 @@ class LineCommentsPaneState extends State<LineCommentsPane>
       rooms: rooms,
       items: items,
       picked: picked,
-      pointed: !_book.takes || !fresh
+      pointed: !_book.adds || !fresh
           ? null
           : (
               line: _plusAt,
@@ -507,7 +507,7 @@ class LineCommentsPaneState extends State<LineCommentsPane>
               _book.drafts.all.isNotEmpty
           ? _over
           : null,
-      onLine: _book.takes ? _pointed : null,
+      onLine: _book.adds ? _pointed : null,
       lines: _lines,
     ));
     // The lines of a text are waited for: a comment on them would stand over

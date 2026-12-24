@@ -91,6 +91,13 @@ struct TrackerLineComments: Equatable, Sendable {
         /// returned the task with it.
         let stage: String?
         let returned: Bool
+        /// When it reached the session, of one sent about the changes of a
+        /// session: a task's is in its feed.
+        var delivered: Int?
+        /// The notice of it that waits for the session (`LeaseNoticeBox`),
+        /// and the process of the session it was sent to.
+        var notice: String?
+        var process: ProcessIdentity?
 
         init(number: Int, id: String, at: Int, words: String, stage: String?, returned: Bool) {
             self.number = number
@@ -108,6 +115,12 @@ struct TrackerLineComments: Equatable, Sendable {
             self.init(
                 number: number, id: id, at: at, words: raw["words"]?.words ?? "", stage: raw["stage"]?.words,
                 returned: raw["returned"] == .bool(true))
+            delivered = raw["delivered"]?.whole
+            notice = raw["notice"]?.words
+            if case let .object(process)? = raw["process"], let pid = process["pid"]?.whole.flatMap(Int32.init(exactly:)),
+               let start = process["start_time"]?.whole.flatMap(UInt64.init(exactly:)) {
+                self.process = ProcessIdentity(pid: pid, startTime: start, uid: getuid())
+            }
             self.raw = raw
         }
 
@@ -119,6 +132,11 @@ struct TrackerLineComments: Equatable, Sendable {
             fields["words"] = words.isEmpty ? nil : .string(words)
             fields["stage"] = stage.map(JSONValue.string)
             fields["returned"] = returned ? .bool(true) : nil
+            fields["delivered"] = delivered.map { .number(Double($0)) }
+            fields["notice"] = notice.map(JSONValue.string)
+            fields["process"] = process.map {
+                .object(["pid": .number(Double($0.pid)), "start_time": .number(Double($0.startTime))])
+            }
             return .object(fields)
         }
     }
@@ -332,6 +350,20 @@ struct TrackerLinePacket: Equatable, Sendable {
     /// Said of all of them.
     let words: String
     let comments: [Words]
+
+    /// How many of the first comments make a packet that [fits].
+    func fitting(_ fits: (TrackerLinePacket) -> Bool) -> Int {
+        var low = 0, high = comments.count
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if fits(TrackerLinePacket(id: id, words: words, comments: Array(comments.prefix(middle)))) {
+                low = middle
+            } else {
+                high = middle - 1
+            }
+        }
+        return low
+    }
 }
 
 /// What a session answers one of the owner's comments with: that it is done,
@@ -403,6 +435,13 @@ extension TrackerLineComments {
         return nil
     }
 
+    /// Whether [answers] have one to words of packet [number].
+    func isAnswered(packet number: Int, by answers: [TrackerCommentAnswer]) -> Bool {
+        said(in: number).contains { said in
+            answers.contains { $0.comment == said.comment.number && $0.packet >= number }
+        }
+    }
+
     /// The comments waiting for a session's answer; those of packet [number]
     /// alone when given.
     func due(in number: Int? = nil) -> [Comment] {
@@ -426,12 +465,14 @@ extension TrackerLineComments {
 
     /// The owner's entry of packet [number] for the feed: what a session
     /// reads. [starts] names the boundaries of the task's work by their
-    /// numbers, for the part a comment was put in.
-    func entry(of number: Int, starts: [Int: String] = [:]) -> String {
+    /// numbers, for the part a comment was put in; [head] stands in the
+    /// place of its first line.
+    func entry(of number: Int, starts: [Int: String] = [:], head: String? = nil) -> String {
         let said = said(in: number)
         let count = said.count == 1 ? "1 comment" : "\(said.count) comments"
         var parts = [
-            "\(count) on the changes, packet \(number). Answer \(said.count == 1 ? "it" : "each") with "
+            head
+                ?? "\(count) on the changes, packet \(number). Answer \(said.count == 1 ? "it" : "each") with "
                 + "answer_comments."
         ]
         if let words = packets.first(where: { $0.number == number })?.words, !words.isEmpty { parts.append(words) }

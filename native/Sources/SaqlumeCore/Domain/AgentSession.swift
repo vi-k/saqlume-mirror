@@ -334,6 +334,11 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// the snapshot is published (`Snapshot.marking(reviewing:)`).
     private(set) var reviewing: Bool? = nil
 
+    /// Grows with every boundary of what is kept of the changes of this
+    /// row's conversation (task 453): the window asks for them again when it
+    /// does. Nothing where nothing is kept. Set with [reviewing].
+    private(set) var changes: Int? = nil
+
     init(
         id: String,
         vendor: AgentVendor,
@@ -449,7 +454,9 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// writes its holder, in lower case. Only a turn that simply ended is
     /// such a wait: a permission, a question on the screen and a turn cut
     /// short still call the owner.
-    func marked(reviewing holders: Set<String>) -> AgentSession {
+    /// With how the [changes] of its conversation grew, by their names in the
+    /// store (`ChangeOwner`).
+    func marked(reviewing holders: Set<String>, changes marks: [String: Int] = [:]) -> AgentSession {
         let ids = switch vendor {
         case .claude: [conversationId]
         case .codex: [threadId, conversationId, previousThreadId]
@@ -462,6 +469,9 @@ struct AgentSession: Codable, Equatable, Sendable {
         marked.reviewing =
             held && state == AgentSessionState.waitingInput.rawValue && askingSince == nil && picker == nil
                 && permissionAsk == nil && turnFailure == nil ? true : nil
+        marked.changes = conversation.flatMap { mark in
+            mark.key.firstIndex(of: ":").flatMap { marks[mark.key.replacingCharacters(in: $0...$0, with: "-")] }
+        }
         return marked
     }
 

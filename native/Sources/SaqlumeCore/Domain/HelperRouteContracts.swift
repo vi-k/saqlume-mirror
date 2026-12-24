@@ -79,6 +79,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case handOverDeviceLease = "hand_over_device_lease"
     case takeLeaseNotice = "take_lease_notice"
     case checkDeviceCommand = "check_device_command"
+    case checkHeavyRun = "check_heavy_run"
     case askPicker = "ask_picker"
     case answerPicker = "answer_picker"
     case declinePicker = "decline_picker"
@@ -95,6 +96,9 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case describeTaskChanges = "describe_task_changes"
     case taskChangesFiles = "task_changes_files"
     case keepChangeTexts = "keep_change_texts"
+    case sessionComments = "session_comments"
+    case sendSessionComments = "session_comments_send"
+    case closeSessionComment = "session_comment_closed"
     case trackerArchivedRoutine = "tracker_archived_routine"
     case trackerAnalytics = "tracker_analytics"
     case trackerEventsSeen = "tracker_events_seen"
@@ -187,7 +191,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .prepareIosDevice, .pairIosDevice,
              .captureScreen, .describeApp, .describeCaller, .runInApp, .describeRun, .stopRun,
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
-             .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand,
+             .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
              // Waits for a program's answer, up to `LimitsProbe.patience`.
              .pollLimits,
              // The picker guard's question waits for the owner, for hours
@@ -205,6 +209,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .trackerAnalytics,
              // Git takes the copy as it is and compares it (task 452).
              .describeTaskChanges, .taskChangesFiles, .keepChangeTexts,
+             .sessionComments, .sendSessionComments, .closeSessionComment,
              // A session's writes: each finds its caller in the process
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
@@ -375,6 +380,15 @@ struct DeviceCommandCheck: Equatable, Sendable {
         self.process = process
         self.touches = touches
     }
+}
+
+/// The hook bridge's question before a heavy run of a session goes past the
+/// queue (task 463): whose it is, and nothing of the command.
+struct HeavyRunCheck: Equatable, Sendable {
+    let vendor: AgentVendor
+    let sessionID: String
+    /// As `DeviceCommandCheck.process`.
+    var process: ProcessIdentity? = nil
 }
 
 /// The picker guard asks the owner a session's picker (`PickerGuard`):
@@ -639,13 +653,17 @@ enum HelperRouteRequest: Equatable, Sendable {
     case takeLeaseNotice(device: String, holder: LeaseHolder, process: ProcessIdentity? = nil, back: String?)
     /// The hook bridge asks whether a command that touches phones may go.
     case checkDeviceCommand(DeviceCommandCheck)
+    /// The hook bridge asks whether a heavy run of a session is to go by the
+    /// queue.
+    case checkHeavyRun(HeavyRunCheck)
     /// A session says what it works on, what it does now and what the owner
     /// might say to it next, for the field under its console. See
     /// `SessionSummary`. [recommended] and [drafts] mark some of
-    /// [suggestions].
+    /// [suggestions]; [folder] is the project's copy its work is in, when it
+    /// stands elsewhere (task 453).
     case setSummary(
         overall: String?, now: String?, suggestions: [String]?, recommended: [String]? = nil,
-        drafts: [String]? = nil
+        drafts: [String]? = nil, folder: String? = nil
     )
     /// A session says it has wrapped up and may be ended. See
     /// `SessionSummary.readyToEndAt`.
@@ -697,12 +715,20 @@ enum HelperRouteRequest: Equatable, Sendable {
     case trackerArchivedTask(project: String, number: Int)
     /// The stretches of a task's work, each with how much it changed (task
     /// 452); with `renames`, the files that changed their names (task 382).
-    case describeTaskChanges(project: String, number: Int, renames: Bool = false, kept: Bool = false)
+    /// Or those of a session's (task 453), as the two below.
+    case describeTaskChanges(ChangeSubject, renames: Bool = false, kept: Bool = false)
     /// Keeps the texts, by their blobs, the owner's comments stand on.
-    case keepChangeTexts(project: String, number: Int, blobs: [String])
+    case keepChangeTexts(ChangeSubject, blobs: [String])
+    /// The owner's comments on the changes `record` of a session (task 453).
+    case sessionComments(String, record: String)
+    /// A packet of them for the session's `process`, which the window types
+    /// into its console or, not `isTyped`, has nowhere to.
+    case sendSessionComments(
+        String, record: String, packet: TrackerLinePacket, process: ProcessIdentity?, isTyped: Bool)
+    case closeSessionComment(String, record: String, comment: Int, closed: Bool)
     /// The files of one stretch, or what is not committed, from place
     /// `offset` on.
-    case taskChangesFiles(project: String, number: Int, range: ChangeRange, offset: Int)
+    case taskChangesFiles(ChangeSubject, range: ChangeRange, offset: Int)
     /// A closed routine, read from its snapshot (task 426).
     case trackerArchivedRoutine(project: String, key: RoutineKey)
     /// The analytics of the project's tracker over a period (task 269):
@@ -892,6 +918,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// The session's answers to the owner's comments on the changes of a task
     /// (task 382).
     case answerComments(task: Int, answers: [TrackerCommentAnswer])
+    /// Or on its own changes named `record`; with no answers, the question
+    /// of what waits for one (task 453).
+    case answerSessionComments(String?, answers: [TrackerCommentAnswer])
     /// A session marks offer `offer` of the task or epic `target` it holds
     /// or leads a task for later on the owner's words `quote` (task 204):
     /// task `added` of this project, made for it already, or, nil, a
@@ -1012,6 +1041,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .handOverDeviceLease: .handOverDeviceLease
         case .takeLeaseNotice: .takeLeaseNotice
         case .checkDeviceCommand: .checkDeviceCommand
+        case .checkHeavyRun: .checkHeavyRun
         case .setSummary: .setSummary
         case .readyToEnd: .readyToEnd
         case .askPicker: .askPicker
@@ -1027,6 +1057,9 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .describeTaskChanges: .describeTaskChanges
         case .taskChangesFiles: .taskChangesFiles
         case .keepChangeTexts: .keepChangeTexts
+        case .sessionComments: .sessionComments
+        case .sendSessionComments: .sendSessionComments
+        case .closeSessionComment: .closeSessionComment
         case .trackerArchivedRoutine: .trackerArchivedRoutine
         case .trackerAnalytics: .trackerAnalytics
         case .trackerEventsSeen: .trackerEventsSeen
@@ -1057,7 +1090,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .offerTask: .offerTask
         case .askOwner: .askOwner
         case .setQuestion: .setQuestion
-        case .answerComments: .answerComments
+        case .answerComments, .answerSessionComments: .answerComments
         case .setOffer: .setOffer
         case .proposeEdit: .proposeEdit
         case .setEdit: .setEdit

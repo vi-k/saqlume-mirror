@@ -1691,7 +1691,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
 
         XCTAssertEqual(response.type, "uninstall_plan")
         XCTAssertEqual(response.payload["integrations"], .array([
-            .string("codex_hook"), .string("claude_hook"), .string("telegram"),
+            .string("codex_hook"), .string("claude_hook"), .string("agy_hook"), .string("telegram"),
         ]))
         XCTAssertEqual(
             response.payload["data_directory_basename"],

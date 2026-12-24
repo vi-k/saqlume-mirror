@@ -759,6 +759,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var loadRunsShown: LoadRunsShown?
     /// The watch of heavy runs past the queue between cycles.
     var loadRunWatch = LoadRunWatchState()
+    /// The sessions' last Bash calls, for a run noticed heavy to be found
+    /// among them (task 463).
+    var heavyRunCalls = HeavyRunCalls()
     /// Shows the desk again whenever it changes.
     var loadDeskWatch: Task<Void, Never>?
     /// Signals the runs of the idle class the load desk tells to give their
@@ -783,6 +786,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// a feed each, kept until the helper stops. See
     /// `LiveHelperDaemon+Tracker.swift`.
     var trackerState = TrackerState()
+    /// What the helper keeps of the changes of sessions (task 453).
+    var sessionChanges = SessionChangesState()
     /// The watch over the prompts macOS shows in the app's name, from the
     /// socket's start to its stop: see `LiveHelperDaemon+PrivacyPrompts.swift`.
     var privacyPromptTask: Task<Void, Never>?

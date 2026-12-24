@@ -77,14 +77,16 @@ class ConversationReader {
     }
     // What is kept now: another read may have come back first.
     final kept = _kept.remove(key);
-    var whole = entries;
+    var whole = [
+      for (final (index, entry) in entries.indexed) entry?.placed(from + index),
+    ];
     var put = pictures;
     var start = from;
     if (kept != null &&
         kept.run == run &&
         from >= kept.from &&
         from <= kept.end) {
-      whole = [...kept.entries.take(from - kept.from), ...entries];
+      whole = [...kept.entries.take(from - kept.from), ...whole];
       put = [...kept.pictures.take(from - kept.from), ...pictures];
       start = kept.from;
     }

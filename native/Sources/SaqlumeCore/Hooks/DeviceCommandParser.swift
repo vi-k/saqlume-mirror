@@ -635,52 +635,57 @@ enum DeviceCommandParser {
     /// and `fvm flavor` become the `flutter` they run; `watch` and `env -S`
     /// hand on a command line, as a shell's `-c` does.
     static func segments(_ command: String) -> [Segment] {
-        var out: [Segment] = []
-        for (part, inString) in pieces(stripHeredocs(command)) {
-            let quoted = shellWords(part)
-            var words = quoted ?? whitespaceWords(part)
-            var prefix: [String: String] = [:]
-            var script: String?
-            var feed: Feed?
-            var index = 0
-            reading: while index < words.count {
-                let word = words[index]
-                let name = basename(word)
-                if let equals = assignmentSplit(word) {
-                    prefix[String(word[..<equals])] = String(word[word.index(after: equals)...])
-                    index += 1
-                } else if keywords.contains(word) || (word.hasPrefix("-") && word != "-") {
-                    index += 1
-                } else if name == "fvm" {
-                    index = fvmEnd(&words, from: index + 1)
-                } else if name == "watch", let watch = wrappers[name] {
-                    let end = watch.end(in: words, from: index + 1)
-                    script = watchScript(own: words[(index + 1)..<end], command: words[end...])
-                    break reading
-                } else if name == "env", let split = envSplit(words, from: index + 1) {
-                    script = ([split.string] + words[split.end...].map(quotedWord)).joined(separator: " ")
-                    break reading
-                } else if let wrapper = wrappers[name] {
-                    let end = wrapper.end(in: words, from: index + 1)
-                    if name == "xargs" {
-                        feed = Feed(replace: replaceStrings(Array(words[(index + 1)..<end])) + (feed?.replace ?? []))
-                    }
-                    index = end
-                } else {
-                    break
-                }
-            }
-            words.removeFirst(index)
-            guard let tool = words.first else { continue }
-            if script == nil, tool == "eval" {
-                let rest = words.dropFirst()
-                script = (rest.first == "--" ? rest.dropFirst() : rest).joined(separator: " ")
-            } else if script == nil, shells.contains(basename(tool)) {
-                script = shellScript(words, whole: quoted != nil)
-            }
-            out.append(Segment(words: words, prefix: prefix, inString: inString, script: script, feed: feed))
+        pieces(stripHeredocs(command)).compactMap { part, inString in
+            let segment = segment(part, inString: inString)
+            return segment.words.isEmpty ? nil : segment
         }
-        return out
+    }
+
+    /// One piece of a line as a simple command; no words for one that only
+    /// sets variables or holds nothing. ``HeavyRunParser`` cuts its lines
+    /// otherwise and reads their pieces by this too.
+    static func segment(_ part: String, inString: Bool) -> Segment {
+        let quoted = shellWords(part)
+        var words = quoted ?? whitespaceWords(part)
+        var prefix: [String: String] = [:]
+        var script: String?
+        var feed: Feed?
+        var index = 0
+        reading: while index < words.count {
+            let word = words[index]
+            let name = basename(word)
+            if let equals = assignmentSplit(word) {
+                prefix[String(word[..<equals])] = String(word[word.index(after: equals)...])
+                index += 1
+            } else if keywords.contains(word) || (word.hasPrefix("-") && word != "-") {
+                index += 1
+            } else if name == "fvm" {
+                index = fvmEnd(&words, from: index + 1)
+            } else if name == "watch", let watch = wrappers[name] {
+                let end = watch.end(in: words, from: index + 1)
+                script = watchScript(own: words[(index + 1)..<end], command: words[end...])
+                break reading
+            } else if name == "env", let split = envSplit(words, from: index + 1) {
+                script = ([split.string] + words[split.end...].map(quotedWord)).joined(separator: " ")
+                break reading
+            } else if let wrapper = wrappers[name] {
+                let end = wrapper.end(in: words, from: index + 1)
+                if name == "xargs" {
+                    feed = Feed(replace: replaceStrings(Array(words[(index + 1)..<end])) + (feed?.replace ?? []))
+                }
+                index = end
+            } else {
+                break
+            }
+        }
+        words.removeFirst(index)
+        if script == nil, words.first == "eval" {
+            let rest = words.dropFirst()
+            script = (rest.first == "--" ? rest.dropFirst() : rest).joined(separator: " ")
+        } else if script == nil, let tool = words.first, shells.contains(basename(tool)) {
+            script = shellScript(words, whole: quoted != nil)
+        }
+        return Segment(words: words, prefix: prefix, inString: inString, script: script, feed: feed)
     }
 
     /// The index of the word fvm runs, its options starting at `start`.
@@ -764,7 +769,7 @@ enum DeviceCommandParser {
 
     /// `word` as the shell reads it back as one word: as written when it
     /// holds nothing the shell reads, else in single quotes.
-    private static func quotedWord(_ word: String) -> String {
+    static func quotedWord(_ word: String) -> String {
         let plain = !word.isEmpty && word.unicodeScalars.allSatisfy { scalar in
             ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar) || ("0"..."9").contains(scalar)
                 || "@%+=:,./_-".unicodeScalars.contains(scalar)
@@ -886,7 +891,7 @@ enum DeviceCommandParser {
     }
 
     /// The index of `=` when `word` is `NAME=value` with a shell name.
-    private static func assignmentSplit(_ word: String) -> String.Index? {
+    static func assignmentSplit(_ word: String) -> String.Index? {
         guard let equals = word.firstIndex(of: "="), equals != word.startIndex else { return nil }
         let name = word[..<equals].unicodeScalars
         guard let head = name.first, isTagHead(head) else { return nil }
@@ -1396,13 +1401,13 @@ enum DeviceCommandParser {
     // MARK: - Paths
 
     /// `os.path.basename`.
-    private static func basename(_ word: String) -> String {
+    static func basename(_ word: String) -> String {
         word.lastIndex(of: "/").map { String(word[word.index(after: $0)...]) } ?? word
     }
 
     /// `expanduser` for `~` and `~/…`; `nil` when `HOME` is unknown or the
     /// path names another user's home.
-    private static func expandUser(_ path: String, home: String?) -> String? {
+    static func expandUser(_ path: String, home: String?) -> String? {
         guard path.hasPrefix("~") else { return path }
         guard let home else { return nil }
         if path == "~" { return home }

@@ -340,7 +340,7 @@ class LineCommentLook {
             at: book.sent.packet(said.packet)?.at,
             notes: [
               if (first) ...moved,
-              if (first && sent.due)
+              if (first && sent.due && !book.isOnTheWay(said.packet))
                 (words.lineCommentWaits, quiet.color ?? small.color!),
             ],
             presses: [
@@ -375,6 +375,23 @@ class LineCommentLook {
         ..add(_air(2));
       if (first && one.changed) parts.addAll(_codeOf(one.place, width));
       parts.add(_said(plain(said.text), width));
+      if (!sent.closed && book.isOnTheWay(said.packet)) {
+        parts
+          ..add(_air(2))
+          ..add(
+            _said(
+              TextSpan(
+                text: !(book.sent.packet(said.packet)?.noted ?? false)
+                    ? words.lineCommentNotThere
+                    : book.reader.working
+                    ? words.lineCommentNotThereAtWork
+                    : words.lineCommentNotThereWhenWritten,
+                style: quiet,
+              ),
+              width,
+            ),
+          );
+      }
       first = false;
     }
     if (field != null) {

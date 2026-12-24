@@ -10,6 +10,10 @@ import Foundation
 struct TreeCarry: Sendable {
     let git: ChangeGit
 
+    /// Whether a file the change gave another name is followed: the state it
+    /// is laid over gets the name, its own content kept (task 453).
+    var followsRenames = false
+
     struct Result: Equatable, Sendable {
         let tree: String
         var mixed: Set<GitPath>
@@ -43,7 +47,24 @@ struct TreeCarry: Sendable {
         var mixed: Set<GitPath> = []
         var placed: [(path: GitPath, entry: Entry?)] = []
         var both: [(path: GitPath, base: Entry, ours: Entry, theirs: Entry)] = []
-        for (path, change) in theirs {
+        var moved: Set<GitPath> = []
+        if followsRenames {
+            for (was, now) in try renames(from: base, to: to) {
+                // A name only one side touched is laid as it is.
+                guard let mine = ours[was], ours[now] == nil, let old = theirs[was]?.old, let new = theirs[now]?.new
+                else { continue }
+                moved.formUnion([was, now])
+                // Not there on this side: there is nothing to rename.
+                guard let kept = mine.new else { continue }
+                placed.append((was, nil))
+                if old.isFile, kept.isFile, new.isFile {
+                    both.append((now, old, kept, new))
+                } else {
+                    placed.append((now, kept))
+                }
+            }
+        }
+        for (path, change) in theirs where !moved.contains(path) {
             guard let mine = ours[path] else {
                 placed.append((path, change.new))
                 continue
@@ -83,6 +104,13 @@ struct TreeCarry: Sendable {
             out[GitPath(path)] = Change(old: Self.entry(parts[0], parts[2]), new: Self.entry(parts[1], parts[3]))
         }
         return out
+    }
+
+    /// The files that have another name in [new] than in [old].
+    private func renames(from old: String, to new: String) throws -> [(was: GitPath, now: GitPath)] {
+        let data = try git.output(["diff-tree", "-r", "-z", "-M", "--diff-filter=R", "--name-status", old, new])
+        let fields = data.split(separator: 0).map { GitPath($0) }
+        return stride(from: 0, to: fields.count - 2, by: 3).map { (fields[$0 + 1], fields[$0 + 2]) }
     }
 
     private static func entry(_ mode: String, _ object: String) -> Entry? {

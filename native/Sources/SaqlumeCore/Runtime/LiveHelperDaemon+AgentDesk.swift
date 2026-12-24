@@ -146,7 +146,8 @@ extension LiveHelperDaemon {
     static let trackerFields: JSONValue = .array(
         (TrackerFields.known + TrackerFields.briefs + TrackerFields.judges + TrackerFields.reviews
             + TrackerFields.releases + TrackerFields.routines + TrackerFields.releaseSets + TrackerFields.typeFields
-            + TrackerFields.ownersWords + TrackerFields.taskFolders + TrackerFields.lineComments)
+            + TrackerFields.ownersWords + TrackerFields.taskFolders + TrackerFields.lineComments
+            + TrackerFields.sessionFolders)
             .map(JSONValue.string))
 
     /// When the process began, from the microseconds its identity holds.
@@ -271,9 +272,7 @@ extension LiveHelperDaemon {
         let row = shared.snapshot()?.agents.first { $0.id == session.id }
         let job = dependencies.sessionFiles.metadata(for: session.rootIdentity, vendor: session.vendor)?.jobID
             ?? row?.jobId
-        let keys = OwnSessionRule.keys(in: shared.settings().ownSessions)
-        let own = row?.own == true || keys.contains(.session(session.id))
-            || job.map { keys.contains(.job($0)) } == true
+        let own = isOwn(session)
         // The folder as the snapshot writes it, so the window finds the same
         // row by it and the user name stays off the wire.
         let folder = sessionRegistry.sessionsAndShape().shape.folder(of: session.rootIdentity, among: processes).map {

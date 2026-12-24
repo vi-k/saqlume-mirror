@@ -177,6 +177,13 @@ String trackerTabLabel(AppLocalizations words, TrackerBook? book, String path) {
   if (trackerChangesTabOf(path) case final changes?) {
     return words.changesTab(changes.number);
   }
+  if (sessionChangesTabOf(path) case final key?) {
+    // `claude-<id>` in the store, `claude <id>` among the sessions.
+    return switch (book?.sessions?.name(key.replaceFirst('-', ' '))) {
+      final name? => words.changesOfSessionTab(name),
+      null => words.changesOfSession,
+    };
+  }
   final tab = trackerTabOf(path);
   if (tab == null) return path;
   final release = trackerTabAnyItem(book, path);
@@ -197,7 +204,7 @@ String trackerTabShortLabel(
   TrackerBook? book,
   String path,
 ) {
-  if (trackerNewTabOf(path) != null || trackerChangesTabOf(path) != null) {
+  if (trackerNewTabOf(path) != null || isChangesTab(path)) {
     return trackerTabLabel(words, book, path);
   }
   final tab = trackerTabOf(path);

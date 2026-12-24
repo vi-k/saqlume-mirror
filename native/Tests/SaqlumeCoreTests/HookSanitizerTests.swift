@@ -38,6 +38,28 @@ final class HookSanitizerTests: XCTestCase {
         XCTAssertNil(event.subagentID)
     }
 
+    /// Where the session stands, on the events that say it: a turn's ends,
+    /// and Claude Code's steps into a worktree and out of it (task 453).
+    func testTheFolderGoesWithTheEventsThatSayIt() throws {
+        func folder(
+            _ event: String, tool: String? = nil, cwd: String = "/Users/me/my app", subagent: String? = nil
+        ) throws -> String? {
+            var payload: [String: Any] = ["session_id": "one", "cwd": cwd, "hook_event_name": event]
+            if let tool { payload["tool_name"] = tool }
+            if let subagent { payload["agent_id"] = subagent }
+            return try HookSanitizer.sanitize(
+                vendor: .claude, input: JSONSerialization.data(withJSONObject: payload), receivedAt: receivedAt
+            ).cwd
+        }
+        XCTAssertEqual(try folder("UserPromptSubmit"), "/Users/me/my app")
+        XCTAssertEqual(try folder("Stop"), "/Users/me/my app")
+        XCTAssertEqual(try folder("PostToolUse", tool: "EnterWorktree"), "/Users/me/my app")
+        XCTAssertEqual(try folder("PostToolUse", tool: "ExitWorktree"), "/Users/me/my app")
+        XCTAssertNil(try folder("PostToolUse", tool: "Bash"), "a step aside for one command")
+        XCTAssertNil(try folder("PreToolUse", tool: "EnterWorktree"))
+        XCTAssertNil(try folder("PostToolUse", tool: "EnterWorktree", subagent: "agent-1"))
+    }
+
     func testAnAgyPayloadWithoutItsHandlersEventIsRefused() throws {
         let payload = try JSONSerialization.data(withJSONObject: [
             "conversationId": "f4269583-6961-4e8b-b796-8ad3ceaddaa2",
@@ -527,7 +549,7 @@ final class HookSanitizerTests: XCTestCase {
 
         let wire = try two.payload()
         XCTAssertEqual(wire["pictures"], .array([.string("/tmp/b.png"), .string("/tmp/снимок 1.jpg")]))
-        XCTAssertEqual(wire[HookEvent.ignorableKey], .array([.string("pictures")]))
+        XCTAssertEqual(wire[HookEvent.ignorableKey], .array([.string("cwd"), .string("pictures")]))
         guard case let .hookEvent(read) = try HelperRouteRequest.decode(kind: .hookEvent, payload: wire) else {
             return XCTFail("the route of another kind")
         }

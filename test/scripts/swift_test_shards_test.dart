@@ -217,7 +217,12 @@ fi
 exec /bin/sleep "\$@"
 ''')
       ..createSync();
-    for (final fake in ['swift', 'xcrun', 'sleep']) {
+    // uname: the script takes macOS's way here on Linux too, the one whose
+    // xcrun these cases watch.
+    File('${fakes.path}/uname')
+      ..writeAsStringSync('#!/bin/bash\necho Darwin\n')
+      ..createSync();
+    for (final fake in ['swift', 'xcrun', 'sleep', 'uname']) {
       Process.runSync('chmod', ['+x', '${fakes.path}/$fake']);
     }
   });

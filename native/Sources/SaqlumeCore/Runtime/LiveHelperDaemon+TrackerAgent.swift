@@ -973,15 +973,23 @@ extension LiveHelperDaemon {
         ]
         Self.nameOpenComments(of: written, in: &payload)
         let comments = Self.lineComments(in: written.folder)
-        let added: [JSONValue] = answers.compactMap { answer in
-            guard let comment = comments?.comment(answer.comment), comment.asked > answer.packet else { return nil }
+        let added = comments.map { Self.addedWords(to: answers, in: $0) } ?? []
+        if !added.isEmpty { payload["owner_added"] = .array(added) }
+        return HelperRouteResponse(type: "tracker_comments_answered", payload: payload)
+    }
+
+    /// `owner_added`: what the owner added to a comment after the packet its
+    /// answer names.
+    nonisolated static func addedWords(
+        to answers: [TrackerCommentAnswer], in comments: TrackerLineComments
+    ) -> [JSONValue] {
+        answers.compactMap { answer in
+            guard let comment = comments.comment(answer.comment), comment.asked > answer.packet else { return nil }
             return .object([
                 "comment": .number(Double(answer.comment)), "packet": .number(Double(comment.asked)),
                 "words": .string(comment.words(after: answer.packet)),
             ])
         }
-        if !added.isEmpty { payload["owner_added"] = .array(added) }
-        return HelperRouteResponse(type: "tracker_comments_answered", payload: payload)
     }
 
     /// The comments on the changes kept in item folder [folder]; none when it
@@ -1383,6 +1391,8 @@ extension LiveHelperDaemon {
         }
         var answered = written
         // The copies as they are, before the session goes on (task 452).
+        noteHeldTasks(before: before, after: written.index)
+        if let copy { nameCopy(copy, of: Self.trackerHolder(agent.holder)) }
         let copies = await keepChanges(
             Self.changeSteps(before: before, after: written.index, change: change, doc: written.doc), before: before,
             after: written.index, desk: place.desk, named: copy, caller: (agent.holder, place.folder))

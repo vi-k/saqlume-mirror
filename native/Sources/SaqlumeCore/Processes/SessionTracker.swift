@@ -835,7 +835,7 @@ final class SessionTracker: @unchecked Sendable {
 
     /// Whether the guard's word and a stop stamped [a] and [b] are one pair,
     /// whichever was stamped first.
-    private static func pairs(_ a: Date, _ b: Date) -> Bool {
+    static func pairs(_ a: Date, _ b: Date) -> Bool {
         abs(a.timeIntervalSince(b)) <= sentBackPairing
     }
 
@@ -1474,7 +1474,7 @@ final class SessionTracker: @unchecked Sendable {
     }
 
     /// What the nearest ancestor that is a session is to the one below it.
-    private enum SessionAbove: Equatable {
+    enum SessionAbove: Equatable {
         /// The session it came out of, by identifier.
         case parent(String)
         /// A session it only grew under: a service of that session started it,
@@ -1506,7 +1506,7 @@ final class SessionTracker: @unchecked Sendable {
     /// A wrapper is no step: the first step under however many of them stand
     /// in a row right under the session is the one judged, and when there is
     /// none, the session below came out of it. See `commandWrappers`.
-    private func sessionAbove(
+    static func sessionAbove(
         _ process: ProcessSnapshot,
         among processesByPID: [Int32: ProcessSnapshot],
         sessionsByPID: [Int32: (id: String, vendor: AgentVendor)],
@@ -3062,7 +3062,7 @@ final class SessionTracker: @unchecked Sendable {
                     metadataReader.name(ofSession: $0, vendor: vendor)
                 }
             }
-            let above = sessionAbove(
+            let above = Self.sessionAbove(
                 process,
                 among: processesByPID,
                 sessionsByPID: sessionsByPID,

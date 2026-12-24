@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../app/action_log.dart';
 import '../app/app_controller.dart';
+import '../changes/line_comments.dart';
 import '../changes/line_drafts.dart';
 import '../console/project_history.dart';
 import '../core/ipc/helper_client.dart';
@@ -145,6 +146,10 @@ final class TrackerBook extends ChangeNotifier {
 
   /// See [lineDrafts].
   final Map<(String, int), LineDrafts> _lineDrafts = {};
+
+  /// The comments on the changes of sessions, by the name the helper keeps
+  /// those under (task 453).
+  final Map<String, LineDrafts> _sessionDrafts = {};
 
   /// The tabs whose draft is known this run, from the disk or put here:
   /// none, if so, is no reason to ask the disk.
@@ -480,11 +485,50 @@ final class TrackerBook extends ChangeNotifier {
     String? returning,
     AppLocalizations? words,
   }) async {
-    final drafts = lineDrafts(project, number);
+    await _sendPack(
+      lineDrafts(project, number),
+      only: only,
+      returning: returning,
+      there: () async {
+        final task = await this.task(project, TrackerNumber(number));
+        return (task.lineComments, task.packetsThere);
+      },
+      send: (pack) => change(
+        project,
+        TrackerLineComments(
+          number: number,
+          id: pack.id,
+          words: pack.words,
+          comments: _newOf(pack),
+          returning: returning,
+        ),
+        words: words,
+      ),
+    );
+  }
+
+  static List<LineCommentSent> _newOf(LinePack pack) => [
+    for (final draft in pack.comments)
+      if (draft.place case final place?)
+        NewLineComment(id: draft.id, place: place, text: draft.text)
+      else
+        MoreToLineComment(comment: draft.comment!, text: draft.text),
+  ];
+
+  /// Sends the drafts [only] of [drafts], or all of them, in one packet, by
+  /// [send], once: see [sendLineComments]. [there] says what got there, and
+  /// the packets whose sending is done.
+  static Future<void> _sendPack(
+    LineDrafts drafts, {
+    required Iterable<String>? only,
+    String? returning,
+    required Future<(LineComments, Set<int>)> Function() there,
+    required Future<void> Function(LinePack pack) send,
+  }) async {
     Future<void> reconcile() async {
-      final task = await this.task(project, TrackerNumber(number));
+      final (sent, packets) = await there();
       drafts
-        ..reconcile(task.lineComments, task.packetsThere)
+        ..reconcile(sent, packets)
         ..save();
     }
 
@@ -495,23 +539,7 @@ final class TrackerBook extends ChangeNotifier {
     );
     if (pack.comments.isEmpty) return;
     try {
-      await change(
-        project,
-        TrackerLineComments(
-          number: number,
-          id: pack.id,
-          words: pack.words,
-          comments: [
-            for (final draft in pack.comments)
-              if (draft.place case final place?)
-                NewLineComment(id: draft.id, place: place, text: draft.text)
-              else
-                MoreToLineComment(comment: draft.comment!, text: draft.text),
-          ],
-          returning: returning,
-        ),
-        words: words,
-      );
+      await send(pack);
     } on Object {
       try {
         await reconcile();
@@ -524,6 +552,122 @@ final class TrackerBook extends ChangeNotifier {
     drafts
       ..arrived(pack)
       ..save();
+  }
+
+  /// The comments on what the helper keeps of session [session]
+  /// (`AgentSession.changesKey`) in [project] under the name [record], not
+  /// sent yet (task 453): as [lineDrafts].
+  LineDrafts sessionLineDrafts(String project, String session, String record) =>
+      _sessionDrafts[record] ??= LineDrafts(
+        _store?.sessionLines(_keyOf(project), session, record),
+      );
+
+  /// Sends the drafts [only] of [sessionLineDrafts], as [sendLineComments]
+  /// does those of a task, and prints them into the console the session has
+  /// in [process]: there, the helper leaves the session no note.
+  Future<void> sendSessionComments(
+    String project,
+    String session,
+    String record, {
+    Iterable<String>? only,
+    TrackerProcess? process,
+  }) => _sendPack(
+    sessionLineDrafts(project, session, record),
+    only: only,
+    there: () => sessionComments(session, record),
+    send: (pack) async {
+      final holder = session.replaceFirst('-', ' ');
+      final answer = await _controller.sendSessionComments(
+        session,
+        record,
+        {
+          'id': pack.id,
+          if (pack.words.isNotEmpty) 'words': pack.words,
+          'comments': [for (final one in _newOf(pack)) one.toJson()],
+        },
+        typed: sessions?.consoleOf(holder, process)?.types ?? false,
+        process: process,
+      );
+      if (answer case {
+        'packet': final int packet,
+        'text': final String text,
+        'word': {'id': final String id, 'session': final String to},
+      }) {
+        unawaited(
+          _printPacket(
+            _keyOf(project),
+            TrackerStageEvent(
+              id: id,
+              number: packet,
+              session: to,
+              text: text,
+              process: process,
+            ),
+          ),
+        );
+      }
+    },
+  );
+
+  /// Prints [packet] as [_printEvents] does, once its console takes words:
+  /// waited for as the owner's words wait ([_type]).
+  Future<void> _printPacket(String key, TrackerStageEvent packet) async {
+    final sessions = this.sessions;
+    var waited = Duration.zero;
+    while (sessions != null && waited < sessions.typingPatience) {
+      final input = sessions.consoleOf(packet.session, packet.process);
+      if (input == null || input.ready || input.drafting || _asks(input)) break;
+      await Future<void>.delayed(sessions.typingPause);
+      if (_disposed) return;
+      waited += sessions.typingPause;
+    }
+    if (waited > Duration.zero &&
+        (await _eventsWait(key, [packet.id])).contains(packet.id)) {
+      return;
+    }
+    if (!_disposed) await _printEvents(key, [packet]);
+  }
+
+  /// The comments sent on what is kept of session [session] under the name
+  /// [record], and their packets.
+  Future<(LineComments, Set<int>)> sessionComments(
+    String session,
+    String record,
+  ) async {
+    final answer = await _controller.sessionComments(session, record);
+    final sent = LineComments.tryFromJson(answer['line_comments']);
+    if (sent == null) {
+      throw const HelperProtocolException(
+        'invalid_response',
+        'session_comments without line_comments',
+      );
+    }
+    return (sent, {for (final packet in sent.packets) packet.number});
+  }
+
+  /// The comments never sent on what sessions of [project] changed, whose
+  /// changes the helper keeps no more (task 453).
+  Future<List<LineDrafts>> lostComments(String project) async {
+    final key = _keyOf(project);
+    final lost = <LineDrafts>[];
+    for (final (:session, :record)
+        in _store?.sessionsLines(key) ??
+            const <({String session, String record})>[]) {
+      try {
+        await _controller.sessionComments(session, record);
+        continue;
+      } on HelperProtocolException catch (error) {
+        if (error.code != 'session_changes_gone') continue;
+      } on HelperDisconnectedException {
+        return lost;
+      }
+      if (_disposed) return const [];
+      final drafts = _sessionDrafts[record] ??= LineDrafts(
+        _store?.sessionLines(key, session, record, looks: true),
+      );
+      if (drafts.written.isNotEmpty) lost.add(drafts);
+    }
+    return lost;
   }
 
   /// What the owner typed as their own answer to question [question] of the
@@ -611,7 +755,7 @@ final class TrackerBook extends ChangeNotifier {
   /// written and not made waits too, its tab with it (the owner's task 336).
   void saveDrafts() {
     [..._draftsChanged].forEach(saveDraft);
-    for (final drafts in _lineDrafts.values) {
+    for (final drafts in [..._lineDrafts.values, ..._sessionDrafts.values]) {
       drafts.save();
     }
     final store = _store;
@@ -2991,10 +3135,11 @@ final class TrackerBook extends ChangeNotifier {
       }
     }
     _drafts.clear();
-    for (final drafts in _lineDrafts.values) {
+    for (final drafts in [..._lineDrafts.values, ..._sessionDrafts.values]) {
       drafts.dispose();
     }
     _lineDrafts.clear();
+    _sessionDrafts.clear();
     for (final started in _starting.values) {
       started.forget.cancel();
     }

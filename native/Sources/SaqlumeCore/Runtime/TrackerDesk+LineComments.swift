@@ -136,19 +136,12 @@ extension TrackerDesk {
     private static func fitting(
         _ packet: TrackerLinePacket, over before: TrackerLineComments, starts: [Int: String]
     ) -> Int {
-        var low = 0, high = packet.comments.count
-        while low < high {
-            let middle = (low + high + 1) / 2
+        packet.fitting { part in
             var comments = before
-            let part = TrackerLinePacket(
-                id: packet.id, words: packet.words, comments: Array(packet.comments.prefix(middle)))
-            let taken = comments.add(part, at: 0, stage: nil, returned: false)
-            let fits = taken.map {
+            return comments.add(part, at: 0, stage: nil, returned: false).map {
                 comments.entry(of: $0.number, starts: starts).utf8.count <= TrackerLineComments.longestEntry
             } ?? false
-            if fits { low = middle } else { high = middle - 1 }
         }
-        return low
     }
 
     /// The owner closes comment [comment] of task [number], or opens it

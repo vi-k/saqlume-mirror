@@ -22,11 +22,32 @@ typedef LineCommentsRead = ({
   bool unread,
 });
 
-/// Who reads the comments sent now: a session [live] at work on the task, or
-/// the next one; the stage the task is at; and those it may be returned to
-/// with them, that one too, none but at a gate. A stage is its key and name.
+/// Whom the comments sent now reach.
+enum LineCommentsTo {
+  /// A live session, at once.
+  session,
+
+  /// Of a task no live session is at work on: the next one.
+  next,
+
+  /// The session whose changes they are on, which the window has no console
+  /// to type into: it reads the helper's note as it works.
+  noteAtWork,
+
+  /// The same, idle: when the owner writes to it.
+  noteWhenWritten,
+
+  /// The session whose changes they are on does not run: they cannot go.
+  nobody,
+}
+
+/// Whom the comments sent now reach; whether the session whose changes they
+/// are on is at work; the stage the task is at; and those it may be returned
+/// to with them, that one too, none but at a gate. A stage is its key and
+/// name.
 typedef LineCommentsReader = ({
-  bool live,
+  LineCommentsTo to,
+  bool working,
   (String, String)? stage,
   List<(String, String)> stages,
 });
@@ -72,9 +93,10 @@ typedef StandingComments = ({
   List<StandingComment> left,
 });
 
-/// The owner's comments on the changes of one task (task 382), for its tab:
-/// those sent and those not yet, where each stands in the file open, which
-/// field is open, and the way from one to the next.
+/// The owner's comments on the changes of one task (task 382), or of one
+/// session (task 453), for their tab: those sent and those not yet, where
+/// each stands in the file open, which field is open, and the way from one
+/// to the next.
 ///
 /// It asks the tracker while a view attends to it, again whenever [mark]
 /// moves. Where the lines of a comment are in the texts shown is found by
@@ -118,6 +140,21 @@ class LineCommentsBook extends ChangeNotifier {
   /// Whether a comment may be written: the helper knows of them and the
   /// task takes them.
   bool get takes => _takes && (changes.changes?.takesComments ?? false);
+
+  /// Whether a new comment may be put on what is shown: not on the time a
+  /// session held a task, whose comments go to the task's feed.
+  bool get adds =>
+      takes &&
+      switch ((changes.changes, changes.choice)) {
+        (final all?, final ChangesStretches choice) =>
+          all.chosen(choice).every((stretch) => stretch.tasks.isEmpty),
+        _ => true,
+      };
+
+  /// Whether the packet [number] of a session's comments has not reached it.
+  bool isOnTheWay(int number) =>
+      changes.of is ChangesOfSession &&
+      _sent.packet(number)?.delivered == false;
 
   /// Whether the tracker said what it has. Before it did, a task that takes
   /// no comments is not known for one.
@@ -176,6 +213,10 @@ class LineCommentsBook extends ChangeNotifier {
       _problem = null;
       _wantRenames();
       drafts.reconcile(_sent, read.there);
+      if (_wantedPacket case final packet?) {
+        _wantedPacket = null;
+        _wanted ??= _firstSentIn(packet)?.id;
+      }
       if (_wanted case final wanted?) {
         _wanted = null;
         if (_all.any((one) => _keyOf(one) == wanted)) show(wanted);
@@ -415,7 +456,7 @@ class LineCommentsBook extends ChangeNotifier {
   /// the changes of the file [of], with the words left at the last of them.
   void write(ShownChange of, MdDiff diff, int first, int last) {
     final shown = _still(of);
-    if (!takes || shown == null) return;
+    if (!adds || shown == null) return;
     final place = _placeAt(shown, diff, first, last);
     if (place == null) return;
     final left = standing(
@@ -478,7 +519,7 @@ class LineCommentsBook extends ChangeNotifier {
   /// Opens a field for a comment on the open file as a whole.
   void writeOnFile() {
     final shown = changes.shown;
-    if (!takes || shown == null) return;
+    if (!adds || shown == null) return;
     final left = drafts.all
         .where(
           (draft) =>
@@ -604,7 +645,7 @@ class LineCommentsBook extends ChangeNotifier {
   /// Sends [toSend] with the owner's words to all of them, the task returned
   /// to stage [returning] with them; true once they went.
   Future<bool> send({String? returning}) async {
-    if (_sending || !takes) return false;
+    if (_sending || !takes || reader.to == LineCommentsTo.nobody) return false;
     _sending = true;
     _refused = null;
     _touch();
@@ -750,6 +791,19 @@ class LineCommentsBook extends ChangeNotifier {
     _follow(asked: true);
     _touch();
   }
+
+  /// Shows the first comment of packet [number], once it is known.
+  void showPacket(int number) {
+    if (_firstSentIn(number) case final first?) return show(first.id);
+    _wantedPacket = number;
+    if (_views > 0) unawaited(_ask());
+  }
+
+  int? _wantedPacket;
+
+  LineComment? _firstSentIn(int packet) => _sent.comments
+      .where((one) => one.thread.any((said) => said.packet == packet))
+      .firstOrNull;
 
   /// The file of the part shown a comment on [place] stands in, or null.
   ChangedFile? _fileWith(LinePlace place) {

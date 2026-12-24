@@ -153,17 +153,30 @@ void main() {
     };
 
     expect(
-      await launchdSshAgent(run: answering(0, '/var/run/x/Listeners\n')),
+      await launchdSshAgent(
+        system: PlacesSystem.macos,
+        run: answering(0, '/var/run/x/Listeners\n'),
+      ),
       '/var/run/x/Listeners',
     );
     expect(asked, ['/bin/launchctl getenv SSH_AUTH_SOCK']);
-    expect(await launchdSshAgent(run: answering(0, '\n')), isNull);
     expect(
-      await launchdSshAgent(run: answering(1, '/var/run/x/Listeners')),
+      await launchdSshAgent(
+        system: PlacesSystem.macos,
+        run: answering(0, '\n'),
+      ),
       isNull,
     );
     expect(
       await launchdSshAgent(
+        system: PlacesSystem.macos,
+        run: answering(1, '/var/run/x/Listeners'),
+      ),
+      isNull,
+    );
+    expect(
+      await launchdSshAgent(
+        system: PlacesSystem.macos,
         run: (_, _) async => throw const ProcessException('launchctl', []),
       ),
       isNull,

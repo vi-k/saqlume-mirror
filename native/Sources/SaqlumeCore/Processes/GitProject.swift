@@ -16,17 +16,25 @@ import Foundation
 /// checkout too.
 enum GitProject {
     static func of(_ folder: String) -> String {
+        place(of: folder).project
+    }
+
+    /// The project of [folder] and where in its working copy the folder is:
+    /// the same two for a folder of the main checkout and its like in any
+    /// worktree. Outside git the folder is its own project, at its root.
+    static func place(of folder: String) -> (project: String, inside: String) {
         let manager = FileManager.default
         var directory = folder
         while true {
             let dot = directory == "/" ? "/.git" : directory + "/.git"
             var isDirectory: ObjCBool = false
             if manager.fileExists(atPath: dot, isDirectory: &isDirectory) {
-                if isDirectory.boolValue { return directory }
-                return main(named: dot, in: directory) ?? directory
+                let inside = String(folder.dropFirst(directory == "/" ? 1 : directory.count + 1))
+                if isDirectory.boolValue { return (directory, inside) }
+                return (main(named: dot, in: directory) ?? directory, inside)
             }
             let parent = directory.parentPath
-            if parent == directory || parent.isEmpty { return folder }
+            if parent == directory || parent.isEmpty { return (folder, "") }
             directory = parent
         }
     }

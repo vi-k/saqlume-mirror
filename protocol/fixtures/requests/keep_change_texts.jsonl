@@ -1,1 +1,2 @@
 {"protocol_version":1,"request_id":"req-3820","type":"keep_change_texts","payload":{"project":"/Users/owner/dev/app","number":12,"blobs":["3b18e512dba79e4c8300dd08aeb37f8e728b8dad","ce013625030ba8dba906f756967f9e9ca394464a"]}}
+{"protocol_version":1,"request_id":"req-4534","type":"keep_change_texts","payload":{"session":"claude-019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b","record":"k3f9x2ab","blobs":["3b18e512dba79e4c8300dd08aeb37f8e728b8dad"]}}

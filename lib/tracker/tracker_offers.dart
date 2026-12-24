@@ -451,6 +451,9 @@ String trackerRefusalSaid(
       final fits? && > 0 => words.trackerRefusedManyComments(fits),
       _ => words.trackerRefused('tracker_too_many_comments'),
     },
+  // The comments on a session's changes, forgotten meanwhile (task 453).
+  HelperProtocolException(code: 'session_changes_gone') when words != null =>
+    words.sessionChangesGone,
   HelperProtocolException(:final code, :final message)
       when words != null && trackerRefusals.contains(code) =>
     switch (_refusalDetail(code, message)) {

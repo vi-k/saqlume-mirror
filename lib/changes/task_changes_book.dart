@@ -23,10 +23,12 @@ typedef ChangesTextReader = Future<List<int>?> Function(
 );
 
 /// Asks the helper for the files between two boundaries, or for the
-/// uncommitted ones, from the place [offset] in their list.
+/// uncommitted ones, from the place [offset] in their list; of a session, in
+/// what is kept of it under the name [record] ([TaskChanges.record]).
 typedef ChangedFilesAsk = Future<Map<String, Object?>> Function({
   ({int from, int? to})? between,
   required int offset,
+  String? record,
 });
 
 final String? _git = findGit();
@@ -98,7 +100,8 @@ enum ChangeGap {
   unread,
 }
 
-/// The changes of one task as its tab shows them (task 452): the stretches
+/// The changes of one task as its tab shows them (task 452), or of one
+/// session (task 453): the stretches
 /// of its work, the files of the part chosen, the texts of the file open.
 /// Kept by the window while the tab is there, so that it comes back as it
 /// was left; it asks only while a view attends to it ([attend]).
@@ -113,8 +116,7 @@ enum ChangeGap {
 /// one: what the helper knew then is shown meanwhile ([isKept]).
 class TaskChangesBook extends ChangeNotifier {
   TaskChangesBook({
-    required this.project,
-    required this.number,
+    required this.of,
     required Future<Map<String, Object?>> Function({bool renames}) summary,
     required ChangedFilesAsk files,
     Future<Map<String, Object?>> Function()? kept,
@@ -135,8 +137,13 @@ class TaskChangesBook extends ChangeNotifier {
        _file = spot.file,
        _place = spot.place;
 
-  final String project;
-  final int number;
+  final ChangesOf of;
+
+  /// The number of the task they are of; null for a session's.
+  int? get number => switch (of) {
+    ChangesOfTask(:final number) => number,
+    ChangesOfSession() => null,
+  };
 
   final Future<Map<String, Object?>> Function({bool renames}) _askSummary;
   final Future<Map<String, Object?>> Function()? _askKept;
@@ -201,6 +208,11 @@ class TaskChangesBook extends ChangeNotifier {
   /// Whether the file open is not among [files] any more: it changed no
   /// more in this part.
   bool get gone => _gone;
+
+  /// Whether what the helper kept of the session went while the tab showed
+  /// it.
+  bool get wasForgotten => _wasForgotten && _changes?.record == null;
+  bool _wasForgotten = false;
 
   /// Why the last asking failed; what was read before stays.
   Object? get problem => _problem;
@@ -410,6 +422,14 @@ class TaskChangesBook extends ChangeNotifier {
       _isKept = false;
       // Its copy named anew, the boundaries before are worked out again.
       if (_changes?.copy != changes.copy) _kept.clear();
+      // Begun anew, a session's boundaries are numbered from the first again:
+      // what was chosen is no part of it.
+      if (_changes case TaskChanges(:final record?)
+          when record != changes.record) {
+        _wasForgotten = changes.record == null;
+        _kept.clear();
+        if (_choice is! ChangesNear) _choice = const ChangesWhole();
+      }
       _changes = changes;
       _problem = null;
       _follow(changes.copy);
@@ -488,7 +508,13 @@ class TaskChangesBook extends ChangeNotifier {
       ),
       _ => (to, to),
     };
-    if (first < 0 || last < 0) return choose(ChangesStretches(from, from));
+    // Not over the place a session left one copy for another.
+    if (first < 0 ||
+        last < 0 ||
+        !(_changes?.isUnbroken(math.min(first, to), math.max(last, to)) ??
+            true)) {
+      return choose(ChangesStretches(from, from));
+    }
     choose(
       to < first
           ? ChangesStretches(from, of[last].from)
@@ -504,14 +530,20 @@ class TaskChangesBook extends ChangeNotifier {
     final choice = _choice;
     final range = changes.rangeOf(choice);
     var files = <ChangedFile>[];
-    if (range != null || choice is ChangesUncommitted) {
+    // Git has nothing to tell the files of a lost stretch by.
+    if ((range != null || choice is ChangesUncommitted) &&
+        !changes.isLost(choice)) {
       final kept = range?.to == null ? null : _kept[range];
       if (kept != null) {
         files = kept;
       } else {
         int? offset = 0;
         while (offset != null) {
-          final page = await _askFiles(between: range, offset: offset);
+          final page = await _askFiles(
+            between: range,
+            offset: offset,
+            record: changes.record,
+          );
           if (_disposed || number != _lists) return;
           files.addAll([
             if (page['files'] case final List<Object?> rows)
@@ -610,6 +642,10 @@ class TaskChangesBook extends ChangeNotifier {
       _textOf(where, file.now),
     ).wait;
     if (old.gap ?? now.gap case final gap?) return ShownChange(file, gap: gap);
+    final project = switch (of) {
+      ChangesOfTask(:final project) => project,
+      ChangesOfSession() => where.repository,
+    };
     final folder = file.document ? project : where.copy ?? project;
     return ShownChange(
       file,

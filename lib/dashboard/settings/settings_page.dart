@@ -871,6 +871,7 @@ class _UninstallDialogState extends State<_UninstallDialog> {
             _registrationLabel(words, widget.helperRegistration),
           ),
         ),
+        if (keysAreLinux) Text(words.uninstallDesktopEntriesLinux),
         const SizedBox(height: 12),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
@@ -915,7 +916,12 @@ class _UninstallDialogState extends State<_UninstallDialog> {
   static String _integrationLabel(AppLocalizations words, String integration) =>
       switch (integration) {
         'codex_hook' => words.integrationCodexHook,
-        'claude_hook' => words.integrationClaudeHook,
+        // On the Mac the removal leaves Claude's MCP server where it is.
+        'claude_hook' =>
+          keysAreLinux
+              ? words.integrationClaudeHookLinux
+              : words.integrationClaudeHook,
+        'agy_hook' => words.integrationAntigravityHook,
         'telegram' => words.integrationTelegram,
         _ => integration,
       };

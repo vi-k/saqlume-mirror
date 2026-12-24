@@ -10,6 +10,7 @@ import 'package:saqlume/agents/desk/run_journal.dart';
 import 'package:saqlume/agents/desk/run_log.dart';
 import 'package:saqlume/console/console_launch.dart';
 import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/core/platform/places.dart';
 
 import '../../support/real_shell.dart';
 
@@ -168,8 +169,18 @@ void main() {
 
   test('the runs folder is the owner\'s own, under his home', () {
     expect(
-      runsDirectoryPath(environment: {'HOME': '/Users/owner'}),
+      runsDirectoryPath(
+        environment: {'HOME': '/Users/owner'},
+        system: PlacesSystem.macos,
+      ),
       '/Users/owner/Library/Application Support/Saqlume/runs',
+    );
+    expect(
+      runsDirectoryPath(
+        environment: {'HOME': '/home/owner'},
+        system: PlacesSystem.linux,
+      ),
+      '/home/owner/.local/share/saqlume/runs',
     );
   });
 

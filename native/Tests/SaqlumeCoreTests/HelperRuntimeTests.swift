@@ -77,9 +77,12 @@ final class HelperRuntimeTests: XCTestCase {
             bridgeURL: bridge,
             editor: editor,
             prewarm: { url in
-                try FileManager.default.removeItem(at: url)
-                FileManager.default.createFile(atPath: url.path, contents: Data("second".utf8))
-                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+                // Renamed over, as an update lays it: a file removed first
+                // would give its number to the next one on ext4.
+                let second = root.appendingPathComponent("second")
+                FileManager.default.createFile(atPath: second.path, contents: Data("second".utf8))
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: second.path)
+                guard Libc.rename(second.path, url.path) == 0 else { throw StableHookError.copyFailed }
                 return 0
             }
         )

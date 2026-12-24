@@ -1902,7 +1902,7 @@ enum SaqlumeTools {
     )
 
     /// `answer_comments`: the session answers the owner's comments on the
-    /// lines a task changed (task 382).
+    /// lines a task changed (task 382), or it did without one (task 453).
     private static let answerCommentsTool = tool(
         "answer_comments",
         "Answers the owner's comments on the lines the task changed, which describe_tracker gives in the entry "
@@ -1911,14 +1911,24 @@ enum SaqlumeTools {
             + "answers none of them, and the feed gets one note of a call. The owner reads the answer under the "
             + "comment and closes it. Of the task you hold, or as its epic's lead of one nobody holds. The answer names in "
             + "open_comments those still waiting, and in owner_added the words the owner added to a comment "
-            + "after the packet you named: answer those too.",
+            + "after the packet you named: answer those too. Comments on what you changed without a task come "
+            + "into your console, or as a note, with the name of the changes: answer them the same way with "
+            + "changes in the place of task. With answers empty and neither, the answer lists those comments "
+            + "that still wait, each with its changes, packet, file, lines, code and the owner's words: read "
+            + "them so after a note, or when your context was compacted.",
         properties: [
             "task": taskNumber,
+            "changes": .object([
+                "type": .string("string"),
+                "maxLength": .number(16),
+                "description": .string(
+                    "In the place of task: the name of your changes, as the first line of the owner's packet has "
+                        + "it (\"on your changes k3f9x2ab\")."),
+            ]),
             "answers": .object([
                 "type": .string("array"),
-                "minItems": .number(1),
                 "maxItems": .number(Double(TrackerLineComments.mostComments)),
-                "description": .string("One for a comment."),
+                "description": .string("One for a comment; none to list those that wait on your own changes."),
                 "items": .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -1948,7 +1958,7 @@ enum SaqlumeTools {
                 ]),
             ]),
         ],
-        required: ["task", "answers"]
+        required: ["answers"]
     )
 
     /// `set_offer`: the session marks its offer a task for later on the
@@ -2112,6 +2122,15 @@ enum SaqlumeTools {
                 "type": .string("string"),
                 "maxLength": .number(Double(SessionSummary.longestLine)),
                 "description": .string("What you are doing at the moment, in one sentence."),
+            ]),
+            "folder": .object([
+                "type": .string("string"),
+                "description": .string(
+                    "The full path of the working copy your work is in, when it is not the folder you stand in: "
+                        + "Saqlume shows the owner your changes from it. Say it once, when you go to work there, "
+                        + "as in a worktree you made with a command, or when an answer asks for it "
+                        + "(folder_unsure)."
+                ),
             ]),
             "suggestions": .object([
                 "type": .string("array"),
@@ -2442,6 +2461,31 @@ enum SaqlumeTools {
     /// no `answer_comments`.
     static func withoutLineComments(_ tools: [JSONValue]) -> [JSONValue] {
         without("answer_comments", fields: [:], in: tools)
+    }
+
+    /// [tools] for a helper from before task 453
+    /// (`TrackerFields.sessionFolders`): no `folder` of `set_summary`, and
+    /// `answer_comments` of a task alone.
+    static func withoutSessionFolders(_ tools: [JSONValue]) -> [JSONValue] {
+        without(nil, fields: TrackerFields.sessionFolderFields, in: tools).map { tool in
+            guard case var .object(listed) = tool, listed["name"] == .string("answer_comments"),
+                case var .object(schema)? = listed["inputSchema"]
+            else { return tool }
+            schema["required"] = .array([.string("task"), .string("answers")])
+            listed["inputSchema"] = .object(schema)
+            return .object(listed)
+        }
+    }
+
+    /// The arguments of a call of [tool] without the twelfth group's fields
+    /// when the helper did not say it [known] it (task 453).
+    static func sessionFolderArguments(
+        of tool: String, _ given: [String: JSONValue], known: Bool
+    ) -> [String: JSONValue] {
+        guard !known else { return given }
+        var arguments = given
+        for (field, tools) in TrackerFields.sessionFolderFields where tools.contains(tool) { arguments[field] = nil }
+        return arguments
     }
 
     /// The arguments of a call of [tool] with the mark of the tenth group

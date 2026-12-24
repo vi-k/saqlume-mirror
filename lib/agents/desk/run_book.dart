@@ -14,8 +14,10 @@ import 'run_log.dart';
 
 /// Where an agent's runs are kept: beside the helper's own directories, in a
 /// folder only the owner can open. The agent does not choose it.
-String runsDirectoryPath({Map<String, String>? environment}) =>
-    Places.of(environment: environment).runs;
+String runsDirectoryPath({
+  Map<String, String>? environment,
+  PlacesSystem? system,
+}) => Places.of(environment: environment, system: system).runs;
 
 /// Starts a process. `Process.start` in the window, a double in the tests.
 typedef RunSpawner = Future<Process> Function(

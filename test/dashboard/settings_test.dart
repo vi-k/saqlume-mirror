@@ -1809,7 +1809,7 @@ void main() {
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
 
-      expect(find.text('· the Codex hook'), findsOneWidget);
+      expect(find.text('· the Codex hook and MCP server'), findsOneWidget);
       expect(asked(), isNot(contains('remove_integrations')));
     });
 
@@ -1842,7 +1842,7 @@ void main() {
     tester,
   ) async {
     helper.reply('prepare_uninstall', {
-      'integrations': ['codex_hook', 'claude_hook', 'telegram'],
+      'integrations': ['codex_hook', 'claude_hook', 'agy_hook', 'telegram'],
       'data_directory_basename': 'saqlume',
       'service_management_owned_by_ui': true,
     });
@@ -1860,8 +1860,20 @@ void main() {
     await tester.tap(find.text('Remove saqlume from this Mac'));
     await tester.pumpAndSettle();
 
-    expect(find.text('· the Codex hook'), findsOneWidget);
-    expect(find.text('~/Library/Application Support/saqlume'), findsOneWidget);
+    expect(find.text('· the Codex hook and MCP server'), findsOneWidget);
+    // Claude's server stays on the Mac: the dialog does not promise it.
+    expect(find.text('· the Claude hook'), findsOneWidget);
+    expect(find.text('· the Antigravity hook'), findsOneWidget);
+    expect(find.textContaining('autostart'), findsNothing);
+    expect(
+      find.text(
+        PlacesSystem.current == PlacesSystem.linux
+            ? '${Places.current.shownDataParent(Platform.environment['HOME']!)}'
+                  '/saqlume'
+            : '~/Library/Application Support/saqlume',
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('Move local data to the Trash'));
     await tester.pumpAndSettle();
@@ -1971,7 +1983,7 @@ void main() {
         ..writeAsStringSync('elf');
     }
     helper.reply('prepare_uninstall', {
-      'integrations': ['telegram'],
+      'integrations': ['codex_hook', 'claude_hook', 'agy_hook', 'telegram'],
       'data_directory_basename': 'saqlume',
       'service_management_owned_by_ui': true,
     });
@@ -2002,6 +2014,14 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('Move the application'), findsNothing);
+    for (final line in [
+      '· the Codex hook and MCP server',
+      '· the Claude hook and MCP server',
+      '· the Antigravity hook',
+      '· the autostart entry and the menu entry',
+    ]) {
+      expect(find.text(line), findsOneWidget, reason: line);
+    }
 
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
     await tester.pumpAndSettle();

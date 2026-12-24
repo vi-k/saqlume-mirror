@@ -24,6 +24,11 @@ and this project uses
   the work goes on, and says when they have changed. What was not sent survives
   a restart, and **Accept** asks about it first. A session answers with a tool
   of its own, `answer_comments`.
+- **What a session changed.** A session that holds no task has a tab of changes
+  too, from the **Changes** block and from under your messages in its
+  Conversation: a stretch for every message of yours, without what you or
+  others changed between its turns. Comments on its lines go straight to its
+  console, or wait for it where saqlume cannot type.
 - **Where a picture changed.** A changed picture in a task's **Changes** has
   what differs outlined and the rest quieted; a click or the space bar shows it
   as it was. **Side by side**, **Swipe**, **In place** and **Overlay** are the
@@ -144,6 +149,13 @@ and this project uses
   went past the queue stands there under **outside the queue** with its reason,
   and the session is told once. It is judged by the cores it asks for, so one
   that a busy Mac leaves a core or two is noticed too.
+- **Sessions go through the queue by themselves.** A command of saqlume's own
+  session, in Claude Code or Codex, that would start a heavy run past the queue
+  is not started, and the session is told how to run it through the queue.
+  Whole test suites and builds count as heavy until measured; after that
+  saqlume goes by what it measured, for every worktree of the project. One test
+  and an analyzer are never held, and a session sure that its run is light says
+  so with `# saqlume: light` at the end of the command.
 - **Runs for when you're away.** A routine with **Only when you're away from
   the Mac** ticked waits until you leave: the screen is locked, the lid is
   closed with no external display, or there has been no input for the Mac's own

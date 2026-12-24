@@ -3,7 +3,7 @@ import Foundation
 /// What git remembers of where a name stood (its reflog): `HEAD` of a
 /// working copy, or a branch.
 struct RefJournal: Sendable {
-    struct Entry: Equatable, Sendable {
+    struct Entry: Codable, Equatable, Sendable {
         /// Where the name stood before; nil when it stood nowhere yet.
         let old: String?
         let new: String

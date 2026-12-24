@@ -49,7 +49,8 @@ extension LiveHelperDaemon {
                 let places = wiring.placeFiles
                 return !places.isEmpty && !openFiles.fileIDs(of: process).isDisjoint(with: places)
             }),
-            priority: dependencies.runHands.priority)
+            priority: dependencies.runHands.priority,
+            ledger: HeavyRunLedger(boxes: foundation.paths.runURL))
         loadDeskWatch = Task { [weak self] in
             for await _ in changes {
                 let state = await desk.state()
@@ -170,6 +171,8 @@ extension LiveHelperDaemon {
             return try await stopLoadRun(token, context: context)
         case .describeLoad:
             return try await describeLoad(context: context)
+        case let .checkHeavyRun(check):
+            return checkHeavyRun(check)
         default:
             throw LiveHelperDaemonError.stageUnavailable
         }
@@ -275,7 +278,8 @@ extension LiveHelperDaemon {
                     LoadRoutine(
                         project: $0.project, key: $0.routineKey, title: $0.title, run: $0.run, away: $0.isAway)
                 },
-                pauses: place.pauses, keeper: caller, thread: context.thread),
+                pauses: place.pauses, keeper: caller, thread: context.thread,
+                heavyRun: routine == nil && place.owner == nil ? heavyRun(ofWrapper: caller, cwd: place.cwd) : nil),
             since: place.since,
             holding: place.holding,
             parked: place.parked,
@@ -613,6 +617,7 @@ final class LoadDeskWiring: @unchecked Sendable {
     private var heldDesk: LoadDesk?
     private var heldFreezer: RunFreezer?
     private var heldPriority: RunTreePriority?
+    private var heldLedger: HeavyRunLedger?
     private var heldPlaceFiles: Set<LoadFileID> = []
     /// The connections the socket has opened and not yet closed.
     private var open: Set<UInt64> = []
@@ -638,13 +643,19 @@ final class LoadDeskWiring: @unchecked Sendable {
         lock.withLock { heldRoutine = routine }
     }
 
-    func set(desk: LoadDesk?, freezer: RunFreezer? = nil, priority: RunTreePriority? = nil) {
+    func set(
+        desk: LoadDesk?, freezer: RunFreezer? = nil, priority: RunTreePriority? = nil, ledger: HeavyRunLedger? = nil
+    ) {
         lock.withLock {
             heldDesk = desk
             heldFreezer = freezer
             heldPriority = priority
+            heldLedger = ledger
         }
     }
+
+    /// What was measured of runs, heavy and light (task 463).
+    var ledger: HeavyRunLedger? { lock.withLock { heldLedger } }
 
     /// The hand that stops and wakes runs, one to a desk (task 152).
     var freezer: RunFreezer? { lock.withLock { heldFreezer } }
@@ -835,7 +846,7 @@ extension HelperRouteRequest {
     var isTheLoadDesks: Bool {
         switch self {
         case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .stopLoadRun,
-             .pauseLoadRun, .routinePauseRun, .routineReturnAnswer, .describeLoad: true
+             .pauseLoadRun, .routinePauseRun, .routineReturnAnswer, .describeLoad, .checkHeavyRun: true
         default: false
         }
     }

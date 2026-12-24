@@ -115,6 +115,17 @@ enum TrackerFields {
     /// it: an older helper knows no such route, and has no such comments.
     static let lineComments = ["line_comments"]
 
+    /// The twelfth group (task 453), the changes of a session: its working
+    /// copy, `folder` of `set_summary`, and `changes` of `answer_comments`
+    /// with the owner's comments on them. A server shows it only when the helper names it, and
+    /// drops it otherwise: an older helper refuses the key.
+    static let sessionFolders = ["session_folder"]
+
+    /// The tools whose calls carry a field of the twelfth group, by field.
+    static let sessionFolderFields: [String: Set<String>] = [
+        "folder": ["set_summary"], "changes": ["answer_comments"],
+    ]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

@@ -67,24 +67,29 @@ public struct HookBridgeRunner {
     /// The process of the session above the bridge, for the owner's words
     /// (`HookEvent.process`).
     private let sessionProcess: (AgentVendor) -> ProcessIdentity?
+    /// Whose notices the bridge takes.
+    private let noticeReader: @Sendable (AgentVendor) -> NoticeReader
 
     public init() {
         receivedAt = Date.init
         requestID = { UUID().uuidString }
         report = HookDeliveryLog.record
         sessionProcess = { NoticeReader.own(vendor: $0).session }
+        noticeReader = NoticeReader.own(vendor:)
     }
 
     init(
         receivedAt: @escaping () -> Date,
         requestID: @escaping () -> String,
         report: @escaping (HookDeliveryFailure) -> Void = HookDeliveryLog.record,
-        sessionProcess: @escaping (AgentVendor) -> ProcessIdentity? = { _ in nil }
+        sessionProcess: @escaping (AgentVendor) -> ProcessIdentity? = { _ in nil },
+        noticeReader: @escaping @Sendable (AgentVendor) -> NoticeReader = NoticeReader.own(vendor:)
     ) {
         self.receivedAt = receivedAt
         self.requestID = requestID
         self.report = report
         self.sessionProcess = sessionProcess
+        self.noticeReader = noticeReader
     }
 
     /// Whether the command line asks for the guard (`--guard`) rather than
@@ -152,12 +157,15 @@ public struct HookBridgeRunner {
     /// `bridge` is the file to start as the reader of a build an install
     /// names (`readAppIdentifier(arguments:output:)`); without it no build is
     /// read, and every id is unknown. `boxes` is the folder of the helper's
-    /// notices (`HelperPlaces.boxes`); without it, the socket's own.
+    /// notices (`HelperPlaces.boxes`); without it, the socket's own. `bin`
+    /// is the folder of the published programs (`HelperPlaces.binURL`);
+    /// without it no heavy run is refused.
     public func guardAnswer(
         arguments: [String],
         input: Data,
         socketURL: URL,
         boxes: URL? = nil,
+        bin: URL? = nil,
         startedAt: DispatchTime = .now(),
         bridge: URL? = nil
     ) -> Data? {
@@ -173,12 +181,17 @@ public struct HookBridgeRunner {
                 },
                 notices: LeaseNoticeBox(boxes: boxes),
                 summaryNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.summaryFolder),
-                trackerNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.trackerFolder)
+                trackerNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.trackerFolder),
+                commentNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.commentFolder),
+                heavyRuns: bin.map { HeavyRunGuard(socketURL: socketURL, boxes: boxes, bin: $0) },
+                reader: noticeReader
             ),
             stopGuard: SummaryStopGuard(
                 due: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.summaryDueFolder),
                 owners: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.ownerScriptFolder),
                 feeds: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.feedDueFolder),
+                comments: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.commentFolder),
+                reader: noticeReader,
                 language: AgentNotices.read(boxes: boxes),
                 answer: MidTurnAnswerGuard(language: AgentNotices.read(boxes: boxes))
             ),
@@ -293,7 +306,8 @@ public struct HookBridgeRunner {
 
     /// Sends the event to the helper, and answers the agent on [output]: the
     /// owner's message ([HookEvent.prompt]) the helper heard is answered with
-    /// [summaryReminder] in [language], nothing else with anything.
+    /// [summaryReminder] in [language] and the comments of theirs that wait
+    /// for the session, nothing else with anything.
     @discardableResult
     public func run(
         arguments: [String],
@@ -332,7 +346,8 @@ public struct HookBridgeRunner {
     ) -> Int32 {
         run(
             arguments: arguments, input: input, transport: transport,
-            language: AgentNotices.read(boxes: boxes), output: output
+            language: AgentNotices.read(boxes: boxes),
+            comments: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.commentFolder), output: output
         )
     }
 
@@ -342,6 +357,7 @@ public struct HookBridgeRunner {
         input: Data,
         transport: any HookBridgeTransport,
         language: AppLanguage.Resolved,
+        comments: LeaseNoticeBox? = nil,
         output: (Data) -> Void
     ) -> Int32 {
         guard let invocation = Self.invocation(arguments: arguments),
@@ -373,7 +389,9 @@ public struct HookBridgeRunner {
         do {
             try transport.send(frame)
             if event.event == "UserPromptSubmit", event.prompt != nil {
-                output(Self.summaryReminder(in: language))
+                output(Self.beside(
+                    AgentNotices.summaryReminder(in: language),
+                    comments?.takeAtHand(vendor: event.vendor, sessionID: event.sessionID, reader: noticeReader)))
             }
         } catch {
             // Reported, never raised: the exit code belongs to the agent, which
@@ -397,9 +415,15 @@ public struct HookBridgeRunner {
     /// The shape is the one Claude Code and Codex 0.167 both read for
     /// `UserPromptSubmit` (`user-prompt-submit.command.output`), and a newline.
     static func summaryReminder(in language: AppLanguage.Resolved = .en) -> Data {
+        beside(AgentNotices.summaryReminder(in: language), nil)
+    }
+
+    /// [reminder] and, when there are any the window did not type, the
+    /// owner's [comments] on the session's changes (task 453).
+    private static func beside(_ reminder: String, _ comments: String?) -> Data {
         Data((
             #"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"#
-                + DeviceGuard.jsonString(AgentNotices.summaryReminder(in: language))
+                + DeviceGuard.jsonString([reminder, comments].compactMap { $0 }.joined(separator: "\n\n"))
                 + "}}\n"
         ).utf8)
     }

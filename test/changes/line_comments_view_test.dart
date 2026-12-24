@@ -808,7 +808,8 @@ void main() {
     ) async {
       written();
       tracker.reader = (
-        live: false,
+        to: LineCommentsTo.next,
+        working: false,
         stage: ('build', 'Build'),
         stages: const [('design', 'Design'), ('build', 'Build')],
       );

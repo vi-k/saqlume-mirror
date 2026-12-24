@@ -129,7 +129,7 @@ class _OpenFilesBlockState extends State<OpenFilesBlock> {
               color: trackerRoutineColour(Theme.of(context).brightness),
             )
           : Icon(
-              trackerChangesTabOf(path) != null
+              isChangesTab(path)
                   ? Icons.difference_outlined
                   : task
                   ? Icons.checklist

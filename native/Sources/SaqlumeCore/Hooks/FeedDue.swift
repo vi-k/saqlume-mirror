@@ -15,11 +15,16 @@ enum FeedDue: Equatable, Sendable {
     /// «task 12», and is to answer there. Its entry in that feed pays it.
     case answer(String)
 
+    /// The session read the owner's comments on its changes, the name of
+    /// their record, and is to answer each (task 453).
+    case comments(String)
+
     /// The debt as a notice says it.
     var notice: String {
         switch self {
         case .words: "words"
         case let .answer(item): "answer \(item)"
+        case let .comments(record): "comments \(record)"
         }
     }
 
@@ -28,6 +33,7 @@ enum FeedDue: Equatable, Sendable {
     static func read(_ notices: String) -> [FeedDue] {
         notices.split(whereSeparator: \.isNewline).compactMap { line in
             if line == "words" { return .words }
+            if line.hasPrefix("comments ") { return .comments(String(line.dropFirst("comments ".count))) }
             return line.hasPrefix("answer ") ? .answer(String(line.dropFirst("answer ".count))) : nil
         }
     }

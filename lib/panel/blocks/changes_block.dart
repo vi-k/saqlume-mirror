@@ -1,11 +1,14 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/action_log.dart';
+import '../../changes/line_drafts.dart';
+import '../../changes/lost_comments.dart';
 import '../../console/console_file_menu.dart';
 import '../../console/console_link.dart';
+import '../../console/project_history.dart' show projectOf;
 import '../../core/model/agent_session.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/git_watch.dart';
@@ -121,6 +124,45 @@ class _ChangesBlockState extends State<ChangesBlock> {
 
   final _menu = ConsoleFileMenuController();
 
+  /// The comments the owner never sent on what sessions of the project
+  /// changed, whose changes are gone (task 453), and what they were asked by.
+  List<LineDrafts> _lost = const [];
+  String? _lostOf;
+  List<String> _lostAt = const [];
+  String? _folderAsked, _project;
+
+  /// Looks for [_lost] anew when the project shown or its sessions are
+  /// others: what a session changed goes with its conversation.
+  void _lookForLost() {
+    final folder = _watch.folder;
+    if (folder != _folderAsked) {
+      _folderAsked = folder;
+      _project = folder == null ? null : projectOf(folder);
+    }
+    final sessions = [
+      for (final session in widget.sessions) ?session.changesKey,
+    ]..sort();
+    if (_project == _lostOf && listEquals(sessions, _lostAt)) return;
+    if (_project != _lostOf) _lost = const [];
+    _lostOf = _project;
+    _lostAt = sessions;
+    unawaited(_askLost());
+  }
+
+  Future<void> _askLost() async {
+    final project = _lostOf;
+    final lost = project == null
+        ? const <LineDrafts>[]
+        : await widget.tracker?.lostComments(project) ?? const <LineDrafts>[];
+    if (!mounted || project != _lostOf) return;
+    if (lost.isEmpty && _lost.isEmpty) return;
+    setState(() => _lost = lost);
+  }
+
+  Future<void> _showLost() async {
+    if (await showLostComments(context, _lost)) await _askLost();
+  }
+
   void _answered() {
     if (widget.cardFor?.startsWith('changes:') == true) {
       widget.onCardChanged?.call();
@@ -146,6 +188,7 @@ class _ChangesBlockState extends State<ChangesBlock> {
     builder: (context, _) {
       // Told while building, as the Git block is: see [GitWatch.follow].
       _watch.follow(gitFolderOf(widget.book, widget.sessions, widget.home));
+      _lookForLost();
       return _block(context);
     },
   );
@@ -162,7 +205,11 @@ class _ChangesBlockState extends State<ChangesBlock> {
     final words = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final quiet = quietIn(theme, theme.textTheme.bodySmall, null);
-    final tasks = _taskRows(words, quiet);
+    final tasks = [
+      ..._taskRows(words, quiet),
+      ..._sessionRows(words, quiet),
+      ..._lostRows(words, quiet),
+    ];
     CompactBlock says(String empty) => CompactBlock(
       title: words.blockChanges,
       empty: empty,
@@ -247,6 +294,55 @@ class _ChangesBlockState extends State<ChangesBlock> {
               () => open(project, ref.number!),
             ),
           ),
+    ];
+  }
+
+  /// The way to all the session of the console in the centre changed (task
+  /// 453), whether it holds a task or not.
+  List<CompactRow> _sessionRows(AppLocalizations words, TextStyle? quiet) {
+    final open = widget.links?.sessionChanges;
+    final session = widget.links?.centreSession?.call();
+    if (open == null || session == null) return const [];
+    return [
+      CompactRow(
+        key: const ValueKey('changes-session'),
+        label: words.changesOfSession,
+        hint: words.changesOfSessionTip,
+        mark: Icon(Icons.difference_outlined, size: 13, color: quiet?.color),
+        onTap: acted(
+          const Act(
+            OwnerAction.itemOpen,
+            place: CompactBlockKind.changes,
+            what: ActOf.changes,
+          ),
+          () => open(session),
+        ),
+      ),
+    ];
+  }
+
+  /// The way to the comments never sent whose changes are gone ([_lost]).
+  List<CompactRow> _lostRows(AppLocalizations words, TextStyle? quiet) {
+    var count = 0;
+    for (final drafts in _lost) {
+      count += drafts.written.length;
+    }
+    if (count == 0) return const [];
+    return [
+      CompactRow(
+        key: const ValueKey('changes-lost-comments'),
+        label: words.lineCommentsLost(count),
+        hint: words.lineCommentsLostTip,
+        mark: Icon(Icons.mode_comment_outlined, size: 13, color: quiet?.color),
+        onTap: acted(
+          const Act(
+            OwnerAction.itemOpen,
+            place: CompactBlockKind.changes,
+            what: ActOf.lineComments,
+          ),
+          _showLost,
+        ),
+      ),
     ];
   }
 

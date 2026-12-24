@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/changes/line_place.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
@@ -601,6 +602,91 @@ void main() {
     // Let go by the session.
     held = const [];
     links.tellOpenFiles();
+    await tester.pump();
+    expect(row, findsNothing);
+  });
+
+  blockTest("the session of the centre has a row to all it changed, under "
+      "its task's", (tester) async {
+    final opened = <String>[];
+    String? session = 'claude-s1';
+    final links =
+        ConsoleLinks(
+            opener: _NoOpener(),
+            home: home,
+            hostNames: const {},
+            note: (_) {},
+            beep: () {},
+          )
+          ..centreSession = (() => session)
+          ..sessionChanges = (key, {from, packet}) => opened.add(key);
+    final row = find.byKey(const ValueKey('changes-session'));
+    book.showProject(project, folder: near);
+    await pumpBlock(tester, changes: true, links: links);
+    expect(rowTexts(tester, 'changes-session'), ['Session changes']);
+    expect(countOf(tester), '5', reason: 'none of the files');
+    await tester.tap(row);
+    expect(opened, ['claude-s1']);
+    session = null;
+    links.tellOpenFiles();
+    await tester.pump();
+    expect(row, findsNothing);
+  });
+
+  blockTest('the comments never sent whose changes are gone have a row, with '
+      'nothing uncommitted too', (tester) async {
+    final helper = FakeHelper()
+      ..refuse(
+        'session_comments',
+        code: 'session_changes_gone',
+        message: 'Gone.',
+      );
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => DateTime.parse(fixedCapturedAt),
+    );
+    addTearDown(controller.dispose);
+    final tracker = TrackerBook(
+      controller,
+      drafts: TrackerDrafts('$home/drafts'),
+    );
+    addTearDown(tracker.dispose);
+    final drafts = tracker.sessionLineDrafts(project, 'claude-s1', 'k3f9');
+    for (final text in ['Why?', 'And this?']) {
+      final id = drafts
+          .begin(
+            place: LinePlace(
+              file: 'a.dart',
+              now: (blob: 'a2', from: 2, to: 2),
+              code: const ['+two'],
+              at: DateTime(2026, 12, 20),
+            ),
+          )
+          .id;
+      drafts
+        ..type(id, text)
+        ..accept(id);
+    }
+    drafts.save();
+    await tester.runAsync(() async {
+      await controller.start();
+      await pumpEventQueue();
+    });
+    final row = find.byKey(const ValueKey('changes-lost-comments'));
+    book.showProject(project, folder: project);
+    await pumpBlock(tester, changes: true, tracker: tracker);
+    await tester.runAsync(pumpEventQueue);
+    await tester.pump();
+    expect(rowTexts(tester, 'changes-lost-comments'), ['Comments not sent: 2']);
+    expect(find.text('No changes'), findsOneWidget);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('lost-comments-delete')));
+    await tester.pumpAndSettle();
+    await tester.runAsync(pumpEventQueue);
     await tester.pump();
     expect(row, findsNothing);
   });

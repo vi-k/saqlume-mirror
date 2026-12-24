@@ -49,6 +49,15 @@ struct SummaryStopGuard: Sendable {
     /// nothing of it.
     var feeds: LeaseNoticeBox? = nil
 
+    /// The box of the owner's comments on the session's changes the window
+    /// did not type (`LeaseNoticeBox.commentFolder`): a session that ran no
+    /// command hears of them here. Each is taken as it is told, so that it
+    /// sends back a turn sent back already too.
+    var comments: LeaseNoticeBox? = nil
+
+    /// Whose notices of [comments] this bridge takes.
+    var reader: @Sendable (AgentVendor) -> NoticeReader = NoticeReader.own(vendor:)
+
     /// The language the session is told in.
     var language: AppLanguage.Resolved = .en
 
@@ -76,15 +85,16 @@ struct SummaryStopGuard: Sendable {
     static let fewestNoticeTurnLetters = 40
 
     /// The answer for the agent's CLI to the end of a turn, or `nil` for a
-    /// payload that is not the end of a turn, a turn sent back already, or
-    /// one with nothing to send it back for.
+    /// payload that is not the end of a turn, a turn sent back already with
+    /// no comments come since, or one with nothing to send it back for.
     func answer(vendor: AgentVendor, input: Data) -> Data? {
         guard vendor != .agy,
               let stop = try? JSONDecoder().decode(Stop.self, from: input),
               stop.hookEventName == "Stop",
-              stop.stopHookActive != true,
               let sessionID = stop.sessionID, !sessionID.isEmpty
         else { return nil }
+        let commented = comments?.takeAtHand(vendor: vendor, sessionID: sessionID, reader: reader)
+        guard stop.stopHookActive != true else { return commented.map(Self.sendBack) }
         var reasons: [String] = []
         var answered = true
         if let unanswered = answer?.reasonAtTurnsEnd(
@@ -110,6 +120,7 @@ struct SummaryStopGuard: Sendable {
                 reasons.append(AgentNotices.summaryDueAfterNotice(in: language))
             }
         }
+        if let commented { reasons.append(commented) }
         guard !reasons.isEmpty else { return nil }
         return Self.sendBack(reasons.joined(separator: "\n\n"))
     }

@@ -14,8 +14,10 @@ import 'owner_only.dart';
 /// The agent does not choose it. A path an agent could name is a path it
 /// could point at anything of the owner's, and the window would be writing
 /// there with his rights.
-String captureDirectoryPath({Map<String, String>? environment}) =>
-    Places.of(environment: environment).captures;
+String captureDirectoryPath({
+  Map<String, String>? environment,
+  PlacesSystem? system,
+}) => Places.of(environment: environment, system: system).captures;
 
 /// The picture could not be taken. The agent hears `capture_failed`; the
 /// reason is for the journal.

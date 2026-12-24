@@ -40,9 +40,11 @@ import '../markdown/md_map.dart';
 import '../panel/blocks/agents_block.dart'
     show agentStateColour, callingWords, isCalling, sessionMark;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
+import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/app_buttons.dart' show buttonTooltipWait;
 import '../shared/entry_pictures.dart';
-import '../tracker/tracker_feed.dart' show TrackerPictureSizes;
+import '../tracker/tracker_feed.dart'
+    show TrackerActionWord, TrackerPictureSizes;
 import '../tracker/tracker_numbers.dart';
 import '../tracker/tracker_page.dart'
     show trackerPictureColumns, trackerPictureFill;
@@ -1214,6 +1216,171 @@ class _ConversationViewState extends State<ConversationView> {
     return grid.linesBetween(page.frames[index].start, next);
   }
 
+  /// The owner's messages after which the session changed something, by
+  /// their numbers in the conversation, and what opens each
+  /// ([ConsoleLinks.sessionChangedAfter]).
+  Map<int, int> _changedAfter = const {};
+  var _changedAsked = 0;
+
+  /// The helper could not say it: asked again as the pointer comes.
+  var _changedFailed = false;
+
+  Future<void> _askChanged() async {
+    final asked = ++_changedAsked;
+    final ask = widget.links.sessionChangedAfter;
+    final key = widget.session.changesKey;
+    // Nothing is kept of a session before its first boundary.
+    if (ask == null || key == null || widget.session.changes == null) {
+      _changedAfter = const {};
+      _changedFailed = false;
+      return;
+    }
+    Map<int, int>? after;
+    try {
+      after = await ask(key);
+    } on Object {
+      after = null;
+    }
+    if (!mounted || asked != _changedAsked) return;
+    _changedFailed = after == null;
+    if (after == null || mapEquals(after, _changedAfter)) return;
+    _changedAfter = after;
+    _moved.value++;
+  }
+
+  /// Where the pointer is over the page, for the word under a message
+  /// ([_changesWord]); null off it and while a drag selects.
+  final _overMessage = ValueNotifier<Offset?>(null);
+  Offset? _messageFrom;
+
+  /// [page] with «Edits» in the blank line under the owner's message under
+  /// the pointer, as the feed of a task has it under an entry: only after
+  /// which the session changed something (task 453). The line of a packet of
+  /// the owner's comments on those changes opens the first of them.
+  Widget _withChanges(Widget page) => MouseRegion(
+    onEnter: (event) {
+      _overMessage.value = event.position;
+      if (_changedFailed) unawaited(_askChanged());
+    },
+    onHover: (event) => _overMessage.value = event.position,
+    onExit: (_) => _overMessage.value = null,
+    child: Listener(
+      onPointerDown: (event) => _messageFrom = event.position,
+      onPointerMove: (event) {
+        if (_messageFrom case final from? when _farFrom(from, event.position)) {
+          _overMessage.value = null;
+        }
+      },
+      onPointerUp: (_) => _messageFrom = null,
+      onPointerCancel: (_) => _messageFrom = null,
+      child: Stack(
+        children: [
+          page,
+          Positioned.fill(
+            child: ListenableBuilder(
+              listenable: Listenable.merge([_overMessage, _moved]),
+              builder: (context, _) => _changesWord(context),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _changesWord(BuildContext context) {
+    const none = SizedBox.shrink();
+    final at = _overMessage.value;
+    final view = _grid.currentState;
+    final pitch = view?.linePitch;
+    final column = view?.columnPitch;
+    final page = _made;
+    final shown = _pageOf;
+    final key = widget.session.changesKey;
+    if (at == null ||
+        view == null ||
+        pitch == null ||
+        column == null ||
+        page == null ||
+        shown == null ||
+        key == null) {
+      return none;
+    }
+    final source = view.sourceAt(at);
+    final near = source == null ? null : _entryAt(source);
+    final box = view.context.findRenderObject();
+    if (near == null || box is! RenderBox || !box.hasSize) return none;
+    final y = box.globalToLocal(at).dy;
+    // The blank line under a message may be read as the next entry's.
+    for (final index in [near, near - 1]) {
+      if (index < 0 || index >= page.frames.length) continue;
+      final entry = shown[index];
+      final from = _changedAfter[entry.place];
+      final packet = widget.links.sessionChanges == null
+          ? null
+          : entry.commentsPacket;
+      if (from == null && packet == null ||
+          entry.kind != ConversationEntryKind.prompt) {
+        continue;
+      }
+      final span = view.linesBetween(
+        page.frames[index].start,
+        index + 1 < page.frames.length ? page.frames[index + 1].start : null,
+      );
+      if (span == null || y < span.top || y >= span.bottom + pitch) continue;
+      return Stack(
+        children: [
+          if (packet != null)
+            Positioned(
+              left: MdFrame.lead * column,
+              top: span.top,
+              width:
+                  AppLocalizations.of(context)!
+                      .lineCommentsPacket(packet.count)
+                      .length *
+                  column,
+              height: pitch,
+              child: _passing(
+                PlainPress(
+                  key: ValueKey('conversation-packet-${entry.place}'),
+                  act: const Act(
+                    OwnerAction.itemOpen,
+                    place: ActOf.entry,
+                    what: ActOf.lineComments,
+                  ),
+                  onPressed: () => widget.links.sessionChanges?.call(
+                    key,
+                    packet: (record: packet.record, number: packet.number),
+                  ),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          if (from != null)
+            Positioned(
+              left: MdFrame.lead * column,
+              top: span.bottom,
+              height: pitch,
+              child: _passing(
+                TrackerActionWord(
+                  key: ValueKey('conversation-changes-${entry.place}'),
+                  word: AppLocalizations.of(context)!.changesOfEntry,
+                  onPressed: acted(
+                    const Act(
+                      OwnerAction.itemOpen,
+                      place: ActOf.entry,
+                      what: ActOf.changes,
+                    ),
+                    () => widget.links.sessionChanges?.call(key, from: from),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+    return none;
+  }
+
   /// The way to go on under the pointer, where it is on the screen and in
   /// the page's box; null off them, or with no console to take them.
   final _overWay = ValueNotifier<({Offset global, Offset local})?>(null);
@@ -1580,6 +1747,7 @@ class _ConversationViewState extends State<ConversationView> {
       recommended: summary?.recommended ?? const [],
       drafts: summary?.drafts ?? const [],
       windowWays: _given.windowWays,
+      packet: AppLocalizations.of(context)!.lineCommentsPacket,
     ).frames;
     onWhole(frames[whole].start);
   }
@@ -1598,6 +1766,7 @@ class _ConversationViewState extends State<ConversationView> {
     widget.trackerTasks?.removeListener(_tasksChanged);
     _pressWait?.cancel();
     _hover.dispose();
+    _overMessage.dispose();
     _overWay.dispose();
     _overAsk.dispose();
     _moved.dispose();
@@ -1675,6 +1844,7 @@ class _ConversationViewState extends State<ConversationView> {
     _finding.addListener(_askTabs);
     _askTabs();
     _read();
+    unawaited(_askChanged());
   }
 
   void _sentChanged() {
@@ -1725,6 +1895,15 @@ class _ConversationViewState extends State<ConversationView> {
     // empty until it was taken down and made anew: «при полностью
     // раскрытой беседе после рестарта saqlume история не загрузилась.
     // после уменьшения беседы - текст появился» (the owner, 2026-11-27).
+    if (old.session.changesKey != widget.session.changesKey ||
+        old.session.changes != widget.session.changes ||
+        // A turn over: what its message changed is known whole.
+        agentAtWork(old.session) && !agentAtWork(widget.session)) {
+      if (old.session.changesKey != widget.session.changesKey) {
+        _changedAfter = const {};
+      }
+      unawaited(_askChanged());
+    }
     if (old.session.conversation != widget.session.conversation ||
         (_readFailed && !identical(old.session, widget.session))) {
       _read();
@@ -2022,6 +2201,7 @@ class _ConversationViewState extends State<ConversationView> {
             latestWays: latest,
             windowWays: _given.windowWays,
             answerLooks: _answersLooks,
+            packet: words.lineCommentsPacket,
           );
     if (before != null && was != null && !identical(page, before)) {
       // A sent prompt its hook brought is where it stood: the reader on it
@@ -2661,7 +2841,9 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// [grid], whose clicks open their entries in the whole conversation
   /// when the page shows only some of them.
-  Widget _pressed(Widget grid) => widget.filter == HistoryFilter.all
+  Widget _pressed(Widget grid) => _withChanges(_pressable(grid));
+
+  Widget _pressable(Widget grid) => widget.filter == HistoryFilter.all
       ? _waysPressed(grid)
       : widget.onWhole == null &&
             widget.onConsole == null &&
@@ -3261,6 +3443,9 @@ class ConversationToEnd extends StatelessWidget {
 /// alone: the session's latest say which. The window's own ways after an
 /// error, [windowWays] ([failureWaysIn]), say theirs themselves, and are
 /// never drafts.
+///
+/// A packet of the owner's comments on what the session changed is one line,
+/// [packet]'s, which opens them (task 453).
 ({String text, List<MdFrame> frames}) conversationPage(
   List<ConversationEntry> entries, {
   required String Function(DateTime at) time,
@@ -3282,6 +3467,7 @@ class ConversationToEnd extends StatelessWidget {
   int columns = 0,
   int Function(List<String> paths, int columns)? pictureRows,
   Map<int, ({int columns, int rows})>? pictured,
+  String Function(int count)? packet,
 }) {
   bool answers(int index) => _answersAt(entries, index);
   final text = StringBuffer();
@@ -3304,7 +3490,13 @@ class ConversationToEnd extends StatelessWidget {
         // `!` the mark: «команды пиши не как "> !ls", а как "! ls"» (the
         // owner, 2026-11-28).
         final command = !answer && entry.text.startsWith('!');
-        final said = command
+        final comments = packet == null ? null : entry.commentsPacket;
+        final said = comments != null
+            ? (
+                text: packet!(comments.count),
+                questions: const <({int start, int end})>[],
+              )
+            : command
             ? (
                 text: _typed(
                   entry.text.substring(1).replaceFirst(_leadingSpaces, ''),
@@ -3392,6 +3584,8 @@ class ConversationToEnd extends StatelessWidget {
                     !_pickedAt(entries, index) &&
                     !answered.contains(entry),
             spans: [
+              if (comments != null)
+                (start: start, end: start + said.text.length, ink: MdInk.link),
               for (final question in said.questions)
                 (
                   start: start + question.start,

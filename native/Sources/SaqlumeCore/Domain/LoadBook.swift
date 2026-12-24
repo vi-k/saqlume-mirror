@@ -97,12 +97,15 @@ struct LoadAsk: Equatable, Sendable {
     /// The Codex thread the wrapper says it runs for, as the route heard it:
     /// what the session is found by where the process alone does not say.
     var thread: String?
+    /// The one run of the command, for its end to say whether it is light
+    /// (task 463).
+    var heavyRun: HeavyRunFingerprint?
 
     init(
         label: String, command: [String] = [], cwd: String = "", session: String? = nil,
         sessionName: String? = nil, root: ProcessIdentity? = nil, loadClass: LoadClass = .default,
         routine: LoadRoutine? = nil, pauses: Bool = false, keeper: ProcessIdentity? = nil,
-        thread: String? = nil
+        thread: String? = nil, heavyRun: HeavyRunFingerprint? = nil
     ) {
         self.label = label
         self.command = command
@@ -115,6 +118,7 @@ struct LoadAsk: Equatable, Sendable {
         self.pauses = pauses
         self.keeper = keeper
         self.thread = thread
+        self.heavyRun = heavyRun
     }
 }
 
@@ -221,7 +225,11 @@ struct LoadEntry: Equatable, Sendable {
     /// while it waits for one, and till it says it has the lock again.
     /// Waiting, it is a request like any: its order, its grant and its lock
     /// go the same way.
-    var stands = false
+    var stands = false { didSet { if stands { hasStood = true } } }
+    /// It stood at some time: how long it held a place says nothing of it.
+    private(set) var hasStood = false
+    /// A run inside it asked for a place of its own and went in its share.
+    var nestedInside = false
     /// Since when it stands.
     var stoodAt: Date? = nil
     /// Since when a waiter whose own tree does not stand has a reason not to
@@ -857,6 +865,9 @@ struct LoadBook: Equatable, Sendable {
         if !entry.stands { guard case .holding = entry.state else { return false } }
         return ancestry.contains(root)
     }
+
+    /// A run went in the share of [token]'s.
+    mutating func nested(inside token: String) { entries[token]?.nestedInside = true }
 
     // MARK: - Internals
 

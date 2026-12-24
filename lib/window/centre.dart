@@ -17,6 +17,7 @@ import '../changes/task_changes.dart';
 import '../changes/task_changes_book.dart';
 import '../changes/task_changes_view.dart';
 import '../console/bottom_memory.dart';
+import '../console/chosen_ways.dart' show agentAtWork;
 import '../console/console_conductor.dart';
 import '../console/console_font.dart';
 import '../console/console_link.dart';
@@ -599,6 +600,9 @@ class _CentrePagesState extends State<CentrePages> {
       ..pressItem = _pressItem
       ..followItem = _openItemNow
       ..taskChanges = _openChanges
+      ..sessionChanges = _openSessionChanges
+      ..sessionChangedAfter = _sessionChangedAfter
+      ..centreSession = _centreSession
       ..preview = _preview
       ..shownFile = _shownFile
       ..openFiles = _openFiles
@@ -612,6 +616,13 @@ class _CentrePagesState extends State<CentrePages> {
     if (links.pressItem == _pressItem) links.pressItem = null;
     if (links.followItem == _openItemNow) links.followItem = null;
     if (links.taskChanges == _openChanges) links.taskChanges = null;
+    if (links.sessionChanges == _openSessionChanges) {
+      links.sessionChanges = null;
+    }
+    if (links.sessionChangedAfter == _sessionChangedAfter) {
+      links.sessionChangedAfter = null;
+    }
+    if (links.centreSession == _centreSession) links.centreSession = null;
     if (links.preview == _preview) links.preview = null;
     if (links.shownFile == _shownFile) links.shownFile = null;
     if (links.openFiles == _openFiles) links.openFiles = null;
@@ -1122,19 +1133,46 @@ class _CentrePagesState extends State<CentrePages> {
   /// left when the window kept it.
   TaskChangesBook _changesBook(String path, {FileTabs? of}) =>
       _changesBooks[path] ??= () {
+        final spot = ChangesSpot.parse(
+          of?.anchors[path],
+          place: of?.places[path],
+        );
+        if (sessionChangesTabOf(path) case final key?) {
+          return TaskChangesBook(
+            of: ChangesOfSession(key),
+            summary: ({renames = false}) =>
+                controller.sessionChanges(key, renames: renames),
+            kept: () => controller.sessionChanges(key, kept: true),
+            files: ({between, required offset, record}) =>
+                controller.sessionChangesFiles(
+                  key,
+                  record: record,
+                  between: between,
+                  offset: offset,
+                ),
+            helper: controller,
+            connected: () => controller.isConnected,
+            // The owner wrote to it, or it took a task: a boundary more.
+            mark: () => (controller.snapshot?.agentRows ?? const [])
+                .where((row) => row.changesKey == key)
+                .firstOrNull
+                ?.changes,
+            spot: spot,
+          );
+        }
         final (:project, :number) = trackerChangesTabOf(path)!;
         return TaskChangesBook(
-          project: project,
-          number: number,
+          of: ChangesOfTask(project, number),
           summary: ({renames = false}) =>
               controller.taskChanges(project, number, renames: renames),
           kept: () => controller.taskChanges(project, number, kept: true),
-          files: ({between, required offset}) => controller.taskChangesFiles(
-            project,
-            number,
-            between: between,
-            offset: offset,
-          ),
+          files: ({between, required offset, record}) =>
+              controller.taskChangesFiles(
+                project,
+                number,
+                between: between,
+                offset: offset,
+              ),
           helper: controller,
           connected: () => controller.isConnected,
           // The task's work parted, or its tracker changed.
@@ -1142,47 +1180,166 @@ class _CentrePagesState extends State<CentrePages> {
             controller.snapshot?.taskChanges[project],
             controller.snapshot?.trackers[project],
           ),
-          spot: ChangesSpot.parse(of?.anchors[path], place: of?.places[path]),
+          spot: spot,
         );
       }();
 
   /// The owner's comments on what each of these tabs shows (task 382).
   final _commentsBooks = <String, LineCommentsBook>{};
 
+  /// Under which name the helper keeps what [_commentsBooks] of a session's
+  /// tab are on: begun anew, its comments are others (task 453).
+  final _commentsOf = <String, String>{};
+
+  /// The packet a session's tab was opened on, till its comments are known.
+  final _packetAsked = <String, SessionPacket>{};
+
   /// The comments on the changes [changes] the tab [path] shows; null in a
   /// window without a tracker.
   LineCommentsBook? _commentsBook(String path, TaskChangesBook changes) {
     final tracker = widget.tracker;
     if (tracker == null) return null;
-    return _commentsBooks[path] ??= () {
-      final TaskChangesBook(:project, :number) = changes;
-      return LineCommentsBook(
-        changes: changes,
-        drafts: tracker.lineDrafts(project, number),
-        read: () => _readComments(tracker, project, number),
-        keep: (blobs) => controller.keepChangeTexts(project, number, blobs),
-        close: (comment, {required closed}) => tracker.change(
-          project,
-          TrackerCloseLineComment(
-            number: number,
-            comment: comment,
-            closed: closed,
+    return switch (changes.of) {
+      ChangesOfTask(:final project, :final number) =>
+        _commentsBooks[path] ??= LineCommentsBook(
+          changes: changes,
+          drafts: tracker.lineDrafts(project, number),
+          read: () => _readComments(tracker, project, number),
+          keep: (blobs) => controller.keepChangeTexts(project, number, blobs),
+          close: (comment, {required closed}) => tracker.change(
+            project,
+            TrackerCloseLineComment(
+              number: number,
+              comment: comment,
+              closed: closed,
+            ),
           ),
+          send: (drafts, {returning}) => tracker.sendLineComments(
+            project,
+            number,
+            only: drafts,
+            returning: returning,
+            words: mounted ? AppLocalizations.of(context) : null,
+          ),
+          reader: () => _commentsReader(tracker, project, number),
+          helper: controller,
+          mark: () =>
+              (controller.isConnected, controller.snapshot?.trackers[project]),
+          now: clock.now,
         ),
-        send: (drafts, {returning}) => tracker.sendLineComments(
-          project,
-          number,
-          only: drafts,
-          returning: returning,
-          words: mounted ? AppLocalizations.of(context) : null,
-        ),
-        reader: () => _commentsReader(tracker, project, number),
-        helper: controller,
-        mark: () =>
-            (controller.isConnected, controller.snapshot?.trackers[project]),
-        now: clock.now,
+      ChangesOfSession(:final key) => _sessionComments(
+        tracker,
+        path,
+        key,
+        changes,
+      ),
+    };
+  }
+
+  /// [_commentsBook] of session [key]: null until its changes are read, and
+  /// another once they are begun anew.
+  LineCommentsBook? _sessionComments(
+    TrackerBook tracker,
+    String path,
+    String key,
+    TaskChangesBook changes,
+  ) {
+    final record = changes.changes?.record;
+    final project = changes.changes?.project;
+    if (_commentsOf[path] != record) {
+      _commentsOf.remove(path);
+      if (_commentsBooks.remove(path) case final before?) {
+        // After the frame that takes it from its view.
+        WidgetsBinding.instance.addPostFrameCallback((_) => before.dispose());
+      }
+    }
+    if (record == null || project == null) return null;
+    _commentsOf[path] = record;
+    final book = _commentsBooks[path] ??= LineCommentsBook(
+      changes: changes,
+      drafts: tracker.sessionLineDrafts(project, key, record),
+      read: () async {
+        final (comments, there) = await tracker.sessionComments(key, record);
+        return (comments: comments, there: there, takes: true, unread: false);
+      },
+      keep: (blobs) => controller.keepSessionTexts(key, record, blobs),
+      close: (comment, {required closed}) =>
+          controller.closeSessionComment(key, record, comment, closed: closed),
+      send: (drafts, {returning}) => tracker.sendSessionComments(
+        project,
+        key,
+        record,
+        only: drafts,
+        process: switch (_changedRow(key)) {
+          final row? => TrackerProcess.ofRow(row.pid, row.startedAt),
+          null => null,
+        },
+      ),
+      reader: () => _sessionReader(tracker, key),
+      helper: controller,
+      mark: () => (
+        controller.isConnected,
+        _changedRow(key)?.changes,
+        _sessionReader(tracker, key),
+      ),
+      now: clock.now,
+    );
+    if (_packetAsked.containsKey(path)) {
+      // Not while its view is built.
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _showPacketAsked(path),
       );
-    }();
+    }
+    return book;
+  }
+
+  /// The row of session [key]: the one its tab stands beside, for the same
+  /// conversation may run in another console, else any that runs.
+  AgentSession? _changedRow(String key) {
+    final beside = switch (centreFilesKey(controller, conductor)) {
+      final centre? => _centreRow(centre),
+      null => null,
+    };
+    if (beside?.changesKey == key && beside?.unloaded == null) return beside;
+    return controller.agentRows
+        .where((row) => row.changesKey == key && row.unloaded == null)
+        .firstOrNull;
+  }
+
+  /// Whom the comments on what session [key] changed reach.
+  LineCommentsReader _sessionReader(TrackerBook tracker, String key) {
+    final row = _changedRow(key);
+    final working = row != null && agentAtWork(row);
+    final types =
+        row != null &&
+        (tracker.sessions
+                ?.consoleOf(
+                  key.replaceFirst('-', ' '),
+                  TrackerProcess.ofRow(row.pid, row.startedAt),
+                )
+                ?.types ??
+            false);
+    return (
+      to: row == null
+          ? LineCommentsTo.nobody
+          : types
+          ? LineCommentsTo.session
+          : working
+          ? LineCommentsTo.noteAtWork
+          : LineCommentsTo.noteWhenWritten,
+      working: working,
+      stage: null,
+      stages: const [],
+    );
+  }
+
+  /// Shows the packet the tab [path] was opened on, once its comments are
+  /// there; those of changes begun anew since have it no more.
+  void _showPacketAsked(String path) {
+    final book = _commentsBooks[path], record = _commentsOf[path];
+    if (book == null || record == null) return;
+    final asked = _packetAsked.remove(path);
+    if (asked != null && asked.record == record) book.showPacket(asked.number);
   }
 
   /// What the tracker says of the comments on task [number], which may be in
@@ -1226,17 +1383,25 @@ class _CentrePagesState extends State<CentrePages> {
     final list = tracker.list(project);
     final item = list?.items.where((one) => one.number == number).firstOrNull;
     if (list == null || item == null) {
-      return (live: false, stage: null, stages: const []);
+      return (
+        to: LineCommentsTo.next,
+        working: false,
+        stage: null,
+        stages: const [],
+      );
     }
     final actions = trackerStageActions(item, list.workflow);
     return (
-      live:
+      to:
           trackerRecipient(
-            list,
-            number,
-            (holder) => tracker.sessions?.live(holder) ?? false,
-          ) !=
-          null,
+                list,
+                number,
+                (holder) => tracker.sessions?.live(holder) ?? false,
+              ) !=
+              null
+          ? LineCommentsTo.session
+          : LineCommentsTo.next,
+      working: false,
       stage: switch (item.stage) {
         final stage? => (stage, actions.nameOf(stage)),
         null => null,
@@ -1272,11 +1437,41 @@ class _CentrePagesState extends State<CentrePages> {
     _reveals.ask();
   }
 
+  /// What the session [key] changed, in a tab beside what the centre shows,
+  /// on the stretch the boundary [from] begins or on the first comment of
+  /// [packet]: [ConsoleLinks.sessionChanges].
+  void _openSessionChanges(String key, {int? from, SessionPacket? packet}) {
+    final row = centreFilesKey(controller, conductor);
+    if (row == null) return;
+    final path = sessionChangesTabPath(key);
+    if (from != null) {
+      _changesBook(path, of: _tabs.value[row]).choose(ChangesNear.from(from));
+    }
+    if (packet != null) {
+      _packetAsked[path] = packet;
+      _showPacketAsked(path);
+    }
+    _open(row, path);
+    _reveals.ask();
+  }
+
+  /// [ConsoleLinks.sessionChangedAfter].
+  Future<Map<int, int>> _sessionChangedAfter(String key) async =>
+      TaskChanges.fromJson(await controller.sessionChanges(key)).afterMessages;
+
+  /// [ConsoleLinks.centreSession].
+  String? _centreSession() => switch (centreFilesKey(controller, conductor)) {
+    final key? => _centreRow(key)?.changesKey,
+    null => null,
+  };
+
   void _tabsChanged() {
     final open = {for (final tabs in _tabs.value.values) ...tabs.files};
     _changesBooks.removeWhere((path, book) {
       if (open.contains(path)) return false;
       final comments = _commentsBooks.remove(path);
+      _commentsOf.remove(path);
+      _packetAsked.remove(path);
       // After the frame that takes its view away.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         comments?.dispose();
@@ -1805,30 +2000,47 @@ class _CentrePagesState extends State<CentrePages> {
                               ),
                               null => const SizedBox.shrink(),
                             }
-                          else if (trackerChangesTabOf(shown)
-                              case final changes?)
-                            TaskChangesView(
+                          else if (isChangesTab(shown))
+                            // A session's comments are known by the name
+                            // its changes come under.
+                            ListenableBuilder(
                               key: ValueKey(shown),
-                              book: _changesBook(shown, of: tabs),
-                              comments: _commentsBook(
-                                shown,
-                                _changesBook(shown, of: tabs),
+                              listenable: _changesBook(shown, of: tabs),
+                              builder: (context, _) => TaskChangesView(
+                                book: _changesBook(shown, of: tabs),
+                                comments: _commentsBook(
+                                  shown,
+                                  _changesBook(shown, of: tabs),
+                                ),
+                                links: widget.links,
+                                stageName: (stage) =>
+                                    switch (trackerChangesTabOf(shown)) {
+                                      final task? => _stageOf(task, stage),
+                                      null => stage,
+                                    },
+                                onTask: (number) {
+                                  final project = _changesBook(
+                                    shown,
+                                    of: tabs,
+                                  ).changes?.project;
+                                  if (project != null) {
+                                    _openChanges(project, number);
+                                  }
+                                },
+                                side: _changesWidth,
+                                onSide: widget.window.resizeChanges,
+                                onSideEnd: widget.window.resizeEnded,
+                                pictureView: _pictureView,
+                                onPictureView: widget.window.setPictureView,
+                                onSpot: files == null
+                                    ? null
+                                    : (spot) => _pagePlaced(
+                                        files,
+                                        shown,
+                                        spot.place ?? 0,
+                                        spot.written,
+                                      ),
                               ),
-                              links: widget.links,
-                              stageName: (stage) => _stageOf(changes, stage),
-                              side: _changesWidth,
-                              onSide: widget.window.resizeChanges,
-                              onSideEnd: widget.window.resizeEnded,
-                              pictureView: _pictureView,
-                              onPictureView: widget.window.setPictureView,
-                              onSpot: files == null
-                                  ? null
-                                  : (spot) => _pagePlaced(
-                                      files,
-                                      shown,
-                                      spot.place ?? 0,
-                                      spot.written,
-                                    ),
                             )
                           else if (consoleLinkIsImage(shown))
                             // A picture is read by its view: the book reads

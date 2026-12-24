@@ -128,6 +128,60 @@ void main() {
     expect(open()[id]!.text, 'words');
   });
 
+  group('on the changes of a session (task 453)', () {
+    LineDrafts written(
+      String session,
+      String record, {
+      String of = '/project',
+    }) {
+      final drafts = LineDrafts(store.sessionLines(of, session, record));
+      addTearDown(drafts.dispose);
+      final id = drafts.begin(place: _place).id;
+      return drafts
+        ..type(id, 'words')
+        ..accept(id)
+        ..save();
+    }
+
+    test('they are found by their project, whatever became of the session', () {
+      written('claude-s2', 'b2');
+      written('codex-s1', 'a1');
+      written('claude-s3', 'c3', of: '/other');
+      open().begin(place: _place);
+      expect(store.sessionsLines('/project'), [
+        (session: 'codex-s1', record: 'a1'),
+        (session: 'claude-s2', record: 'b2'),
+      ]);
+      expect(TrackerDrafts('${store.directory}/none').sessionsLines('/a'), []);
+    });
+
+    test('those untouched for thirty days go, and reading them is a touch', () {
+      written('claude-s1', 'a1');
+      written('claude-s2', 'b2');
+      final now = DateTime.now();
+      for (final file in Directory(store.directory).listSync()) {
+        (file as File).setLastModifiedSync(now.subtract(TrackerDrafts.kept));
+      }
+      store.sessionLines('/project', 'claude-s2', 'b2').read();
+      TrackerDrafts.forgetSwept();
+      expect(
+        store.sessionsLines('/project', now: now.add(const Duration(hours: 1))),
+        [(session: 'claude-s2', record: 'b2')],
+      );
+      expect(Directory(store.directory).listSync(), hasLength(1));
+    });
+
+    test('the file of another session or project is not read as its own', () {
+      written('claude-s1', 'a1');
+      expect(store.sessionLines('/project', 'claude-s9', 'a1').read(), isNull);
+      expect(store.sessionLines('/other', 'claude-s1', 'a1').read(), isNull);
+      expect(
+        store.sessionLines('/project', 'claude-s1', 'a1').read(),
+        isNotNull,
+      );
+    });
+  });
+
   group('a packet', () {
     late LineDrafts drafts;
     late String first, second;

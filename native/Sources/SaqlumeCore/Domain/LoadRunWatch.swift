@@ -82,6 +82,9 @@ struct LoadRunCandidate: Equatable, Sendable {
     /// The build daemons working for it now with their trees (task 338):
     /// measured with the run, and nothing else of it.
     var daemons: [ProcessIdentity] = []
+    /// A run of the desk is under it, or a wrapper that found no helper: it
+    /// asks for places itself.
+    var queuesItself = false
 
     var key: ProcessIdentity { root.identity }
 }
@@ -177,7 +180,11 @@ enum LoadRunWatch {
             found.append(LoadRunCandidate(
                 root: root, members: members.map(\.identity), naming: naming,
                 why: why(of: members, in: kernel, byIdentity: byIdentity, excluded: excluded, read: read),
-                command: command(of: commandLine(root))))
+                command: command(of: commandLine(root)),
+                queuesItself: members.contains { member in
+                    member.basename == wrapperName
+                        || kernel.children(of: member.identity).contains(where: deskRoots.contains)
+                }))
         }
 
         for session in sessions where session.root.pid != 0 {
@@ -291,18 +298,20 @@ enum LoadRunWatch {
     /// In words by spaces outside quotes, roughly as a shell reads them,
     /// cut to `commandWords` of `wordLength`.
     static func command(of argv: [String]) -> [String] {
-        var words = argv
-        if let program = argv.first.map({ URL(fileURLWithPath: $0).lastPathComponent }),
-           SessionTracker.shells.contains(program),
-           let flag = argv.dropFirst().firstIndex(where: isCommandFlag), flag + 1 < argv.count {
-            let body = shellWords(argv[flag + 1])
-            if let eval = body.firstIndex(of: "eval"), eval + 1 < body.count, body.first == "source" {
-                words = shellWords(body[eval + 1])
-            } else {
-                words = shellWords(argv[flag + 1])
-            }
+        (line(of: argv).map(shellWords) ?? argv).prefix(commandWords).map { String($0.prefix(wordLength)) }
+    }
+
+    /// The line a shell was started with, whole; nil for a root that is no
+    /// shell, or one given none.
+    static func line(of argv: [String]) -> String? {
+        guard let program = argv.first.map({ URL(fileURLWithPath: $0).lastPathComponent }),
+              SessionTracker.shells.contains(program),
+              let flag = argv.dropFirst().firstIndex(where: isCommandFlag), flag + 1 < argv.count else { return nil }
+        let body = shellWords(argv[flag + 1])
+        guard let eval = body.firstIndex(of: "eval"), eval + 1 < body.count, body.first == "source" else {
+            return argv[flag + 1]
         }
-        return words.prefix(commandWords).map { String($0.prefix(wordLength)) }
+        return body[eval + 1]
     }
 
     /// `-c` of a shell, alone or among other single letters: `-lc`, `-ic`.
@@ -368,11 +377,20 @@ struct LoadRunNote: Equatable, Sendable {
     let why: LoadRunWhy
 }
 
-/// What one cycle of the book says: the rows the snapshot shows, and the
-/// notes owed.
+/// A run a cycle noticed heavy, for the memory of heavy runs (task 463).
+struct LoadRunNoticed: Equatable, Sendable {
+    let root: ProcessSnapshot
+    let naming: LoadRunNaming
+    /// It asked for a place itself at some time (`LoadRunCandidate`).
+    let queuesItself: Bool
+}
+
+/// What one cycle of the book says: the rows the snapshot shows, the notes
+/// owed, and the runs noticed in this very cycle.
 struct LoadRunVerdict: Equatable, Sendable {
     var rows: [LoadSessionRun] = []
     var notes: [LoadRunNote] = []
+    var noticed: [LoadRunNoticed] = []
 }
 
 /// What the watch remembers of the runs it saw, by the identity of each
@@ -400,6 +418,8 @@ struct LoadRunBook: Sendable {
         /// one did: a run of the file queue is never noticed.
         var askedForPlaces: Set<ProcessIdentity> = []
         var holdsPlace = false
+        /// It asked for a place itself at some time (`queuesItself`).
+        var queuedItself = false
     }
 
     private var records: [ProcessIdentity: Record] = [:]
@@ -435,10 +455,16 @@ struct LoadRunBook: Sendable {
             if record.naming == nil, let naming = run.naming { record.naming = naming }
             if !run.command.isEmpty { record.command = run.command }
             record.why = run.why
+            record.queuedItself = record.queuedItself || run.queuesItself
             var members: [ProcessIdentity: RunTimes] = [:]
             for member in run.members + run.daemons { members[member] = times[member] }
             record.meter.look(at: now, members: members, running: { running.contains($0) })
+            let known = record.noticedAt != nil
             judge(&record, run: run, at: now, threshold: threshold, holdsPlace: holdsPlace)
+            if !known, record.noticedAt != nil, let naming = record.naming {
+                verdict.noticed.append(LoadRunNoticed(
+                    root: run.root, naming: naming, queuesItself: record.queuedItself))
+            }
             kept[run.key] = record
             guard let noticedAt = record.noticedAt, let naming = record.naming,
                   let session = sessions[naming.session] else { continue }

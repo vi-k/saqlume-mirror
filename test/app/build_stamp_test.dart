@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/build_stamp.dart';
+import 'package:saqlume/core/platform/places.dart';
 
 /// The owner rebuilds the app all day and asks the window which build he is
 /// looking at. The answer is read off the bundle itself, so a build started by
@@ -43,7 +44,10 @@ void main() {
 ''');
 
     expect(
-      bundleVersion(executablePath: '${bundle.path}/Contents/MacOS/saqlume'),
+      bundleVersion(
+        executablePath: '${bundle.path}/Contents/MacOS/saqlume',
+        system: PlacesSystem.macos,
+      ),
       '0.1.0',
     );
   });
@@ -55,7 +59,10 @@ void main() {
     place('Contents/MacOS/saqlume', modified: DateTime(2026, 9, 8));
 
     expect(
-      bundleVersion(executablePath: '${bundle.path}/Contents/MacOS/saqlume'),
+      bundleVersion(
+        executablePath: '${bundle.path}/Contents/MacOS/saqlume',
+        system: PlacesSystem.macos,
+      ),
       isNull,
     );
   });
@@ -73,7 +80,10 @@ void main() {
     );
 
     expect(
-      buildMoment(executablePath: '${bundle.path}/Contents/MacOS/saqlume'),
+      buildMoment(
+        executablePath: '${bundle.path}/Contents/MacOS/saqlume',
+        system: PlacesSystem.macos,
+      ),
       DateTime(2026, 9, 4, 22, 14),
     );
   });
@@ -89,7 +99,10 @@ void main() {
     );
 
     expect(
-      buildMoment(executablePath: '${bundle.path}/Contents/MacOS/saqlume'),
+      buildMoment(
+        executablePath: '${bundle.path}/Contents/MacOS/saqlume',
+        system: PlacesSystem.macos,
+      ),
       DateTime(2026, 9, 4, 21, 30),
     );
   });

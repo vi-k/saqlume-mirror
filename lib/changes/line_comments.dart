@@ -104,6 +104,8 @@ final class LinePacket {
     this.words = '',
     this.stage,
     this.returned = false,
+    this.delivered = false,
+    this.noted = false,
   });
 
   static LinePacket? tryFromJson(Object? json) {
@@ -123,6 +125,8 @@ final class LinePacket {
         _ => null,
       },
       returned: json['returned'] == true,
+      delivered: json['delivered'] is int,
+      noted: json['notice'] is String,
     );
   }
 
@@ -134,6 +138,11 @@ final class LinePacket {
   /// The stage the task was at, and whether it was returned with them.
   final String? stage;
   final bool returned;
+
+  /// Of comments on a session's changes: whether the session has the packet,
+  /// typed into its console or read as a note, and whether the note is left
+  /// for it (task 453). A task's packets say neither: its feed has them.
+  final bool delivered, noted;
 }
 
 /// The owner's comments on what a task changed, as its folder keeps them

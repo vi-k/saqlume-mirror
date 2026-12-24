@@ -1113,6 +1113,7 @@ extension LiveHelperDaemon {
         let jobsRead = readClaudeJobs()
         reapOrphans(processes)
         let delta = sessions.reconcile(processes: processes, events: [], now: host.capturedAt)
+        settleSessionTurns(delta)
         for session in delta.started + delta.updated {
             enqueueSessionRecord(session, endedAt: nil)
         }
@@ -1182,6 +1183,8 @@ extension LiveHelperDaemon {
         // with their processes to the new ones.
         sessionRegistry.handedOn(Set((conversationMoves + unloadedMoves + threadMoves).map(\.from)))
         await settleTheDeviceLeases()
+        noteHeldTasks(of: (conversationMoves + unloadedMoves).map { .session(vendor: .claude, sessionID: $0.to) }
+            + threadMoves.map { .session(vendor: .codex, sessionID: $0.to) })
         ensureStopCoordinator()
         // The tracker's shape, so the load, the process count and every rule
         // below see the same trees it inferred its states from.
@@ -2417,7 +2420,7 @@ extension LiveHelperDaemon {
             owed: trackerOwed(snapshot.unloadedSessions),
             routine: trackerState.routineSummary
         )
-        .marking(reviewing: trackerState.reviewHolders)
+        .marking(reviewing: trackerState.reviewHolders, changes: sessionChanges.marks)
         .showing(loadDesk: loadDeskShown?.measured(by: loadRunsShown))
         .showing(presence: lastPresence.map {
             SnapshotPresence(away: $0.away, why: $0.why, since: $0.since, hold: lastAwayGate?.hold)

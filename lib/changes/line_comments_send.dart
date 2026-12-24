@@ -145,9 +145,13 @@ class _LineCommentsSendState extends State<LineCommentsSend> {
     final small = theme.textTheme.bodySmall!;
     final quiet = quietIn(theme, small, null)!;
     final drafts = _book.toSend;
-    final (:live, :stage, :stages) = _book.reader;
+    final (:to, working: _, :stage, :stages) = _book.reader;
     final returning = stages.where((one) => one.$1 == _returning).firstOrNull;
-    final goes = drafts.isNotEmpty && !_tooLong && !_book.sending;
+    final goes =
+        drafts.isNotEmpty &&
+        !_tooLong &&
+        !_book.sending &&
+        to != LineCommentsTo.nobody;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
@@ -214,9 +218,16 @@ class _LineCommentsSendState extends State<LineCommentsSend> {
                   runSpacing: 4,
                   children: [
                     Text(
-                      live
-                          ? words.lineCommentsLive
-                          : words.lineCommentsNoSession,
+                      switch (to) {
+                        LineCommentsTo.session => words.lineCommentsLive,
+                        LineCommentsTo.next => words.lineCommentsNoSession,
+                        LineCommentsTo.noteAtWork =>
+                          words.lineCommentsNoteAtWork,
+                        LineCommentsTo.noteWhenWritten =>
+                          words.lineCommentsNoteWhenWritten,
+                        LineCommentsTo.nobody => words.lineCommentsNobody,
+                      },
+                      key: const ValueKey('comments-send-to'),
                       style: quiet,
                     ),
                     FilledButton(

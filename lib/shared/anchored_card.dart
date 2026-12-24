@@ -30,6 +30,7 @@ final class AnchoredCard extends StatefulWidget {
     this.keepsOpen,
     this.fitsWords = false,
     this.maxWidth = cardWidth,
+    this.beside = false,
     this.anchor,
     this.refresh,
     this.onShow,
@@ -44,6 +45,11 @@ final class AnchoredCard extends StatefulWidget {
 
   /// The widest the card is; a card of the panel's width by default.
   final double maxWidth;
+
+  /// Whether the card stands at the right of the words, level with them, as
+  /// the panel's cards beside their rows: over a row of a list it would hide
+  /// the rows next to it. Over the words where the window has no room there.
+  final bool beside;
 
   /// What the card is of.
   final Object of;
@@ -266,6 +272,7 @@ final class _AnchoredCardState extends State<AnchoredCard> {
               at,
               fitsWords: widget.fitsWords,
               maxWidth: widget.maxWidth,
+              beside: widget.beside,
             ),
             child: MouseRegion(
               key: widget.region,
@@ -284,16 +291,17 @@ final class _AnchoredCardState extends State<AnchoredCard> {
 /// Lays the card out over [anchor], its left edge at the anchor's, as wide
 /// as [maxWidth] — or, [fitsWords], as wide as what it says up to that —
 /// and kept inside the window; under the anchor where there is no room
-/// above.
+/// above. [beside] it stands at the anchor's right, where there is room.
 final class _OverAnchor extends SingleChildLayoutDelegate {
   const _OverAnchor(
     this.anchor, {
     this.fitsWords = false,
     this.maxWidth = cardWidth,
+    this.beside = false,
   });
 
   final Rect anchor;
-  final bool fitsWords;
+  final bool fitsWords, beside;
   final double maxWidth;
 
   @override
@@ -312,6 +320,17 @@ final class _OverAnchor extends SingleChildLayoutDelegate {
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
+    // The gap is what a pointer crosses while the card waits for it.
+    final right = anchor.right + 4;
+    if (beside && right + childSize.width + cardMargin <= size.width) {
+      return Offset(
+        right,
+        anchor.top.clamp(
+          cardMargin,
+          math.max(cardMargin, size.height - childSize.height - cardMargin),
+        ),
+      );
+    }
     final x = anchor.left
         .clamp(
           cardMargin,
@@ -335,5 +354,6 @@ final class _OverAnchor extends SingleChildLayoutDelegate {
   bool shouldRelayout(_OverAnchor oldDelegate) =>
       anchor != oldDelegate.anchor ||
       fitsWords != oldDelegate.fitsWords ||
+      beside != oldDelegate.beside ||
       maxWidth != oldDelegate.maxWidth;
 }

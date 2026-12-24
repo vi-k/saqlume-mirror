@@ -50,6 +50,22 @@ final class HookEventFieldTests: XCTestCase {
         }
     }
 
+    /// The folder of the session is taken as the bridge sends it: whole, of
+    /// the session itself, on the events that say it (task 453).
+    func testTheRouteTakesTheSessionsFolderAsTheBridgeDoes() throws {
+        var payload = base
+        payload["cwd"] = .string("/Users/me/my app")
+        XCTAssertEqual(try decoded(payload).cwd, "/Users/me/my app")
+        let refused: [[String: JSONValue]] = [
+            ["cwd": .string("app")], ["cwd": .string("/Users/../me")], ["cwd": .string("/Users/me\n")],
+            ["cwd": .string("/" + String(repeating: "a", count: 4_096))],
+            ["event": .string("PreToolUse")], ["subagent_id": .string("agent-1")],
+        ]
+        for extra in refused {
+            XCTAssertThrowsError(try decoded(payload.merging(extra) { $1 }), "\(extra)")
+        }
+    }
+
     func testAFieldTheBridgeNamesIgnorableIsPassedOver() throws {
         var payload = base
         payload["answer"] = .string("done")
@@ -117,7 +133,7 @@ final class HookEventFieldTests: XCTestCase {
         let every = try ProtocolCodec.encodeDomain(HookEvent.withEveryField)
         XCTAssertEqual(Set(every.keys), HookEvent.wireFields)
 
-        // No one event carries them all; these seven do between them.
+        // No one event carries them all; these do between them.
         let moment = Date(timeIntervalSince1970: 1_796_360_400)
         let events = [
             HookEvent(
@@ -155,7 +171,12 @@ final class HookEventFieldTests: XCTestCase {
             ),
             HookEvent(
                 vendor: .claude, event: "UserPromptSubmit", sessionID: "session-1", cwdBasename: "saqlume",
-                timestamp: moment, prompt: "Look [Image #1]", pictures: ["/tmp/image-1.png"]
+                timestamp: moment, prompt: "Look [Image #1]", pictures: ["/tmp/image-1.png"],
+                cwd: "/Users/me/saqlume"
+            ),
+            HookEvent(
+                vendor: .claude, event: "PreToolUse", sessionID: "session-1", cwdBasename: "saqlume",
+                timestamp: moment, run: HeavyRunCall(nil)
             ),
         ]
         let carried = try events.reduce(into: Set<String>()) { keys, event in
@@ -175,16 +196,17 @@ final class HookEventFieldTests: XCTestCase {
         // the process of their session (task 179), which a helper from
         // before 2026-12-04 refuses with the words, and a compaction with
         // who began it (task 318), the session's model (task 329), and who
-        // cut a turn (task 189), and the pictures sent with the words (task
-        // 401).
+        // cut a turn (task 189), the pictures sent with the words (task
+        // 401), the folder it stands in (task 453), and the run of a Bash
+        // call (task 463).
         let payload = try HookEvent.withEveryField.payload()
 
         XCTAssertEqual(
             payload[HookEvent.ignorableKey],
             .array([
-                .string("asked_tool"), .string("asked_what"), .string("compaction"), .string("failure"),
+                .string("asked_tool"), .string("asked_what"), .string("compaction"), .string("cwd"), .string("failure"),
                 .string("failure_text"), .string("interrupt_source"), .string("model"), .string("pictures"),
-                .string("process"),
+                .string("process"), .string("run"),
             ])
         )
         XCTAssertEqual(Set(payload.keys), HookEvent.wireFields.union([HookEvent.ignorableKey]))
@@ -238,7 +260,9 @@ extension HookEvent {
         compaction: "manual",
         model: "claude-haiku-5-5",
         interruptSource: "system",
-        pictures: ["/tmp/image-1.png"]
+        pictures: ["/tmp/image-1.png"],
+        cwd: "/Users/me/saqlume",
+        run: HeavyRunCall(nil)
         )
         event.process = HookEvent.Process(ProcessIdentity(pid: 4242, startTime: 7, uid: getuid()))
         return event

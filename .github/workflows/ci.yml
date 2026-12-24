@@ -197,11 +197,13 @@ jobs:
       options: --init
     steps:
       # git before the checkout, or it fetches a tarball with no history; the
-      # tracker's cases run git of their own. python3 reads the inventory.
+      # tracker's cases run git of their own. python3 reads the inventory. gcc
+      # is the `cc` a case builds its program with, sudo has the visudo another
+      # checks the lid's grant with: the image has neither.
       - name: What the package needs
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends libsqlite3-dev zlib1g-dev git python3
+          apt-get install -y --no-install-recommends libsqlite3-dev zlib1g-dev git python3 gcc sudo
 
       - uses: actions/checkout@v4
 

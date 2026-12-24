@@ -447,6 +447,7 @@ extension LiveHelperDaemon {
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
         guard let key = Self.trackerProject(of: project) else { throw TrackerRouteRefusal.notAProject }
+        await sessionPacketsSeen(ids)
         for id in ids {
             trackerState.unseenEvents[key]?.removeValue(forKey: id)
         }
@@ -471,6 +472,8 @@ extension LiveHelperDaemon {
         for id in ids {
             if trackerState.unseenEvents[key]?[id] != nil {
                 trackerState.waitedEvents[key, default: [:]][id] = until
+            } else if holdSessionPacket(id) {
+                continue
             } else {
                 gone.append(.string(id))
             }
@@ -500,6 +503,7 @@ extension LiveHelperDaemon {
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
         guard let key = Self.trackerProject(of: project) else { throw TrackerRouteRefusal.notAProject }
+        await sessionPacketsMissed(ids)
         tellUnseenTrackerEvents(project: key, ids: ids)
         return HelperRouteResponse(type: "tracker_events_missed", payload: [:])
     }
@@ -1981,6 +1985,7 @@ extension LiveHelperDaemon {
         let staleFiles: [String]? =
             if case let .answerQuestion(number, _, _, _) = change { await desk.staleHandoverFiles(number) } else { nil }
         // Before the holder hears of it and goes on (task 452).
+        noteHeldTasks(before: before, after: index)
         var packet: Int?
         if case let .lineComments(number, sent, _, _, _, _) = change {
             packet = (try? await desk.task(number))?.comments?.packet(sent.id)?.number

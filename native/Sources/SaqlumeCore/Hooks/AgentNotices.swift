@@ -171,12 +171,18 @@ enum AgentNotices {
         var items: [String] = []
         for case let .answer(item) in owed where !items.contains(item) { items.append(item) }
         let named = items.joined(separator: ", ")
+        let records = owed.compactMap { if case let .comments(record) = $0 { record } else { nil } }
+        let changes = records.joined(separator: ", ")
         var said: [String] = []
         switch language {
         case .en:
             if !items.isEmpty {
                 said.append("The owner wrote to you from the tracker's feed (\(named)) and has no answer there: "
                     + "answer with post_task in that feed, comments on the changes with answer_comments.")
+            }
+            if !records.isEmpty {
+                said.append("The owner's comments on your changes (\(changes)) wait for answers: "
+                    + "answer each with answer_comments, changes the name of the changes.")
             }
             if owed.contains(.words) {
                 said.append("If the owner's words to you changed a decision, the requirements or the course of "
@@ -191,6 +197,10 @@ enum AgentNotices {
             if !items.isEmpty {
                 said.append("Владелец написал тебе из ленты трекера (\(named)), и ответа там нет: "
                     + "ответь записью post_task в этой ленте, на комментарии к изменениям — answer_comments.")
+            }
+            if !records.isEmpty {
+                said.append("Комментарии владельца к твоим изменениям (\(changes)) ждут ответа: "
+                    + "ответь на каждый через answer_comments, в changes — имя изменений.")
             }
             if owed.contains(.words) {
                 said.append("Если слова владельца изменили решение, требования или ход работы, запиши это "
@@ -312,6 +322,41 @@ enum AgentNotices {
                 + "Чтобы оставить его за собой, вызови для него take_device; иначе он перейдёт "
                 + "следующему в очереди. Если держишь другое устройство и сейчас на нём ничего "
                 + "не идёт, отпусти его: drop_device."
+        }
+    }
+
+    // MARK: - A heavy run past the queue
+
+    /// Why a heavy run was not started, and how to start it (task 463).
+    /// [words] are the run's, as the bridge read them; [measured], a run
+    /// like it was noticed heavy before, or it is on the list alone.
+    ///
+    /// It says whose rule it is before anything else: a refusal that read as
+    /// the owner's word would have the session stop and ask.
+    static func heavyRun(_ words: [String], measured: Bool, in language: AppLanguage.Resolved) -> String {
+        let command = words.map(DeviceCommandParser.quotedWord).joined(separator: " ")
+        let short = command.count <= LoadRunNotices.commandLength
+        let shown = short ? command : command.prefix(LoadRunNotices.commandLength) + "…"
+        let host = HostWords.current
+        switch language {
+        case .en:
+            let why = measured
+                ? "a run like it was measured heavy before" : "a whole test suite or a full build, heavy until measured"
+            return "Saqlume (the queue's rule, not the owner's word): the command was not started. `\(shown)` is a"
+                + " heavy run (\(why)), and it would go past the queue of heavy runs of \(host.thisMachine). Run it"
+                + " through the queue: \"$SAQLUME_RUN_BIN\" --label <what> -- \(short ? command : "<command>"); unset,"
+                + " \(host.runPath). Leave cd and redirections outside, pass a compound line as -- sh -c '…'. Run it"
+                + " as a long command: it may wait minutes. If you are sure the run is light, repeat the command with"
+                + " a comment at its end: # \(HeavyRunParser.lightMark)"
+        case .ru:
+            let why = measured
+                ? "такой прогон уже замечен тяжёлым" : "полный набор тестов или сборка, до замера считается тяжёлым"
+            return "Saqlume (правило очереди, а не слово владельца): команда не запущена. `\(shown)` — тяжёлый"
+                + " прогон (\(why)), а идёт мимо очереди тяжёлых прогонов \(host.thisMachineRu). Запусти его через"
+                + " очередь: \"$SAQLUME_RUN_BIN\" --label <что> -- \(short ? command : "<команда>"); без переменной —"
+                + " \(host.runPath). cd и перенаправления оставь снаружи, составную строку передай как"
+                + " -- sh -c '…'. Запускай как долгую команду: она может ждать минуты. Если уверен, что прогон"
+                + " лёгкий, повтори команду с комментарием в конце: # \(HeavyRunParser.lightMark)"
         }
     }
 

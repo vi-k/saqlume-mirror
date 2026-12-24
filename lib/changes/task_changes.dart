@@ -1,9 +1,49 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 import 'line_place.dart' show ChangeBounds, FileRename;
 
-/// What parts a task's work into stretches (task 452), as the helper says it
-/// in `describe_task_changes`.
+/// Whose changes are shown.
+@immutable
+sealed class ChangesOf {
+  const ChangesOf();
+}
+
+/// Those of task [number] of [project] (task 452).
+final class ChangesOfTask extends ChangesOf {
+  const ChangesOfTask(this.project, this.number);
+
+  final String project;
+  final int number;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChangesOfTask &&
+      other.project == project &&
+      other.number == number;
+
+  @override
+  int get hashCode => Object.hash(project, number);
+}
+
+/// Those of a session (task 453): [key] is its conversation's name in the
+/// helper's store, `AgentSession.changesKey`.
+final class ChangesOfSession extends ChangesOf {
+  const ChangesOfSession(this.key);
+
+  final String key;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChangesOfSession && other.key == key;
+
+  @override
+  int get hashCode => key.hashCode;
+}
+
+/// What parts a task's work into stretches (task 452), or a session's (task
+/// 453), as the helper says it in `describe_task_changes`.
 enum ChangeEdge {
   /// A session took the task.
   start,
@@ -14,7 +54,14 @@ enum ChangeEdge {
   /// The owner sent the work back or asked for a change at a gate.
   rework,
 
-  /// The task was closed or put off.
+  /// The owner wrote to the session.
+  message,
+
+  /// The session took a task of the tracker, or holds others than before.
+  task,
+
+  /// The task was closed or put off; the session left the copy its work
+  /// stayed in.
   end;
 
   static ChangeEdge? tryParse(Object? word) =>
@@ -81,6 +128,14 @@ final class ChangeStretch {
     this.bare = false,
     this.joined = false,
     this.cut = false,
+    this.lost = false,
+    this.said = '',
+    this.saidCut = false,
+    this.saidOf,
+    this.comments = 0,
+    this.tasks = const [],
+    this.folder,
+    this.continued = false,
   });
 
   static ChangeStretch? tryFromJson(Object? json) {
@@ -101,6 +156,26 @@ final class ChangeStretch {
       bare: json['bare'] == true,
       joined: json['joined'] == true,
       cut: json['cut'] == true,
+      lost: json['lost'] == true,
+      said: switch (json['said']) {
+        final String said => said,
+        _ => '',
+      },
+      saidCut: json['said_cut'] == true,
+      saidOf: switch (json['said_of']) {
+        final int of => of,
+        _ => null,
+      },
+      comments: _whole(json['comments']),
+      tasks: switch (json['tasks']) {
+        final List<Object?> tasks => List.unmodifiable(tasks.whereType<int>()),
+        _ => const [],
+      },
+      folder: switch (json['folder']) {
+        final String folder => folder,
+        _ => null,
+      },
+      continued: json['continued'] == true,
     );
   }
 
@@ -148,10 +223,42 @@ final class ChangeStretch {
   /// The state at one of its ends was not kept: what was done past the one
   /// it has is not in it.
   final bool cut;
+
+  /// Git no longer has what it is told by.
+  final bool lost;
+
+  /// The owner's words a session's stretch begins at, their beginning alone
+  /// where all of them were too long to send ([saidCut]).
+  final String said;
+  final bool saidCut;
+
+  /// The number of those words in the Conversation, of all it ever had.
+  final int? saidOf;
+
+  /// How many comments on the changes the owner sent, where the stretch
+  /// begins with them.
+  final int comments;
+
+  /// The tasks a session held through the stretch.
+  final List<int> tasks;
+
+  /// The copy it is of, where a session's work stands in several.
+  final String? folder;
+
+  /// The work after the same words as the stretch before, in another copy.
+  final bool continued;
+
+  /// Whether the session's work under a message changed nothing: it folds
+  /// with its like. Not the last: it may yet change something.
+  bool get idle =>
+      start.edge == ChangeEdge.message &&
+      to != null &&
+      count.files == 0 &&
+      !lost;
 }
 
-/// What the helper says of a task's changes: the stretches of its work, the
-/// whole of it, and where the files' texts are read.
+/// What the helper says of the changes of a task or a session: the stretches
+/// of its work, the whole of it, and where the files' texts are read.
 @immutable
 final class TaskChanges {
   const TaskChanges({
@@ -169,6 +276,10 @@ final class TaskChanges {
     this.copy,
     this.takesComments = false,
     this.renames,
+    this.project,
+    this.record,
+    this.earlier = const [],
+    this.late = false,
   });
 
   factory TaskChanges.fromJson(Map<String, Object?> json) {
@@ -176,12 +287,27 @@ final class TaskChanges {
       final String value => value,
       _ => '',
     };
+    // A session has a whole for each copy its work stayed in, a task one.
+    final totals = [
+      if (json['totals'] case final List<Object?> totals)
+        for (final total in totals) ?ChangeStretch.tryFromJson(total),
+    ];
     return TaskChanges(
+      record: switch (json['record']) {
+        final String record => record,
+        _ => null,
+      },
+      project: switch (json['project']) {
+        final String project => project,
+        _ => null,
+      },
+      earlier: List.unmodifiable(totals.take(math.max(0, totals.length - 1))),
+      late: json['late'] == true,
       stretches: List.unmodifiable([
         if (json['stretches'] case final List<Object?> stretches)
           for (final stretch in stretches) ?ChangeStretch.tryFromJson(stretch),
       ]),
-      total: ChangeStretch.tryFromJson(json['total']),
+      total: totals.lastOrNull ?? ChangeStretch.tryFromJson(json['total']),
       uncommitted: switch (json['uncommitted']) {
         final Map<String, Object?> count => ChangeCount.fromJson(count),
         _ => null,
@@ -261,6 +387,45 @@ final class TaskChanges {
   /// The files renamed between the boundaries; null when not asked for.
   final List<FileRename>? renames;
 
+  /// The project whose tracker has the tasks a session held.
+  final String? project;
+
+  /// The name of what is kept of a session: another once it is begun anew,
+  /// in another project or after it was forgotten. Null for a task's, and
+  /// for a session nothing is kept of.
+  final String? record;
+
+  /// The wholes of a session's work in the copies it left it in; [total] is
+  /// the one where it goes on.
+  final List<ChangeStretch> earlier;
+
+  /// The session worked before the helper kept its changes.
+  final bool late;
+
+  /// The whole [choice] is of.
+  ChangeStretch? wholeOf(ChangesWhole choice) => choice.from == null
+      ? total
+      : earlier.where((whole) => whole.from == choice.from).firstOrNull;
+
+  /// The boundary to open by each of the owner's messages after which the
+  /// session changed something, by the number of the message in the
+  /// Conversation ([ChangeStretch.saidOf]).
+  Map<int, int> get afterMessages => {
+    for (final stretch in stretches.reversed)
+      if (stretch.saidOf case final of? when stretch.count.files > 0)
+        of: stretch.from,
+  };
+
+  /// Whether the stretches from the place [a] to the place [b] are of one
+  /// copy: a session that left its work in a copy began anew in the next.
+  bool isUnbroken(int a, int b) {
+    if (record == null) return true;
+    for (var at = a; at < b; at++) {
+      if (stretches[at].to != stretches[at + 1].from) return false;
+    }
+    return true;
+  }
+
   /// The boundaries of the work, in order.
   ChangeBounds get bounds {
     final bounds = <({int id, DateTime at})>[];
@@ -288,13 +453,13 @@ final class TaskChanges {
   /// stretch where there is no whole.
   ChangesChoice settled(ChangesChoice choice) {
     switch (choice) {
-      case ChangesWhole() when total != null:
+      case ChangesWhole() when wholeOf(choice) != null:
         return choice;
       case ChangesUncommitted() when uncommitted != null:
         return choice;
       case ChangesStretches(:final first, :final last):
         final a = _placeOf(first), b = _placeOf(last);
-        if (a != null && b != null && a <= b) return choice;
+        if (a != null && b != null && a <= b && isUnbroken(a, b)) return choice;
       case ChangesNear():
         if (choice.of(stretches) case final near?) {
           return ChangesStretches(near.from, near.from);
@@ -319,7 +484,7 @@ final class TaskChanges {
   /// The two boundaries [choice] is between.
   ({int from, int? to})? rangeOf(ChangesChoice choice) {
     if (choice is ChangesWhole) {
-      return switch (total) {
+      return switch (wholeOf(choice)) {
         final total? => (from: total.from, to: total.to),
         null => null,
       };
@@ -334,6 +499,9 @@ final class TaskChanges {
     if (total case final total? when total.from == from && total.to == to) {
       return const ChangesWhole();
     }
+    if (earlier.any((whole) => whole.from == from && whole.to == to)) {
+      return ChangesWhole(from);
+    }
     final first = _placeOf(from);
     if (first == null) return null;
     if (to == null) return ChangesStretches(from, stretches.last.from);
@@ -346,7 +514,7 @@ final class TaskChanges {
   ({bool shared, bool bare, bool joined, bool cut}) notesOf(
     ChangesChoice choice,
   ) {
-    final of = choice is ChangesWhole ? [?total] : chosen(choice);
+    final of = choice is ChangesWhole ? [?wholeOf(choice)] : chosen(choice);
     return (
       shared: choice is ChangesUncommitted
           ? uncommittedShared
@@ -356,6 +524,12 @@ final class TaskChanges {
       cut: of.any((stretch) => stretch.cut),
     );
   }
+
+  /// Whether git no longer has what [choice] is told by.
+  bool isLost(ChangesChoice choice) => switch (choice) {
+    ChangesWhole() => wholeOf(choice)?.lost ?? false,
+    _ => chosen(choice).any((stretch) => stretch.lost),
+  };
 }
 
 /// Which part of a task's work its tab shows.
@@ -368,6 +542,9 @@ sealed class ChangesChoice {
 
   static ChangesChoice parse(String? written) {
     if (written == 'uncommitted') return const ChangesUncommitted();
+    if (written?.split('-') case ['whole', final from]) {
+      return ChangesWhole(int.tryParse(from));
+    }
     if (written?.split('-') case [final first, final last]) {
       if ((int.tryParse(first), int.tryParse(last)) case (
         final first?,
@@ -380,18 +557,21 @@ sealed class ChangesChoice {
   }
 }
 
-/// The whole task.
+/// The whole task or session: in the copy it works in, or in the one it left
+/// whose whole begins at [from].
 final class ChangesWhole extends ChangesChoice {
-  const ChangesWhole();
+  const ChangesWhole([this.from]);
+
+  final int? from;
 
   @override
-  String get written => 'whole';
+  String get written => from == null ? 'whole' : 'whole-$from';
 
   @override
-  bool operator ==(Object other) => other is ChangesWhole;
+  bool operator ==(Object other) => other is ChangesWhole && other.from == from;
 
   @override
-  int get hashCode => (ChangesWhole).hashCode;
+  int get hashCode => Object.hash(ChangesWhole, from);
 }
 
 /// What is not committed.
@@ -434,26 +614,40 @@ final class ChangesNear extends ChangesChoice {
     required this.stage,
     required int this.round,
     this.at,
-  }) : packet = null;
+  }) : packet = null,
+       from = null;
 
   const ChangesNear.rework(DateTime this.at)
     : stage = null,
       round = null,
-      packet = null;
+      packet = null,
+      from = null;
 
   const ChangesNear.packet(int this.packet)
     : stage = null,
       round = null,
+      at = null,
+      from = null;
+
+  /// The stretch the boundary [from] begins, as the Conversation knows it:
+  /// it may be newer than the tab's list.
+  const ChangesNear.from(int this.from)
+    : stage = null,
+      round = null,
+      packet = null,
       at = null;
 
   final String? stage;
-  final int? round, packet;
+  final int? round, packet, from;
   final DateTime? at;
 
   /// How far from the entry the boundary may stand: the feed keeps minutes.
   static const _near = Duration(minutes: 2);
 
   ChangeStretch? of(List<ChangeStretch> stretches) {
+    if (from case final from?) {
+      return stretches.where((one) => one.from == from).firstOrNull;
+    }
     if (packet case final packet?) {
       return stretches.where((one) => one.start.packet == packet).lastOrNull;
     }
@@ -493,10 +687,11 @@ final class ChangesNear extends ChangesChoice {
       other.stage == stage &&
       other.round == round &&
       other.packet == packet &&
+      other.from == from &&
       other.at == at;
 
   @override
-  int get hashCode => Object.hash(stage, round, packet, at);
+  int get hashCode => Object.hash(stage, round, packet, from, at);
 }
 
 enum FileChange { added, modified, deleted, renamed }

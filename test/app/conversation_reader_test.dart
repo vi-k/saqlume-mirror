@@ -54,7 +54,9 @@ void main() {
         entry(2),
       ],
     });
-    expect(texts(await read.read('claude:a')), ['0', '2']);
+    final known = await read.read('claude:a');
+    expect(texts(known), ['0', '2']);
+    expect(known!.last.place, 2, reason: 'the one left out has a number too');
     answers.add(slice([3], from: 3));
     expect(texts(await read.read('claude:a')), ['0', '2', '3']);
     expect(asked.last, {'key': 'claude:a', 'since': 3, 'run': 'r1'});
@@ -87,6 +89,7 @@ void main() {
       final one = await read.read('claude:a');
       expect(one, hasLength(101));
       expect(one!.first.text, '0');
+      expect(one.last.place, 100);
       // Many gone: let go of.
       final more = [for (var index = 101; index < 171; index++) index];
       answers.add(slice(more, from: 101, dropped: 71));
@@ -94,6 +97,7 @@ void main() {
       expect(texts(many).first, '71');
       expect(texts(many).last, '170');
       expect(many, hasLength(100));
+      expect(many!.first.place, 71, reason: 'counted from the very first');
       // Behind the gone ones, the helper answers what it keeps.
       answers.add(slice([500, 501], from: 500, dropped: 500));
       expect(texts(await read.read('claude:a')), ['500', '501']);
