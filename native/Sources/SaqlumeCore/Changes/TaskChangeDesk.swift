@@ -17,6 +17,8 @@ struct ChangeMoment: Sendable {
     var round: Int?
     var returned = false
     var brief: Int?
+    /// The packet of the owner's comments of a rework.
+    var packet: Int?
     let at: Int
     let root: String?
     var isNamed = false
@@ -208,6 +210,14 @@ struct TaskChangeDesk: Sendable {
             var record = try load(number, root: moment.root, old: old, before: moment.at)
                 ?? (moment.move == .boundary(.start) ? TaskChangeRecord(project: project, number: number) : nil)
         else { return }
+        if let packet = moment.packet {
+            // The same packet sent again, its answer lost.
+            if record.boundaries.contains(where: { $0.packet == packet }) || record.awaiting?.packet == packet { return }
+            if !record.isOpen {
+                record.awaiting = .init(packet: packet, stage: moment.stage, returned: moment.returned)
+                return try store(number).save(record)
+            }
+        }
         if moment.root != record.root { try move(&record, to: moment.root, isNamed: moment.isNamed) }
         record.isNamed = record.isNamed || moment.isNamed
 
@@ -231,14 +241,30 @@ struct TaskChangeDesk: Sendable {
                     work: WorkSpan(
                         head: moment.capture?.head ?? "", tree: moment.capture?.tree, start: moment.at)))
             record.released = nil
-            // Let go and taken up again with nothing parted between.
-            if let last = record.boundaries.last, last.kind != .end { return try store(number).save(record) }
+            let awaited = record.awaiting
+            record.awaiting = nil
+            // Let go and taken up again with nothing parted between, unless
+            // the owner sent comments meanwhile.
+            if let last = record.boundaries.last, last.kind != .end {
+                guard let awaited else { return try store(number).save(record) }
+                moment = ChangeMoment(
+                    move: .boundary(.rework), stage: awaited.stage, returned: awaited.returned,
+                    packet: awaited.packet, at: moment.at, root: moment.root, isNamed: moment.isNamed,
+                    isShared: moment.isShared, capture: moment.capture, failed: moment.failed)
+            }
         case .boundary(.review):
             // The same brief given again, after a wait of the review.
             if let brief = moment.brief, record.boundaries.contains(where: { $0.brief == brief }) {
                 return try store(number).save(record)
             }
-        case .boundary(.rework): break
+        case .boundary(.rework):
+            // The session steps onto its gate again for the owner's
+            // comments, with nothing done since: they part the work already.
+            if moment.packet == nil, !moment.returned, let last = record.boundaries.last, last.packet != nil,
+                last.failed == nil, last.capture == moment.capture
+            {
+                return try store(number).save(record)
+            }
         case .boundary(.end):
             // Closed after it was let go: what was done in the copy since
             // is not the task's.
@@ -254,7 +280,7 @@ struct TaskChangeDesk: Sendable {
         guard case let .boundary(kind) = moment.move else { return }
         var boundary = ChangeBoundary(
             id: (record.boundaries.last?.id ?? 0) + 1, kind: kind, stage: moment.stage, round: moment.round,
-            returned: moment.returned, brief: moment.brief, at: moment.at, root: moment.root)
+            returned: moment.returned, brief: moment.brief, packet: moment.packet, at: moment.at, root: moment.root)
         boundary.isShared = moment.isShared
         boundary.capture = moment.capture ?? ChangeCapture()
         boundary.failed = moment.capture == nil ? moment.failed ?? "not taken" : nil
@@ -668,6 +694,61 @@ struct TaskChangeDesk: Sendable {
             else { return [] }
             return try files(left, right, git: git)
         }
+    }
+
+    /// Keeps the texts [blobs] while the task's changes are kept: a comment
+    /// of the owner's stands on their lines, and one of the copy as it was
+    /// looked at is not kept else (task 382). Gives those there are not.
+    func keepTexts(_ number: Int, _ blobs: [String]) throws -> [String] {
+        guard let record = store(number).load(), !blobs.isEmpty else { return blobs }
+        let (git, _) = try store(number).git(root: gitRoot(record))
+        let kinds = try git.output(
+            ["cat-file", "--batch-check=%(objecttype)"], input: Data(blobs.map { $0 + "\n" }.joined().utf8))
+        // One line for each asked: `blob`, or `<name> missing`.
+        let there = zip(blobs, String(decoding: kinds, as: UTF8.self).split(separator: "\n")).filter { $1 == "blob" }
+        try store(number).pack(trees: [], commits: [], trunks: [], blobs: there.map(\.0), git: git)
+        return blobs.filter { blob in !there.contains { $0.0 == blob } }
+    }
+
+    /// A file that has another name after boundary `to`, nil for the copy as
+    /// it is, than after `from`.
+    struct Rename: Equatable, Sendable {
+        let from: Int
+        let to: Int?
+        let was: String
+        let now: String
+    }
+
+    /// The files renamed between the states of a task whose summary was
+    /// given, each and the one after it.
+    func renames(_ number: Int) throws -> [Rename] {
+        guard var record = store(number).load() else { return [] }
+        let (git, _) = try store(number).git(root: gitRoot(record))
+        var known = record.renames ?? [:]
+        var out: [Rename] = []
+        var last: ChangeBoundary?
+        for edge in record.boundaries + (record.live.map { [$0] } ?? []) {
+            guard let tree = edge.capture.tree else { continue }
+            if let last, let before = last.capture.tree {
+                let key = "\(last.id)-\(edge.id)", isLive = edge.id == Self.liveID
+                let found = try (isLive ? nil : known[key]) ?? renamed(from: before, to: tree, git: git)
+                if !isLive { known[key] = found }
+                out += found.map { .init(from: last.id, to: isLive ? nil : edge.id, was: $0[0], now: $0[1]) }
+            }
+            last = edge
+        }
+        if known != record.renames ?? [:] {
+            record.renames = known
+            try store(number).save(record)
+        }
+        return out
+    }
+
+    private func renamed(from old: String, to new: String, git: ChangeGit) throws -> [[String]] {
+        guard old != new else { return [] }
+        let data = try git.output(["diff-tree", "-r", "-z", "-M", "--diff-filter=R", "--name-status", old, new])
+        let fields = data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
+        return stride(from: 0, to: fields.count - 2, by: 3).map { [fields[$0 + 1], fields[$0 + 2]] }
     }
 
     private func count(

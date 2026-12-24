@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'line_place.dart' show ChangeBounds, FileRename;
+
 /// What parts a task's work into stretches (task 452), as the helper says it
 /// in `describe_task_changes`.
 enum ChangeEdge {
@@ -56,12 +58,13 @@ final class ChangeCount {
 }
 
 /// Where a stretch begins or ends: what parted the work there, on which
-/// stage, after which round, and when.
+/// stage, after which round or packet of the owner's comments, and when.
 typedef ChangePoint = ({
   ChangeEdge edge,
   String? stage,
   int? round,
   bool returned,
+  int? packet,
   DateTime at,
 });
 
@@ -116,6 +119,10 @@ final class ChangeStretch {
         _ => null,
       },
       returned: json['${prefix}returned'] == true,
+      packet: switch (json['${prefix}packet']) {
+        final int packet => packet,
+        _ => null,
+      },
       at: DateTime.fromMillisecondsSinceEpoch(at * 1000),
     );
   }
@@ -160,6 +167,8 @@ final class TaskChanges {
     this.objects = '',
     this.alternates = '',
     this.copy,
+    this.takesComments = false,
+    this.renames,
   });
 
   factory TaskChanges.fromJson(Map<String, Object?> json) {
@@ -190,6 +199,27 @@ final class TaskChanges {
       alternates: text('alternates'),
       copy: switch (json['copy']) {
         final String copy => copy,
+        _ => null,
+      },
+      takesComments: json['line_comments'] == true,
+      renames: switch (json['renames']) {
+        final List<Object?> renames => List.unmodifiable([
+          for (final rename in renames)
+            if (rename case {
+              'from': final int from,
+              'was': final String was,
+              'now': final String now,
+            })
+              (
+                from: from,
+                to: switch (rename['to']) {
+                  final int to => to,
+                  _ => null,
+                },
+                was: was,
+                now: now,
+              ),
+        ]),
         _ => null,
       },
     );
@@ -224,6 +254,28 @@ final class TaskChanges {
 
   /// The task's working copy.
   final String? copy;
+
+  /// Whether the helper takes the owner's comments on the lines (task 382).
+  final bool takesComments;
+
+  /// The files renamed between the boundaries; null when not asked for.
+  final List<FileRename>? renames;
+
+  /// The boundaries of the work, in order.
+  ChangeBounds get bounds {
+    final bounds = <({int id, DateTime at})>[];
+    void add(int id, DateTime at) {
+      if (bounds.lastOrNull?.id != id) bounds.add((id: id, at: at));
+    }
+
+    for (final stretch in stretches) {
+      add(stretch.from, stretch.start.at);
+      if ((stretch.to, stretch.end) case (final to?, final end?)) {
+        add(to, end.at);
+      }
+    }
+    return bounds;
+  }
 
   /// The stretch [from] begins, or null.
   int? _placeOf(int from) {
@@ -274,6 +326,19 @@ final class TaskChanges {
     }
     final of = chosen(choice);
     return of.isEmpty ? null : (from: of.first.from, to: of.last.to);
+  }
+
+  /// The part of the work the two boundaries are of, or null when it is not
+  /// here: [to] null for the task's copy as it was then.
+  ChangesChoice? choiceBetween(int from, int? to) {
+    if (total case final total? when total.from == from && total.to == to) {
+      return const ChangesWhole();
+    }
+    final first = _placeOf(from);
+    if (first == null) return null;
+    if (to == null) return ChangesStretches(from, stretches.last.from);
+    final last = stretches.indexWhere((stretch) => stretch.to == to);
+    return last < first ? null : ChangesStretches(from, stretches[last].from);
   }
 
   /// What is to be said of [choice]: others' work in the folder, what is not
@@ -362,25 +427,36 @@ final class ChangesStretches extends ChangesChoice {
 
 /// The stretch after an entry of the task's feed, asked for by its button:
 /// after round [round] of the review of [stage], its result told [at], or
-/// after the owner's word of [at]. Never kept: [TaskChanges.settled] finds
-/// the stretch.
+/// after the owner's word of [at], or after their comments of packet
+/// [packet]. Never kept: [TaskChanges.settled] finds the stretch.
 final class ChangesNear extends ChangesChoice {
   const ChangesNear.review({
     required this.stage,
     required int this.round,
     this.at,
-  });
+  }) : packet = null;
 
-  const ChangesNear.rework(DateTime this.at) : stage = null, round = null;
+  const ChangesNear.rework(DateTime this.at)
+    : stage = null,
+      round = null,
+      packet = null;
+
+  const ChangesNear.packet(int this.packet)
+    : stage = null,
+      round = null,
+      at = null;
 
   final String? stage;
-  final int? round;
+  final int? round, packet;
   final DateTime? at;
 
   /// How far from the entry the boundary may stand: the feed keeps minutes.
   static const _near = Duration(minutes: 2);
 
   ChangeStretch? of(List<ChangeStretch> stretches) {
+    if (packet case final packet?) {
+      return stretches.where((one) => one.start.packet == packet).lastOrNull;
+    }
     final at = this.at;
     if (round != null) {
       final rounds = stretches.where(
@@ -416,10 +492,11 @@ final class ChangesNear extends ChangesChoice {
       other is ChangesNear &&
       other.stage == stage &&
       other.round == round &&
+      other.packet == packet &&
       other.at == at;
 
   @override
-  int get hashCode => Object.hash(stage, round, at);
+  int get hashCode => Object.hash(stage, round, packet, at);
 }
 
 enum FileChange { added, modified, deleted, renamed }

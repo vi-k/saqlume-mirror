@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:saqlume/changes/line_comments.dart';
+import 'package:saqlume/changes/line_comments_book.dart';
+import 'package:saqlume/changes/line_drafts.dart';
+import 'package:saqlume/changes/line_place.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_book.dart';
 
@@ -19,6 +23,7 @@ Map<String, Object?> summaryJson({int boundaries = 3}) {
     {'kind': 'rework', 'stage': 'trial', 'returned': true},
     {'kind': 'rework', 'stage': 'trial'},
     {'kind': 'review', 'stage': 'review', 'round': 2},
+    {'kind': 'rework', 'stage': 'acceptance', 'packet': 3},
   ];
   int at(int id) => edgeTime(id).millisecondsSinceEpoch ~/ 1000;
   return {
@@ -98,6 +103,9 @@ final class FakeChanges extends ChangeNotifier {
   final asked = <String>[];
   int summaries = 0;
 
+  /// Whether the renames were asked for, time by time.
+  final askedRenames = <bool>[];
+
   /// The answers wait for it.
   Future<void>? holding;
 
@@ -110,6 +118,8 @@ final class FakeChanges extends ChangeNotifier {
 
   /// What is told of each folder watched.
   final watches = <String, StreamController<String>>{};
+
+  int get mark => _mark;
 
   void moved() {
     _mark++;
@@ -125,8 +135,9 @@ final class FakeChanges extends ChangeNotifier {
       TaskChangesBook(
         project: '/project',
         number: 13,
-        summary: () async {
+        summary: ({renames = false}) async {
           summaries++;
+          askedRenames.add(renames);
           if (failure case final failure?) throw failure;
           return summary;
         },
@@ -154,5 +165,103 @@ final class FakeChanges extends ChangeNotifier {
         watch: (folder) =>
             (watches[folder] ??= StreamController.broadcast(sync: true)).stream,
         spot: spot,
+      );
+}
+
+/// The tracker behind the comments on [changes], for the cases of their
+/// book: what was sent, whether more are taken, and what it was asked.
+final class FakeLineComments {
+  FakeLineComments(this.changes) {
+    changes.summary['line_comments'] = true;
+  }
+
+  final FakeChanges changes;
+
+  /// As the task's folder keeps them.
+  Map<String, Object?> sent = {'packets': [], 'comments': []};
+  bool takes = true, unread = false;
+  int reads = 0;
+  final closed = <(int, bool)>[];
+  final kept = <List<String>>[];
+  Object? failure;
+
+  /// The packets sent, and what [LineCommentsBook.reader] says. With
+  /// [lost] a packet gets there and its answer does not.
+  final packs = <LinePack>[];
+  LineCommentsReader reader = (live: true, stage: null, stages: const []);
+  bool lost = false;
+
+  /// Adds a comment on [place], of packet 1, answered as [answer] says.
+  void send(
+    LinePlace place, {
+    int number = 1,
+    String text = 'Why so?',
+    ({bool fixed, String text})? answer,
+    bool closed = false,
+  }) {
+    sent = {
+      'packets': [
+        {
+          'number': 1,
+          'id': 'p1',
+          'at': edgeTime(4).millisecondsSinceEpoch ~/ 1000,
+        },
+      ],
+      'comments': [
+        ...sent['comments']! as List<Object?>,
+        {
+          'number': number,
+          'id': 'c$number',
+          'place': place.toJson(),
+          'thread': [
+            {'packet': 1, 'text': text},
+            if (answer != null)
+              {
+                'packet': 1,
+                'text': answer.text,
+                'fixed': answer.fixed,
+                'by': 's1',
+                'at': edgeTime(4).millisecondsSinceEpoch ~/ 1000,
+              },
+          ],
+          'closed': closed,
+        },
+      ],
+    };
+  }
+
+  LineCommentsBook book(TaskChangesBook of, LineDrafts drafts) =>
+      LineCommentsBook(
+        changes: of,
+        drafts: drafts,
+        read: () async {
+          reads++;
+          if (failure case final failure?) throw failure;
+          return (
+            comments: LineComments.tryFromJson(sent)!,
+            there: {
+              for (final packet in sent['packets']! as List<Object?>)
+                (packet! as Map<String, Object?>)['number']! as int,
+            },
+            takes: takes,
+            unread: unread,
+          );
+        },
+        keep: (blobs) async => kept.add(blobs),
+        close: (comment, {required closed}) async {
+          if (failure case final failure?) throw failure;
+          this.closed.add((comment, closed));
+        },
+        send: (ids, {returning}) async {
+          if (failure case final failure?) throw failure;
+          final pack = drafts.pack(ids, returning: returning);
+          packs.add(pack);
+          if (lost) throw StateError('no answer');
+          drafts.arrived(pack);
+        },
+        reader: () => reader,
+        helper: changes,
+        mark: () => changes.mark,
+        now: () => edgeTime(5),
       );
 }

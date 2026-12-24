@@ -22,7 +22,12 @@ import '../panel/blocks/files_block.dart' show GitSign;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart';
 import '../shared/side_divider.dart';
+import '../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import 'changes_row.dart';
+import 'line_comment_card.dart' show lineCommentPlace;
+import 'line_comments_book.dart';
+import 'line_comments_pane.dart';
+import 'line_comments_send.dart';
 import 'picture_change.dart';
 import 'picture_view.dart';
 import 'task_changes.dart';
@@ -55,7 +60,11 @@ typedef StageNames = String Function(String key);
     ),
     ChangeEdge.rework => (
       name: at(
-        start.returned ? words.changesAfterReturn : words.changesAfterAsk,
+        start.packet != null
+            ? words.changesAfterComments
+            : start.returned
+            ? words.changesAfterReturn
+            : words.changesAfterAsk,
         start,
       ),
       time: time,
@@ -66,6 +75,8 @@ typedef StageNames = String Function(String key);
         null => words.changesSinceStart,
         final end => switch (end.edge) {
           ChangeEdge.review => words.changesUntilReview(kindOf(end)),
+          ChangeEdge.rework when end.packet != null =>
+            words.changesUntilComments,
           ChangeEdge.rework => words.changesUntilRework,
           _ => words.changesUntilEnd,
         },
@@ -84,6 +95,7 @@ class TaskChangesView extends StatefulWidget {
   const TaskChangesView({
     super.key,
     required this.book,
+    this.comments,
     required this.links,
     required this.stageName,
     this.onSpot,
@@ -96,6 +108,10 @@ class TaskChangesView extends StatefulWidget {
   });
 
   final TaskChangesBook book;
+
+  /// The owner's comments on the lines (task 382); none in a tab without
+  /// them.
+  final LineCommentsBook? comments;
   final ConsoleLinks links;
   final StageNames stageName;
 
@@ -136,7 +152,15 @@ class _TaskChangesViewState extends State<TaskChangesView> {
   /// The tab's own place for the keys: a picture has no text to hold them,
   /// and this one stays whichever layout and file is on.
   final _keys = FocusNode(debugLabel: 'task changes', skipTraversal: true);
+  final _pane = GlobalKey<LineCommentsPaneState>();
   final _partsMenu = MenuController(), _filesMenu = MenuController();
+
+  /// The tab and its row of comments: the list of those to be sent opens
+  /// under the row.
+  final _tab = GlobalKey(), _commentsAt = GlobalKey();
+
+  /// How far down the tab that list lies; null while it is closed.
+  double? _sendsAt;
   String? _seenFile;
   String? _told;
 
@@ -148,6 +172,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     _book
       ..addListener(_moved)
       ..attend();
+    widget.comments?.attend();
     _seenFile = _book.chosenFile;
     _told = _book.spot.written;
   }
@@ -155,6 +180,10 @@ class _TaskChangesViewState extends State<TaskChangesView> {
   @override
   void didUpdateWidget(TaskChangesView old) {
     super.didUpdateWidget(old);
+    if (!identical(old.comments, widget.comments)) {
+      old.comments?.leave();
+      widget.comments?.attend();
+    }
     if (identical(old.book, _book)) return;
     old.book
       ..removeListener(_moved)
@@ -169,6 +198,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     _book
       ..removeListener(_moved)
       ..leave();
+    widget.comments?.leave();
     _files.dispose();
     _keys.dispose();
     super.dispose();
@@ -219,8 +249,8 @@ class _TaskChangesViewState extends State<TaskChangesView> {
   }
 
   /// N and P go to the next edit and the one before, whatever layout is on,
-  /// and the space shows the other side of a picture; not while a field is
-  /// typed in.
+  /// the space shows the other side of a picture, and C opens a comment's
+  /// field; not while a field is typed in.
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final turns =
@@ -232,8 +262,11 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       PhysicalKeyboardKey.keyP => false,
       _ => null,
     };
+    final writes =
+        event.physicalKey == PhysicalKeyboardKey.keyC &&
+        (widget.comments?.takes ?? false);
     final held = heldModifiers();
-    if ((forward == null && !turns) ||
+    if ((forward == null && !turns && !writes) ||
         held.control ||
         held.alt ||
         held.meta ||
@@ -244,7 +277,11 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     if (typed?.findAncestorStateOfType<EditableTextState>() != null) {
       return KeyEventResult.ignored;
     }
-    if (forward == null) {
+    if (writes) {
+      if (event is KeyDownEvent && (_pane.currentState?.write() ?? false)) {
+        act(_act(ActOf.lineComment, by: ActBy.key));
+      }
+    } else if (forward == null) {
       // Held, it would flicker.
       if (event is KeyDownEvent) {
         act(_act(ActOf.pictureSide, by: ActBy.key));
@@ -292,7 +329,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     focusNode: _keys,
     onKeyEvent: _key,
     child: ListenableBuilder(
-      listenable: _book,
+      listenable: Listenable.merge([_book, widget.comments]),
       builder: (context, _) {
         final theme = Theme.of(context);
         final words = AppLocalizations.of(context)!;
@@ -329,13 +366,53 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                   ),
           );
         }
+        final comments = widget.comments;
+        // Sent, deleted, or taken no more.
+        if (comments == null || !comments.takes || comments.toSend.isEmpty) {
+          _sendsAt = null;
+        }
         return Material(
+          key: _tab,
           color: consoleTheme(theme.brightness).background,
-          child: child,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              child,
+              if (_sendsAt case final top? when comments != null)
+                CustomSingleChildLayout(
+                  delegate: LineCommentsSendLayout(top),
+                  child: LineCommentsSend(
+                    book: comments,
+                    group: _commentsAt,
+                    onClose: _closeSend,
+                  ),
+                ),
+            ],
+          ),
         );
       },
     ),
   );
+
+  void _openSend() {
+    final tab = _tab.currentContext?.findRenderObject();
+    final row = _commentsAt.currentContext?.findRenderObject();
+    if (_sendsAt != null) return _closeSend();
+    if (tab is! RenderBox || row is! RenderBox) return;
+    // Words in an open field go with the rest, as Enter keeps them.
+    if (!(widget.comments?.save() ?? true)) return;
+    setState(
+      () => _sendsAt = row
+          .localToGlobal(Offset(0, row.size.height), ancestor: tab)
+          .dy,
+    );
+  }
+
+  void _closeSend() {
+    if (_sendsAt == null) return;
+    setState(() => _sendsAt = null);
+    _keys.requestFocus();
+  }
 
   /// The helper does not know the question.
   bool get _old => switch (_book.problem) {
@@ -387,6 +464,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                   thickness: 1,
                   color: panelRule(theme),
                 ),
+                ?_commentsRow(theme, words),
                 ?_together(theme, words, changes),
                 ..._notes(theme, words, changes),
                 Expanded(child: _filesList(theme, words)),
@@ -534,6 +612,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                             .fold(0, (sum, row) => sum! + _heightOf(row)),
                   list: () => _filesList(theme, words, inMenu: true),
                 ),
+                ?_commentsRow(theme, words),
                 ..._notes(theme, words, changes),
               ],
             ),
@@ -769,6 +848,11 @@ class _TaskChangesViewState extends State<TaskChangesView> {
         if (notes.bare) words.changesBare,
         if (notes.joined) words.changesJoined,
         if (notes.cut) words.changesCut,
+        if (widget.comments case final comments?) ...[
+          if (comments.unread) words.lineCommentsUnread,
+          if (comments.problem case final problem?)
+            trackerRefusalSaid(words, problem),
+        ],
       ])
         Padding(
           padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
@@ -778,6 +862,106 @@ class _TaskChangesViewState extends State<TaskChangesView> {
           ),
         ),
     ];
+  }
+
+  /// How many comments there are, the way from one to the next, and in a
+  /// task that takes no more, the ones not sent to be copied; null with
+  /// none.
+  Widget? _commentsRow(ThemeData theme, AppLocalizations words) {
+    final comments = widget.comments;
+    if (comments == null) return null;
+    final (:open, :due, :unsent) = comments.counts;
+    if (open == 0 && unsent == 0) return null;
+    final small = theme.textTheme.bodySmall;
+    final quiet = quietIn(theme, small, null);
+    Widget step({required bool forward}) => Tooltip(
+      message: forward ? words.lineCommentsNext : words.lineCommentsPrevious,
+      waitDuration: const Duration(milliseconds: 500),
+      child: ChangesRow(
+        key: ValueKey(forward ? 'comments-next' : 'comments-previous'),
+        act: _stepAct(forward),
+        onTap: () => comments.step(forward: forward),
+        child: Icon(
+          forward ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up,
+          size: 16,
+          color: theme.colorScheme.onSurface,
+        ),
+      ),
+    );
+    return SizedBox(
+      key: const ValueKey('comments-row'),
+      height: 26,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          if (open > 0)
+                            TextSpan(text: words.lineCommentsOpen(open)),
+                          for (final (index, said) in [
+                            if (due > 0) words.lineCommentsDue(due),
+                            // The button beside says them.
+                            if (unsent > 0 && (open == 0 || !comments.takes))
+                              words.lineCommentsUnsent(unsent),
+                          ].indexed)
+                            TextSpan(
+                              text: open > 0 || index > 0 ? ' · $said' : said,
+                              style: quiet,
+                            ),
+                        ],
+                      ),
+                      style: small,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  step(forward: false),
+                  step(forward: true),
+                ],
+              ),
+            ),
+            if (comments.known && !comments.takes && unsent > 0)
+              ChangesRow(
+                key: const ValueKey('comments-copy'),
+                act: _act(ActOf.lineComment),
+                onTap: () => unawaited(
+                  Clipboard.setData(
+                    ClipboardData(
+                      text: comments.copied(
+                        (place) =>
+                            '${place.file.replaceFirst('task:', '')}, '
+                            '${lineCommentPlace(words, place)}',
+                      ),
+                    ),
+                  ),
+                ),
+                child: Text(words.lineCommentsCopy, style: small),
+              ),
+            if (comments.takes && unsent > 0)
+              TapRegion(
+                key: _commentsAt,
+                groupId: _commentsAt,
+                child: FilledButton(
+                  key: const ValueKey('comments-send-open'),
+                  style: lineCommentsButton(
+                    theme,
+                    height: _rowHeight,
+                    across: 8,
+                  ),
+                  onPressed: acted(_act(ActOf.lineComments), _openSend),
+                  child: Text(words.lineCommentsSend(unsent)),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   static double _heightOf(Object row) =>
@@ -818,6 +1002,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       );
     }
     final rows = _fileRows(files);
+    final commented = widget.comments?.perFile ?? const <String, int>{};
     return ListView.builder(
       key: const ValueKey('changes-files'),
       controller: inMenu ? null : _files,
@@ -833,7 +1018,12 @@ class _TaskChangesViewState extends State<TaskChangesView> {
               ? words.changesDocuments(head.count)
               : words.changesFiles(head.count),
         ),
-        final ChangedFile file => _fileRow(theme, words, file),
+        final ChangedFile file => _fileRow(
+          theme,
+          words,
+          file,
+          commented[file.key] ?? 0,
+        ),
         _ => const SizedBox.shrink(),
       },
     );
@@ -850,7 +1040,12 @@ class _TaskChangesViewState extends State<TaskChangesView> {
     ),
   );
 
-  Widget _fileRow(ThemeData theme, AppLocalizations words, ChangedFile file) {
+  Widget _fileRow(
+    ThemeData theme,
+    AppLocalizations words,
+    ChangedFile file,
+    int comments,
+  ) {
     final small = theme.textTheme.bodySmall;
     final quiet = quietIn(theme, small, null);
     final loud = loudIn(theme, small, null);
@@ -893,6 +1088,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                 ),
               ),
             ),
+          if (comments > 0) _commentsSign(theme, file, comments),
           const SizedBox(width: 6),
           Text.rich(
             TextSpan(
@@ -934,6 +1130,26 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       ].join('\n'),
       waitDuration: const Duration(milliseconds: 700),
       child: row,
+    );
+  }
+
+  /// How many comments [file] has.
+  static Widget _commentsSign(ThemeData theme, ChangedFile file, int count) {
+    final blue = sectionHueColour(SectionHue.blue, theme.brightness);
+    return Padding(
+      key: ValueKey('comments-of-${file.key}'),
+      padding: const EdgeInsets.only(left: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.chat_bubble_outline, size: 11, color: blue),
+          const SizedBox(width: 2),
+          Text(
+            '$count',
+            style: theme.textTheme.bodySmall?.copyWith(color: blue),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1053,6 +1269,21 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                 style: quietIn(theme, small, null),
               ),
               const SizedBox(width: 2),
+              if (widget.comments case final comments? when comments.takes)
+                Tooltip(
+                  message: words.lineCommentFile,
+                  waitDuration: const Duration(milliseconds: 500),
+                  child: ChangesRow(
+                    key: const ValueKey('comments-on-file'),
+                    act: _act(ActOf.lineComment),
+                    onTap: comments.writeOnFile,
+                    child: Icon(
+                      Icons.add_comment_outlined,
+                      size: 13,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
+                ),
               step(forward: false),
               step(forward: true),
             ],
@@ -1072,49 +1303,75 @@ class _TaskChangesViewState extends State<TaskChangesView> {
             ),
           ),
         Expanded(
-          child: shown.picture != null
-              ? ValueListenableBuilder(
-                  key: ValueKey(file.key),
-                  valueListenable: widget.pictureView,
-                  builder: (context, view, _) => PictureChangeView(
-                    picture: shown.picture!,
-                    stand: _book.stand,
-                    view: view,
-                    onView: widget.onPictureView,
-                    onTouched: _keys.requestFocus,
-                    actOf: _act,
-                  ),
-                )
-              : document == null
-              ? _Said(switch (shown.gap) {
-                  ChangeGap.binary => words.changesBinary,
-                  ChangeGap.large => words.changesLarge,
-                  _ => words.changesUnread,
-                })
-              : MarkdownView(
-                  key: ValueKey(file.key),
-                  path: document.path,
-                  document: document,
-                  links: widget.links,
-                  look: MdLook.changes,
-                  base: shown.base,
-                  plain: !consoleLinkIsMarkdown(file.path),
-                  language: consoleLinkIsMarkdown(file.path)
-                      ? null
-                      : consoleLinkIsPage(file.path)
-                      ? 'markup'
-                      : codeLanguageOfPath(file.path),
-                  tonesOf: widget.tonesOf,
-                  place: _book.spot.place,
-                  change: _book.change,
-                  onPlace: (place) {
-                    _book.placed(place);
-                    widget.onSpot?.call(_book.spot);
-                  },
-                  onChanges: _book.changesSeen,
-                ),
+          child: switch (widget.comments) {
+            null => _content(words, shown, null),
+            final comments => LineCommentsPane(
+              key: _pane,
+              book: comments,
+              shown: shown,
+              onDone: _keys.requestFocus,
+              builder: (context, laid) => _content(words, shown, laid),
+            ),
+          },
         ),
       ],
+    );
+  }
+
+  /// The open file's picture, or its lines with [laid] over them.
+  Widget _content(
+    AppLocalizations words,
+    ShownChange shown,
+    LineCommentsLaid? laid,
+  ) {
+    final file = shown.file;
+    final document = shown.document;
+    if (shown.picture case final picture?) {
+      return ValueListenableBuilder(
+        key: ValueKey(file.key),
+        valueListenable: widget.pictureView,
+        builder: (context, view, _) => PictureChangeView(
+          picture: picture,
+          stand: _book.stand,
+          view: view,
+          onView: widget.onPictureView,
+          onTouched: _keys.requestFocus,
+          actOf: _act,
+        ),
+      );
+    }
+    if (document == null) {
+      return _Said(switch (shown.gap) {
+        ChangeGap.binary => words.changesBinary,
+        ChangeGap.large => words.changesLarge,
+        _ => words.changesUnread,
+      });
+    }
+    final markdown = consoleLinkIsMarkdown(file.path);
+    return MarkdownView(
+      key: ValueKey(file.key),
+      path: document.path,
+      document: document,
+      links: widget.links,
+      look: MdLook.changes,
+      base: shown.base,
+      plain: !markdown,
+      language: markdown
+          ? null
+          : consoleLinkIsPage(file.path)
+          ? 'markup'
+          : codeLanguageOfPath(file.path),
+      tonesOf: widget.tonesOf,
+      place: _book.spot.place,
+      change: _book.change,
+      onPlace: (place) {
+        _book.placed(place);
+        widget.onSpot?.call(_book.spot);
+      },
+      onChanges: _book.changesSeen,
+      over: laid?.over,
+      onLine: laid?.onLine,
+      lines: laid?.lines,
     );
   }
 }

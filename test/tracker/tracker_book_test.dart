@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/changes/line_place.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/load_pause.dart';
@@ -2350,6 +2351,208 @@ void main() {
 
       expect(lastChange(), {'kind': 'remove', 'number': 2});
       expect(holder.sent, [told(en.trackerToldRemoved('task', 2, 'Login'))]);
+    });
+
+    test('the comments not sent on a task go with it, and with its epic when '
+        'its tasks go too', () async {
+      final epic = [
+        itemJson(1, title: 'Icons', isEpic: true, status: null),
+        itemJson(2, title: 'Login', epic: 1),
+      ];
+      for (final (change, gone) in [
+        (const TrackerRemove(ref: TrackerNumber(2)), true),
+        (const TrackerRemove(ref: TrackerNumber(1), withTasks: true), true),
+        (const TrackerRemove(ref: TrackerNumber(1)), false),
+      ]) {
+        final book = await over(epic, fakeSessions(), after: []);
+        final drafts = book.lineDrafts(project, 2);
+        final id = drafts.begin(comment: 5).id;
+        drafts
+          ..type(id, 'Why?')
+          ..accept(id);
+        await book.change(project, change);
+        expect(book.lineDrafts(project, 2).all, gone ? isEmpty : isNotEmpty);
+      }
+    });
+
+    group("the owner's comments on the changes (task 382)", () {
+      final place = LinePlace(
+        file: 'a.dart',
+        now: (blob: 'n1', from: 3, to: 4),
+        code: const ['+one', '+two'],
+        at: DateTime(2026, 12, 23, 12),
+      );
+      final items = [itemJson(2, title: 'Login', session: 'claude t1')];
+      late FakeSessionInput holder;
+      late TrackerBook book;
+
+      setUp(() async {
+        holder = FakeSessionInput();
+        book = await over(items, fakeSessions(inputs: {'claude t1': holder}));
+        final drafts = book.lineDrafts(project, 2);
+        final first = drafts.begin(place: place).id;
+        final more = drafts.begin(comment: 5).id;
+        drafts
+          ..type(first, 'Why two?')
+          ..accept(first)
+          ..type(more, 'Still so.')
+          ..accept(more)
+          ..words = ' In all the files. ';
+      });
+
+      List<Map<String, Object?>> packets() => [
+        for (final request in helper.requests)
+          if (request.type == 'tracker_change')
+            ((request.payload['change']! as Map)['packet']! as Map)
+                .cast<String, Object?>(),
+      ];
+
+      /// The task's folder as it is once the last packet is in it; with
+      /// [told] false its entry in the feed is not there yet.
+      void there({bool told = true}) => helper.replyBy(
+        'tracker_task',
+        (_) => {
+          'item': items.single,
+          'folder': '/tmp/2',
+          'body': '',
+          'entries': [
+            if (told)
+              {
+                'at': '2026-12-23 12:01',
+                'author': 'owner',
+                'text': 'Comments.',
+                'packet': 1,
+              },
+          ],
+          'files': <Object?>[],
+          'line_comments': {
+            'packets': [
+              {'number': 1, 'id': packets().last['id'], 'at': 1},
+            ],
+            'comments': <Object?>[],
+          },
+        },
+      );
+
+      void refuse() => helper.refuse(
+        'tracker_change',
+        code: 'tracker_write_failed',
+        message: 'The disk is full.',
+      );
+
+      Future<void> send({List<String>? only, String? returning}) =>
+          book.sendLineComments(
+            project,
+            2,
+            only: only,
+            returning: returning,
+            words: en,
+          );
+
+      test('they go in one packet, and the session is told once', () async {
+        final drafts = book.lineDrafts(project, 2);
+        final first = drafts.all.first.id;
+        await send();
+        expect(lastChange(), {
+          'kind': 'line_comments',
+          'number': 2,
+          'packet': {
+            'id': packets().single['id'],
+            'words': 'In all the files.',
+            'comments': [
+              {'id': first, 'place': place.toJson(), 'text': 'Why two?'},
+              {'comment': 5, 'text': 'Still so.'},
+            ],
+          },
+        });
+        expect(holder.sent, [told(en.trackerToldLineComments(2, 2, 'Login'))]);
+        expect(drafts.all, isEmpty);
+        expect(drafts.words, isEmpty);
+        expect(drafts.pending, isNull);
+      });
+
+      test(
+        'with no console to tell them in, the helper leaves the note',
+        () async {
+          book.sessions = fakeSessions(live: {'claude t1'});
+          await send();
+          expect(lastChange(), containsPair('delivered', false));
+          expect(holder.sent, isEmpty);
+        },
+      );
+
+      test('only those asked for go; the rest wait', () async {
+        final drafts = book.lineDrafts(project, 2);
+        final [first, more] = [for (final draft in drafts.all) draft.id];
+        await send(only: [first]);
+        expect([for (final draft in drafts.all) draft.id], [more]);
+      });
+
+      test('a return with them is told by its event alone', () async {
+        await send(returning: 'build');
+        expect(lastChange(), containsPair('returning', 'build'));
+        expect(holder.sent, isEmpty);
+      });
+
+      // The refusal stands for an answer lost: the packet is there.
+      test('one that got there though its answer did not is sent', () async {
+        refuse();
+        there();
+        await send();
+        expect(book.lineDrafts(project, 2).all, isEmpty);
+        expect(packets(), hasLength(1));
+      });
+
+      test('a refused one leaves the drafts, and goes again as the same '
+          'packet, or as another once it says something else', () async {
+        final drafts = book.lineDrafts(project, 2);
+        refuse();
+        helper.reply('tracker_task', {
+          'item': items.single,
+          'folder': '/tmp/2',
+          'body': '',
+          'entries': <Object?>[],
+          'files': <Object?>[],
+        });
+        await expectLater(send(), throwsA(isA<HelperProtocolException>()));
+        expect(drafts.ready, hasLength(2));
+        await expectLater(send(), throwsA(isA<HelperProtocolException>()));
+        drafts.words = '';
+        await expectLater(send(), throwsA(isA<HelperProtocolException>()));
+        final ids = [for (final packet in packets()) packet['id']];
+        expect(ids[1], ids[0]);
+        expect(ids[2], isNot(ids[0]));
+        expect(holder.sent, isEmpty);
+
+        helper.stopRefusing('tracker_change');
+        await send();
+        expect(packets().last['id'], ids[2]);
+        expect(drafts.all, isEmpty);
+      });
+
+      test('one known to have got there since is not sent again', () async {
+        final drafts = book.lineDrafts(project, 2);
+        refuse();
+        helper.reply('tracker_task', <String, Object?>{});
+        await expectLater(send(), throwsA(anything));
+        helper.stopRefusing('tracker_change');
+        there();
+        await send();
+        expect(packets(), hasLength(1));
+        expect(drafts.all, isEmpty);
+      });
+
+      test('one written halfway goes again', () async {
+        refuse();
+        helper.reply('tracker_task', <String, Object?>{});
+        await expectLater(send(), throwsA(anything));
+        helper.stopRefusing('tracker_change');
+        there(told: false);
+        await send();
+        final sent = packets();
+        expect(sent, hasLength(2));
+        expect(sent.last['id'], sent.first['id']);
+      });
     });
 
     test('a removal its console gave up on is told as kept nowhere', () async {
@@ -4978,6 +5181,47 @@ void main() {
       ),
     ];
 
+    final comments = [
+      TrackerLineComments(
+        number: 14,
+        id: '5d0e8a1f-c3b7',
+        words: 'The names first.',
+        returning: 'build',
+        comments: [
+          NewLineComment(
+            id: '9f2c41d0-7ab3',
+            place: LinePlace(
+              file: 'lib/cart.dart',
+              old: (blob: '1f' * 20, from: 40, to: 40),
+              now: (blob: '2e' * 20, from: 40, to: 41),
+              code: const ['-  final int from;', '+  final int first;', ' }'],
+              at: DateTime.fromMillisecondsSinceEpoch(1766500000 * 1000),
+              from: 2,
+              to: 3,
+            ),
+            text: 'Why first?',
+          ),
+          const MoreToLineComment(comment: 4, text: 'Still so.'),
+        ],
+      ),
+      TrackerLineComments(
+        number: 14,
+        id: '5d0e8a1f-c3b8',
+        comments: [
+          NewLineComment(
+            id: '9f2c41d0-7ab4',
+            place: LinePlace(
+              file: 'task:design.md',
+              at: DateTime.fromMillisecondsSinceEpoch(1766500000 * 1000),
+              uncommitted: true,
+            ),
+            text: 'Too long.',
+          ),
+        ],
+      ),
+      const TrackerCloseLineComment(number: 14, comment: 4, closed: true),
+    ];
+
     // The next run once is written in the Mac's zone: its line is the
     // same moment.
     final next = TrackerRoutineNextOnce(
@@ -4999,8 +5243,8 @@ void main() {
     );
     expect({...next, 'next': nextLine['next']}, nextLine);
 
-    expect(fixtures.length, changes.length + 1);
-    for (final change in changes) {
+    expect(fixtures.length, changes.length + comments.length + 1);
+    for (final change in [...changes, ...comments]) {
       final json = change.toJson();
       expect(fixtures, contains(equals(json)), reason: '${json['kind']}');
     }

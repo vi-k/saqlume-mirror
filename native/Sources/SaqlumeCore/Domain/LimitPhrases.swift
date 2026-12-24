@@ -4,7 +4,7 @@ import Foundation
 /// which, how much of it is used and when it resets.
 ///
 /// Apart from `RulePhrasebook`, which calls it, for the one thing these have
-/// and no other sentence does: a moment ahead, said by the reader's calendar.
+/// and no other sentence does: a moment ahead, said by the reader's clock.
 enum LimitPhrases {
     /// The day of the reset is left out when it is the day the sentence is
     /// read. With no such day it is always said: the sentence of the record
@@ -87,7 +87,10 @@ enum LimitPhrases {
     private static func moment(
         _ date: Date, language: AppLanguage.Resolved, read: RulePhrasebook.ReadingMoment
     ) -> String {
-        let calendar = read.calendar
+        // The names of the months are the Gregorian ones, whatever calendar
+        // the owner's Mac counts by: another has thirteen of them.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = read.calendar.timeZone
         let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: date)
         let clock = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
         let isToday = read.now.map { calendar.isDate(date, inSameDayAs: $0) } ?? false

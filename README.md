@@ -141,6 +141,23 @@ closed and its branch is gone. saqlume keeps the snapshots in its own folder
 and writes nothing into your project's git. A task begun before this version
 shows what can still be put together.
 
+**Comments on the changes.** Point at a line in a task's **Changes** and press
+the **+** beside its number, or C, to write to the session about it. Drag from
+the **+** to take several lines, or ⇧-click another **+**. The button over the
+file takes a comment on the whole file, a picture too. Enter keeps the comment,
+marked **Not sent**; a click on its words changes it, and it waits for you
+through a restart. **Send 3** above the files lists what is not sent, with room
+for words to all of it, and sends everything at once. At a gate the list says
+what becomes of the task: it stays where it is, or goes back with the comments
+to the stage chosen in **Return to a stage…**, and then the button is **Send
+and return**. The session answers each one, **Fixed.** or **Not done:** and
+why, and you close it yourself, or write more and send it again. Comments
+follow their lines from one stretch to another; where a line has changed since,
+the comment says so and shows the lines it was about. The feed has one entry
+for all that went together, with what became of each, and a click on a place
+opens it in the changes. Comments accept nothing, whatever their words.
+**Accept** asks first when some are not sent.
+
 **Task tracker.** A project can keep its tasks in a `.tracker/` folder instead
 of a to-do file: each task is a folder with a `task.md` that holds the request
 and the conversation about it, an epic is a folder with its tasks inside, and
@@ -168,67 +185,68 @@ inside `.tracker/`, where a deleted or archived item stays. The folder is yours
 to keep out of a public git repository: the window offers to add it to
 `.gitignore`, and **Untrack** where the project's git has it. Agents read the
 tracker with the `describe_tracker` tool and write to it through saqlume with
-twenty-four more: `post_task` answers in a task's conversation, `take_task` and
+twenty-five more: `post_task` answers in a task's conversation, `take_task` and
 `set_task` take a task up and say it is ready for you to look at, `set_stage`
 moves it from stage to stage, `offer_task` offers you a task for a finding
 beyond the task the agent holds, `set_offer` makes such an offer a task for
 later when you ask for it in words, `ask_owner` asks you a question and
-`set_question` closes it on your words or takes it back, `add_task` adds a task
-(one put off for later, or one in another project, only on your words, which
-the agent quotes), `add_epic` adds an epic, `add_release` adds a release,
-`move_task` moves a task into an epic or out of one, or into a release or out
-of one, `set_type` sets a task's kind, `set_fields` the values of its fields
-(**A type's fields**, below), `set_request` corrects the request of a task or
-an epic, with a note in its conversation of who changed it, why and which words
-went and came, `put_file` puts a design, plan or report into a task's folder,
-`start_review` has the app review a design or a round of review (**Limits of a
-stage**, below), `post_review` says why the session decides a finding otherwise
-than the judge advised, `take_release` and `set_release` lead a release
-(**Releases**, below), `finish_run` and `run_routine` end a run of a routine
-and ask for one, and `propose_edit` and `set_edit` propose an edit of a routine
-and decide it on your words (**Routines**, below). A task's tab reads like a
-session's Conversation: its heading stays on top and draws the task as the
-header over a session's Conversation does, a plate of its block's colour with
-its kind's sign, its number and title, its stages as pills, and on the right
-the pill of its state, which a press opens the statuses you can give it from. A
-task of an epic stands under its epic's band, a click on which opens the epic.
-Under the stages runs a bar of signs: the folder to rename in place, the tags,
-the kind, the epic, the release, **Found in**, the mode of work as a person and
-a robot, and at the right the buttons of its card, ▶ to run it in a session and
-delete. A sign's tip says its value; a press opens the same menu the card has.
-A title you change offers the folder its name right under the bar. An epic's
-tab shows its tasks under its bar, and the button of the Conversation's views
-at the right of its band turns them in full, compact or in a line; each epic
-keeps its view. An archived task only shows its bar. The request is the feed's
-first entry, yours, which you answer and change as you do an entry of yours but
-never delete, its words going into the field at the bottom to be changed, and
-the folder's files stand under it. Your entries come with ❯, a session's with ⏺
-and the tracker's own notes with ◇, read as Markdown with links to files, and
-the pointer over an entry shows reply, edit and delete in the blank line under
-it. A task's number, such as #12, begins its title in the panel, a second line
-of the title starting under it; here and in a session's Conversation it is a
-link to the task, the number alone, and ⌘-click opens it at its place. A task
-that another live session works on is not taken a second time, and `dropped`
-stays yours. So does `done`, except that a task on review you have approved, in
-its conversation or in its session's console, is closed by the session holding
-it or by the lead of its epic. The feed keeps the story of the task, so what
-you tell a session in its console does not stand there: the session writes a
-short entry where your words changed something. Your words themselves lie
-beside the task as you said them, and **Your words** in the bar shows them
-among the entries. What only tells how the work goes, such as a stage taken up
-or a file put, is folded into one row for each stage, «▸ Design · 24 service
-entries»: a press on it opens the entries at their places, and another folds
-them. A question you answered stands as the question and your answer, and a
-press opens its text and what the judge said. While a live session works on the
-task, the field at the bottom writes to that session and says so. What you send
-stands in the feed as sent to the session until it answers there, and then its
-answer stays. With no live session it is a comment, and it reaches the session
-that takes the task. A session of saqlume's that holds a task and was unloaded
-still holds it: what you or another session write in its feed wakes it unseen,
-in the background, and its notes are typed in once its prompt is up; its ▶
-opens it. While the window is closed nothing wakes it, and on opening the
-window wakes every such session at once. One woken is not woken again until it
-reads the task it was woken for.
+`set_question` closes it on your words or takes it back, `answer_comments`
+answers your comments on the changes (**Comments on the changes**, above),
+`add_task` adds a task (one put off for later, or one in another project, only
+on your words, which the agent quotes), `add_epic` adds an epic, `add_release`
+adds a release, `move_task` moves a task into an epic or out of one, or into a
+release or out of one, `set_type` sets a task's kind, `set_fields` the values
+of its fields (**A type's fields**, below), `set_request` corrects the request
+of a task or an epic, with a note in its conversation of who changed it, why
+and which words went and came, `put_file` puts a design, plan or report into a
+task's folder, `start_review` has the app review a design or a round of review
+(**Limits of a stage**, below), `post_review` says why the session decides a
+finding otherwise than the judge advised, `take_release` and `set_release` lead
+a release (**Releases**, below), `finish_run` and `run_routine` end a run of a
+routine and ask for one, and `propose_edit` and `set_edit` propose an edit of a
+routine and decide it on your words (**Routines**, below). A task's tab reads
+like a session's Conversation: its heading stays on top and draws the task as
+the header over a session's Conversation does, a plate of its block's colour
+with its kind's sign, its number and title, its stages as pills, and on the
+right the pill of its state, which a press opens the statuses you can give it
+from. A task of an epic stands under its epic's band, a click on which opens
+the epic. Under the stages runs a bar of signs: the folder to rename in place,
+the tags, the kind, the epic, the release, **Found in**, the mode of work as a
+person and a robot, and at the right the buttons of its card, ▶ to run it in a
+session and delete. A sign's tip says its value; a press opens the same menu
+the card has. A title you change offers the folder its name right under the
+bar. An epic's tab shows its tasks under its bar, and the button of the
+Conversation's views at the right of its band turns them in full, compact or in
+a line; each epic keeps its view. An archived task only shows its bar. The
+request is the feed's first entry, yours, which you answer and change as you do
+an entry of yours but never delete, its words going into the field at the
+bottom to be changed, and the folder's files stand under it. Your entries come
+with ❯, a session's with ⏺ and the tracker's own notes with ◇, read as Markdown
+with links to files, and the pointer over an entry shows reply, edit and delete
+in the blank line under it. A task's number, such as #12, begins its title in
+the panel, a second line of the title starting under it; here and in a
+session's Conversation it is a link to the task, the number alone, and ⌘-click
+opens it at its place. A task that another live session works on is not taken a
+second time, and `dropped` stays yours. So does `done`, except that a task on
+review you have approved, in its conversation or in its session's console, is
+closed by the session holding it or by the lead of its epic. The feed keeps the
+story of the task, so what you tell a session in its console does not stand
+there: the session writes a short entry where your words changed something.
+Your words themselves lie beside the task as you said them, and **Your words**
+in the bar shows them among the entries. What only tells how the work goes,
+such as a stage taken up or a file put, is folded into one row for each stage,
+«▸ Design · 24 service entries»: a press on it opens the entries at their
+places, and another folds them. A question you answered stands as the question
+and your answer, and a press opens its text and what the judge said. While a
+live session works on the task, the field at the bottom writes to that session
+and says so. What you send stands in the feed as sent to the session until it
+answers there, and then its answer stays. With no live session it is a comment,
+and it reaches the session that takes the task. A session of saqlume's that
+holds a task and was unloaded still holds it: what you or another session write
+in its feed wakes it unseen, in the background, and its notes are typed in once
+its prompt is up; its ▶ opens it. While the window is closed nothing wakes it,
+and on opening the window wakes every such session at once. One woken is not
+woken again until it reads the task it was woken for.
 
 **Saving the tracker.** The tracker's history stays on your Mac until you give
 it a remote. Make an empty **private** repository for it: the tracker holds
@@ -1693,7 +1711,7 @@ time included; about the five hours only if you had used them up. The call is a
 banner and, with a chat linked, a Telegram message; a limit running out also
 stands among the alerts until it resets. With the window closed, Telegram says
 it at once and the banner waits for the window. **Settings → Alerts** moves the
-marks to 95 and 100% or to 80 and 95%, or turns the calls off.
+first mark to 95%, or to 80% with one more at 95%, or turns the calls off.
 
 For Claude Code and Codex saqlume also hooks the end of a turn: a session that
 has not passed its suggestions to `set_summary` since your last message is sent
@@ -1761,14 +1779,14 @@ runs in a terminal where no saqlume console runs, and it stands last.
 Only saqlume's sessions get the requests below and the five tools of the MCP
 server that act on the window. Every Claude Code session starts the server. A
 session that is not saqlume's gets from it only the phone lease (see **Phone
-lease** below), the tracker's twenty-five tools (`describe_tracker`, which
-reads the project's task tracker, and the twenty-four that write to it, see
-**Task tracker** above), `set_summary`, the summary under its console, and
+lease** below), the tracker's twenty-six tools (`describe_tracker`, which reads
+the project's task tracker, and the twenty-five that write to it, see **Task
+tracker** above), `set_summary`, the summary under its console, and
 `ready_to_end`, its word that it has wrapped up, and the agent's `/mcp` there
-shows thirty tools. To one of saqlume's own it gives a few lines of
-instructions and thirty-six tools: `capture_screen`, `describe_app`,
+shows thirty-one tools. To one of saqlume's own it gives a few lines of
+instructions and thirty-seven tools: `capture_screen`, `describe_app`,
 `run_in_app`, `describe_run`, `stop_run` and `describe_load` (see **Heavy
-runs** below), the three of the lease, the twenty-five of the tracker,
+runs** below), the three of the lease, the twenty-six of the tracker,
 `set_summary` and `ready_to_end`. A session you make saqlume's while it runs is
 told that its list of tools changed; an agent that does not follow such a
 change sees the tools once its session restarts.

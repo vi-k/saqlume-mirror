@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../app/action_log.dart';
 import '../app/app_controller.dart';
+import '../changes/line_drafts.dart';
 import '../console/project_history.dart';
 import '../core/ipc/helper_client.dart';
 import '../core/native/native_control.dart';
@@ -141,6 +142,9 @@ final class TrackerBook extends ChangeNotifier {
 
   /// The comments left unsent, by tab: see [draft].
   final Map<String, TrackerDraft> _drafts = {};
+
+  /// See [lineDrafts].
+  final Map<(String, int), LineDrafts> _lineDrafts = {};
 
   /// The tabs whose draft is known this run, from the disk or put here:
   /// none, if so, is no reason to ask the disk.
@@ -454,6 +458,74 @@ final class TrackerBook extends ChangeNotifier {
     _draftsChanged.add(tab);
   }
 
+  /// The comments on what task [number] of [project] changed, not sent yet
+  /// (task 382): one for its tab of changes and for the feed, kept over a
+  /// restart.
+  LineDrafts lineDrafts(String project, int number) {
+    final key = _keyOf(project);
+    return _lineDrafts[(key, number)] ??= LineDrafts(
+      _store?.lines(key, number),
+    );
+  }
+
+  /// Sends the drafts [only], or all of them, of the owner's comments on what
+  /// task [number] of [project] changed, in one packet with their words to
+  /// all; with [returning] the task goes back to that stage. Sent once: a
+  /// packet whose answer was lost is looked for before another goes, and
+  /// again when this one's is. A refusal leaves the drafts as they were.
+  Future<void> sendLineComments(
+    String project,
+    int number, {
+    Iterable<String>? only,
+    String? returning,
+    AppLocalizations? words,
+  }) async {
+    final drafts = lineDrafts(project, number);
+    Future<void> reconcile() async {
+      final task = await this.task(project, TrackerNumber(number));
+      drafts
+        ..reconcile(task.lineComments, task.packetsThere)
+        ..save();
+    }
+
+    if (drafts.pending != null) await reconcile();
+    final pack = drafts.pack(
+      only ?? [for (final draft in drafts.ready) draft.id],
+      returning: returning,
+    );
+    if (pack.comments.isEmpty) return;
+    try {
+      await change(
+        project,
+        TrackerLineComments(
+          number: number,
+          id: pack.id,
+          words: pack.words,
+          comments: [
+            for (final draft in pack.comments)
+              if (draft.place case final place?)
+                NewLineComment(id: draft.id, place: place, text: draft.text)
+              else
+                MoreToLineComment(comment: draft.comment!, text: draft.text),
+          ],
+          returning: returning,
+        ),
+        words: words,
+      );
+    } on Object {
+      try {
+        await reconcile();
+      } on Object {
+        // Looked for again before the next one goes.
+      }
+      if (drafts.pending?.id == pack.id) rethrow;
+      return;
+    }
+    drafts
+      ..arrived(pack)
+      ..save();
+  }
+
   /// What the owner typed as their own answer to question [question] of the
   /// item of [tab] and did not send (task 267): one for its feed and its
   /// session's Conversation, kept as the tab's draft is.
@@ -539,6 +611,9 @@ final class TrackerBook extends ChangeNotifier {
   /// written and not made waits too, its tab with it (the owner's task 336).
   void saveDrafts() {
     [..._draftsChanged].forEach(saveDraft);
+    for (final drafts in _lineDrafts.values) {
+      drafts.save();
+    }
     final store = _store;
     if (_disposed || store == null) return;
     for (final path in [..._newChanged]) {
@@ -860,6 +935,28 @@ final class TrackerBook extends ChangeNotifier {
       if (!open(tab)) saveDraft(tab);
     }
   }
+
+  /// The tasks and epics [change] removes from the project [key].
+  Set<(String, int)> _removed(String key, TrackerChange change) {
+    final (ref, withTasks) = switch (change) {
+      TrackerRemove(:final ref, :final withTasks) => (ref, withTasks),
+      TrackerForget(:final ref, :final withTasks) => (ref, withTasks),
+      _ => (null, false),
+    };
+    if (ref is! TrackerNumber) return const {};
+    return {
+      (key, ref.value),
+      if (withTasks) ...{
+        for (final item in _lists[key]?.items ?? const <TrackerItem>[])
+          if (item.epic == ref.value) (key, item.number),
+        for (final row in _archives[key]?.rows ?? const <TrackerArchiveRow>[])
+          if (row.epic == ref.value) (key, row.number),
+      },
+    };
+  }
+
+  /// Forgets the comments not sent on the task [of], removed.
+  void _forgetLines((String, int) of) => lineDrafts(of.$1, of.$2).forget();
 
   static void _deletePicture(String path) {
     try {
@@ -1266,6 +1363,7 @@ final class TrackerBook extends ChangeNotifier {
       _ => null,
     };
     if (closes != null) _ownerCloses.add(closes);
+    final gone = _removed(key, change);
     // The holder a decision went to instead of [typing]'s, held in flight
     // as it is typed into.
     (String, TrackerProcess?)? moved;
@@ -1279,6 +1377,7 @@ final class TrackerBook extends ChangeNotifier {
       _problems.remove(key);
       _refusals.remove(key);
       if (change is TrackerCreate) _watched.add(key);
+      gone.forEach(_forgetLines);
       final after = TrackerList.fromJson(answer);
       _accept(key, after, created: change is TrackerCreate);
       if (ending != null) {
@@ -2208,6 +2307,8 @@ final class TrackerBook extends ChangeNotifier {
   static int? _toldAbout(TrackerChange change) => switch (change) {
     // A routine's comment is no session's to hear: its runs read its feed.
     TrackerComment(:final ref) => ref.number,
+    // A return with them is told by its event.
+    TrackerLineComments(:final number, returning: null) => number,
     // What it was sent and may have read already (task 447).
     TrackerEditEntry(:final ref, sent: true) => ref.number,
     TrackerSetStatus(
@@ -2330,6 +2431,14 @@ final class TrackerBook extends ChangeNotifier {
       reply: change.reply,
       delivered: false,
     ),
+    TrackerLineComments() => TrackerLineComments(
+      number: change.number,
+      id: change.id,
+      words: change.words,
+      comments: change.comments,
+      returning: change.returning,
+      delivered: false,
+    ),
     TrackerEditEntry() => TrackerEditEntry(
       ref: change.ref,
       entry: change.entry,
@@ -2423,6 +2532,14 @@ final class TrackerBook extends ChangeNotifier {
         final told = item(number);
         if (told == null) return null;
         return words.trackerToldComment(_toldKind(told), number, told.title);
+      case TrackerLineComments(:final number, :final comments):
+        final told = item(number);
+        if (told == null) return null;
+        return words.trackerToldLineComments(
+          comments.length,
+          number,
+          told.title,
+        );
       case TrackerEditEntry(ref: TrackerNumber(value: final number)):
         final told = item(number);
         if (told == null) return null;
@@ -2874,6 +2991,10 @@ final class TrackerBook extends ChangeNotifier {
       }
     }
     _drafts.clear();
+    for (final drafts in _lineDrafts.values) {
+      drafts.dispose();
+    }
+    _lineDrafts.clear();
     for (final started in _starting.values) {
       started.forget.cancel();
     }

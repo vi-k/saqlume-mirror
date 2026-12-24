@@ -9,11 +9,14 @@ final class LimitRuleTests: XCTestCase {
 
     /// The owner's marks, 2026-12-23; the page and the book read one table.
     func testTheMarksOfTheThreeSteps() {
-        let expected: [(RuleSensitivity.Active, Double, Double)] = [(.low, 95, 100), (.medium, 90, 100), (.high, 80, 95)]
-        for (sensitivity, low, critical) in expected {
+        let expected: [(RuleSensitivity.Active, Double, Double, Double?)] = [
+            (.low, 95, 100, nil), (.medium, 90, 100, nil), (.high, 80, 95, 100),
+        ]
+        for (sensitivity, low, critical, again) in expected {
             let thresholds = DefaultRules.limitLow.thresholds(sensitivity, Settings(sleepMode: .off))
             XCTAssertEqual(thresholds.first { $0.role == .opens }?.number, low)
             XCTAssertEqual(thresholds.first { $0.role == .opensCritical }?.number, critical)
+            XCTAssertEqual(thresholds.first { $0.role == .callsAgain }?.number, again)
             XCTAssertEqual(DefaultRules.limitBand(sensitivity), LimitBand(low: Int(low), critical: Int(critical)))
         }
         let description = RuleEngine().descriptions(settings: Settings(sleepMode: .off)).first { $0.id == "limit_low" }

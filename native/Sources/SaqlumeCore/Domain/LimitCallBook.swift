@@ -1,17 +1,23 @@
 import Foundation
 
-/// The two marks a limit is called about at, in whole percent used
-/// (`DefaultRules.limitBand`).
+/// The marks a limit is called about at, in whole percent used
+/// (`DefaultRules.limitBand`). A limit used up is one of them whatever the
+/// others are (the owner, 2026-12-23).
 struct LimitBand: Codable, Equatable, Sendable {
     let low: Int
     let critical: Int
 
+    /// The mark after the critical one, where that comes before 100%.
+    var usedUp: Int? { critical < 100 ? 100 : nil }
+
+    private var marks: [Int] { [low, critical] + (usedUp.map { [$0] } ?? []) }
+
     func level(of used: Int) -> Int {
-        used >= critical ? 2 : used >= low ? 1 : 0
+        marks.lastIndex { used >= $0 }.map { $0 + 1 } ?? 0
     }
 
     func mark(of level: Int) -> Int {
-        level == 2 ? critical : low
+        marks[min(max(level, 1), marks.count) - 1]
     }
 }
 
@@ -164,7 +170,8 @@ struct LimitCallBook: Equatable, Sendable {
         var login: String?
         var used: Int
         var resetsAt: Date?
-        /// 0, 1 past the low mark, 2 past the critical one.
+        /// 0, 1 past the low mark, 2 past the critical one, 3 used up where
+        /// the critical mark is under 100%.
         var level = 0
         var since: Date?
         var announced = false
@@ -179,6 +186,12 @@ struct LimitCallBook: Equatable, Sendable {
         /// The call about a reset this limit may have reset with, its own
         /// numbers not heard since.
         var with: Join?
+        /// The highest mark the owner was called about in this window, while
+        /// the number stands by it: other marks do not make it news again.
+        var told: Int?
+        /// The window has been used up, whatever another session says a
+        /// percent or two under it.
+        var spent: Bool?
 
         struct Join: Codable, Equatable, Sendable {
             let call: String
@@ -189,10 +202,14 @@ struct LimitCallBook: Equatable, Sendable {
         var target: String { account.key + "/" + limit }
         var stands: Bool { level > 0 && !absent }
 
+        var isCritical: Bool { level >= 2 }
+
         /// Whether a reset of it is worth a call: a week or a model's week
         /// from any number, the five hours only when they had run out (the
         /// owner, 2026-12-23).
-        var resetIsNews: Bool { used >= (kind == .fiveHour ? 100 : 1) }
+        var resetIsNews: Bool { atMost >= (kind == .fiveHour ? 100 : 1) }
+
+        var atMost: Int { spent == true ? 100 : used }
 
         /// The window begins anew with nothing used.
         mutating func startOver() {
@@ -200,6 +217,8 @@ struct LimitCallBook: Equatable, Sendable {
             resetsAt = nil
             zero = nil
             with = nil
+            told = nil
+            spent = nil
             lower(to: 0)
         }
 
@@ -212,9 +231,37 @@ struct LimitCallBook: Equatable, Sendable {
             if level == 0 { since = nil }
         }
 
-        mutating func raise(to level: Int, at now: Date) {
+        /// The marks have changed. One the owner was already called about is
+        /// not called about again by its new number: 100% is the second mark
+        /// of one step and the third of another.
+        mutating func judge(by band: LimitBand, after old: LimitBand?, at now: Date) {
+            let told = told ?? (level > 0 ? old?.mark(of: level) : nil)
+            lower(to: band.level(of: used))
+            guard let told, band.level(of: told) > level else { return }
+            level = band.level(of: told)
+            since = since ?? now
+        }
+
+        /// Takes a number of the window that goes on.
+        mutating func hear(_ used: Int, until term: Date?) {
+            self.used = used
+            resetsAt = term
+            if used >= 100 { spent = true } else if used <= 100 - LimitCallBook.slack { spent = nil }
+        }
+
+        /// Down by a number that fell far enough under the marks.
+        mutating func ease(by band: LimitBand) {
+            while level > 0, used <= band.mark(of: level) - LimitCallBook.slack { lower(to: level - 1) }
+            if let told, used <= told - LimitCallBook.slack {
+                self.told = level > 0 ? min(told, band.mark(of: level)) : nil
+            }
+        }
+
+        mutating func raise(by band: LimitBand, at now: Date) {
+            let level = band.level(of: used)
             guard level > self.level else { return }
             self.level = level
+            told = max(told ?? 0, band.mark(of: level))
             since = now
             announced = false
             telegram = false
@@ -241,7 +288,7 @@ struct LimitCallBook: Equatable, Sendable {
             guard record.stands, let since = record.since, let fact = Self.low(record) else { return nil }
             return LimitCall(
                 id: "\(record.target)@\(record.level)@\(Self.stamp(since))",
-                kind: record.level == 2 ? .critical : .low, at: since, facts: [fact],
+                kind: record.isCritical ? .critical : .low, at: since, facts: [fact],
                 announced: record.announced, telegram: record.telegram)
         }
         return (warnings + stored.resets).sorted { ($0.at, $0.id) < ($1.at, $1.id) }
@@ -293,13 +340,14 @@ struct LimitCallBook: Equatable, Sendable {
         }
         if let band, stored.band != band {
             for index in stored.records.indices {
-                stored.records[index].lower(to: band.level(of: stored.records[index].used))
+                stored.records[index].judge(by: band, after: stored.band, at: now)
             }
         }
         stored.band = band
 
         endByTheClock(&step)
         for reading in said.values.sorted(by: Self.precedes) { take(reading, &step) }
+        endWithTheRest(&step, said)
         tell(&step, said)
         settle(now: now)
 
@@ -338,7 +386,7 @@ struct LimitCallBook: Equatable, Sendable {
 
     private func note(_ record: Record, _ step: inout Step, isNews: Bool = true) {
         guard let kind = record.kind else { return }
-        let fact = LimitFact(.limitReset(kind, of: record.login), used: record.used)
+        let fact = LimitFact(.limitReset(kind, of: record.login), used: record.atMost)
         step.reset[record.target] = fact
         if isNews, step.band != nil, record.resetIsNews {
             step.news[record.account, default: []].append(fact)
@@ -380,16 +428,26 @@ struct LimitCallBook: Equatable, Sendable {
         case .goesOn:
             if joined != nil { stored.records[index].with = nil }
         }
-        stored.records[index].used = reading.used
-        stored.records[index].resetsAt = reading.resetsAt
+        stored.records[index].hear(reading.used, until: reading.resetsAt)
 
         guard let band = step.band else { return }
-        while stored.records[index].level > 0,
-              reading.used <= band.mark(of: stored.records[index].level) - Self.slack {
-            stored.records[index].lower(to: stored.records[index].level - 1)
-        }
-        if now.timeIntervalSince(reading.at) <= Self.freshFor {
-            stored.records[index].raise(to: band.level(of: reading.used), at: now)
+        stored.records[index].ease(by: band)
+        if now.timeIntervalSince(reading.at) <= Self.freshFor { stored.records[index].raise(by: band, at: now) }
+    }
+
+    /// A few percent gone to nothing wait two minutes to be a reset, but not
+    /// when a limit of the same login and term reset in this very step.
+    private mutating func endWithTheRest(_ step: inout Step, _ said: [String: LimitReading]) {
+        for (account, resets) in step.early {
+            for index in stored.records.indices {
+                let record = stored.records[index]
+                guard record.account == account, record.zero != nil, let term = record.resetsAt,
+                      resets.contains(where: { abs(term.timeIntervalSince($0.term)) <= Self.together })
+                else { continue }
+                note(record, &step)
+                stored.records[index].startOver()
+                stored.records[index].resetsAt = said[record.target]?.resetsAt
+            }
         }
     }
 
@@ -438,7 +496,7 @@ struct LimitCallBook: Equatable, Sendable {
     /// of its login: a line more in that call, not a second one.
     private mutating func add(_ record: Record, to call: String, _ step: inout Step) {
         guard let kind = record.kind else { return }
-        let fact = LimitFact(.limitReset(kind, of: record.login), used: record.used)
+        let fact = LimitFact(.limitReset(kind, of: record.login), used: record.atMost)
         step.reset[record.target] = fact
         guard step.band != nil, record.resetIsNews,
               let index = stored.resets.firstIndex(where: { $0.id == call }) else { return }
@@ -474,6 +532,7 @@ struct LimitCallBook: Equatable, Sendable {
             stored.resets = []
             for index in stored.records.indices {
                 stored.records[index].lower(to: 0)
+                stored.records[index].told = nil
                 stored.records[index].with = nil
             }
         }
@@ -494,7 +553,7 @@ struct LimitCallBook: Equatable, Sendable {
             guard let since = record.since, let fact = Self.low(record) else { continue }
             let was = stood.first { $0.target == record.target }
             result.standing.append(.init(
-                target: record.target, severity: record.level == 2 ? .critical : .warning,
+                target: record.target, severity: record.isCritical ? .critical : .warning,
                 since: since, fact: fact, moved: was.map { Self.differ($0, record) } ?? true))
         }
         guard step.band != nil else { return result }

@@ -568,7 +568,7 @@ void main() {
               held: held,
             );
           }
-          ..taskChanges = (project, number, {at}) =>
+          ..taskChanges = (project, number, {at, comment}) =>
               asked.add((project, number, at));
     final row = find.byKey(const ValueKey('changes-task-22'));
 

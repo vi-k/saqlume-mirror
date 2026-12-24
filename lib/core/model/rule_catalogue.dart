@@ -25,6 +25,7 @@ RuleThresholdUnit unitFromWire(Object? value) =>
 enum RuleThresholdRole {
   opens,
   opensCritical,
+  callsAgain,
   staysOpen,
   silence,
   waitsWhileWorking,

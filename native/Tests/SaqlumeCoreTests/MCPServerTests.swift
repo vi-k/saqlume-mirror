@@ -1441,7 +1441,7 @@ final class MCPServerTests: XCTestCase {
             .string("start_review"), .string("fates"), .string("finding"),
             .string("add_release"), .string("release_moves"), .string("composition"),
             .string("routine_key"), .string("release_sets"), .string("type_fields"), .string("owner_words"),
-            .string("task_folder"),
+            .string("task_folder"), .string("line_comments"),
         ]))
     }
 
@@ -1564,6 +1564,39 @@ final class MCPServerTests: XCTestCase {
             XCTAssertEqual(helper.asked.last?.arguments["folder_known"], known ? .bool(true) : nil)
             _ = await server.handle(call(5, "set_task", ["task": .number(4), "status": .string("review")]))
             XCTAssertEqual(helper.asked.last?.arguments["folder_known"], known ? .bool(true) : nil)
+        }
+    }
+
+    /// The eleventh group (task 382): answer_comments is listed and passed on
+    /// only when the helper keeps the owner's comments.
+    func testCommentsAreAnsweredOnlyToAHelperThatKeepsThem() async throws {
+        for known in [false, true] {
+            let helper = FakeHelperLine()
+            guard case var .object(caller) = typeFieldsCaller(ownCaller, typeFields: true),
+                case let .array(named)? = caller["tracker_fields"]
+            else { return XCTFail("no fields") }
+            let groups = TrackerFields.ownersWords + TrackerFields.taskFolders + (known ? TrackerFields.lineComments : [])
+            caller["tracker_fields"] = .array(named + groups.map(JSONValue.string))
+            helper.answer("describe_caller", .object(caller))
+            helper.answer("answer_comments", .object(["number": .number(4), "answered": .array([.number(1)])]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+            let listed = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
+            XCTAssertEqual(tools.contains { $0["name"] as? String == "answer_comments" }, known)
+            let asked = helper.asked.count
+            let answers = JSONValue.array([
+                .object(["comment": .number(1), "packet": .number(1), "fixed": .bool(true)]),
+            ])
+            let result = try await resultOf(
+                server.handle(call(3, "answer_comments", ["task": .number(4), "answers": answers])))
+            XCTAssertEqual(result["isError"] as? Bool == true, !known)
+            if known {
+                XCTAssertEqual(helper.asked.last?.arguments["answers"], answers)
+            } else {
+                XCTAssertTrue(text(of: result).contains("tracker_fields_unsupported"), text(of: result))
+                XCTAssertEqual(helper.asked.count, asked)
+            }
         }
     }
 

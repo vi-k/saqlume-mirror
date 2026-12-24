@@ -110,6 +110,11 @@ enum TrackerFields {
     static let folderMarkKey = "folder_known"
     static let folderMarked: Set<String> = ["set_task", "set_stage"]
 
+    /// The eleventh group (task 382), the owner's comments on the changes: the
+    /// tool `answer_comments`. A server shows it only when the helper names
+    /// it: an older helper knows no such route, and has no such comments.
+    static let lineComments = ["line_comments"]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

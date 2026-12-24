@@ -115,6 +115,14 @@ void main() {
     );
   });
 
+  testWidgets("the part after the owner's comments is named by them", (
+    tester,
+  ) async {
+    helper.summary = summaryJson(boundaries: 6);
+    await show(tester);
+    expect(said(tester, 'part-6'), startsWith('After the comments · '));
+  });
+
   testWidgets('a line stands between the parts and the files', (tester) async {
     await show(tester);
     final rule = tester.getRect(key('parts-rule'));

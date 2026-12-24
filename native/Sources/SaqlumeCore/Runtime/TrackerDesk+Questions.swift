@@ -129,7 +129,7 @@ extension TrackerDesk {
     func ownersSaid(
         after index: Int?, in item: TrackerItem, _ doc: TrackerDocument, naming: Int? = nil
     ) -> [String] {
-        var said = doc.entries[(index.map { $0 + 1 } ?? 0)...].compactMap { Self.ownersWord(in: $0, of: doc) }
+        var said = ((index.map { $0 + 1 } ?? 0)..<doc.entries.count).compactMap { Self.ownersWord(at: $0, of: doc) }
         if let index, let since = TrackerFormat.moment(doc.entries[index].at, zone: zone),
            let epic = item.epic, let lead = try? readHeader(of: self.item(epic)).doc {
             let ours: Set<Int> = naming.map { [item.number, $0] } ?? [item.number]
@@ -173,10 +173,10 @@ extension TrackerDesk {
     /// The owner's word [entry] of feed [doc] carries: an entry of theirs,
     /// without the quotes of others' words and the pictures, or their
     /// answer to a question of [doc] (task 267). Nil for any other.
-    static func ownersWord(in entry: TrackerEntry, of doc: TrackerDocument) -> String? {
-        entry.author == "owner"
-            ? TrackerFormat.withoutPictures(unquoted(entry.text))
-            : TrackerFormat.ownersAnswer(in: entry, of: doc)
+    static func ownersWord(at place: Int, of doc: TrackerDocument) -> String? {
+        let entry = doc.entries[place]
+        guard entry.author == "owner" else { return TrackerFormat.ownersAnswer(in: entry, of: doc) }
+        return doc.isPacket(place) ? nil : TrackerFormat.withoutPictures(unquoted(entry.text))
     }
 
     /// The owner's answers to the questions of the live items [holder]

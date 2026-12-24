@@ -1,4 +1,14 @@
 {
+  "lib/changes/line_comment_card.dart": [
+    "_Word.onPressed: () => presses.close(sent.number, closed: !sent.closed)"
+  ],
+  "lib/changes/line_comments_pane.dart": [
+    "Semantics.onTap: onPressed"
+  ],
+  "lib/changes/line_comments_send.dart": [
+    "FilledButton.onPressed: goes ? () => unawaited(_send(returning: returning?.$1)) : null",
+    "OutlinedButton.onPressed: () => _stages.isOpen ? _stages.close() : _stages.open()"
+  ],
   "lib/changes/picture_change.dart": [
     "Slider.onChanged: (mix) => widget.stand.mix = mix"
   ],
@@ -213,6 +223,9 @@
     "GestureDetector.onTap: sending ? null : () { _deferred = !_deferred; _typed(); }",
     "TrackerActionWord.onPressed: _canCreate ? () => unawaited(_create()) : null",
     "TrackerActionWord.onPressed: _sending ? null : _openTags"
+  ],
+  "lib/tracker/tracker_comments_first.dart": [
+    "FilledButton.onPressed: _sending ? null : () => unawaited(_send())"
   ],
   "lib/tracker/tracker_offers.dart": [
     "TextButton.onPressed: onPressed"

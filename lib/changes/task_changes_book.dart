@@ -112,7 +112,7 @@ class TaskChangesBook extends ChangeNotifier {
   TaskChangesBook({
     required this.project,
     required this.number,
-    required Future<Map<String, Object?>> Function() summary,
+    required Future<Map<String, Object?>> Function({bool renames}) summary,
     required ChangedFilesAsk files,
     required this._helper,
     required this._connected,
@@ -133,7 +133,7 @@ class TaskChangesBook extends ChangeNotifier {
   final String project;
   final int number;
 
-  final Future<Map<String, Object?>> Function() _askSummary;
+  final Future<Map<String, Object?>> Function({bool renames}) _askSummary;
   final ChangedFilesAsk _askFiles;
   final Listenable _helper;
   final bool Function() _connected;
@@ -344,6 +344,16 @@ class TaskChangesBook extends ChangeNotifier {
     });
   }
 
+  /// The files' new names are wanted from now on ([TaskChanges.renames]):
+  /// the task has comments, which follow their files.
+  void wantRenames() {
+    if (_wantsRenames) return;
+    _wantsRenames = true;
+    if (_changes?.takesComments ?? false) _askSoon(now: true);
+  }
+
+  bool _wantsRenames = false;
+
   /// Asks again on the owner's word, after a failure.
   void retry() => _askSoon(now: true);
 
@@ -352,8 +362,12 @@ class TaskChangesBook extends ChangeNotifier {
     _asking = true;
     final began = clock.now();
     try {
-      final changes = TaskChanges.fromJson(await _askSummary());
+      // Asked of a helper that says it knows: an older one refuses a key it
+      // does not.
+      final renames = _wantsRenames && (_changes?.takesComments ?? false);
+      final changes = TaskChanges.fromJson(await _askSummary(renames: renames));
       if (_disposed) return;
+      if (_wantsRenames && !renames && changes.takesComments) _again = true;
       final first = _changes == null;
       // Its copy named anew, the boundaries before are worked out again.
       if (_changes?.copy != changes.copy) _kept.clear();
@@ -613,6 +627,13 @@ class TaskChangesBook extends ChangeNotifier {
     }
     return (text: text, gap: text == null ? ChangeGap.binary : null);
   }
+
+  /// The text of the blob [id] of the task's changes; null when it is gone,
+  /// or is none. Throws nothing.
+  Future<String?> textOf(String id) async => switch (_changes) {
+    final where? => (await _textOf(where, id)).text,
+    null => null,
+  };
 
   /// The view of the open file told how many changes it has, and which one
   /// is at the top.

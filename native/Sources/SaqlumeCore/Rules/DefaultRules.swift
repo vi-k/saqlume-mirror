@@ -1552,7 +1552,8 @@ enum DefaultRules {
     }
 
     /// The marks a limit is called about at. 90 and 100% are the owner's own
-    /// (2026-12-23), the other two steps stand beside them.
+    /// (2026-12-23), the other two steps stand beside them; the high one calls
+    /// at 100% too, a third time.
     static func limitBand(_ sensitivity: RuleSensitivity.Active) -> LimitBand {
         switch sensitivity {
         case .low: LimitBand(low: 95, critical: 100)
@@ -1577,7 +1578,9 @@ enum DefaultRules {
             return [
                 RuleThreshold(role: .opensCritical, unit: .percentOfLimit, number: Double(band.critical)),
                 RuleThreshold(role: .opens, unit: .percentOfLimit, number: Double(band.low)),
-            ]
+            ] + (band.usedUp.map {
+                [RuleThreshold(role: .callsAgain, unit: .percentOfLimit, number: Double($0))]
+            } ?? [])
         }
     ) { input, dateOverride, targetPhases, _ in
         guard let limits = input.limits else { return [] }

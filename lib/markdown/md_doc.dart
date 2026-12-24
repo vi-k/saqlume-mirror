@@ -221,6 +221,20 @@ final class MdDoc {
   /// The offset of each source line in [text].
   final List<int> lineStarts;
 
+  /// The source line [offset] is on, 0 for the first.
+  int lineOf(int offset) {
+    var low = 0, high = lineStarts.length - 1;
+    while (low < high) {
+      final middle = (low + high + 1) >> 1;
+      if (lineStarts[middle] <= offset) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return low;
+  }
+
   /// The text as [readMarkdown] reads it: what the source view draws.
   final List<MdBlock> blocks;
 

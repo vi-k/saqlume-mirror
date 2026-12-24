@@ -83,6 +83,23 @@ final class LimitCallBookTests: XCTestCase {
         XCTAssertEqual(desk.last.standing.map(\.severity), [.critical])
     }
 
+    /// 100% is said on every step: where the second mark comes before it, as a
+    /// third call.
+    func testAnEarlySecondMarkIsFollowedByOneOfTheLimitUsedUp() {
+        var desk = desk(DefaultRules.limitBand(.high))
+        let term = start + 3 * Self.day
+        XCTAssertEqual(said(desk.hear([week(80, until: term)])), ["low: c1: the weekly limit is 80% used"])
+        XCTAssertEqual(said(desk.hear([week(95, until: term)])), ["critical: c1: the weekly limit is 95% used"])
+        XCTAssertEqual(desk.hear([week(99, until: term)]), [])
+        XCTAssertEqual(said(desk.hear([week(100, until: term)])), ["critical: c1: the weekly limit is 100% used"])
+        XCTAssertEqual(desk.book.calls.count, 1)
+        XCTAssertEqual(desk.last.standing.map(\.severity), [.critical])
+        XCTAssertEqual(desk.hear([week(100, until: term)]), [])
+
+        var leap = self.desk(DefaultRules.limitBand(.high))
+        XCTAssertEqual(leap.hear([week(100, until: term)]).count, 1, "all three passed at once are one call")
+    }
+
     func testBothMarksPassedAtOnceAreOneCall() {
         var desk = desk()
         let term = start + 3 * Self.hour
@@ -171,6 +188,18 @@ final class LimitCallBookTests: XCTestCase {
         let none = week(0, until: start + Self.hour)
         _ = unused.hear([none])
         XCTAssertEqual(unused.hear([none], after: Self.hour).count, 0)
+    }
+
+    /// Two sessions roll the percent back: the hours ran out all the same.
+    func testHoursUsedUpAreNewsWhenTheyResetFromAPercentLess() {
+        let term = start + 3 * Self.hour
+        for (last, calls) in [(99, ["reset: c1: the five-hour limit has reset, it was 100% used"]), (95, [])] {
+            var desk = desk()
+            _ = desk.hear([number(.fiveHour, 100, until: term)])
+            let rolled = number(.fiveHour, last, until: term)
+            _ = desk.hear([rolled])
+            XCTAssertEqual(said(desk.hear([rolled], after: 3 * Self.hour)), calls, "\(last)%")
+        }
     }
 
     func testLimitsOfOneTermAreOneCall() {
@@ -368,6 +397,77 @@ final class LimitCallBookTests: XCTestCase {
         XCTAssertEqual(desk.last.standing, [], "the slack is for a number that moves, not for marks that did")
         desk.band = LimitBand(low: 80, critical: 95)
         XCTAssertEqual(desk.hear([week(96, until: term)]).map(\.kind), [.critical])
+    }
+
+    /// The week began anew, so its model's few percent are gone for good and
+    /// need no two minutes to be believed.
+    func testAFewPercentOfAModelGoneWithItsWeekAreOneCall() {
+        let term = start + 3 * Self.day
+        for waited in [false, true] {
+            var desk = desk()
+            _ = desk.hear([week(92, until: term), number(.model("Fable"), 3, until: term + 2)])
+            if waited {
+                XCTAssertEqual(desk.hear([week(92, until: term), number(.model("Fable"), 0, until: term)]), [])
+            }
+            let gone = [week(0, until: term), number(.model("Fable"), 0, until: term)]
+            XCTAssertEqual(
+                said(desk.hear(gone)),
+                [
+                    "reset: c1: the weekly limit has reset, it was 92% used; "
+                        + "c1: the weekly limit of Fable has reset, it was 3% used"
+                ])
+            XCTAssertEqual(desk.hear(gone, after: 125), [])
+            XCTAssertEqual(desk.hear(gone, after: 125), [])
+        }
+    }
+
+    /// There and back: the high step's 95% was said, and the number has not
+    /// moved.
+    func testAStepTurnedAwayAndBackSaysNothingAgain() {
+        let term = start + 3 * Self.day
+        for (step, used) in [(RuleSensitivity.Active.high, 96), (.high, 100), (.medium, 92), (.medium, 87)] {
+            for other in RuleSensitivity.Active.allCases where other != step {
+                var desk = desk(DefaultRules.limitBand(step))
+                _ = desk.hear([week(max(used, 90), until: term)])
+                _ = desk.hear([week(used, until: term)])
+                desk.band = DefaultRules.limitBand(other)
+                let away = desk.hear([week(used, until: term)])
+                XCTAssertEqual(away.filter { $0.kind == .reset }, [])
+                desk.book.announced(Set(desk.book.calls.map(\.id)))
+                desk.band = DefaultRules.limitBand(step)
+                _ = desk.hear([week(used, until: term)])
+                XCTAssertEqual(desk.book.calls.map(\.announced), [true], "\(step) \(used)% by \(other)")
+                XCTAssertEqual(desk.last.standing.count, 1)
+            }
+        }
+        // Eased and grown anew, it is said anew.
+        var desk = desk(DefaultRules.limitBand(.high))
+        _ = desk.hear([week(96, until: term)])
+        _ = desk.hear([week(84, until: term)])
+        XCTAssertEqual(desk.hear([week(96, until: term)]).map(\.kind), [.critical])
+    }
+
+    /// The owner turns the step while a warning stands: a mark they were called
+    /// about is not said again for its place among the new ones.
+    func testAMarkAlreadySaidIsNotSaidAgainByAnotherStep() {
+        let term = start + 3 * Self.day
+        for (first, used, next) in [
+            (RuleSensitivity.Active.medium, 100, RuleSensitivity.Active.high), (.high, 100, .low), (.low, 96, .high),
+        ] {
+            var desk = desk(DefaultRules.limitBand(first))
+            let call = desk.hear([week(used, until: term)])
+            XCTAssertEqual(call.count, 1)
+            desk.book.announced(Set(call.map(\.id)))
+            desk.book.toldTelegram(call[0].id)
+            desk.band = DefaultRules.limitBand(next)
+            _ = desk.hear([week(used, until: term)])
+            XCTAssertEqual(desk.book.calls.map(\.announced), [true], "\(first) to \(next)")
+            XCTAssertEqual(desk.book.calls.map(\.telegram), [true], "\(first) to \(next)")
+        }
+        var desk = desk()
+        _ = desk.hear([week(96, until: term)])
+        desk.band = DefaultRules.limitBand(.high)
+        XCTAssertEqual(desk.hear([week(96, until: term)]).map(\.kind), [.critical], "95% was not said")
     }
 
     func testTheFirstStepEverSaysWhatIsTrueNow() {

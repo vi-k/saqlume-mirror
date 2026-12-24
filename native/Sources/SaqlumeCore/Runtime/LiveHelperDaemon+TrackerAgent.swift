@@ -163,6 +163,7 @@ extension LiveHelperDaemon {
         if status == .working || status == .review, !written.archived {
             let open = Self.openOfferObjects(of: written.doc)
             if !open.isEmpty { payload["open_offers"] = .array(open) }
+            Self.nameOpenComments(of: written, in: &payload)
         }
         // Taken: all its offers and where each stands, as describe_tracker
         // gives them, so that a session taking it after another hears of a
@@ -218,6 +219,7 @@ extension LiveHelperDaemon {
         }
         payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 }
         if let review = Self.reviewWord(of: written.item, doc: written.doc, by: workflow) { payload["review"] = .string(review) }
+        Self.nameOpenComments(of: written, in: &payload)
         return HelperRouteResponse(type: "tracker_stage", payload: payload)
     }
 
@@ -951,6 +953,53 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: "tracker_question", payload: payload)
     }
 
+    /// `answer_comments`: the session at work on task [number], or its epic's
+    /// lead, answers the owner's comments on its changes (task 382). The
+    /// answer names those that still wait, and with them the words the owner
+    /// added after the packet the session read.
+    func answerComments(
+        _ number: Int, answers: [TrackerCommentAnswer], context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(.task(number), in: place.index)
+        let held = try await heldElsewhere(number, by: agent, place: place)
+        let written = try await agentWrite(
+            .answerLineComments(number: number, by: agent, answers: answers, expecting: held),
+            number: number, place: place, by: agent)
+        var payload: [String: JSONValue] = [
+            "number": .number(Double(number)),
+            "answered": .array(answers.map { .number(Double($0.comment)) }),
+        ]
+        Self.nameOpenComments(of: written, in: &payload)
+        let comments = Self.lineComments(in: written.folder)
+        let added: [JSONValue] = answers.compactMap { answer in
+            guard let comment = comments?.comment(answer.comment), comment.asked > answer.packet else { return nil }
+            return .object([
+                "comment": .number(Double(answer.comment)), "packet": .number(Double(comment.asked)),
+                "words": .string(comment.words(after: answer.packet)),
+            ])
+        }
+        if !added.isEmpty { payload["owner_added"] = .array(added) }
+        return HelperRouteResponse(type: "tracker_comments_answered", payload: payload)
+    }
+
+    /// The comments on the changes kept in item folder [folder]; none when it
+    /// has none, or a file that cannot be read.
+    nonisolated static func lineComments(in folder: String) -> TrackerLineComments? {
+        (try? TrackerLineComments.read(in: folder)) ?? nil
+    }
+
+    /// `open_comments`: the numbers of the owner's comments on the changes
+    /// that wait for an answer (task 382). They hold nothing: the owner
+    /// decides.
+    nonisolated static func nameOpenComments(
+        of written: TrackerAgentWrite, in payload: inout [String: JSONValue]
+    ) {
+        guard !written.archived, let due = lineComments(in: written.folder)?.due(), !due.isEmpty else { return }
+        payload["open_comments"] = .array(due.map { .number(Double($0.number)) })
+    }
+
     /// `set_offer`: the session marks its offer a task for later on the
     /// owner's words (task 204), with task [added] it made for it, or with
     /// one the tracker makes of the offer as the owner's press does. While
@@ -1353,7 +1402,19 @@ extension LiveHelperDaemon {
         // (task 447); an answer they wait for in a feed, by its entry there.
         if let holder = Self.trackerHolder(agent.holder) {
             paidTheFeed(.words, holder: holder)
-            if case .post(_, _, _, foreign: false) = change { paidTheFeed(Self.answerDue(written.item), holder: holder) }
+            let answers =
+                switch change {
+                case .post(_, _, _, foreign: false), .answerLineComments: true
+                default: false
+                }
+            // An entry answers the words read, not the comments on the
+            // changes, and an answer to those not the words (task 382).
+            if answers,
+               !wantsAnswer(
+                   written.doc.seen, of: written.doc, comments: Self.lineComments(in: written.folder),
+                   project: written.index.project) {
+                paidTheFeed(Self.answerDue(written.item), holder: holder)
+            }
         }
         await noteTrackerRevision(project: written.index.project, revision: written.revision)
         return answered

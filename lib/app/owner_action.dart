@@ -464,6 +464,8 @@ enum ActOf {
   lidHoldLimit,
   limit,
   limitsPoll,
+  lineComment,
+  lineComments,
   loadStop,
   loginAdd,
   loginItems,

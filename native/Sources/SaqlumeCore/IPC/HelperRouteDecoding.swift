@@ -61,7 +61,7 @@ extension HelperRouteKind {
              // Paths, and writes into the owner's project: a field this build
              // cannot name is a change it would make misread.
              .trackerList, .trackerTask, .trackerChange, .trackerArchive, .trackerArchivedTask,
-             .describeTaskChanges, .taskChangesFiles,
+             .describeTaskChanges, .taskChangesFiles, .keepChangeTexts,
              .trackerArchivedRoutine,
              .trackerAnalytics,
              // The window's word on events it printed or did not: a field
@@ -85,7 +85,7 @@ extension HelperRouteKind {
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .setFields,
              .offerTask,
-             .askOwner, .setQuestion, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
+             .askOwner, .setQuestion, .answerComments, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
              .runRoutine,
              .proposeEdit, .setEdit,
              // Numbers the owner reads off the status bar: a field this build
@@ -148,6 +148,8 @@ extension HelperRouteKind {
         case .offerTask: true
         // And asks the owner (task 267).
         case .askOwner, .setQuestion: true
+        // And answers the owner's comments on the changes (task 382).
+        case .answerComments: true
         // And marks an offer a task on the owner's words (task 204).
         case .setOffer: true
         // And proposes edits of periodic tasks, and decides them on the
@@ -796,9 +798,18 @@ extension HelperRouteRequest {
             return .trackerArchivedTask(
                 project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]))
         case .describeTaskChanges:
-            try requireKeys(payload, kind: kind, required: ["project", "number"])
+            try requireKeys(payload, kind: kind, required: ["project", "number"], optional: ["renames"])
             return .describeTaskChanges(
-                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]))
+                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]),
+                renames: try nullable(payload["renames"], flag) ?? false)
+        case .keepChangeTexts:
+            try requireKeys(payload, kind: kind, required: ["project", "number", "blobs"])
+            guard case let .array(blobs)? = payload["blobs"], (1...maximumKeptTexts).contains(blobs.count) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .keepChangeTexts(
+                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]),
+                blobs: try blobs.map(blobName))
         case .taskChangesFiles:
             // Two boundaries, or what is not committed; `to` null is the
             // copy as it is.
@@ -1124,6 +1135,10 @@ extension HelperRouteRequest {
             default: throw HelperRouteValidationError.invalidPayload
             }
             return .setQuestion(target, number: try itemNumber(payload["question"]), end: end)
+        case .answerComments:
+            try requireKeys(payload, kind: kind, required: ["task", "answers"])
+            return .answerComments(
+                task: try itemNumber(payload["task"]), answers: try commentAnswers(payload["answers"]))
         case .setOffer:
             // A task for later on the owner's words (task 204): the task
             // made for it already, or none to have the tracker make it.
@@ -1826,6 +1841,24 @@ extension HelperRouteRequest {
 
     /// The findings of `post_review` a session decides otherwise than the
     /// judge advised.
+    /// The answers of `answer_comments`, one to a comment (task 382).
+    private static func commentAnswers(_ value: JSONValue?) throws -> [TrackerCommentAnswer] {
+        guard case let .array(list)? = value, (1...TrackerLineComments.mostComments).contains(list.count) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        let answers = try list.map { one in
+            guard case let .object(fields) = one, Set(fields.keys).isSubset(of: ["comment", "packet", "fixed", "text"])
+            else { throw HelperRouteValidationError.invalidPayload }
+            let text = (try nullable(fields["text"], trackerText) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard text.count <= TrackerLineComments.longestWords else { throw HelperRouteValidationError.invalidPayload }
+            return TrackerCommentAnswer(
+                comment: try itemNumber(fields["comment"]), packet: try itemNumber(fields["packet"]),
+                fixed: try flag(fields["fixed"]), text: text)
+        }
+        guard Set(answers.map(\.comment)).count == answers.count else { throw HelperRouteValidationError.invalidPayload }
+        return answers
+    }
+
     private static func reviewFates(_ value: JSONValue?) throws -> [TrackerFateGiven] {
         guard case let .array(items)? = value, items.count <= 1_000 else {
             throw HelperRouteValidationError.invalidPayload
@@ -1996,6 +2029,70 @@ extension HelperRouteRequest {
         let text = try string(value, maximum: 512 * 1_024)
         guard !text.contains("\u{0}") else { throw HelperRouteValidationError.invalidPayload }
         return text
+    }
+
+    /// The owner's comments on the lines a task changed, sent together (task
+    /// 382). The window cuts the code and the words to the limits, so one
+    /// past them is no packet of its making.
+    private static func linePacket(_ value: JSONValue?, kind: HelperRouteKind) throws -> TrackerLinePacket {
+        guard case let .object(packet)? = value else { throw HelperRouteValidationError.invalidPayload }
+        try requireKeys(packet, kind: kind, required: ["id", "comments"], optional: ["words"])
+        guard case let .array(comments)? = packet["comments"],
+              (1...TrackerLineComments.mostComments).contains(comments.count)
+        else { throw HelperRouteValidationError.invalidPayload }
+        func words(_ value: JSONValue?) throws -> String {
+            let words = try trackerText(value)
+            guard words.count <= TrackerLineComments.longestWords else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return words
+        }
+        func id(_ value: JSONValue?) throws -> String {
+            let id = try string(value, maximum: 64)
+            guard !id.isEmpty, isPrintable(id) else { throw HelperRouteValidationError.invalidPayload }
+            return id
+        }
+        return TrackerLinePacket(
+            id: try id(packet["id"]), words: try nullable(packet["words"], words) ?? "",
+            comments: try comments.map { value in
+                guard case let .object(comment) = value else { throw HelperRouteValidationError.invalidPayload }
+                let text = try words(comment["text"])
+                guard text.contains(where: { !$0.isWhitespace }) else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+                // Words added to a comment sent before, or a new one.
+                if comment["comment"] != nil {
+                    try requireKeys(comment, kind: kind, required: ["comment", "text"])
+                    return .init(what: .more(comment: try itemNumber(comment["comment"])), text: text)
+                }
+                try requireKeys(comment, kind: kind, required: ["id", "place", "text"])
+                return .init(what: .new(id: try id(comment["id"]), place: try linePlace(comment["place"])), text: text)
+            })
+    }
+
+    /// The most texts asked to be kept at once: two sides of as many
+    /// comments as a packet has.
+    private static let maximumKeptTexts = 2 * TrackerLineComments.mostComments
+
+    private static func blobName(_ value: JSONValue?) throws -> String {
+        let name = try string(value, maximum: 64)
+        guard [40, 64].contains(name.count), name.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return name
+    }
+
+    private static func linePlace(_ value: JSONValue?) throws -> TrackerLinePlace {
+        guard let value, let place = TrackerLinePlace(value), place.file.utf8.count <= 4_096,
+              !place.file.contains("\u{0}"), place.code.count <= TrackerLineComments.mostCode,
+              place.code.allSatisfy({
+                  $0.count <= TrackerLineComments.longestCode && !$0.unicodeScalars.contains { $0 == "\n" || $0 == "\0" }
+              }),
+              [place.old, place.now].allSatisfy({ side in
+                  side.map { $0.blob.count <= 64 && $0.blob.allSatisfy { $0.isASCII && $0.isHexDigit } } ?? true
+              })
+        else { throw HelperRouteValidationError.invalidPayload }
+        return place
     }
 
     /// A periodic task's settings as the window sends them; what they do
@@ -2233,6 +2330,19 @@ extension HelperRouteRequest {
             return .returnToStage(
                 number: try itemNumber(change["number"]), stage: try stageName(change["stage"]),
                 text: try nullable(change["text"], trackerText))
+        case "line_comments":
+            // Task 382. `returning`, a stage's key: the task is returned to
+            // it with them.
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number", "packet"], optional: ["returning", "delivered"])
+            return .lineComments(
+                number: try itemNumber(change["number"]), packet: try linePacket(change["packet"], kind: kind),
+                returning: try nullable(change["returning"], stageName))
+        case "line_comment_closed":
+            try requireKeys(change, kind: kind, required: ["kind", "number", "comment", "closed"])
+            return .closeLineComment(
+                number: try itemNumber(change["number"]), comment: try itemNumber(change["comment"]),
+                closed: try flag(change["closed"]))
         case "set_tags":
             try requireKeys(change, kind: kind, required: ["kind", "number", "tags"])
             return .setTags(number: try itemNumber(change["number"]), tags: try tagList(change["tags"]))

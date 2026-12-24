@@ -329,6 +329,7 @@ extension LiveHelperDaemon {
         let (view, near) = try await desk.windowTask(number, workflow: workflow)
         let index = await desk.index()
         var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
+        Self.addLineComments(of: view, to: &payload)
         payload.merge(Self.windowStageFields(of: view, by: workflow, zone: desk.zone)) { $1 }
         // The stays on its stages for the card of a stage (task 322).
         let root = desk.root
@@ -588,6 +589,7 @@ extension LiveHelperDaemon {
         }
         let view = try TrackerTaskView.read(archived: row, folder: folder)
         var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
+        Self.addLineComments(of: view, to: &payload)
         // Where it stopped: the closed card's one source of its stage, as
         // the list carries no archived rows (coupling after the archive,
         // ruling 12).
@@ -639,6 +641,13 @@ extension LiveHelperDaemon {
             payload["stage_visits"] = nil
             payload["epic_tasks"] = nil
             if size(payload) <= budget { return HelperRouteResponse(type: type, payload: payload) }
+        }
+        // Then the code the comments on the changes were put on (task 382).
+        if let comments = payload["line_comments"] {
+            for open in [true, false] {
+                payload["line_comments"] = cuttingCode(comments, keepingOpen: open)
+                if size(payload) <= budget { return HelperRouteResponse(type: type, payload: payload) }
+            }
         }
         guard case let .array(tasks)? = payload["tasks"] else { throw TrackerRefusal.answerTooLarge(number) }
         var cut = payload
@@ -806,6 +815,7 @@ extension LiveHelperDaemon {
             // 167).
             let offers = Self.offerObjects(of: view.entries, states: view.item.offers)
             if !offers.isEmpty { payload["offers"] = .array(offers) }
+            Self.addOpenComments(of: view, to: &payload)
             if epic != nil {
                 guard view.item.isEpic else { throw TrackerRefusal.notAnEpic(number) }
                 payload["tasks"] = .array(
@@ -1098,11 +1108,9 @@ extension LiveHelperDaemon {
         guard let own = trackerOwnSession(of: view.item.number, in: index),
               let agent = try? await trackerAgent(context), isCaller(own, agent)
         else { return false }
-        let workflow = trackerWorkflow(project: index.project), language = trackerLanguage()()
-        let unanswered = Set(view.sent).subtracting(view.seen).contains {
-            !Self.onlyDecides(view.entries[$0].text, in: workflow, language: language)
-        }
-        if unanswered, let holder = Self.trackerHolder(agent.holder) {
+        let unread = Array(Set(view.sent).subtracting(view.seen))
+        if let doc = view.doc, wantsAnswer(unread, of: doc, comments: view.comments, project: index.project),
+           let holder = Self.trackerHolder(agent.holder) {
             owesTheFeed(Self.answerDue(view.item), holder: holder)
         }
         return true
@@ -1765,6 +1773,73 @@ extension LiveHelperDaemon {
         ])
     }
 
+    /// The owner's comments on the changes of [view] for the window (task
+    /// 382): `line_comments`, the file as it is, and the entries of the
+    /// packets named by `packet`, without the words, which the window draws
+    /// of the file. While the file cannot be read, `line_comments_unread`,
+    /// and the entries keep them.
+    static func addLineComments(of view: TrackerTaskView, to payload: inout [String: JSONValue]) {
+        if view.commentsUnread { payload["line_comments_unread"] = .bool(true) }
+        guard let comments = view.comments else { return }
+        payload["line_comments"] = comments.json
+        guard let packets = view.doc?.packets, case var .array(entries)? = payload["entries"] else { return }
+        for (place, packet) in packets
+        where entries.indices.contains(place) && comments.packets.contains(where: { $0.number == packet }) {
+            guard case var .object(entry) = entries[place] else { continue }
+            entry["packet"] = .number(Double(packet))
+            entry["text"] = .string("")
+            entries[place] = .object(entry)
+        }
+        payload["entries"] = .array(entries)
+    }
+
+    /// The owner's open comments on the changes of [view] for a session (task
+    /// 382): `line_comments`, those waiting for an answer first, each with
+    /// its last packet, its place, the owner's words and the last answer, and
+    /// `more`, how many did not fit. The code is in the packets' entries.
+    static func addOpenComments(of view: TrackerTaskView, to payload: inout [String: JSONValue]) {
+        if view.commentsUnread { payload["line_comments_unread"] = .bool(true) }
+        let open = (view.comments?.comments ?? []).filter { !$0.closed }
+        guard !open.isEmpty else { return }
+        var room = TrackerLineComments.longestEntry
+        var said: [JSONValue] = []
+        for comment in open.filter(\.isDue) + open.filter({ !$0.isDue }) {
+            var fields: [String: JSONValue] = [
+                "comment": .number(Double(comment.number)), "packet": .number(Double(comment.asked)),
+                "file": .string(comment.place.file), "lines": .string(comment.place.linesSaid),
+                "words": .string(comment.words()), "answered": .bool(comment.isAnswered),
+            ]
+            if let last = comment.thread.last(where: { $0.answer != nil }), let answer = last.answer {
+                fields["answer"] = .object([
+                    "fixed": .bool(answer.fixed), "text": .string(last.text), "by": .string(answer.by),
+                ])
+            }
+            let object = JSONValue.object(fields)
+            room -= (try? JSONEncoder().encode(object).count) ?? 0
+            guard room >= 0 else { break }
+            said.append(object)
+        }
+        var fields: [String: JSONValue] = ["comments": .array(said)]
+        if said.count < open.count { fields["more"] = .number(Double(open.count - said.count)) }
+        payload["line_comments"] = .object(fields)
+    }
+
+    /// `line_comments` without the code of its comments, of the closed ones
+    /// alone while [open] keep it: what a long answer goes without.
+    private static func cuttingCode(_ value: JSONValue, keepingOpen open: Bool) -> JSONValue {
+        guard case var .object(file) = value, case let .array(comments)? = file["comments"] else { return value }
+        file["comments"] = .array(comments.map { comment in
+            guard case var .object(fields) = comment, !open || fields["closed"] == .bool(true),
+                  case var .object(place)? = fields["place"], place["code"] != nil
+            else { return comment }
+            place["code"] = nil
+            fields["place"] = .object(place)
+            fields["code_cut"] = .bool(true)
+            return .object(fields)
+        })
+        return .object(file)
+    }
+
     /// Sets [TrackerState.beforeOwnersChange]; for tests.
     func setBeforeOwnersChange(_ step: (@Sendable () async -> Void)?) {
         trackerState.beforeOwnersChange = step
@@ -1829,6 +1904,12 @@ extension LiveHelperDaemon {
             change = .releaseHolder(
                 holder: holder, process: Self.rowProcess(process, among: sessionRegistry.sessions()))
         }
+        // The entry names the part of the work each comment is on.
+        if case let .lineComments(number, packet, returning, _, workflow, to) = change {
+            change = .lineComments(
+                number: number, packet: packet, returning: returning,
+                starts: await changeStarts(of: number, project: deskProject), workflow: workflow, to: to)
+        }
         var madeElsewhere: (task: Int, project: String)?
         if case let .decideOffer(number, offer, .task, nil, nil, _) = change {
             let found = try await desk.openOffer(number: number, offer: offer)
@@ -1887,13 +1968,25 @@ extension LiveHelperDaemon {
         let staleFiles: [String]? =
             if case let .answerQuestion(number, _, _, _) = change { await desk.staleHandoverFiles(number) } else { nil }
         // Before the holder hears of it and goes on (task 452).
+        var packet: Int?
+        if case let .lineComments(number, sent, _, _, _, _) = change {
+            packet = (try? await desk.task(number))?.comments?.packet(sent.id)?.number
+        }
         await keepChanges(
-            Self.changeSteps(before: before, after: index, change: change), before: before, after: index, desk: desk)
+            Self.changeSteps(before: before, after: index, change: change, packet: packet), before: before,
+            after: index, desk: desk)
         forgetAnswersDue(before: before, after: index)
-        // Taken back, the words want no answer (task 447).
-        if case let .deleteEntry(number, _, _, _) = change, let item = index.item(number),
+        // Taken back, the words want no answer (task 447), nor does a comment
+        // on the changes the owner closed (task 382).
+        let withdrawn: Int? =
+            switch change {
+            case let .deleteEntry(number, _, _, _), let .closeLineComment(number, _, true): number
+            default: nil
+            }
+        if let number = withdrawn, let item = index.item(number),
            let holder = trackerOwnSession(of: number, in: index).flatMap({ Self.trackerHolder($0.id) }),
-           let view = try? await desk.task(number), view.sent.isEmpty {
+           let view = try? await desk.task(number), let doc = view.doc,
+           !wantsAnswer(view.seen, of: doc, comments: view.comments, project: index.project) {
             paidTheFeed(Self.answerDue(item), holder: holder)
         }
         // At once, not when the feed hears it: the window that made the change
@@ -2355,6 +2448,10 @@ extension LiveHelperDaemon {
                 workflow: trackerWorkflow(project: project), skip: skip)
         case let .returnToStage(number, stage, text, nil):
             .returnToStage(number: number, stage: stage, text: text, workflow: trackerWorkflow(project: project))
+        case let .lineComments(number, packet, returning, starts, nil, to):
+            .lineComments(
+                number: number, packet: packet, returning: returning, starts: starts,
+                workflow: trackerWorkflow(project: project), to: to)
         case let .stageLimit(number, stage, since, action, nil):
             .stageLimit(
                 number: number, stage: stage, since: since, action: action,
@@ -2653,7 +2750,8 @@ extension LiveHelperDaemon {
             let .editEntry(number, _, _, _, _, _, _, _, _),
             let .setStatus(number, _, _, _), let .setMode(number, _, _), let .setWaits(number, _),
             let .decideOffer(number, _, _, _, _, _), let .answerQuestion(number, _, _, _),
-            let .deleteEntry(number, _, _, _), let .remove(number, _, _), let .reopen(number):
+            let .deleteEntry(number, _, _, _), let .remove(number, _, _), let .reopen(number),
+            let .lineComments(number, _, _, _, _, _):
             number
         case let .letGo(epic):
             epic
@@ -2695,6 +2793,9 @@ extension LiveHelperDaemon {
             .editEntry(
                 number: number, entry: entry, at: at, author: author, text: text, keep: keep, images: images,
                 files: files, to: to)
+        case let .lineComments(number, packet, returning, starts, workflow, _):
+            .lineComments(
+                number: number, packet: packet, returning: returning, starts: starts, workflow: workflow, to: to)
         default:
             change
         }
@@ -2774,6 +2875,15 @@ extension LiveHelperDaemon {
             return note(number) { item in
                 "Saqlume: the owner wrote to you from the feed of \(label(item)). Read it with describe_tracker, "
                     + "\(kind(item)) \(item.number), and answer in that feed with post_task."
+            }
+        case let .lineComments(number, packet, returning, _, _, _):
+            // With a return its event says it.
+            guard returning == nil else { return nil }
+            let count = packet.comments.count
+            return note(number) { item in
+                "Saqlume: the owner sent you \(count == 1 ? "1 comment" : "\(count) comments") on the changes of "
+                    + "\(label(item)). Read \(count == 1 ? "it" : "them") with describe_tracker, \(kind(item)) \(item.number), "
+                    + "and answer \(count == 1 ? "it" : "each") with answer_comments."
             }
         case let .editEntry(number, _, _, _, _, _, _, _, _):
             // Read before, it would be answered as it stood (task 447).
@@ -3382,6 +3492,10 @@ struct TrackerTaskView: Sendable {
     /// The item's file as read, for what the window's answer reads of it
     /// beyond the feed (task 256); nil for a view made by hand.
     var doc: TrackerDocument? = nil
+    /// The owner's comments on the lines a task changed (task 382), nil when
+    /// there are none, and whether there are some that cannot be read.
+    var comments: TrackerLineComments? = nil
+    var commentsUnread = false
 
     /// The item `number` of `index` as its folder holds it now.
     /// Live routine [key] as [index] has it (task 426).
@@ -3495,6 +3609,10 @@ extension TrackerTaskView {
             read: min(doc.read, doc.entries.count), edited: doc.edited, foreign: doc.foreign,
             typed: doc.typed, sent: doc.sent, seen: doc.seen, files: files, doc: doc
         )
+        guard !item.isEpic, !item.isRelease, !item.isRoutine else { return }
+        do {
+            comments = try TrackerLineComments.read(in: folder)
+        } catch { commentsUnread = true }
     }
 }
 

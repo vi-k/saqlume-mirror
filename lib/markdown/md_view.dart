@@ -18,6 +18,7 @@ import 'md_grid_view.dart';
 import 'md_inline.dart' show MdRange;
 import 'md_layout.dart' show mdSourceInks;
 import 'md_map.dart';
+import 'md_over.dart';
 
 /// A markdown file, or a plain text file ([plain]), read only, on the
 /// console's grid ([MdGridView]), as its [look] says: the source, every
@@ -53,6 +54,9 @@ class MarkdownView extends StatefulWidget {
     this.change,
     this.onPlace,
     this.onChanges,
+    this.over,
+    this.onLine,
+    this.lines,
     this.onDismiss,
   });
 
@@ -135,12 +139,42 @@ class MarkdownView extends StatefulWidget {
   /// found, and as the text is scrolled.
   final void Function(int count, int index)? onChanges;
 
+  /// In [MdLook.changes], what stands over the changes found, at the lines
+  /// of their text ([MdGridView.over]).
+  final MdOver Function(BuildContext context, MdDiff diff, MdOverSpace space)?
+  over;
+
+  /// In [MdLook.changes], told the line of the changes' text under the
+  /// pointer ([MdGridView.onLine]).
+  final ValueChanged<int?>? onLine;
+
+  /// Finds and shows the lines of the text drawn.
+  final MarkdownLines? lines;
+
   /// Esc with nothing in the file to let go: no find bar, cells or
   /// selection.
   final VoidCallback? onDismiss;
 
   @override
   State<MarkdownView> createState() => _MarkdownViewState();
+}
+
+/// The lines a [MarkdownView] draws, for the one that lays something over
+/// them ([MarkdownView.over]): numbered from 0 in the text drawn, the
+/// changes' in [MdLook.changes].
+class MarkdownLines {
+  _MarkdownViewState? _view;
+  MdGridViewState? get _grid => _view?._grid.currentState;
+
+  /// The line at [global], the nearest one above or under them.
+  int? near(Offset global) => _grid?.sourceLineNear(global);
+
+  /// Brings [line] into sight ([MdGridViewState.showLine]).
+  void show(int line, {int? lead}) => _grid?.showLine(line, lead: lead);
+
+  /// The lines of the text selected, both ends taken in; null with none
+  /// selected.
+  ({int first, int last})? get selected => _grid?.selectedLines;
 }
 
 /// From how long a file's text is read away from the window, a text file's
@@ -307,6 +341,7 @@ class _MarkdownViewState extends State<MarkdownView> {
   @override
   void initState() {
     super.initState();
+    widget.lines?._view = this;
     widget.document.addListener(_changed);
     _read();
   }
@@ -314,6 +349,10 @@ class _MarkdownViewState extends State<MarkdownView> {
   @override
   void didUpdateWidget(MarkdownView old) {
     super.didUpdateWidget(old);
+    if (!identical(old.lines, widget.lines)) {
+      if (identical(old.lines?._view, this)) old.lines?._view = null;
+      widget.lines?._view = this;
+    }
     if (identical(old.document, widget.document)) {
       _aim();
       _compare();
@@ -327,6 +366,7 @@ class _MarkdownViewState extends State<MarkdownView> {
 
   @override
   void dispose() {
+    if (identical(widget.lines?._view, this)) widget.lines?._view = null;
     widget.document.removeListener(_changed);
     _moved.dispose();
     super.dispose();
@@ -829,6 +869,11 @@ class _MarkdownViewState extends State<MarkdownView> {
       looks: _looksOfDiff(diff),
       inks: widget.plain ? null : _inksOfDiff(diff),
       diff: diff,
+      over: switch (widget.over) {
+        final over? => (context, space) => over(context, diff, space),
+        null => null,
+      },
+      onLine: widget.onLine,
       links: widget.links,
       folder: widget.folder ?? _folder,
       fileFolder: _folder,

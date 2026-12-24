@@ -17,6 +17,13 @@ and this project uses
   lines. What others brought in meanwhile is left out. It opens from the feed
   and from the **Changes** block too, follows the work as it goes, and stays
   once the task is closed and its branch is gone.
+- **Comments on the lines a task changed.** Press **+** by a line in a task's
+  **Changes**, or C, and write to the session about it; **Send** sends all you
+  wrote together, or returns the task with them. The session answers each one,
+  fixed or not done and why, and you close it. A comment keeps to its lines as
+  the work goes on, and says when they have changed. What was not sent survives
+  a restart, and **Accept** asks about it first. A session answers with a tool
+  of its own, `answer_comments`.
 - **Where a picture changed.** A changed picture in a task's **Changes** has
   what differs outlined and the rest quieted; a click or the space bar shows it
   as it was. **Side by side**, **Swipe**, **In place** and **Overlay** are the

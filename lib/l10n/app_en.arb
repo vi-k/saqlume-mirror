@@ -1645,6 +1645,26 @@
       }
     }
   },
+  "thresholdEither": "{first} or {second}",
+  "@thresholdEither": {
+    "description": "Two thresholds of one kind inside a sentence such as thresholdOpensAt: '10 GB or 10% of the disk', either of which is enough.",
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "thresholdCallsAgainAt": "Calls once more at {value}.",
+  "@thresholdCallsAgainAt": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
   "thresholdHoldsFor": "Holds for {value} without a break.",
   "@thresholdHoldsFor": {
     "placeholders": {
@@ -3041,6 +3061,8 @@
   "@trackerRoutineSet": {"description": "The button of the dialog of the next run once."},
   "trackerRoutineRuns": "{count, plural, =0{Runs} other{Runs · {count}}}",
   "@trackerRoutineRuns": {"description": "The heading of a routine's runs over its feed: how many it has had.", "placeholders": {"count": {"type": "int"}}},
+  "trackerRoutineTasks": "{count, plural, =0{Tasks} other{Tasks · {count}}}",
+  "@trackerRoutineTasks": {"description": "The heading of the tasks a routine's runs added, under its runs: how many there are.", "placeholders": {"count": {"type": "int"}}},
   "trackerRoutineRunBy": "{by, select, owner{run now} trigger{asked} catchUp{caught up} other{}}",
   "@trackerRoutineRunBy": {"description": "How a run began, beside its time: the owner's Run now, a session's or an outside call, a run caught up after the Mac slept; by the schedule it says nothing.", "placeholders": {"by": {"type": "String"}}},
   "trackerRoutineRunLog": "log",
@@ -9880,7 +9902,7 @@
     "description": "The words of the dialog of open offers over their list: the owner decides each with its buttons, and the task or epic then closes, unless he chose “Fix it here” for one: then the task stays open for its holder to fix it.",
     "context": "tracker"
   },
-  "trackerRefused": "{code, select, tracker_missing{The project has no .tracker folder. Put it back or start the tracker anew.} tracker_exists{The project has a tracker already: its .tracker folder is there. No second one is needed.} tracker_no_such_item{The tracker has no such number any more: the task, epic or release may have been deleted. Look at the list again.} tracker_header_broken{The header of the task's file does not read, so saqlume leaves the file alone. Fix the lines between the --- marks at its top; comments go through as it is.} tracker_not_an_epic{This is not an epic. Choose an epic.} tracker_bad_status{That status does not go here. Put a deferred task back in the plan or close it, lift the wait of a waiting one, close an epic or open it again.} tracker_bad_type{A task keeps a type, one of the project's list.} tracker_type_unknown{The task's type goes by no stages here: the project has no such type, or its file does not apply. Change the type or bring the type's file back.} tracker_type_exists{The project has this type already: a type's key is made of its name. Give the new type another name.} tracker_bad_type_name{That name does not do for a type: its key is made of Latin letters, Cyrillic, digits and dashes, up to 40 characters, and not none. Change the name.} tracker_bad_icon{The icon file does not do, and nothing was copied: pick an SVG, or a PNG with transparency, of up to 256 KB.} tracker_no_type{No type of the project's applies, so no task can be added. Fix the list types in .tracker/workflow.md or the type's file in .tracker/types.} tracker_busy{saqlume is writing into this task's folder now. Try again in a few seconds.} tracker_duplicate{Two folders in .tracker carry the same number, and saqlume does not choose between them. Give one of them a free number by hand and try again.} tracker_not_an_image{Only png, jpg, jpeg, gif, heic and tiff pictures go into a comment.} tracker_image_too_large{The picture is larger than 20 MB. Make it smaller and paste it again.} tracker_write_failed{Nothing could be written to the disk. Check that the folder can be written to and that the disk has room, and try again.} tracker_no_git{git is not installed, and the tracker keeps its history in it. Install the Xcode Command Line Tools (xcode-select --install) or git from Homebrew.} tracker_entry_changed{The feed has changed meanwhile, and the entry is not where it was. Look at the feed again and repeat.} tracker_file_shown{This file is a picture of the request or of a comment. Take it out of there first.} tracker_not_a_file{The file is not there, or it is a folder or a link. A regular file goes into a task.} tracker_file_too_large{The file is too large: the limit is 20 MB, and 1 MB for a text.} tracker_bad_file_name{That file name does not do: up to 100 Latin letters, digits, dots, dashes and underscores, a letter or a digit first. The names task.md, epic.md, release.md, notes.md and img-… are taken. Rename the file and try again.} tracker_closed{The task, epic or release is closed already. Reopen a closed task or epic first, and choose another release in the place of a closed one.} tracker_bad_wait{The task cannot wait on that. Name tasks of this tracker that are not closed, other than the task itself.} tracker_wait_cycle{That task waits on this one already, directly or through others, and neither would ever open. Name another.} tracker_archived{The task is closed and kept in the archive. Reopen it, then change it.} tracker_epic_not_finished{The epic still has tasks that are not closed. Close or drop them first.} tracker_in_project_git{The .tracker folder is in the project's own git, so the tracker cannot keep its history. Take it out of the project's git (git rm -r --cached .tracker) and try again.} tracker_archive_broken{The tracker's archive, the file archive.jsonl, does not read, and its history has no whole copy. Until it is fixed no task can be closed, reopened or deleted.} tracker_number_unknown{The next free number is not known: the file .tracker/.last-number is missing or broken. Write the highest number in use into it and try again.} tracker_place_taken{The task's folder has nowhere to go back to: something is in its place in .tracker. Move that away and try again.} tracker_git_failed{git did not write the tracker's history. Try again; if it fails again, see to git in the .tracker folder.} tracker_snapshot_lost{The tracker's history no longer has a copy of this task: it can be neither read nor brought back.} tracker_answer_too_large{The archived task is too long for the window to show. Its files are still in the history of the .tracker folder.} tracker_stage_stale{Things have changed since, and the press did not go through. Look again and repeat it if you still need to.} tracker_no_such_stage{The workflow has no such stage any more. Look at the task again.} tracker_not_a_project{This is not a project's folder. Choose one, not the home folder or the root of the disk.} tracker_workflow_broken{The project's workflow file does not apply. Fix it first.} tracker_workflow_changed{The workflow file has changed. Look at it again and repeat.} tracker_stage_notes_full{The stage has as many rules as it can. Remove or merge old ones.} tracker_bad_note{A rule is one short line with no <!-- or -->.} tracker_releases_off{Releases are off in this workflow. Switch them on there first.} tracker_release_ambiguous{The task is in more than one release, and which one it leaves was not said. Look at the task again and choose the release in its menu.} tracker_release_unfinished{The release still has tasks that are not done. Finish them or move them to another release.} tracker_release_has_tasks{The release has tasks, and only an empty one can be deleted. Take them out or move them to another release first.} tracker_offer_decided{This finding is decided already: the decision is in the feed.} tracker_not_routine{This is not a routine.} owner_only{The helper did not know this window, and the change did not go through. Restart saqlume and try again.} invalid_response{The window could not read the helper's answer. Restart saqlume: the window and the helper may be of different versions.} other{The helper did not take this change. Look at the task again and repeat.}}",
+  "trackerRefused": "{code, select, tracker_missing{The project has no .tracker folder. Put it back or start the tracker anew.} tracker_exists{The project has a tracker already: its .tracker folder is there. No second one is needed.} tracker_no_such_item{The tracker has no such number any more: the task, epic or release may have been deleted. Look at the list again.} tracker_header_broken{The header of the task's file does not read, so saqlume leaves the file alone. Fix the lines between the --- marks at its top; comments go through as it is.} tracker_not_an_epic{This is not an epic. Choose an epic.} tracker_bad_status{That status does not go here. Put a deferred task back in the plan or close it, lift the wait of a waiting one, close an epic or open it again.} tracker_bad_type{A task keeps a type, one of the project's list.} tracker_type_unknown{The task's type goes by no stages here: the project has no such type, or its file does not apply. Change the type or bring the type's file back.} tracker_type_exists{The project has this type already: a type's key is made of its name. Give the new type another name.} tracker_bad_type_name{That name does not do for a type: its key is made of Latin letters, Cyrillic, digits and dashes, up to 40 characters, and not none. Change the name.} tracker_bad_icon{The icon file does not do, and nothing was copied: pick an SVG, or a PNG with transparency, of up to 256 KB.} tracker_no_type{No type of the project's applies, so no task can be added. Fix the list types in .tracker/workflow.md or the type's file in .tracker/types.} tracker_busy{saqlume is writing into this task's folder now. Try again in a few seconds.} tracker_duplicate{Two folders in .tracker carry the same number, and saqlume does not choose between them. Give one of them a free number by hand and try again.} tracker_not_an_image{Only png, jpg, jpeg, gif, heic and tiff pictures go into a comment.} tracker_image_too_large{The picture is larger than 20 MB. Make it smaller and paste it again.} tracker_write_failed{Nothing could be written to the disk. Check that the folder can be written to and that the disk has room, and try again.} tracker_no_git{git is not installed, and the tracker keeps its history in it. Install the Xcode Command Line Tools (xcode-select --install) or git from Homebrew.} tracker_entry_changed{The feed has changed meanwhile, and the entry is not where it was. Look at the feed again and repeat.} tracker_file_shown{This file is a picture of the request or of a comment. Take it out of there first.} tracker_not_a_file{The file is not there, or it is a folder or a link. A regular file goes into a task.} tracker_file_too_large{The file is too large: the limit is 20 MB, and 1 MB for a text.} tracker_bad_file_name{That file name does not do: up to 100 Latin letters, digits, dots, dashes and underscores, a letter or a digit first. The names task.md, epic.md, release.md, notes.md and img-… are taken. Rename the file and try again.} tracker_closed{The task, epic or release is closed already. Reopen a closed task or epic first, and choose another release in the place of a closed one.} tracker_bad_wait{The task cannot wait on that. Name tasks of this tracker that are not closed, other than the task itself.} tracker_wait_cycle{That task waits on this one already, directly or through others, and neither would ever open. Name another.} tracker_archived{The task is closed and kept in the archive. Reopen it, then change it.} tracker_epic_not_finished{The epic still has tasks that are not closed. Close or drop them first.} tracker_in_project_git{The .tracker folder is in the project's own git, so the tracker cannot keep its history. Take it out of the project's git (git rm -r --cached .tracker) and try again.} tracker_archive_broken{The tracker's archive, the file archive.jsonl, does not read, and its history has no whole copy. Until it is fixed no task can be closed, reopened or deleted.} tracker_number_unknown{The next free number is not known: the file .tracker/.last-number is missing or broken. Write the highest number in use into it and try again.} tracker_place_taken{The task's folder has nowhere to go back to: something is in its place in .tracker. Move that away and try again.} tracker_git_failed{git did not write the tracker's history. Try again; if it fails again, see to git in the .tracker folder.} tracker_snapshot_lost{The tracker's history no longer has a copy of this task: it can be neither read nor brought back.} tracker_answer_too_large{The archived task is too long for the window to show. Its files are still in the history of the .tracker folder.} tracker_stage_stale{Things have changed since, and the press did not go through. Look again and repeat it if you still need to.} tracker_no_such_stage{The workflow has no such stage any more. Look at the task again.} tracker_not_a_project{This is not a project's folder. Choose one, not the home folder or the root of the disk.} tracker_workflow_broken{The project's workflow file does not apply. Fix it first.} tracker_workflow_changed{The workflow file has changed. Look at it again and repeat.} tracker_stage_notes_full{The stage has as many rules as it can. Remove or merge old ones.} tracker_bad_note{A rule is one short line with no <!-- or -->.} tracker_releases_off{Releases are off in this workflow. Switch them on there first.} tracker_release_ambiguous{The task is in more than one release, and which one it leaves was not said. Look at the task again and choose the release in its menu.} tracker_release_unfinished{The release still has tasks that are not done. Finish them or move them to another release.} tracker_release_has_tasks{The release has tasks, and only an empty one can be deleted. Take them out or move them to another release first.} tracker_offer_decided{This finding is decided already: the decision is in the feed.} tracker_not_routine{This is not a routine.} tracker_deferred{The task is deferred. Put it back in the plan first.} tracker_line_comments_unread{The comments on this task's changes do not read: the file line-comments.json in its folder is broken or written by a later saqlume. Nothing was sent.} tracker_no_comment{This comment is not among the task's any more. Look at the changes again.} tracker_too_many_comments{Too many comments to send at once. Send some of them first, then the rest.} tracker_packet_kept{This entry holds comments the session was sent: it is neither changed nor deleted.} owner_only{The helper did not know this window, and the change did not go through. Restart saqlume and try again.} invalid_response{The window could not read the helper's answer. Restart saqlume: the window and the helper may be of different versions.} other{The helper did not take this change. Look at the task again and repeat.}}",
   "@trackerRefused": {
     "description": "What the window says when the helper refused a change of the tracker the owner pressed: what did not come out and what to do (task 361). {code} is the refusal's code; those only a session gets are not here.",
     "placeholders": {
@@ -9927,6 +9949,13 @@
   "trackerRefusedBadFieldValue": "The field does not take this value: the type's file may have changed. Look at the task again and choose anew.",
   "@trackerRefusedBadFieldValue": {
     "description": "Said under a field of a task's tab when the helper does not take the value, tracker_bad_field_value (task 425)."
+  },
+  "trackerRefusedManyComments": "{count, plural, one{That many comments do not go at once: only the first one fits. Send it, then the rest.} other{That many comments do not go at once: the first {count} fit. Send them, then the rest.}}",
+  "@trackerRefusedManyComments": {
+    "description": "Said when the owner's comments on the lines of a task's changes are too many for one entry of its feed, tracker_too_many_comments (task 382). {count} is how many of the first fit.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
   },
   "trackerRefusedFieldChanged": "The field was changed meanwhile, and the change did not go through. Look at its value now and repeat it if you still need to.",
   "@trackerRefusedFieldChanged": {
@@ -10834,6 +10863,21 @@
       "stage": {"type": "String"},
       "text": {"type": "String"}
     }
+  },
+  "trackerNoteCommentsAnswered": "{count, plural, one{Answer to a comment on the changes} other{Answers to comments on the changes}}",
+  "@trackerNoteCommentsAnswered": {
+    "description": "A service entry of a tracker feed (note comments <numbers> answered by <session>:): the session answered the owner's comments on the lines the task changed; a line on each comes under it (task 382).",
+    "placeholders": {"count": {"type": "int"}}
+  },
+  "trackerNoteCommentFixed": "{number} — fixed",
+  "@trackerNoteCommentFixed": {
+    "description": "A line under trackerNoteCommentsAnswered: the comment by its number was done as the owner asked; the session's words may follow after a colon.",
+    "placeholders": {"number": {"type": "String"}}
+  },
+  "trackerNoteCommentNotDone": "{number} — not done",
+  "@trackerNoteCommentNotDone": {
+    "description": "A line under trackerNoteCommentsAnswered: the comment by its number was not done; the session's reason follows after a colon.",
+    "placeholders": {"number": {"type": "String"}}
   },
   "trackerNoteFindingFromFix": "brought in by a fix",
   "@trackerNoteFindingFromFix": {
@@ -13005,5 +13049,309 @@
   "changesProblem": "The changes did not read: {reason}",
   "@changesProblem": {"description": "In place of a task's changes, or a line over them, when the helper refused.", "placeholders": {"reason": {"type": "String"}}},
   "changesRetry": "Read again",
-  "@changesRetry": {"description": "The button beside changesProblem."}
+  "@changesRetry": {"description": "The button beside changesProblem."},
+  "lineCommentYou": "You",
+  "@lineCommentYou": {
+    "description": "Who wrote a comment on a changed line, in the changes tab of a task: the owner."
+  },
+  "lineCommentWaits": "not answered",
+  "@lineCommentWaits": {
+    "description": "Beside the time of a comment on a changed line: no session has answered it yet."
+  },
+  "lineCommentChanged": "the line has changed",
+  "@lineCommentChanged": {
+    "description": "Beside the time of a comment on a changed line whose line is not there as it was."
+  },
+  "lineCommentUnsent": "Not sent",
+  "@lineCommentUnsent": {
+    "description": "On a comment on a changed line that has not been sent to a session."
+  },
+  "lineCommentFixed": "Fixed.",
+  "@lineCommentFixed": {
+    "description": "Before a session's words under a comment on a changed line: it did what was asked."
+  },
+  "lineCommentNotDone": "Not done:",
+  "@lineCommentNotDone": {
+    "description": "Before a session's words under a comment on a changed line: it did not do what was asked, and why."
+  },
+  "lineCommentMore": "Add words",
+  "@lineCommentMore": {
+    "description": "Button on a comment on a changed line that was sent: more words to it."
+  },
+  "lineCommentClose": "Close",
+  "@lineCommentClose": {
+    "description": "Button on a comment on a changed line that was sent: the owner is done with it."
+  },
+  "lineCommentReopen": "Open again",
+  "@lineCommentReopen": {
+    "description": "Button on a closed comment on a changed line."
+  },
+  "lineCommentDelete": "Delete",
+  "@lineCommentDelete": {
+    "description": "Button on a comment on a changed line that was not sent."
+  },
+  "lineCommentHint": "A comment for the session",
+  "@lineCommentHint": {
+    "description": "In the empty field of a comment on a changed line."
+  },
+  "lineCommentLines": "{from, plural, =0{the whole file} other{{to, plural, =0{line {from}} other{lines {from}–{to}}}}}",
+  "@lineCommentLines": {
+    "description": "What a comment in the changes of a file is on. `from` is 0 for the file as a whole, `to` is 0 for one line.",
+    "placeholders": {
+      "from": {"type": "int"},
+      "to": {"type": "int"}
+    }
+  },
+  "lineCommentLinesOld": "{to, plural, =0{removed line {from}} other{removed lines {from}–{to}}}",
+  "@lineCommentLinesOld": {
+    "description": "What a comment in the changes of a file is on, when its lines were removed. `to` is 0 for one line.",
+    "placeholders": {
+      "from": {"type": "int"},
+      "to": {"type": "int"}
+    }
+  },
+  "lineCommentKeys": "{place} · Return saves, Shift-Return breaks the line, Esc closes",
+  "@lineCommentKeys": {
+    "description": "Under the field of a comment on a changed line: what it is on and what the keys do.",
+    "placeholders": {
+      "place": {"type": "String"}
+    }
+  },
+  "lineCommentTooLong": "{most} characters at most, and there are {count}",
+  "@lineCommentTooLong": {
+    "description": "Under the field of a comment on a changed line whose words are too long to be sent.",
+    "placeholders": {
+      "most": {"type": "int"},
+      "count": {"type": "int"}
+    }
+  },
+  "lineCommentAdd": "Comment on the line (C)",
+  "@lineCommentAdd": {
+    "description": "Tooltip of the + beside the line under the pointer in the changes of a file."
+  },
+  "lineCommentFile": "Comment on the whole file",
+  "@lineCommentFile": {
+    "description": "Tooltip of a button over the changes of a file."
+  },
+  "lineCommentsShown": "{count, plural, one{A closed comment} other{{count} closed comments}}",
+  "@lineCommentsShown": {
+    "description": "Tooltip of the sign at the end of a changed line with closed comments, which shows and hides them.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "lineCommentsOpen": "Open {count}",
+  "@lineCommentsOpen": {
+    "description": "How many comments on the changes of a task the owner has not closed, over its files.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "lineCommentsDue": "not answered {count}",
+  "@lineCommentsDue": {
+    "description": "After lineCommentsOpen: how many of them no session has answered.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "lineCommentsUnsent": "not sent {count}",
+  "@lineCommentsUnsent": {
+    "description": "Over the files of the changes of a task: how many of the owner's comments have not been sent.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "lineCommentsNext": "Next comment",
+  "@lineCommentsNext": {
+    "description": "Tooltip of a button over the files of the changes of a task."
+  },
+  "lineCommentsPrevious": "Previous comment",
+  "@lineCommentsPrevious": {
+    "description": "Tooltip of a button over the files of the changes of a task."
+  },
+  "lineCommentsCopy": "Copy all",
+  "@lineCommentsCopy": {
+    "description": "Button over the files of the changes of a closed task: copies the comments that were not sent."
+  },
+  "lineCommentsUnread": "The comments on these changes do not read: the file line-comments.json in the task's folder is broken or written by a later saqlume.",
+  "@lineCommentsUnread": {
+    "description": "Over the files of the changes of a task whose file of comments cannot be read."
+  },
+  "lineCommentsSend": "Send {count}",
+  "@lineCommentsSend": {
+    "description": "Button over the files of the changes of a task: opens the list of the owner's comments not sent yet, {count} of them.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lineCommentsSendTitle": "{count, plural, one{Send {count} comment} other{Send {count} comments}}",
+  "@lineCommentsSendTitle": {
+    "description": "Over the list of the owner's comments on the changes of a task that go to its session together.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lineCommentsWords": "Words to all of them, if any",
+  "@lineCommentsWords": {
+    "description": "Hint of the field under that list: the owner's words that go with all the comments."
+  },
+  "lineCommentsLive": "The session hears of them at once",
+  "@lineCommentsLive": {
+    "description": "Under that list, when a live session works on the task."
+  },
+  "lineCommentsNoSession": "No live session: the next one reads them",
+  "@lineCommentsNoSession": {
+    "description": "Under that list, when no live session works on the task."
+  },
+  "lineCommentsStays": "The task stays at “{stage}”",
+  "@lineCommentsStays": {
+    "description": "Under that list while the task waits at a gate: what becomes of it once the comments are sent.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "lineCommentsStaysAnywhere": "The task stays at its stage",
+  "@lineCommentsStaysAnywhere": {
+    "description": "The same with the stage not known."
+  },
+  "lineCommentsBack": "The task goes back to “{stage}” and through the stages after it again",
+  "@lineCommentsBack": {
+    "description": "The same once a stage to return the task to is chosen.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "lineCommentsBackHere": "The task goes back to work at “{stage}”",
+  "@lineCommentsBackHere": {
+    "description": "The same once the stage it is at is chosen.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "lineCommentsReturn": "Return to a stage…",
+  "@lineCommentsReturn": {
+    "description": "Button beside those words: a menu of the task's stages. One chosen sends nothing yet."
+  },
+  "lineCommentsNoReturn": "Do not return",
+  "@lineCommentsNoReturn": {
+    "description": "Button beside those words: forgets the stage chosen."
+  },
+  "lineCommentsSendBack": "Send and return",
+  "@lineCommentsSendBack": {
+    "description": "Button under that list in place of Send once a stage is chosen: sends the comments and returns the task."
+  },
+  "lineCommentsSendNow": "Send",
+  "@lineCommentsSendNow": {
+    "description": "Button under that list: sends the comments."
+  },
+  "lineCommentsPacket": "{count, plural, one{{count} comment on the changes} other{{count} comments on the changes}}",
+  "@lineCommentsPacket": {
+    "description": "The head of an entry of a task's feed: the comments on the changes the owner sent together.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lineCommentStateFixed": "Fixed",
+  "@lineCommentStateFixed": {
+    "description": "In that entry, after a comment's place: the session did what it asks."
+  },
+  "lineCommentStateNotDone": "Not done",
+  "@lineCommentStateNotDone": {
+    "description": "In that entry, after a comment's place: the session did not do what it asks and says why."
+  },
+  "lineCommentStateDue": "No answer yet",
+  "@lineCommentStateDue": {
+    "description": "In that entry, after a comment's place: no session has answered it."
+  },
+  "lineCommentStateClosed": "Closed",
+  "@lineCommentStateClosed": {
+    "description": "In that entry, after a comment's place: the owner closed it with no answer."
+  },
+  "lineCommentsFirstTitle": "{count, plural, one{Accept #{number} with {count} comment not sent?} other{Accept #{number} with {count} comments not sent?}}",
+  "@lineCommentsFirstTitle": {
+    "description": "Title of the question asked when the owner accepts a stage of a task, or closes it, while comments on its changes were written and not sent.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "lineCommentsFirstUnseen": "{count, plural, one{The session has not seen it.} other{The session has not seen them.}}",
+  "@lineCommentsFirstUnseen": {
+    "description": "The words of that question.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lineCommentsFirstOpen": "{count, plural, one{{count} more was sent and is open.} other{{count} more were sent and are open.}}",
+  "@lineCommentsFirstOpen": {
+    "description": "The words of that question, when comments sent before are not closed.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lineCommentsFirstWithout": "{count, plural, one{Accept without it} other{Accept without them}}",
+  "@lineCommentsFirstWithout": {
+    "description": "Button of that question: the stage is accepted, the comments stay not sent.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lineCommentsFirstSend": "Send and do not accept",
+  "@lineCommentsFirstSend": {
+    "description": "Button of that question: the comments go to the session, the stage is not accepted."
+  },
+  "lineCommentsOpenNear": "{count, plural, one{{count} comment on the changes is open} other{{count} comments on the changes are open}}",
+  "@lineCommentsOpenNear": {
+    "description": "Quiet words beside the Accept button of a task's tab: comments sent and not closed. They do not hold the acceptance.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "changesAfterComments": "After the comments",
+  "@changesAfterComments": {
+    "description": "A stretch of a task's work after the owner sent comments on its changes; the gate's name and the time may stand after it."
+  },
+  "changesUntilComments": "Before the comments",
+  "@changesUntilComments": {
+    "description": "The first stretch of a task's work, from its taking to the owner's first comments on its changes."
+  },
+  "trackerToldLineComments": "{count, plural, one{The owner sent you {count} comment} other{The owner sent you {count} comments}} on the changes of task {number} “{title}”. Read with describe_tracker, task {number}, and answer each with answer_comments.",
+  "@trackerToldLineComments": {
+    "description": "Typed into the console of the session holding a tracker task when the owner sends comments on the lines it changed. describe_tracker, task and answer_comments are the tool's own names and stay as they are.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "number": {
+        "type": "int"
+      },
+      "title": {
+        "type": "String"
+      }
+    }
+  }
 }

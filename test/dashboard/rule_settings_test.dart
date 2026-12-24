@@ -129,6 +129,51 @@ void main() {
     );
   });
 
+  test('a mark after the critical one is said, in either language', () {
+    const thresholds = [
+      RuleThreshold(
+        role: RuleThresholdRole.opensCritical,
+        unit: RuleThresholdUnit.percentOfLimit,
+        number: 95,
+      ),
+      RuleThreshold(
+        role: RuleThresholdRole.opens,
+        unit: RuleThresholdUnit.percentOfLimit,
+        number: 80,
+      ),
+      RuleThreshold(
+        role: RuleThresholdRole.callsAgain,
+        unit: RuleThresholdUnit.percentOfLimit,
+        number: 100,
+      ),
+    ];
+    expect(
+      thresholdSentences(en, thresholds).last,
+      'Calls once more at 100% of the limit.',
+    );
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    expect(thresholdSentences(ru, thresholds), [
+      'Открывается как критическая при 95% лимита.',
+      'Открывается при 80% лимита.',
+      'Зовёт ещё раз при 100% лимита.',
+    ]);
+    expect(
+      thresholdSentences(ru, const [
+        RuleThreshold(
+          role: RuleThresholdRole.opens,
+          unit: RuleThresholdUnit.count,
+          number: 3,
+        ),
+        RuleThreshold(
+          role: RuleThresholdRole.opens,
+          unit: RuleThresholdUnit.percentOfDisk,
+          number: 10,
+        ),
+      ]),
+      ['Открывается при 3 или 10% диска.'],
+    );
+  });
+
   test('a share of the pseudo-terminals says what it is a share of', () {
     // Said as a share of the machine it would read as the processor.
     expect(

@@ -146,7 +146,7 @@ extension LiveHelperDaemon {
     static let trackerFields: JSONValue = .array(
         (TrackerFields.known + TrackerFields.briefs + TrackerFields.judges + TrackerFields.reviews
             + TrackerFields.releases + TrackerFields.routines + TrackerFields.releaseSets + TrackerFields.typeFields
-            + TrackerFields.ownersWords + TrackerFields.taskFolders)
+            + TrackerFields.ownersWords + TrackerFields.taskFolders + TrackerFields.lineComments)
             .map(JSONValue.string))
 
     /// When the process began, from the microseconds its identity holds.

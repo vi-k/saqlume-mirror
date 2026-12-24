@@ -403,8 +403,12 @@ final class RuleSensitivityTests: XCTestCase {
 
         XCTAssertFalse(described.isEmpty)
         XCTAssertTrue(
-            described.allSatisfy { $0.cooldownSeconds == 300 },
+            described.allSatisfy { $0.cooldownSeconds == 300 || $0.id == DefaultRules.limitLow.id },
             "a rule reported its declared cooldown instead of the chosen interval"
+        )
+        XCTAssertEqual(
+            described.first { $0.id == DefaultRules.limitLow.id }?.cooldownSeconds, 0,
+            "a rule that announces nothing has nothing to repeat"
         )
     }
 

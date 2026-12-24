@@ -130,6 +130,7 @@ class TrackerFeed extends StatefulWidget {
     this.onOpenTask,
     this.onOpenRoutine,
     this.onOpenChanges,
+    this.onOpenComment,
     this.readOnly = false,
     this.stages,
     this.request,
@@ -256,6 +257,10 @@ class TrackerFeed extends StatefulWidget {
   /// Opens what the task changed after an entry of a round of review or of
   /// the owner's return (task 452); none, those entries offer nothing.
   final ValueChanged<ChangesNear>? onOpenChanges;
+
+  /// Opens a comment on the task's changes by its id (task 382); null, and
+  /// its place is words like any.
+  final ValueChanged<String>? onOpenComment;
 
   /// The blank lines under the feed's last entry, the first of them its
   /// actions': «внизу 5 пустых строк, как в Беседе» (the owner,
@@ -593,7 +598,7 @@ class TrackerFeedState extends State<TrackerFeed> {
 
   /// What a click at [global] takes: the entry a quote names, the replies
   /// to fold or unfold, a reply to go to, a row or a card to open.
-  ({int? goTo, int? fold, TrackerFoldKey? open})? _pressAt(Offset global) {
+  _FeedPress? _pressAt(Offset global) {
     final page = _page;
     final grid = _grid.currentState;
     final pitch = grid?.linePitch;
@@ -614,14 +619,21 @@ class TrackerFeedState extends State<TrackerFeed> {
     bool inside(({int start, int end})? range) =>
         range != null && source >= range.start && source < range.end;
     if (inside(entry.quote) && entry.quoted != null) {
-      return (goTo: entry.quoted, fold: null, open: null);
+      return _GoTo(entry.quoted!);
     }
     if (inside(entry.repliesMark)) {
-      return (goTo: null, fold: entry.index, open: null);
+      return _FoldReplies(entry.index);
     }
     for (final line in entry.replyLines) {
       if (inside((start: line.start, end: line.end))) {
-        return (goTo: line.reply, fold: null, open: null);
+        return _GoTo(line.reply);
+      }
+    }
+    if (widget.onOpenComment != null) {
+      for (final line in entry.comments) {
+        if (inside((start: line.start, end: line.end))) {
+          return _OpenComment(line.id);
+        }
       }
     }
     // The whole line: right of its last word the caret stands at the end.
@@ -629,7 +641,7 @@ class TrackerFeedState extends State<TrackerFeed> {
         when widget.onOpened != null &&
             source >= opens.start &&
             source <= opens.end) {
-      return (goTo: null, fold: null, open: opens.key);
+      return _Open(opens.key);
     }
     return null;
   }
@@ -673,19 +685,30 @@ class TrackerFeedState extends State<TrackerFeed> {
     final from = _from;
     _from = null;
     if (from == null || _farFrom(from, event.position)) return;
-    final press = _pressAt(from);
-    if (press == null) return;
-    if (press.open case final key?) {
-      _grid.currentState?.holdNextText();
-      widget.onOpened?.call(key);
-    } else if (press.fold case final index?) {
-      final key = _keyOf(index);
-      _grid.currentState?.holdNextText();
-      setState(() {
-        if (!_unfolded.remove(key)) _unfolded.add(key);
-      });
-    } else if (press.goTo case final index?) {
-      goTo(index);
+    switch (_pressAt(from)) {
+      case null:
+        return;
+      case _Open(:final key):
+        _grid.currentState?.holdNextText();
+        widget.onOpened?.call(key);
+      case _FoldReplies(:final index):
+        final key = _keyOf(index);
+        _grid.currentState?.holdNextText();
+        setState(() {
+          if (!_unfolded.remove(key)) _unfolded.add(key);
+        });
+      case _GoTo(:final index):
+        goTo(index);
+      case _OpenComment(:final id):
+        act(
+          Act(
+            OwnerAction.itemOpen,
+            place: ActOf.item,
+            what: ActOf.lineComment,
+            item: widget.task.item.number,
+          ),
+        );
+        widget.onOpenComment?.call(id);
     }
   }
 
@@ -1503,4 +1526,33 @@ class _UnderPointerState extends State<_UnderPointer> {
       ],
     ),
   );
+}
+
+/// What a click on the feed's page takes.
+sealed class _FeedPress {
+  const _FeedPress();
+}
+
+/// To entry [index], the one a quote names or a reply.
+final class _GoTo extends _FeedPress {
+  const _GoTo(this.index);
+  final int index;
+}
+
+/// The replies of entry [index] listed under it, or no more.
+final class _FoldReplies extends _FeedPress {
+  const _FoldReplies(this.index);
+  final int index;
+}
+
+/// The row or the card [key] opened or folded.
+final class _Open extends _FeedPress {
+  const _Open(this.key);
+  final TrackerFoldKey key;
+}
+
+/// The comment on the task's changes [id], in their tab.
+final class _OpenComment extends _FeedPress {
+  const _OpenComment(this.id);
+  final String id;
 }

@@ -926,6 +926,22 @@ final class RulePhrasebookTests: XCTestCase {
             said(.fiveHour, .en, now: sameDay), "Codex: the five-hour limit is 91% used, resets at 14:00")
     }
 
+    /// A Mac may count its days by a calendar of thirteen months; the names
+    /// here are the Gregorian ones, and so is the day.
+    func testAResetIsSaidByTheGregorianCalendar() throws {
+        var calendar = Calendar(identifier: .hebrew)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        // 9 September 2026 is of the thirteenth month there.
+        for (reset, day) in [(1_798_034_400.0, "Dec 23 at 14:00"), (1_788_962_400.0, "Sep 9 at 14:00")] {
+            XCTAssertEqual(
+                RulePhrasebook.sentence(
+                    .limitLow(.sevenDay, of: "c1", until: Date(timeIntervalSince1970: reset)),
+                    measurements: [RuleMeasurement(subject: .limitUsed, unit: .percentOfLimit, number: 91)],
+                    language: .en, now: nil, calendar: calendar),
+                "c1: the weekly limit is 91% used, resets \(day)")
+        }
+    }
+
     /// Which limit and when it resets go wherever the reason goes: through the
     /// base, and through each of the copies the engine and Telegram make.
     func testTheLimitTravelsWithTheReason() throws {

@@ -42,6 +42,7 @@ final class MdScreenLine {
     this.continues = false,
     this.table,
     this.ground = MdGround.none,
+    this.room = false,
   });
 
   /// The node it is drawn for.
@@ -61,6 +62,11 @@ final class MdScreenLine {
   /// What it stands on, all of its width: its frame's ground
   /// ([MdFrame.ground], [MdGround]).
   final int ground;
+
+  /// Whether it is one of the blank lines kept under a source line
+  /// ([MdLayout.rooms]): nothing of the text, and [continues], as it is of
+  /// that line.
+  final bool room;
 }
 
 /// A [MdDoc] laid out in screen lines [columns] wide, each line built for
@@ -101,7 +107,12 @@ final class MdLayout {
     int? atLeast,
     this.startLines = 0,
     this.fromStart = false,
-  }) : look = look == MdLook.changes ? MdLook.source : look {
+    this.rooms = const {},
+  }) : assert(
+         rooms.isEmpty || look != MdLook.text,
+         'The lines of the source look alone are source lines',
+       ),
+       look = look == MdLook.changes ? MdLook.source : look {
     final frames = look == MdLook.text ? doc.frames : const <MdFrame>[];
     var frame = -1;
     for (final node in doc.nodes) {
@@ -152,6 +163,12 @@ final class MdLayout {
   /// end: a text look without frames then counts down, as the source look
   /// does.
   final bool fromStart;
+
+  /// How many blank screen lines stand under each source line of the source
+  /// look, by its number from 0: room for what the view lays over them, a
+  /// comment on the line (task 382). They are counted as the line's own, so
+  /// that every place in the text is where it is drawn.
+  final Map<int, int> rooms;
 
   /// Told when a node asked for counted the frames above: the lines shown
   /// moved down by what they took.
@@ -521,10 +538,11 @@ final class MdLayout {
 
   /// The source line drawn line [index] is drawn for, in the source look:
   /// the one it starts, or the one it wraps when it [MdScreenLine.continues].
-  /// A code file's line is its source line, never wrapped.
+  /// A code file's line is its source line, never wrapped, but for the
+  /// [rooms] over it.
   int sourceLineOf(int index) {
     assert(look == MdLook.source);
-    if (doc.language != null) return index;
+    if (doc.language != null && rooms.isEmpty) return index;
     RangeError.checkValidIndex(index, this, 'index', lineCount);
     final node = _nodeAt(index);
     final lines = _linesOf(node);
@@ -535,9 +553,47 @@ final class MdLayout {
     return source;
   }
 
+  /// The first and the last line source line [source] is drawn on, its
+  /// [rooms] left out; null for one not there, or not counted yet, which is
+  /// not counted for it.
+  ({int first, int last})? linesOfSource(int source) {
+    assert(look == MdLook.source);
+    if (source < 0 || source >= doc.sourceLines.length || doc.nodes.isEmpty) {
+      return null;
+    }
+    final node = _drawerOfLine(source);
+    if (!_counted(node)) return null;
+    final lines = _linesOf(node);
+    var at = _sourceRange(node).from - 1;
+    int? first, last;
+    for (var i = 0; i < lines.length; i++) {
+      if (!lines[i].continues) at++;
+      if (at > source) break;
+      if (at < source || lines[i].room) continue;
+      last = i;
+      first ??= i;
+    }
+    if (first == null || last == null) return null;
+    return (first: _top(node) + first, last: _top(node) + last);
+  }
+
+  /// The first of the [rooms] under source line [source]; null when it has
+  /// none, or is not counted yet.
+  int? roomOf(int source) => (rooms[source] ?? 0) == 0
+      ? null
+      : switch (linesOfSource(source)) {
+          final drawn? => drawn.last + 1,
+          null => null,
+        };
+
   /// The same doc and look at another width, its parsed runs reused.
-  MdLayout at(int columns) =>
-      MdLayout(doc, look: look, columns: columns, startLines: startLines);
+  MdLayout at(int columns) => MdLayout(
+    doc,
+    look: look,
+    columns: columns,
+    startLines: startLines,
+    rooms: rooms,
+  );
 
   /// The counted node [line] is drawn for.
   int _nodeAt(int line) {
@@ -976,6 +1032,7 @@ extension on MdLayout {
   int _sourceCount(int node, int from, int to) {
     var count = 0;
     for (var line = from; line < to; line++) {
+      count += rooms[line] ?? 0;
       if (_wrapsAsText) {
         // A text file's line, counted from its text: its runs, built for
         // every line and kept, held the window on a long log (20 MB, 3 s).
@@ -998,19 +1055,12 @@ extension on MdLayout {
   int? _drawerOf(int source) {
     final nodes = doc.nodes;
     if (nodes.isEmpty || source < 0 || source > doc.text.length) return null;
-    final starts = doc.lineStarts;
-    var low = 0, high = starts.length - 1;
-    while (low < high) {
-      final middle = (low + high + 1) >> 1;
-      if (starts[middle] <= source) {
-        low = middle;
-      } else {
-        high = middle - 1;
-      }
-    }
-    final line = low;
-    low = 0;
-    high = nodes.length - 1;
+    return _drawerOfLine(doc.lineOf(source));
+  }
+
+  /// The node that draws source line [line].
+  int _drawerOfLine(int line) {
+    var low = 0, high = doc.nodes.length - 1;
     while (low < high) {
       final middle = (low + high) >> 1;
       if (_sourceRange(middle).to > line) {
@@ -1036,18 +1086,32 @@ extension on MdLayout {
         final line = _Line(index, table: drawn.table);
         flow.into(line, 0, flow.length);
         lines.add(line.done());
-        continue;
+      } else {
+        _wrap(
+          flow,
+          columns,
+          words: true,
+          emit: (from, to, continues) {
+            final line = _Line(index, continues: continues);
+            flow.into(line, from, to);
+            lines.add(line.done());
+          },
+        );
       }
-      _wrap(
-        flow,
-        columns,
-        words: true,
-        emit: (from, to, continues) {
-          final line = _Line(index, continues: continues);
-          flow.into(line, from, to);
-          lines.add(line.done());
-        },
-      );
+      for (var room = rooms[at] ?? 0; room > 0; room--) {
+        lines.add(
+          MdScreenLine(
+            node: index,
+            text: '',
+            columns: const [],
+            sources: const [],
+            inks: const [],
+            width: 0,
+            continues: true,
+            room: true,
+          ),
+        );
+      }
     }
     return lines;
   }

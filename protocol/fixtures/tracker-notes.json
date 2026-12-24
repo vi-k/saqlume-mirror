@@ -80,6 +80,8 @@
   {"note": "offerDecidedOnWord", "on": "task", "text": "offer 1 decided by Оля on the owner's word: продолжай: так и надо", "feed": "shown"},
   {"note": "offerNotDecided", "on": "task", "text": "offer 1 of #7 in /Users/я/дела/почта was not decided: причина", "feed": "shown"},
   {"note": "question", "on": "task", "text": "question 3 by Оля: Какой цвет?\noption: Синий\noption: Серый\nrecommend: 1: спокойнее\nverdict: Решать владельцу.\n\nВыбери.\n", "feed": "shown"},
+  {"note": "commentsAnswered", "on": "task", "text": "comment 4 answered by Оля:\n4 fixed", "feed": "shown"},
+  {"note": "commentsAnswered", "on": "task", "text": "comments 4, 6 answered by Оля:\n4 fixed: ещё и в соседнем файле\n6 not done: порядок держит планка: она старше", "feed": "shown"},
   {"note": "questionEnded", "on": "task", "text": "question 3 answered by the owner: option 1: Синий", "feed": "shown"},
   {"note": "questionEnded", "on": "task", "text": "question 3 answered by the owner in words:\nЗелёный", "feed": "shown"},
   {"note": "questionEnded", "on": "task", "text": "question 3 answered by Оля on the owner's word: Синий\nпродолжай: так и надо", "feed": "shown"},

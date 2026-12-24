@@ -445,6 +445,12 @@ String trackerRefusalSaid(
       final m? => words.trackerWaitRefusedCircle(m[2]!, '#${m[1]}'),
       null => words.trackerRefused('tracker_wait_cycle'),
     },
+  HelperProtocolException(code: 'tracker_too_many_comments')
+      when words != null =>
+    switch (trackerCommentsThatFit(error)) {
+      final fits? && > 0 => words.trackerRefusedManyComments(fits),
+      _ => words.trackerRefused('tracker_too_many_comments'),
+    },
   HelperProtocolException(:final code, :final message)
       when words != null && trackerRefusals.contains(code) =>
     switch (_refusalDetail(code, message)) {
@@ -528,6 +534,15 @@ String? _refusalDetail(String code, String message) {
 }
 
 final _refusedTasks = RegExp(r'#\d+');
+final _refusedFits = RegExp(r': the first (\d+) fit\. ');
+
+/// How many of the comments of a packet the helper refused for its size fit
+/// in one (task 382); null for any other [error].
+int? trackerCommentsThatFit(Object error) => switch (error) {
+  HelperProtocolException(code: 'tracker_too_many_comments', :final message) =>
+    int.tryParse(_refusedFits.firstMatch(message)?[1] ?? ''),
+  _ => null,
+};
 final _refusedPlace = RegExp(r'^Something is already at (\.tracker/.+), so ');
 final _refusedByGit = RegExp(
   r"^git refused to change the tracker's history: (.+)$",
@@ -646,6 +661,12 @@ const trackerRefusals = {
   'tracker_bad_type_name',
   'tracker_bad_icon',
   'tracker_not_routine',
+  // The comments on the lines a task changed (task 382).
+  'tracker_deferred',
+  'tracker_line_comments_unread',
+  'tracker_no_comment',
+  'tracker_too_many_comments',
+  'tracker_packet_kept',
   'owner_only',
   'invalid_response',
 };

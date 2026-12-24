@@ -3,6 +3,7 @@
   "roles": [
     "opens",
     "opensCritical",
+    "callsAgain",
     "staysOpen",
     "silence",
     "waitsWhileWorking",

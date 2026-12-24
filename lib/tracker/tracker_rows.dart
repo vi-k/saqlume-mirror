@@ -29,6 +29,7 @@ import '../window/window_controller.dart';
 import '../window/window_layout.dart' show WindowLayout;
 import 'tracker_book.dart';
 import 'tracker_card.dart';
+import 'tracker_comments_first.dart';
 import 'tracker_filter.dart';
 import 'tracker_item_block.dart' show trackerItemBlock;
 import 'tracker_model.dart';
@@ -759,6 +760,20 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
   /// through. True when it went through. The session that holds the item
   /// hears of it in the app's words ([TrackerBook.change]).
   Future<bool> _change(TrackerChange change) async {
+    // Comments on the task's changes not sent yet are asked about before
+    // all, the card gone before the question (task 382).
+    final of = _of;
+    final comments = trackerSendCommentsFirst(
+      context,
+      book: _book,
+      project: _project,
+      change: change,
+    );
+    if (comments != null) {
+      _closeCard?.call();
+      if (!await comments || !_still(of)) return false;
+    }
+    if (!mounted) return false;
     // A close that open offers hold asks for their decisions first, the
     // card gone before the question, and goes once each is decided; one to
     // be fixed here keeps the task, said over the rows (task 167).

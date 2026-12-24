@@ -176,28 +176,28 @@ enum AgentNotices {
         case .en:
             if !items.isEmpty {
                 said.append("The owner wrote to you from the tracker's feed (\(named)) and has no answer there: "
-                    + "answer with post_task in that feed.")
+                    + "answer with post_task in that feed, comments on the changes with answer_comments.")
             }
             if owed.contains(.words) {
                 said.append("If the owner's words to you changed a decision, the requirements or the course of "
                     + "the work, write it with post_task into the item they were about: what is decided and "
                     + "what changed, with a short quote. If they changed nothing, write nothing.")
             }
-            said.append("If post_task is deferred, load it through tool search first.")
+            said.append("If the tool is deferred, load it through tool search first.")
             if answered {
                 said.append("Then end the turn again without a word more to the owner: what you said before stands.")
             }
         case .ru:
             if !items.isEmpty {
                 said.append("Владелец написал тебе из ленты трекера (\(named)), и ответа там нет: "
-                    + "ответь записью post_task в этой ленте.")
+                    + "ответь записью post_task в этой ленте, на комментарии к изменениям — answer_comments.")
             }
             if owed.contains(.words) {
                 said.append("Если слова владельца изменили решение, требования или ход работы, запиши это "
                     + "post_task в тот пункт, о котором они были: что решено и что изменилось, с короткой "
                     + "цитатой. Если не изменили ничего, не пиши.")
             }
-            said.append("Если post_task отложен, сперва загрузи его через поиск инструментов.")
+            said.append("Если инструмент отложен, сперва загрузи его через поиск инструментов.")
             if answered {
                 said.append("Затем снова закончи ход, не добавляя владельцу ни слова: сказанное остаётся в силе.")
             }

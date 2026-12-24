@@ -23,14 +23,14 @@ final class TaskChangeDeskTests: XCTestCase {
 
     private func moment(
         _ move: ChangeMoment.Move, _ root: String?, stage: String? = nil, round: Int? = nil, brief: Int? = nil,
-        named: Bool = false
+        named: Bool = false, packet: Int? = nil
     ) -> ChangeMoment {
         repo.now += 60
         defer { repo.now += 60 }
         let taken = desk.capture(7, root: root, documents: documents)
         return ChangeMoment(
-            move: move, stage: stage, round: round, brief: brief, at: repo.now, root: root, isNamed: named,
-            capture: taken.capture, failed: taken.failed)
+            move: move, stage: stage, round: round, brief: brief, packet: packet, at: repo.now, root: root,
+            isNamed: named, capture: taken.capture, failed: taken.failed)
     }
 
     private func keep(
@@ -127,6 +127,110 @@ final class TaskChangeDeskTests: XCTestCase {
         repo.git(["-c", "gc.reflogExpire=never", "gc", "-q", "--prune=now"])
         try keep(.review, copy, stage: "review", round: 1, brief: 1)
         XCTAssertEqual(try told(copy)["start "], ["m added +1 −0"])
+    }
+
+    // MARK: The owner's comments (task 382)
+
+    private func edges() -> [String] {
+        (desk.store(7).load()?.boundaries ?? []).map { "\($0.kind.rawValue)\($0.packet.map { " \($0)" } ?? "")" }
+    }
+
+    func testAPacketOfCommentsPartsTheWorkOnce() throws {
+        let copy = repo.worktree("t")
+        try keep(.start, copy)
+        repo.write("mine\n", "m", in: copy)
+        try desk.keep(moment(.boundary(.rework), copy, stage: "trial", packet: 1), of: 7)
+        // Sent again, its answer lost, and the session's step onto the gate
+        // they were sent at.
+        try desk.keep(moment(.boundary(.rework), copy, stage: "trial", packet: 1), of: 7)
+        try keep(.rework, copy, stage: "trial")
+        XCTAssertEqual(edges(), ["start", "rework 1"])
+        repo.write("answered\n", "m", in: copy)
+        // Asked in words after the work the comments asked for.
+        try keep(.rework, copy, stage: "trial")
+        try desk.keep(moment(.boundary(.rework), copy, stage: "trial", packet: 2), of: 7)
+        XCTAssertEqual(edges(), ["start", "rework 1", "rework", "rework 2"])
+    }
+
+    /// What was done in the copy before the task was taken again is not of
+    /// its work, and the comments part it from then.
+    func testCommentsSentToNobodyWaitForTheTaskToBeTaken() throws {
+        let copy = repo.worktree("t")
+        try keep(.start, copy)
+        repo.write("mine\n", "m", in: copy)
+        repo.commit("one", in: copy)
+        try desk.keep(moment(.release, copy), of: 7)
+        for packet in [1, 2, 2] {
+            try desk.keep(moment(.boundary(.rework), copy, stage: "trial", packet: packet), of: 7)
+        }
+        XCTAssertEqual(edges(), ["start"])
+        repo.write("another's\n", "x", in: copy)
+        repo.commit("another task", in: copy)
+        try keep(.start, copy)
+        XCTAssertEqual(edges(), ["start", "rework 2"])
+        XCTAssertNil(desk.store(7).load()?.awaiting)
+        repo.write("answered\n", "n", in: copy)
+        XCTAssertEqual(
+            try told(copy),
+            [
+                "start ": ["m added +1 −0"], "rework trial": ["n added +1 −0"],
+                "all": ["m added +1 −0", "n added +1 −0"],
+            ])
+    }
+
+    /// A record of a helper from before the comments reads as it did.
+    func testARecordFromBeforeTheComments() throws {
+        let copy = repo.worktree("t")
+        try keep(.start, copy)
+        try keep(.rework, copy, stage: "trial")
+        let path = desk.store(7).folder + "/changes.json"
+        let kept = try XCTUnwrap(FileManager.default.contents(atPath: path))
+        for word in ["packet", "awaiting", "renames"] {
+            XCTAssertFalse(String(decoding: kept, as: UTF8.self).contains(word), word)
+        }
+        XCTAssertEqual(edges(), ["start", "rework"])
+    }
+
+    func testFilesRenamedBetweenTheBoundaries() throws {
+        repo.write(ChangeRepo.lines(40), "one")
+        repo.write(ChangeRepo.lines(50, [3: "another"]), "ж \"x\"")
+        repo.commit("files")
+        let copy = repo.worktree("t")
+        try keep(.start, copy)
+        repo.git(["mv", "one", "two"], in: copy)
+        try keep(.rework, copy, stage: "trial")
+        try keep(.rework, copy, stage: "trial")
+        repo.git(["mv", "two", "three"], in: copy)
+        repo.git(["mv", "ж \"x\"", "с пробелом"], in: copy)
+        // Counted, then kept, then counted for the copy as it is again.
+        for _ in 0..<3 {
+            _ = try desk.summary(7, live: moment(.boundary(.end), copy), old: nil)
+            XCTAssertEqual(
+                try desk.renames(7),
+                [
+                    .init(from: 1, to: 2, was: "one", now: "two"), .init(from: 3, to: nil, was: "two", now: "three"),
+                    .init(from: 3, to: nil, was: "ж \"x\"", now: "с пробелом"),
+                ])
+        }
+        XCTAssertEqual(desk.store(7).load()?.renames, ["1-2": [["one", "two"]], "2-3": []])
+        XCTAssertEqual(try desk.renames(8), [])
+    }
+
+    /// The text a comment stands on, of the copy as the window looked at
+    /// it, outlives the sweep of such looks.
+    func testTheTextsOfCommentsAreKept() throws {
+        let copy = repo.worktree("t")
+        try keep(.start, copy)
+        repo.write("said of\n", "m", in: copy)
+        repo.write("not said of\n", "n", in: copy)
+        _ = try desk.summary(7, live: moment(.boundary(.end), copy), old: nil)
+        let blobs = Dictionary(uniqueKeysWithValues: try desk.files(7, .between(1, nil)).map { ($0.path, $0.new) })
+        let said = try XCTUnwrap(blobs["m"] ?? nil), other = try XCTUnwrap(blobs["n"] ?? nil)
+        let none = String(repeating: "a", count: 40)
+        XCTAssertEqual(try desk.keepTexts(7, [none, said]), [none])
+        desk.store(7).sweepLoose(olderThan: -1)
+        XCTAssertEqual(try desk.keepTexts(7, [said, other]), [other])
+        XCTAssertEqual(try desk.keepTexts(8, [said]), [said])
     }
 
     /// Nothing of the project's repository changes, its index too.

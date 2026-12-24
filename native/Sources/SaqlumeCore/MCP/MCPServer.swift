@@ -96,6 +96,9 @@ public actor MCPServer {
     /// And the tenth, of task 452 (`TrackerFields.taskFolders`): the working
     /// copy of a task.
     private var taskFoldersKnown = false
+    /// And the eleventh, of task 382 (`TrackerFields.lineComments`): the
+    /// owner's comments on the changes.
+    private var lineCommentsKnown = false
     private var initialized = false
 
     /// The question `initialize` asked, until it is answered: a `tools/list`
@@ -162,6 +165,7 @@ public actor MCPServer {
         typeFieldsKnown = heard.typeFieldsKnown
         ownersWordsKnown = heard.ownersWordsKnown
         taskFoldersKnown = heard.taskFoldersKnown
+        lineCommentsKnown = heard.lineCommentsKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -199,7 +203,8 @@ public actor MCPServer {
         let keyed = routinesKnown ? sets : SaqlumeTools.beforeRoutineKeys(sets)
         let typed = typeFieldsKnown ? keyed : SaqlumeTools.withoutTypeFields(keyed)
         let worded = ownersWordsKnown ? typed : SaqlumeTools.withoutOwnersWords(typed)
-        return taskFoldersKnown ? worded : SaqlumeTools.withoutTaskFolders(worded)
+        let copied = taskFoldersKnown ? worded : SaqlumeTools.withoutTaskFolders(worded)
+        return lineCommentsKnown ? copied : SaqlumeTools.withoutLineComments(copied)
     }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
@@ -246,6 +251,16 @@ public actor MCPServer {
                         "tracker_fields_unsupported",
                         "The helper running now does not know the fields of a task's type. Ask the owner to "
                             + "restart Saqlume's helper, then call again."))
+            }
+            // Nor one that keeps no comments on the changes, a route to answer
+            // them (task 382).
+            if !lineCommentsKnown, name == "answer_comments" {
+                return MCPFrame.result(
+                    id: id,
+                    failure(
+                        "tracker_fields_unsupported",
+                        "The helper running now does not know the owner's comments on the changes. Ask the owner "
+                            + "to restart Saqlume's helper, then call again."))
             }
             var arguments = SaqlumeTools.releaseArguments(
                 of: name,
@@ -318,6 +333,7 @@ public actor MCPServer {
         typeFieldsKnown = heard?.typeFieldsKnown ?? false
         ownersWordsKnown = heard?.ownersWordsKnown ?? false
         taskFoldersKnown = heard?.taskFoldersKnown ?? false
+        lineCommentsKnown = heard?.lineCommentsKnown ?? false
     }
 
     /// Whether the helper says the caller is in an own session, whether it
@@ -327,7 +343,8 @@ public actor MCPServer {
     private func callerStanding() async -> (
         own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool, briefsKnown: Bool,
         judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool, releaseSetsKnown: Bool,
-        typeFieldsKnown: Bool, ownersWordsKnown: Bool, taskFoldersKnown: Bool
+        typeFieldsKnown: Bool, ownersWordsKnown: Bool, taskFoldersKnown: Bool,
+        lineCommentsKnown: Bool
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -349,7 +366,8 @@ public actor MCPServer {
             named.isSuperset(of: TrackerFields.releaseSets),
             named.isSuperset(of: TrackerFields.typeFields),
             named.isSuperset(of: TrackerFields.ownersWords),
-            named.isSuperset(of: TrackerFields.taskFolders)
+            named.isSuperset(of: TrackerFields.taskFolders),
+            named.isSuperset(of: TrackerFields.lineComments)
         )
     }
 

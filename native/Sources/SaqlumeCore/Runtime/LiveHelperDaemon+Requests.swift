@@ -606,8 +606,10 @@ extension LiveHelperDaemon {
             return try await trackerArchive(project: project, page: page, context: context)
         case let .trackerArchivedTask(project, number):
             return try await trackerArchivedTask(project: project, number: number, context: context)
-        case let .describeTaskChanges(project, number):
-            return try await describeTaskChanges(project: project, number: number, context: context)
+        case let .describeTaskChanges(project, number, renames):
+            return try await describeTaskChanges(project: project, number: number, renames: renames, context: context)
+        case let .keepChangeTexts(project, number, blobs):
+            return try await keepChangeTexts(project: project, number: number, blobs: blobs, context: context)
         case let .taskChangesFiles(project, number, range, offset):
             return try await taskChangesFiles(
                 project: project, number: number, range: range, offset: offset, context: context)
@@ -727,6 +729,8 @@ extension LiveHelperDaemon {
                 target, question: question, optional: optional, show: show, unfit: unfit, context: context)
         case let .setQuestion(target, number, end):
             return try await setQuestion(target, question: number, end: end, context: context)
+        case let .answerComments(task, answers):
+            return try await answerComments(task, answers: answers, context: context)
         case let .setOffer(target, offer, added, quote):
             return try await setOffer(target, offer: offer, added: added, quote: quote, context: context)
         case let .proposeEdit(routine, proposal, unfit):

@@ -3943,6 +3943,13 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
       null;
 
   @override
+  Future<bool>? acceptFirst(
+    BuildContext context,
+    SessionOffer offer,
+    TrackerChange change,
+  ) => null;
+
+  @override
   Future<String?> accept(SessionOffer offer, TrackerChange change) async =>
       null;
 

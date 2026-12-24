@@ -1765,12 +1765,32 @@ final class AppController extends ChangeNotifier {
   );
 
   /// What task [number] of [project]'s tracker changed: the stretches of
-  /// its work between rounds of review and the owner's returns (task 452).
-  Future<Map<String, Object?>> taskChanges(String project, int number) =>
-      _client.request<Map<String, Object?>>(
-        type: 'describe_task_changes',
-        payload: {'project': project, 'number': number},
-      );
+  /// its work between rounds of review and the owner's returns (task 452);
+  /// with [renames], the files that changed their names too, which a helper
+  /// before task 382 refuses.
+  Future<Map<String, Object?>> taskChanges(
+    String project,
+    int number, {
+    bool renames = false,
+  }) => _client.request<Map<String, Object?>>(
+    type: 'describe_task_changes',
+    payload: {
+      'project': project,
+      'number': number,
+      if (renames) 'renames': true,
+    },
+  );
+
+  /// Keeps the texts [blobs] with the changes of task [number] of
+  /// [project]: the owner's comments stand on them (task 382).
+  Future<void> keepChangeTexts(
+    String project,
+    int number,
+    List<String> blobs,
+  ) => _client.request<Map<String, Object?>>(
+    type: 'keep_change_texts',
+    payload: {'project': project, 'number': number, 'blobs': blobs},
+  );
 
   /// The files a part of task [number]'s work changed, [between] two of its
   /// boundaries or the uncommitted ones, from the place [offset] in the

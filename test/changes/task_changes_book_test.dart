@@ -297,6 +297,12 @@ void main() {
     async.flushMicrotasks();
     expect(book.choice, const ChangesStretches(4, 4));
     expect(book.shown, isNotNull);
+
+    // After the owner's comments, by their packet (task 382).
+    helper.summary = summaryJson(boundaries: 6);
+    book.choose(const ChangesNear.packet(3));
+    async.flushMicrotasks();
+    expect(book.choice, const ChangesStretches(6, 6));
   });
 
   // The finding 6 of the code's review: the owner returned the task, and its

@@ -171,7 +171,7 @@ List<String> thresholdSentences(
     for (final role in order)
       if (_roleSentence(words, role, isState: states.contains(role))
           case final phrase?)
-        phrase.replaceFirst('{}', byRole[role]!.join(' or ')),
+        phrase.replaceFirst('{}', byRole[role]!.reduce(words.thresholdEither)),
   ];
 }
 
@@ -190,6 +190,7 @@ String? _roleSentence(
   (RuleThresholdRole.opensCritical, true) => words.thresholdOpensCriticalState(
     '{}',
   ),
+  (RuleThresholdRole.callsAgain, _) => words.thresholdCallsAgainAt('{}'),
   (RuleThresholdRole.staysOpen, _) => words.thresholdStaysOpen('{}'),
   (RuleThresholdRole.silence, _) => words.thresholdSilence('{}'),
   // Which wait is in force is what the reader needs, not just how long it is:

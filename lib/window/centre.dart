@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../app/dashboard_section.dart';
 import '../app/formatting.dart';
+import '../changes/line_comments_book.dart';
 import '../changes/picture_view.dart';
 import '../changes/task_changes.dart';
 import '../changes/task_changes_book.dart';
@@ -56,6 +58,7 @@ import '../todo/todo_book.dart';
 import '../tracker/tracker_analytics_view.dart';
 import '../tracker/tracker_answer.dart' show TrackerAnswerTyped;
 import '../tracker/tracker_book.dart';
+import '../tracker/tracker_comments_first.dart';
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_new_view.dart';
 import '../tracker/tracker_numbers.dart' show trackerKnownNumbers;
@@ -63,8 +66,10 @@ import '../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import '../tracker/tracker_row_parts.dart' show trackerNextType;
 import '../tracker/tracker_rows.dart' show TrackerHeldCards;
 import '../tracker/tracker_session_offers.dart';
-import '../tracker/tracker_sessions.dart' show trackerHeardLive;
-import '../tracker/tracker_stage_actions.dart' show trackerStageNameOf;
+import '../tracker/tracker_sessions.dart'
+    show trackerHeardLive, trackerRecipient;
+import '../tracker/tracker_stage_actions.dart'
+    show trackerStageActions, trackerStageNameOf;
 import '../tracker/tracker_task_view.dart';
 import '../world/view/world_page.dart';
 import '../world/world_runner.dart';
@@ -384,6 +389,9 @@ class _CentrePagesState extends State<CentrePages> {
     _letLinksGo(widget.links);
     _htmlPages.engine?.removeListener(_pagesAnswered);
     _htmlPages.dispose();
+    for (final book in _commentsBooks.values) {
+      book.dispose();
+    }
     for (final book in _changesBooks.values) {
       book.dispose();
     }
@@ -1118,7 +1126,8 @@ class _CentrePagesState extends State<CentrePages> {
         return TaskChangesBook(
           project: project,
           number: number,
-          summary: () => controller.taskChanges(project, number),
+          summary: ({renames = false}) =>
+              controller.taskChanges(project, number, renames: renames),
           files: ({between, required offset}) => controller.taskChangesFiles(
             project,
             number,
@@ -1136,14 +1145,127 @@ class _CentrePagesState extends State<CentrePages> {
         );
       }();
 
+  /// The owner's comments on what each of these tabs shows (task 382).
+  final _commentsBooks = <String, LineCommentsBook>{};
+
+  /// The comments on the changes [changes] the tab [path] shows; null in a
+  /// window without a tracker.
+  LineCommentsBook? _commentsBook(String path, TaskChangesBook changes) {
+    final tracker = widget.tracker;
+    if (tracker == null) return null;
+    return _commentsBooks[path] ??= () {
+      final TaskChangesBook(:project, :number) = changes;
+      return LineCommentsBook(
+        changes: changes,
+        drafts: tracker.lineDrafts(project, number),
+        read: () => _readComments(tracker, project, number),
+        keep: (blobs) => controller.keepChangeTexts(project, number, blobs),
+        close: (comment, {required closed}) => tracker.change(
+          project,
+          TrackerCloseLineComment(
+            number: number,
+            comment: comment,
+            closed: closed,
+          ),
+        ),
+        send: (drafts, {returning}) => tracker.sendLineComments(
+          project,
+          number,
+          only: drafts,
+          returning: returning,
+          words: mounted ? AppLocalizations.of(context) : null,
+        ),
+        reader: () => _commentsReader(tracker, project, number),
+        helper: controller,
+        mark: () =>
+            (controller.isConnected, controller.snapshot?.trackers[project]),
+        now: clock.now,
+      );
+    }();
+  }
+
+  /// What the tracker says of the comments on task [number], which may be in
+  /// the archive.
+  static Future<LineCommentsRead> _readComments(
+    TrackerBook tracker,
+    String project,
+    int number,
+  ) async {
+    final ref = TrackerNumber(number);
+    TrackerTask task;
+    var archived = false;
+    try {
+      task = await tracker.task(project, ref);
+    } on HelperProtocolException catch (error) {
+      if (error.code != 'tracker_no_such_item') rethrow;
+      task = await tracker.archivedTask(project, ref);
+      archived = true;
+    }
+    return (
+      comments: task.lineComments,
+      there: task.packetsThere,
+      takes:
+          !archived &&
+          !const {
+            TrackerStatus.done,
+            TrackerStatus.dropped,
+            TrackerStatus.deferred,
+          }.contains(task.item.status),
+      unread: task.lineCommentsUnread,
+    );
+  }
+
+  /// Who reads the comments on task [number] sent now, and the stages of its
+  /// «Return».
+  static LineCommentsReader _commentsReader(
+    TrackerBook tracker,
+    String project,
+    int number,
+  ) {
+    final list = tracker.list(project);
+    final item = list?.items.where((one) => one.number == number).firstOrNull;
+    if (list == null || item == null) {
+      return (live: false, stage: null, stages: const []);
+    }
+    final actions = trackerStageActions(item, list.workflow);
+    return (
+      live:
+          trackerRecipient(
+            list,
+            number,
+            (holder) => tracker.sessions?.live(holder) ?? false,
+          ) !=
+          null,
+      stage: switch (item.stage) {
+        final stage? => (stage, actions.nameOf(stage)),
+        null => null,
+      },
+      stages: [
+        for (final stage in actions.returnTo) (stage, actions.nameOf(stage)),
+      ],
+    );
+  }
+
   /// What task [number] of [project] changed, in a tab beside what the
-  /// centre shows, on the part [at] names: [ConsoleLinks.taskChanges].
-  void _openChanges(String project, int number, {ChangesNear? at}) {
+  /// centre shows, on the part [at] names or on the comment [comment]:
+  /// [ConsoleLinks.taskChanges].
+  void _openChanges(
+    String project,
+    int number, {
+    ChangesNear? at,
+    String? comment,
+  }) {
     final key = centreFilesKey(controller, conductor);
     if (key == null) return;
     final path = trackerChangesTabPath(project, number);
     if (at != null) {
       _changesBook(path, of: _tabs.value[key]).choose(at);
+    }
+    if (comment != null) {
+      _commentsBook(
+        path,
+        _changesBook(path, of: _tabs.value[key]),
+      )?.show(comment);
     }
     _open(key, path);
     _reveals.ask();
@@ -1153,8 +1275,12 @@ class _CentrePagesState extends State<CentrePages> {
     final open = {for (final tabs in _tabs.value.values) ...tabs.files};
     _changesBooks.removeWhere((path, book) {
       if (open.contains(path)) return false;
+      final comments = _commentsBooks.remove(path);
       // After the frame that takes its view away.
-      WidgetsBinding.instance.addPostFrameCallback((_) => book.dispose());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        comments?.dispose();
+        book.dispose();
+      });
       return true;
     });
     // The pages of html tabs closed go.
@@ -1683,6 +1809,10 @@ class _CentrePagesState extends State<CentrePages> {
                             TaskChangesView(
                               key: ValueKey(shown),
                               book: _changesBook(shown, of: tabs),
+                              comments: _commentsBook(
+                                shown,
+                                _changesBook(shown, of: tabs),
+                              ),
                               links: widget.links,
                               stageName: (stage) => _stageOf(changes, stage),
                               side: _changesWidth,
@@ -3111,6 +3241,18 @@ final class _SessionOffers implements SessionOffers {
     }
     return null;
   }
+
+  @override
+  Future<bool>? acceptFirst(
+    BuildContext context,
+    SessionOffer offer,
+    TrackerChange change,
+  ) => trackerSendCommentsFirst(
+    context,
+    book: book,
+    project: offer.project,
+    change: change,
+  );
 
   @override
   Future<String?> accept(SessionOffer offer, TrackerChange change) async {

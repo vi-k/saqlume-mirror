@@ -7487,6 +7487,43 @@ void main() {
       );
     });
 
+    // Task 382.
+    testWidgets('comments on the changes not sent are asked about before the '
+        'offers of an accept', (tester) async {
+      rowsView = TrackerRowsView.working;
+      final shown = await pumpRows(tester, [
+        {
+          ..._item(
+            4,
+            title: 'Login',
+            status: 'review',
+            stage: 'acceptance',
+            entered: const ['design', 'build', 'acceptance'],
+            marked: true,
+            waitSince: 5,
+          ),
+          'offers': open,
+        },
+      ], workflow: _workflow);
+      final drafts = shown.book.lineDrafts(_project, 4);
+      final id = drafts.begin(comment: 1).id;
+      drafts
+        ..type(id, 'Why?')
+        ..accept(id)
+        ..save();
+
+      await mouseOver(tester, find.text('Login'));
+      await tester.tap(_key('tracker-card-stage-accept'));
+      await tester.pumpAndSettle();
+      expect(_key('comments-first-dialog'), findsOneWidget);
+      expect(_card(), findsNothing);
+      expect(_key('tracker-offers-dialog'), findsNothing);
+      await tester.tap(_key('comments-first-without'));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-offers-dialog'), findsOneWidget);
+      expect(changes(), isEmpty);
+    });
+
     // The review of task 167, round 2, P2-6: the dialog made the task and
     // opened nothing, where a press in the feed opens it.
     testWidgets('a task for later chosen in the dialog of an accept opens '

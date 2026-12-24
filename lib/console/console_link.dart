@@ -840,9 +840,11 @@ final class ConsoleLinks {
   void Function(String project, TrackerRef item)? trackerItem;
 
   /// Opens the tab of what task [number] of [project] changed beside what
-  /// the centre shows (task 452), on the part [at] names. Set while the
-  /// window is up.
-  void Function(String project, int number, {ChangesNear? at})? taskChanges;
+  /// the centre shows (task 452), on the part [at] names or on the owner's
+  /// comment [comment] ([LineComment.id], task 382). Set while the window is
+  /// up.
+  void Function(String project, int number, {ChangesNear? at, String? comment})?
+  taskChanges;
 
   /// [trackerItem] of a task, an epic or a release by its [number]; none
   /// while the window is down.

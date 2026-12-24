@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
+import 'package:saqlume/changes/task_changes.dart' show ChangesNear;
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_ansi.dart';
 import 'package:saqlume/markdown/md_doc.dart';
@@ -1248,6 +1249,30 @@ void main() {
       );
     });
 
+    test('the answers to comments on the changes are said one to a line', () {
+      final ru = lookupAppLocalizations(const Locale('ru'));
+      expect(
+        trackerNoted(
+          ru,
+          'comments 4, 6 answered by saqlume#382:\n'
+          '4 fixed\n'
+          '6 not done: Порядок держит планка: она старше.',
+          epic: false,
+        ),
+        'Ответы на комментарии к изменениям\n'
+        '4 — исправлено\n'
+        '6 — не сделано: Порядок держит планка: она старше.',
+      );
+      expect(
+        trackerNoted(
+          ru,
+          'comment 1 answered by a:\n1 fixed: И рядом.\n',
+          epic: false,
+        ),
+        'Ответ на комментарий к изменениям\n1 — исправлено: И рядом.',
+      );
+    });
+
     test('a key the workflow no longer has is said as it is', () {
       expect(
         trackerNoted(words, 'closed at stage old', epic: false),
@@ -1691,5 +1716,147 @@ void main() {
       lessThan(text.indexOf('The text of the session.')),
     );
     expect(text.indexOf('Which look?'), lessThan(text.indexOf('The owner')));
+  });
+
+  group("the owner's comments on the changes (task 382)", () {
+    Map<String, Object?> comment(
+      int number,
+      String file,
+      List<Map<String, Object?>> thread, {
+      bool closed = false,
+    }) => {
+      'number': number,
+      'id': 'c$number',
+      'place': {
+        'file': file,
+        'lines': {
+          'new': {'blob': 'b', 'from': number, 'to': number},
+        },
+        'code': ['+x'],
+        'at': 1,
+      },
+      'thread': thread,
+      'closed': closed,
+    };
+    Map<String, Object?> asked(int packet, String text) => {
+      'packet': packet,
+      'text': text,
+    };
+    Map<String, Object?> answered(
+      int packet,
+      String text, {
+      required bool fixed,
+    }) => {
+      'packet': packet,
+      'text': text,
+      'fixed': fixed,
+      'by': 'claude a1',
+      'at': 1,
+    };
+
+    TrackerTask commented(
+      List<Map<String, Object?>> comments, {
+      String said = '',
+      bool unread = false,
+    }) => TrackerTask.fromJson({
+      'item': {
+        'number': 13,
+        'folder': '13-feed',
+        'is_epic': false,
+        'title': 'The feed',
+        'status': 'open',
+        'order': 1024,
+        'entries': 1,
+        'images': 0,
+        'header_broken': false,
+        'duplicate': false,
+      },
+      'folder': '/p/.tracker/13-feed',
+      'body': '',
+      'entries': [
+        {
+          'at': '2026-12-23 10:02',
+          'author': 'owner',
+          'text': 'The words the file keeps.',
+          'packet': 1,
+        },
+      ],
+      'files': <Object?>[],
+      'read': 0,
+      if (unread)
+        'line_comments_unread': true
+      else
+        'line_comments': {
+          'packets': [
+            {'number': 1, 'id': 'p1', 'at': 1, 'words': said},
+            {'number': 2, 'id': 'p2', 'at': 2},
+          ],
+          'comments': comments,
+        },
+    });
+
+    test('its entry says each by its place, with what became of it', () {
+      final of = commented([
+        comment(1, 'lib/a.dart', [
+          asked(1, 'Rename it.'),
+          answered(1, 'With #45.', fixed: false),
+        ]),
+        comment(2, 'lib/b.dart', [
+          asked(1, 'Why twice?'),
+          answered(2, '', fixed: true),
+        ]),
+        comment(3, 'docs/c.md', [asked(1, 'Say more.')]),
+        comment(4, 'docs/d.md', [asked(1, 'Never mind.')], closed: true),
+        comment(5, 'docs/e.md', [asked(2, 'Of another packet.')]),
+      ], said: 'Names: in all the file.');
+      final shown = page(of, columns: 80);
+      expect(
+        shown.text,
+        '**4 comments on the changes**  \n'
+        'Names: in all the file.\n\n'
+        'a.dart, line 1 · Not done  \nRename it.  \nWith #45.\n\n'
+        'b.dart, line 2 · Fixed  \nWhy twice?\n\n'
+        'c.md, line 3 · No answer yet  \nSay more.\n\n'
+        'd.md, line 4 · Closed  \nNever mind.',
+      );
+      final entry = shown.entries.single;
+      expect(
+        [
+          for (final one in entry.comments)
+            (one.id, shown.text.substring(one.start, one.end)),
+        ],
+        [
+          ('c1', 'a.dart, line 1'),
+          ('c2', 'b.dart, line 2'),
+          ('c3', 'c.md, line 3'),
+          ('c4', 'd.md, line 4'),
+        ],
+      );
+      expect(entry.canReply || entry.canEdit || entry.canDelete, isFalse);
+      expect(
+        trackerChangesAfter(of.entries.single),
+        const ChangesNear.packet(1),
+      );
+    });
+
+    test('words that make a heading or open a fence keep to themselves', () {
+      final shown = page(
+        commented([
+          comment(1, 'a.dart', [asked(1, '---\nCut here')]),
+          comment(2, 'b.dart', [asked(1, '```\ncode')]),
+          comment(3, 'c.dart', [asked(1, 'Last.')]),
+        ]),
+        columns: 80,
+      );
+      expect(shown.text, contains('No answer yet\n\n---'));
+      expect(shown.text, contains('```\ncode\n```\n\nc.dart'));
+    });
+
+    test('with the file of them unread the entry says its own words', () {
+      final shown = page(commented(const [], unread: true), columns: 80);
+      expect(shown.text, 'The words the file keeps.');
+      expect(shown.entries.single.comments, isEmpty);
+      expect(shown.entries.single.canEdit, isFalse);
+    });
   });
 }

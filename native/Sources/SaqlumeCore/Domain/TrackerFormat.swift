@@ -514,16 +514,34 @@ struct TrackerDocument: Equatable, Sendable {
     /// (task 63). Words naming no task approve only the task they were said
     /// to, whatever is on review later. `3=12,5=0`; a pair whose place is no
     /// entry, or that is no pair, is passed over.
-    var addressed: [Int: Int] {
+    var addressed: [Int: Int] { pairs("addressed") }
+
+    /// The owner's entries that hold their comments on the changes, by their
+    /// place in the feed: the number of the packet of each (task 382).
+    /// Written as `addressed` is.
+    var packets: [Int: Int] { pairs("packets") }
+
+    /// Names `pairs` in `packets`; none takes the key away.
+    mutating func setPackets(_ pairs: [Int: Int]) { setPairs("packets", pairs) }
+
+    /// Whether the entry at [place] holds the owner's comments on the
+    /// changes. It is the owner's word, and the session answers it; but it
+    /// accepts no stage, lets no task go on and is quoted for no decision,
+    /// whatever stands in it: it is about lines of code.
+    func isPacket(_ place: Int) -> Bool {
+        nonEmpty("packets") != nil && packets[place] != nil
+    }
+
+    private func pairs(_ key: String) -> [Int: Int] {
         var pairs: [Int: Int] = [:]
-        for pair in (nonEmpty("addressed") ?? "").split(separator: ",") {
+        for pair in (nonEmpty(key) ?? "").split(separator: ",") {
             let sides = pair.split(separator: "=", omittingEmptySubsequences: false)
             guard sides.count == 2,
                   let place = Int(sides[0].trimmingCharacters(in: .whitespaces)),
-                  let task = Int(sides[1].trimmingCharacters(in: .whitespaces)),
-                  place >= 0, place < entries.count, task >= 0
+                  let value = Int(sides[1].trimmingCharacters(in: .whitespaces)),
+                  place >= 0, place < entries.count, value >= 0
             else { continue }
-            pairs[place] = task
+            pairs[place] = value
         }
         return pairs
     }
@@ -607,6 +625,17 @@ struct TrackerDocument: Equatable, Sendable {
         setSeen(unread.filter { !answered.contains($0) })
     }
 
+    /// The entries at `places` of `sent` want no answer any more and stay in
+    /// the feed: the comments of a packet are answered one by one, and it
+    /// keeps them (task 382).
+    mutating func settle(_ places: [Int]) {
+        let settled = Set(places)
+        let (left, read) = (sent, seen)
+        guard left.contains(where: settled.contains) else { return }
+        setSent(left.filter { !settled.contains($0) })
+        setSeen(read.filter { !settled.contains($0) })
+    }
+
     /// The session the comments were sent to is at work on the item no more:
     /// those it did not answer are comments like any other.
     mutating func unsend() {
@@ -623,11 +652,13 @@ struct TrackerDocument: Equatable, Sendable {
     }
 
     /// Names `pairs` in `addressed`; none takes the key away.
-    mutating func setAddressed(_ pairs: [Int: Int]) {
+    mutating func setAddressed(_ pairs: [Int: Int]) { setPairs("addressed", pairs) }
+
+    private mutating func setPairs(_ key: String, _ pairs: [Int: Int]) {
         if pairs.isEmpty {
-            header.removeAll { $0.key == "addressed" }
+            header.removeAll { $0.key == key }
         } else {
-            set("addressed", pairs.keys.sorted().map { "\($0)=\(pairs[$0]!)" }.joined(separator: ","))
+            set(key, pairs.keys.sorted().map { "\($0)=\(pairs[$0]!)" }.joined(separator: ","))
         }
     }
 

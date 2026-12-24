@@ -348,6 +348,8 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
   var copied = -1;
   for (var i = from; i <= to; i++) {
     final line = layout.line(i);
+    // Kept under a line for what stands over the text ([MdLayout.rooms]).
+    if (line.room) continue;
     final kept = StringBuffer();
     var lead = true;
     var firstSource = -1;

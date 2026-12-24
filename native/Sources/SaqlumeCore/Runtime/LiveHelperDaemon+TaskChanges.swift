@@ -26,6 +26,7 @@ struct ChangeStep: Equatable, Sendable {
     var round: Int?
     var returned = false
     var brief: Int?
+    var packet: Int?
 }
 
 /// A live session and the folder it stands in.
@@ -57,9 +58,11 @@ extension [SessionPlace] {
 
 extension LiveHelperDaemon {
     /// The steps of the tasks between the lists [before] and [after] a
-    /// [change]. [doc] is the file of the task a session's change was about.
+    /// [change]. [doc] is the file of the task a session's change was about,
+    /// [packet] the number of the owner's comments the change sent.
     nonisolated static func changeSteps(
-        before: TrackerIndex, after: TrackerIndex, change: TrackerChange, doc: TrackerDocument? = nil
+        before: TrackerIndex, after: TrackerIndex, change: TrackerChange, doc: TrackerDocument? = nil,
+        packet: Int? = nil
     ) -> [ChangeStep] {
         func isTask(_ item: TrackerItem) -> Bool {
             !item.isEpic && !item.isRelease && !item.isRoutine && !item.duplicate
@@ -90,6 +93,14 @@ extension LiveHelperDaemon {
         }
 
         switch change {
+        case let .lineComments(number, _, _, _, _, _):
+            guard let packet, let item = after.item(number), isTask(item) else { break }
+            // Returned with them, the work is parted once.
+            if let place = steps.firstIndex(where: { $0.number == number && $0.move == .boundary(.rework) }) {
+                steps[place].packet = packet
+            } else {
+                steps.append(.init(number: number, move: .boundary(.rework), stage: item.stage, packet: packet))
+            }
         case let .agentStatus(number, _, .working, _, _, _, _, _, _, _, _, _, _):
             // Taken by another session, or its copy named anew.
             if after.item(number).map(isTask) == true, !steps.contains(where: { $0.number == number }) {
@@ -114,6 +125,31 @@ extension LiveHelperDaemon {
         default: break
         }
         return steps
+    }
+
+    /// How the owner's comments on the changes of task [number] name the
+    /// parts of the work they are on, by the boundary each begins at (task
+    /// 382).
+    func changeStarts(of number: Int, project: String) async -> [Int: String] {
+        let base = baseDirectory.path
+        return await Task.detached {
+            let boundaries = Self.changeDesk(base: base, project: project).store(number).load()?.boundaries ?? []
+            return Dictionary(boundaries.map { ($0.id, Self.changeStart($0)) }, uniquingKeysWith: { $1 })
+        }.value
+    }
+
+    nonisolated static func changeStart(_ boundary: ChangeBoundary, zone: TimeZone = .current) -> String {
+        let stage = boundary.stage.map { " of stage \($0)" } ?? ""
+        let what =
+            switch boundary.kind {
+            case .start: "from the start of the work"
+            case .review: "after review\(boundary.round.map { " \($0)" } ?? "")\(stage)"
+            case .rework:
+                (boundary.packet.map { "after comments of packet \($0)" } ?? "after the owner asked for changes")
+                    + (boundary.stage.map { " at stage \($0)" } ?? "")
+            case .end: "after the task was closed"
+            }
+        return what + ", " + TrackerDesk.stamp(Date(timeIntervalSince1970: TimeInterval(boundary.at)), zone: zone)
     }
 
     /// The desk of the changes of [project]'s tasks. Asks git for the main
@@ -183,7 +219,7 @@ extension LiveHelperDaemon {
                 return (
                     ChangeMoment(
                         move: step.move, stage: step.stage, round: step.round, returned: step.returned,
-                        brief: step.brief, at: at, root: copy.root, isNamed: copy.isNamed, isShared: hasTwo,
+                        brief: step.brief, packet: step.packet, at: at, root: copy.root, isNamed: copy.isNamed, isShared: hasTwo,
                         capture: taken.capture, failed: taken.failed), copy.root, old
                 )
             }.value
@@ -342,8 +378,10 @@ extension LiveHelperDaemon {
     // MARK: The window's questions
 
     /// `describe_task_changes`: the stretches of a task's work with how much
-    /// each changed.
-    func describeTaskChanges(project: String, number: Int, context: RequestContext) async throws -> HelperRouteResponse {
+    /// each changed; with [renames], the files that changed their names too.
+    func describeTaskChanges(
+        project: String, number: Int, renames: Bool, context: RequestContext
+    ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
         let desk = try await trackerDesk(for: project)
         let index = await desk.listing().index
@@ -364,7 +402,8 @@ extension LiveHelperDaemon {
         let at = Int(dependencies.clock().timeIntervalSince1970)
         let base = baseDirectory.path
         let home = index.project
-        let summary = try await inChangesTurn(of: home) { () -> TaskChangeSummary in
+        let (summary, renamed) = try await inChangesTurn(of: home) {
+            () -> (TaskChangeSummary, [TaskChangeDesk.Rename]?) in
             let changes = Self.changeDesk(base: base, project: home)
             let old = changes.store(number).load() == nil ? past() : nil
             var live: ChangeMoment?
@@ -376,9 +415,40 @@ extension LiveHelperDaemon {
                     move: .copy, at: at, root: copy.root, isNamed: copy.isNamed,
                     isShared: hasTwo || changes.isShared(copy.root, by: others), capture: taken.capture, failed: taken.failed)
             }
-            return try changes.summary(number, live: live, old: old)
+            let summary = try changes.summary(number, live: live, old: old)
+            return (summary, renames ? try changes.renames(number) : nil)
         }.value.get()
-        return HelperRouteResponse(type: "task_changes", payload: Self.changesPayload(summary, project: home, number: number))
+        var payload = Self.changesPayload(summary, project: home, number: number)
+        // The owner may comment on the lines (task 382).
+        payload["line_comments"] = .bool(true)
+        if let renamed {
+            payload["renames"] = .array(renamed.prefix(Self.mostRenames).map { one in
+                .object([
+                    "from": .number(Double(one.from)), "to": one.to.map { .number(Double($0)) } ?? .null,
+                    "was": .string(one.was), "now": .string(one.now),
+                ])
+            })
+        }
+        return HelperRouteResponse(type: "task_changes", payload: payload)
+    }
+
+    /// The most renames an answer names: past them a folder of a thousand
+    /// files moved, and the comments in it are found by where they were put.
+    nonisolated static let mostRenames = 2_000
+
+    /// `keep_change_texts`: the texts the owner's comments stand on, kept
+    /// with the task's changes (task 382). Answers those there are not.
+    func keepChangeTexts(
+        project: String, number: Int, blobs: [String], context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        let home = await (try await trackerDesk(for: project)).index().project
+        let base = baseDirectory.path
+        let missing = try await inChangesTurn(of: home) {
+            try Self.changeDesk(base: base, project: home).keepTexts(number, blobs)
+        }.value.get()
+        return HelperRouteResponse(
+            type: "change_texts_kept", payload: ["missing": .array(missing.map(JSONValue.string))])
     }
 
     nonisolated static func changesPayload(_ summary: TaskChangeSummary, project: String, number: Int)
@@ -400,11 +470,13 @@ extension LiveHelperDaemon {
                 fields["to_kind"] = .string(to.kind.rawValue)
                 if let stage = to.stage { fields["to_stage"] = .string(stage) }
                 if let round = to.round { fields["to_round"] = .number(Double(round)) }
+                if let packet = to.packet { fields["to_packet"] = .number(Double(packet)) }
                 fields["to_at"] = .number(Double(to.at))
             }
             if let stage = one.from.stage { fields["stage"] = .string(stage) }
             if let round = one.from.round { fields["round"] = .number(Double(round)) }
             if one.from.returned { fields["returned"] = .bool(true) }
+            if let packet = one.from.packet { fields["packet"] = .number(Double(packet)) }
             if one.isShared { fields["shared"] = .bool(true) }
             if one.isBare { fields["bare"] = .bool(true) }
             if one.isJoined { fields["joined"] = .bool(true) }

@@ -4,6 +4,8 @@
 /// window sends back through `tracker_change`.
 library;
 
+import '../changes/line_comments.dart';
+import '../changes/line_place.dart';
 import '../core/model/load_pause.dart';
 import '../core/model/routine_task.dart';
 import '../panel/blocks/section_colours.dart' show SectionHue, sectionHueNamed;
@@ -2247,6 +2249,7 @@ final class TrackerEntry {
     this.typed = false,
     this.sent = false,
     this.seen = false,
+    this.packet,
   });
 
   factory TrackerEntry.fromJson(Map<String, Object?> json) => TrackerEntry(
@@ -2258,6 +2261,7 @@ final class TrackerEntry {
     typed: json['typed'] == true,
     sent: json['sent'] == true,
     seen: json['seen'] == true,
+    packet: (json['packet'] as num?)?.toInt(),
   );
 
   final String at;
@@ -2280,6 +2284,11 @@ final class TrackerEntry {
   /// whether that session has read it as it stands.
   final bool sent;
   final bool seen;
+
+  /// The number of the packet of comments on the task's changes it is
+  /// ([TrackerTask.lineComments], task 382): the window draws it of them, and
+  /// [text] is empty.
+  final int? packet;
 }
 
 /// One task or epic as its folder holds it now.
@@ -2307,6 +2316,8 @@ final class TrackerTask {
     this.base,
     this.edits = const [],
     this.reviewLog,
+    this.lineComments = LineComments.none,
+    this.lineCommentsUnread = false,
   });
 
   factory TrackerTask.fromJson(Map<String, Object?> json) {
@@ -2393,6 +2404,9 @@ final class TrackerTask {
         final String path when path.isNotEmpty => path,
         _ => null,
       },
+      lineComments:
+          LineComments.tryFromJson(json['line_comments']) ?? LineComments.none,
+      lineCommentsUnread: json['line_comments_unread'] == true,
       edits: List.unmodifiable([
         for (final edit in switch (json['edits']) {
           final List<Object?> edits => edits,
@@ -2472,6 +2486,14 @@ final class TrackerTask {
   /// A periodic task's last runs as its history has them, oldest first;
   /// none for any other item (task 84).
   final List<RoutineRunLine> runs;
+
+  /// The owner's comments on what the task changed, sent to a session (task
+  /// 382), and whether their file is there and cannot be read.
+  final LineComments lineComments;
+  final bool lineCommentsUnread;
+
+  /// The packets of [lineComments] the feed has an entry of.
+  Set<int> get packetsThere => {for (final entry in entries) ?entry.packet};
 
   final TrackerItem item;
 
@@ -2879,6 +2901,105 @@ final class TrackerReturnToStage extends TrackerChange {
     'number': number,
     'stage': stage,
     'text': ?text,
+  };
+}
+
+/// One comment of a packet ([TrackerLineComments]): of a new place, or more
+/// words to one sent before.
+sealed class LineCommentSent {
+  const LineCommentSent({required this.text});
+
+  final String text;
+
+  Map<String, Object?> toJson();
+}
+
+/// A comment put on [place]; [id] is the window's own, given with the first
+/// letter of its draft.
+final class NewLineComment extends LineCommentSent {
+  const NewLineComment({
+    required this.id,
+    required this.place,
+    required super.text,
+  });
+
+  final String id;
+  final LinePlace place;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'place': place.toJson(),
+    'text': text,
+  };
+}
+
+/// More words to comment [comment] of the task, by its number.
+final class MoreToLineComment extends LineCommentSent {
+  const MoreToLineComment({required this.comment, required super.text});
+
+  final int comment;
+
+  @override
+  Map<String, Object?> toJson() => {'comment': comment, 'text': text};
+}
+
+/// The owner's comments on the lines task [number] changed, all in one
+/// entry of its feed (task 382). [id] is the packet's own: sent again after
+/// an answer that did not come, it is the same one. With [returning] the
+/// task goes back to that stage with them.
+final class TrackerLineComments extends TrackerChange {
+  const TrackerLineComments({
+    required this.number,
+    required this.id,
+    this.words = '',
+    required this.comments,
+    this.returning,
+    this.delivered = true,
+  });
+
+  final int number;
+  final String id;
+  final String words;
+  final List<LineCommentSent> comments;
+  final String? returning;
+
+  /// See [TrackerAddTask.delivered]; of a return its event tells.
+  final bool delivered;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'line_comments',
+    'number': number,
+    'packet': {
+      'id': id,
+      if (words.isNotEmpty) 'words': words,
+      'comments': [for (final comment in comments) comment.toJson()],
+    },
+    'returning': ?returning,
+    if (!delivered) 'delivered': false,
+  };
+}
+
+/// The owner is done with comment [comment] on the changes of task [number],
+/// or opens it again. No session hears of it.
+final class TrackerCloseLineComment extends TrackerChange {
+  const TrackerCloseLineComment({
+    required this.number,
+    required this.comment,
+    required this.closed,
+  });
+
+  final int number;
+  final int comment;
+  final bool closed;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'line_comment_closed',
+    'number': number,
+    'comment': comment,
+    'closed': closed,
   };
 }
 

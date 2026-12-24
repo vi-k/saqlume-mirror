@@ -830,6 +830,8 @@ void main() {
       Locale locale = const Locale('en'),
       List<Map<String, Object?>>? nearAccepts,
       List<Map<String, Object?>> others = const [],
+      Map<String, Object?>? comments,
+      ConsoleLinks? links,
     }) async {
       final row = item ?? _task13();
       helper.reply('tracker_list', _list([row, ...others]));
@@ -840,6 +842,7 @@ void main() {
         'entries': entries ?? [_note(_offer)],
         'files': <Object?>[],
         'near_accepts': ?nearAccepts,
+        'line_comments': ?comments,
       });
       helper.reply('tracker_change', _list([row, ...others], rev: 2));
       final controller = AppController(
@@ -868,7 +871,7 @@ void main() {
               project: _project,
               ref: TrackerNumber(row['number']! as int),
               book: book,
-              links: _links,
+              links: links ?? _links,
               onOpenTask: onOpenTask,
               pasteFolder: '/tmp/tracker-offers-paste',
             ),
@@ -1070,6 +1073,140 @@ void main() {
       expect(_key('tracker-offer-task-2').hitTestable(), findsOneWidget);
       expect(_key('tracker-offer-task-3'), findsNothing);
       expect(_key('tracker-offer-task-1'), findsNothing);
+    });
+
+    // Task 382: the owner accepts a task, and has not sent what they wrote
+    // on its changes.
+    group('comments on the changes not sent', () {
+      final dialog = _key('comments-first-dialog');
+      Map<String, Object?> sent(int count, {int closed = 0}) => {
+        'packets': [
+          {'number': 1, 'id': 'p1', 'at': 1},
+        ],
+        'comments': [
+          for (var number = 1; number <= count; number++)
+            {
+              'number': number,
+              'id': 'c$number',
+              'place': {
+                'file': 'a.dart',
+                'lines': {
+                  'new': {'blob': 'b', 'from': number, 'to': number},
+                },
+                'code': ['+x'],
+                'at': 1,
+              },
+              'thread': [
+                {'packet': 1, 'text': 'Why?'},
+              ],
+              'closed': number <= closed,
+            },
+        ],
+      };
+
+      Future<TrackerBook> pumpDrafted(
+        WidgetTester tester, {
+        List<Map<String, Object?>> offers = const [],
+      }) async {
+        final book = await pumpTab(
+          tester,
+          item: _task13(offers: offers),
+          comments: sent(3, closed: 1),
+        );
+        final drafts = book.lineDrafts(_project, 13);
+        for (final text in ['Why?', 'And this?']) {
+          final id = drafts.begin(comment: 2).id;
+          drafts
+            ..type(id, text)
+            ..accept(id);
+        }
+        addTearDown(drafts.save);
+        await tester.tap(_key('tracker-tab-stage-accept'));
+        await settle(tester);
+        return book;
+      }
+
+      testWidgets('are asked about first; Cancel keeps the stage', (
+        tester,
+      ) async {
+        await pumpDrafted(tester);
+        expect(dialog, findsOneWidget);
+        expect(
+          find.text('Accept #13 with 2 comments not sent?'),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+            'The session has not seen them. 2 more were sent and are open.',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text(en.stopCancel));
+        await settle(tester);
+        expect(dialog, findsNothing);
+        expect(changes(), isEmpty);
+      });
+
+      testWidgets('stay when the stage is accepted without them, after the '
+          'offers are decided', (tester) async {
+        final book = await pumpDrafted(
+          tester,
+          offers: const [
+            {'number': 1, 'state': 'open'},
+          ],
+        );
+        expect(_key('tracker-offers-dialog'), findsNothing);
+        await tester.tap(_key('comments-first-without'));
+        await settle(tester);
+        expect(_key('tracker-offers-dialog'), findsOneWidget);
+        await tester.tap(_key('tracker-offer-dialog-13-1-drop'));
+        await settle(tester);
+        expect(
+          [for (final change in changes()) change['kind']],
+          ['decide_offer', 'accept_stage'],
+        );
+        expect(book.lineDrafts(_project, 13).ready, hasLength(2));
+      });
+
+      testWidgets('are sent, and the stage is not accepted; a refusal is '
+          'said in the question', (tester) async {
+        final book = await pumpDrafted(tester);
+        helper.refuse(
+          'tracker_change',
+          code: 'tracker_write_failed',
+          message: 'No room.',
+        );
+        await tester.tap(_key('comments-first-send'));
+        await settle(tester);
+        expect(dialog, findsOneWidget);
+        expect(_key('comments-first-refused'), findsOneWidget);
+        helper.stopRefusing('tracker_change');
+        await tester.tap(_key('comments-first-send'));
+        await settle(tester);
+        expect(dialog, findsNothing);
+        expect(
+          {for (final change in changes()) change['kind']},
+          {'line_comments'},
+        );
+        expect(book.lineDrafts(_project, 13).all, isEmpty);
+      });
+
+      testWidgets('those sent and open are counted beside «Accept», and hold '
+          'nothing', (tester) async {
+        await pumpTab(
+          tester,
+          item: _task13(offers: const []),
+          comments: sent(3, closed: 1),
+        );
+        expect(
+          tester.widget<Text>(_key('tracker-tab-open-comments')).data,
+          '2 comments on the changes are open',
+        );
+        await tester.tap(_key('tracker-tab-stage-accept'));
+        await settle(tester);
+        expect(dialog, findsNothing);
+        expect(changes().single['kind'], 'accept_stage');
+      });
     });
 
     // P2-2: a tab closed before it showed the offers keeps no ask.

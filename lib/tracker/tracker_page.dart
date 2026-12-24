@@ -11,6 +11,8 @@ import 'package:clock/clock.dart';
 import 'package:intl/intl.dart';
 
 import '../app/formatting.dart';
+import '../changes/line_comment_card.dart' show lineCommentWhere;
+import '../changes/line_comments.dart';
 import '../changes/task_changes.dart' show ChangesNear;
 import '../console/conversation_view.dart' show conversationLinesBroken;
 import '../l10n/app_localizations.dart';
@@ -55,6 +57,7 @@ final class TrackerPageEntry {
     this.editStale = false,
     this.fold,
     this.opens,
+    this.comments = const [],
   });
 
   /// A row of service notes folded away, standing at entry [index]; the
@@ -84,7 +87,8 @@ final class TrackerPageEntry {
        question = null,
        acceptNear = false,
        edit = null,
-       editStale = false;
+       editStale = false,
+       comments = const [];
 
   /// Its place in the task's entries.
   final int index;
@@ -97,6 +101,11 @@ final class TrackerPageEntry {
   /// card's (an answered question, a round's result), the first line of an
   /// open one. Null for one with nothing to open.
   final ({int start, int end, TrackerFoldKey key})? opens;
+
+  /// The comments on the task's changes it is a packet of: where the place
+  /// of each stands in the page's text, and the comment's own id, which a
+  /// click on it opens (task 382).
+  final List<({int start, int end, String id})> comments;
 
   /// Its place among the feed's places ([TrackerPage.placeOfFrame]).
   int get place => fold == null ? index : trackerFoldPlace(index);
@@ -620,7 +629,20 @@ TrackerPage trackerPage(
     // line under them for «Accept» (task 256).
     final near =
         open && !asked && entry.author == 'owner' && acceptNear.contains(index);
-    final edited = edit != null
+    // The owner's comments on the changes, drawn of what the task keeps of
+    // them; of the entry's own words when that does not read (task 382).
+    final packet = switch (entry.packet) {
+      final number? when mine && !asked => _packetBody(
+        words,
+        task.lineComments,
+        number,
+      ),
+      _ => null,
+    };
+    final comments = <({int start, int end, String id})>[];
+    final edited = packet != null
+        ? (text: packet.text, spans: packet.spans)
+        : edit != null
         ? _requestEditBody(words, edit)
         : offer != null
         ? _offerBody(
@@ -744,6 +766,15 @@ TrackerPage trackerPage(
           ink: MdInk.quiet,
         ));
       }
+      if (packet != null) {
+        for (final one in packet.places) {
+          comments.add((
+            start: text.length + one.start,
+            end: text.length + one.end,
+            id: one.id,
+          ));
+        }
+      }
       if (edited != null) {
         final at = text.length;
         for (final span in edited.spans) {
@@ -835,9 +866,12 @@ TrackerPage trackerPage(
       // (task 447).
       canReply: asked
           ? open && (said.isNotEmpty || pictures.isNotEmpty)
-          : !note && !entry.typed && open,
-      canEdit: asked ? open && requestEdits : mine && !entry.typed && open,
-      canDelete: !asked && !entry.typed && open,
+          : !note && !entry.typed && entry.packet == null && open,
+      // Nor do the comments sent to a session, which it answers one by one.
+      canEdit: asked
+          ? open && requestEdits
+          : mine && !entry.typed && entry.packet == null && open,
+      canDelete: !asked && !entry.typed && entry.packet == null && open,
       mine: mine,
       note: note,
       caption: said,
@@ -859,6 +893,7 @@ TrackerPage trackerPage(
       edit: editOpen ? routineEdit : null,
       editStale: editStale,
       opens: opens,
+      comments: List.unmodifiable(comments),
     );
     if (asked) {
       requestEntry = made;
@@ -1669,6 +1704,30 @@ final _atGateWith = RegExp(
 // the name runs to the first «: », a «: » in it written « - ».
 final _outcome = RegExp('^outcome of stage $_stageKey by (.+?): (.+)\$');
 
+// A session's answers to the owner's comments on the changes (task 382), one
+// to a line.
+final _commentsAnswered = RegExp(
+  r'^comments? [\d, ]+ answered by [^\n]+:((?:\n\d+ (?:fixed|not done)(?:: .+)?)+)$',
+);
+final _commentAnswer = RegExp(
+  r'^(\d+) (fixed|not done)(?:: (.+))?$',
+  multiLine: true,
+);
+
+String _commentsAnsweredSaid(AppLocalizations words, String lines) {
+  final answers = [
+    for (final m in _commentAnswer.allMatches(lines))
+      (m[2] == 'fixed'
+              ? words.trackerNoteCommentFixed(m[1]!)
+              : words.trackerNoteCommentNotDone(m[1]!)) +
+          (m[3] == null ? '' : ': ${m[3]}'),
+  ];
+  return [
+    words.trackerNoteCommentsAnswered(answers.length),
+    ...answers,
+  ].join('\n');
+}
+
 /// A length as the helper writes it: `30m`, `4h`, `1h30m`.
 const _length = r'(?:\d+h)?(?:\d+m)?';
 final _lengthParts = RegExp(r'^(?:(\d+)h)?(?:(\d+)m)?$');
@@ -1877,6 +1936,9 @@ String? _stageNoted(
   if (_outcome.firstMatch(said) case final m?) {
     return words.trackerNoteOutcome(name(m[1]!), m[3]!);
   }
+  if (_commentsAnswered.firstMatch(said) case final m?) {
+    return _commentsAnsweredSaid(words, m[1]!);
+  }
   if (_stageBy.firstMatch(said) case final m?) {
     return words.trackerNoteStage(m[2]!, name(m[1]!));
   }
@@ -2084,9 +2146,10 @@ bool _reviewFolds(String text) {
 }
 
 /// The part of the task's work that follows [entry], the tracker's word of a
-/// round of review or of the owner's return: what its «Edits» opens (task
-/// 452). None for any other entry.
+/// round of review or of the owner's return, or the owner's comments on the
+/// changes: what its «Edits» opens (task 452). None for any other entry.
 ChangesNear? trackerChangesAfter(TrackerEntry entry) {
+  if (entry.packet case final packet?) return ChangesNear.packet(packet);
   if (entry.author != 'note') return null;
   final said = entry.text.trim();
   final head = _reviewHead.firstMatch(said.split('\n').first.trimRight());
@@ -2459,6 +2522,91 @@ void _lineDiff(
 
 /// xterm's green among the console's colours.
 const _consoleGreen = 2;
+
+/// The page's words for packet [number] of the owner's comments on what the
+/// task changed ([sent], task 382): how many, the owner's words to all of
+/// them, and for each its place, which a click opens ([places]), what became
+/// of it, the owner's words and the session's, quieter. None when [sent] has
+/// no such packet.
+({
+  String text,
+  List<({int start, int end, int ink})> spans,
+  List<({int start, int end, String id})> places,
+})?
+_packetBody(AppLocalizations words, LineComments sent, int number) {
+  final packet = sent.packet(number);
+  if (packet == null) return null;
+  final out = StringBuffer();
+  final spans = <({int start, int end, int ink})>[];
+  final places = <({int start, int end, String id})>[];
+  void inked(String said, int ink) {
+    final at = out.length;
+    out.write(said);
+    spans.add((start: at, end: out.length, ink: ink));
+  }
+
+  String whole(String said) {
+    final trimmed = said.trim();
+    // Under a place, on the next line: a rule there would make it a heading.
+    final apart = _underline.hasMatch(trimmed) ? '\n\n' : '  \n';
+    // A fence left open closes, or it takes the comments after it.
+    final fence = _fence.allMatches(trimmed).length.isOdd ? '\n```' : '';
+    return '$apart${conversationLinesBroken(trimmed)}$fence';
+  }
+
+  final asked = [
+    for (final comment in sent.comments)
+      for (final said in comment.thread)
+        if (said.packet == number && said.answer == null) (comment, said),
+  ];
+  out.write('**${_plain(words.lineCommentsPacket(asked.length))}**');
+  if (packet.words.trim().isNotEmpty) out.write(whole(packet.words));
+  for (final (comment, said) in asked) {
+    out.write('\n\n');
+    final at = out.length;
+    inked(_plain(lineCommentWhere(words, comment.place)), _placeInk);
+    places.add((start: at, end: out.length, id: comment.id));
+    // A session that answered had read all the packets up to its answer's.
+    final answer = comment.thread
+        .where((one) => one.answer != null && one.packet >= number)
+        .lastOrNull;
+    out.write(' · ');
+    switch (answer?.answer) {
+      case (fixed: true, by: _, at: _):
+        inked(_plain(words.lineCommentStateFixed), _fixedInk);
+      case (fixed: false, by: _, at: _):
+        inked(_plain(words.lineCommentStateNotDone), _notDoneInk);
+      case null:
+        inked(
+          _plain(
+            comment.closed
+                ? words.lineCommentStateClosed
+                : words.lineCommentStateDue,
+          ),
+          MdInk.quiet,
+        );
+    }
+    out.write(whole(said.text));
+    if (answer != null && answer.text.trim().isNotEmpty) {
+      final from = out.length;
+      out.write(whole(answer.text));
+      spans.add((start: from, end: out.length, ink: MdInk.quiet));
+    }
+  }
+  return (text: out.toString(), spans: spans, places: places);
+}
+
+/// A line that makes a heading of the one over it.
+final _underline = RegExp(r'^ {0,3}(=+|-+)[ \t]*(\n|$)');
+
+/// A comment's place, in the blue of the console's links, and what became of
+/// the comment: over the ink of the owner's words.
+final _placeInk = _paletteInk(4);
+final _fixedInk = _paletteInk(_consoleGreen);
+final _notDoneInk = _paletteInk(3);
+
+int _paletteInk(int colour) =>
+    mdAnsiInk((foreground: colour, background: MdAnsiColour.none, flags: 0));
 
 /// The page's words for [offer], a session's offer to the owner (task 167),
 /// as a card: who offered it, quieter, its title in bold, its text as the

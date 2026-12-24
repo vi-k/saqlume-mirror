@@ -7,6 +7,8 @@ enum RuleThresholdRole: String, CaseIterable, Codable, Equatable, Sendable {
     case opens
     /// The same, but the incident opens as critical rather than as a warning.
     case opensCritical
+    /// The owner is called once more at this, the incident being critical already.
+    case callsAgain
     /// An open incident stays open until the value passes this. Every rule with a
     /// band has one: a value wandering around a single threshold would otherwise
     /// open and close an incident every cycle.

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../changes/line_drafts.dart' show LineDraftStore;
 import '../core/model/load_pause.dart';
 import 'tracker_model.dart';
 
@@ -650,12 +651,23 @@ final class TrackerDrafts {
     return last;
   }
 
+  /// Where the comments on what task [number] of [project] changed wait to
+  /// be sent (task 382): `<project>-<N>.lines.json`. They are never swept:
+  /// there may be a dozen of them, and they go with their task.
+  LineDraftStore lines(String project, int number) => _LinesFile(
+    project,
+    number,
+    File('$directory/${_nameOf(project)}-$number.lines.json'),
+  );
+
   /// Drops the drafts untouched for more than [kept], and the pictures
   /// pasted for none of those left that are as old.
   void _sweep(DateTime now) {
     final named = <String>{};
     for (final file in Directory(directory).listSync().whereType<File>()) {
-      if (!file.path.endsWith('.json')) continue;
+      if (!file.path.endsWith('.json') || file.path.endsWith('.lines.json')) {
+        continue;
+      }
       try {
         if (now.difference(file.lastModifiedSync()) > kept) {
           file.deleteSync();
@@ -688,4 +700,48 @@ final class TrackerDrafts {
   /// Forgets which folders were swept: a run started anew, in tests.
   @visibleForTesting
   static void forgetSwept() => _swept.clear();
+}
+
+final class _LinesFile implements LineDraftStore {
+  _LinesFile(this.project, this.number, this.file);
+
+  final String project;
+  final int number;
+  final File file;
+
+  @override
+  Map<String, Object?>? read() {
+    try {
+      final json = jsonDecode(file.readAsStringSync());
+      return json is Map<String, Object?> &&
+              json['project'] == project &&
+              json['number'] == number
+          ? json
+          : null;
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  bool write(Map<String, Object?>? json) {
+    try {
+      if (json == null) {
+        if (file.existsSync()) file.deleteSync();
+        return true;
+      }
+      file.parent.createSync(recursive: true);
+      final next = File('${file.path}.next')
+        ..writeAsStringSync(
+          jsonEncode({'project': project, 'number': number, ...json}),
+          flush: true,
+        );
+      next.renameSync(file.path);
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
 }

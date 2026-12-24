@@ -411,6 +411,18 @@ enum TrackerChange: Equatable, Sendable {
     /// when given, is the owner's comment, first in the feed.
     case returnToStage(
         number: Int, stage: String, text: String?, workflow: TrackerWorkflowChoice? = nil)
+    /// The owner's comments on the lines a task changed, sent together
+    /// (`sendLineComments`, task 382); [returning], a stage's key, returns
+    /// the task to it by the same change. [starts], the helper's to give,
+    /// names the boundaries of the work the comments' places name. [to] as a
+    /// comment's.
+    case lineComments(
+        number: Int, packet: TrackerLinePacket, returning: String?, starts: [Int: String] = [:],
+        workflow: TrackerWorkflowChoice? = nil, to: TrackerSentTo? = nil)
+    /// `answer_comments` of a session (`answerLineComments`).
+    case answerLineComments(number: Int, by: TrackerAgent, answers: [TrackerCommentAnswer], expecting: TrackerHeld?)
+    /// The owner closes such a comment, or opens it again.
+    case closeLineComment(number: Int, comment: Int, closed: Bool)
     /// `set_release closed` of the release's lead: on its last stage, with
     /// the composition the owner accepted, every task of it done; the
     /// release goes into the archive (`TrackerDesk.closeRelease`).
@@ -748,6 +760,12 @@ extension TrackerChange {
         case let .takeRelease(number, _, _, _): "Release #\(number) led by a session"
         case let .setReleaseTitle(number, title, _, _): "Release #\(number) is \(title) by a session"
         case let .returnToStage(number, stage, _, _): "#\(number) returned to stage \(stage)"
+        case let .lineComments(number, _, returning, _, _, _):
+            "Comments on the changes of #\(number)" + (returning.map { ", returned to stage \($0)" } ?? "")
+        case let .answerLineComments(number, _, answers, _):
+            "Comments \(answers.map { String($0.comment) }.joined(separator: ", ")) on the changes of #\(number) answered"
+        case let .closeLineComment(number, comment, closed):
+            "Comment \(comment) on the changes of #\(number) is \(closed ? "closed" : "open")"
         case .stageClock: "Stages' clocks"
         case let .stageLimit(number, stage, _, action, _): "Stage \(stage) of #\(number): \(action.rawValue)"
         case let .agentAddTask(_, title, _, _, _, _, _, _, from, _, _, _, _, _):
@@ -1227,6 +1245,21 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// Question (the second) of item (the first) is answered, withdrawn or
     /// lapsed already.
     case questionEnded(Int, Int)
+    /// The item is no task: the owner comments on the changes of one.
+    case notATask(Int)
+    /// The file of the owner's comments on the changes of a task cannot be
+    /// read, so nothing is written over it (task 382).
+    case lineCommentsUnread(Int)
+    /// A task has no comment on its changes by a number given, [comment] of
+    /// several.
+    case noSuchLineComment(Int, comment: Int? = nil)
+    /// A session says comment [comment] is not done and not why.
+    case commentAnswerUnsaid(Int, comment: Int)
+    /// More comments on the changes of a task than one entry holds: how many
+    /// of the first fit.
+    case tooManyLineComments(Int, fits: Int)
+    /// The entry holds comments sent to a session: it is not changed.
+    case packetKept(Int)
     /// The owner said no such words after question (the second) of item
     /// (the first) was asked.
     case ownerAnswer(Int, Int)
@@ -1381,6 +1414,12 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .offerDecided, .routineEditDecided: "tracker_offer_decided"
         case .questionOpen: "tracker_question_open"
         case .questionEnded: "tracker_offer_decided"
+        case .notATask: "tracker_no_such_item"
+        case .lineCommentsUnread: "tracker_line_comments_unread"
+        case .noSuchLineComment: "tracker_no_comment"
+        case .commentAnswerUnsaid: "tracker_comment_answer_unsaid"
+        case .tooManyLineComments: "tracker_too_many_comments"
+        case .packetKept: "tracker_packet_kept"
         case .ownerWord, .ownerAnswer, .undeferWord, .offerWord: "tracker_owner_word"
         case .offerTaskMissing: "tracker_no_such_item"
         case .offerElsewhere: "tracker_offer_elsewhere"
@@ -1997,6 +2036,21 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + ". It stays on its stage until each is answered or withdrawn. Ask the owner to press an answer "
                 + "under the question: an acceptance they already wrote then still stands. Or to write the answer "
                 + "and the acceptance in one message: an answer written alone after it takes it back."
+        case let .notATask(number):
+            "Item \(number) is not a task: only a task's changes have comments."
+        case let .lineCommentsUnread(number):
+            "The comments on the changes of task \(number) cannot be read: \(TrackerLineComments.file) in its folder "
+                + "is broken or written by a later Saqlume. Nothing was written."
+        case let .noSuchLineComment(number, comment):
+            "Task \(number) has no comment \(comment.map(String.init) ?? "with this number") on its changes: "
+                + "describe_tracker names them in line_comments. Nothing was written."
+        case let .commentAnswerUnsaid(number, comment):
+            "Say in text why comment \(comment) on the changes of task \(number) is not done: the owner reads it "
+                + "under the comment. Nothing was written."
+        case let .tooManyLineComments(number, fits):
+            "Too many comments on the changes of task \(number) at once: the first \(fits) fit. Send them, then the rest."
+        case let .packetKept(number):
+            "This entry of task \(number) holds comments sent to the session: it is neither changed nor deleted."
         case let .questionEnded(number, question):
             "Question \(question) of item \(number) is no longer open."
         case let .ownerAnswer(number, question):
@@ -3179,6 +3233,13 @@ actor TrackerDesk {
         case let .returnToStage(number, stage, text, workflow):
             try returnToStage(number: number, stage: stage, text: text, workflow: workflow)
             return true
+        case let .lineComments(number, packet, returning, starts, workflow, to):
+            return try sendLineComments(
+                number: number, packet: packet, returning: returning, starts: starts, workflow: workflow, to: to)
+        case let .answerLineComments(number, by, answers, expecting):
+            return try answerLineComments(number: number, by: by, answers: answers, expecting: expecting)
+        case let .closeLineComment(number, comment, closed):
+            return try closeLineComment(number: number, comment: comment, closed: closed)
         case let .agentAddTask(
             epic, title, body, slug, type, tags, deferred, by, from, quote, heard, routine, values, workflow):
             // Only the session of a run going on adds a task for its
@@ -4268,7 +4329,7 @@ actor TrackerDesk {
         return current.items.filter { isHeld($0.held, by: caller) && $0.closed == nil }.flatMap { item -> [String] in
             guard let doc = try? readHeader(of: item).doc else { return [] }
             // Their answer to a question is their word too (task 267).
-            return doc.entries.compactMap { Self.ownersWord(in: $0, of: doc) }
+            return doc.entries.indices.compactMap { Self.ownersWord(at: $0, of: doc) }
         }
     }
 
@@ -4370,7 +4431,7 @@ actor TrackerDesk {
     /// at work on it, in the turn that writes: the rule of the note that
     /// tells it of them (`LiveHelperDaemon.trackerRecipient`), so that the
     /// two agree (task 447).
-    private func isSent(_ to: TrackerSentTo?, of item: TrackerItem) -> Bool {
+    func isSent(_ to: TrackerSentTo?, of item: TrackerItem) -> Bool {
         guard let to else { return false }
         return [item.session, item.isEpic || item.isRelease ? nil : item.epic.flatMap { current.item($0)?.session }]
             .contains { $0.map { isLive($0) || (to.typing != nil && LiveHelperDaemon.trackerHolder($0) == to.typing) } ?? false }
@@ -4607,6 +4668,12 @@ actor TrackerDesk {
         return doc.entries[index]
     }
 
+    /// The owner's comments on the changes went to the session as they are:
+    /// their entry is neither changed nor deleted (task 382).
+    private func requireNoPacket(_ index: Int, of doc: TrackerDocument, _ number: Int) throws {
+        if doc.isPacket(index) { throw TrackerRefusal.packetKept(number) }
+    }
+
     /// The owner's words of 2026-11-20 in TODO.md: «редактировать
     /// комментарий», «удалять картинки из сообщения».
     private func editEntry(
@@ -4620,6 +4687,7 @@ actor TrackerDesk {
         let others = try (text == nil ? [] : files).map(checkFile)
         let file = fileOf(item)
         let old = try entryNamed(number: number, entry: index, at: at, author: author).text
+        try requireNoPacket(index, of: TrackerFormat.parse(try read(file)), number)
         let kept = Set(keep)
         let gone = Set(TrackerFormat.pictures(in: old)).subtracting(kept)
         if text == nil, gone.isEmpty { return }
@@ -4690,6 +4758,7 @@ actor TrackerDesk {
                 doc.entries[index].at == at, doc.entries[index].author == author,
                 let removed = TrackerFormat.removingEntry(index, from: source)
             else { throw TrackerRefusal.entryChanged(number) }
+            try requireNoPacket(index, of: doc, number)
             var text = Self.counting(removalOf: index, from: doc, in: removed)
             // A deleted note moves no deferral: one from before the key is
             // put into the header first (the codex review of task 187,
@@ -4952,9 +5021,13 @@ actor TrackerDesk {
         counted.setTyped(moved(doc.typed))
         counted.setSent(moved(doc.sent))
         counted.setSeen(moved(doc.seen))
-        counted.setAddressed(Dictionary(uniqueKeysWithValues: doc.addressed.compactMap { place, task in
-            place == index ? nil : (place > index ? place - 1 : place, task)
-        }))
+        func moved(_ pairs: [Int: Int]) -> [Int: Int] {
+            Dictionary(uniqueKeysWithValues: pairs.compactMap { place, value in
+                place == index ? nil : (place > index ? place - 1 : place, value)
+            })
+        }
+        counted.setAddressed(moved(doc.addressed))
+        counted.setPackets(moved(doc.packets))
         return counted.header == before ? text : TrackerFormat.replacingHeader(in: text, with: counted)
     }
 
@@ -5095,7 +5168,13 @@ actor TrackerDesk {
             if foreign || !doc.seen.isEmpty {
                 var after = TrackerFormat.parse(written)
                 if !doc.headerBroken, !after.headerBroken {
-                    if foreign { after.setForeign(doc.foreign + [doc.entries.count]) } else { after.answer(doc.seen) }
+                    // Its comments on the changes are answered each, by
+                    // `answer_comments` (task 382).
+                    if foreign {
+                        after.setForeign(doc.foreign + [doc.entries.count])
+                    } else {
+                        after.answer(doc.seen.filter { !doc.isPacket($0) })
+                    }
                     written = TrackerFormat.replacingHeader(in: written, with: after)
                 }
             }
@@ -5699,6 +5778,10 @@ actor TrackerDesk {
             let commented = Set(feed.commented)
             return feed.entries.enumerated().compactMap { place, entry in
                 guard entry.author == "owner", keep(place, entry) else { return nil }
+                // The owner's comments on the changes are a word of theirs
+                // that decides nothing, whatever stands in them: one said
+                // before is not the last any more (task 382).
+                if feed.isPacket(place) { return OwnersEntry(at: entry.at, words: "", place: place, inEpic: epic) }
                 let words = TrackerFormat.withoutPictures(Self.unquoted(entry.text))
                 // Each line by itself (the owner's word of 2026-12-08):
                 // the lines that name the task, and those naming none when
@@ -7855,8 +7938,12 @@ actor TrackerDesk {
     /// The owner's words come first in the feed, the note after them; the
     /// live holder, else the epic's live lead, as on "Accept", hears the
     /// cycle's text of `returned`.
-    private func returnToStage(
-        number: Int, stage key: String, text words: String?, workflow: TrackerWorkflowChoice?
+    ///
+    /// [adding] writes the owner's words itself, in their place: their
+    /// comments on the changes (`sendLineComments`, task 382).
+    func returnToStage(
+        number: Int, stage key: String, text words: String?, workflow: TrackerWorkflowChoice?,
+        adding: ((String) -> String)? = nil
     ) throws {
         let item = try item(number)
         if item.isRelease { try requireLiveRelease(item, workflow) }
@@ -7902,12 +7989,16 @@ actor TrackerDesk {
         var out = TrackerFormat.replacingHeader(in: text, with: changed)
         let said = (words ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !said.isEmpty { out = TrackerFormat.appending(entry(author: "owner", text: said), to: out) }
+        if let adding { out = adding(out) }
         out = TrackerFormat.appending(
             entry(note: .returned(stage: key)), to: out)
         let name = cycle.stage(key)?.name ?? key
         let head =
             "Saqlume: the owner returned \(Self.label(item, doc)) to stage \"\(name)\""
-            + (said.isEmpty ? "." : " with a comment: read it with describe_tracker.")
+            + (adding != nil
+                ? " with comments on the changes: read them with describe_tracker and answer each with "
+                    + "answer_comments."
+                : said.isEmpty ? "." : " with a comment: read it with describe_tracker.")
         let told = cycleEvent(
             number, session: live(doc.held) ?? live(epicDoc(of: item)?.held), head: head,
             text: cycle.events[.returned], out: &out)
@@ -8894,7 +8985,7 @@ actor TrackerDesk {
     /// which a file laid beside before its first run would forge (task 84).
     static let ownFiles: Set<String> = [
         "task.md", "epic.md", RoutineFormat.file, RoutineFormat.formerFile, RoutineFormat.runsFile,
-        RoutineFormat.stateFile,
+        RoutineFormat.stateFile, TrackerLineComments.file,
     ]
 
     private static func isGoodFileName(_ name: String) -> Bool {

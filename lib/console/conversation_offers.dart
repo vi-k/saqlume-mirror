@@ -58,6 +58,15 @@ abstract interface class SessionOffers implements Listenable {
   /// 267). The refusal, or none, as [decide].
   Future<String?> answer(SessionOffer offer, int? option, String said);
 
+  /// What the owner is asked before [change], the acceptance [offer] is, is
+  /// sent or held to be: whether it goes. Null when there is nothing to ask
+  /// (task 382).
+  Future<bool>? acceptFirst(
+    BuildContext context,
+    SessionOffer offer,
+    TrackerChange change,
+  );
+
   /// Sends [change], the acceptance [offer] is, the same.
   Future<String?> accept(SessionOffer offer, TrackerChange change);
 
@@ -933,7 +942,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
             press == TrackerAcceptance.acceptSkip && actions.skip != null
             ? words.trackerStageAcceptSkip(actions.nameOf(actions.skip!))
             : words.trackerStageAccept;
-        unawaited(
+        void send() => unawaited(
           _send(
             offer,
             Act(
@@ -947,6 +956,15 @@ class _ConversationOffersState extends State<ConversationOffers> {
             label,
             () => offers.accept(offer, change),
           ),
+        );
+        final first = _sendOf(offer.key) != null
+            ? null
+            : offers.acceptFirst(context, offer, change);
+        if (first == null) return send();
+        unawaited(
+          first.then((goes) {
+            if (goes && mounted) send();
+          }),
         );
     }
   }

@@ -123,6 +123,23 @@ extension LiveHelperDaemon {
         .answer("\(item.isEpic ? "epic" : item.isRelease ? "release" : "task") \(item.number)")
     }
 
+    /// Whether a session that has read the entries at [places] of a feed owes
+    /// an answer there: not to words that only decide, for which the tracker
+    /// writes the line itself, nor to a packet whose [comments] on the
+    /// changes are all answered or closed (task 382).
+    func wantsAnswer(
+        _ places: [Int], of doc: TrackerDocument, comments: TrackerLineComments?, project: String
+    ) -> Bool {
+        guard !places.isEmpty else { return false }
+        let workflow = trackerWorkflow(project: project), language = trackerLanguage()()
+        let packets = doc.packets
+        return places.contains { place in
+            guard doc.entries.indices.contains(place) else { return false }
+            if let packet = packets[place] { return comments?.due(in: packet).isEmpty == false }
+            return !Self.onlyDecides(doc.entries[place].text, in: workflow, language: language)
+        }
+    }
+
     /// Takes away the answers owed on the items that a change from [before]
     /// to [after] closed, or took from the session at work on them: the
     /// session cannot answer in the archive, and what waited is a comment to

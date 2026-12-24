@@ -26,6 +26,7 @@ import 'md_glyphs.dart';
 import 'md_grid_selection.dart';
 import 'md_inline.dart';
 import 'md_layout.dart';
+import 'md_over.dart';
 import 'md_pan.dart';
 import 'md_text.dart' show MdTable, mdCellRanges, mdSlug;
 
@@ -173,13 +174,15 @@ MdLayout mdLaidOut(
   int? atLeast,
   int startLines = 0,
   bool fromStart = false,
+  Map<int, int> rooms = const {},
 }) {
   for (final (index, layout) in _laidOut.indexed) {
     if (identical(layout.doc, doc) &&
         layout.look == look &&
         layout.columns == columns &&
         layout.startLines == startLines &&
-        layout.fromStart == fromStart) {
+        layout.fromStart == fromStart &&
+        mapEquals(layout.rooms, rooms)) {
       if (index > 0) _laidOut.insert(0, _laidOut.removeAt(index));
       return layout;
     }
@@ -191,6 +194,7 @@ MdLayout mdLaidOut(
     atLeast: atLeast,
     startLines: startLines,
     fromStart: fromStart,
+    rooms: rooms,
   );
   _laidOut.insert(0, layout);
   if (_laidOut.length > _kept) _laidOut.removeLast();
@@ -309,6 +313,8 @@ class MdGridView extends StatefulWidget {
     this.inks,
     this.numbered = false,
     this.diff,
+    this.over,
+    this.onLine,
   }) : look = look == MdLook.changes ? MdLook.source : look;
 
   final String text;
@@ -453,6 +459,18 @@ class MdGridView extends StatefulWidget {
   /// ([RenderMdGrid.gutter]), so that a change is seen without telling red
   /// from green. The lines are numbered whatever [numbered] says.
   final MdDiff? diff;
+
+  /// What stands over the text at its source lines, in the source look, and
+  /// the blank lines kept under them for it: asked with the room there is,
+  /// each time the view is built or its size changes. What is at the top
+  /// stays there as the rooms come and go, and a press on what stands over
+  /// the text is not the text's. A view has it, or does not, for good.
+  final MdOver Function(BuildContext context, MdOverSpace space)? over;
+
+  /// Told the source line under the pointer, its number and all, 0 for the
+  /// first, and null when none is: off the text, and on what stands under a
+  /// line ([over]).
+  final ValueChanged<int?>? onLine;
 
   /// Whether headings are in the window theme's green: a file's are, a
   /// session's answer's are not ([MdPaint.accentHeadings]).
@@ -1403,6 +1421,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   /// Tells [MdGridView.onPlace] what is at the top now, and, the page
   /// [moved], closes the menus over it ([_movedUnderMenus]).
   void _scrolled({bool moved = true}) {
+    _tellLine();
     if (moved) _movedUnderMenus();
     final end = _atEnd;
     if (end != _wasAtEnd) {
@@ -1813,6 +1832,11 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
 
   void _down(PointerDownEvent event) {
     _pan.stop();
+    if (_overAt(event.position)) {
+      // What stands over the text takes its own presses, and the keys.
+      if (_menu.isOpen) _menu.close();
+      return;
+    }
     if (widget.chosen == null && !_focus.hasFocus) _focus.requestFocus();
     if (event.kind != PointerDeviceKind.mouse) return;
     // The menu goes at a press anywhere else, as the owner said on
@@ -1866,6 +1890,140 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       _ => mdNodeAround(layout, caret),
     });
     _tellBusy();
+  }
+
+  /// Whether [global] is on what stands over the text ([MdGridView.over]).
+  bool _overAt(Offset global) {
+    final layer = _grid?.parent;
+    return layer is RenderMdOver && layer.covers(layer.globalToLocal(global));
+  }
+
+  /// The grid as [build] makes it, with what stands over it.
+  Widget _over(
+    ViewportOffset offset,
+    MdGlyphs glyphs,
+    Widget Function(MdOver? over) grid,
+  ) {
+    final over = widget.over;
+    if (over == null) return grid(null);
+    // Off the grid's own keys: Space in a comment's field would scroll it.
+    final keys = Focus.maybeOf(context, scopeOk: true, createDependency: false);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final MdOverSpace space = (
+          width: RenderMdGrid.textWidthIn(
+            constraints.maxWidth,
+            _doc,
+            glyphs.cell.width,
+            diff: widget.diff != null,
+            numbered: widget.numbered,
+          ),
+          line: glyphs.cell.height,
+        );
+        final what = over(context, space);
+        Widget offKeys(Widget child) => Focus(
+          parentNode: keys,
+          canRequestFocus: false,
+          skipTraversal: true,
+          child: child,
+        );
+        return MdOverLayer(
+          scroll: offset,
+          space: space,
+          over: MdOver(
+            rooms: what.rooms,
+            picked: what.picked,
+            items: [
+              for (final item in what.items)
+                MdOverItem(
+                  line: item.line,
+                  spot: item.spot,
+                  key: item.key,
+                  child: offKeys(item.child),
+                ),
+            ],
+            pointed: switch (what.pointed) {
+              (:final line, :final child) => (
+                line: line,
+                child: offKeys(child),
+              ),
+              null => null,
+            },
+          ),
+          grid: grid(what),
+        );
+      },
+    );
+  }
+
+  /// The source line at [global], 0 for the first, for a drag over the
+  /// lines: the nearest one when it is above or under them; null with no
+  /// line there is.
+  int? sourceLineNear(Offset global) {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null || layout == null || layout.lineCount == 0) return null;
+    if (layout.look != MdLook.source) return null;
+    final y = grid.globalToLocal(global).dy.clamp(0.0, grid.size.height - 1);
+    final line = ((y + grid.viewTop) / grid.cellSize.height).floor();
+    return layout.sourceLineOf(line.clamp(0, layout.lineCount - 1));
+  }
+
+  /// Brings source line [line] and what is kept under it into sight after
+  /// this frame, by as little as it takes: a field opened under the view's
+  /// last line stands under the edge otherwise. The line itself first when
+  /// both do not fit. With [lead], [lead] lines under the top, wherever it
+  /// is: a line gone to.
+  void showLine(int line, {int? lead}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final grid = _grid;
+      final layout = grid?.mdLayout;
+      if (!mounted || grid == null || layout == null) return;
+      if (line < 0 || line >= _doc.sourceLines.length) return;
+      layout.reachSource(_doc.lineStarts[line]);
+      final drawn = layout.linesOfSource(line);
+      if (drawn == null) return;
+      final cell = grid.cellSize.height;
+      final top = drawn.first * cell;
+      if (lead != null) {
+        scrollTo(top - lead * cell);
+        return;
+      }
+      final bottom = (drawn.last + 1 + (layout.rooms[line] ?? 0)) * cell;
+      final to = math.min(
+        math.max(grid.viewTop, bottom - grid.size.height),
+        top,
+      );
+      if (to != grid.viewTop) scrollTo(to);
+    });
+    // Asked for with nothing drawn anew, no frame would come.
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// The source lines the selection takes a character of, both ends taken
+  /// in; null with none.
+  ({int first, int last})? get selectedLines {
+    final selection = _selection;
+    if (selection == null || selection.isEmpty) return null;
+    return (
+      first: _doc.lineOf(selection.start),
+      last: _doc.lineOf(math.max(selection.start, selection.end - 1)),
+    );
+  }
+
+  int? _lineTold;
+
+  /// Tells [MdGridView.onLine] the line under [_hoverAt] when it changed.
+  void _tellLine() {
+    if (widget.onLine == null) return;
+    final grid = _grid;
+    final at = _hoverAt;
+    final line = grid == null || at == null
+        ? null
+        : grid.sourceLineAt(grid.globalToLocal(at));
+    if (line == _lineTold) return;
+    _lineTold = line;
+    widget.onLine!(line);
   }
 
   /// Whether a press at [global] is the scrollbar's, not the text's: for one
@@ -2310,11 +2468,13 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   void _hover(PointerEvent event) {
     _hoverAt = event.position;
     _point();
+    _tellLine();
   }
 
   void _leave(PointerExitEvent event) {
     _hoverAt = null;
     _point();
+    _tellLine();
   }
 
   /// Takes [_pointed] anew, the link under [_hoverAt], and [_command].
@@ -2881,40 +3041,46 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
             onPointerPanZoomStart: _panStart,
             onPointerPanZoomUpdate: _pan.update,
             onPointerPanZoomEnd: _pan.end,
-            child: _Grid(
-              key: _gridKey,
-              doc: _doc,
-              look: widget.look,
-              numbered: widget.numbered,
-              diff: widget.diff,
-              offset: offset,
-              glyphs: glyphs,
-              maxHeight: widget.maxHeight,
-              startLines: widget.startLines,
-              endLines: widget.endLines,
-              endRoom: widget.endRoom,
-              pastEnd: widget.pastEnd,
-              pastEndCover: widget.pastEndCover,
-              swaps: widget.swaps,
-              covered: widget.covered,
-              endHolds: widget.endHolds,
-              startsAtEnd: widget.followEnd && widget.place == null,
-              fling: _fling,
-              onLaidOut: _laidOut,
-              sideways: _sideways,
-              selection: _selection,
-              cells: _cells,
-              cellsNode: _cellsNode,
-              pointed: _pointed,
-              flash: _lit,
-              glow: _glow,
-              place: widget.place,
-              placeLines: widget.placeLines,
-              moved: widget.moved,
-              found: _found,
-              foundShown: _current == null || _current! >= _found.length
-                  ? null
-                  : _found[_current!],
+            child: _over(
+              offset,
+              glyphs,
+              (over) => _Grid(
+                key: _gridKey,
+                doc: _doc,
+                look: widget.look,
+                numbered: widget.numbered,
+                diff: widget.diff,
+                rooms: over?.rooms ?? const {},
+                picked: over?.picked,
+                offset: offset,
+                glyphs: glyphs,
+                maxHeight: widget.maxHeight,
+                startLines: widget.startLines,
+                endLines: widget.endLines,
+                endRoom: widget.endRoom,
+                pastEnd: widget.pastEnd,
+                pastEndCover: widget.pastEndCover,
+                swaps: widget.swaps,
+                covered: widget.covered,
+                endHolds: widget.endHolds,
+                startsAtEnd: widget.followEnd && widget.place == null,
+                fling: _fling,
+                onLaidOut: _laidOut,
+                sideways: _sideways,
+                selection: _selection,
+                cells: _cells,
+                cellsNode: _cellsNode,
+                pointed: _pointed,
+                flash: _lit,
+                glow: _glow,
+                place: widget.place,
+                placeLines: widget.placeLines,
+                moved: widget.moved,
+                found: _found,
+                foundShown: _current == null || _current! >= _found.length
+                    ? null
+                    : _found[_current!],
+              ),
             ),
           ),
         ),
@@ -2966,6 +3132,8 @@ class _Grid extends LeafRenderObjectWidget {
     required this.look,
     this.numbered = false,
     this.diff,
+    this.rooms = const {},
+    this.picked,
     required this.offset,
     required this.glyphs,
     required this.maxHeight,
@@ -3002,6 +3170,11 @@ class _Grid extends LeafRenderObjectWidget {
   /// and the removed ones among them: each source line's ground and the
   /// number of the file's line it is.
   final MdDiff? diff;
+
+  /// The blank lines kept under source lines, and the source lines marked
+  /// at the left edge ([MdOver]).
+  final Map<int, int> rooms;
+  final ({int first, int last})? picked;
   final ViewportOffset offset;
   final MdGlyphs glyphs;
   final double? maxHeight;
@@ -3049,6 +3222,8 @@ class _Grid extends LeafRenderObjectWidget {
     look: look,
     numbered: numbered,
     diff: diff,
+    rooms: rooms,
+    picked: picked,
     offset: offset,
     glyphs: glyphs,
     maxHeight: maxHeight,
@@ -3085,6 +3260,8 @@ class _Grid extends LeafRenderObjectWidget {
     ..look = look
     ..numbered = numbered
     ..diff = diff
+    ..rooms = rooms
+    ..picked = picked
     ..offset = offset
     ..glyphs = glyphs
     ..maxHeight = maxHeight
@@ -3111,12 +3288,16 @@ class _Grid extends LeafRenderObjectWidget {
 
 /// The grid of [MdGridView]: lays its doc out at its width and draws the
 /// lines in view, as `RenderTerminal` draws a console.
-class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
+class RenderMdGrid extends RenderBox
+    with RelayoutWhenSystemFontsChangeMixin
+    implements MdOverGround {
   RenderMdGrid({
     required this._doc,
     required this._look,
     this._numbered = false,
     this._diff,
+    this._rooms = const {},
+    this._picked,
     required this._offset,
     required this._glyphs,
     this._maxHeight,
@@ -3165,10 +3346,27 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// for other text.
   /// The owner on 2026-11-22: «добавь номера строк в файлах с кодом». It
   /// does not scroll sideways, and no selection takes it.
-  double get gutter => _numbersLines
-      ? ('${_doc.sourceLines.length}'.length + (_diff == null ? 2 : 4)) *
-            cellSize.width
-      : 0;
+  double get gutter =>
+      _numbersLines ? _gutterOf(_doc, cellSize.width, diff: _diff != null) : 0;
+
+  static double _gutterOf(MdDoc doc, double cell, {required bool diff}) =>
+      ('${doc.sourceLines.length}'.length + (diff ? 4 : 2)) * cell;
+
+  /// [textWidth] of a grid of [doc] in the source look, [width] wide, before
+  /// it is laid out.
+  static double textWidthIn(
+    double width,
+    MdDoc doc,
+    double cell, {
+    required bool diff,
+    required bool numbered,
+  }) {
+    final numbers = doc.language != null || diff || numbered && !doc.plain;
+    return math.max(
+      0,
+      width - 2 * inset - (numbers ? _gutterOf(doc, cell, diff: diff) : 0),
+    );
+  }
 
   /// A file's changes ([MdGridView.diff]).
   MdDiff? _diff;
@@ -3425,6 +3623,24 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     if (value == _startLines) return;
     _keepTop();
     _startLines = value;
+    _layout = null;
+    markNeedsLayout();
+  }
+
+  /// The source lines marked at the left edge ([MdOver.picked]).
+  ({int first, int last})? _picked;
+  set picked(({int first, int last})? value) {
+    if (value == _picked) return;
+    _picked = value;
+    markNeedsPaint();
+  }
+
+  /// The lines kept under source lines ([MdOver.rooms]).
+  Map<int, int> _rooms;
+  set rooms(Map<int, int> value) {
+    if (mapEquals(value, _rooms)) return;
+    _keepTop();
+    _rooms = value;
     _layout = null;
     markNeedsLayout();
   }
@@ -3770,6 +3986,47 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     return line < 0 || line >= layout.lineCount ? null : line;
   }
 
+  @override
+  VoidCallback? onMoved;
+
+  @override
+  Rect? overRect(int line, MdOverSpot spot) {
+    final layout = _layout;
+    if (layout == null || _look != MdLook.source) return null;
+    final cell = cellSize;
+    final two = 2 * cell.width;
+    Rect at(double x, int drawn, double width) =>
+        Rect.fromLTWH(x, drawn * cell.height - viewTop, width, cell.height);
+    switch (spot) {
+      case MdOverSpot.room:
+        final room = layout.roomOf(line);
+        return room == null ? null : at(left, room, textWidth);
+      case MdOverSpot.margin:
+        final drawn = layout.linesOfSource(line);
+        return drawn == null ? null : at(left - two, drawn.first, two);
+      case MdOverSpot.end:
+        final drawn = layout.linesOfSource(line);
+        if (drawn == null) return null;
+        final last = layout.line(drawn.last);
+        final after =
+            left + last.width * cell.width - sidewaysOf(last.node) + cell.width;
+        return at(
+          math.min(math.max(left, after), size.width - side - two),
+          drawn.last,
+          two,
+        );
+    }
+  }
+
+  /// The source line drawn under [local]; null on the lines kept under one,
+  /// off the text, and in the text look.
+  int? sourceLineAt(Offset local) {
+    final layout = _layout;
+    final line = lineAt(local);
+    if (layout == null || line == null || _look != MdLook.source) return null;
+    return layout.line(line).room ? null : layout.sourceLineOf(line);
+  }
+
   /// The node under [local].
   int? nodeAt(Offset local) {
     final line = lineAt(local);
@@ -3957,6 +4214,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
             // Three screens, and a page of a small text whole.
             atLeast: rows == null ? null : math.max(3 * rows, 300),
             fromStart: !startsAtEnd,
+            rooms: _look == MdLook.source ? _rooms : const {},
           );
     final hold = _hold;
     if (hold != null && layout.doc.text.isNotEmpty && _offset.hasPixels) {
@@ -4060,6 +4318,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     _offset.applyContentDimensions(0, most);
     _settleSideways();
     onLaidOut?.call();
+    onMoved?.call();
     if (!layout.complete) _countLater();
   }
 
@@ -4094,10 +4353,19 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     final numbers = <String>[];
     var source = first < last ? layout.sourceLineOf(first) : first;
     final diff = _diff;
+    final strip = <double>[];
     for (var i = first; i < last; i++) {
-      final continues = layout.line(i).continues;
+      final MdScreenLine(:continues, :room) = layout.line(i);
       if (i > first && !continues) source++;
+      if (room) {
+        numbers.add('');
+        continue;
+      }
       final y = offset.dy + i * cell.height - top;
+      if (_picked case final picked?
+          when source >= picked.first && source <= picked.last) {
+        strip.add(y);
+      }
       if (diff != null && source < diff.kinds.length) {
         final kind = diff.kinds[source];
         // Under the numbers too, and on each line it wraps into: the line
@@ -4153,8 +4421,19 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         );
       }
     }
+    for (final y in strip) {
+      canvas.drawRect(
+        Rect.fromLTWH(offset.dx, y, _pickedWide, cell.height),
+        Paint()
+          ..isAntiAlias = false
+          ..color = _glyphs.paint.accent,
+      );
+    }
     _numbers = numbers;
   }
+
+  /// How wide the strip by the lines [_picked] is.
+  static const _pickedWide = 3.0;
 
   /// The strip under a table scrolled sideways, how much of it is in sight
   /// and where: of the owner's three signs that a table goes on past the
@@ -4288,7 +4567,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           background..color = _glyphs.paint.groundOf(line.ground),
         );
       }
-      if (_diff case final diff?) {
+      if (_diff case final diff? when !line.room) {
         final source = layout.sourceLineOf(i);
         final kind = source < diff.kinds.length
             ? diff.kinds[source]

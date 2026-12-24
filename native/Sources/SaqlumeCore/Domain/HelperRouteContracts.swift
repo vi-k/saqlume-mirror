@@ -94,6 +94,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerArchivedTask = "tracker_archived_task"
     case describeTaskChanges = "describe_task_changes"
     case taskChangesFiles = "task_changes_files"
+    case keepChangeTexts = "keep_change_texts"
     case trackerArchivedRoutine = "tracker_archived_routine"
     case trackerAnalytics = "tracker_analytics"
     case trackerEventsSeen = "tracker_events_seen"
@@ -126,6 +127,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case offerTask = "offer_task"
     case askOwner = "ask_owner"
     case setQuestion = "set_question"
+    case answerComments = "answer_comments"
     case setOffer = "set_offer"
     case proposeEdit = "propose_edit"
     case setEdit = "set_edit"
@@ -202,13 +204,13 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // answer (codex review of task 102, finding 5).
              .trackerAnalytics,
              // Git takes the copy as it is and compares it (task 452).
-             .describeTaskChanges, .taskChangesFiles,
+             .describeTaskChanges, .taskChangesFiles, .keepChangeTexts,
              // A session's writes: each finds its caller in the process
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .setFields,
              .offerTask,
-             .askOwner, .setQuestion, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
+             .askOwner, .setQuestion, .answerComments, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
              .runRoutine,
              .proposeEdit, .setEdit,
              // The owner's stop reads the process table for the run's tree
@@ -694,8 +696,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// cache.
     case trackerArchivedTask(project: String, number: Int)
     /// The stretches of a task's work, each with how much it changed (task
-    /// 452).
-    case describeTaskChanges(project: String, number: Int)
+    /// 452); with `renames`, the files that changed their names (task 382).
+    case describeTaskChanges(project: String, number: Int, renames: Bool = false)
+    /// Keeps the texts, by their blobs, the owner's comments stand on.
+    case keepChangeTexts(project: String, number: Int, blobs: [String])
     /// The files of one stretch, or what is not committed, from place
     /// `offset` on.
     case taskChangesFiles(project: String, number: Int, range: ChangeRange, offset: Int)
@@ -885,6 +889,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A session closes its question `number` with the owner's words, or
     /// takes it back (task 267).
     case setQuestion(TrackerTarget, number: Int, end: TrackerSessionsEnd)
+    /// The session's answers to the owner's comments on the changes of a task
+    /// (task 382).
+    case answerComments(task: Int, answers: [TrackerCommentAnswer])
     /// A session marks offer `offer` of the task or epic `target` it holds
     /// or leads a task for later on the owner's words `quote` (task 204):
     /// task `added` of this project, made for it already, or, nil, a
@@ -1019,6 +1026,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .trackerArchivedTask: .trackerArchivedTask
         case .describeTaskChanges: .describeTaskChanges
         case .taskChangesFiles: .taskChangesFiles
+        case .keepChangeTexts: .keepChangeTexts
         case .trackerArchivedRoutine: .trackerArchivedRoutine
         case .trackerAnalytics: .trackerAnalytics
         case .trackerEventsSeen: .trackerEventsSeen
@@ -1049,6 +1057,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .offerTask: .offerTask
         case .askOwner: .askOwner
         case .setQuestion: .setQuestion
+        case .answerComments: .answerComments
         case .setOffer: .setOffer
         case .proposeEdit: .proposeEdit
         case .setEdit: .setEdit

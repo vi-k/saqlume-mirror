@@ -9,7 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
-import 'package:saqlume/app/formatting.dart' show formatClockTime;
+import 'package:saqlume/app/formatting.dart'
+    show formatClockTime, formatTimeNear;
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/console/claude_theme.dart' show claudeTheme;
@@ -709,13 +710,16 @@ void main() {
     };
     late List<(int, ChangesNear?)> asked;
 
-    ConsoleLinks linked() => ConsoleLinks(
-      opener: _Opener([]),
-      home: '/Users/ann',
-      hostNames: const {},
-      note: (_) {},
-      beep: () {},
-    )..taskChanges = (project, number, {at}) => asked.add((number, at));
+    ConsoleLinks linked() =>
+        ConsoleLinks(
+            opener: _Opener([]),
+            home: '/Users/ann',
+            hostNames: const {},
+            note: (_) {},
+            beep: () {},
+          )
+          ..taskChanges = (project, number, {at, comment}) =>
+              asked.add((number, at));
 
     setUp(() => asked = []);
 
@@ -738,6 +742,58 @@ void main() {
       );
       await tester.tap(_key('tracker-changes'));
       expect(asked, [(13, null)]);
+    });
+
+    testWidgets("a comment's place in the feed opens it in the changes "
+        '(task 382)', (tester) async {
+      final opened = <String?>[];
+      await pumpTab(
+        tester,
+        links: linked()
+          ..taskChanges = (project, number, {at, comment}) =>
+              opened.add(comment),
+        answer: {
+          ...task(
+            entries: [
+              {
+                'at': '2026-11-19 15:51',
+                'author': 'owner',
+                'text': 'Comments.',
+                'packet': 1,
+              },
+            ],
+          ),
+          'line_comments': {
+            'packets': [
+              {'number': 1, 'id': 'p1', 'at': 1},
+            ],
+            'comments': [
+              {
+                'number': 1,
+                'id': 'c1',
+                'place': {
+                  'file': 'a.dart',
+                  'lines': {
+                    'new': {'blob': 'b', 'from': 7, 'to': 7},
+                  },
+                  'code': ['+x'],
+                  'at': 1,
+                },
+                'thread': [
+                  {'packet': 1, 'text': 'Why?'},
+                ],
+                'closed': false,
+              },
+            ],
+          },
+        },
+      );
+      // The words of the head, and of the comment, open nothing.
+      await clickAt(tester, lineOf(tester, 0));
+      await clickAt(tester, lineOf(tester, 0, 3));
+      expect(opened, isEmpty);
+      await clickAt(tester, lineOf(tester, 0, 2));
+      expect(opened, ['c1']);
     });
 
     testWidgets("a round of review and the owner's return open what follows "
@@ -11289,6 +11345,200 @@ void main() {
       );
       return tab;
     }
+
+    /// Task [number] of the list, open, that routine [origin]'s runs added
+    /// when there is one.
+    Map<String, Object?> taskOf(
+      int number, {
+      String? origin = 'mail',
+      String? status = 'working',
+      String? closed,
+      String created = '2026-11-19T15:40:00+05:00',
+    }) => {
+      ..._item(),
+      'number': number,
+      'folder': '$number-t',
+      'title': 'Task $number',
+      'status': status,
+      'stage': 'build',
+      'entered': ['build'],
+      'closed': closed,
+      'created': created,
+      'routine_origin': ?origin,
+    };
+
+    /// The archive's row of task [number], closed, of routine [origin].
+    Map<String, Object?> rowOf(int number, String? origin) => {
+      ..._archivedRow(number, 'Task $number', 'done/$number-t'),
+      'routine': ?origin,
+    };
+
+    Finder inTasks(String key) => find.descendant(
+      of: _key('tracker-periodic-tasks'),
+      matching: _key(key),
+    );
+
+    // Task 439: «на вкладке сценария видны запуски и лента, но нет списка
+    // задач, которые завели его запуски».
+    testWidgets('its tab lists the tasks its runs added, the closed ones '
+        'first, each by number, and a press opens one', (tester) async {
+      final log = '${scratch.path}/mail-2.log';
+      File(log).writeAsStringSync('one letter\n');
+      archiveOf({
+        'v1': [rowOf(19, 'mail'), rowOf(17, 'mail'), rowOf(18, 'other')],
+      });
+      final items = [
+        taskOf(24),
+        // Made during run mail-2, 09:00 to 09:03.
+        taskOf(21, created: '2026-12-14T09:02:00+05:00'),
+        taskOf(22, origin: 'other'),
+        taskOf(23, origin: null),
+        // Closed, not yet in the archive.
+        taskOf(20, status: 'done', closed: '2026-12-14T10:00:00+05:00'),
+      ];
+      final opened = <int>[];
+      await pumpTab(
+        tester,
+        ref: const TrackerRoutineKey('mail'),
+        answer: routineTask(log),
+        list: {
+          ..._list(items: items, routines: [routineItem()], archive: 'v1'),
+        },
+        onOpenTask: opened.add,
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: _key('tracker-periodic-tasks'),
+          matching: find.text('Tasks · 5'),
+        ),
+        findsOneWidget,
+      );
+      final keys = tester
+          .widgetList(
+            find.descendant(
+              of: _key('tracker-periodic-tasks'),
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    '${widget.key}'.contains('tracker-archived-task-') ||
+                    RegExp(r'held-\d+-line-plate').hasMatch('${widget.key}'),
+              ),
+            ),
+          )
+          .map((widget) => (widget.key! as ValueKey<String>).value)
+          .toList();
+      expect(keys, [
+        'tracker-archived-task-17',
+        'tracker-archived-task-19',
+        'tracker-archived-task-20',
+        'held-21-line-plate',
+        'held-24-line-plate',
+      ], reason: "another routine's tasks and a task of none stay out");
+
+      // When the run that added it began, before its title in its tip:
+      // «пусть только время и поставь его в начале, до текста» (the owner
+      // on its trial); the moment
+      // it was made when no run the tab has holds it.
+      String tip(String key) => tester
+          .widget<Tooltip>(
+            find
+                .ancestor(of: inTasks(key), matching: find.byType(Tooltip))
+                .first,
+          )
+          .message!;
+      String near(String at) =>
+          formatTimeNear(_en, DateTime.parse(at), now: clock.now());
+      expect(
+        tip('held-21-line-plate'),
+        startsWith('#21 ${near('2026-12-14T09:00:00+05:00')} · Task 21'),
+      );
+      expect(
+        tip('tracker-archived-task-17'),
+        '${near('2026-11-19T15:40:00+05:00')} · Task 17',
+      );
+
+      await tester.tap(inTasks('tracker-archived-task-17'));
+      await tester.tap(inTasks('held-21-line-plate'));
+      await tester.pumpAndSettle();
+      expect(opened, [17, 21]);
+
+      // Task 21 closes while the tab is open: a chip of its own accord.
+      archiveOf({
+        'v2': [
+          rowOf(19, 'mail'),
+          rowOf(17, 'mail'),
+          rowOf(18, 'other'),
+          rowOf(21, 'mail'),
+        ],
+      });
+      helper.reply(
+        'tracker_list',
+        _list(
+          revision: 3,
+          items: [
+            taskOf(24),
+            taskOf(22, origin: 'other'),
+          ],
+          routines: [routineItem()],
+          archive: 'v2',
+        ),
+      );
+      await tester.runAsync(() async {
+        helper.publish(_snapshot(3));
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+      expect(inTasks('tracker-archived-task-21'), findsOneWidget);
+      expect(inTasks('held-21-line-plate'), findsNothing);
+      expect(inTasks('tracker-archived-task-20'), findsNothing);
+    });
+
+    testWidgets('a routine whose runs added no task shows no tasks', (
+      tester,
+    ) async {
+      final (opened: _, book: _) = await pumpRoutine(tester);
+      expect(_key('tracker-periodic-runs'), findsOneWidget);
+      expect(_key('tracker-periodic-tasks'), findsNothing);
+    });
+
+    // The review of its design, finding 1: in a low window the runs, the
+    // tasks and a long comment pushed the feed past the tab's bottom.
+    testWidgets('its tasks stand four lines high at most, and a quarter of '
+        'a low tab', (tester) async {
+      final log = '${scratch.path}/mail-2.log';
+      File(log).writeAsStringSync('one letter\n');
+      final items = [for (var n = 20; n < 60; n++) taskOf(n)];
+      Future<double> height(Size size) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        await pumpTab(
+          tester,
+          ref: const TrackerRoutineKey('mail'),
+          answer: routineTask(log),
+          list: _list(items: items, routines: [routineItem()]),
+        );
+        return tester
+            .getSize(
+              find
+                  .descendant(
+                    of: _key('tracker-periodic-tasks'),
+                    matching: find.byType(SingleChildScrollView),
+                  )
+                  .first,
+            )
+            .height;
+      }
+
+      addTearDown(tester.view.reset);
+      final tall = await height(const Size(800, 1000));
+      expect(tall, lessThanOrEqualTo(4 * (12 * 1.4 + 4) + 0.5));
+      expect(tall, greaterThan(40), reason: 'more lines than it shows');
+      final low = await height(const Size(800, 320));
+      expect(low, lessThanOrEqualTo(320 / 4));
+      expect(low, lessThan(tall));
+    });
 
     // Task 324: its header and the plate over a console wear its violet
     // alarm clock, which takes no press.

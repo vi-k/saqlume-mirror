@@ -13,7 +13,7 @@ import 'package:team_logger/team_logger.dart' show Logger;
 
 import '../app/action_log.dart';
 import '../app/app_dialog.dart';
-import '../app/formatting.dart' show formatDayWithYear;
+import '../app/formatting.dart' show formatDayWithYear, formatTimeNear;
 import '../console/claude_theme.dart' show claudeTheme;
 import '../console/console_caret.dart';
 import '../console/console_font.dart';
@@ -56,6 +56,7 @@ import 'tracker_bar.dart';
 import 'tracker_book.dart';
 import 'tracker_card.dart'
     show trackerOwnersStatusWords, trackerOwnersStatusesFrom;
+import 'tracker_comments_first.dart';
 import 'tracker_edits.dart';
 import 'tracker_feed.dart';
 import 'tracker_field_bar.dart';
@@ -1233,6 +1234,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// review of the archive, 2026-12-01, finding 16).
   final _unsentScroll = ScrollController();
   final _epicTasksScroll = ScrollController();
+  final _routineTasksScroll = ScrollController();
   final _releaseTasksScroll = ScrollController();
 
   /// Whole lines of [grid], a quarter of [tab] and two at least; no bound
@@ -1732,6 +1734,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     }
     _unsentScroll.dispose();
     _epicTasksScroll.dispose();
+    _routineTasksScroll.dispose();
     _releaseTasksScroll.dispose();
     super.dispose();
   }
@@ -1945,6 +1948,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   Future<bool> _change(TrackerChange change) async {
     final book = widget.book;
     final project = widget.project;
+    // Comments on its changes not sent yet are asked about before all.
+    final comments = trackerSendCommentsFirst(
+      context,
+      book: book,
+      project: project,
+      change: change,
+    );
+    if (comments != null && (!await comments || !mounted)) return false;
     if (book.list(project) case final list?
         when trackerOffersHolding(list, change).isNotEmpty) {
       final decided = await trackerDecideOffersFirst(
@@ -2547,6 +2558,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         : actions.acceptedLast
         ? words.trackerStageAcceptedLast
         : null;
+    final openComments = task.lineComments.comments
+        .where((comment) => !comment.closed)
+        .length;
     return _OnGrid(
       grid: grid,
       child: Padding(
@@ -2579,6 +2593,17 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               keyPrefix: 'tracker-tab',
               onGrid: true,
             ),
+            // They do not hold the acceptance: said beside it (task 382).
+            if (openComments > 0 && (actions.accept || actions.acceptStage))
+              Text(
+                words.lineCommentsOpenNear(openComments),
+                key: const ValueKey('tracker-tab-open-comments'),
+                style: quiet,
+                strutStyle: grid.strut,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+              ),
           ],
         ),
       ),
@@ -3333,7 +3358,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               _banner(context, words, grid, archived, lost: false),
             ?unsent,
             _heading(context, words, task, inks, tab),
-            ?_routineRuns(context, task),
+            ?_routineRuns(context, task, tab),
             ?_offersAsked(),
             Expanded(
               key: const ValueKey('tracker-feed'),
@@ -3362,6 +3387,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                     widget.project,
                     task.item.number,
                     at: at,
+                  ),
+                  _ => null,
+                },
+                onOpenComment: switch (widget.links.taskChanges) {
+                  final open? when task.item.isTask => (id) => open(
+                    widget.project,
+                    task.item.number,
+                    comment: id,
                   ),
                   _ => null,
                 },
@@ -4374,7 +4407,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// The runs of a periodic task over its feed ([TrackerRoutineRuns]), on
   /// the heading's ground; none for any other item.
-  Widget? _routineRuns(BuildContext context, TrackerTask task) {
+  Widget? _routineRuns(BuildContext context, TrackerTask task, double tab) {
     final routine = task.item.routine;
     if (routine == null) return null;
     final theme = Theme.of(context);
@@ -4385,36 +4418,159 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
     final look = TrackerBarLook.of(theme, paint);
     final sessions = widget.book.sessions;
+    final runs = TrackerRoutineRuns(
+      runs: task.runs,
+      count: routine.runs,
+      going:
+          routine.phase != null &&
+          routine.phase != RoutinePhase.waiting &&
+          routine.phase != RoutinePhase.away,
+      stands: _routineSummary(task)?.paused != null,
+      once: routine.once,
+      style: trackerPlateType(theme, 12).copyWith(color: look.loud),
+      quiet: look.quiet,
+      onOpenLog: widget.onOpenFile,
+      consoleOf: sessions == null
+          ? null
+          : (session) {
+              if (!sessions.live(session)) return null;
+              final row = sessions.rowId(session);
+              return row == null
+                  ? null
+                  : acted(
+                      Act(OwnerAction.sessionOpen, row: row),
+                      () => sessions.open(row),
+                    );
+            },
+    );
+    final tasks = _routineTasks(task, paint, look, tab);
     return Container(
       color: panelGround(theme.brightness),
       padding: HeldHeader.inset.copyWith(top: 4, bottom: 6),
-      child: TrackerRoutineRuns(
-        runs: task.runs,
-        count: routine.runs,
-        going:
-            routine.phase != null &&
-            routine.phase != RoutinePhase.waiting &&
-            routine.phase != RoutinePhase.away,
-        stands: _routineSummary(task)?.paused != null,
-        once: routine.once,
-        style: trackerPlateType(theme, 12).copyWith(color: look.loud),
-        quiet: look.quiet,
-        onOpenLog: widget.onOpenFile,
-        consoleOf: sessions == null
-            ? null
-            : (session) {
-                if (!sessions.live(session)) return null;
-                final row = sessions.rowId(session);
-                return row == null
-                    ? null
-                    : acted(
-                        Act(OwnerAction.sessionOpen, row: row),
-                        () => sessions.open(row),
-                      );
-              },
-      ),
+      child: tasks == null
+          ? runs
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [runs, const SizedBox(height: 6), tasks],
+            ),
     );
   }
+
+  /// The tasks the runs of periodic task [task] added, under its runs
+  /// (task 439): as an epic's in its view of a line, the closed ones as
+  /// chips, then the open ones as plates of a line, each by number; a
+  /// press opens the task's tab. A few lines high at most, and no more
+  /// than a quarter of the [tab] ([_quarterOf]), the rest scrolled: in a
+  /// low window the runs, the tasks and a long comment pushed the feed
+  /// past the tab's bottom (the review of its design, finding 1). None
+  /// when its runs added none.
+  Widget? _routineTasks(
+    TrackerTask task,
+    SectionPaint paint,
+    TrackerBarLook look,
+    double tab,
+  ) {
+    final key = task.item.routineKey;
+    if (key == null) return null;
+    final words = AppLocalizations.of(context)!;
+    final list = widget.book.list(widget.project);
+    final closed = <ClosedTask>[];
+    final open = <HeldKeyed>[];
+    final seen = <int>{};
+    final now = clock.now();
+    // When the run that added [item] began, before its title in its tip:
+    // «в описании задачи не хватает времени запуска», «не надо "запуск".
+    // пусть только время и поставь его в начале, до текста» (the owner on
+    // its trial). The run whose
+    // time holds the moment it was made, of those the tab has; else that
+    // moment, which falls within its run.
+    String? ran(TrackerItem item) {
+      final made = DateTime.tryParse(item.created ?? '');
+      if (made == null) return null;
+      final run = task.runs
+          .where(
+            (run) =>
+                !made.isBefore(run.started) &&
+                !made.isAfter(run.ended.add(const Duration(minutes: 1))),
+          )
+          .lastOrNull;
+      return formatTimeNear(words, run?.started ?? made, now: now);
+    }
+
+    ClosedTask closedOf(TrackerItem item) {
+      final task = _closedOf(item);
+      final said = ran(item);
+      return said == null
+          ? task
+          : (
+              project: task.project,
+              number: task.number,
+              done: task.done,
+              title: '$said · ${task.title}',
+              open: task.open,
+              epic: task.epic,
+            );
+    }
+
+    for (final item in list?.tasksOfRoutine(key) ?? const <TrackerItem>[]) {
+      seen.add(item.number);
+      if (trackerIsClosedItem(item)) {
+        closed.add(closedOf(item));
+      } else if (_heldOf(words, item.number, said: ran(item))
+          case final held?) {
+        open.add((task: held, stages: _stagesKey(item.number)));
+      }
+    }
+    for (final row
+        in widget.book.archive(widget.project)?.rows ??
+            const <TrackerArchiveRow>[]) {
+      if (row.isEpic || row.isRelease || row.routineOrigin != key) continue;
+      if (seen.add(row.number)) closed.add(closedOf(row.toItem()));
+    }
+    if (closed.isEmpty && open.isEmpty) return null;
+    closed.sort((a, b) => a.number.compareTo(b.number));
+    open.sort((a, b) => a.task.number.compareTo(b.task.number));
+    final theme = Theme.of(context);
+    final style = trackerPlateType(theme, 12).copyWith(color: look.quiet);
+    final lineHeight = (style.fontSize ?? 12) * (style.height ?? 1.4) + 4;
+    return Column(
+      key: const ValueKey('tracker-periodic-tasks'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          words.trackerRoutineTasks(closed.length + open.length),
+          style: style.copyWith(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 2),
+        _scrolling(
+          _routineTasksScroll,
+          math.min(
+            lineHeight * _routineTaskLines,
+            _quarterOf(TrackerGrid.of(ConsoleFont.of(context)), tab),
+          ),
+          Wrap(
+            spacing: HeldHeader.gap,
+            runSpacing: HeldHeader.gap,
+            children: [
+              for (final each in closed)
+                HeldClosedChip(
+                  each,
+                  tint: look.colour,
+                  chipKey: ValueKey('tracker-archived-task-${each.number}'),
+                ),
+              for (final keyed in open) HeldLinePlate(keyed, on: paint),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// How many lines of runs high the tasks of a periodic task stand at
+  /// most ([_routineTasks]).
+  static const _routineTaskLines = 4;
 
   /// The settings' dialog of periodic task [task]; what the owner saved
   /// goes as its change.
@@ -4833,7 +4989,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// Task [number] of the project as the Conversation holds it
   /// ([trackerTabHeld]): a press opens its tab. None before the list has
   /// it.
-  HeldTask? _heldOf(AppLocalizations words, int number) {
+  HeldTask? _heldOf(AppLocalizations words, int number, {String? said}) {
     final held = trackerTabHeld(
       words,
       widget.book,
@@ -4847,7 +5003,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       routine: held.routine,
       once: held.once,
       number: held.number,
-      title: held.title,
+      title: said == null ? held.title : '$said · ${held.title}',
       label: held.label,
       state: held.state,
       pill: held.pill,

@@ -25,13 +25,13 @@ enum SaqlumeTools {
     /// its console shows, and its word that it may be ended.
     static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
 
-    /// The tracker's tools: one to read, twenty-six to write; `review_brief`
+    /// The tracker's tools: one to read, twenty-seven to write; `review_brief`
     /// and `judge_brief` only beside a helper from before task 390
     /// (`beforeAppReviews`).
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
-        "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "set_fields",
-        "put_file", "take_release", "set_release",
+        "set_offer", "ask_owner", "set_question", "answer_comments", "add_epic", "move_task", "set_type", "set_request",
+        "set_fields", "put_file", "take_release", "set_release",
         "add_release", "start_review", "post_review", "review_brief", "judge_brief", "finish_run", "run_routine", "propose_edit",
         "set_edit",
     ]
@@ -428,13 +428,14 @@ enum SaqlumeTools {
             + "workflow (whose file they come from); its offers, all that was put to the "
             + "owner on it and where each stands: findings (kind finding, with recommend and reason, and "
             + "verdict, what its judge found, when it has them) and questions (kind question, with the "
-            + "owner's answer, and recommend and reason when its session named them). "
+            + "owner's answer, and recommend and reason when its session named them); line_comments, the "
+            + "owner's open comments on the lines a task changed, whose code stands in the entries of their packets. "
             + "The tracker is changed with take_task before you work on a task, set_stage to move "
             + "it on, post_task to answer the owner in a conversation or say what you did, set_task, "
             + "add_task for a task the owner asks for, offer_task to offer the owner a finding beyond "
             + "your task, set_offer to make such an offer a task on the owner's words, ask_owner for a "
             + "decision you need of them (not post_task), set_question to close "
-            + "such a question, add_epic for a new epic, add_release for a new release, move_task to "
+            + "such a question, answer_comments for the owner's comments on the changes, add_epic for a new epic, add_release for a new release, move_task to "
             + "move a task into an epic or out of one, or into a release or out of one, set_type for a task's type, "
             + "set_fields for the values of its fields, set_request to correct "
             + "the request of a task or an epic, put_file for a design, plan or report, start_review to have "
@@ -510,8 +511,8 @@ enum SaqlumeTools {
     private static var trackerTools: [JSONValue] {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
-            setOfferTool, askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool,
-            setFieldsTool, putFileTool, takeReleaseTool, setReleaseTool,
+            setOfferTool, askOwnerTool, setQuestionTool, answerCommentsTool, addEpicTool, moveTaskTool, setTypeTool,
+            setRequestTool, setFieldsTool, putFileTool, takeReleaseTool, setReleaseTool,
             addReleaseTool, startReviewTool, postReviewTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
         ]
     }
@@ -1900,6 +1901,56 @@ enum SaqlumeTools {
         required: ["question"]
     )
 
+    /// `answer_comments`: the session answers the owner's comments on the
+    /// lines a task changed (task 382).
+    private static let answerCommentsTool = tool(
+        "answer_comments",
+        "Answers the owner's comments on the lines the task changed, which describe_tracker gives in the entry "
+            + "of their packet and in line_comments: each is fixed, or not done with text saying why "
+            + "(tracker_comment_answer_unsaid). Answer all of a packet, in one call or in several; post_task "
+            + "answers none of them, and the feed gets one note of a call. The owner reads the answer under the "
+            + "comment and closes it. Of the task you hold, or as its epic's lead of one nobody holds. The answer names in "
+            + "open_comments those still waiting, and in owner_added the words the owner added to a comment "
+            + "after the packet you named: answer those too.",
+        properties: [
+            "task": taskNumber,
+            "answers": .object([
+                "type": .string("array"),
+                "minItems": .number(1),
+                "maxItems": .number(Double(TrackerLineComments.mostComments)),
+                "description": .string("One for a comment."),
+                "items": .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "comment": .object([
+                            "type": .string("integer"),
+                            "minimum": .number(1),
+                            "description": .string("The comment's number."),
+                        ]),
+                        "packet": .object([
+                            "type": .string("integer"),
+                            "minimum": .number(1),
+                            "description": .string("The last packet whose words on it you read."),
+                        ]),
+                        "fixed": .object([
+                            "type": .string("boolean"),
+                            "description": .string("true: done as the owner asked; false: not done."),
+                        ]),
+                        "text": .object([
+                            "type": .string("string"),
+                            "maxLength": .number(Double(TrackerLineComments.longestWords)),
+                            "description": .string(
+                                "Why it is not done; with fixed, what the owner would not see from the change "
+                                    + "itself, or nothing."),
+                        ]),
+                    ]),
+                    "required": .array([.string("comment"), .string("packet"), .string("fixed")]),
+                ]),
+            ]),
+        ],
+        required: ["task", "answers"]
+    )
+
     /// `set_offer`: the session marks its offer a task for later on the
     /// owner's words, with the task it made for it or one the tracker makes
     /// as the owner's press does (task 204).
@@ -2384,6 +2435,12 @@ enum SaqlumeTools {
         without(nil, fields: TrackerFields.taskFolderFields, in: tools)
     }
 
+    /// [tools] for a helper from before task 382 (`TrackerFields.lineComments`):
+    /// no `answer_comments`.
+    static func withoutLineComments(_ tools: [JSONValue]) -> [JSONValue] {
+        without("answer_comments", fields: [:], in: tools)
+    }
+
     /// The arguments of a call of [tool] with the mark of the tenth group
     /// when the helper said it [known] it, and without its field when it did
     /// not (task 452).
@@ -2570,6 +2627,10 @@ enum SaqlumeTools {
                 + "ask_owner again with the rest as it was."
         case "tracker_question_show_alone":
             "Call ask_owner with show: true and task or epic alone."
+        case "tracker_no_comment":
+            "Read the task again with describe_tracker: line_comments names its open comments."
+        case "tracker_comment_answer_unsaid":
+            "Call answer_comments again with text in that answer."
         case "tracker_offer_decided":
             "Read the item again with describe_tracker: the owner's decision stands."
         case "tracker_review_owed":

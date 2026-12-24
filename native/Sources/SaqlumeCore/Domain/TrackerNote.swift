@@ -126,6 +126,9 @@ enum TrackerNote: Equatable, Sendable {
     /// the owner's words [said], or a second review of a design for [reason].
     case reviewAsked(by: String?, reason: String? = nil, said: String? = nil)
 
+    /// A session answered the owner's comments on the changes (task 382).
+    case commentsAnswered([TrackerCommentAnswer], by: String)
+
     // Findings, questions and edits put to the owner.
     case offer(TrackerOffer)
     case offerDecided(TrackerOfferDecision)
@@ -194,6 +197,7 @@ enum TrackerNote: Equatable, Sendable {
         case briefGiven, gateFiles, resultWithoutBrief, handedWithoutBrief
         case judgeBriefGiven, resultWithoutJudgeBrief, handedWithoutJudgeBrief
         case reviewGoes, reviewOut, reviewWaits, reviewStopped, reviewAsked
+        case commentsAnswered
         case offer, offerDecided, offerDecidedOnWord, offerNotDecided, question, questionEnded, edit, editEnded
         case requestEdited, fieldSet, file, title, movedInto, movedOut, movedBetween, oldNameTaken
         case nextRelease, nextTakenOff, nextStarted, releaseGathered, releaseChosen, releaseLeft
@@ -240,6 +244,7 @@ enum TrackerNote: Equatable, Sendable {
         case .stageAcceptedOnWord: .stageAcceptedOnWord
         case .returned: .returned
         case .outcome: .outcome
+        case .commentsAnswered: .commentsAnswered
         case .mode: .mode
         case .gatePassed: .gatePassed
         case .round: .round
@@ -302,6 +307,22 @@ enum TrackerNote: Equatable, Sendable {
     }
 
     /// The entry's text, as the file keeps it.
+    /// The longest words of a session's on one comment in the note; the task
+    /// keeps them whole (`TrackerLineComments`).
+    static let longestCommentWords = 300
+
+    /// `comments 4, 6 answered by X:`, and a line on each.
+    private static func commentsNote(_ answers: [TrackerCommentAnswer], by: String) -> String {
+        let name = by.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let numbers = answers.map { String($0.comment) }.joined(separator: ", ")
+        return (["\(answers.count == 1 ? "comment" : "comments") \(numbers) answered by \(name):"]
+            + answers.map { answer in
+                var words = answer.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                if words.count > longestCommentWords { words = String(words.prefix(longestCommentWords - 1)) + "…" }
+                return "\(answer.comment) \(answer.fixed ? "fixed" : "not done")" + (words.isEmpty ? "" : ": \(words)")
+            }).joined(separator: "\n")
+    }
+
     var text: String {
         switch self {
         case .created: "created"
@@ -347,6 +368,7 @@ enum TrackerNote: Equatable, Sendable {
         case let .stageAcceptedOnWord(stage, by, said): "stage \(stage) accepted by \(by)" + Self.onWord(said)
         case let .returned(stage): "returned to stage \(stage) by owner"
         case let .outcome(stage, by, text): TrackerFormat.outcomeNote(stage: stage, by: by, text: text)
+        case let .commentsAnswered(answers, by): Self.commentsNote(answers, by: by)
         case let .mode(mode): "mode \(mode.rawValue) by owner"
         case let .gatePassed(gate): "gate \(gate) passed: mode auto"
         case let .round(round, stage, by): "round \(round) of stage \(stage) by \(by)"

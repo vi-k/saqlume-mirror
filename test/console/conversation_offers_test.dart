@@ -90,6 +90,20 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
     return going?.future ?? Future.value();
   }
 
+  /// What [acceptFirst] asks, and of whom it was asked.
+  Completer<bool>? asking;
+  final askedFirst = <SessionOfferKey>[];
+
+  @override
+  Future<bool>? acceptFirst(
+    BuildContext context,
+    SessionOffer offer,
+    TrackerChange change,
+  ) {
+    askedFirst.add(offer.key);
+    return asking?.future;
+  }
+
   @override
   Future<String?> accept(SessionOffer offer, TrackerChange change) {
     accepted.add((offer.key, change));
@@ -844,6 +858,29 @@ void main() {
       expect(offers.accepted, isEmpty);
       expect(line, findsNothing);
       expect(heldSends.of('row').single.said, '✓ Принять · #267 «Design»');
+      await tester.pump(heldSendDelay);
+      expect(offers.accepted, hasLength(1));
+    });
+
+    testWidgets('what is asked before an acceptance is asked before it is '
+        'held (task 382)', (tester) async {
+      await show(
+        tester,
+        [_handed(268)],
+        start: const OffersPlace(open: true),
+        heldFor: 'row',
+      );
+      for (final goes in [false, true]) {
+        offers.asking = Completer();
+        await tester.tap(_key('conversation-accept-accept'));
+        await tester.pump();
+        expect(heldSends.of('row'), isEmpty);
+        offers.asking!.complete(goes);
+        await tester.pump();
+        expect(heldSends.of('row'), hasLength(goes ? 1 : 0));
+      }
+      expect(offers.askedFirst, hasLength(2));
+      expect(offers.accepted, isEmpty);
       await tester.pump(heldSendDelay);
       expect(offers.accepted, hasLength(1));
     });

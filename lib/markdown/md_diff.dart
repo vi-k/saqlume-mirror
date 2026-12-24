@@ -279,6 +279,36 @@ final class MdDiff {
     return end;
   }
 
+  /// The line of [text] that line [number] of the file is, 1 for the first;
+  /// null for one it has not.
+  int? jointOfFileLine(int number) => number < 1 || number > _jointOfFile.length
+      ? null
+      : _jointOfFile[number - 1];
+
+  /// The line of [text] that line [number] of the base is, 1 for the first,
+  /// kept or removed; null for one it has not.
+  int? jointOfBaseLine(int number) => number < 1 || number > _jointOfBase.length
+      ? null
+      : _jointOfBase[number - 1];
+
+  /// The number of the base's line each line of [text] is, 1 for the first;
+  /// 0 for an added one.
+  late final List<int> baseNumbers = () {
+    var number = 0;
+    return List<int>.unmodifiable([
+      for (final kind in kinds) kind == MdChange.added ? 0 : ++number,
+    ]);
+  }();
+
+  late final List<int> _jointOfBase = [
+    for (var k = 0; k < kinds.length; k++)
+      if (kinds[k] != MdChange.added) k,
+  ];
+
+  /// The line [line] of [text] without its end.
+  String lineOf(int line) =>
+      text.substring(_jointStarts[line], _jointStarts[line + 1] - 1);
+
   /// Where line [line] of [text] starts in it, the first or the last one
   /// past them.
   int startOf(int line) =>

@@ -666,7 +666,7 @@ final class TrackerRouteTests: XCTestCase {
             changes.append(change)
         }
         // The two lines that say `delivered: false`; the rest say nothing.
-        XCTAssertEqual(undelivered, [changes.count - 30, changes.count - 27])
+        XCTAssertEqual(undelivered, [changes.count - 33, changes.count - 30])
         // The last names the session the window types into.
         XCTAssertEqual(typed, [
             changes.count - 1: .session(vendor: .claude, sessionID: "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"),
@@ -781,8 +781,99 @@ final class TrackerRouteTests: XCTestCase {
             .answerQuestion(number: 267, offer: 2, answer: .option(1)),
             .answerQuestion(number: 267, offer: 3, answer: .words("Tabs, but the acceptance last.")),
             .acceptStage(number: 14, stage: "design", since: 3, workflow: nil, skip: "plan"),
+            // The owner's comments on the lines the task changed (task 382).
+            .lineComments(
+                number: 14,
+                packet: TrackerLinePacket(id: "5d0e8a1f-c3b7", words: "The names first.", comments: [
+                    .init(
+                        what: .new(id: "9f2c41d0-7ab3", place: try XCTUnwrap(TrackerLinePlace(Self.linePlace))),
+                        text: "Why first?"),
+                    .init(what: .more(comment: 4), text: "Still so."),
+                ]), returning: "build"),
+            .lineComments(
+                number: 14,
+                packet: TrackerLinePacket(id: "5d0e8a1f-c3b8", words: "", comments: [
+                    .init(
+                        what: .new(
+                            id: "9f2c41d0-7ab4",
+                            place: try XCTUnwrap(TrackerLinePlace(.object([
+                                "file": .string("task:design.md"), "at": .number(1_766_500_000),
+                                "uncommitted": .bool(true),
+                            ])))),
+                        text: "Too long."),
+                ]), returning: nil),
+            .closeLineComment(number: 14, comment: 4, closed: true),
             .comment(number: 14, text: "Refunds first.", images: []),
         ])
+    }
+
+    /// Where the comment of the fixture is.
+    private static let linePlace: JSONValue = {
+        func side(_ blob: String, _ from: Double, _ to: Double) -> JSONValue {
+            .object(["blob": .string(String(repeating: blob, count: 20)), "from": .number(from), "to": .number(to)])
+        }
+        return .object([
+            "file": .string("lib/cart.dart"), "lines": .object(["old": side("1f", 40, 40), "new": side("2e", 40, 41)]),
+            "code": .array([.string("-  final int from;"), .string("+  final int first;"), .string(" }")]),
+            "at": .number(1_766_500_000), "from": .number(2), "to": .number(3),
+        ])
+    }()
+
+    /// A packet past the limits the window cuts to, or with a place that is
+    /// none, is not read (task 382).
+    func testAPacketOfCommentsIsStrictlyRead() throws {
+        func send(_ packet: [String: JSONValue]) throws -> HelperRouteRequest {
+            try Self.change("/Users/owner/dev/app", [
+                "kind": .string("line_comments"), "number": .number(14), "packet": .object(packet),
+            ])
+        }
+        func comment(
+            _ text: String = "Why?", id: String = "c", place: [String: JSONValue] = [:]
+        ) -> JSONValue {
+            guard case let .object(fields) = Self.linePlace else { return .null }
+            return .object([
+                "id": .string(id), "text": .string(text), "place": .object(fields.merging(place) { $1 }),
+            ])
+        }
+        func packet(_ comments: [JSONValue], _ more: [String: JSONValue] = [:]) -> [String: JSONValue] {
+            ["id": .string("p"), "comments": .array(comments)].merging(more) { $1 }
+        }
+        let long = String(repeating: "я", count: TrackerLineComments.longestWords)
+        XCTAssertNoThrow(try send(packet([comment(long)], ["words": .string(long)])))
+        XCTAssertNoThrow(try send(packet([comment(place: [
+            "code": .array(Array(
+                repeating: .string(String(repeating: "x", count: TrackerLineComments.longestCode)),
+                count: TrackerLineComments.mostCode)),
+        ])])))
+        XCTAssertNoThrow(
+            try send(packet(Array(repeating: comment(), count: TrackerLineComments.mostComments))))
+        for (what, bad): (String, [String: JSONValue]) in [
+            ("no comments", packet([])),
+            ("too many", packet(Array(repeating: comment(), count: TrackerLineComments.mostComments + 1))),
+            ("no id", ["comments": .array([comment()])]),
+            ("an empty id", packet([comment(id: "")])),
+            ("no words", packet([comment(" \n")])),
+            ("long words", packet([comment(long + "я")])),
+            ("long words of all", packet([comment()], ["words": .string(long + "я")])),
+            ("a key unknown", packet([comment()], ["stage": .string("build")])),
+            ("no file", packet([comment(place: ["file": .string("")])])),
+            ("no lines", packet([comment(place: ["lines": .object([:])])])),
+            ("no blob", packet([comment(place: ["lines": .object(["new": .object([
+                "blob": .string("--help"), "from": .number(1), "to": .number(1),
+            ])])])])),
+            ("much code", packet([comment(place: [
+                "code": .array(Array(repeating: .string("x"), count: TrackerLineComments.mostCode + 1)),
+            ])])),
+            ("a long line", packet([comment(place: [
+                "code": .array([.string(String(repeating: "x", count: TrackerLineComments.longestCode + 1))]),
+            ])])),
+            ("two lines in one", packet([comment(place: ["code": .array([.string("+a\n```")])])])),
+            ("more with a place", packet([.object([
+                "comment": .number(4), "text": .string("Why?"), "place": Self.linePlace,
+            ])])),
+        ] {
+            XCTAssertThrowsError(try send(bad), what)
+        }
     }
 
     /// answer_question takes an option or words, never both or neither.

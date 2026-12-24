@@ -19,6 +19,10 @@ struct ChangeBoundary: Codable, Equatable, Sendable {
     var returned = false
     /// The brief of a review: one given again is no new boundary.
     var brief: Int?
+    /// The packet of the owner's comments on the changes the work goes on
+    /// after (task 382), by its number: of a `rework`, for a helper from
+    /// before them reads no other kind.
+    var packet: Int?
     /// Seconds since the epoch.
     let at: Int
     /// The working copy.
@@ -68,6 +72,12 @@ struct TaskChangeRecord: Codable, Equatable, Sendable {
     var boundaries: [ChangeBoundary] = []
     /// The copy as it was let go with nobody at work on the task since.
     var released: ChangeBoundary?
+    /// Comments of the owner's sent while nobody was at work on the task:
+    /// the work goes on after them from when it is taken (task 382).
+    var awaiting: Awaiting?
+    /// The files renamed between two boundaries, `<from>-<to>`, as pairs of
+    /// the name before and after.
+    var renames: [String: [[String]]]?
     /// The copy as the window last asked of it.
     var live: ChangeBoundary?
     /// What `live` was worked out of; the same again needs no working out.
@@ -85,6 +95,12 @@ struct TaskChangeRecord: Codable, Equatable, Sendable {
     struct Span: Codable, Equatable, Sendable {
         var root: String?
         var work: WorkSpan
+    }
+
+    struct Awaiting: Codable, Equatable, Sendable {
+        let packet: Int
+        var stage: String?
+        var returned = false
     }
 
     var isOpen: Bool { spans.last.map { $0.work.end == nil } ?? false }
@@ -169,8 +185,11 @@ struct TaskChangeStore: Sendable {
     /// Keeps in one pack everything [trees] and [commits] need that the
     /// main branch at [trunks] does not have: the project may clean away
     /// what a rebase left behind, and the task's work must outlive it.
-    func pack(trees: [String], commits: [String], trunks: [String], git: ChangeGit) throws {
-        guard !trees.isEmpty || !commits.isEmpty else { return }
+    /// [blobs] are kept whatever has them.
+    func pack(
+        trees: [String], commits: [String], trunks: [String], blobs: [String] = [], git: ChangeGit
+    ) throws {
+        guard !trees.isEmpty || !commits.isEmpty || !blobs.isEmpty else { return }
         // A tree alone would be listed whole: as a commit over the main
         // branch only what differs is.
         let parents = trunks.flatMap { ["-p", $0] }
@@ -181,9 +200,9 @@ struct TaskChangeStore: Sendable {
                 "commit-tree", tree, "-m", "kept",
             ] + parents))
         }
+        var ids = Data(blobs.map { $0 + "\n" }.joined().utf8)
         let asked = tips.joined(separator: "\n") + "\n" + trunks.map { "^\($0)\n" }.joined()
-        let listed = try git.output(["rev-list", "--objects", "--stdin"], input: Data(asked.utf8))
-        var ids = Data()
+        let listed = tips.isEmpty ? Data() : try git.output(["rev-list", "--objects", "--stdin"], input: Data(asked.utf8))
         for line in listed.split(separator: UInt8(ascii: "\n")) {
             ids.append(contentsOf: line.prefix { $0 != UInt8(ascii: " ") })
             ids.append(UInt8(ascii: "\n"))

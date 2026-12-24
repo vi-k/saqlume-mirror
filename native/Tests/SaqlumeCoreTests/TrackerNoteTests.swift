@@ -48,6 +48,7 @@ final class TrackerNoteTests: XCTestCase {
         case .reopened, .deferred, .planned, .plannedOnWord, .waits, .waitLifted, .waitOver: .shown
         case .stageSkipped, .stageSkippedAsAccepted, .stageSkippedOnWord, .stageMaySkip: .shown
         case .stageAccepted, .stageAcceptedOnWord, .returned, .outcome, .mode, .noRound, .review: .shown
+        case .commentsAnswered: .shown
         case .timeReached, .stoppedByOwner, .goesOn, .limitsAnew, .goesOnOnWord, .pastItsTime: .shown
         case .resultWithoutBrief, .handedWithoutBrief, .resultWithoutJudgeBrief, .handedWithoutJudgeBrief: .shown
         case .reviewStopped, .offer, .offerDecided, .offerDecidedOnWord, .offerNotDecided, .question: .shown
@@ -158,6 +159,13 @@ final class TrackerNoteTests: XCTestCase {
                     TrackerQuestion(
                         number: 3, title: "Какой цвет?", text: "Выбери.", by: who, options: ["Синий", "Серый"],
                         recommended: 1, reason: "спокойнее", verdict: "Решать владельцу."))),
+            Sample(.commentsAnswered([.init(comment: 4, packet: 1, fixed: true, text: "")], by: who)),
+            Sample(
+                .commentsAnswered(
+                    [
+                        .init(comment: 4, packet: 1, fixed: true, text: "ещё и в соседнем файле"),
+                        .init(comment: 6, packet: 2, fixed: false, text: "порядок держит планка:\nона старше"),
+                    ], by: who)),
             Sample(.questionEnded(TrackerQuestionOutcome(question: 3, end: .option(1, "Синий")))),
             Sample(.questionEnded(TrackerQuestionOutcome(question: 3, end: .words("Зелёный")))),
             Sample(
@@ -312,8 +320,8 @@ final class TrackerNoteTests: XCTestCase {
     /// `TrackerDesk.entry(note:)`, those it writes as the owner's among
     /// them: an entry made anywhere else would be a text neither case above
     /// knows. The rest are the words of people and sessions: a comment, the
-    /// owner's line in a console, what they wrote stepping a stage back, and
-    /// a session's post.
+    /// owner's line in a console, what they wrote stepping a stage back, a
+    /// session's post, and the owner's comments on the changes.
     func testANoteIsWrittenOnlyAsATrackerNote() throws {
         let sources = Self.root.appendingPathComponent("native/Sources")
         let files = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
@@ -334,6 +342,7 @@ final class TrackerNoteTests: XCTestCase {
                 #"TrackerDesk.swift: if !said.isEmpty { out = TrackerFormat.appending(entry(author: "owner", text: said), to: out) }"#,
                 #"TrackerDesk.swift: func entry(note: TrackerNote) -> TrackerEntry { entry(author: note.author, text: note.text) }"#,
                 "TrackerDesk.swift: func entry(author: String, text: String) -> TrackerEntry {",
+                #"TrackerDesk+LineComments.swift: let written = TrackerFormat.appending(entry(author: "owner", text: said), to: text)"#,
             ])
     }
 }

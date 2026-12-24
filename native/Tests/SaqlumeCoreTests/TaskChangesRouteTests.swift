@@ -104,7 +104,7 @@ final class TaskChangesRouteTests: XCTestCase {
         var out: [String] = []
         for case let .object(one) in stretches {
             var line = ""
-            for key in ["kind", "stage", "round"] {
+            for key in ["kind", "stage", "round", "packet"] {
                 switch one[key] {
                 case let .string(word)?: line += word + " "
                 case let .number(number)?: line += "\(Int(number)) "
@@ -209,6 +209,228 @@ final class TaskChangesRouteTests: XCTestCase {
         XCTAssertEqual(whole.payload["uncommitted"], .null)
         let marks = await running.daemon.trackerEntries.first?.changes ?? 0
         XCTAssertGreaterThanOrEqual(marks, 5)
+    }
+
+    // MARK: The owner's comments on the lines (task 382)
+
+    private func comment(_ id: String, returning: String? = nil) async throws -> HelperRouteResponse {
+        var change: [String: JSONValue] = [
+            "kind": .string("line_comments"), "number": .number(1),
+            "packet": .object([
+                "id": .string(id),
+                "comments": .array([
+                    .object([
+                        "id": .string("c-" + id), "text": .string("Why so?"),
+                        "place": .object([
+                            "file": .string("m"), "at": .number(1_766_500_000), "from": .number(1),
+                            "lines": .object([
+                                "new": .object([
+                                    "blob": .string(String(repeating: "a", count: 40)), "from": .number(1),
+                                    "to": .number(1),
+                                ]),
+                            ]),
+                            "code": .array([.string("+mine")]),
+                        ]),
+                    ]),
+                ]),
+            ]),
+        ]
+        if let returning { change["returning"] = .string(returning) }
+        return try await owner(change)
+    }
+
+    /// The packets of the feed's entries, and whether the words of each such
+    /// entry were left to the comments themselves.
+    private func packets(_ kind: HelperRouteKind) async throws -> [Int] {
+        let made = try await ask(
+            kind, ["project": .string(repo.project), "number": .number(1)], Self.windowCaller)
+        guard case let .array(entries)? = made.payload["entries"], case .object? = made.payload["line_comments"]
+        else { return [] }
+        return entries.compactMap { entry in
+            guard case let .object(entry) = entry, case let .number(packet)? = entry["packet"] else { return nil }
+            XCTAssertEqual(entry["text"], .string(""))
+            return Int(packet)
+        }
+    }
+
+    /// Sent, sent again, returned with, sent to nobody, and read in the
+    /// archive: each packet begins one stretch.
+    func testTheOwnersCommentsPartTheWork() async throws {
+        let copy = repo.worktree("t")
+        try await ask(.takeTask, ["task": .number(1), "folder": .string(copy)])
+        try await toBuild()
+        repo.write("mine\n", "m", in: copy)
+        for _ in 0..<2 { _ = try await comment("one") }
+        repo.write("mine\nanswered\n", "m", in: copy)
+        try await ask(.setStage, ["task": .number(1), "stage": .string("trial")])
+        try await ask(.setTask, ["task": .number(1), "status": .string("review")])
+        _ = try await comment("two", returning: "build")
+        repo.write("two\n", "n", in: copy)
+        var said = try await told()
+        XCTAssertEqual(
+            said,
+            ["start → design.md", "review design 1 → m", "rework build 1 → m", "rework trial 2 returned → n"])
+
+        try await ask(.setTask, ["task": .number(1), "status": .string("open")])
+        _ = try await comment("three")
+        repo.write("another's\n", "x", in: copy)
+        repo.commit("another task", in: copy)
+        said = try await told()
+        XCTAssertEqual(said.count, 4)
+        try await ask(.takeTask, ["task": .number(1), "folder": .string(copy)])
+        repo.write("three\n", "o", in: copy)
+        said = try await told()
+        XCTAssertEqual(said.last, "rework build 3 → o")
+        XCTAssertEqual(said.count, 5)
+        let live = try await packets(.trackerTask)
+        XCTAssertEqual(live, [1, 2, 3])
+
+        try await owner(["kind": .string("set_status"), "number": .number(1), "status": .string("done")])
+        let archived = try await packets(.trackerArchivedTask)
+        XCTAssertEqual(archived, [1, 2, 3])
+        said = try await told()
+        XCTAssertEqual(said.last, "rework build 3 → o")
+    }
+
+    /// Read, answered and owed: the session's side of the comments.
+    func testTheSessionAnswersTheOwnersComments() async throws {
+        let feeds = await running.daemon.feedDueBox
+        let box = try XCTUnwrap(feeds)
+        func owed() -> [FeedDue] {
+            box.read(vendor: .claude, sessionID: "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b").map(FeedDue.read) ?? []
+        }
+        func told() async throws -> JSONValue? {
+            try await ask(.describeTracker, ["task": .number(1)]).payload["line_comments"]
+        }
+        func answers(_ packet: Int, fixed: Bool = true, text: String? = nil) async throws -> HelperRouteResponse {
+            var one: [String: JSONValue] = [
+                "comment": .number(1), "packet": .number(Double(packet)), "fixed": .bool(fixed),
+            ]
+            one["text"] = text.map(JSONValue.string)
+            return try await ask(.answerComments, ["task": .number(1), "answers": .array([.object(one)])])
+        }
+        let copy = repo.worktree("t")
+        try await ask(.takeTask, ["task": .number(1), "folder": .string(copy)])
+        try await toBuild()
+        let none = try await told()
+        XCTAssertNil(none)
+        _ = try await comment("one")
+        XCTAssertEqual(owed(), [], "not read yet")
+        var open = try await told()
+        XCTAssertEqual(
+            open,
+            .object([
+                "comments": .array([
+                    .object([
+                        "comment": .number(1), "packet": .number(1), "file": .string("m"), "lines": .string("line 1"),
+                        "words": .string("Why so?"), "answered": .bool(false),
+                    ]),
+                ]),
+            ]))
+        XCTAssertEqual(owed(), [.answer("task 1")])
+        try await ask(.postTask, ["task": .number(1), "text": .string("Looking.")])
+        XCTAssertEqual(owed(), [.answer("task 1")], "an entry answers no comment")
+        let on = try await ask(.setStage, ["task": .number(1), "stage": .string("trial")])
+        XCTAssertEqual(on.payload["open_comments"], .array([.number(1)]))
+        let over = try await ask(.setTask, ["task": .number(1), "status": .string("review")])
+        XCTAssertEqual(over.payload["open_comments"], .array([.number(1)]))
+
+        let unsaid = await refusal { try await answers(1, fixed: false) }
+        XCTAssertEqual(unsaid, "tracker_comment_answer_unsaid")
+        _ = try await owner([
+            "kind": .string("line_comments"), "number": .number(1),
+            "packet": .object([
+                "id": .string("two"),
+                "comments": .array([.object(["comment": .number(1), "text": .string("And here.")])]),
+            ]),
+        ])
+        var answered = try await answers(1, fixed: false, text: "The bar.")
+        XCTAssertEqual(answered.payload["open_comments"], .array([.number(1)]))
+        XCTAssertEqual(
+            answered.payload["owner_added"],
+            .array([.object(["comment": .number(1), "packet": .number(2), "words": .string("And here.")])]))
+        open = try await told()
+        XCTAssertEqual(owed(), [.answer("task 1")])
+        answered = try await answers(2)
+        XCTAssertNil(answered.payload["open_comments"])
+        XCTAssertNil(answered.payload["owner_added"])
+        XCTAssertEqual(owed(), [])
+        open = try await told()
+        guard case let .object(all)? = open, case let .array(list)? = all["comments"], case let .object(first)? = list.first
+        else { return XCTFail("\(String(describing: open))") }
+        XCTAssertEqual(first["answered"], .bool(true))
+        XCTAssertEqual(first["words"], .string("Why so?\n\nAnd here."))
+        XCTAssertEqual(owed(), [], "read again")
+
+        // Closed by the owner, it is owed no more and told no more.
+        _ = try await comment("three")
+        _ = try await told()
+        XCTAssertEqual(owed(), [.answer("task 1")])
+        for number in 1...2 {
+            _ = try await owner([
+                "kind": .string("line_comment_closed"), "number": .number(1), "comment": .number(Double(number)),
+                "closed": .bool(true),
+            ])
+        }
+        XCTAssertEqual(owed(), [])
+        open = try await told()
+        XCTAssertNil(open)
+    }
+
+    func testAnswersAreStrictlyRead() {
+        func decodes(_ answers: [JSONValue]) -> Bool {
+            (try? HelperRouteRequest.decode(kind: .answerComments, payload: [
+                "task": .number(1), "answers": .array(answers),
+            ])) != nil
+        }
+        let right: [String: JSONValue] = ["comment": .number(1), "packet": .number(1), "fixed": .bool(true)]
+        XCTAssertTrue(decodes([.object(right)]))
+        XCTAssertFalse(decodes([]))
+        XCTAssertFalse(decodes([.object(right), .object(right)]), "one comment answered twice")
+        XCTAssertFalse(decodes([.object(right.merging(["mood": .string("x")]) { $1 })]))
+        for key in right.keys { XCTAssertFalse(decodes([.object(right.filter { $0.key != key })]), key) }
+    }
+
+    /// What a comment's entry says of the part of the work it was put on.
+    func testAPartOfTheWorkIsNamedByWhatItBeganWith() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        func said(_ kind: ChangeBoundaryKind, _ stage: String?, returned: Bool = false, packet: Int? = nil) -> String {
+            LiveHelperDaemon.changeStart(
+                ChangeBoundary(
+                    id: 2, kind: kind, stage: stage, returned: returned, packet: packet, at: 1_766_500_000),
+                zone: zone)
+        }
+        XCTAssertTrue(said(.rework, "trial", packet: 3).hasPrefix("after comments of packet 3 at stage trial"))
+        XCTAssertTrue(said(.rework, "trial", returned: true).hasPrefix("after the owner asked for changes at stage trial"))
+        XCTAssertFalse(said(.start, nil).contains("packet"))
+    }
+
+    func testRenamesAndTextsAreForTheComments() async throws {
+        repo.write(ChangeRepo.lines(40), "b")
+        repo.commit("a file")
+        let copy = repo.worktree("t")
+        try await ask(.takeTask, ["task": .number(1), "folder": .string(copy)])
+        repo.git(["mv", "b", "c"], in: copy)
+        let about: [String: JSONValue] = ["project": .string(repo.project), "number": .number(1)]
+        let plain = try await ask(.describeTaskChanges, about, Self.windowCaller)
+        XCTAssertEqual(plain.payload["line_comments"], .bool(true))
+        XCTAssertNil(plain.payload["renames"])
+        let asked = try await ask(.describeTaskChanges, about.merging(["renames": .bool(true)]) { $1 }, Self.windowCaller)
+        XCTAssertEqual(
+            asked.payload["renames"],
+            .array([.object(["from": .number(1), "to": .null, "was": .string("b"), "now": .string("c")])]))
+        let none = JSONValue.string(String(repeating: "a", count: 40))
+        let texts = about.merging(["blobs": .array([none])]) { $1 }
+        let kept = try await ask(.keepChangeTexts, texts, Self.windowCaller)
+        XCTAssertEqual(kept.type, "change_texts_kept")
+        XCTAssertEqual(kept.payload["missing"], .array([none]))
+        let refused = await refusal { try await self.ask(.keepChangeTexts, texts) }
+        XCTAssertEqual(refused, "owner_only")
+        for bad: [JSONValue] in [[], [.string("m")], [.string(String(repeating: "g", count: 40))]] {
+            XCTAssertThrowsError(
+                try HelperRouteRequest.decode(
+                    kind: .keepChangeTexts, payload: about.merging(["blobs": .array(bad)]) { $1 }))
+        }
     }
 
     /// The finding 5 of the code's second review: one session at work on two

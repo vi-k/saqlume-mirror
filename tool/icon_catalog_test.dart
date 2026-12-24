@@ -68,6 +68,9 @@ const materialGlyphs = <(String, IconData)>[
   ('Время запуска', Icons.schedule),
   ('Дата запуска', Icons.calendar_today),
   ('Изменения задачи', Icons.difference_outlined),
+  ('Комментарии файла', Icons.chat_bubble_outline),
+  ('Комментарий к файлу', Icons.add_comment_outlined),
+  ('Закрытые комментарии', Icons.mark_chat_read_outlined),
 ];
 
 /// The Material fonts that ship with the SDK the test runs on.
@@ -532,7 +535,7 @@ void main() {
   });
 
   testWidgets('the catalog of the app\'s icons', (tester) async {
-    tester.view.physicalSize = const Size(2200, 6800);
+    tester.view.physicalSize = const Size(2200, 6880);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final key = GlobalKey();

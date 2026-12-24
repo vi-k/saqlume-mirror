@@ -107,6 +107,18 @@ Act? trackerAct(TrackerChange change) => switch (change) {
     item: ref.number,
     count: images.length + files.length,
   ),
+  TrackerLineComments(:final number, :final comments) => Act(
+    OwnerAction.itemNote,
+    item: number,
+    what: ActOf.lineComment,
+    count: comments.length,
+  ),
+  TrackerCloseLineComment(:final number, :final closed) => Act(
+    OwnerAction.itemEdit,
+    item: number,
+    what: ActOf.lineComment,
+    on: closed,
+  ),
   TrackerSetStatus(:final number, :final status) => Act(
     OwnerAction.itemStatus,
     item: number,

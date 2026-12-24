@@ -220,6 +220,27 @@ void main() {
     );
   });
 
+  // Task 382.
+  test('too many comments at once say how many go', () {
+    String many(AppLocalizations words, int fits) => said(
+      words,
+      'tracker_too_many_comments',
+      'Too many comments on the changes of task 7 at once: the first $fits '
+          'fit. Send them, then the rest.',
+    );
+    expect(
+      many(ru, 12),
+      'Столько комментариев за раз не отправить: уместятся 12 первых. '
+      'Отправь их, потом остальные.',
+    );
+    expect(
+      many(en, 1),
+      'That many comments do not go at once: only the first one fits. Send '
+      'it, then the rest.',
+    );
+    expect(many(ru, 0), ru.trackerRefused('tracker_too_many_comments'));
+  });
+
   test('a stale press says so to an owner of either gender', () {
     expect(
       said(ru, 'tracker_stage_stale'),
