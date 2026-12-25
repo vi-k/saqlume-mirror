@@ -252,6 +252,21 @@ final class DeviceCommandParserTests: XCTestCase {
             ),
             ("./gradlew connectedAndroidTest", touch("gradlew connected")),
             ("fvm flutter run", touch("flutter run")),
+            // Task 463: what the queue of heavy runs sends to its wrapper.
+            (#""$SAQLUME_RUN_BIN" --label "a b" -- ./gradlew connectedAndroidTest"#, touch("gradlew connected")),
+            (#""${SAQLUME_RUN_BIN}" -- fvm flutter run"#, touch("flutter run")),
+            (#""$SAQLUME_RUN_BIN" --label "build & test; a|b" -- fvm flutter run"#, touch("flutter run")),
+            (#"saqlume-run --class idle --label 'it (a) & "b' -- adb logcat -c"#, touch("adb logcat -c")),
+            (#"saqlume-run --label a\ \&\ b -- adb logcat -c"#, touch("adb logcat -c")),
+            // What a label runs is still read.
+            (#"saqlume-run --label "`adb logcat -c`" -- make"#, touch("adb logcat -c")),
+            (#"saqlume-run --label x$(adb logcat -c) -- make"#, touch("adb logcat -c")),
+            (
+                #""${SAQLUME_RUN_BIN:-$HOME/Library/Application Support/Saqlume/bin/saqlume-run}" -- adb logcat -c"#,
+                touch("adb logcat -c")
+            ),
+            ("'/Users/me/Library/Application Support/Saqlume/bin/saqlume-run' adb logcat -c", touch("adb logcat -c")),
+            (#""$SAQLUME_RUN_BIN" --class idle -- sh -c 'cd app && flutter run'"#, touch("flutter run")),
             (
                 "echo hi && (cd app; xcrun devicectl device process launch --device X com.a)",
                 touch("devicectl device process launch", "X")

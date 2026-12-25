@@ -479,7 +479,9 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                 ? _book.wasForgotten
                       ? words.changesSessionForgotten
                       : changes.code
-                      ? words.changesSessionNone
+                      ? changes.missed
+                            ? words.changesSessionNotTaken
+                            : words.changesSessionNone
                       : words.changesSessionNoCode
                 : changes.old
                 ? words.changesNothingOld
@@ -1185,7 +1187,9 @@ class _TaskChangesViewState extends State<TaskChangesView> {
         if (notes.bare) words.changesBare,
         if (notes.joined)
           _isSession ? words.changesSessionJoined : words.changesJoined,
-        if (changes.late)
+        if (notes.missed)
+          words.changesSessionMissed
+        else if (changes.late)
           if (_book.choice is ChangesWhole)
             words.changesLateWhole
           else if (changes.chosen(_book.choice).firstOrNull?.from ==

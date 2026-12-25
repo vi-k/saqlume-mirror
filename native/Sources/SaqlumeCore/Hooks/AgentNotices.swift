@@ -328,15 +328,20 @@ enum AgentNotices {
     // MARK: - A heavy run past the queue
 
     /// Why a heavy run was not started, and how to start it (task 463).
-    /// [words] are the run's, as the bridge read them; [measured], a run
-    /// like it was noticed heavy before, or it is on the list alone.
+    /// The command is quoted as the session wrote it, for it is to be
+    /// repeated: the words the bridge knows a run by are no command
+    /// (`gradlew` for `./gradlew`). [measured], a run like it was noticed
+    /// heavy before, or it is on the list alone.
     ///
     /// It says whose rule it is before anything else: a refusal that read as
     /// the owner's word would have the session stop and ask.
-    static func heavyRun(_ words: [String], measured: Bool, in language: AppLanguage.Resolved) -> String {
-        let command = words.map(DeviceCommandParser.quotedWord).joined(separator: " ")
-        let short = command.count <= LoadRunNotices.commandLength
-        let shown = short ? command : command.prefix(LoadRunNotices.commandLength) + "…"
+    static func heavyRun(_ run: HeavyRun, measured: Bool, in language: AppLanguage.Resolved) -> String {
+        let whole = run.written.map { $0.lead + $0.command }
+            ?? run.words.map(DeviceCommandParser.quotedWord).joined(separator: " ")
+        let short = whole.count <= LoadRunNotices.commandLength
+        let shown = short ? whole : whole.prefix(LoadRunNotices.commandLength) + "…"
+        let ready = short ? run.written : nil
+        let lead = ready?.lead ?? ""
         let host = HostWords.current
         switch language {
         case .en:
@@ -344,7 +349,7 @@ enum AgentNotices {
                 ? "a run like it was measured heavy before" : "a whole test suite or a full build, heavy until measured"
             return "Saqlume (the queue's rule, not the owner's word): the command was not started. `\(shown)` is a"
                 + " heavy run (\(why)), and it would go past the queue of heavy runs of \(host.thisMachine). Run it"
-                + " through the queue: \"$SAQLUME_RUN_BIN\" --label <what> -- \(short ? command : "<command>"); unset,"
+                + " through the queue: \(lead)\"$SAQLUME_RUN_BIN\" --label <what> -- \(ready?.command ?? "<command>"); unset,"
                 + " \(host.runPath). Leave cd and redirections outside, pass a compound line as -- sh -c '…'. Run it"
                 + " as a long command: it may wait minutes. If you are sure the run is light, repeat the command with"
                 + " a comment at its end: # \(HeavyRunParser.lightMark)"
@@ -353,7 +358,7 @@ enum AgentNotices {
                 ? "такой прогон уже замечен тяжёлым" : "полный набор тестов или сборка, до замера считается тяжёлым"
             return "Saqlume (правило очереди, а не слово владельца): команда не запущена. `\(shown)` — тяжёлый"
                 + " прогон (\(why)), а идёт мимо очереди тяжёлых прогонов \(host.thisMachineRu). Запусти его через"
-                + " очередь: \"$SAQLUME_RUN_BIN\" --label <что> -- \(short ? command : "<команда>"); без переменной —"
+                + " очередь: \(lead)\"$SAQLUME_RUN_BIN\" --label <что> -- \(ready?.command ?? "<команда>"); без переменной —"
                 + " \(host.runPath). cd и перенаправления оставь снаружи, составную строку передай как"
                 + " -- sh -c '…'. Запускай как долгую команду: она может ждать минуты. Если уверен, что прогон"
                 + " лёгкий, повтори команду с комментарием в конце: # \(HeavyRunParser.lightMark)"

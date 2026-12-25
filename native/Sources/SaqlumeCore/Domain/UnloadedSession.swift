@@ -82,6 +82,11 @@ struct UnloadedSession: Codable, Equatable, Sendable {
     /// показать на экране при возобновлении сессии» (the owner, 2026-11-27).
     let conversation: ConversationMark?
 
+    /// Grows with what is kept of what the session changed, as a session
+    /// row's `changes`; put as the snapshot is published
+    /// (`Snapshot.marking(reviewing:changes:)`).
+    var changes: Int?
+
     init(
         id: String,
         vendor: AgentVendor = .claude,
@@ -120,13 +125,23 @@ struct UnloadedSession: Codable, Equatable, Sendable {
 
     /// The same conversation, the owner's or not, and nothing else changed.
     func with(own: Bool) -> UnloadedSession {
-        UnloadedSession(
+        var made = UnloadedSession(
             id: id, vendor: vendor, jobId: jobId, threadId: threadId, conversationId: conversationId,
             name: name, cwd: cwd,
             cwdBasename: cwdBasename, project: project, jobState: jobState, unloadedAt: unloadedAt,
             accountSlot: accountSlot, forgottenName: forgottenName, cliVersion: cliVersion, own: own,
             conversation: conversation
         )
+        made.changes = changes
+        return made
+    }
+
+    /// The same conversation with how what it changed grew, by the names in
+    /// the store (`ChangeOwner`).
+    func marked(changes marks: [String: Int]) -> UnloadedSession {
+        var marked = self
+        marked.changes = conversation?.changes(in: marks)
+        return marked
     }
 
     /// The key the conversation is on the owner's list by.

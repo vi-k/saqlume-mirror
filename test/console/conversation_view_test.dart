@@ -318,6 +318,22 @@ void main() {
     await show(tester, said: said, of: of(changes: 4), ownLinks: own);
     expect(asked, hasLength(4));
 
+    // Asleep, the session has them still.
+    await show(
+      tester,
+      said: said,
+      of: UnloadedSession.fromJson({
+        ...unloadedSessionJson(
+          conversation: {'key': 'claude:changed', 'length': 4},
+        ),
+        'changes': 5,
+      }).asRow,
+      ownLinks: own,
+    );
+    expect(asked, hasLength(5));
+    await over(2);
+    expect(word(72), findsOneWidget);
+
     // A drag that selects has the page to itself.
     await over(2);
     await pointer.down(tester.getRect(find.byType(MdGridView)).center);

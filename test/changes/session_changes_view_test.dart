@@ -371,6 +371,32 @@ void main() {
       expect(find.textContaining('Snapshots began'), findsOneWidget);
     });
 
+    testWidgets('that the first snapshots were not taken', (tester) async {
+      helper.summary = sessionJson(const [], more: {'missed': true});
+      await show(tester);
+      expect(find.textContaining('at your message was not'), findsOneWidget);
+      await moved(
+        tester,
+        sessionJson(
+          [
+            stretch(1, to: 2, more: {'missed': true}),
+            stretch(2),
+          ],
+          totals: [
+            stretch(1, more: {'missed': true})..remove('said'),
+          ],
+          more: {'late': true},
+        ),
+      );
+      final missed = find.textContaining('the messages before were not');
+      expect(missed, findsOneWidget);
+      expect(find.textContaining('Snapshots began'), findsNothing);
+      await press(tester, 'part-2');
+      expect(missed, findsNothing);
+      await press(tester, 'part-1');
+      expect(missed, findsOneWidget);
+    });
+
     testWidgets('why there is nothing', (tester) async {
       final none = sessionJson(const [], more: {'record': null});
       helper.summary = none;

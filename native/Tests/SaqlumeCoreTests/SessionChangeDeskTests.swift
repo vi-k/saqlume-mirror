@@ -289,6 +289,84 @@ final class SessionChangeDeskTests: XCTestCase {
             ["one": ["x +1 −0"], "two": ["y +1 −0"], "three": [], "all": ["x +1 −0", "y +1 −0"]])
     }
 
+    /// The session goes back from a copy it took away itself: what it did
+    /// there last was never taken.
+    private func back(from work: String, _ move: SessionMoment.Move) throws {
+        repo.git(["worktree", "remove", "--force", work])
+        copy = repo.project
+        try desk.keep(moment(move), of: session)
+    }
+
+    func testACopyMergedAndTakenAwayBeforeTheTurnEnds() throws {
+        let other = repo.worktree("other")
+        try desk.keep(moment(.message(said: "do", of: nil, packet: nil), session: "claude-two", in: other), of: "claude-two")
+        repo.write("two's\n", "t", in: other)
+        repo.commit("two's", in: other)
+        try desk.keep(moment(.end, session: "claude-two", in: other), of: "claude-two")
+
+        try say("one")
+        let work = repo.worktree("w")
+        try go(to: work)
+        // In the main copy meanwhile: another session's work merged, and
+        // the owner's not committed.
+        repo.git(["merge", "-q", "--ff-only", "other"])
+        repo.write("owner's\n", "o")
+        repo.write("mine\n", "x", in: work)
+        repo.commit("mine", in: work)
+        repo.git(["rebase", "-q", "main"], in: work)
+        repo.git(["merge", "-q", "--ff-only", "w"])
+        try back(from: work, .end)
+        let seen = ["one": ["x +1 −0"], "all": ["x +1 −0"]]
+        XCTAssertEqual(try told("stopped"), seen)
+        XCTAssertEqual(try desk.summary(session, live: nil)?.stretches.map(\.isCut), [false])
+        try say("two")
+        repo.write("more\n", "y")
+        XCTAssertEqual(try told("then"), ["one": ["x +1 −0"], "two": ["y +1 −0"], "all": ["x +1 −0", "y +1 −0"]])
+    }
+
+    func testACopyTakenAwayAfterSomeOfItsWorkWasSeen() throws {
+        for (name, move) in [("w", SessionMoment.Move.end), ("v", .look)] {
+            try say("one \(name)")
+            let work = repo.worktree(name)
+            try go(to: work)
+            repo.write("1\n", name, in: work)
+            try say("two \(name)")
+            repo.write("1\n2\n", name, in: work)
+            repo.commit("mine", in: work)
+            repo.git(["merge", "-q", "--no-ff", "--no-edit", name])
+            try back(from: work, move)
+            let seen = try told(name)
+            XCTAssertEqual(seen["one \(name)"], ["\(name) +1 −0"])
+            XCTAssertEqual(seen["two \(name)"], ["\(name) +1 −0"])
+            XCTAssertTrue(try XCTUnwrap(seen["all"]).contains("\(name) +2 −0"))
+        }
+    }
+
+    func testACopyTakenAwayWithNothingMergedIsSaid() throws {
+        try say("one")
+        let work = repo.worktree("w")
+        try go(to: work)
+        repo.write("mine\n", "x", in: work)
+        repo.commit("mine", in: work)
+        try back(from: work, .end)
+        try say("two")
+        let summary = try XCTUnwrap(desk.summary(session, live: moment(.look)))
+        XCTAssertEqual(summary.stretches.map(\.isCut), [true, false])
+        XCTAssertEqual(summary.totals.map(\.isCut), [true])
+    }
+
+    func testOthersInACopyTakenAwayAreSaid() throws {
+        try say("one")
+        let work = repo.worktree("w")
+        copy = work
+        try desk.keep(moment(.look, shared: true, left: repo.project), of: session)
+        repo.write("mine\n", "x", in: work)
+        repo.commit("mine", in: work)
+        repo.git(["merge", "-q", "--ff-only", "w"])
+        try back(from: work, .end)
+        XCTAssertEqual(try told()["one shared"], ["x +1 −0"])
+    }
+
     func testWorkNotMergedStaysInItsCopy() throws {
         try say("one")
         let work = repo.worktree("w")
@@ -417,6 +495,114 @@ final class SessionChangeDeskTests: XCTestCase {
         try stop()
         try say("three")
         XCTAssertEqual(Set(try told().keys), ["one shared", "two", "three", "all"])
+    }
+
+    /// Nothing changed between the turns, and they are one: others are said
+    /// where they worked, and not in the stretch beside it.
+    func testOthersAreSaidOnlyWhereTheyWorked() throws {
+        try say("one")
+        repo.write("1\n", "x")
+        try stop()
+        try say("two", shared: true)
+        repo.write("1\n2\n", "x")
+        try stop()
+        try say("three")
+        repo.write("1\n2\n3\n", "x")
+        XCTAssertEqual(Set(try told().keys), ["one", "two shared", "three", "all"])
+        // One that came and went in the middle of a turn.
+        try say("four")
+        try desk.keep(SessionMoment(move: .shared, at: repo.now, root: copy), of: session)
+        repo.write("4\n", "x")
+        try say("five")
+        repo.write("5\n", "x")
+        XCTAssertEqual(Set(try told().keys), ["one", "two shared", "three", "four shared", "five", "all"])
+    }
+
+    /// The state a turn ended on goes as the turn goes on, and what it said
+    /// of others does not.
+    func testOthersAreSaidOfATurnThatGoesOn() throws {
+        try say("one")
+        try desk.keep(SessionMoment(move: .shared, at: repo.now, root: copy), of: session)
+        repo.write("1\n", "x")
+        try stop()
+        try begin()
+        XCTAssertEqual(Set(try told().keys), ["one shared", "all"])
+    }
+
+    /// A record of before each state said it: its turn's word is theirs.
+    func testARecordOfBeforeKeepsItsWordOfOthers() throws {
+        try say("one", shared: true)
+        repo.write("1\n", "x")
+        try say("two")
+        var record = try XCTUnwrap(desk.load(session))
+        for place in record.snaps.indices { record.snaps[place].isShared = nil }
+        record.turns[0].isShared = true
+        try desk.store(session).save(record)
+        repo.write("1\n2\n", "x")
+        XCTAssertEqual(Set(try told().keys), ["one shared", "two shared", "all"])
+        try say("three")
+        repo.write("1\n2\n3\n", "x")
+        XCTAssertEqual(Set(try told().keys), ["one shared", "two shared", "three", "all"])
+    }
+
+    // MARK: What cannot be told
+
+    private func sayUnseen(_ words: String, tasks: [Int] = []) throws {
+        repo.now += 60
+        try desk.keep(
+            SessionMoment(
+                move: .message(said: words, of: nil, packet: nil), at: repo.now, root: copy, failed: "too long",
+                tasks: tasks),
+            of: session)
+    }
+
+    func testAFirstStateNotTakenIsSaid() throws {
+        try sayUnseen("one")
+        repo.write("1\n", "x")
+        var summary = try XCTUnwrap(desk.summary(session, live: nil))
+        XCTAssertTrue(summary.isMissed)
+        XCTAssertEqual(summary.stretches, [])
+
+        try say("two")
+        repo.write("1\n2\n", "x")
+        try say("three")
+        summary = try XCTUnwrap(desk.summary(session, live: moment(.look)))
+        XCTAssertFalse(summary.isMissed)
+        XCTAssertEqual(summary.stretches.map(\.from.said), ["two", "three"])
+        XCTAssertEqual(summary.stretches.map(\.isMissed), [true, false])
+        XCTAssertEqual(summary.stretches.map(\.isJoined), [false, false])
+        XCTAssertEqual(summary.totals.map(\.isMissed), [true])
+    }
+
+    func testAFirstStateNotTakenWithinATaskIsSaid() throws {
+        try sayUnseen("one", tasks: [7])
+        repo.write("1\n", "x")
+        XCTAssertTrue(try XCTUnwrap(desk.summary(session, live: nil)).isMissed)
+
+        try say("two", tasks: [7])
+        repo.write("1\n2\n", "x")
+        // Within the task the owner's words part nothing, taken or not.
+        try sayUnseen("three", tasks: [7])
+        let summary = try XCTUnwrap(desk.summary(session, live: moment(.look, tasks: [7])))
+        XCTAssertFalse(summary.isMissed)
+        XCTAssertEqual(summary.stretches.map(\.from.tasks), [[7]])
+        XCTAssertEqual(summary.stretches.map(\.isMissed), [true])
+        XCTAssertEqual(summary.stretches.map(\.isJoined), [false])
+        XCTAssertEqual(summary.totals.map(\.isMissed), [true])
+    }
+
+    func testNothingWaitsToBeCommittedInACopyGone() throws {
+        let work = repo.worktree("w")
+        copy = work
+        try say("one")
+        repo.write("1\n", "x", in: work)
+        try stop()
+        XCTAssertEqual(try desk.summary(session, live: nil)?.uncommitted?.files, 1)
+        repo.git(["worktree", "remove", "--force", work])
+        let summary = try XCTUnwrap(desk.summary(session, live: nil))
+        XCTAssertNil(summary.uncommitted)
+        XCTAssertEqual(summary.stretches.map(\.count.files), [1])
+        XCTAssertNil(try desk.kept(session)?.uncommitted)
     }
 
     // MARK: Later is the same as at once

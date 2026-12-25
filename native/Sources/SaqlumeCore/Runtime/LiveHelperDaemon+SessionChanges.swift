@@ -123,6 +123,9 @@ extension LiveHelperDaemon {
         var work =
             sessionChanges.sessions[key]
             ?? SessionWork(vendor: event.vendor, id: event.sessionID.lowercased(), since: dependencies.clock())
+        // A reviewer or a judge the helper itself runs: the brief is no word
+        // of the owner's, and the clone goes with the run.
+        if event.cwd?.hasPrefix(Self.reviewRuns(baseDirectory: baseDirectory) + "/") == true { work.isAnothers = true }
         let word = work.turns.take(event, isScheduled: isScheduled)
         sessionChanges.sessions[key] = work
         guard let word, work.isAnothers != true else { return nil }
@@ -366,21 +369,21 @@ extension LiveHelperDaemon {
             sessionChanges.copies[other]?.remove(key)
         }
         var isShared = false
-        if let place = taken.place {
+        if let place = taken.place, word != .look || work.turns.isOpen {
+            let others = (sessionChanges.copies[place.root] ?? []).subtracting([key])
+            isShared = !others.isEmpty
             if word == .end {
                 sessionChanges.copies[place.root]?.remove(key)
-            } else if word != .look || work.turns.isOpen {
-                let others = (sessionChanges.copies[place.root] ?? []).subtracting([key])
+            } else {
                 sessionChanges.copies[place.root, default: []].insert(key)
-                isShared = !others.isEmpty
                 for other in others {
                     let moment = SessionMoment(move: .shared, at: taken.at, root: place.root)
                     _ = inChangesTurn(of: place.tracker) {
                         try SessionChangeDesk(base: base, project: place.project).keep(moment, of: other)
                     }
                 }
-                if !isShared, word != .look { isShared = await hasUnheardAgents(in: place.root, besides: work.holder) }
             }
+            if !isShared { isShared = await hasUnheardAgents(in: place.root, besides: work.holder) }
         }
 
         let held: [Int]
@@ -435,7 +438,8 @@ extension LiveHelperDaemon {
         }
     }
 
-    /// Tells the window session [key] has a boundary more.
+    /// Tells the window session [key] has a boundary more, or is in another
+    /// copy.
     private func noteSessionChanges(of key: String, _ record: SessionChangeRecord) async {
         sessionChanges.marks[key] = max((sessionChanges.marks[key] ?? 0) + 1, record.boundaries.count)
         await publishSessionChanges()
@@ -631,6 +635,8 @@ extension LiveHelperDaemon {
             if one.from.isContinued { fields["continued"] = .bool(true) }
             if one.isShared { fields["shared"] = .bool(true) }
             if one.isJoined { fields["joined"] = .bool(true) }
+            if one.isMissed { fields["missed"] = .bool(true) }
+            if one.isCut { fields["cut"] = .bool(true) }
             if one.isLost { fields["lost"] = .bool(true) }
             return .object(fields)
         }
@@ -639,7 +645,7 @@ extension LiveHelperDaemon {
             "stretches": .array(summary.stretches.map { stretch($0, hasWords: true) }),
             "totals": .array(summary.totals.map { stretch($0, hasWords: false) }),
             "uncommitted": summary.uncommitted.map { .object(count($0)) } ?? .null,
-            "late": .bool(summary.isLate), "code": .bool(true),
+            "late": .bool(summary.isLate), "missed": .bool(summary.isMissed), "code": .bool(true),
             "repository": .string(summary.repository), "objects": .string(summary.objects),
             "alternates": .string(summary.alternates),
             "copy": summary.root.isEmpty ? .null : .string(summary.root),

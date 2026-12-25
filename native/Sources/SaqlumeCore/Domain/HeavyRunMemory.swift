@@ -14,7 +14,8 @@ import Foundation
 /// command of the same project, in any of its worktrees, and all that is
 /// kept of it (task 463).
 struct HeavyRunFingerprint: Codable, Equatable, Hashable, Sendable {
-    /// Of the project, the folder inside its working copy and the words.
+    /// Of the project, the folder inside its working copy, the words, and
+    /// for a script where it lies.
     let run: String
     /// Of the words alone: what the helper finds the command of a process
     /// by, whose folder may have changed since.
@@ -29,10 +30,19 @@ struct HeavyRunFingerprint: Codable, Equatable, Hashable, Sendable {
     /// the folder's links and its `.git`.
     init?(_ run: HeavyRun) {
         guard run.identifiable, let directory = run.directory, let real = Self.real(directory) else { return nil }
-        let place = GitProject.place(of: real)
-        self.init(
-            run: Self.digest([Self.real(place.project) ?? place.project, place.inside] + run.words),
-            words: Self.words(of: run))
+        var parts = Self.place(of: real) + run.words
+        if let program = run.program {
+            let path = program.hasPrefix("/") ? program : real + "/" + program
+            let folder = path.parentPath
+            parts += Self.place(of: Self.real(folder) ?? folder)
+        }
+        self.init(run: Self.digest(parts), words: Self.words(of: run))
+    }
+
+    /// The project of [folder] and the folder inside its working copy.
+    private static func place(of folder: String) -> [String] {
+        let place = GitProject.place(of: folder)
+        return [real(place.project) ?? place.project, place.inside]
     }
 
     static func words(of run: HeavyRun) -> String { digest(run.words) }

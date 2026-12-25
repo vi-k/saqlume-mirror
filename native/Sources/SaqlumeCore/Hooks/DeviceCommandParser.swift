@@ -250,7 +250,25 @@ enum DeviceCommandParser {
         "stdbuf": Wrapper(["-e", "-i", "-o", "--error", "--input", "--output"]),
         "gstdbuf": Wrapper(["-e", "-i", "-o", "--error", "--input", "--output"]),
         "arch": Wrapper(["-arch", "-d", "-e"]),
+        // The queue of heavy runs sends a command that touches a phone here
+        // itself: its refusal says to repeat it under `saqlume-run`.
+        LoadRunWatch.wrapperName: Wrapper([
+            "--label", "--class", "--owner", "--ready", "--notes", "--log", "--command",
+        ]),
     ]
+
+    /// Whether `word` runs `saqlume-run`: by its name, or by the variable
+    /// its sessions are given for it.
+    static func isRunWrapper(_ word: String) -> Bool {
+        basename(word) == LoadRunWatch.wrapperName || word == "$SAQLUME_RUN_BIN" || word == "${SAQLUME_RUN_BIN}"
+            || word.hasPrefix("${SAQLUME_RUN_BIN:")
+    }
+
+    /// The name `word` stands under in ``wrappers``.
+    private static func wrapperName(_ word: String) -> String {
+        isRunWrapper(word) ? LoadRunWatch.wrapperName : basename(word)
+    }
+
     /// Shell words that stand before a command in a loop, a condition or a
     /// group.
     static let keywords: Set<String> = ["if", "then", "elif", "else", "while", "until", "do", "!", "{"]
@@ -271,7 +289,7 @@ enum DeviceCommandParser {
     /// `VAR=value`.
     static func reads(_ word: String) -> Bool {
         let name = basename(word)
-        return tools.contains(name) || wrappers[name] != nil || shells.contains(name) || word == "eval"
+        return tools.contains(name) || wrappers[wrapperName(word)] != nil || shells.contains(name) || word == "eval"
             || assignmentSplit(word) != nil
     }
     /// Their long options that take a value; `-o` and `-O`, alone or in a
@@ -620,6 +638,11 @@ enum DeviceCommandParser {
         let script: String?
         /// What an `xargs` before it adds to its words from its input.
         var feed: Feed?
+        /// Whether it runs under `saqlume-run`, with a place of its own.
+        var queued = false
+        /// The folders its wrappers go to before they run it (`env -C`,
+        /// `sudo -D`), in order, as written.
+        var folders: [String] = []
     }
 
     /// The words `xargs` reads from its input and adds to its command's:
@@ -635,10 +658,53 @@ enum DeviceCommandParser {
     /// and `fvm flavor` become the `flutter` they run; `watch` and `env -S`
     /// hand on a command line, as a shell's `-c` does.
     static func segments(_ command: String) -> [Segment] {
-        pieces(stripHeredocs(command)).compactMap { part, inString in
+        pieces(withoutRunLabels(stripHeredocs(command))).compactMap { part, inString in
             let segment = segment(part, inString: inString)
             return segment.words.isEmpty ? nil : segment
         }
+    }
+
+    /// `command` with each `--label` of `saqlume-run` made a plain word. A
+    /// label is free text, and ``pieces(_:)`` cuts inside quotes too: the `&`
+    /// of `--label "build & test"` parted the command from its wrapper. One
+    /// with a substitution is left, for that runs a command.
+    private static func withoutRunLabels(_ command: String) -> String {
+        guard command.contains(LoadRunWatch.wrapperName) || command.contains("SAQLUME_RUN_BIN") else { return command }
+        var out = ""
+        var rest = Substring(command)
+        while let option = rest.range(of: "--label") {
+            out += rest[..<option.upperBound]
+            rest = rest[option.upperBound...]
+            let blank = rest.prefix { $0 == " " || $0 == "\t" }
+            guard !blank.isEmpty else { continue }
+            let label = labelWord(rest.dropFirst(blank.count))
+            guard !label.isEmpty, !label.contains("`"), !label.contains("$(") else { continue }
+            out += blank + "label"
+            rest = rest[label.endIndex...]
+        }
+        return out + rest
+    }
+
+    /// The word `text` starts with, its quotes and escapes in it; empty when
+    /// a quote in it does not end.
+    private static func labelWord(_ text: Substring) -> Substring {
+        var quote: Character?
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            if character == "\\", quote != "'" {
+                index = text.index(after: index)
+                guard index < text.endIndex else { break }
+            } else if let open = quote {
+                if character == open { quote = nil }
+            } else if character == "'" || character == "\"" {
+                quote = character
+            } else if character.isWhitespace || ";&|()".contains(character) {
+                break
+            }
+            index = text.index(after: index)
+        }
+        return quote == nil ? text[..<index] : text.prefix(0)
     }
 
     /// One piece of a line as a simple command; no words for one that only
@@ -650,10 +716,12 @@ enum DeviceCommandParser {
         var prefix: [String: String] = [:]
         var script: String?
         var feed: Feed?
+        var queued = false
+        var folders: [String] = []
         var index = 0
         reading: while index < words.count {
             let word = words[index]
-            let name = basename(word)
+            let name = wrapperName(word)
             if let equals = assignmentSplit(word) {
                 prefix[String(word[..<equals])] = String(word[word.index(after: equals)...])
                 index += 1
@@ -666,6 +734,7 @@ enum DeviceCommandParser {
                 script = watchScript(own: words[(index + 1)..<end], command: words[end...])
                 break reading
             } else if name == "env", let split = envSplit(words, from: index + 1) {
+                folder(of: name, own: words[(index + 1)..<split.end]).map { folders.append($0) }
                 script = ([split.string] + words[split.end...].map(quotedWord)).joined(separator: " ")
                 break reading
             } else if let wrapper = wrappers[name] {
@@ -673,6 +742,8 @@ enum DeviceCommandParser {
                 if name == "xargs" {
                     feed = Feed(replace: replaceStrings(Array(words[(index + 1)..<end])) + (feed?.replace ?? []))
                 }
+                if name == LoadRunWatch.wrapperName { queued = true }
+                folder(of: name, own: words[(index + 1)..<end]).map { folders.append($0) }
                 index = end
             } else {
                 break
@@ -685,7 +756,36 @@ enum DeviceCommandParser {
         } else if script == nil, let tool = words.first, shells.contains(basename(tool)) {
             script = shellScript(words, whole: quoted != nil)
         }
-        return Segment(words: words, prefix: prefix, inString: inString, script: script, feed: feed)
+        return Segment(
+            words: words, prefix: prefix, inString: inString, script: script, feed: feed, queued: queued,
+            folders: folders)
+    }
+
+    /// The folder `env` or `sudo` goes to before it runs its command, among
+    /// its `own` words: `-C dir`, `-Cdir`, `--chdir=dir` or `--chdir dir`,
+    /// `-D` for `sudo`. The letters are read as getopt reads them.
+    private static func folder(of name: String, own: ArraySlice<String>) -> String? {
+        guard let letter: Character = ["env": "C", "sudo": "D"][name], let wrapper = wrappers[name] else { return nil }
+        var found: String?
+        var index = own.startIndex
+        while index < own.endIndex, own[index] != "--" {
+            let word = own[index]
+            index += 1
+            let next = index < own.endIndex ? own[index] : nil
+            if word == "--chdir" {
+                found = next
+                index += 1
+            } else if word.hasPrefix("--chdir=") {
+                found = String(word.dropFirst("--chdir=".count))
+            } else if word.hasPrefix("--") {
+                index += wrapper.optionsWithValue.contains(word) ? 1 : 0
+            } else if let at = word.dropFirst().firstIndex(where: { wrapper.optionsWithValue.contains("-\($0)") }) {
+                let rest = word[word.index(after: at)...]
+                if word[at] == letter { found = rest.isEmpty ? next : String(rest) }
+                index += rest.isEmpty ? 1 : 0
+            }
+        }
+        return found
     }
 
     /// The index of the word fvm runs, its options starting at `start`.
@@ -1009,7 +1109,7 @@ enum DeviceCommandParser {
     /// The words of a `flutter` command split at its verb: the global
     /// options before it, each with the value after one of
     /// ``flutterGlobalOptionsWithValue``, and the verb with what follows.
-    private static func afterFlutterOptions(_ words: [String]) -> (global: [String], command: [String]) {
+    static func afterFlutterOptions(_ words: [String]) -> (global: [String], command: [String]) {
         var index = 0
         while index < words.count, words[index].hasPrefix("-") {
             index += flutterGlobalOptionsWithValue.contains(words[index]) ? 2 : 1

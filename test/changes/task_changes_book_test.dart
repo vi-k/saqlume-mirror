@@ -489,12 +489,14 @@ void main() {
       shared: true,
       bare: false,
       joined: false,
+      missed: false,
       cut: false,
     ));
     expect(changes.notesOf(const ChangesWhole()), (
       shared: false,
       bare: false,
       joined: false,
+      missed: false,
       cut: true,
     ));
     expect(changes.notesOf(const ChangesStretches(3, 3)).cut, isFalse);

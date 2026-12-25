@@ -290,14 +290,17 @@ extension LiveHelperDaemon {
     }
 
     /// The comments at [places] that wait for an answer, each with the name
-    /// of its changes. The session has read their packets then.
+    /// of its changes, and what the owner said of their packets as a whole.
+    /// The session has read the packets then.
     private func openSessionComments(_ places: [SessionCommentPlace], _ holder: LeaseHolder) async throws
         -> HelperRouteResponse
     {
         var room = TrackerLineComments.longestEntry
         var said: [JSONValue] = []
+        var packets: [JSONValue] = []
         var left = 0
         for place in places {
+            var toldPackets: Set<Int> = []
             let comments = try sessionChanges.comments.read(place)
             let due = comments.due()
             for comment in due {
@@ -307,13 +310,26 @@ extension LiveHelperDaemon {
                     "lines": .string(comment.place.linesSaid), "words": .string(comment.words()),
                 ]
                 if !comment.place.code.isEmpty { fields["code"] = .array(comment.place.code.map(JSONValue.string)) }
-                let size = (try? JSONEncoder().encode(JSONValue.object(fields)).count) ?? 0
+                // A packet goes with the first comment of it, or waits with it.
+                let theirs = comments.packets.filter { packet in
+                    !packet.words.isEmpty && !toldPackets.contains(packet.number)
+                        && comment.thread.contains { $0.answer == nil && $0.packet == packet.number }
+                }
+                let whole = theirs.map { packet in
+                    JSONValue.object([
+                        "changes": .string(place.record), "packet": .number(Double(packet.number)),
+                        "words": .string(packet.words),
+                    ])
+                }
+                let size = (try? JSONEncoder().encode(JSONValue.array(whole + [.object(fields)])).count) ?? 0
                 guard left == 0, said.isEmpty || size <= room else {
                     left += 1
                     continue
                 }
                 room -= size
                 said.append(.object(fields))
+                packets += whole
+                toldPackets.formUnion(theirs.map(\.number))
             }
             if !due.isEmpty { owesTheFeed(.comments(place.record), holder: holder) }
             for waiting in sessionChanges.waiting.values where waiting.place == place {
@@ -323,6 +339,7 @@ extension LiveHelperDaemon {
             }
         }
         var payload: [String: JSONValue] = ["comments": .array(said)]
+        if !packets.isEmpty { payload["packets"] = .array(packets) }
         if left > 0 { payload["more"] = .number(Double(left)) }
         return HelperRouteResponse(type: "session_open_comments", payload: payload)
     }

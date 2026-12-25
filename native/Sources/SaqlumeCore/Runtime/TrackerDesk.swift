@@ -1526,188 +1526,188 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     var routeFailureMessage: String {
         switch self {
         case .noTracker:
-            "This project has no tracker: its .tracker folder is missing."
+            return "This project has no tracker: its .tracker folder is missing."
         case .alreadyExists:
-            "This project already has a .tracker folder."
+            return "This project already has a .tracker folder."
         case let .noSuchItem(number):
-            "The tracker has no task or epic \(number)."
+            return "The tracker has no task or epic \(number)."
         case let .isAnEpic(number):
-            "Item \(number) is an epic, not a task. Ask for it with `epic` instead of `task`."
+            return "Item \(number) is an epic, not a task. Ask for it with `epic` instead of `task`."
         case let .headerBroken(number):
-            "The header of item \(number) cannot be read, so saqlume leaves the file alone. "
+            return "The header of item \(number) cannot be read, so saqlume leaves the file alone. "
                 + "Fix the lines between the --- marks; comments still go through."
         case let .routineHeaderBroken(key):
-            "The header of routine @\(key) cannot be read, so saqlume leaves the file alone. "
+            return "The header of routine @\(key) cannot be read, so saqlume leaves the file alone. "
                 + "Fix the lines between the --- marks; comments still go through."
         case let .notAnEpic(number):
-            "Item \(number) is a task, not an epic."
+            return "Item \(number) is a task, not an epic."
         case let .routineOwnerOnly(key):
-            "Routine @\(key) is the owner's: only they change it. A session writes in its feed "
+            return "Routine @\(key) is the owner's: only they change it. A session writes in its feed "
                 + "and its files; one running it takes the run with take_task and ends it with finish_run."
         case let .notRoutine(key):
-            "No live routine is @\(key)."
+            return "No live routine is @\(key)."
         case let .routineBadKey(text):
-            "\(text.isEmpty ? "An empty key" : "@" + text) is no routine key: lowercase Latin letters and digits "
+            return "\(text.isEmpty ? "An empty key" : "@" + text) is no routine key: lowercase Latin letters and digits "
                 + "in words joined by single dashes, starting with a letter, \(RoutineKey.shortest) to "
                 + "\(RoutineKey.longest) characters, as in check-mail."
         case let .routineKeyReserved(text):
-            "@\(text) is written in another sense after @; give the routine another key."
+            return "@\(text) is written in another sense after @; give the routine another key."
         case let .routineKeyTaken(key):
-            "Routine @\(key) is there already, live or closed, or its tasks are: a key is given once. Give another."
+            return "Routine @\(key) is there already, live or closed, or its tasks are: a key is given once. Give another."
         case let .routineByKey(key?):
-            "Routines go by key, not by number: the run you hold is of @\(key); call it with "
+            return "Routines go by key, not by number: the run you hold is of @\(key); call it with "
                 + "routine: \"\(key)\"."
         case .routineByKey(nil):
-            "This tool takes routine: \"<key>\": routines go by key, not by number. describe_tracker "
+            return "This tool takes routine: \"<key>\": routines go by key, not by number. describe_tracker "
                 + "lists them under routines."
         case .badRoutine("routine_key_needed"):
-            "A routine goes by its key: give schedule.key, 2 to 40 lowercase letters, digits and dashes, "
+            return "A routine goes by its key: give schedule.key, 2 to 40 lowercase letters, digits and dashes, "
                 + "beginning with a letter (task 426)."
         case .badRoutine("routine_schedule_alone"):
-            "A routine goes in on its own: in this project, outside the epics, open, with no type, "
+            return "A routine goes in on its own: in this project, outside the epics, open, with no type, "
                 + "tags or routine. Leave those out with schedule."
         case .badRoutine("routine_script_needs_command"):
-            "A script is run by a command: give it with the command or command_then_agent runner."
+            return "A script is run by a command: give it with the command or command_then_agent runner."
         case .badRoutine("routine_script_too_long"):
-            "The script is longer than \(RoutineFormat.scriptLimit / 1024) KB."
+            return "The script is longer than \(RoutineFormat.scriptLimit / 1024) KB."
         case .badRoutine("routine_rule_bad_month_day"):
-            "The day of the month is one whole number from 1 to 31, as in at 09:00 monthly 15. In a month without "
+            return "The day of the month is one whole number from 1 to 31, as in at 09:00 monthly 15. In a month without "
                 + "that day it runs on the month's last one; two days of a month are two routines."
         case let .badRoutine(code):
-            "The routine does not take that (\(code))."
+            return "The routine does not take that (\(code))."
         case let .routineEditEmpty(key):
-            "The edit changes nothing of routine @\(key): give a title, text, settings or a script "
+            return "The edit changes nothing of routine @\(key): give a title, text, settings or a script "
                 + "that differ from what it has."
         case let .routineEditStale(key, nil):
-            "Routine @\(key) changed after you read it: read it again with describe_tracker, write "
+            return "Routine @\(key) changed after you read it: read it again with describe_tracker, write "
                 + "your edit over it as it is now and give its base."
         case let .routineEditStale(key, edit?):
-            "Routine @\(key) changed after edit \(edit) was written: it can only be rejected. "
+            return "Routine @\(key) changed after edit \(edit) was written: it can only be rejected. "
                 + "A session may propose it again over the task as it is now."
         case let .routineEditNeedsAllow(key, edit):
-            "Edit \(edit) of routine @\(key) changes what a run executes: it is accepted by Allow "
+            return "Edit \(edit) of routine @\(key) changes what a run executes: it is accepted by Allow "
                 + "in the task's tab, which shows the command and the script."
         case let .routineEditNeedsPress(key, edit):
-            "Edit \(edit) of routine @\(key) changes the runner, the command or the script: only the "
+            return "Edit \(edit) of routine @\(key) changes the runner, the command or the script: only the "
                 + "owner's Allow in the task's tab accepts it, not their words. A rejection on their words goes."
         case let .editWord(key, edit):
-            "The owner said no such words after edit \(edit) of routine @\(key) was written: quote in "
+            return "The owner said no such words after edit \(edit) of routine @\(key) was written: quote in "
                 + "quote what they wrote in its feed or typed into your console since, as they wrote it."
         case let .routineClosed(key):
-            "Routine @\(key) is closed."
+            return "Routine @\(key) is closed."
         case let .routineNotOpen(key):
-            "Routine @\(key) is not open: it is paused, stopped or closed."
+            return "Routine @\(key) is not open: it is paused, stopped or closed."
         case let .routineRunning(key):
-            "A run of routine @\(key) is going on already."
+            return "A run of routine @\(key) is going on already."
         case let .routineNotRunning(key):
-            "No run of routine @\(key) waits for that now."
+            return "No run of routine @\(key) waits for that now."
         case let .badStatus(number):
-            "Item \(number) is an epic: the owner sets it done or open, and a session leads it "
+            return "Item \(number) is an epic: the owner sets it done or open, and a session leads it "
                 + "(working), lets it go (open), hands it over at a gate (review) or, as its lead, closes it "
                 + "on the owner's verdict on its last stage (done)."
         case let .deferredStatus(number):
-            "Task \(number) is deferred: it goes back into the plan (open) or closes (done or dropped), "
+            return "Task \(number) is deferred: it goes back into the plan (open) or closes (done or dropped), "
                 + "nothing else."
         case let .badType(number, key, offered):
-            Self.badTypeMessage(number, key: key, offered: offered)
+            return Self.badTypeMessage(number, key: key, offered: offered)
         case let .typeUnknown(number, key?, why):
-            "Task \(number) is of type \(key), and no stages go with it here: \(Self.clause(why)). "
+            return "Task \(number) is of type \(key), and no stages go with it here: \(Self.clause(why)). "
                 + "Change its type with set_type, or bring the type's file back."
         case let .typeUnknown(number, nil, why):
-            "Task \(number) has no type, and the project has no type that applies: \(Self.clause(why)). "
+            return "Task \(number) has no type, and the project has no type that applies: \(Self.clause(why)). "
                 + "Fix the list types of the task heading in .tracker/workflow.md or the type's file in "
                 + ".tracker/types."
         case let .badField(number, key, declared):
-            "The type of \(Self.task(number)) has no field \(key): "
+            return "The type of \(Self.task(number)) has no field \(key): "
                 + (declared.isEmpty
                     ? "it declares none."
                     : "its fields are \(declared.joined(separator: ", ")), as types[].fields of "
                         + "describe_tracker names them.")
                 + " Nothing was written."
         case let .badFieldValue(number, key, kind, options, why):
-            "The value of field \(key) of \(Self.task(number)) is \(why.message): "
+            return "The value of field \(key) of \(Self.task(number)) is \(why.message): "
                 + Self.fieldWants(kind, options: options) + " Nothing was written."
         case let .fieldChanged(number, now):
-            "The fields of task \(number) have changed since they were read: now \(Self.fieldsSaid(now)). "
+            return "The fields of task \(number) have changed since they were read: now \(Self.fieldsSaid(now)). "
                 + "Nothing was written: repeat the edit over these values, with them as expected."
         case let .fieldOwnerOnly(number, name):
-            "The field \"\(name)\" of \(Self.task(number)) is the owner's to set: ask the owner to set it. "
+            return "The field \"\(name)\" of \(Self.task(number)) is the owner's to set: ask the owner to set it. "
                 + "Nothing was written."
         case let .noType(why):
-            "No type of the project's applies, so no task is added: \(Self.clause(why)). Fix the list types "
+            return "No type of the project's applies, so no task is added: \(Self.clause(why)). Fix the list types "
                 + "of the task heading in .tracker/workflow.md or the type's file in .tracker/types."
         case let .typeExists(key):
-            "The project has a type \(key) already, and its key is made of the name. Give the new type "
+            return "The project has a type \(key) already, and its key is made of the name. Give the new type "
                 + "another name, or open the type's file."
         case let .badTypeName(why):
-            "\(Self.clause(why)). A type's key is made of its name: Latin letters, Cyrillic, digits and "
+            return "\(Self.clause(why)). A type's key is made of its name: Latin letters, Cyrillic, digits and "
                 + "dashes, up to \(TrackerTypeKey.longest) characters, and not none."
         case let .badIcon(why):
-            "\(Self.clause(why)). Nothing was written: pick an SVG, or a PNG with transparency, of up to "
+            return "\(Self.clause(why)). Nothing was written: pick an SVG, or a PNG with transparency, of up to "
                 + "\(TrackerTypeIcon.largest) bytes."
         case let .busy(number):
-            "saqlume is writing into the folder of item \(number). Try again in a moment."
+            return "saqlume is writing into the folder of item \(number). Try again in a moment."
         case let .duplicate(number):
-            "Two folders in .tracker carry the number \(number), and saqlume will not choose "
+            return "Two folders in .tracker carry the number \(number), and saqlume will not choose "
                 + "between them. Rename one of them by hand to a free number, then try again."
         case .notAnImage:
-            "Only png, jpg, jpeg, gif, heic and tiff files can go into a comment as images."
+            return "Only png, jpg, jpeg, gif, heic and tiff files can go into a comment as images."
         case .imageTooLarge:
-            "An image in a comment can be at most 20 MB."
+            return "An image in a comment can be at most 20 MB."
         case let .writeFailed(reason):
-            "saqlume could not change the tracker folder: \(reason)."
+            return "saqlume could not change the tracker folder: \(reason)."
         case .noGit:
-            "git is not installed: install the Xcode Command Line Tools "
+            return "git is not installed: install the Xcode Command Line Tools "
                 + "(xcode-select --install) or git from Homebrew."
         case let .entryChanged(number):
-            "The feed of item \(number) changed meanwhile, and the entry is not where it was. "
+            return "The feed of item \(number) changed meanwhile, and the entry is not where it was. "
                 + "Read the item again, then delete it."
         case let .fileShown(name):
-            "\(name) is a picture of the request or of a comment: take it out of there."
+            return "\(name) is a picture of the request or of a comment: take it out of there."
         case let .taken(number):
-            "Another live session works on task \(number). Leave it to that session, "
+            return "Another live session works on task \(number). Leave it to that session, "
                 + "or ask the owner to set it open."
         case let .closed(number):
-            "Task \(number) was closed by the owner (done or dropped). "
+            return "Task \(number) was closed by the owner (done or dropped). "
                 + "Ask the owner to reopen it before you take it or change its status."
         case let .deferred(number):
-            "Task \(number) is deferred: the owner puts it back in the plan, or you do on their order: "
+            return "Task \(number) is deferred: the owner puts it back in the plan, or you do on their order: "
                 + "set_task with status open and quote, their line that names #\(number) and says to put "
                 + "it back (\"#\(number) back into the plan\"), said to you since it was deferred."
         case let .notDeferred(number, status):
-            "Task \(number) is not deferred: it is \(status.rawValue). Nothing to put back into the plan."
+            return "Task \(number) is not deferred: it is \(status.rawValue). Nothing to put back into the plan."
         case let .undeferWord(number, why):
-            "Task \(number) stays deferred: \(why) It goes back into the plan on the owner's order to you "
+            return "Task \(number) stays deferred: \(why) It goes back into the plan on the owner's order to you "
                 + "since it was deferred: quote in quote their line that names #\(number) and says to put it "
                 + "back (\"#\(number) back into the plan\", \"#\(number) верни в план\"), as they wrote it. "
                 + "Without one, ask them, or they put it back with Into the plan in the window."
         case let .waiting(number, waits):
-            "Task \(number) waits on \(Self.numbers(waits)): it opens again by itself once "
+            return "Task \(number) waits on \(Self.numbers(waits)): it opens again by itself once "
                 + "\(waits.count == 1 ? "that task closes" : "they all close"), or when the owner "
                 + "lifts the wait. Leave it until then."
         case let .badWait(number, reason):
-            "Task \(number) cannot wait on that: \(reason). Name tasks of this tracker that are "
+            return "Task \(number) cannot wait on that: \(reason). Name tasks of this tracker that are "
                 + "not closed, other than the task itself."
         case let .waitCycle(number, other):
-            "Task \(number) cannot wait on #\(other): #\(other) waits on task \(number) already, "
+            return "Task \(number) cannot wait on #\(other): #\(other) waits on task \(number) already, "
                 + "directly or through other tasks, and neither would ever open."
         case let .waitingStatus(number):
-            "Task \(number) waits on other tasks: the owner lifts the wait (open), defers it or "
+            return "Task \(number) waits on other tasks: the owner lifts the wait (open), defers it or "
                 + "closes it (done or dropped), nothing else."
         case let .afterElsewhere(after, epic):
-            "Task \(after) is not "
+            return "Task \(after) is not "
                 + (epic.map { "among the tasks of epic \($0)" } ?? "among the tasks outside the epics")
                 + ", where the task goes: name one of those as after, or leave after out to put it last."
         case let .epicClosed(number):
-            "Epic \(number) is closed: a task goes into an open epic. Ask the owner to reopen it, "
+            return "Epic \(number) is closed: a task goes into an open epic. Ask the owner to reopen it, "
                 + "or choose another."
         case let .ownerOnlyStatus(number):
-            "Only the owner sets done, dropped or returned on task \(number). "
+            return "Only the owner sets done, dropped or returned on task \(number). "
                 + "Set review when the work is ready, and the owner decides: their words "
                 + "since then close it when they name #\(number), or name no task while it is "
                 + "your only one on review."
         case let .noAccept(number, key, phrase, kind, near):
-            (key.map { "\(Self.noun(kind)) \(number) waits at the gate \($0)" }
+            return (key.map { "\(Self.noun(kind)) \(number) waits at the gate \($0)" }
                 ?? "\(Self.noun(kind)) \(number) waits on its last stage")
                 + ", and the owner's last words for it since it was handed over do not accept "
                 + (key == nil ? "the task" : "the stage")
@@ -1724,13 +1724,13 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .stageLimit(number, key, reason, counted, allowed, accepted, acceptPhrase, fix):
             switch reason {
             case .rounds where accepted != nil:
-                "Stage \(key) of task \(number) has had \(counted ?? 0) of its \(allowed ?? 0) rounds, and the "
+                return "Stage \(key) of task \(number) has had \(counted ?? 0) of its \(allowed ?? 0) rounds, and the "
                     + "owner accepted stage \(accepted ?? "") already: only their word to go on past the limit is "
                     + "missing. Start nothing new and wait for it: Continue in the window, or one of "
                     + "\(Self.continueWords) last on a line of their words in the task's feed, after which "
                     + "set_stage goes on. Do not ask them to accept the stage again."
             case .rounds:
-                "Stage \(key) of task \(number) has had \(counted ?? 0) of its \(allowed ?? 0) rounds: "
+                return "Stage \(key) of task \(number) has had \(counted ?? 0) of its \(allowed ?? 0) rounds: "
                     + "the task waits for the owner, who was called. "
                     + (Self.ownersOptions(number, key, fix)
                         ?? "Start nothing new and wait for their word: Continue in the window, or one of "
@@ -1739,13 +1739,13 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             case .time where accepted != nil:
                 // The step from an accepted gate onto a stage whose time ran
                 // out (the first review of task 231, finding 11).
-                "The time of stage \(key) of task \(number) ran out, and the owner accepted stage "
+                return "The time of stage \(key) of task \(number) ran out, and the owner accepted stage "
                     + "\(accepted ?? "") already: only their word to go on onto stage \(key) is missing. "
                     + "Start nothing new and wait for it: Continue in the window, or one of "
                     + "\(Self.continueWords) last on a line of their words in the task's feed, after which "
                     + "set_stage goes on. Do not ask them to accept the stage again."
             case .time:
-                "The time of stage \(key) of task \(number) ran out, and the owner decides whether to "
+                return "The time of stage \(key) of task \(number) ran out, and the owner decides whether to "
                     + "stop or go on. Finish what runs, interrupt and reset nothing, and start no new "
                     + (fix == nil
                         ? "round; finishing the stage and going on to the next is open."
@@ -1758,148 +1758,148 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                     + (acceptPhrase.map { " At this gate their acceptance, Accept stage or «\($0)», lets the "
                         + "task go on to the next stage." } ?? "")
             case .stuck where acceptPhrase != nil:
-                "Task \(number) waits for the owner at the gate \(key): you called them. Wait for their "
+                return "Task \(number) waits for the owner at the gate \(key): you called them. Wait for their "
                     + "word: their acceptance of the stage, Accept stage in the window or «\(acceptPhrase ?? "")», "
                     + "answers the call too, and set_stage goes on to the next stage; Continue, or one of "
                     + "\(Self.continueWords) last on a line of their words, lets you go on working at the gate."
             case .stuck:
-                "Task \(number) waits for the owner on stage \(key): you called them. Wait for their "
+                return "Task \(number) waits for the owner on stage \(key): you called them. Wait for their "
                     + "word: Continue in the window, or one of \(Self.continueWords) last on a line of their "
                     + "words in the task's feed, after which set_stage goes on."
             }
         case let .reviewOwed(number, key, round, letGo):
-            "Round \(round) of stage \(key) of task \(number) has no result: Saqlume reviews the work itself and "
+            return "Round \(round) of stage \(key) of task \(number) has no result: Saqlume reviews the work itself and "
                 + "writes it. Call start_review {task: \(number), folder} and end your turn, or, after an earlier round, "
                 + "post_review with no_round saying why this one is not done. If start_review is not among your "
                 + "tools, call review_brief with the same fields. When nobody is there to review it, call the owner "
                 + "with set_task review with reason: only they let the task go with no review, of their own accord, "
                 + "writing «\(letGo)»."
         case let .fixUnreviewed(number, key, round, next):
-            "Round \(round) of stage \(key) of task \(number) found critical or important defects to fix here, "
+            return "Round \(round) of stage \(key) of task \(number) found critical or important defects to fix here, "
                 + "and no round has checked the fixes: in either mode the task goes on past the stage only "
                 + "once a round comes out clean of such defects. "
                 + Self.fixCheck(number, key, next)
         case let .noRound(number, last):
-            "Task \(number) has no result of such a round of review"
+            return "Task \(number) has no result of such a round of review"
                 + (last > 0 ? ": the last is round \(last)." : " yet.")
         case let .reviewByApp(number):
-            "Saqlume reviews the work itself now, and writes the result of a round from the judge's report: do not "
+            return "Saqlume reviews the work itself now, and writes the result of a round from the judge's report: do not "
                 + "give verdicts. Call start_review {task: \(number), folder}, or review_brief with the same fields "
                 + "when start_review is not among your tools, and end your turn: Saqlume tells you the result."
         case let .reviewGoing(number, run):
-            "The review of task \(number) is under way: \(Self.goes(run)). End your turn, Saqlume tells you the result."
+            return "The review of task \(number) is under way: \(Self.goes(run)). End your turn, Saqlume tells you the result."
         case let .reviewHeld(number, run, zone):
-            (run.phase == .stopped
+            return (run.phase == .stopped
                 ? "The owner stopped the review of task \(number)."
                 : "The review of task \(number) waits: nobody is there to start as its \(run.step.rawValue)."
                     + (run.until.map { " It starts by itself at \(RoutineFormat.stamp($0, zone: zone))." } ?? ""))
                 + " It goes on from the window, or with start_review and quote: the owner's words since that let it. "
                 + "Do not review the work yourself."
         case let .designRound(number, handed):
-            handed == 1
+            return handed == 1
                 ? "The design of task \(number) had its review. Fix what it found and go on; a second one is for a "
                     + "changed approach: start_review with reason, one line on how it changed."
                 : "The design of task \(number) had \(handed) reviews: one more goes on the owner's words alone, "
                     + "start_review with quote, theirs since the last."
         case let .designUnreviewed(number):
-            "The design of task \(number) has no review since you entered the stage: call start_review {task: "
+            return "The design of task \(number) has no review since you entered the stage: call start_review {task: "
                 + "\(number), folder, files} and end your turn, Saqlume tells you the result. If start_review is not "
                 + "among your tools, call review_brief with the same fields. To go on without one, ask the owner: "
                 + "set_task review with reason."
         case let .findingsUnoffered(number, round, findings):
-            "The judge advised to offer the owner \(findings.count == 1 ? "finding" : "findings") "
+            return "The judge advised to offer the owner \(findings.count == 1 ? "finding" : "findings") "
                 + findings.map(String.init).joined(separator: ", ")
                 + " of round \(round) of task \(number), and no offer was made: call offer_task with finding for each, "
                 + "or say with post_review {task: \(number), round: \(round), fates} what you do instead and why."
         case let .noFinding(number, finding):
-            "The last round of review of task \(number) has no finding \(finding): name it by its number in the "
+            return "The last round of review of task \(number) has no finding \(finding): name it by its number in the "
                 + "reviewer's report."
         case let .barQuestion(number, question):
-            "Question \(question) of task \(number) is on what is a defect: the owner alone answers it, by one of its "
+            return "Question \(question) of task \(number) is on what is a defect: the owner alone answers it, by one of its "
                 + "options in the window. Their answer corrects the result itself."
         case let .reviewFirst(number, stage):
-            "Stage \(stage) of task \(number) had no round yet, or none since the owner returned the task: "
+            return "Stage \(stage) of task \(number) had no round yet, or none since the owner returned the task: "
                 + "no_round skips a round only after one. Call start_review."
         case let .badReview(field, why):
-            "\(field) of post_review \(why)."
+            return "\(field) of post_review \(why)."
         case let .stageOutcome(number, stage, tooLong):
-            tooLong
+            return tooLong
                 ? "The outcome of stage \(stage) of #\(number) is longer than \(TrackerFields.longestOutcome) "
                     + "characters: one or two sentences."
                 : "#\(number) leaves stage \(stage): say in outcome what was done on it, one or two sentences "
                     + "in the owner's words."
         case .badFileName:
-            "The file name must be 1 to 100 characters of letters, digits, dots, dashes and "
+            return "The file name must be 1 to 100 characters of letters, digits, dots, dashes and "
                 + "underscores, start with a letter or a digit, and not be task.md, epic.md, "
                 + "release.md, notes.md or img-<number>.<extension>, nor end in "
                 + ".saqlume-taken-back or .saqlume-putting-back. Choose another name."
         case let .noGateFile(number, name):
-            "Task #\(number) has no file \(name): files names the documents of the stage, files you put "
+            return "Task #\(number) has no file \(name): files names the documents of the stage, files you put "
                 + "into the task with put_file, by the names put_file gave them. Put it first, or leave it out."
         case let .noReviewHere(number, stage):
-            "Task #\(number) is on stage \(stage.isEmpty ? "none" : stage): the work is reviewed on the design stage "
+            return "Task #\(number) is on stage \(stage.isEmpty ? "none" : stage): the work is reviewed on the design stage "
                 + "and on a stage of review rounds only."
         case let .briefFiles(number):
-            "Task #\(number) is on the design stage: files names the files of the task that make the design, "
+            return "Task #\(number) is on the design stage: files names the files of the task that make the design, "
                 + "the ones the reviewer reviews. Put them with put_file first."
         case let .briefFolder(folder):
-            "\(folder) is no working copy of this project's repository: name the folder of the copy the work "
+            return "\(folder) is no working copy of this project's repository: name the folder of the copy the work "
                 + "is committed in, by its absolute path."
         case let .copyUnnamed(number, project):
-            "Saqlume keeps the changes of task #\(number) for the owner and does not know which working copy you "
+            return "Saqlume keeps the changes of task #\(number) for the owner and does not know which working copy you "
                 + "do it in: your session stands in the main one, \(project), and the project has others. Call "
                 + "take_task {task: \(number), folder} with the root of the copy you work in, \(project) itself if "
                 + "it is the one, then make this call again. It is asked once."
         case let .uncommitted(number, paths, more):
-            "The copy holds work not committed, and the reviewer sees only the commit of task #\(number): "
+            return "The copy holds work not committed, and the reviewer sees only the commit of task #\(number): "
                 + paths.joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")
                 + ". Commit it, or take it out of the copy, then ask again."
         case .fileTooLarge:
-            "A file put into a task can be at most 20 MB, a text at most 1 MB."
+            return "A file put into a task can be at most 20 MB, a text at most 1 MB."
         case .notAFile:
-            "Only a regular file can be put into a task: not a folder and not a link."
+            return "Only a regular file can be put into a task: not a folder and not a link."
         case .noSuchFile:
-            "No such file: check that the path is the file's absolute path, then try again."
+            return "No such file: check that the path is the file's absolute path, then try again."
         case .outsideProject:
-            "Only a file inside your session's own project folder (the worktrees inside it and .git/wip included) "
+            return "Only a file inside your session's own project folder (the worktrees inside it and .git/wip included) "
                 + "can be put into a task, and none from .tracker. Copy it into the project first, "
                 + "or pass its contents as text."
         case let .archived(number):
-            "Item \(number) is closed and kept in the tracker's archive. "
+            return "Item \(number) is closed and kept in the tracker's archive. "
                 + "Ask the owner to reopen it before you change it."
         case let .epicNotFinished(number, open):
-            "Epic \(number) still has \(open) task\(open == 1 ? "" : "s") not done or dropped. "
+            return "Epic \(number) still has \(open) task\(open == 1 ? "" : "s") not done or dropped. "
                 + "Close them first, then close the epic."
         case .inProjectGit:
-            "The project's own git tracks the .tracker folder, so the tracker cannot keep its "
+            return "The project's own git tracks the .tracker folder, so the tracker cannot keep its "
                 + "own history. Untrack it in the project's git first."
         case .archiveBroken:
-            "The tracker's archive.jsonl cannot be read, and no version of it in the tracker's "
+            return "The tracker's archive.jsonl cannot be read, and no version of it in the tracker's "
                 + "history can either. Closing, reopening, forgetting and removing an epic wait "
                 + "until it is fixed."
         case .numberUnknown:
-            "saqlume cannot tell the next free number: .tracker/.last-number is missing, "
+            return "saqlume cannot tell the next free number: .tracker/.last-number is missing, "
                 + "broken or below a number already in use, and the tracker's history does not "
                 + "settle it. Write the highest number used so far into .tracker/.last-number."
         case let .placeTaken(path):
-            "Something is already at .tracker/\(path), so the item cannot go back there. "
+            return "Something is already at .tracker/\(path), so the item cannot go back there. "
                 + "Move it away, then try again."
         case let .gitFailed(error):
-            "git refused to change the tracker's history: \(error)"
+            return "git refused to change the tracker's history: \(error)"
         case let .snapshotLost(number):
-            "The tracker's history no longer has the commit that keeps item \(number), "
+            return "The tracker's history no longer has the commit that keeps item \(number), "
                 + "so it cannot be read or brought back."
         case let .routineSnapshotLost(key):
-            "The tracker's history no longer has the commit that keeps routine @\(key), "
+            return "The tracker's history no longer has the commit that keeps routine @\(key), "
                 + "so it cannot be read or brought back."
         case let .answerTooLarge(number):
-            "Item \(number) of the archive is too long to send in one answer: "
+            return "Item \(number) of the archive is too long to send in one answer: "
                 + "its text does not fit a message of the helper."
         case let .gate(number, key, kind) where key.isEmpty:
-            "\(Self.noun(kind)) \(number) is on no stage yet, and no gate holds there. "
+            return "\(Self.noun(kind)) \(number) is on no stage yet, and no gate holds there. "
                 + "Move it onto a stage with set_stage first."
         case let .gate(number, key, kind):
-            "\(Self.noun(kind)) \(number) cannot do that at stage \(key): either it waits there for "
+            return "\(Self.noun(kind)) \(number) cannot do that at stage \(key): either it waits there for "
                 + "the owner, or no gate holds there to hand it over on. Hand over on a gate or on the "
                 + "last stage, and go on only once the owner accepts the stage: their press on Accept"
                 + (kind == .release
@@ -1907,11 +1907,11 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                     : ", or, at a gate before the last stage, their last words since the handing over "
                         + "when they accept by their form, which the tracker reads itself.")
         case let .noWayBack(number, key, kind) where key.isEmpty:
-            "\(Self.noun(kind)) \(number) waits for the owner on review and is on no stage yet: there "
+            return "\(Self.noun(kind)) \(number) waits for the owner on review and is on no stage yet: there "
                 + "is no stage to step back to, and none ahead while it waits. Wait for the owner to "
                 + "set it to work again or close it."
         case let .noWayBack(number, key, kind):
-            "\(Self.noun(kind)) \(number) waits for the owner at stage \(key), its first: there is "
+            return "\(Self.noun(kind)) \(number) waits for the owner at stage \(key), its first: there is "
                 + "no stage to step back to, and none ahead while it waits. "
                 + (kind == .release ? "" : "To redo it there, take it back to work with set_stage to \(key); else ")
                 + "wait for the owner to accept the stage or return it"
@@ -1920,159 +1920,163 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                     : "; it goes on on their last words since the handing over too, when they accept "
                         + "by their form.")
         case let .stageSkip(number, key):
-            "Stage \(key) of item \(number) cannot be passed over: only an optional stage the item "
+            return "Stage \(key) of item \(number) cannot be passed over: only an optional stage the item "
                 + "never entered, or a trial the owner accepted on this path, can be skipped, and only "
                 + "with a reason of at most 500 characters."
         case let .gateSkip(number, key):
-            "Stage \(key) of item \(number) is a gate, and in interactive mode a gate is the "
+            return "Stage \(key) of item \(number) is a gate, and in interactive mode a gate is the "
                 + "owner's to pass, whatever the reason: enter it with set_stage, put there what the "
                 + "owner is to decide (the proposal to skip it, with the reason, or the options), "
                 + "hand over with set_task review and wait. Leaving a gate on the owner's accepting "
                 + "words, the step passes over a gate their skip names after the accepting word."
         case let .stageMissed(number, key):
-            "Stage \(key) is behind item \(number), it is required, and the item never went "
+            return "Stage \(key) is behind item \(number), it is required, and the item never went "
                 + "through it: the workflow changed since. Go back to it with set_stage and go "
                 + "through the stages after it again."
         case let .stageNotLast(number, kind):
-            "\(Self.noun(kind)) \(number) is not on the last stage of its workflow, so a session cannot close it. "
+            return "\(Self.noun(kind)) \(number) is not on the last stage of its workflow, so a session cannot close it. "
                 + "Move it on with set_stage, or ask the owner."
         case let .epicUnaccepted(number, phrase):
-            "Epic \(number) closes on the owner's verdict on its last stage: hand it over there with "
+            return "Epic \(number) closes on the owner's verdict on its last stage: hand it over there with "
                 + "set_task review and wait for the verdict as a live session, their Accept on the epic in the "
                 + "window or their words «\(phrase)»; once they accept, post what came of it into the epic's "
                 + "feed and set_task done on the epic, whose answer says what to clean up. Your work as its "
                 + "lead ends with its close, not before: until then do not end, clear or leave the session, "
                 + "and do not offer the owner a command or skill that does."
         case let .noSuchStage(number, key):
-            "The workflow of item \(number) has no stage \(key). Use a stage key it lists."
+            return "The workflow of item \(number) has no stage \(key). Use a stage key it lists."
         case let .notHeld(number):
-            "Item \(number) is not yours to move: take it with take_task first, or leave it to "
+            return "Item \(number) is not yours to move: take it with take_task first, or leave it to "
                 + "the session that holds it."
         case .notAProject:
-            "`project` is not a project's folder: give the whole path of another project's folder, "
+            return "`project` is not a project's folder: give the whole path of another project's folder, "
                 + "or, in a git project, of a folder inside it; not the home folder or the root of the disk."
         case .noTrackerThere:
-            "That project has no tracker: its .tracker folder is missing. Outside git a project is "
+            return "That project has no tracker: its .tracker folder is missing. Outside git a project is "
                 + "the folder named itself, so name the one that holds .tracker. Otherwise its owner "
                 + "starts a tracker in Saqlume's window."
         case let .notYours(number):
-            "Item \(number) of that project is not a task this session added there: from another project "
+            return "Item \(number) of that project is not a task this session added there: from another project "
                 + "a session puts files only into the tasks it added."
         case let .stageStale(number):
-            "Item \(number) changed since it was shown: it no longer waits there, or the stage "
+            return "Item \(number) changed since it was shown: it no longer waits there, or the stage "
                 + "is not where it was. Look at it again."
         case .workflowExists:
-            "This project has its own workflow already: .tracker/workflow.md. Open it, "
+            return "This project has its own workflow already: .tracker/workflow.md. Open it, "
                 + "or go back to the shared workflow first."
         case let .workflowIsALink(name):
-            "A link stands where \(name) goes, and saqlume does not write through it. "
+            return "A link stands where \(name) goes, and saqlume does not write through it. "
                 + "Remove the link, then try again."
         case let .workflowWriteFailed(reason):
-            "saqlume could not change the workflow file: \(reason)."
+            return "saqlume could not change the workflow file: \(reason)."
         case let .workflowBroken(reason):
-            "The project's workflow file does not take the change: \(reason). Fix the file first."
+            return "The project's workflow file does not take the change: \(reason). Fix the file first."
         case .workflowChanged:
-            "The project's workflow file changed since it was shown. Look at it again."
+            return "The project's workflow file changed since it was shown. Look at it again."
         case let .stageNotesFull(key):
-            "Stage \(key) has \(TrackerWorkflowNotes.maximum) rules already. Remove one, "
+            return "Stage \(key) has \(TrackerWorkflowNotes.maximum) rules already. Remove one, "
                 + "or merge two into one, first."
         case .badNote:
-            "A rule is one line of up to \(TrackerWorkflowNotes.maximumLength) characters, "
+            return "A rule is one line of up to \(TrackerWorkflowNotes.maximumLength) characters, "
                 + "with no <!-- or --> in it."
         case let .releasesOff(number) where number == 0:
-            "Releases are off in this project's workflow ({releases: none}, or no release cycle): "
+            return "Releases are off in this project's workflow ({releases: none}, or no release cycle): "
                 + "no release can be made or changed. Switch them on in the workflow first."
         case let .releasesOff(number):
-            "Releases are off in this project's workflow ({releases: none}, or no release cycle): "
+            return "Releases are off in this project's workflow ({releases: none}, or no release cycle): "
                 + "item \(number) cannot go into a release or move between them. Switch them on in the "
                 + "workflow first."
         case let .releaseClosed(number):
-            "Release \(number) is closed: it keeps what it shipped and takes nothing more. "
+            return "Release \(number) is closed: it keeps what it shipped and takes nothing more. "
                 + "Choose an open release."
         case let .releaseAmbiguous(number, releases):
-            "Task \(number) is in more than one release: "
+            return "Task \(number) is in more than one release: "
                 + releases.map { "#\($0)" }.joined(separator: ", ")
                 + ". Say which one it leaves with from, or add it to another one beside them with add: true."
         case let .releaseShipped(number, release):
-            "Release \(release) is closed: it keeps task \(number), which it shipped. To put the task into "
+            return "Release \(release) is closed: it keeps task \(number), which it shipped. To put the task into "
                 + "another release too, move it there with add: true."
         case let .releaseUnfinished(number, tasks):
-            "Release \(number) still has \(tasks.count == 1 ? "a task" : "tasks") not done: "
+            return "Release \(number) still has \(tasks.count == 1 ? "a task" : "tasks") not done: "
                 + tasks.map { "#\($0)" }.joined(separator: ", ")
                 + ". It is not accepted, published or closed with them: finish them, "
                 + "or ask the owner to move them to another release."
         case let .releaseChanged(number, handed, now):
-            "The owner's words accept release \(number), but not the composition it has now ("
-                + (now.isEmpty ? "no tasks" : now.map { "#\($0)" }.joined(separator: ", ")) + "): "
-                + (handed.map { handed in
-                    "it was handed over with "
-                        + (handed.isEmpty ? "no tasks" : handed.map { "#\($0)" }.joined(separator: ", "))
-                        + ", and its composition changed since"
-                } ?? "it was handed over before a handing over named its composition")
+            // In steps: as one expression Swift 6.1, the compiler of CI's
+            // Xcode 16.4, gives it up.
+            func list(_ numbers: [Int]) -> String {
+                numbers.isEmpty ? "no tasks" : numbers.map { "#\($0)" }.joined(separator: ", ")
+            }
+            var before = "it was handed over before a handing over named its composition"
+            if let handed {
+                before = "it was handed over with \(list(handed)), and its composition changed since"
+            }
+            return "The owner's words accept release \(number), but not the composition it has now (\(list(now))): "
+                + before
                 + ". Their words accepted nothing: hand it over again (set_task review), and the owner "
                 + "accepts the composition it has then."
         case let .releaseCompositionDiffers(number, said, now):
-            Self.compositionDiffers(number, said: said, now: now)
+            return Self.compositionDiffers(number, said: said, now: now)
         case let .releaseHasTasks(number, tasks):
-            "Release \(number) has \(tasks.count == 1 ? "a task" : "tasks"): "
+            return "Release \(number) has \(tasks.count == 1 ? "a task" : "tasks"): "
                 + tasks.map { "#\($0)" }.joined(separator: ", ")
                 + ". Move them out of it before deleting it."
         case let .offersOpen(number, offers):
-            "Item \(number) has \(offers.count == 1 ? "an offer" : "offers") the owner has not decided: "
+            return "Item \(number) has \(offers.count == 1 ? "an offer" : "offers") the owner has not decided: "
                 + (offers.count == 1 ? "offer " : "offers ")
                 + TrackerRefusal.numbers(offers).replacingOccurrences(of: "#", with: "")
                 + ". It does not close until the owner decides each: a task for later, fix it here, "
                 + "or drop it."
         case let .offerDecided(number, offer):
-            "Offer \(offer) of item \(number) is decided already: the owner's decision stands."
+            return "Offer \(offer) of item \(number) is decided already: the owner's decision stands."
         case let .routineEditDecided(key, edit):
-            "Edit \(edit) of routine @\(key) is decided already: the owner's decision stands."
+            return "Edit \(edit) of routine @\(key) is decided already: the owner's decision stands."
         case let .routineEditGone(key, edit):
-            "Routine @\(key) changed since it was shown: edit \(edit) no longer waits. Look at it again."
+            return "Routine @\(key) changed since it was shown: edit \(edit) no longer waits. Look at it again."
         case let .questionOpen(number, questions):
-            "Item \(number) has \(questions.count == 1 ? "a question" : "questions") the owner has not answered: "
+            return "Item \(number) has \(questions.count == 1 ? "a question" : "questions") the owner has not answered: "
                 + (questions.count == 1 ? "question " : "questions ")
                 + TrackerRefusal.numbers(questions).replacingOccurrences(of: "#", with: "")
                 + ". It stays on its stage until each is answered or withdrawn. Ask the owner to press an answer "
                 + "under the question: an acceptance they already wrote then still stands. Or to write the answer "
                 + "and the acceptance in one message: an answer written alone after it takes it back."
         case let .notATask(number):
-            "Item \(number) is not a task: only a task's changes have comments."
+            return "Item \(number) is not a task: only a task's changes have comments."
         case let .lineCommentsUnread(number):
-            "The comments on the changes of task \(number) cannot be read: \(TrackerLineComments.file) in its folder "
+            return "The comments on the changes of task \(number) cannot be read: \(TrackerLineComments.file) in its folder "
                 + "is broken or written by a later Saqlume. Nothing was written."
         case let .noSuchLineComment(number, comment):
-            "Task \(number) has no comment \(comment.map(String.init) ?? "with this number") on its changes: "
+            return "Task \(number) has no comment \(comment.map(String.init) ?? "with this number") on its changes: "
                 + "describe_tracker names them in line_comments. Nothing was written."
         case let .commentAnswerUnsaid(number, comment):
-            "Say in text why comment \(comment) on the changes of task \(number) is not done: the owner reads it "
+            return "Say in text why comment \(comment) on the changes of task \(number) is not done: the owner reads it "
                 + "under the comment. Nothing was written."
         case let .tooManyLineComments(number, fits):
-            "Too many comments on the changes of task \(number) at once: the first \(fits) fit. Send them, then the rest."
+            return "Too many comments on the changes of task \(number) at once: the first \(fits) fit. Send them, then the rest."
         case let .packetKept(number):
-            "This entry of task \(number) holds comments sent to the session: it is neither changed nor deleted."
+            return "This entry of task \(number) holds comments sent to the session: it is neither changed nor deleted."
         case let .questionEnded(number, question):
-            "Question \(question) of item \(number) is no longer open."
+            return "Question \(question) of item \(number) is no longer open."
         case let .ownerAnswer(number, question):
-            "The owner said no such words after question \(question) of item \(number) was asked: quote in quote "
+            return "The owner said no such words after question \(question) of item \(number) was asked: quote in quote "
                 + "what they wrote in its feed or in your console, as they wrote it."
         case let .offerWord(number, offer):
-            "The owner said no such words after offer \(offer) of item \(number) was made: quote in quote what "
+            return "The owner said no such words after offer \(offer) of item \(number) was made: quote in quote what "
                 + "they wrote in its feed or in your console that asks for a task of it, as they wrote it."
         case let .offerTaskMissing(task):
-            "The tracker has no task \(task): give added, the number of a task of this project made for the "
+            return "The tracker has no task \(task): give added, the number of a task of this project made for the "
                 + "offer, or leave it out to have the tracker make one of the offer."
         case let .offerElsewhere(number, offer):
-            "Offer \(offer) of item \(number) is of a task in another project: the owner's press on «a task "
+            return "Offer \(offer) of item \(number) is of a task in another project: the owner's press on «a task "
                 + "for later» under it makes the task there. Ask the owner to press it."
         case .ownerWord:
-            "A deferred task, or one in another project, is added only on the owner's words to this "
+            return "A deferred task, or one in another project, is added only on the owner's words to this "
                 + "session that ask for it: quote them in quote, as they wrote them. A finding beyond "
                 + "the task you hold is offered to the owner with offer_task instead."
         // Whole in itself: a session started before the app was updated has
         // the tool's old description and the old text of its stage.
         case .noVerdict:
-            "An offer goes to the owner only with a judge's verdict. First look for a task on the finding "
+            return "An offer goes to the owner only with a judge's verdict. First look for a task on the finding "
                 + "(describe_tracker: the open ones, deferred, archive): if one is open or deferred, add what "
                 + "is new to it with post_task and make no offer. Then give a fresh agent, neither you nor "
                 + "whoever found it, the finding in three lines (what happens, step by step, and who does it; "
@@ -2084,12 +2088,12 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "recommends (task, fix or drop), and, if you like, reason, why, in at most as many. Pass them "
                 + "even if your tool's description does not list them."
         case let .offerLineUnfit(field):
-            "The \(field) of an offer is one line of at most \(HelperRouteRequest.longestOfferLine) "
+            return "The \(field) of an offer is one line of at most \(HelperRouteRequest.longestOfferLine) "
                 + "characters, with no NUL, and this one does not fit. Shorten it"
                 + (field == "reason" ? ", or leave reason out: it is optional," : "")
                 + " and call offer_task again with the rest as it was: the offer was not made."
         case .questionNoVerdict:
-            "A question goes to the owner only with a judge's verdict, but for the one whether to show the "
+            return "A question goes to the owner only with a judge's verdict, but for the one whether to show the "
                 + "change in the window: ask that with show: true alone. First see whether the rules, the "
                 + "request or the design already decide it: then do so and ask nothing. Then give a fresh "
                 + "agent, neither you nor whoever asked it, the question with its options and text, the "
@@ -2101,12 +2105,12 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "and if you like reason, why, in at most as many; reason goes only with recommend. Pass "
                 + "them even if your tool's description does not list them: the question was not asked."
         case let .questionLineUnfit(field):
-            "The \(field) of a question is one line of at most \(HelperRouteRequest.longestOfferLine) "
+            return "The \(field) of a question is one line of at most \(HelperRouteRequest.longestOfferLine) "
                 + "characters, with no NUL, and this one does not fit. Shorten it"
                 + (field == "reason" ? ", or leave reason out: it is optional," : "")
                 + " and call ask_owner again with the rest as it was: the question was not asked."
         case let .questionShowAlone(keys):
-            "show: true asks the owner whether to show the change in the window, in the tracker's own "
+            return "show: true asks the owner whether to show the change in the window, in the tracker's own "
                 + "words: give it with task or epic alone, without \(keys.joined(separator: ", ")). Ask "
                 + "anything else without show, with a judge's verdict: the question was not asked."
         }

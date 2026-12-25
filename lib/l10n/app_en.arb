@@ -13483,6 +13483,14 @@
   "@changesSessionJoined": {
     "description": "Over the files of a stretch of a session's changes."
   },
+  "changesSessionMissed": "The snapshots at the messages before were not taken in time: what the session did after them is not shown.",
+  "@changesSessionMissed": {
+    "description": "Over the files of a stretch of a session's changes, or of the whole of them, that begins later than the work."
+  },
+  "changesSessionNotTaken": "The snapshot of the folder at your message was not taken in time: the edits after it cannot be shown. The snapshots begin with a later message.",
+  "@changesSessionNotTaken": {
+    "description": "In the tab of a session's changes, in place of everything."
+  },
   "changesStretchLost": "Git no longer has the snapshots of this stretch: there is nothing to show its edits from.",
   "@changesStretchLost": {
     "description": "In place of the files of a stretch of a session's changes."

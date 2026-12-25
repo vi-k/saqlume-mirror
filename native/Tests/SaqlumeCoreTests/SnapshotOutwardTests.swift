@@ -72,6 +72,21 @@ final class SnapshotOutwardTests: XCTestCase {
         XCTAssertEqual(shown.trackerWorkflowMark, 3)
     }
 
+    /// The Conversation of one asleep has the way to its changes too.
+    func testARowAsleepSaysHowItsChangesGrew() throws {
+        let host = try HostSample(
+            capturedAt: Self.now, cpuPercent: MachineCPUShare(percent: 1), memoryUsedBytes: 1, memoryTotalBytes: 2)
+        let asleep = UnloadedSession(
+            id: "job-claude-501-a", jobId: "a", name: nil, cwd: "/p", cwdBasename: "p", jobState: "done",
+            unloadedAt: Self.now, own: false, conversation: ConversationMark(key: "claude:one", length: 2))
+        let shown = Snapshot(
+            capturedAt: Self.now, host: host, agents: [], incidents: [], settings: Settings(sleepMode: .off),
+            topConsumers: [], unloadedSessions: [asleep], trackerWorkflowMark: 0
+        ).marking(reviewing: [], changes: ["claude-one": 4, "claude-two": 7])
+        XCTAssertEqual(shown.unloadedSessions.map(\.changes), [4])
+        XCTAssertEqual(shown.unloadedSessions.map { $0.with(own: true).changes }, [4])
+    }
+
     /// A live Claude row is named `process-claude-…` and holds by its
     /// conversation: the conversation is the owner's too, a foreign one's
     /// is not (task 109).

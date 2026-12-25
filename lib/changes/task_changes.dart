@@ -127,6 +127,7 @@ final class ChangeStretch {
     this.shared = false,
     this.bare = false,
     this.joined = false,
+    this.missed = false,
     this.cut = false,
     this.lost = false,
     this.said = '',
@@ -155,6 +156,7 @@ final class ChangeStretch {
       shared: json['shared'] == true,
       bare: json['bare'] == true,
       joined: json['joined'] == true,
+      missed: json['missed'] == true,
       cut: json['cut'] == true,
       lost: json['lost'] == true,
       said: switch (json['said']) {
@@ -220,6 +222,10 @@ final class ChangeStretch {
   /// A boundary inside it was not kept, and two stretches are one.
   final bool joined;
 
+  /// The boundaries right before it have no state: what a session did after
+  /// them is not known.
+  final bool missed;
+
   /// The state at one of its ends was not kept: what was done past the one
   /// it has is not in it.
   final bool cut;
@@ -280,6 +286,7 @@ final class TaskChanges {
     this.record,
     this.earlier = const [],
     this.late = false,
+    this.missed = false,
   });
 
   factory TaskChanges.fromJson(Map<String, Object?> json) {
@@ -303,6 +310,7 @@ final class TaskChanges {
       },
       earlier: List.unmodifiable(totals.take(math.max(0, totals.length - 1))),
       late: json['late'] == true,
+      missed: json['missed'] == true,
       stretches: List.unmodifiable([
         if (json['stretches'] case final List<Object?> stretches)
           for (final stretch in stretches) ?ChangeStretch.tryFromJson(stretch),
@@ -401,6 +409,9 @@ final class TaskChanges {
 
   /// The session worked before the helper kept its changes.
   final bool late;
+
+  /// A session has boundaries, and no state at any: nothing can be shown.
+  final bool missed;
 
   /// The whole [choice] is of.
   ChangeStretch? wholeOf(ChangesWhole choice) => choice.from == null
@@ -510,8 +521,8 @@ final class TaskChanges {
   }
 
   /// What is to be said of [choice]: others' work in the folder, what is not
-  /// known of its ends, a boundary lost inside it or at its end.
-  ({bool shared, bool bare, bool joined, bool cut}) notesOf(
+  /// known of its ends, a boundary lost before it, inside it or at its end.
+  ({bool shared, bool bare, bool joined, bool missed, bool cut}) notesOf(
     ChangesChoice choice,
   ) {
     final of = choice is ChangesWhole ? [?wholeOf(choice)] : chosen(choice);
@@ -521,6 +532,7 @@ final class TaskChanges {
           : of.any((stretch) => stretch.shared),
       bare: of.any((stretch) => stretch.bare),
       joined: of.any((stretch) => stretch.joined),
+      missed: of.any((stretch) => stretch.missed),
       cut: of.any((stretch) => stretch.cut),
     );
   }

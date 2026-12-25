@@ -79,6 +79,8 @@ final class HeavyRunParserTests: XCTestCase {
             #""$SAQLUME_RUN_BIN" --label x -- flutter test"#, "cd app && \"${SAQLUME_RUN_BIN}\" -- flutter test > log",
             "saqlume-run -- flutter test",
             #""$HOME/Library/Application Support/Saqlume/bin/saqlume-run" -- flutter test"#,
+            #""${SAQLUME_RUN_BIN:-$HOME/Library/Application Support/Saqlume/bin/saqlume-run}" --label "a b" -- flutter test"#,
+            #"nohup env A=1 "$SAQLUME_RUN_BIN" --class idle -- sh -c 'cd app && flutter test'"#,
         ] {
             XCTAssertEqual(runs(command), [], command)
         }
@@ -122,6 +124,96 @@ final class HeavyRunParserTests: XCTestCase {
             runs("fvm flutter test --no-pub -r expanded").map(\.words), runs("flutter test --reporter=compact").map(\.words))
         XCTAssertEqual(runs("/opt/x/python3 -m pytest -q").map(\.words), [["pytest"]])
         XCTAssertNotEqual(runs("make -v").map(\.words), runs("make").map(\.words))
+    }
+
+    /// The findings of the first review of task 463: forms that hid a run.
+    func testARedirectionCloseToAWordIsNoPartOfIt() {
+        for command in [
+            "flutter test>log 2>&1", "flutter test 2>&1>log", "flutter test&>log", "flutter test>>log", "flutter test<in",
+            "flutter test >log", "flutter test 2>log",
+        ] {
+            XCTAssertEqual(runs(command).map(\.words), [["flutter", "test"]], command)
+        }
+        XCTAssertEqual(runs("dart test 'a>b'").map(\.words), [["dart", "test", "a>b"]])
+        XCTAssertEqual(runs("echo $((n>5))"), [])
+    }
+
+    func testOptionsOfTheToolBeforeItsVerb() {
+        for command in [
+            "flutter --suppress-analytics test", "flutter --no-version-check test", "fvm flutter -v test",
+        ] {
+            XCTAssertEqual(runs(command).map(\.words), [["flutter", "test"]], command)
+            XCTAssertEqual(listed(command).count, 1, command)
+        }
+        XCTAssertEqual(listed("flutter -d macos --wrap-column 80 test"), ["flutter test -d macos --wrap-column 80"])
+        for command in [
+            "flutter --suppress-analytics analyze", "dart --suppress-analytics analyze", "flutter -v pub get",
+            "flutter --no-version-check test test/a_test.dart",
+        ] {
+            XCTAssertEqual(runs(command), [], command)
+        }
+    }
+
+    func testAWholeSuiteWithOptionsIsStillWhole() {
+        for command in [
+            "npm test -- --runInBand", "pnpm test --run", "npm run build -- --mode production", "npm test -- --maxWorkers 4",
+            "yarn test --maxWorkers 50%", "npm test -- --maxWorkers=4 --coverage=false", "cargo test --jobs 4", "cargo test -j 4", "cargo test --features x",
+            "cargo test -- --nocapture --test-threads 1",
+        ] {
+            XCTAssertEqual(listed(command).count, 1, command)
+        }
+        for command in [
+            "npm test -- a.test.js", "npm test -- -t login", "npm test -- --testNamePattern=login", "npm test -- 4",
+            "npm test -- --config jest.unit.js", "npm test -- --filter=login", "npm test -- --match=login",
+            "npm test -- --spec=a", "pnpm test --filter=web", "npm test -- --filter login", "pnpm test --run src/a", "cargo test --package=core", "cargo test --jobs 4 parser",
+        ] {
+            XCTAssertEqual(runs(command).map(\.listed), [false], command)
+        }
+    }
+
+    func testAWrapperThatGoesToAFolder() {
+        for command in [
+            "env -C native flutter test", "env -Cnative flutter test", "env -iC native flutter test",
+            "env --chdir=native flutter test", "env A=1 env -u B --chdir native flutter test",
+            "env -C native -S 'flutter test'", "env -C native sh -c 'flutter test'", "sudo -u me -D native flutter test",
+        ] {
+            XCTAssertEqual(runs(command).map(\.directory), ["/w/p/native"], command)
+        }
+        XCTAssertEqual(runs("env -C $X flutter test").map(\.directory), [nil])
+        XCTAssertEqual(runs("env -u C flutter test; flutter test").map(\.directory), ["/w/p", "/w/p"])
+        XCTAssertEqual(runs("env -C native flutter test; flutter test").map(\.directory), ["/w/p/native", "/w/p"])
+    }
+
+    func testTheProgramOfAScript() {
+        XCTAssertEqual(runs("./client/check.sh -q").map(\.program), ["./client/check.sh"])
+        XCTAssertEqual(runs("~/bin/check.sh").map(\.program), ["/Users/someone/bin/check.sh"])
+        XCTAssertEqual(runs("make all").map(\.program), [nil])
+        XCTAssertEqual(runs("./gradlew test; /opt/x/flutter test; .venv/bin/python3 a.py").map(\.program), [nil, nil, nil])
+        XCTAssertEqual(runs("$D/check.sh").map(\.identifiable), [false])
+        XCTAssertEqual(runs("$R/.fvm/flutter_sdk/bin/flutter test").map(\.identifiable), [true])
+    }
+
+    func testTheCommandAsWritten() {
+        func written(_ command: String) -> [String?] {
+            runs(command).map { run in run.written.map { $0.lead + "| " + $0.command } }
+        }
+        let cases = [
+            "./gradlew assembleDebug": "| ./gradlew assembleDebug",
+            "fvm flutter test --no-pub > log 2>&1": "| fvm flutter test --no-pub",
+            "python3 -m pytest -q": "| python3 -m pytest -q",
+            "TZ=UTC A='x y' flutter test>log": "TZ=UTC A='x y' | flutter test",
+            "if time -p nice -n 10 flutter test; then :; fi": "time -p | nice -n 10 flutter test",
+            "exec flutter test": "exec | flutter test",
+            "env -C native flutter test": "| env -C native flutter test",
+            #"flutter build apk --dart-define=T=$TOKEN --dart-define="N=a b""#:
+                #"| flutter build apk --dart-define=T=$TOKEN --dart-define="N=a b""#,
+            "T=x; flutter build apk --dart-define=T=$T # now": "| flutter build apk --dart-define=T=$T",
+            "flutter test -j $(nproc --all)": "| flutter test -j $(nproc --all)",
+            "flutter test -j `nproc --all`": "| flutter test -j `nproc --all`",
+            "flutter \\\n  test": "| flutter test",
+        ]
+        for (command, expected) in cases { XCTAssertEqual(written(command).last, expected, command) }
+        XCTAssertEqual(written("flutter build apk --dart-define='A=1\n2'"), [nil])
     }
 
     func testWhatStandsBeforeARun() {

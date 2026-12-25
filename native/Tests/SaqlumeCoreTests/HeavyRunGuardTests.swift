@@ -50,6 +50,38 @@ final class HeavyRunGuardTests: XCTestCase {
         XCTAssertFalse(text.contains("t20.txt"), text)
     }
 
+    /// The words a run is known by are no command to repeat.
+    func testTheRefusalQuotesTheCommandAsWritten() throws {
+        let ways = [
+            "./gradlew assembleDebug": #""$SAQLUME_RUN_BIN" --label <что> -- ./gradlew assembleDebug;"#,
+            "fvm flutter test --no-pub": #""$SAQLUME_RUN_BIN" --label <что> -- fvm flutter test --no-pub;"#,
+            "python3 -m pytest -q | tail": #""$SAQLUME_RUN_BIN" --label <что> -- python3 -m pytest -q;"#,
+            "TZ=UTC flutter test": #": TZ=UTC "$SAQLUME_RUN_BIN" --label <что> -- flutter test;"#,
+            "flutter build apk --dart-define=T=$TOKEN":
+                #""$SAQLUME_RUN_BIN" --label <что> -- flutter build apk --dart-define=T=$TOKEN;"#,
+            "flutter build apk --dart-define=T=\(String(repeating: "x", count: 400))":
+                #""$SAQLUME_RUN_BIN" --label <что> -- <команда>;"#,
+        ]
+        for (command, way) in ways {
+            let text = try XCTUnwrap(refusal(command), command)
+            XCTAssertTrue(text.contains(way), text)
+        }
+    }
+
+    /// The refusal of the queue sends a command to the wrapper: the phones
+    /// are asked for it there.
+    func testThePhonesAreAskedForACommandUnderTheWrapper() throws {
+        let phones = StubDeviceGuardLine(answer: .object(["verdict": .string("deny"), "reason": .string("held")]))
+        let guardian = DeviceGuard(
+            line: phones, environment: [:], heavyRuns: heavy(StubDeviceGuardLine(answer: Self.queued)),
+            reader: { _ in NoticeReader(ancestors: [], running: { _ in true }, session: nil) })
+        let command = "xcodebuild test -scheme R -destination id=00008110-001600DE0E0B801E"
+        XCTAssertTrue(try reason(guardian, command).contains("правило очереди"))
+        XCTAssertEqual(phones.requests.count, 0)
+        XCTAssertEqual(try reason(guardian, "\"$SAQLUME_RUN_BIN\" --label x -- " + command), "saqlume: held")
+        XCTAssertEqual(phones.requests.count, 1)
+    }
+
     func testTheMeasureOverrulesTheList() throws {
         XCTAssertNil(refusal("flutter test", memory: try memory(.light, of: "flutter test")))
         XCTAssertNil(refusal("dart test"))

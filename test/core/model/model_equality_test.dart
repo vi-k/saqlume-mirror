@@ -174,6 +174,7 @@ void main() {
     ),
     'thread_id': '01a164ad-82ff-7c60-b8ab-944bee4e580a',
     'project': '~/development/my/dartboard-main',
+    'changes': 3,
   };
 
   group('UnloadedSession', () {

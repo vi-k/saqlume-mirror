@@ -511,8 +511,9 @@ class AgentSession {
   final ConversationMark? conversation;
 
   /// Grows with every boundary of what the helper keeps of what the session
-  /// changed (task 453): the window asks for it again then. Nothing before
-  /// the first, and from a helper too old to keep any.
+  /// changed (task 453), and as the session goes to another copy: the
+  /// window asks for it again then. Nothing before the first, and from a
+  /// helper too old to keep any.
   final int? changes;
 
   /// What the helper's store calls the changes of this session, or null for
@@ -1394,6 +1395,7 @@ class UnloadedSession {
     this.cliVersion,
     this.own,
     this.conversation,
+    this.changes,
   });
 
   /// Held by the job or the thread rather than by a process, so a place or
@@ -1465,6 +1467,10 @@ class UnloadedSession {
   /// before its first message, and from a helper too old to say.
   final ConversationMark? conversation;
 
+  /// How what the helper keeps of what the session changed grew, as
+  /// [AgentSession.changes] is.
+  final int? changes;
+
   /// This conversation going on under the login [slot], as
   /// [AgentSession.withAccountSlot] has it. Every other field as it was.
   UnloadedSession withAccountSlot(String? slot) =>
@@ -1493,6 +1499,7 @@ class UnloadedSession {
         cliVersion: cliVersion,
         own: own,
         conversation: conversation,
+        changes: changes,
       );
 
   /// The row it stands as in the block of agents, beside the rows that are
@@ -1513,6 +1520,7 @@ class UnloadedSession {
     cliVersion: cliVersion,
     own: own,
     conversation: conversation,
+    changes: changes,
     unloaded: this,
   );
 
@@ -1536,6 +1544,7 @@ class UnloadedSession {
         cliVersion: optionalString(json, 'cli_version'),
         own: json['own'] is bool ? json['own']! as bool : null,
         conversation: ConversationMark.fromJson(json['conversation']),
+        changes: json['changes'] == null ? null : requiredInt(json, 'changes'),
       );
 
   @override
@@ -1556,7 +1565,8 @@ class UnloadedSession {
       other.forgottenName == forgottenName &&
       other.cliVersion == cliVersion &&
       other.own == own &&
-      other.conversation == conversation;
+      other.conversation == conversation &&
+      other.changes == changes;
 
   @override
   int get hashCode => Object.hash(
@@ -1576,6 +1586,7 @@ class UnloadedSession {
     cliVersion,
     own,
     conversation,
+    changes,
   );
 }
 

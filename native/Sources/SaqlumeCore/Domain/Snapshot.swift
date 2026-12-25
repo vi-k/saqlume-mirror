@@ -187,7 +187,7 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// The conversations Claude Code keeps without a process, beside the rows
     /// that are processes. See `UnloadedSession`. Empty from a helper that
     /// predates them, which is the panel as it was.
-    let unloadedSessions: [UnloadedSession]
+    private(set) var unloadedSessions: [UnloadedSession]
 
     /// The tabs that show Claude Code's background sessions and are rows of
     /// their own, beside the rows that are conversations. See `ViewerSession`.
@@ -366,10 +366,12 @@ struct Snapshot: Codable, Equatable, Sendable {
 
     /// The same snapshot with the rows of [holders] that wait for the review
     /// of their task marked so, and no other (`AgentSession.reviewing`), and
-    /// each with how its [changes] grew (`AgentSession.changes`).
+    /// each with how its [changes] grew (`AgentSession.changes`), those
+    /// asleep too.
     func marking(reviewing holders: Set<String>, changes: [String: Int] = [:]) -> Snapshot {
         var marked = self
         marked.agents = agents.map { $0.marked(reviewing: holders, changes: changes) }
+        marked.unloadedSessions = unloadedSessions.map { $0.marked(changes: changes) }
         return marked
     }
 

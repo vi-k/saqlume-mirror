@@ -73,15 +73,15 @@ enum LoadDeskReading {
                 class: run.class, routine: run.routine.map(OfTask.init))
         }
         let taken = state.outside.map { Ahead(place: $0.place, label: $0.label, outside: true) }
-        let mineWaiting = waiting.filter(\.yours).map { waiter in
-            MyWait(
-                position: waiter.position, label: waiter.label,
-                ahead: holders.map { Ahead(place: $0.place, sessionName: $0.sessionName, label: $0.label) }
-                    + taken
-                    + (waiting.map { Ahead(position: $0.position, sessionName: $0.sessionName, label: $0.label) }
-                        + standing.map { Ahead(position: $0.position, sessionName: $0.sessionName, label: $0.label) })
-                    .filter { $0.position.map { $0 < waiter.position } == true }
-                    .sorted { ($0.position ?? 0) < ($1.position ?? 0) })
+        // In steps, each with its type said: as one expression Swift 6.1, the
+        // compiler of CI's Xcode 16.4, gives it up.
+        let atWork: [Ahead] = holders.map { Ahead(place: $0.place, sessionName: $0.sessionName, label: $0.label) } + taken
+        var inLine: [Ahead] = waiting.map { Ahead(position: $0.position, sessionName: $0.sessionName, label: $0.label) }
+        inLine += standing.map { Ahead(position: $0.position, sessionName: $0.sessionName, label: $0.label) }
+        inLine = inLine.filter { $0.position != nil }.sorted { ($0.position ?? 0) < ($1.position ?? 0) }
+        let mineWaiting: [MyWait] = waiting.filter(\.yours).map { waiter in
+            let before: [Ahead] = inLine.filter { ($0.position ?? 0) < waiter.position }
+            return MyWait(position: waiter.position, label: waiter.label, ahead: atWork + before)
         }
         let (word, reason): (String, String?) = switch runs {
         case .queued: ("queued", nil)

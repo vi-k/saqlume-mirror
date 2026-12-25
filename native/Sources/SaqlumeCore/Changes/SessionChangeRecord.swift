@@ -27,6 +27,10 @@ struct SessionSnap: Codable, Equatable, Sendable {
     let capture: ChangeCapture
     /// Taken as the turn ended.
     var isEnd = false
+    /// Another session worked in the copy since the state before in the
+    /// turn; nil where the record is of before a state said it, and its
+    /// turn does.
+    var isShared: Bool?
 
     // Worked out when somebody asks.
 
@@ -44,6 +48,9 @@ struct SessionSnap: Codable, Equatable, Sendable {
     /// Whether the work in the copy the session came from got here; nil
     /// where it came from none, or while that is not known.
     var hasArrived: Bool?
+    /// The copy the session came from went before its last state was taken,
+    /// and nothing of what was done there is seen here.
+    var isCut: Bool?
 
     struct Step: Codable, Equatable, Sendable {
         let from: String
@@ -69,7 +76,7 @@ struct SessionTurn: Codable, Equatable, Sendable {
     /// The commits of the project's other work then, when the turn merged
     /// anything.
     var claimed: [String] = []
-    /// Another session worked in the same copy meanwhile.
+    /// Another session worked in the same copy since the turn's last state.
     var isShared = false
 }
 

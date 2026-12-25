@@ -40,6 +40,32 @@ final class HeavyRunMemoryTests: XCTestCase {
         XCTAssertNotEqual(print("flutter test test/a test/b", in: app)?.words, main.words)
     }
 
+    func testScriptsOfOneNameAreTwoRuns() throws {
+        _ = try folder("main/.git")
+        let main = root.appendingPathComponent("main").path
+        _ = try folder("main/client")
+        _ = try folder("main/server")
+        let client = try XCTUnwrap(print("./client/check.sh", in: main))
+        XCTAssertNotEqual(print("./server/check.sh", in: main)?.run, client.run)
+        XCTAssertNotEqual(print("check.sh", in: main)?.run, client.run)
+        for same in ["client/check.sh", "\(main)/client/check.sh", "server/../client/check.sh"] {
+            XCTAssertEqual(print(same, in: main), client, same)
+        }
+        // As the queue is handed the same command.
+        XCTAssertEqual(
+            HeavyRunParser.runs(ofWrapped: ["./client/check.sh"], cwd: main, home: nil).first.flatMap { HeavyRunFingerprint($0) },
+            client)
+    }
+
+    func testAPackageOfItsOwnFolder() throws {
+        _ = try folder("main/.git")
+        let main = root.appendingPathComponent("main").path
+        _ = try folder("main/native")
+        XCTAssertNotEqual(print("env -C native flutter test", in: main)?.run, print("flutter test", in: main)?.run)
+        XCTAssertEqual(
+            print("env -C native flutter test", in: main), try XCTUnwrap(print("cd native && flutter test", in: main)))
+    }
+
     func testAFolderReachedByALinkIsTheSame() throws {
         let app = try folder("p")
         let link = root.appendingPathComponent("link")

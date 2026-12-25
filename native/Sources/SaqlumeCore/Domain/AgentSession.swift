@@ -335,8 +335,9 @@ struct AgentSession: Codable, Equatable, Sendable {
     private(set) var reviewing: Bool? = nil
 
     /// Grows with every boundary of what is kept of the changes of this
-    /// row's conversation (task 453): the window asks for them again when it
-    /// does. Nothing where nothing is kept. Set with [reviewing].
+    /// row's conversation (task 453), and as the session goes to another
+    /// copy: the window asks for them again when it does. Nothing where
+    /// nothing is kept. Set with [reviewing].
     private(set) var changes: Int? = nil
 
     init(
@@ -469,9 +470,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         marked.reviewing =
             held && state == AgentSessionState.waitingInput.rawValue && askingSince == nil && picker == nil
                 && permissionAsk == nil && turnFailure == nil ? true : nil
-        marked.changes = conversation.flatMap { mark in
-            mark.key.firstIndex(of: ":").flatMap { marks[mark.key.replacingCharacters(in: $0...$0, with: "-")] }
-        }
+        marked.changes = conversation?.changes(in: marks)
         return marked
     }
 

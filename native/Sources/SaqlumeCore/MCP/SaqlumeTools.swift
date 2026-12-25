@@ -1914,7 +1914,8 @@ enum SaqlumeTools {
             + "after the packet you named: answer those too. Comments on what you changed without a task come "
             + "into your console, or as a note, with the name of the changes: answer them the same way with "
             + "changes in the place of task. With answers empty and neither, the answer lists those comments "
-            + "that still wait, each with its changes, packet, file, lines, code and the owner's words: read "
+            + "that still wait, each with its changes, packet, file, lines, code and the owner's words, and in "
+            + "packets what the owner said of a packet as a whole: read "
             + "them so after a note, or when your context was compacted.",
         properties: [
             "task": taskNumber,

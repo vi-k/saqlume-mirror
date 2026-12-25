@@ -248,6 +248,18 @@ final class SessionChangesRouteTests: XCTestCase {
         XCTAssertEqual(kept(), [])
     }
 
+    /// The brief of a review is not the owner's words.
+    func testAReviewerOfTheHelpersHasNone() async throws {
+        let runs = await LiveHelperDaemon.reviewRuns(baseDirectory: running.daemon.baseDirectory)
+        let clone = runs + "/one/55/review-1/clone"
+        try FileManager.default.createDirectory(
+            atPath: (clone as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        repo.git(["clone", "-q", repo.project, clone])
+        try await say("read the brief", session: Self.two, cwd: clone)
+        try await hook("Stop", session: Self.two, cwd: clone)
+        XCTAssertEqual(kept(), [])
+    }
+
     /// What a service of a session starts is no work of that session's: its
     /// row stands by itself, and its changes are its own.
     func testASessionGrownUnderAServiceHasItsOwn() async throws {
@@ -286,6 +298,9 @@ final class SessionChangesRouteTests: XCTestCase {
         try await hook("PostToolUse", cwd: copy)
         repo.write("1\n", "one", in: copy)
         repo.commit("one", in: copy)
+        // The open tab goes after it.
+        let row = await running.daemon.shared.snapshot()?.agents.first { $0.pid == 4_141 }
+        XCTAssertEqual(row?.changes, 2)
         try await say("second", cwd: copy)
         repo.write("2\n", "two", in: copy)
         repo.commit("two", in: copy)
@@ -353,6 +368,22 @@ final class SessionChangesRouteTests: XCTestCase {
             ["first in w → one", "second in w → two", "third in x → three", "all in w → one, two", "all in x → three"])
     }
 
+    /// The copy it named merged and taken away before the turn ends.
+    func testASessionTakesItsCopyAway() async throws {
+        let copy = repo.worktree("w")
+        try await say("first")
+        try await ask(.setSummary, ["folder": .string(copy)], Self.sessionCaller)
+        repo.write("1\n", "one", in: copy)
+        repo.commit("mine", in: copy)
+        repo.git(["merge", "-q", "--ff-only", "w"])
+        repo.git(["worktree", "remove", "--force", copy])
+        // Every command of git took a minute.
+        fixture.clock.advance(by: Double(repo.now) - fixture.clock.now().timeIntervalSince1970)
+        try await hook("Stop", cwd: repo.project)
+        let said = try await told()
+        XCTAssertEqual(said, ["first → one", "all → one"])
+    }
+
     func testASessionInTheOnlyCopyIsNotAsked() async throws {
         try await say("first")
         let asked = try await ask(.setSummary, ["now": .string("reading")], Self.sessionCaller)
@@ -384,6 +415,30 @@ final class SessionChangesRouteTests: XCTestCase {
         await running.daemon.runSamplingCycle()
         try await say("first")
         repo.write("1\n", "one")
+        let said = try await told()
+        XCTAssertEqual(said, ["first shared → one", "all shared → one"])
+    }
+
+    /// It is there as the session takes a task, and may come after that.
+    func testAnAgentWithNoHooksWhileATaskIsTaken() async throws {
+        try await owner(["kind": .string("create")])
+        try await owner(["kind": .string("add_task"), "title": .string("Fix the login")])
+        fixture.processProvider.list(processes(second: 1))
+        await running.daemon.runSamplingCycle()
+        try await say("first")
+        try await ask(.takeTask, ["task": .number(1), "folder": .string(repo.project)], Self.sessionCaller)
+        repo.write("1\n", "one")
+        try await hook("Stop", cwd: repo.project)
+        let said = try await told()
+        XCTAssertEqual(said, ["first → ", "#1 shared → one", "all shared → one"])
+    }
+
+    func testAnAgentWithNoHooksComeInTheMiddleOfATurn() async throws {
+        try await say("first")
+        fixture.processProvider.list(processes(second: 1))
+        await running.daemon.runSamplingCycle()
+        repo.write("1\n", "one")
+        try await hook("Stop", cwd: repo.project)
         let said = try await told()
         XCTAssertEqual(said, ["first shared → one", "all shared → one"])
     }
@@ -540,7 +595,7 @@ final class SessionChangesRouteTests: XCTestCase {
     /// Sends the first session comments on its changes.
     @discardableResult
     private func comment(
-        _ id: String, _ texts: [String] = ["why?"], record: String? = nil, typed: Bool = true,
+        _ id: String, _ texts: [String] = ["why?"], words: String = "", record: String? = nil, typed: Bool = true,
         process: ProcessSnapshot? = nil
     ) async throws -> [String: JSONValue] {
         let place: JSONValue = .object([
@@ -552,7 +607,8 @@ final class SessionChangesRouteTests: XCTestCase {
         }
         var payload: [String: JSONValue] = [
             "session": .string("claude-" + Self.one), "record": .string(try record ?? self.record()),
-            "typed": .bool(typed), "packet": .object(["id": .string(id), "comments": .array(comments)]),
+            "typed": .bool(typed),
+            "packet": .object(["id": .string(id), "words": .string(words), "comments": .array(comments)]),
         ]
         if let process { payload["process"] = LiveHelperDaemon.processObject(process.identity) }
         return try await ask(.sendSessionComments, payload)
@@ -722,7 +778,7 @@ final class SessionChangesRouteTests: XCTestCase {
 
     func testASessionReadsWhatWaits() async throws {
         try await say("first")
-        try await comment("a", ["why?"], typed: false)
+        try await comment("a", ["why?", "and this?"], words: "In general fine.", typed: false)
         let key = "claude-" + Self.one
         let old = try record()
         // Another repository, and changes of their own.
@@ -746,7 +802,13 @@ final class SessionChangesRouteTests: XCTestCase {
             XCTAssertEqual(row["code"], .array([.string("+1")]))
             return "\(changes == old ? "old" : "new") \(lines) \(words)"
         }
-        XCTAssertEqual(Set(told), ["old line 1 why?", "old line 1 once more", "new line 1 and here"])
+        XCTAssertEqual(
+            Set(told), ["old line 1 why?", "old line 1 and this?", "old line 1 once more", "new line 1 and here"])
+        XCTAssertEqual(
+            read["packets"],
+            .array([
+                .object(["changes": .string(old), "packet": .number(1), "words": .string("In general fine.")])
+            ]), "once, and only of a packet with words of its own")
         let left = await notices()
         XCTAssertNil(left, "read, it is told no more")
         let bounds = SessionChangeDesk.kept(base: fixture.root.path, session: key).first { $0.load(key)?.id == new }?
@@ -763,7 +825,7 @@ final class SessionChangesRouteTests: XCTestCase {
         try await ask(.answerComments, ["changes": .string(new), "answers": answers], Self.sessionCaller)
         let mine = try await ask(.answerComments, ["changes": .string(old), "answers": .array([])], Self.sessionCaller)
         guard case let .array(waiting)? = mine["comments"] else { return XCTFail("\(mine)") }
-        XCTAssertEqual(waiting.count, 2, "its number is of its own changes alone")
+        XCTAssertEqual(waiting.count, 3, "its number is of its own changes alone")
     }
 
     /// Closed before the session heard of it, there is nothing to tell.

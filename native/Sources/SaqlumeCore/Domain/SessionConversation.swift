@@ -97,6 +97,12 @@ struct ConversationMark: Codable, Equatable, Sendable {
     /// when none did. A conversation kept at its most is as long after one
     /// more entry, and the window saw nothing new in it.
     var dropped: Int?
+
+    /// Of [marks], by the names sessions have in the store of changes
+    /// (`ChangeOwner`), the one of this conversation.
+    func changes(in marks: [String: Int]) -> Int? {
+        key.firstIndex(of: ":").flatMap { marks[key.replacingCharacters(in: $0...$0, with: "-")] }
+    }
 }
 
 /// A conversation as its agent's own record holds it: when the record was

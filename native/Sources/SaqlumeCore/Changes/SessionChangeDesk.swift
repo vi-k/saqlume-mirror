@@ -48,6 +48,12 @@ struct SessionChangeSummary: Sendable {
         var isShared = false
         /// A boundary inside it has no state, and two stretches are one.
         var isJoined = false
+        /// The boundaries right before it have no state: what was done after
+        /// them is not known.
+        var isMissed = false
+        /// The session left a copy that is gone, and what it did there last
+        /// is not known.
+        var isCut = false
         /// Git no longer has what it is told by.
         var isLost = false
     }
@@ -58,6 +64,8 @@ struct SessionChangeSummary: Sendable {
     var totals: [Stretch] = []
     var uncommitted: ChangeCount?
     var isLate = false
+    /// There are boundaries, and no state at any.
+    var isMissed = false
     var repository = ""
     var objects = ""
     var alternates = ""
@@ -101,7 +109,8 @@ struct SessionChangeDesk: Sendable {
     // MARK: Keeping
 
     /// Writes a moment down. Only the owner's words begin a record. Gives
-    /// it when it has a boundary more.
+    /// it when the window has something new to ask for: a boundary more, or
+    /// the session in another copy.
     @discardableResult
     func keep(_ moment: SessionMoment, of session: String) throws -> SessionChangeRecord? {
         var record: SessionChangeRecord
@@ -117,14 +126,17 @@ struct SessionChangeDesk: Sendable {
         try write(moment, into: &record)
         guard record != before else { return nil }
         try store(session).save(record)
-        return record.boundaries.count != before.boundaries.count ? record : nil
+        let isNews = record.boundaries.count != before.boundaries.count || record.snaps.last?.root != before.snaps.last?.root
+        return isNews ? record : nil
     }
 
     private func write(_ moment: SessionMoment, into record: inout SessionChangeRecord) throws {
         if moment.move == .shared {
-            if record.isOpen, record.turns.last?.root == moment.root { record.turns[record.turns.count - 1].isShared = true }
-            return
+            guard record.isOpen, record.turns.last?.root == moment.root else { return }
+            Self.settleShared(&record)
+            return Self.meetOthers(&record, true)
         }
+        Self.settleShared(&record)
         record.named = moment.named
         if case let .message(said, of, packet) = moment.move {
             // The same packet sent again, its answer lost.
@@ -139,25 +151,39 @@ struct SessionChangeDesk: Sendable {
             // Without a state the turn goes on as it was: what is not known
             // to be others' is shown as the session's.
             if moment.move != .look, moment.move != .end, !record.isOpen { reopen(&record) }
-            if case let .message(said, of, packet) = moment.move, moment.tasks.isEmpty {
+            if record.isOpen, record.turns.last?.root == moment.root { Self.meetOthers(&record, moment.isShared) }
+            // Within a task the owner's words part nothing, but where the
+            // work begins is said of it too.
+            let isFirst = !record.boundaries.contains { $0.snap != nil }
+            if case let .message(said, of, packet) = moment.move, moment.tasks.isEmpty || isFirst {
+                let isMessage = moment.tasks.isEmpty
                 record.boundaries.append(
                     SessionBoundary(
-                        id: Self.nextID(record), kind: .message, at: moment.at, failed: moment.failed ?? "not taken",
-                        said: packet == nil ? said : nil, saidOf: of, packet: packet))
+                        id: Self.nextID(record), kind: isMessage ? .message : .task, at: moment.at,
+                        failed: moment.failed ?? "not taken", said: isMessage && packet == nil ? said : nil,
+                        saidOf: isMessage ? of : nil, tasks: moment.tasks, packet: isMessage ? packet : nil))
             }
             return
         }
         let wasOpen = record.isOpen
+        // The turn in a copy that went before its last state was taken: the
+        // work there is seen by what came of it here.
+        var gone: SessionTurn?
         if let last = record.snaps.last, last.root != moment.root {
             if record.isOpen {
-                if let left = moment.left { Self.snap(left, at: moment.at, isEnd: true, in: &record) }
+                if let left = moment.left {
+                    Self.snap(left, at: moment.at, isEnd: true, isShared: false, in: &record)
+                } else if !FileManager.default.fileExists(atPath: last.root) {
+                    gone = record.turns.last
+                }
                 try close(&record, at: moment.at)
                 Self.forgetVisit(&record, backTo: moment.root)
             }
             // It stopped in the copy it left; what is here is seen when it
             // goes to work here.
-            if moment.move == .end { return }
+            if moment.move == .end, gone == nil { return }
         }
+        if let gone { open(&record, moment, capture, after: gone) }
 
         switch moment.move {
         case .begin, .message: open(&record, moment, capture)
@@ -169,13 +195,21 @@ struct SessionChangeDesk: Sendable {
             open(&record, moment, capture)
         case .end:
             guard record.isOpen else { return }
-            record.turns[record.turns.count - 1].isShared = record.turns.last!.isShared || moment.isShared
+            Self.meetOthers(&record, moment.isShared)
             if record.tasks != moment.tasks { part(&record, moment, capture) }
-            Self.snap(capture, at: moment.at, isEnd: true, in: &record)
+            Self.snap(capture, at: moment.at, isEnd: true, isShared: moment.isShared, in: &record)
             return try close(&record, at: moment.at)
         }
-        record.turns[record.turns.count - 1].isShared = record.turns.last!.isShared || moment.isShared
+        // Whoever is here as the session comes back was not in the work it
+        // had stopped at.
+        if wasOpen { Self.meetOthers(&record, moment.isShared) }
         part(&record, moment, capture)
+        Self.meetOthers(&record, moment.isShared)
+    }
+
+    /// Others have worked in the copy since the last state, if [isShared].
+    private static func meetOthers(_ record: inout SessionChangeRecord, _ isShared: Bool) {
+        if isShared, let last = record.turns.indices.last { record.turns[last].isShared = true }
     }
 
     /// Parts the work here when the moment does.
@@ -189,7 +223,7 @@ struct SessionChangeDesk: Sendable {
         let isFirst = !record.boundaries.contains { $0.snap != nil }
         guard isMessage || isFirst || record.tasks != moment.tasks else { return }
         let hasWords = moment.tasks.isEmpty && packet == nil
-        Self.snap(capture, at: moment.at, isEnd: false, in: &record)
+        Self.snap(capture, at: moment.at, isEnd: false, isShared: moment.isShared, in: &record)
         record.boundaries.append(
             SessionBoundary(
                 id: Self.nextID(record), kind: moment.tasks.isEmpty ? .message : .task, at: moment.at,
@@ -197,14 +231,21 @@ struct SessionChangeDesk: Sendable {
                 saidOf: hasWords ? record.saidOf : nil, tasks: moment.tasks, packet: isMessage ? packet : nil))
     }
 
-    /// The session goes to work, unless it is at it.
-    private func open(_ record: inout SessionChangeRecord, _ moment: SessionMoment, _ capture: ChangeCapture) {
+    /// The session goes to work, unless it is at it. What it did in the
+    /// copy of the turn [gone] came here meanwhile: the turn is as long.
+    private func open(
+        _ record: inout SessionChangeRecord, _ moment: SessionMoment, _ capture: ChangeCapture,
+        after gone: SessionTurn? = nil
+    ) {
         guard !record.isOpen else { return }
         // Nothing changed since it stopped: the turn goes on.
         if let last = record.snaps.last, last.root == moment.root, last.capture == capture { return reopen(&record) }
         let turn = (record.turns.last?.id ?? 0) + 1
-        record.turns.append(SessionTurn(id: turn, root: moment.root, start: moment.began ?? moment.at))
-        Self.snap(capture, at: moment.at, isEnd: false, in: &record)
+        record.turns.append(
+            SessionTurn(
+                id: turn, root: moment.root, start: gone?.start ?? moment.began ?? moment.at,
+                isShared: gone.map { $0.isShared || moment.isShared } ?? false))
+        Self.snap(capture, at: moment.at, isEnd: false, isShared: moment.isShared, in: &record)
     }
 
     private func reopen(_ record: inout SessionChangeRecord) {
@@ -213,17 +254,24 @@ struct SessionChangeDesk: Sendable {
         record.turns[last].journal = nil
         record.turns[last].claimed = []
         guard let snap = record.snaps.last, snap.isEnd else { return }
+        record.turns[last].isShared = false
         if record.boundaries.contains(where: { $0.snap == snap.id }) || record.snaps.dropLast().last?.turn != snap.turn {
             record.snaps[record.snaps.count - 1].isEnd = false
         } else {
+            // What it said of the work before it, the next state will.
+            record.turns[last].isShared = snap.isShared ?? false
             record.snaps.removeLast()
         }
     }
 
     /// Puts a state into the open turn, unless the last one there is the
-    /// same.
-    private static func snap(_ capture: ChangeCapture, at: Int, isEnd: Bool, in record: inout SessionChangeRecord) {
+    /// same. With [isShared] others are at work in the copy as it is taken,
+    /// and so in what comes after.
+    private static func snap(
+        _ capture: ChangeCapture, at: Int, isEnd: Bool, isShared: Bool, in record: inout SessionChangeRecord
+    ) {
         guard let turn = record.turns.last else { return }
+        defer { record.turns[record.turns.count - 1].isShared = isShared }
         if let last = record.snaps.last, last.turn == turn.id, last.capture == capture {
             record.snaps[record.snaps.count - 1].isEnd = last.isEnd || isEnd
             return
@@ -231,7 +279,17 @@ struct SessionChangeDesk: Sendable {
         record.snaps.append(
             SessionSnap(
                 id: (record.snaps.last?.id ?? 0) + 1, at: at, root: turn.root, turn: turn.id, capture: capture,
-                isEnd: isEnd))
+                isEnd: isEnd, isShared: turn.isShared))
+    }
+
+    /// The states of a record written before each said whether others had
+    /// worked in the copy: their turn's word is theirs.
+    private static func settleShared(_ record: inout SessionChangeRecord) {
+        guard let turn = record.turns.last else { return }
+        for place in record.snaps.indices.reversed() {
+            guard record.snaps[place].turn == turn.id, record.snaps[place].isShared == nil else { return }
+            record.snaps[place].isShared = turn.isShared
+        }
     }
 
     /// The turn is over: what its copy's journal got meanwhile is kept with
@@ -344,7 +402,8 @@ struct SessionChangeDesk: Sendable {
         if prior.root != snap.root {
             let turn = record.turns.first { $0.id == snap.turn }
             guard isLast || turn?.end != nil || place + 1 < record.snaps.count else { return false }
-            guard let arrived = try arrival(of: (whole.tree, was), at: place, in: record, git: git) else {
+            let known = prior.isEnd ? nil : try unseen(at: place, over: (whole.tree, was), in: record, git: git)
+            guard let arrived = try known ?? arrival(of: (whole.tree, was), at: place, in: record, git: git) else {
                 part(&record, at: place)
                 record.snaps[place].foreign = LaidTree(tree)
                 record.snaps[place].whole = LaidTree(tree)
@@ -352,7 +411,10 @@ struct SessionChangeDesk: Sendable {
                 return true
             }
             record.snaps[place].hasArrived = true
-            if arrived.tree != tree || !arrived.mixed.isEmpty { record.snaps[place].arrived = arrived }
+            if known == nil {
+                if arrived.tree != tree || !arrived.mixed.isEmpty { record.snaps[place].arrived = arrived }
+                if !prior.isEnd, whole.tree == was { record.snaps[place].isCut = true }
+            }
             record.snaps[place].foreign = LaidTree(tree)
             step = .init(from: was, to: arrived.tree, mixed: arrived.mixed)
         } else if prior.turn == snap.turn {
@@ -384,28 +446,61 @@ struct SessionChangeDesk: Sendable {
         let entries = try journal(of: turn, in: record).filter { $0.at <= snap.at }
         guard first.capture.head != snap.capture.head, let head = snap.capture.head, entries.contains(where: Self.isBrought)
         else { return LaidTree(began) }
+        let (old, new, _) = try others(from: first.capture.head, to: head, by: entries, of: turn, in: record, git: git)
+        let laid = try TreeCarry(git: git, followsRenames: true).carry(from: old.tree, to: new.tree, onto: began)
+        return LaidTree(laid, with: old.mixed.union(new.mixed).map(\.text))
+    }
 
+    /// The state at [place], the first after a copy that went before its
+    /// last state was taken, without what the session did there since the
+    /// one before: that is told by the commits which came here meanwhile,
+    /// [work] being what was seen of it. Nil when none of them are its.
+    private func unseen(
+        at place: Int, over work: (from: String, to: String), in record: SessionChangeRecord, git: ChangeGit
+    ) throws -> LaidTree? {
+        let snap = record.snaps[place]
+        guard let turn = record.turns.first(where: { $0.id == snap.turn }), let tree = snap.capture.tree,
+            let head = snap.capture.head
+        else { return nil }
+        let entries = try journal(of: turn, in: record).filter { $0.at <= snap.at }
+        guard let first = entries.first, first.old != head else { return nil }
+        let (_, new, hasOwn) = try others(from: first.old, to: head, by: entries, of: turn, in: record, git: git)
+        guard hasOwn else { return nil }
+        // What is not committed here is not known to be the session's.
+        let carry = TreeCarry(git: git, followsRenames: true)
+        let without = try carry.carry(from: git.tree(head), to: new.tree, onto: tree)
+        let seen = try carry.carry(from: work.from, to: work.to, onto: without.tree)
+        return LaidTree(seen, with: new.mixed.union(without.mixed).map(\.text))
+    }
+
+    /// What others did on the two lines of commits, to [old] and to [head],
+    /// since these part, [entries] being the journal of the copy meanwhile;
+    /// and whether any commit was the session's.
+    private func others(
+        from old: String?, to head: String, by entries: [RefJournal.Entry], of turn: SessionTurn,
+        in record: SessionChangeRecord, git: ChangeGit
+    ) throws -> (old: ForeignTree.Result, new: ForeignTree.Result, hasOwn: Bool) {
         let trunks = try tasks.trunks(git, root: turn.root)
         let claimed = try turn.end != nil ? Set(turn.claimed) : claimed(besides: record)
         let ownership = try TaskOwnership.read(
             journal: RefJournal(entries: entries),
-            spans: [WorkSpan(head: first.capture.head ?? "", start: turn.start, end: turn.end)], trunks: trunks,
+            spans: [WorkSpan(head: old ?? "", start: turn.start, end: turn.end)], trunks: trunks,
             known: record.made(through: turn.id - 1), claimed: claimed, git: git)
         let others = ForeignTree(git: git, ownership: ownership, trunks: trunks)
         // The two lines of commits part here: what others did on the one
         // before is out of the copy, and what they did on this one is in.
         var met: String?
-        if let from = first.capture.head {
+        if let from = old {
             let common = try git.attempt(["merge-base", from, head])
             met = String(decoding: common.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             if common.status != 0 { met = nil }
         }
         let base = try met ?? git.emptyTree()
         func line(_ tip: String) -> String { met.map { "\($0)..\(tip)" } ?? tip }
-        let old = try others.others(along: first.capture.head.map(line), from: base)
-        let new = try others.others(along: line(head), from: base)
-        let laid = try TreeCarry(git: git, followsRenames: true).carry(from: old.tree, to: new.tree, onto: began)
-        return LaidTree(laid, with: old.mixed.union(new.mixed).map(\.text))
+        return (
+            try others.others(along: old.map(line), from: base), try others.others(along: line(head), from: base),
+            !ownership.own.isEmpty
+        )
     }
 
     /// The first state in the copy the session came to, with the work of
@@ -496,13 +591,14 @@ struct SessionChangeDesk: Sendable {
 
     /// The copy as it is, put after the last state for a look at it.
     private func put(_ live: SessionMoment, _ capture: ChangeCapture, into look: inout SessionChangeRecord) {
+        Self.settleShared(&look)
         if look.isOpen, look.snaps.last?.root == live.root {
-            look.turns[look.turns.count - 1].isShared = look.turns.last!.isShared || live.isShared
+            Self.meetOthers(&look, live.isShared)
         } else {
             if look.isOpen { try? close(&look, at: live.at) }
             look.turns.append(SessionTurn(id: (look.turns.last?.id ?? 0) + 1, root: live.root, start: live.at))
         }
-        Self.snap(capture, at: live.at, isEnd: false, in: &look)
+        Self.snap(capture, at: live.at, isEnd: false, isShared: live.isShared, in: &look)
     }
 
     /// What was told last, for the window to show while it is worked out
@@ -526,6 +622,7 @@ struct SessionChangeDesk: Sendable {
         var made = SessionChangeSummary(id: record.id, isLate: record.isLate)
         guard let last = record.snaps.last else {
             made.root = project
+            made.isMissed = !record.boundaries.isEmpty
             return made
         }
         let git = try git(record.session, root: last.root)
@@ -537,30 +634,42 @@ struct SessionChangeDesk: Sendable {
         var from: SessionBoundary?
         var first: SessionBoundary?
         var isJoined = false
+        // Whether the boundaries passed since the last end had no state, and
+        // the same of those before the work at hand and the whole of it.
+        var isPassed = false, isMissed = false, isWholeMissed = false
         func add(to next: SessionBoundary?) {
             guard let from else { return }
             var one = stretch(from, next, of: &record, git: git)
             one.isJoined = isJoined
+            one.isMissed = isMissed
             made.stretches.append(one)
+        }
+        func addWhole(to next: SessionBoundary?) {
+            guard let first else { return }
+            var one = stretch(first, next, of: &record, git: git)
+            one.isMissed = isWholeMissed
+            made.totals.append(one)
         }
         for edge in record.boundaries {
             guard edge.snap != nil else {
-                isJoined = from != nil
+                if from == nil { isPassed = true } else { isJoined = true }
                 continue
             }
             add(to: edge)
-            isJoined = false
+            (isJoined, isMissed) = (false, isPassed)
             if edge.kind == .end {
-                if let first { made.totals.append(stretch(first, edge, of: &record, git: git)) }
+                addWhole(to: edge)
                 (from, first) = (nil, nil)
             } else {
+                if first == nil { (first, isWholeMissed) = (edge, isPassed) }
                 from = edge
-                first = first ?? edge
             }
+            isPassed = false
         }
         add(to: nil)
-        if let first { made.totals.append(stretch(first, nil, of: &record, git: git)) }
-        if let tree = last.capture.tree {
+        addWhole(to: nil)
+        // Of a copy that is gone nothing waits to be committed.
+        if let tree = last.capture.tree, FileManager.default.fileExists(atPath: last.root) {
             let head = try? last.capture.head.map { try git.tree($0) } ?? git.emptyTree()
             made.uncommitted = try? head.map {
                 TaskChangeDesk.count(
@@ -580,6 +689,7 @@ struct SessionChangeDesk: Sendable {
         var made = SessionChangeSummary.Stretch(
             from: from, to: to, root: places.map { record.snaps[$0.1].root } ?? record.snaps.last?.root ?? project)
         made.isShared = places.map { isShared($0.0, $0.1, in: record) } ?? false
+        made.isCut = places.map { record.snaps[$0.0...$0.1].dropFirst().contains { $0.isCut == true } } ?? false
         let key = "\(from.id)-\(to.map { String($0.id) } ?? Self.now)"
         if let known = record.counts[key] {
             made.count = known
@@ -595,7 +705,9 @@ struct SessionChangeDesk: Sendable {
     private func isShared(_ from: Int, _ to: Int, in record: SessionChangeRecord) -> Bool {
         let turns = Dictionary(record.turns.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         return zip(record.snaps[from...to], record.snaps[from...to].dropFirst()).contains {
-            $0.turn == $1.turn && turns[$0.turn]?.isShared == true
+            // Out of a copy that is gone the work goes on into the next.
+            ($0.turn == $1.turn || ($0.root != $1.root && !$0.isEnd))
+                && $1.isShared ?? (turns[$0.turn]?.isShared == true)
         }
     }
 

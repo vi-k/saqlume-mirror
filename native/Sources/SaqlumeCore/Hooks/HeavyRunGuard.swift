@@ -61,7 +61,7 @@ struct HeavyRunGuard: Sendable {
             let measured = HeavyRunFingerprint(run).flatMap(memory.verdict(of:))
             guard measured == .heavy || (measured == nil && run.listed) else { continue }
             guard hasWrapper(), isQueued(vendor: vendor, sessionID: sessionID, process: process) else { return nil }
-            return AgentNotices.heavyRun(run.words, measured: measured != nil, in: language())
+            return AgentNotices.heavyRun(run, measured: measured != nil, in: language())
         }
         return nil
     }

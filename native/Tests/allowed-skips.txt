@@ -7,6 +7,8 @@ any TerminalNamesTests.testTheRealLookupNamesARealTerminal — needs a terminal 
 linux DBusClientTests.testLogindHandsAnInhibitorOverTheSystemBus — needs logind on a system bus, which CI's container has not
 linux DBusClientTests.testTheSessionBusAnswersPingAndNamesItsOwner — needs a user session bus, which CI and a check outside a desktop session have not
 linux LinuxLidTests.testTheRealUPowerAnswers — needs a lid UPower watches, which CI and a machine without one have not
+linux LinuxNameServiceTests.testTheSystemBusResolvedAnswers — needs systemd-resolved on a system bus, which CI's container has not
+linux LogindSessionTests.testTheRealLogindAnswers — needs logind and a graphical session, which CI's container and a check outside a desktop session have not
 linux PowerDevilSleepTests.testTheRealPowerDevilTakesAndLetsGo — needs Plasma's PowerDevil on the session bus, which CI and a machine without Plasma have not
 linux SecretServiceTests.testTheRealSecretServiceKeepsAndForgets — needs an open Secret Service collection (KWallet with a wallet), which CI and a fresh session have not
 linux ServiceUnitTests.testSystemdReadsTheUnitWithoutAWord — needs systemd-analyze, which CI's container has not
