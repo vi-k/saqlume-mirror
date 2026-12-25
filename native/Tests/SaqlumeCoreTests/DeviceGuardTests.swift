@@ -510,6 +510,32 @@ final class DeviceGuardTests: XCTestCase {
         XCTAssertNil(guardian.answer(vendor: .claude, input: bash("ls")))
     }
 
+    /// The note that a phone waited for is the session's rides only on the
+    /// session's own call, before the lease's other notices, which a subagent
+    /// that works with the phone reads too (task 468).
+    func testTheNoteOfAGrantRidesOnlyOnTheSessionsOwnCall() throws {
+        let socket = try temporaryFolder().appendingPathComponent("run/helper.sock")
+        let leases = LeaseNoticeBox(socketURL: socket)
+        let grants = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.grantFolder)
+        XCTAssertEqual(LeaseNoticeBox.grantFolder, "grant-notices")
+        try grants.post("the phone is yours", vendor: .claude, sessionID: session)
+        try leases.post("finish calmly", vendor: .claude, sessionID: session)
+        let guardian = DeviceGuard(
+            line: StubDeviceGuardLine(answer: nil), environment: [:], notices: leases, grantNotices: grants)
+        var subagent = try XCTUnwrap(try JSONSerialization.jsonObject(with: bash("ls")) as? [String: Any])
+        subagent["agent_id"] = "a1b2c3"
+        func told(_ input: Data) throws -> String? {
+            guard let output = guardian.answer(vendor: .claude, input: input) else { return nil }
+            let printed = try JSONSerialization.jsonObject(with: output) as? [String: [String: String]]
+            return printed?["hookSpecificOutput"]?["additionalContext"]
+        }
+
+        XCTAssertEqual(try told(try JSONSerialization.data(withJSONObject: subagent)), "finish calmly")
+        try leases.post("finish calmly", vendor: .claude, sessionID: session)
+        XCTAssertEqual(try told(bash("ls")), "the phone is yours\n\nfinish calmly")
+        XCTAssertNil(try told(bash("ls")))
+    }
+
     /// What the owner did in the tracker comes with the session's next command,
     /// after the other notices.
     func testTheTrackerNoticeComesWithTheNextCommand() throws {

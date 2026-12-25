@@ -321,10 +321,17 @@ final class _OverAnchor extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size childSize) {
     // The gap is what a pointer crosses while the card waits for it.
-    final right = anchor.right + 4;
-    if (beside && right + childSize.width + cardMargin <= size.width) {
+    final right = anchor.right + 4, left = anchor.left - 4 - childSize.width;
+    final side = !beside
+        ? null
+        : right + childSize.width + cardMargin <= size.width
+        ? right
+        : left >= cardMargin
+        ? left
+        : null;
+    if (side != null) {
       return Offset(
-        right,
+        side,
         anchor.top.clamp(
           cardMargin,
           math.max(cardMargin, size.height - childSize.height - cardMargin),

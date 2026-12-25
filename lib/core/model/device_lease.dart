@@ -157,6 +157,7 @@ class DeviceLease {
     this.apps = const [],
     this.waiting = const [],
     this.handover,
+    this.claim = false,
   });
 
   /// The phone's own identity — `ro.serialno` or the UDID — which is how the
@@ -184,6 +185,10 @@ class DeviceLease {
   /// The owner's hand-over under way, if he started one.
   final LeaseHandoverView? handover;
 
+  /// Whether the phone was given to the holder from the queue and it has not
+  /// taken it yet (task 468). Never from a helper too old to say.
+  final bool claim;
+
   /// Throws [FormatException] for a lease that cannot be read, its holder's
   /// kind included — see [tryFromJson] for the snapshot's way of taking that.
   factory DeviceLease.fromJson(Map<String, Object?> json) => DeviceLease(
@@ -202,6 +207,7 @@ class DeviceLease {
       for (final entry in _list(json, 'waiting')) ?_waiter(entry),
     ]),
     handover: LeaseHandoverView.tryFromJson(json['handover']),
+    claim: json['claim'] == true,
   );
 
   /// The lease, or nothing when it cannot be read.
@@ -252,7 +258,8 @@ class DeviceLease {
       other.until == until &&
       listEquals(other.apps, apps) &&
       listEquals(other.waiting, waiting) &&
-      other.handover == handover;
+      other.handover == handover &&
+      other.claim == claim;
 
   @override
   int get hashCode => Object.hash(
@@ -264,6 +271,7 @@ class DeviceLease {
     Object.hashAll(apps),
     Object.hashAll(waiting),
     handover,
+    claim,
   );
 }
 

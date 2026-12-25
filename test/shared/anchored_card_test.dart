@@ -53,6 +53,43 @@ void main() {
     expect(find.byKey(card), findsNothing);
   });
 
+  // Task 483: the list of the changes is at the window's right edge, and a
+  // card over its rows hid the ones beside.
+  for (final (where, alignment) in [
+    ('right of its anchor', Alignment.centerLeft),
+    ('left of it at the right edge', Alignment.centerRight),
+  ]) {
+    testWidgets('a card beside stands $where', (tester) async {
+      const words = ValueKey('words');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: alignment,
+              child: AnchoredCard(
+                of: 'words',
+                region: region,
+                beside: true,
+                card: (_) => const SizedBox(key: card, width: 300, height: 40),
+                child: const SizedBox(key: words, width: 100, height: 20),
+              ),
+            ),
+          ),
+        ),
+      );
+      final pointer = await mouse(tester);
+      await pointer.moveTo(tester.getCenter(find.byKey(words)));
+      await tester.pump(const Duration(milliseconds: 300));
+      final anchor = tester.getRect(find.byKey(words));
+      final shown = tester.getRect(find.byKey(card));
+      if (alignment == Alignment.centerLeft) {
+        expect(shown.left, greaterThanOrEqualTo(anchor.right));
+      } else {
+        expect(shown.right, lessThanOrEqualTo(anchor.left));
+      }
+    });
+  }
+
   // Task 322: the stage's card over the plate under the pointer, its
   // neighbour's at once, with no new wait.
   testWidgets('the card stands over its anchor and follows it at once', (

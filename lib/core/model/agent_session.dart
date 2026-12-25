@@ -190,6 +190,7 @@ class AgentSession {
     this.conversation,
     this.changes,
     this.picker,
+    this.consoleQuestions = const [],
     this.contextWindow,
     this.unloaded,
     this.viewer,
@@ -531,6 +532,14 @@ class AgentSession {
   /// it waits on none, or the guard is not installed. See [PendingPicker].
   final PendingPicker? picker;
 
+  /// The questions of a picker the session waits on in its console alone:
+  /// none of Saqlume's guards holds it, so the window shows them and the
+  /// owner answers in the console (task 481). Only of a background job of
+  /// Claude Code, whose file names them; empty otherwise, and from a helper
+  /// too old to say. The file says neither a question's header nor whether
+  /// it takes several options.
+  final List<PickerQuestion> consoleQuestions;
+
   /// How full the session's context is, as its Claude Code status line or
   /// its codex thread's file last said; nothing before its first answer,
   /// from agy, or from a helper too old to say. See [ContextWindow].
@@ -678,6 +687,7 @@ class AgentSession {
     conversation: conversation,
     changes: changes,
     picker: picker,
+    consoleQuestions: consoleQuestions,
     contextWindow: measured ? contextWindow : null,
     unloaded: unloaded,
     viewer: viewer,
@@ -804,6 +814,7 @@ class AgentSession {
     conversation: ConversationMark.fromJson(json['conversation']),
     changes: json['changes'] == null ? null : requiredInt(json, 'changes'),
     picker: PendingPicker.fromJson(json['picker']),
+    consoleQuestions: PickerQuestion.listFromJson(json['console_questions']),
     contextWindow: ContextWindow.fromJson(json['context_window']),
   );
 
@@ -864,6 +875,7 @@ class AgentSession {
       other.summary == summary &&
       other.conversation == conversation &&
       other.picker == picker &&
+      listEquals(other.consoleQuestions, consoleQuestions) &&
       other.changes == changes &&
       other.contextWindow == contextWindow &&
       other.unloaded == unloaded &&
@@ -926,6 +938,7 @@ class AgentSession {
     conversation,
     changes,
     picker,
+    Object.hashAll(consoleQuestions),
     contextWindow,
     unloaded,
     viewer,

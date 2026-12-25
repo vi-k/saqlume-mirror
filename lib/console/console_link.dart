@@ -7,7 +7,10 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 
 import '../app/action_log.dart';
+import '../changes/changes_words.dart' show StageNames;
+import '../changes/line_comments_book.dart';
 import '../changes/task_changes.dart' show ChangesNear;
+import '../changes/task_changes_book.dart';
 import '../core/platform/host_commands.dart';
 import '../highlight/code_tones.dart';
 import '../tracker/tracker_model.dart' show TrackerNumber, TrackerRef;
@@ -912,6 +915,13 @@ final class ConsoleLinks {
   /// block reads them.
   CentreFiles? Function()? openFiles;
 
+  /// The changes the centre shows, for their list in the right panel (task
+  /// 483): the very books the centre reads them from. Asked anew at each
+  /// build, as a session's comments get another book once its changes are
+  /// begun anew. None while the centre shows no changes; set while the
+  /// window is up.
+  ChangesShown? Function()? changesShown;
+
   /// A press on the open file [path] beside the console in the centre, as
   /// on its tab: shown, or, shown already, fleeting no more. Set while the
   /// window is up.
@@ -1642,6 +1652,16 @@ typedef CentreFiles = ({
   String? shown,
   Set<String> fleeting,
   List<String> held,
+});
+
+/// The changes the centre shows: see [ConsoleLinks.changesShown].
+/// [stageName] names the stages of their task's workflow, and [onTask] opens
+/// the changes of a task their session held.
+typedef ChangesShown = ({
+  TaskChangesBook book,
+  LineCommentsBook? comments,
+  StageNames stageName,
+  ValueChanged<int> onTask,
 });
 
 final class _Told extends ChangeNotifier {

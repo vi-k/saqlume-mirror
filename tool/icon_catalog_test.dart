@@ -41,6 +41,7 @@ const materialGlyphs = <(String, IconData)>[
   ('Source Control', Icons.call_split),
   ('To Do', Icons.checklist),
   ('Мир', Icons.public),
+  ('Изменения', Icons.difference_outlined),
   ('Другая копия', Icons.warning_amber_rounded),
   ('Скрыть', Icons.close),
   ('Перейти', Icons.arrow_forward),
@@ -536,7 +537,7 @@ void main() {
   });
 
   testWidgets('the catalog of the app\'s icons', (tester) async {
-    tester.view.physicalSize = const Size(2200, 6960);
+    tester.view.physicalSize = const Size(2200, 7070);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final key = GlobalKey();

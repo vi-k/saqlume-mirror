@@ -23,6 +23,13 @@ final class LiveStopSessionRegistry: StopSessionProviding, @unchecked Sendable {
     /// no longer finds, lowered, while it reads which of them sleep; see
     /// `replace`.
     private var settling: Set<String> = []
+    /// The sessions a place in a phone's queue stands for though no process
+    /// runs them, as `LiveHelperDaemon.liveHolders` writes holders; see
+    /// `settleSleepers`.
+    private var sleepers: Set<String> = []
+    private var unsure: Set<String> = []
+    /// The cycle under way has not said yet who of those gone sleeps.
+    private var sleepersUnsettled = false
 
     init() {}
 
@@ -71,6 +78,7 @@ final class LiveStopSessionRegistry: StopSessionProviding, @unchecked Sendable {
                 $0.vendor == .claude ? $0.agentSessionID?.lowercased() : nil
             }).union(settling ? self.settling : [])
             self.settling = settling ? before.subtracting(named) : []
+            sleepersUnsettled = settling
             sessionsByID = Dictionary(
                 sessions.map { ($0.id, $0) },
                 uniquingKeysWith: { current, candidate in
@@ -96,6 +104,25 @@ final class LiveStopSessionRegistry: StopSessionProviding, @unchecked Sendable {
             }
             self.asleep = Set(asleep.map { $0.lowercased() })
             settling = []
+        }
+    }
+
+    /// The cycle knows who of Saqlume's sleeps, Claude Code's and Codex's
+    /// alike, and of whom it is not known yet (`LeaseSleeperWatch`).
+    func settleSleepers(asleep: Set<String>, unsure: Set<String>) {
+        lock.withLock {
+            sleepers = asleep
+            self.unsure = unsure
+            sleepersUnsettled = false
+        }
+    }
+
+    /// Whether [holder], which no process runs, sleeps; until the cycle
+    /// under way has settled it, nobody is told gone.
+    func rest(of holder: String) -> LeaseFate {
+        lock.withLock {
+            if sleepersUnsettled || unsure.contains(holder) { return .unsure }
+            return sleepers.contains(holder) ? .asleep : .gone
         }
     }
 

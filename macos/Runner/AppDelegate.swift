@@ -785,6 +785,9 @@ class AppDelegate: FlutterAppDelegate {
         self?.viewMenu?.setFolderItems(editor: editor, finder: finder)
       },
       setWorldMenu: { [weak self] available in self?.viewMenu?.setWorld(available: available) },
+      setChangesMenu: { [weak self] available in
+        self?.viewMenu?.setChanges(available: available)
+      },
       setTrackerMenu: { [weak self] title in self?.viewMenu?.setTracker(title: title) },
       applyMenuBarWords: { [weak self] words in self?.menuBarWords.apply(words) },
       windowInSight: { [weak self] in ConsentCorner.isShown(self?.mainFlutterWindow) })

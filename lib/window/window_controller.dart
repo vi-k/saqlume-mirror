@@ -260,8 +260,8 @@ final class WindowController extends ChangeNotifier {
   /// [worldPlace] or [noProjectPlace]. The right panel draws the tab
   /// remembered there. Nothing is written: the place is the window's to
   /// say, and every memory is kept already.
-  void showPlace(String place) {
-    final next = _layout.atPlace(place);
+  void showPlace(String place, {({String row, String path})? changes}) {
+    final next = _layout.atPlace(place).atChanges(changes);
     if (identical(next, _layout)) return;
     _layout = next;
     notifyListeners();
@@ -309,6 +309,11 @@ final class WindowController extends ChangeNotifier {
   /// [path] open beside the console of the row [key], and shown.
   void openFileTab(String key, String path) =>
       _change(_layout.withFileOpened(key, path));
+
+  /// The tab of changes [path] of the row [key] shown with their list in the
+  /// right panel: see [WindowLayout.withChangesOpened].
+  void openChangesTab(String key, String path) =>
+      _change(_layout.withChangesOpened(key, path));
 
   /// The file [path] of the row [key] shown, or its console for null.
   void showFileTab(String key, String? path) =>
@@ -423,17 +428,6 @@ final class WindowController extends ChangeNotifier {
     double? column,
   }) => _drag(
     _layout.resized(side, width, windowWidth: windowWidth, column: column),
-  );
-
-  /// Draws the files of a tab of changes [width] wide; written by
-  /// [resizeEnded].
-  void resizeChanges(double width) => _drag(
-    _layout.copyWith(
-      changesWidth: width.clamp(
-        WindowLayout.minChangesWidth,
-        WindowLayout.maxChangesWidth,
-      ),
-    ),
   );
 
   /// Shows the changed pictures of every tab of changes as [view].

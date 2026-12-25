@@ -397,6 +397,162 @@ void main() {
     });
   });
 
+  /// The list of the changes the centre shows is a tab of the right panel
+  /// that is there only over them (task 483).
+  group('over the changes in the centre', () {
+    final path = trackerChangesTabPath('/p', 13);
+    final other = trackerChangesTabPath('/p', 14);
+    const row = 'job:975e0f1b';
+    WindowLayout over(WindowLayout layout, String path) =>
+        layout.withChangesOpened(row, path).atChanges((row: row, path: path));
+    const listed = (tab: PanelTab.changes, folded: false);
+    const folded = (tab: PanelTab.changes, folded: true);
+
+    test('their list is open whatever the project had, whose own panel is '
+        'as it was after them', () {
+      for (final before in [
+        WindowLayout.initial.atPlace('/p').shownTab(PanelTab.todo),
+        WindowLayout.initial.atPlace('/p').foldedRight(),
+        WindowLayout.initial.atPlace(worldPlace),
+      ]) {
+        final was = before.memoryAt(world: true);
+        final now = over(before, path);
+        expect(now.memoryAt(world: true), listed);
+        expect(now.showsChangesList, isTrue);
+        final pressed = now
+            .toggledTab(PanelTab.source, world: true)
+            .toggledTab(PanelTab.source, world: true);
+        expect(pressed.memoryAt(world: true), (
+          tab: PanelTab.source,
+          folded: true,
+        ));
+        expect(pressed.atChanges(null).memoryAt(world: true), was);
+        expect(pressed.tabMemory, before.tabMemory);
+      }
+    });
+
+    test('each of their tabs keeps its own panel, and one opened anew lists '
+        'them again', () {
+      final first = over(
+        WindowLayout.initial,
+        path,
+      ).toggledTab(PanelTab.changes, world: false);
+      expect(first.memoryAt(world: false), folded);
+      final second = over(first, other);
+      expect(second.memoryAt(world: false), listed);
+      final back = second.withFileShown(row, path).atChanges((
+        row: row,
+        path: path,
+      ));
+      expect(back.memoryAt(world: false), folded);
+      expect(over(back, path).memoryAt(world: false), listed);
+    });
+
+    test('what they kept survives a restart, goes with the tab and follows '
+        'its new name', () {
+      final kept = over(
+        WindowLayout.initial,
+        path,
+      ).toggledTab(PanelTab.todo, world: false);
+      final read = WindowLayout.decode(kept.encode())!;
+      expect(read.changesAt, isNull, reason: 'the window says it');
+      expect(read.fileTabs[row]!.panels, {
+        path: (tab: PanelTab.todo, folded: false),
+      });
+      expect(kept.withFileClosed(row, path).fileTabs[row]?.panels ?? {}, {});
+      expect(kept.withFileRenamed(row, path, other).fileTabs[row]!.panels, {
+        other: (tab: PanelTab.todo, folded: false),
+      });
+    });
+
+    test('a file that is no tab of changes keeps no panel, and the project '
+        'no changes', () {
+      final layout = over(WindowLayout.initial, path);
+      final json = layout.toJson();
+      final read = WindowLayout.decode(
+        jsonEncode({
+          ...json,
+          'tab_memory': {
+            '/p': {'tab': 'changes', 'folded': false},
+          },
+          'file_tabs': {
+            row: {
+              'files': ['/p/a.dart', path],
+              'shown': path,
+              'panels': {
+                '/p/a.dart': {'tab': 'todo', 'folded': false},
+                path: {'tab': 'gone', 'folded': true},
+              },
+            },
+          },
+        }),
+      )!;
+      expect(read.tabMemory, isEmpty);
+      expect(read.fileTabs[row]!.panels, isEmpty);
+    });
+
+    test('elsewhere their tab does not open', () {
+      final layout = WindowLayout.initial.atPlace('/p');
+      expect(
+        identical(layout.toggledTab(PanelTab.changes, world: true), layout),
+        isTrue,
+      );
+      expect(identical(layout.shownTab(PanelTab.changes), layout), isTrue);
+    });
+
+    test('the World gone while they show it leaves their list', () {
+      final layout = over(
+        WindowLayout.initial,
+        path,
+      ).toggledTab(PanelTab.world, world: true);
+      expect(layout.memoryAt(world: true).tab, PanelTab.world);
+      expect(layout.memoryAt(world: false), listed);
+    });
+
+    test('the list has a width of its own, 200 to 1200, and leaves the '
+        'centre its least', () {
+      final layout = over(WindowLayout.initial, path);
+      double drag(double width, {double window = 2400}) => layout
+          .resized(WindowSide.right, width, windowWidth: window, column: 7.8)
+          .changesWidth;
+      expect(drag(433), 433);
+      expect(drag(100), 200);
+      expect(drag(1500), 1200);
+      expect(drag(1500, window: 1400), 1400 - 300 - 2 - TabRail.width - 480);
+      final wide = layout.resized(WindowSide.right, 700, windowWidth: 2400);
+      expect(wide.rightWidth, layout.rightWidth);
+      expect(wide.fittedWidths(2400), (left: 300.0, right: 700.0));
+      expect(wide.atChanges(null).fittedWidths(2400).right, 300);
+      // Over the changes with another tab open the panel is the usual one.
+      final todo = wide.toggledTab(PanelTab.todo, world: false);
+      expect(todo.fittedWidths(2400).right, 300);
+      expect(
+        todo.resized(WindowSide.right, 400, windowWidth: 2400).changesWidth,
+        700,
+      );
+      // It gives way before the Agents.
+      expect(wide.fittedWidths(1036), (left: 300.0, right: 218.0));
+      expect(
+        wide.minimumWindowWidth(),
+        480 + 220 + 200 + 2 * WindowLayout.dividerWidth + TabRail.width,
+      );
+    });
+
+    test('the console under them keeps the width it has without them', () {
+      final before = WindowLayout.initial.atPlace('/p');
+      final width = before.centreWidth(1600);
+      var layout = over(before, path);
+      expect(layout.centreWidth(1600), isNot(width));
+      expect(layout.consoleWidth(1600), width);
+      layout = layout.resized(WindowSide.right, 700, windowWidth: 1600);
+      expect(layout.consoleWidth(1600), width);
+      layout = layout.toggledTab(PanelTab.changes, world: false);
+      expect(layout.consoleWidth(1600), width);
+      final shut = over(before.foldedRight(), path);
+      expect(shut.consoleWidth(1600), width + 300 + WindowLayout.dividerWidth);
+    });
+  });
+
   group('the seed from the panel', () {
     List<CompactBlockChoice> panel(List<(String, bool)> rows) => [
       for (final (id, shown) in rows) CompactBlockChoice(id: id, shown: shown),
@@ -3742,6 +3898,7 @@ void main() {
         PanelTab.source,
         PanelTab.todo,
         PanelTab.world,
+        PanelTab.changes,
       ]);
       expect(PanelTab.homeOf(charts), PanelTab.health);
       expect(PanelTab.homeOf(processes), PanelTab.health);

@@ -3,13 +3,13 @@ import Foundation
 /// A conversation Claude Code keeps as a background job, as the job's own file
 /// says: `~/.claude/jobs/<job>/state.json`.
 ///
-/// Eight things are read out of that file and nothing else: the name, the
+/// Nine things are read out of that file and nothing else: the name, the
 /// folder, Claude Code's word about the turn, when the file was last written,
 /// which conversation it is, the login it signs in with, when the job was
-/// made, and the kinds of work it still has out. The rest of the
+/// made, the kinds of work it still has out, and the questions of a picker
+/// that stands in its console. The rest of the
 /// file is the work itself in the conversation's own words — what it was
-/// asked, what it answered, what it asks of the owner — and none of it leaves
-/// the parse. See
+/// asked, what it answered — and none of it leaves the parse. See
 /// `docs/records/2026-10-15-every-claude-background-session-in-the-panel-design.md`.
 struct ClaudeJob: Equatable, Sendable {
     /// The job's directory, eight hexadecimal digits: the name `claude agents`
@@ -92,6 +92,20 @@ struct ClaudeJob: Equatable, Sendable {
     /// bytes, nothing when it says nothing.
     let detail: String?
 
+    /// The questions of the picker (`AskUserQuestion`) that stands in the
+    /// job's console, as `block.questions` holds them; none without one.
+    ///
+    /// Claude Code 2.1.358 writes them the moment the session's own file
+    /// says `waiting`, and takes them away the moment the picker is answered
+    /// or left by Esc (measured 2026-12-25). A process killed under its
+    /// picker leaves them there until the conversation is taken up again, so
+    /// alone they do not say that anything is asked now
+    /// (`ConsoleQuestionWatch`). A question's header and whether it takes
+    /// several options are not in the file: the header is none here, and
+    /// `multiSelect` false says nothing. For the row in the snapshot and
+    /// nothing else: never stored, logged or exported.
+    let questions: [PickerQuestion]
+
     init(
         id: String,
         name: String?,
@@ -105,7 +119,8 @@ struct ClaudeJob: Equatable, Sendable {
         nothingOut: Bool = false,
         cliVersion: String? = nil,
         detail: String? = nil,
-        workOut: Bool? = nil
+        workOut: Bool? = nil,
+        questions: [PickerQuestion] = []
     ) {
         self.id = id
         self.name = name
@@ -120,6 +135,7 @@ struct ClaudeJob: Equatable, Sendable {
         self.cliVersion = cliVersion
         self.detail = detail
         self.workOut = workOut ?? !inFlight.isEmpty
+        self.questions = questions
     }
 }
 
@@ -528,8 +544,20 @@ final class DarwinClaudeJobReader: ClaudeJobReading, @unchecked Sendable {
             nothingOut: nothingOut(out),
             cliVersion: AgentRecognizer.version(of: object["cliVersion"] as? String),
             detail: detail(object["detail"] as? String),
-            workOut: workOut(out)
+            workOut: workOut(out),
+            questions: questions(object["block"] as? [String: Any])
         )
+    }
+
+    /// The questions of `block`, cleaned and bounded as the picker guard
+    /// cleans the same picker's (`PickerGuard.questions(of:)`); none for a
+    /// block of another kind or a picker the window could not show.
+    static func questions(_ block: [String: Any]?) -> [PickerQuestion] {
+        guard let asked = block?["questions"] as? [Any],
+              let data = try? JSONSerialization.data(withJSONObject: ["questions": asked]),
+              let input = try? JSONDecoder().decode([String: JSONValue].self, from: data)
+        else { return [] }
+        return PickerGuard.questions(of: input)?.cleaned ?? []
     }
 
     /// Room for the whole of what a session says about itself: the longest on

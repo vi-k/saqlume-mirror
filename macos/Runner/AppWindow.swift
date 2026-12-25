@@ -166,6 +166,9 @@ struct ViewMenuLabels: Equatable {
   var source = "Source Control"
   var todo = "To Do"
   var worldTab = "World"
+  /// The tab of the changes the centre shows, on ⌃⌘C: its item stays, and is
+  /// unavailable while the centre shows none.
+  var changesTab = "Changes"
   /// «View»'s item whose submenu holds the right panel's tabs, the owner's
   /// word of 2026-11-02, the same way.
   var panels = "Panels"
@@ -398,6 +401,9 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   /// Whether a world exists, and with it the World's tab: its item stands
   /// in the menu only then.
   private var worldAvailable = false
+  /// Whether the centre shows the changes of a task or a session, as the
+  /// window last said: their tab is there only then.
+  private var changesAvailable = false
   private(set) var items: [NSMenuItem] = []
   /// The submenu of «Panels» (the owner's word of 2026-11-02, «давай выделим
   /// отдельный раздел Панели», a submenu by his pick) and its items: the
@@ -635,20 +641,22 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   /// letter to remember each by — H for Health, E for Explorer, G for git,
   /// T for To Do, W for the World — the owner's word of 2026-11-06 «клавиши
   /// надо поменять. думаю, сделать буквенные, чтобы было легко запомнить»,
-  /// and of 2026-11-07 «ставь клавиши как рекомендуешь». The signs are those
-  /// of the buttons, as near as SF Symbols come. Health stands first, the
-  /// owner's task 29 of 2026-11-30.
+  /// and of 2026-11-07 «ставь клавиши как рекомендуешь»; C for the changes
+  /// the centre shows (task 483). The signs are those of the buttons, as near
+  /// as SF Symbols come. Health stands first, the owner's task 29 of
+  /// 2026-11-30.
   static let tabs: [(name: String, key: String, sign: String)] = [
     ("health", "h", "waveform.path.ecg.rectangle"),
     ("explorer", "e", "folder"),
     ("source", "g", "arrow.triangle.branch"),
     ("todo", "t", "checklist"),
     ("world", "w", worldSign),
+    ("changes", "c", "plus.forwardslash.minus"),
   ]
 
   /// What the tabs' letters are under: ⌃⌘, not ⌘ alone, «опасно делать
   /// с одним Cmd, можно случайно нажать Cmd-Q, Cmd-W» (the owner,
-  /// 2026-11-06). No other item of the bar holds these four.
+  /// 2026-11-06). No other item of the bar holds these.
   static let tabMask: NSEvent.ModifierFlags = [.control, .command]
 
   /// The World's sign, on its tab's item and its page's alike: the globe
@@ -657,7 +665,10 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
 
   /// The words of [tabs], in their order.
   private static func tabWords(_ labels: ViewMenuLabels) -> [String] {
-    [labels.health, labels.explorer, labels.source, labels.todo, labels.worldTab]
+    [
+      labels.health, labels.explorer, labels.source, labels.todo, labels.worldTab,
+      labels.changesTab,
+    ]
   }
 
   /// A key of the menu is under ⌘ alone unless said otherwise: ⌥⌘R, and
@@ -824,8 +835,10 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   static let panelsIndex = 3
   private static let animationIndex = 6
   static let signsIndex = 7
-  /// The World's, the last of [panelItems].
-  private var worldTabItem: NSMenuItem { panelItems[panelItems.count - 1] }
+  /// The World's of [panelItems].
+  private var worldTabItem: NSMenuItem {
+    panelItems[Self.tabs.firstIndex { $0.name == "world" }!]
+  }
   private var animation: NSMenuItem { items[Self.animationIndex] }
 
   /// Whether a world exists, as the window last said: the item and its key
@@ -834,6 +847,10 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     worldAvailable = available
     worldTabItem.isHidden = !available
   }
+
+  /// Whether the centre shows changes to list: the item is grey without them,
+  /// as «Terminal» is without a console.
+  func setChanges(available: Bool) { changesAvailable = available }
 
   /// What the window draws the signs as, as it says on a start and a change.
   func setSignStyle(_ style: SignStyle) {
@@ -868,7 +885,12 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     case #selector(toggleTerminal), #selector(toggleHistory):
       terminalAvailable
     // Every tab of blocks at every place, as its button.
-    case #selector(toggleTab(_:)): menuItem !== worldTabItem || worldAvailable
+    case #selector(toggleTab(_:)):
+      switch menuItem.representedObject as? String {
+      case "world": worldAvailable
+      case "changes": changesAvailable
+      default: true
+      }
     case #selector(openWorld): !menuItem.isHidden
     default: true
     }

@@ -50,10 +50,17 @@ actor DeviceLeaseDesk {
     /// Whether a process runs, by the cycle's table: a holder whose process
     /// runs is that process's alone (`heldBy`, task 179).
     private let isRunning: @Sendable (ProcessIdentity) -> Bool
+    /// What became of a session whose process is gone, and whether the
+    /// window is there to bring it back (task 480). Read at every call.
+    private let fate: @Sendable (LeaseHolder) -> LeaseFate
+    private let window: @Sendable () -> LeaseWindow
     private let sleeper: @Sendable (Duration) async throws -> Void
     /// Told of every lease the desk gave out by itself — from the queue, or
     /// to the owner at the end of a handover — so the new holder can be told.
     private let granted: @Sendable ([DeviceLease]) -> Void
+    /// Told of every phone taken back from a sleeping session it was handed
+    /// to, whose place stands again: what it was told of the phone is not so.
+    private let returned: @Sendable ([DeviceLease]) -> Void
 
     /// Read by tests that compare the desk with the lease model step by step.
     private(set) var book = DeviceLeaseBook()
@@ -110,18 +117,24 @@ actor DeviceLeaseDesk {
         isLive: @escaping @Sendable (LeaseHolder) -> Bool,
         oneCaller: @escaping @Sendable (LeaseHolder, LeaseHolder) -> Bool = { _, _ in false },
         isRunning: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
+        fate: @escaping @Sendable (LeaseHolder) -> LeaseFate = { _ in .gone },
+        window: @escaping @Sendable () -> LeaseWindow = { .open },
         sleeper: @escaping @Sendable (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
         },
-        granted: @escaping @Sendable ([DeviceLease]) -> Void = { _ in }
+        granted: @escaping @Sendable ([DeviceLease]) -> Void = { _ in },
+        returned: @escaping @Sendable ([DeviceLease]) -> Void = { _ in }
     ) {
         self.store = store
         self.clock = clock
         self.isLive = isLive
         self.oneCaller = oneCaller
         self.isRunning = isRunning
+        self.fate = fate
+        self.window = window
         self.sleeper = sleeper
         self.granted = granted
+        self.returned = returned
         self.startedAt = clock()
     }
 
@@ -200,7 +213,7 @@ actor DeviceLeaseDesk {
     func tick() async throws {
         let before = book
         let now = clock()
-        book.look(isLive: isLive)
+        book.look(isLive: isLive, sleepers: sleepers)
         if now.timeIntervalSince(startedAt) >= DeviceLeaseBook.goneGrace {
             book.notice(now: now, isLive: isLive, running: isRunning)
         }
@@ -252,13 +265,15 @@ actor DeviceLeaseDesk {
     ) async throws -> TakeOutcome {
         let now = clock()
         if foreign(holder, at: phone.key, process: process) {
-            let (lease, waiting) = book.standing(phone.key, now: now, isLive: isLive, running: isRunning)
+            let (lease, waiting) = book.standing(
+                phone.key, now: now, isLive: isLive, running: isRunning, sleepers: sleepers)
             return .held(lease, waiting: waiting)
         }
         let before = book
         let outcome = book.take(
             phone.key, platform: phone.platform, by: caller(holder, at: phone.key, process: process),
-            process: process, for: term, apps: apps, queue: queue, now: now, isLive: isLive, running: isRunning)
+            process: process, for: term, apps: apps, queue: queue, now: now, isLive: isLive, running: isRunning,
+            sleepers: sleepers)
         settle(now: now)
         return try await commit(answering: outcome, from: before, own: phone.key)
     }
@@ -288,13 +303,17 @@ actor DeviceLeaseDesk {
     func dropOrUnqueue(
         device: String, by holder: LeaseHolder?, process: ProcessIdentity? = nil
     ) async throws -> DeviceDrop {
+        let before = book
+        let now = clock()
+        if let holder {
+            book.comeBack(
+                current(holder, process: process), in: process, leases: false, now: now, running: isRunning)
+        }
         if let holder, foreign(holder, at: device, process: process),
             !book.waits(caller(holder, at: device, process: process), process: process, for: device)
         {
-            return .dropped(nil)
+            return try await commit(answering: .dropped(nil), from: before, own: device)
         }
-        let before = book
-        let now = clock()
         let who = holder.map { caller($0, at: device, process: process) }
         let waiting = who.map { who in
             !book.holds(device, who, process: process, running: isRunning)
@@ -389,6 +408,15 @@ actor DeviceLeaseDesk {
         return true
     }
 
+    /// Takes a session that is over for good out of every queue, and lets go
+    /// of the phones handed to it and not taken (`DeviceLeaseBook.leave`).
+    func leave(_ holder: LeaseHolder, process: ProcessIdentity? = nil) async throws {
+        let before = book
+        book.leave(current(holder, process: process), process: process, running: isRunning)
+        settle(now: clock())
+        try await commit(from: before)
+    }
+
     /// The id a call of `holder` from [process] about `device` is made
     /// under: its own, unless another id of the caller holds the phone in
     /// force or waits for it, as a take would find it; then that id. The
@@ -400,7 +428,8 @@ actor DeviceLeaseDesk {
     /// it from either (the lease model's `Own`, two_callers.cfg).
     func caller(_ holder: LeaseHolder, at device: String, process: ProcessIdentity? = nil) -> LeaseHolder {
         let holder = current(holder, process: process)
-        let (lease, queue) = book.standing(device, now: clock(), isLive: isLive, running: isRunning)
+        let (lease, queue) = book.standing(
+            device, now: clock(), isLive: isLive, running: isRunning, sleepers: sleepers)
         if let lease, lease.holder != holder, mine(lease.holder, lease.process, holder, process) {
             return lease.holder
         }
@@ -440,7 +469,8 @@ actor DeviceLeaseDesk {
     /// stays its own (the fifth review of task 179).
     private func foreign(_ holder: LeaseHolder, at device: String, process: ProcessIdentity?) -> Bool {
         let holder = current(holder, process: process)
-        let (lease, _) = book.standing(device, now: clock(), isLive: isLive, running: isRunning)
+        let (lease, _) = book.standing(
+            device, now: clock(), isLive: isLive, running: isRunning, sleepers: sleepers)
         guard let lease, lease.holder == holder else { return false }
         return runsElsewhere(lease.process, than: process)
     }
@@ -457,7 +487,9 @@ actor DeviceLeaseDesk {
     func snapshot() -> Book {
         let now = clock()
         let leases = book.leases.values.filter { $0.until > now }.sorted { $0.device < $1.device }
-        return (leases, book.standingQueues(now: now, isLive: isLive, running: isRunning), book.handovers)
+        return (
+            leases, book.standingQueues(now: now, isLive: isLive, running: isRunning, sleepers: sleepers),
+            book.handovers)
     }
 
     /// A stream that yields after every change of the book, so the daemon can
@@ -475,9 +507,18 @@ actor DeviceLeaseDesk {
 
     // MARK: - Internals
 
-    /// The book's `settle`, with what it gave out told to `granted`.
+    private var sleepers: LeaseSleepers { LeaseSleepers(fate: fate, window: window()) }
+
+    /// The book's `settle`, with what it gave out told to `granted` and what
+    /// it took back to a queue to `returned`.
     private func settle(now: Date) {
-        let given = book.settle(now: now, isLive: isLive, running: isRunning)
+        let claims = book.leases.values.filter(\.claim)
+        let given = book.settle(now: now, isLive: isLive, running: isRunning, sleepers: sleepers)
+        let back = claims.filter {
+            book.leases[$0.device]?.holder != $0.holder
+                && book.waits($0.holder, process: $0.process, for: $0.device)
+        }
+        if !back.isEmpty { returned(back) }
         if !given.isEmpty { granted(given) }
     }
 

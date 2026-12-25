@@ -13,13 +13,12 @@ import 'package:saqlume/changes/lost_comments.dart';
 import 'package:saqlume/changes/picture_view.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_book.dart';
-import 'package:saqlume/changes/task_changes_view.dart';
-import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/dashboard/dashboard_theme.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 
 import '../markdown/md_grid_helpers.dart';
+import '../support/changes_beside.dart';
 import '../support/task_changes_fakes.dart';
 
 void main() {
@@ -84,21 +83,10 @@ void main() {
           theme: dashboardLightTheme,
           localizationsDelegates: localizationDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: TaskChangesView(
+          home: ChangesBeside(
             book: book,
             comments: comments,
-            links: ConsoleLinks(
-              opener: const _NoOpener(),
-              home: '/Users/ann',
-              hostNames: const {},
-              note: (_) {},
-              beep: () {},
-            ),
-            stageName: (stage) => stage,
             onSpot: (_) {},
-            side: ValueNotifier(320),
-            onSide: (_) {},
-            onSideEnd: () {},
             pictureView: ValueNotifier(PictureView.diff),
             onPictureView: (_) {},
           ),
@@ -295,11 +283,4 @@ void main() {
     expect(answers, [false, true]);
     expect(drafts.written, isEmpty);
   });
-}
-
-final class _NoOpener implements LinkOpener {
-  const _NoOpener();
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => null;
 }

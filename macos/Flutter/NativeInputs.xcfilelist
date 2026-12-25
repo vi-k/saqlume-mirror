@@ -62,6 +62,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/HostWords.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ImportantEvent.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Incident.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LeasablePhone.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LeaseSleepers.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LidDisplayState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LimitCallBook.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LimitKind.swift

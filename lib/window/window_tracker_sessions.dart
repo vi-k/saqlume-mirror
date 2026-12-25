@@ -110,6 +110,17 @@ TrackerSessions windowTrackerSessions(
               rows.firstOrNull)
           ?.id;
     },
+    finished: (holder, process) {
+      final named = trackerHolderOf(holder);
+      if (named == null) return;
+      unawaited(
+        controller.leaveDeviceQueues(
+          vendor: named.vendor,
+          sessionId: named.id,
+          process: process,
+        ),
+      );
+    },
     open: openRow,
     start: host.newSession,
     missed: alert,
@@ -365,6 +376,9 @@ final class _ClaudeInput implements TrackerSessionInput {
       _rowAtWork(_row) ||
       (_consoles.consoleShowing(_job)?.typingWaits ?? false);
 
+  @override
+  bool get resting => _rowResting(_row) && !asksInstead && !drafting;
+
   /// `claude stop`, as the red stop square of its row runs it.
   @override
   void end() => unawaited(_host.unloadJob(_job));
@@ -415,6 +429,19 @@ bool _rowAtWork(AgentSession row) => !const {
   AgentSessionState.idleInferred,
   AgentSessionState.ended,
 }.contains(row.state);
+
+/// A row whose turn is over, whatever goes on under it, with no question to
+/// the owner standing and no compaction going. A state guessed from the load
+/// or unknown counts as a turn.
+bool _rowResting(AgentSession row) =>
+    const {
+      AgentSessionState.waitingInput,
+      AgentSessionState.idleInferred,
+      AgentSessionState.backgroundJob,
+      AgentSessionState.runningSubagents,
+    }.contains(row.state) &&
+    row.askedMidTurnSince == null &&
+    row.compactingSince == null;
 
 /// Codex in a terminal of the window: ready while its composer is on the
 /// screen and holds nothing the owner typed.
@@ -509,6 +536,9 @@ final class _CodexInput implements TrackerSessionInput {
   @override
   bool get atWork => _rowAtWork(_row);
 
+  @override
+  bool get resting => _rowResting(_row) && !asksInstead && !drafting;
+
   /// Its terminal closed, as «×» on its row closes it. A conversation of
   /// codex's server stays there, and codex unloads it itself.
   @override
@@ -583,6 +613,9 @@ final class _ClaudeTerminal implements TrackerSessionInput {
   bool get atWork => _rowAtWork(_row);
 
   @override
+  bool get resting => _rowResting(_row);
+
+  @override
   void end() {}
 
   @override
@@ -655,6 +688,9 @@ final class _ResumedThread implements TrackerSessionInput {
 
   @override
   bool get atWork => _rowAtWork(_row);
+
+  @override
+  bool get resting => _rowResting(_row);
 
   @override
   void end() {}

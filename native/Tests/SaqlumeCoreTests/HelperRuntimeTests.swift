@@ -231,7 +231,9 @@ final class HelperRuntimeTests: XCTestCase {
         XCTAssertThrowsError(try adapter.stopSnapshot())
     }
 
-    func testBridgeVanishingDuringInstallRestoresTheHooksItRemoved() throws {
+    /// Somebody takes the bridge away while the new one warms: nothing is
+    /// put in its place, and the hooks were never touched (task 481).
+    func testBridgeVanishingDuringInstallLeavesTheHooksAsTheyStand() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("hk-\(UUID().uuidString.prefix(8))", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -251,24 +253,24 @@ final class HelperRuntimeTests: XCTestCase {
         let events = LockedHookEvents()
         let editor = RecordingHookEditor(
             events: events,
-            installed: [.codex],
-            onRemove: { try? FileManager.default.removeItem(at: bridgeURL) }
+            installed: [.codex]
         )
         let manager = StableHookManager(
             sourceURL: sourceURL,
             destinationURL: bridgeURL,
             editor: editor,
-            prewarm: { _ in 0 }
+            prewarm: { _ in
+                try FileManager.default.removeItem(at: bridgeURL)
+                return 0
+            }
         )
 
         XCTAssertThrowsError(try manager.install(vendor: .claude)) {
             XCTAssertEqual($0 as? StableHookError, .identityChanged)
         }
 
-        XCTAssertTrue(
-            events.values.contains("install:codex:\(bridgeURL.path)"),
-            "\(events.values)"
-        )
+        XCTAssertEqual(events.values, [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["source-hook"])
     }
 
     func testLiveStopAdapterSuppliesExactGroupMembershipAndProtectedRoleEvidence() throws {
@@ -549,7 +551,6 @@ private final class LockedHookEvents: @unchecked Sendable {
 private struct RecordingHookEditor: HookConfigurationEditing {
     let events: LockedHookEvents
     var installed: Set<AgentVendor> = []
-    var onRemove: (@Sendable () -> Void)?
 
     func installedVendors(bridgeURL: URL) throws -> Set<AgentVendor> { installed }
 
@@ -563,7 +564,6 @@ private struct RecordingHookEditor: HookConfigurationEditing {
 
     func remove(vendor: AgentVendor, bridgeURL: URL, statusLine _: StatusLineOnRemove) throws {
         events.append("remove:\(vendor.rawValue):\(bridgeURL.path)")
-        onRemove?()
     }
 }
 

@@ -1,284 +1,431 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/device_lease.dart';
+import 'package:saqlume/tracker/tracker_model.dart' show TrackerProcess;
 import 'package:saqlume/tracker/tracker_sessions.dart';
 import 'package:saqlume/window/lease_grant_teller.dart';
+import 'package:saqlume/window/sleeper_waker.dart' show SleeperWake;
 
+import '../support/claude_screens.dart';
+import '../support/fake_console_pty.dart';
+import '../support/fake_helper.dart';
+import '../support/fake_native_host.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/tracker_sessions_fakes.dart';
+import '../support/window_app.dart';
+import '../support/window_consoles.dart';
 
+final class _FakeWake implements SleeperWake {
+  @override
+  String? failure;
+
+  /// How many times [done] was called.
+  var let = 0;
+
+  @override
+  void done() => let++;
+}
+
+/// The helper's box of the notes of grants: each lent by its session's id,
+/// aside till the window says what became of it.
+final class _FakeBox {
+  _FakeBox(this.notes);
+
+  /// The notes that wait, by the session's id.
+  final Map<String, String> notes;
+
+  /// The notes lent, by their id.
+  final lent = <String, (String session, String text)>{};
+
+  /// What was asked: the vendor and id of each session, its process's too.
+  final asked = <String>[];
+  final processes = <int?>[];
+  final done = <String>[];
+  final back = <String>[];
+
+  /// Thrown in place of an answer.
+  Object? refuses;
+
+  /// Run before a take is answered.
+  void Function() meanwhile = () {};
+
+  var _serial = 0;
+
+  Future<GrantNotice> take(
+    String device, {
+    required String vendor,
+    required String sessionId,
+    TrackerProcess? process,
+  }) async {
+    asked.add('$device $vendor $sessionId');
+    processes.add(process?.pid);
+    if (refuses case final error?) throw error;
+    meanwhile();
+    if (lent.values.any((each) => each.$1 == sessionId)) {
+      return (note: null, lent: true);
+    }
+    final text = notes.remove(sessionId);
+    if (text == null) return (note: null, lent: false);
+    final id = 'n${++_serial}';
+    lent[id] = (sessionId, text);
+    return (note: (id: id, text: text), lent: false);
+  }
+
+  Future<void> went(String id) async {
+    done.add(id);
+    lent.remove(id);
+  }
+
+  Future<void> giveBack(String id) async {
+    back.add(id);
+    final (session, text) = lent.remove(id)!;
+    notes[session] = text;
+  }
+}
+
+/// The words that a phone waited for is the session's (tasks 45 and 468).
 void main() {
   final until = DateTime(2026, 12, 1, 12, 27);
+  const note = 'Saqlume: the phone sim-1 you waited for is yours until 12:27.';
 
-  SessionHolder session(String row) =>
-      SessionHolder(vendor: 'claude', rowId: row, live: true);
+  /// The snapshot's lease of `sim-1`, given from the queue to the row [id].
+  Map<String, DeviceLease> given(
+    String id, {
+    bool claim = true,
+    DateTime? till,
+    String vendor = 'claude',
+  }) => {
+    'sim-1': DeviceLease(
+      device: 'sim-1',
+      platform: 'ios',
+      holder: SessionHolder(vendor: vendor, rowId: id, live: true),
+      until: till ?? until,
+      claim: claim,
+    ),
+  };
 
-  DeviceLease lease(
-    LeaseHolderView holder, {
-    List<LeaseHolderView> line = const [],
-    String device = 'sim-1',
-  }) => DeviceLease(
-    device: device,
-    platform: 'ios',
-    holder: holder,
-    until: until,
-    waiting: [
-      for (final waiter in line) LeaseWaiterView(holder: waiter, until: until),
-    ],
-  );
-
-  AgentSession row(String id, String conversation) => AgentSession(
-    id: id,
-    vendor: AgentVendor.claude,
-    state: AgentSessionState.waitingInput,
-    stateName: 'waiting_input',
-    cwdBasename: 'hisbible',
-    conversationId: conversation,
-  );
-
-  group('grantsFromTheLine', () {
-    test('a phone handed to one who stood in its line', () {
-      final before = {
-        'sim-1': lease(session('a'), line: [session('b')]),
-      };
-      final after = {'sim-1': lease(session('b'))};
-      expect(grantsFromTheLine(before, after), [after['sim-1']]);
-    });
-
-    test('one further down the line, as after a sleep, counts too', () {
-      final before = {
-        'sim-1': lease(session('a'), line: [session('c'), session('b')]),
-      };
-      final after = {
-        'sim-1': lease(session('b'), line: [session('c')]),
-      };
-      expect(grantsFromTheLine(before, after), [after['sim-1']]);
-    });
-
-    test('a free phone taken is no grant', () {
-      expect(
-        grantsFromTheLine(const {}, {'sim-1': lease(session('b'))}),
-        isEmpty,
-      );
-    });
-
-    test('the same holder renewing is no grant', () {
-      final before = {
-        'sim-1': lease(session('a'), line: [session('b')]),
-      };
-      final after = {
-        'sim-1': lease(session('a'), line: [session('b')]),
-      };
-      expect(grantsFromTheLine(before, after), isEmpty);
-    });
-
-    test('the owner seizing a phone with a line is no grant', () {
-      final before = {
-        'sim-1': lease(session('a'), line: [session('b')]),
-      };
-      final after = {
-        'sim-1': lease(const OwnerHolder(), line: [session('b')]),
-      };
-      expect(grantsFromTheLine(before, after), isEmpty);
-    });
-
-    test('a session is told by its row, whatever else changed of it', () {
-      final before = {
-        'sim-1': lease(
-          session('a'),
-          line: [
-            const SessionHolder(vendor: 'claude', rowId: 'b', live: false),
-          ],
-        ),
-      };
-      final after = {
-        'sim-1': lease(
-          const SessionHolder(
-            vendor: 'claude',
-            rowId: 'b',
-            name: 'hisbible',
-            live: true,
-          ),
-        ),
-      };
-      expect(grantsFromTheLine(before, after), [after['sim-1']]);
-    });
-  });
-
-  group('LeaseGrantTeller', () {
-    const note =
-        'Saqlume: the phone sim-1 you waited for is yours until 12:27.';
-    final rows = [row('row-b', 'conv-b')];
-    late FakeSessionInput input;
-    // The helper's box: the note of each session id, taken out and put back.
-    late Map<String, String> box;
-    late List<String> asked;
-    // Run as the helper answers a take, before the answer comes.
-    void Function() meanwhile = () {};
-
-    LeaseGrantTeller teller() => LeaseGrantTeller(
-      sessions: () => TrackerSessions(
-        console: (holder) => holder == 'claude conv-b' ? input : null,
-        live: (_) => true,
-        name: (_) => null,
-        start: (_) {},
-        missed: (_) {},
-      ),
-      take:
-          (device, {required vendor, required sessionId, process, back}) async {
-            asked.add(
-              '$device $vendor $sessionId${back != null ? ' back' : ''}',
-            );
-            if (back != null) {
-              box[sessionId] = back;
-              return null;
-            }
-            meanwhile();
-            return box.remove(sessionId);
-          },
-    );
-
-    setUp(() {
-      input = FakeSessionInput();
-      box = {'conv-b': note};
-      asked = [];
-      meanwhile = () {};
-    });
-
-    Future<void> handOver(LeaseGrantTeller teller) async {
-      await teller.follow({
-        'sim-1': lease(session('a'), line: [session('row-b')]),
-      }, rows);
-      await teller.follow({'sim-1': lease(session('row-b'))}, rows);
-    }
-
-    test(
-      "types the helper's note into a session at rest, out of its box",
-      () async {
-        await handOver(teller());
-        expect(input.sent, [note]);
-        expect(asked, ['sim-1 claude conv-b']);
-        expect(box, isEmpty, reason: 'the note comes once');
-      },
-    );
-
-    test('types into the console of the row the lease names, not another '
-        'row of its conversation, and asks for that process\'s note (task '
-        '179)', () async {
-      final other = FakeSessionInput();
-      final processes = <int?>[];
-      AgentSession process(String id, int pid) => AgentSession(
+  AgentSession row(String id, String conversation, {String? job, int? pid}) =>
+      AgentSession(
         id: id,
         vendor: AgentVendor.claude,
         state: AgentSessionState.waitingInput,
-        stateName: 'waiting_input',
+        stateName: 'waitingInput',
         cwdBasename: 'hisbible',
-        conversationId: 'conv-b',
+        conversationId: conversation,
+        jobId: job,
         pid: pid,
-        startedAt: DateTime.utc(2026, 12, 8, 10, 0, 0, pid),
+        startedAt: pid == null ? null : DateTime.utc(2026, 12, 8, 10, 0, pid),
       );
-      final both = [process('row-b', 10), process('row-c', 20)];
-      final teller = LeaseGrantTeller(
-        sessions: () => TrackerSessions(
-          // By the id alone, the other process's row.
-          console: (holder) => other,
-          processConsole: (holder, process) =>
-              process.pid == 10 ? input : other,
-          live: (_) => true,
-          name: (_) => null,
-          start: (_) {},
-          missed: (_) {},
+
+  final rows = [row('row-b', 'conv-b', job: '7a1b2c3d')];
+  late Map<String, FakeSessionInput> inputs;
+  late FakeSessionInput input;
+  late _FakeBox box;
+  late List<_FakeWake> wakes;
+  late List<String> woken;
+
+  /// The sessions asleep brought back, and whether one may be now.
+  late List<String> roused;
+  late bool rouses;
+
+  LeaseGrantTeller telling(TrackerSessions sessions) => LeaseGrantTeller(
+    sessions: () => sessions,
+    wake: (holder, job) {
+      woken.add('$holder $job');
+      wakes.add(_FakeWake());
+      return wakes.last;
+    },
+    rouse: (holder, row) {
+      if (!rouses) return null;
+      roused.add('$holder ${row.unloaded?.jobId ?? row.unloaded?.threadId}');
+      wakes.add(_FakeWake());
+      return wakes.last;
+    },
+    take: box.take,
+    done: box.went,
+    giveBack: box.giveBack,
+  );
+
+  late LeaseGrantTeller teller;
+
+  setUp(() {
+    input = FakeSessionInput();
+    inputs = {'claude conv-b': input};
+    box = _FakeBox({'conv-b': note});
+    wakes = [];
+    woken = [];
+    roused = [];
+    rouses = true;
+    teller = telling(fakeSessions(inputs: inputs));
+  });
+
+  /// One snapshot, and what it sets off at once.
+  void snapshot(
+    FakeAsync async, [
+    Map<String, DeviceLease>? leases,
+    List<AgentSession>? shown,
+  ]) {
+    unawaited(teller.follow(leases ?? given('row-b'), shown ?? rows));
+    async.flushMicrotasks();
+  }
+
+  test('go in on the first snapshot of the window: the phone was given '
+      'before it came up', () {
+    fakeAsync((async) {
+      snapshot(async);
+      expect(input.sent, [note]);
+      expect(box.asked, ['sim-1 claude conv-b']);
+      expect(box.done, ['n1']);
+      expect(woken, isEmpty, reason: 'its console takes words already');
+    });
+  });
+
+  test('go in while a job goes on under the turn that is over', () {
+    fakeAsync((async) {
+      input
+        ..atWork = true
+        ..rests = true;
+      snapshot(async);
+      expect(input.sent, [note]);
+    });
+  });
+
+  test('are said once: the next snapshots of the grant type nothing', () {
+    fakeAsync((async) {
+      snapshot(async);
+      snapshot(async);
+      expect(input.sent, [note]);
+      expect(box.asked, hasLength(1));
+    });
+  });
+
+  test('come for a lease given from the queue alone', () {
+    fakeAsync((async) {
+      snapshot(async, given('row-b', claim: false));
+      expect(box.asked, isEmpty);
+      expect(input.sent, isEmpty);
+    });
+  });
+
+  for (final (what, stands, goes)
+      in <(String, void Function(), void Function())>[
+        ('a turn', () => input.rests = false, () => input.rests = true),
+        (
+          'a question to the owner',
+          () => input.askingOwner = true,
+          () => input.askingOwner = false,
         ),
-        take:
-            (
-              device, {
-              required vendor,
-              required sessionId,
-              process,
-              back,
-            }) async {
-              processes.add(process?.pid);
-              return back == null ? box.remove(sessionId) : null;
-            },
+        (
+          "the owner's draft",
+          () => input.drafting = true,
+          () => input.drafting = false,
+        ),
+      ]) {
+    test('wait for $what to go, and the note stays in its box', () {
+      fakeAsync((async) {
+        stands();
+        snapshot(async);
+        expect(input.sent, isEmpty);
+        expect(box.asked, isEmpty);
+        expect(woken, isEmpty);
+        goes();
+        snapshot(async);
+        expect(input.sent, [note]);
+      });
+    });
+  }
+
+  test('go back to the box when the console drops them, and are typed '
+      'again', () {
+    fakeAsync((async) {
+      input.typing = true;
+      snapshot(async);
+      expect(input.sent, [note]);
+      expect(box.done, isEmpty, reason: 'its Enter is still to come');
+      snapshot(async);
+      expect(input.sent, [note]);
+      expect(box.asked, hasLength(1), reason: 'one attempt at a time');
+      input.dropAll();
+      async.flushMicrotasks();
+      expect(box.back, ['n1']);
+
+      input.typing = true;
+      snapshot(async);
+      expect(input.sent, [note, note]);
+      input.sendAll();
+      async.flushMicrotasks();
+      expect(box.done, ['n2']);
+      snapshot(async);
+      expect(input.sent, hasLength(2));
+    });
+  });
+
+  test('go back when the session went to work while the helper answered', () {
+    fakeAsync((async) {
+      box.meanwhile = () => input.rests = false;
+      snapshot(async);
+      expect(input.sent, isEmpty);
+      expect(box.back, ['n1']);
+      box.meanwhile = () {};
+      input.rests = true;
+      snapshot(async);
+      expect(input.sent, [note]);
+    });
+  });
+
+  test('are asked for again after a refusal and while they are lent', () {
+    fakeAsync((async) {
+      box.refuses = StateError('no answer');
+      snapshot(async);
+      expect(input.sent, isEmpty);
+
+      box
+        ..refuses = null
+        ..lent['old'] = ('conv-b', note);
+      snapshot(async);
+      expect(input.sent, isEmpty);
+
+      box.lent.clear();
+      snapshot(async);
+      expect(input.sent, [note]);
+      expect(box.asked, hasLength(3));
+    });
+  });
+
+  test('the session took itself are not asked for again', () {
+    fakeAsync((async) {
+      box.notes.clear();
+      snapshot(async);
+      snapshot(async);
+      expect(input.sent, isEmpty);
+      expect(box.asked, hasLength(1));
+    });
+  });
+
+  test('come for each grant: the same phone given to the session again', () {
+    fakeAsync((async) {
+      snapshot(async);
+      box.notes['conv-b'] = 'again';
+      snapshot(async, given('row-b', till: DateTime(2026, 12, 1, 13)));
+      expect(input.sent, [note, 'again']);
+    });
+  });
+
+  test('come to a session with no console by one brought up unseen, and '
+      'let go after', () {
+    fakeAsync((async) {
+      input.ready = false;
+      snapshot(async);
+      expect(woken, ['claude conv-b 7a1b2c3d']);
+      async.elapse(const Duration(seconds: 3));
+      expect(box.asked, isEmpty, reason: 'borrowed when the prompt is there');
+      snapshot(async);
+      expect(woken, hasLength(1));
+
+      input
+        ..ready = true
+        ..typing = true;
+      async.elapse(teller.pause);
+      expect(input.sent, [note]);
+      expect(wakes.single.let, 0, reason: 'held till Enter');
+      input.sendAll();
+      async.flushMicrotasks();
+      expect(wakes.single.let, 1);
+    });
+  });
+
+  test('bring a console up once a minute at most, and go into one that came '
+      'later at once', () {
+    fakeAsync((async) {
+      input.ready = false;
+      snapshot(async);
+      wakes.single.failure = 'its viewer left';
+      async.elapse(teller.pause);
+      expect(wakes.single.let, 1);
+      async.elapse(const Duration(seconds: 5));
+      snapshot(async);
+      expect(woken, hasLength(1));
+
+      async.elapse(teller.wakeAgain);
+      snapshot(async);
+      expect(woken, hasLength(2));
+      async.elapse(teller.patience + teller.pause);
+      expect(wakes.last.let, 1, reason: 'its patience is over');
+      expect(box.asked, isEmpty);
+
+      input.ready = true;
+      snapshot(async);
+      expect(input.sent, [note]);
+      expect(woken, hasLength(2));
+    });
+  });
+
+  test('never bring a terminal up for codex', () {
+    fakeAsync((async) {
+      final codex = AgentSession(
+        id: 'row-x',
+        vendor: AgentVendor.codex,
+        state: AgentSessionState.waitingInput,
+        stateName: 'waitingInput',
+        cwdBasename: 'x',
+        threadId: 'thread-b',
       );
+      inputs['codex thread-b'] = FakeSessionInput(ready: false);
+      snapshot(async, given('row-x', vendor: 'codex'), [codex]);
+      expect(woken, isEmpty);
+      expect(box.asked, isEmpty);
+    });
+  });
 
-      await teller.follow({
-        'sim-1': lease(session('a'), line: [session('row-b')]),
-      }, both);
-      await teller.follow({'sim-1': lease(session('row-b'))}, both);
+  test('never go into a session the window does not type into, nor to a '
+      'holder with no row', () {
+    fakeAsync((async) {
+      input.types = false;
+      snapshot(async);
+      snapshot(async, given('row-gone'));
+      expect(box.asked, isEmpty);
+      expect(woken, isEmpty);
+    });
+  });
 
+  test('borrowed as the window goes are given back', () {
+    fakeAsync((async) {
+      box.meanwhile = () => teller.close();
+      snapshot(async);
+      expect(input.sent, isEmpty);
+      expect(box.back, ['n1']);
+    });
+  });
+
+  test('go into the console of the row the lease names, not another row of '
+      'its conversation, by its process (task 179)', () {
+    fakeAsync((async) {
+      final other = FakeSessionInput();
+      teller = telling(
+        fakeSessions(
+          // By the id alone, the other process's row.
+          inputs: {'claude conv-b': other},
+          byProcess: {('claude conv-b', 10): input},
+        ),
+      );
+      snapshot(async, null, [
+        row('row-b', 'conv-b', pid: 10),
+        row('row-c', 'conv-b', pid: 20),
+      ]);
       expect(input.sent, [note]);
       expect(other.sent, isEmpty);
-      expect(processes, [10]);
-    });
-
-    test(
-      'says it once: the next snapshot of the same lease types nothing',
-      () async {
-        final once = teller();
-        await handOver(once);
-        await once.follow({'sim-1': lease(session('row-b'))}, rows);
-        expect(input.sent, hasLength(1));
-      },
-    );
-
-    test('a note the session took itself is not typed', () async {
-      box.clear();
-      await handOver(teller());
-      expect(input.sent, isEmpty);
-    });
-
-    test('words the console gave up on go back to the box', () async {
-      await handOver(teller());
-      input.dropAll();
-      await pumpEventQueue();
-      expect(box, {'conv-b': note});
-    });
-
-    test('a session that started a turn while the note was taken gets it '
-        'back in its box', () async {
-      meanwhile = () => input.atWork = true;
-      await handOver(teller());
-      expect(input.sent, isEmpty);
-      expect(box, {'conv-b': note});
-    });
-
-    for (final (what, busy) in <(String, void Function(FakeSessionInput))>[
-      ('at work: its next call takes the note', (input) => input.atWork = true),
-      ('asking the owner', (input) => input.askingOwner = true),
-      ('whose console takes no words', (input) => input.ready = false),
-    ]) {
-      test('leaves the note in the box of a session $what', () async {
-        busy(input);
-        await handOver(teller());
-        expect(input.sent, isEmpty);
-        expect(asked, isEmpty);
-        expect(box, {'conv-b': note});
-      });
-    }
-
-    test('the first snapshot only sets what to compare with', () async {
-      await teller().follow({'sim-1': lease(session('row-b'))}, rows);
-      expect(asked, isEmpty);
-    });
-
-    test('a holder with no row in the window is not asked for', () async {
-      final gone = teller();
-      await gone.follow({
-        'sim-1': lease(session('a'), line: [session('row-gone')]),
-      }, rows);
-      await gone.follow({'sim-1': lease(session('row-gone'))}, rows);
-      expect(asked, isEmpty);
+      expect(box.processes, [10]);
     });
   });
 
   /// A codex window after `/new` shows its new thread and still holds
-  /// under the one it left until its holdings follow it: a phone handed to
+  /// under the one it left until its holdings follow it: a phone given to
   /// either is its own, and the helper gives a note only to the holder of
   /// its phone (task 308).
-  group('LeaseGrantTeller of a codex window between two threads', () {
-    const note =
-        'Saqlume: the phone sim-1 you waited for is yours until 12:27.';
+  group('of a codex window between two threads', () {
     // Built from the helper's words, as a snapshot brings it.
     final window = AgentSession.fromJson({
       ...agentSessionJson(
@@ -290,65 +437,205 @@ void main() {
       ),
       'previous_thread_id': 'thread-a',
     });
-    late FakeSessionInput input;
-    late Map<String, String> box;
-    late List<String> asked;
 
-    LeaseGrantTeller teller() => LeaseGrantTeller(
-      sessions: () => TrackerSessions(
-        console: (_) => null,
-        // The window's console, found by its process whatever id names it.
-        processConsole: (holder, process) =>
-            process.pid == window.pid ? input : null,
-        live: (_) => true,
-        name: (_) => null,
-        start: (_) {},
-        missed: (_) {},
-      ),
-      take:
-          (device, {required vendor, required sessionId, process, back}) async {
-            asked.add('$vendor $sessionId${back != null ? ' back' : ''}');
-            if (back != null) {
-              box[sessionId] = back;
-              return null;
-            }
-            return box.remove(sessionId);
-          },
-    );
-
-    setUp(() {
-      input = FakeSessionInput();
-      asked = [];
-    });
-
-    Future<void> handOver() async {
-      const holder = SessionHolder(vendor: 'codex', rowId: 'row-x', live: true);
-      final told = teller();
-      await told.follow(
-        {
-          'sim-1': lease(session('a'), line: [holder]),
-        },
-        [window],
-      );
-      await told.follow({'sim-1': lease(holder)}, [window]);
+    void handOver(FakeAsync async) {
+      teller = telling(fakeSessions(inputs: {'codex thread-b': input}));
+      snapshot(async, given('row-x', vendor: 'codex'), [window]);
     }
 
-    test('a phone the thread it left holds: its note comes', () async {
-      box = {'thread-a': note};
-      await handOver();
-      expect(input.sent, [note]);
-      expect(box, isEmpty, reason: 'the note comes once');
+    test('a phone the thread it left holds: its note comes', () {
+      fakeAsync((async) {
+        box = _FakeBox({'thread-a': note});
+        handOver(async);
+        expect(input.sent, [note]);
+        expect(box.done, ['n1']);
+      });
     });
 
-    test(
-      'a phone the thread it shows holds: its note comes, asked first',
-      () async {
-        box = {'thread-b': note};
-        await handOver();
+    test('a phone the thread it shows holds: its note comes, asked first', () {
+      fakeAsync((async) {
+        box = _FakeBox({'thread-b': note});
+        handOver(async);
         expect(input.sent, [note]);
-        expect(asked, ['codex thread-b']);
-      },
+        expect(box.asked, ['sim-1 codex thread-b']);
+      });
+    });
+
+    /// The window's row once it shows [thread], [left] still holding.
+    AgentSession showing(String thread, {String? left}) => AgentSession(
+      id: 'row-x',
+      vendor: AgentVendor.codex,
+      state: AgentSessionState.waitingInput,
+      stateName: 'waitingInput',
+      cwdBasename: 'x',
+      threadId: thread,
+      previousThreadId: left,
     );
+
+    for (final (what, before, moves) in [
+      ('from the thread it shows', showing('thread-a'), 1),
+      // The new thread is asked for before the move, the old one after it.
+      (
+        'from the thread it left, between the two asked for',
+        showing('thread-b', left: 'thread-a'),
+        2,
+      ),
+    ]) {
+      test('a note moved $what as it is asked for comes from the new one, '
+          'and is asked for no more once taken', () {
+        fakeAsync((async) {
+          box = _FakeBox({'thread-a': note});
+          final typing = FakeSessionInput();
+          teller = telling(
+            fakeSessions(
+              inputs: {'codex thread-a': typing, 'codex thread-b': typing},
+            ),
+          );
+          final grant = given('row-x', vendor: 'codex');
+          var asks = 0;
+          box.meanwhile = () {
+            if (++asks == moves) {
+              box.notes['thread-b'] = box.notes.remove('thread-a')!;
+            }
+          };
+          snapshot(async, grant, [before]);
+          expect(typing.sent, isEmpty);
+          expect(box.asked, hasLength(moves));
+
+          box.notes.remove('thread-b');
+          snapshot(async, grant, [before]);
+          expect(box.asked, hasLength(moves), reason: 'the same holders');
+
+          box.notes['thread-b'] = note;
+          final after = [showing('thread-b')];
+          snapshot(async, grant, after);
+          expect(typing.sent, [note]);
+          expect(box.done, ['n1']);
+          snapshot(async, grant, after);
+          expect(typing.sent, [note]);
+        });
+      });
+    }
+  });
+
+  // The helper hands a phone to a session asleep in its turn, and names its
+  // grey row the holder (task 480).
+  group('of a session unloaded since it queued', () {
+    AgentSession asleep(AgentSession row, {bool own = true}) =>
+        row.stoppedAt(DateTime(2026, 12))!.withOwn(own);
+    final grey = asleep(row('grey-b', 'conv-b', job: '7a1b2c3d'));
+
+    test('bring it back unseen, and go in once its prompt takes words', () {
+      fakeAsync((async) {
+        // Nothing of it runs: the window has no console of its.
+        inputs.clear();
+        snapshot(async, given('grey-b'), [grey]);
+        expect(roused, ['claude conv-b 7a1b2c3d']);
+        async.elapse(const Duration(seconds: 20));
+        expect(box.asked, isEmpty, reason: 'its process starts still');
+
+        // Its process is up under a row of its own, the prompt not yet.
+        inputs['claude conv-b'] = input
+          ..ready = false
+          ..rests = false;
+        snapshot(async);
+        async.elapse(const Duration(seconds: 5));
+        expect(woken, isEmpty, reason: 'one attempt at a time');
+        input
+          ..ready = true
+          ..typing = true;
+        async.elapse(teller.pause);
+        expect(input.sent, [note]);
+        expect(wakes.single.let, 0, reason: 'held till Enter');
+        input.sendAll();
+        async.flushMicrotasks();
+        expect(wakes.single.let, 1);
+        expect(box.done, ['n1']);
+
+        input.rests = true;
+        snapshot(async);
+        expect(
+          box.asked,
+          hasLength(1),
+          reason: 'its row is new, not the grant',
+        );
+      });
+    });
+
+    test('bring back a conversation of codex the same way', () {
+      fakeAsync((async) {
+        inputs.clear();
+        box = _FakeBox({'thread-b': note});
+        teller = telling(fakeSessions(inputs: inputs));
+        final thread = asleep(
+          AgentSession(
+            id: 'grey-x',
+            vendor: AgentVendor.codex,
+            state: AgentSessionState.waitingInput,
+            stateName: 'waitingInput',
+            cwdBasename: 'x',
+            threadId: 'thread-b',
+          ),
+        );
+        snapshot(async, given('grey-x', vendor: 'codex'), [thread]);
+        expect(roused, ['codex thread-b thread-b']);
+        inputs['codex thread-b'] = input;
+        async.elapse(teller.pause);
+        expect(input.sent, [note]);
+      });
+    });
+
+    test('try again a minute later while the phone is its', () {
+      fakeAsync((async) {
+        inputs.clear();
+        snapshot(async, given('grey-b'), [grey]);
+        wakes.single.failure = 'attach ended with 1';
+        async.elapse(teller.pause);
+        expect(wakes.single.let, 1);
+        snapshot(async, given('grey-b'), [grey]);
+        expect(roused, hasLength(1));
+
+        async.elapse(teller.wakeAgain);
+        snapshot(async, given('grey-b'), [grey]);
+        expect(roused, hasLength(2));
+        async.elapse(teller.sleeperPatience + teller.pause);
+        expect(wakes.last.let, 1, reason: 'its patience is over');
+        expect(box.asked, isEmpty);
+        expect(box.notes, {'conv-b': note});
+      });
+    });
+
+    test('wait while it may not be brought back, not a minute more', () {
+      fakeAsync((async) {
+        inputs.clear();
+        rouses = false;
+        snapshot(async, given('grey-b'), [grey]);
+        expect(roused, isEmpty);
+        rouses = true;
+        snapshot(async, given('grey-b'), [grey]);
+        expect(roused, hasLength(1));
+      });
+    });
+
+    test("leave a session that is not Saqlume's asleep", () {
+      fakeAsync((async) {
+        inputs.clear();
+        snapshot(async, given('grey-b'), [asleep(rows.single, own: false)]);
+        snapshot(async, given('row-b'), [asleep(rows.single, own: false)]);
+        expect(roused, isEmpty);
+      });
+    });
+
+    test('stop waiting for it as the window goes', () {
+      fakeAsync((async) {
+        inputs.clear();
+        snapshot(async, given('grey-b'), [grey]);
+        teller.close();
+        async.elapse(teller.pause);
+        expect(wakes.single.let, 1);
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
   });
 
   group('holdersOfRow', () {
@@ -358,7 +645,7 @@ void main() {
         id: 'row-c',
         vendor: AgentVendor.codex,
         state: AgentSessionState.waitingInput,
-        stateName: 'waiting_input',
+        stateName: 'waitingInput',
         cwdBasename: 'x',
         threadId: 'thread-c',
         previousThreadId: 'thread-a',
@@ -372,5 +659,149 @@ void main() {
       ]);
       expect(holdersOfRow('row-z', [codex]), isEmpty);
     });
+  });
+
+  // The window whole: its first snapshot has a phone given to a session
+  // with a job under its turn and no console. One comes up unseen, the
+  // centre where it was, and the words go in.
+  testWidgets('the window brings a console up unseen and types the words '
+      'into it', (tester) async {
+    const job = '7a1b2c3d';
+    final helper = FakeHelper()
+      ..reply('grant_notice_take', {
+        'device': 'sim-1',
+        'notice': {'id': 'n1', 'text': note},
+      });
+    FakeNativeHost()
+      ..reply('helperStatus', 'enabled')
+      ..reply('mainAppLoginStatus', 'not_registered')
+      ..reply('setMenuWords', null);
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(
+      tester,
+      helper,
+      world: world,
+      snapshot:
+          snapshotJson(
+              agents: [
+                agentSessionJson(
+                  id: 'row-b',
+                  vendor: 'claude',
+                  state: 'backgroundJob',
+                  conversationId: 'conv-b',
+                  jobId: job,
+                ),
+              ],
+            )
+            ..['device_leases'] = [
+              {
+                'device': 'sim-1',
+                'platform': 'ios',
+                'holder': {
+                  'kind': 'session',
+                  'vendor': 'claude',
+                  'row_id': 'row-b',
+                  'live': true,
+                },
+                'until': '2026-12-01T12:27:00Z',
+                'apps': <Object?>[],
+                'waiting': <Object?>[],
+                'claim': true,
+              },
+            ],
+    );
+    final conductor = opened.consoles.conductor;
+    final section = opened.controller.section;
+    final woken = conductor.consoleShowing(job);
+    expect(woken, isNotNull, reason: 'brought up');
+    await ttyIn(tester, woken!);
+    world.ptys.single.say(claudePrompt);
+    for (var turn = 0; turn < 30; turn++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(world.ptys.single.written.join(), contains(note));
+    expect(
+      [
+        for (final request in helper.requests)
+          if (request.type.startsWith('grant_notice_')) request.type,
+      ],
+      ['grant_notice_take', 'grant_notice_done'],
+    );
+    expect(conductor.shown, isNull, reason: 'unseen');
+    expect(opened.controller.centreJob, isNull);
+    expect(opened.controller.section, section);
+    await hostAsks(tester, 'beforeQuit');
+  });
+
+  // The same window with the session asleep, only its grey row there: the
+  // console comes up on its job, and the words wait for its process.
+  testWidgets('the window brings a session asleep back unseen', (tester) async {
+    const job = '7a1b2c3d';
+    final helper = FakeHelper()
+      ..reply('grant_notice_take', {
+        'device': 'sim-1',
+        'notice': {'id': 'n1', 'text': note},
+      });
+    FakeNativeHost()
+      ..reply('helperStatus', 'enabled')
+      ..reply('mainAppLoginStatus', 'not_registered')
+      ..reply('setMenuWords', null);
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    Map<String, Object?> lease(String row) => {
+      'device': 'sim-1',
+      'platform': 'ios',
+      'holder': {
+        'kind': 'session',
+        'vendor': 'claude',
+        'row_id': row,
+        'live': true,
+      },
+      'until': '2026-12-01T12:27:00Z',
+      'apps': <Object?>[],
+      'waiting': <Object?>[],
+      'claim': true,
+    };
+    final opened = await openWindow(
+      tester,
+      helper,
+      world: world,
+      snapshot: snapshotJson(
+        agents: const [],
+        unloadedSessions: [
+          unloadedSessionJson(jobId: job, conversationId: 'conv-b', own: true),
+        ],
+      )..['device_leases'] = [lease('job-claude-501-$job')],
+    );
+    final conductor = opened.consoles.conductor;
+    final woken = conductor.consoleShowing(job);
+    expect(woken, isNotNull, reason: 'brought up');
+    await ttyIn(tester, woken!);
+    world.ptys.single.say(claudePrompt);
+    await tester.pump(const Duration(seconds: 1));
+    expect(world.ptys.single.written.join(), isNot(contains(note)));
+
+    helper.publish(
+      snapshotJson(
+        agents: [
+          agentSessionJson(
+            id: 'row-b',
+            vendor: 'claude',
+            state: 'waitingInput',
+            conversationId: 'conv-b',
+            jobId: job,
+          ),
+        ],
+      )..['device_leases'] = [lease('row-b')],
+    );
+    for (var turn = 0; turn < 30; turn++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(world.ptys.single.written.join(), contains(note));
+    expect(conductor.shown, isNull, reason: 'unseen');
+    expect(opened.controller.centreJob, isNull);
+    await hostAsks(tester, 'beforeQuit');
   });
 }

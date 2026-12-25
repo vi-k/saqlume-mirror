@@ -16,6 +16,7 @@ import '../app/dashboard_section.dart';
 import '../app/error_log.dart';
 import '../app/formatting.dart';
 import '../app/localized_app.dart';
+import '../changes/changes_side.dart';
 import '../console/bottom_memory.dart';
 import '../console/busy_question.dart';
 import '../console/codex_draft.dart';
@@ -102,6 +103,7 @@ import 'agent_versions.dart';
 import 'centre.dart';
 import 'code_editors.dart';
 import 'consent_request.dart';
+import 'console_width.dart';
 import 'edit_menu.dart';
 import 'file_drop.dart';
 import 'file_tabs_bar.dart' show FileTabsBar;
@@ -287,9 +289,33 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       holder,
       _rows(),
     ).where((row) => row.unloaded == null).firstOrNull?.jobId;
-    if (job == null) return null;
-    final owed = TrackerOwed(holder: holder, serial: 0, jobId: job);
-    return wakeInConsoles(widget.consoles, owed).wake;
+    return job == null ? null : _wakeJob(holder, job);
+  }
+
+  /// The console on [holder]'s [job], brought up unseen if it is not there,
+  /// and held.
+  SleeperWake? _wakeJob(String holder, String job) => wakeInConsoles(
+    widget.consoles,
+    TrackerOwed(holder: holder, serial: 0, jobId: job),
+  ).wake;
+
+  /// The session [holder] of the grey [row] brought back unseen, for a phone
+  /// it queued for; nothing while its job is put under another login, which
+  /// ends with its console brought up anyway.
+  SleeperWake? _rouseSleeper(String holder, AgentSession row) {
+    final unloaded = row.unloaded;
+    final job = unloaded?.jobId;
+    if (unloaded == null || job != null && _host.changesLogin(job)) return null;
+    return wakeInConsoles(
+      widget.consoles,
+      TrackerOwed(
+        holder: holder,
+        serial: 0,
+        jobId: job,
+        threadId: unloaded.threadId,
+        cwd: unloaded.cwd,
+      ),
+    ).wake;
   }
 
   /// The file tabs under a tracker folder the helper renamed, moved after it.
@@ -298,10 +324,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// Each session's current tasks pinned beside its console.
   late final TrackerHeldTabs _heldTabs;
 
-  /// Tells a session at rest that the phone it queued for is its now.
+  /// Tells a session whose turn is over that the phone it queued for is
+  /// its now, till it is told or takes it.
   late final LeaseGrantTeller _grants = LeaseGrantTeller(
     sessions: () => _tracker.sessions,
-    take: widget.controller.takeLeaseNotice,
+    wake: _wakeJob,
+    rouse: _rouseSleeper,
+    take: widget.controller.grantNoticeTake,
+    done: widget.controller.grantNoticeDone,
+    giveBack: widget.controller.grantNoticeReturn,
   );
 
   /// Wakes the sleeping holders of tracker items, unseen, for the notes
@@ -469,6 +500,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// What «View → Panels → World» was last said to be, the same way as
   /// [_toldTerminalMenu].
   bool? _toldWorldMenu;
+
+  /// Whether «View → Panels → Changes» was told to be available last.
+  bool? _toldChangesMenu;
 
   /// «New task» of the To Do block in the right panel: the window holds
   /// it, so that ⌃⌘T, opening the To Do tab, hands the field the keys.
@@ -645,6 +679,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     if (actionLog.scene == _scene) actionLog.scene = null;
     _sections.dispose();
     _sleepers.close();
+    _grants.close();
     _codexWatch?.cancel();
     _fromHost.setMethodCallHandler(null);
     HardwareKeyboard.instance.removeHandler(_watchKeys);
@@ -899,7 +934,18 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       centreShowsWorld(widget.controller, widget.consoles)
           ? worldPlace
           : widget.todo.shownProject ?? noProjectPlace,
+      changes: _shownChanges(),
     );
+  }
+
+  /// The tab of changes the centre shows, for the right panel to list them
+  /// (task 483); null while it shows anything else.
+  ({String row, String path})? _shownChanges() {
+    final row = centreFilesKey(widget.controller, widget.consoles);
+    final path = widget.window.layout.fileTabs[row]?.shown;
+    return row == null || path == null || !isChangesTab(path)
+        ? null
+        : (row: row, path: path);
   }
 
   /// A world coming or going brings the World's tab or takes it away; a
@@ -3179,6 +3225,19 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
   }
 
+  /// «View → Panels → Changes»: available while the centre shows changes, as
+  /// the tab's button is there. Told on a change only.
+  void _tellChangesMenu() {
+    final available = widget.window.layout.changesAt != null;
+    if (available == _toldChangesMenu) return;
+    _toldChangesMenu = available;
+    unawaited(
+      widget.native.setChangesMenu(available: available).onError((_, _) {
+        if (_toldChangesMenu == available) _toldChangesMenu = null;
+      }),
+    );
+  }
+
   /// The folder of the conversation in the console in the centre: its row's,
   /// as the card's buttons have it, or the console's own while the row has
   /// none. Nothing over a page or a terminal with no agent.
@@ -3353,6 +3412,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   void _followWindow() {
+    // A tab of changes shown or left is a change of the layout alone; told,
+    // the layout calls here again.
+    _followPlace();
+    _letNewTaskGo();
     _noteSoon();
     _keepStops();
     // A tab put over the centre's terminal, or taken off it.
@@ -3360,6 +3423,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _tellSignMotion();
     _tellSignStyle();
     _tellWorldMenu();
+    _tellChangesMenu();
     // The book holds the sends after a change for as long as the owner
     // chose (task 317).
     heldSends.delay = widget.window.layout.sendDelay;
@@ -3398,10 +3462,29 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
   }
 
-  /// ⌃⌘H, ⌃⌘G, ⌃⌘T or ⌃⌘W of «View → Panels», or [tab]'s button in the column:
+  /// What the right panel showed when the layout was last heard.
+  TabMemory? _panelWas;
+
+  /// The tab with «New task» gone from the right panel while the field has
+  /// the keys, by a tab pressed or by the changes opened over the project's
+  /// panel: the console in the centre takes them, before the frame that
+  /// takes the field away. Losing the keys while it is still there adds what
+  /// was typed in it.
+  void _letNewTaskGo() {
+    final was = _panelWas;
+    final layout = widget.window.layout;
+    final now = _panelWas = layout.memoryAt(world: _hasWorld);
+    if (was == null || was == now || was.folded || !_newTask.hasFocus) return;
+    if (layout.tabOf(CompactBlockKind.todo) == was.tab) {
+      widget.consoles.focusShown?.call();
+    }
+  }
+
+  /// ⌃⌘H, ⌃⌘G, ⌃⌘T, ⌃⌘W or ⌃⌘C of «View → Panels», or [tab]'s button in the column:
   /// [tab] opened with the panel unfolded, or the panel folded if it is the
   /// one open.
-  /// The World's is nothing while no world exists. ⌃⌘T opening the To Do
+  /// The World's is nothing while no world exists, the changes' while the
+  /// centre shows none. ⌃⌘T opening the To Do
   /// tab hands «New task» the keys, or the offer of files standing in its
   /// place ([TodoNewTaskFocus]). A tracker's block has neither, and the
   /// keys stay where they are: opening the tab opens no new task, which is
@@ -3411,13 +3494,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// centre; keys elsewhere stay where they are.
   void _toggleTab(PanelTab tab) {
     if (tab == PanelTab.world && !_hasWorld) return;
-    final held = _newTask.hasFocus;
     widget.window.toggleTab(tab, world: _hasWorld);
     final memory = widget.window.layout.memoryAt(world: _hasWorld);
     final todoShown = !memory.folded && memory.tab == PanelTab.todo;
-    // Before the frame that takes the field away: losing the keys while it
-    // is still there adds what was typed in it.
-    if (held && !todoShown) widget.consoles.focusShown?.call();
     if (tab != PanelTab.todo || !todoShown) return;
     // After the frame that builds the tab. The node has a parent only while
     // its field is there: the To Do block may stand in another tab, or say
@@ -4150,7 +4229,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 ),
                 const _DividerLine(key: Key('divider-left-line')),
               ],
-              Expanded(key: const Key('window-centre'), child: centre!),
+              Expanded(
+                key: const Key('window-centre'),
+                child: ConsoleWidth(
+                  width: layout.changesAt == null
+                      ? null
+                      : layout.consoleWidth(width),
+                  child: centre!,
+                ),
+              ),
               if (widths.right > 0) ...[
                 const _DividerLine(key: Key('divider-right-line')),
                 side(
@@ -4172,13 +4259,17 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                         Expanded(
                           // The World's tab is its chronicle, which is no
                           // block.
-                          child: memory.tab == PanelTab.world
-                              ? ChroniclePanel(runner: widget.world)
-                              : _blocks(
-                                  WindowSide.right,
-                                  layout,
-                                  tab: memory.tab,
-                                ),
+                          child: switch (memory.tab) {
+                            PanelTab.world => ChroniclePanel(
+                              runner: widget.world,
+                            ),
+                            PanelTab.changes => _changesList(),
+                            final tab => _blocks(
+                              WindowSide.right,
+                              layout,
+                              tab: tab,
+                            ),
+                          },
                         ),
                       ],
                     ),
@@ -4194,7 +4285,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                     counts: counts,
                     tabs: [
                       for (final tab in PanelTab.values)
-                        if (tab != PanelTab.world || world) tab,
+                        if (switch (tab) {
+                          PanelTab.world => world,
+                          PanelTab.changes => layout.changesAt != null,
+                          _ => true,
+                        })
+                          tab,
                     ],
                     open: memory.folded ? null : memory.tab,
                     // As its key does, keys and all.
@@ -4328,6 +4424,34 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     ),
     child: centre,
   );
+
+  /// The list of the changes the centre shows (task 483), on the centre's
+  /// own books. A session's comments get another book as its changes are
+  /// begun anew: the centre is asked again whenever the changes tell.
+  Widget _changesList() {
+    final shown = widget.links.changesShown?.call();
+    if (shown == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      key: ObjectKey(shown.book),
+      // The tracker names the stages of the stretches.
+      listenable: Listenable.merge([
+        shown.book,
+        _tracker,
+        widget.links.openFilesChanged,
+      ]),
+      builder: (context, _) {
+        final now = widget.links.changesShown?.call();
+        return now == null || !identical(now.book, shown.book)
+            ? const SizedBox.shrink()
+            : ChangesSide(
+                book: now.book,
+                comments: now.comments,
+                stageName: now.stageName,
+                onTask: now.onTask,
+              );
+      },
+    );
+  }
 
   /// The blocks of [side]: on the right, those of the open [tab]. Neither
   /// hides any: «Скрыть» went with the tabs (the owner's word of 2026-11-06

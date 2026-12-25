@@ -69,6 +69,7 @@ void main() {
     source: 'Source Control',
     todo: 'To Do',
     worldTab: 'World',
+    changesTab: 'Changes',
     panels: 'Panels',
     tools: 'Tools',
     agentVersions: 'Versions…',
@@ -154,8 +155,10 @@ void main() {
         item(menus, 'Panels').children.map((tab) => tab.label),
         isNot(contains('World')),
       );
+      expect(item(menus, 'Changes').enabled, isFalse);
 
       state
+        ..setChanges(true)
         ..setFolder(editor: true, finder: false)
         ..setTerminal(true)
         ..setRecent([(path: '/home/a/p', title: 'p')])
@@ -166,6 +169,11 @@ void main() {
       expect(item(menus, 'Open in Code Editor').enabled, isTrue);
       expect(item(menus, 'Show in File Manager').enabled, isFalse);
       expect(item(menus, 'Terminal').enabled, isTrue);
+      expect(item(menus, 'Changes').enabled, isTrue);
+      expect(
+        item(menus, 'Changes').command,
+        const MenuCommand('toggleTab', {'tab': 'changes'}),
+      );
       expect(
         item(menus, 'p').command,
         const MenuCommand('newSession', {'folder': '/home/a/p'}),
@@ -253,7 +261,7 @@ void main() {
           LogicalKeyboardKey.f4,
         ),
         const MenuCommand('toggleTab', {'tab': 'todo'}),
-        reason: 'the panel\'s tabs are Control-Shift with F1 to F5',
+        reason: 'the panel\'s tabs are Control-Shift with F1 to F6',
       );
       expect(
         await pressed(
@@ -277,7 +285,7 @@ void main() {
           'Ctrl+Shift+F${index + 1}',
           reason: 'the tab\'s button names the key its item stands on',
         );
-        expect(tab.index, index, reason: 'F1 to F5 go in the buttons\' order');
+        expect(tab.index, index, reason: 'F1 to F6 go in the buttons\' order');
       }
       expect(
         await pressed(

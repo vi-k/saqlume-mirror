@@ -2440,6 +2440,8 @@ void main() {
         final stand = _CopyStand(tester, codex: codex);
         await stand.show(
           Column(
+            // As high as its fields, as the prompt the window puts there.
+            mainAxisSize: MainAxisSize.min,
             children: [
               PickerCard(picker: _ownPicker, onAnswer: (_) async => true),
               TrackerAnswerField(

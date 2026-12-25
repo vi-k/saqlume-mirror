@@ -308,17 +308,30 @@ enum AgentNotices {
         }
     }
 
-    /// A phone waited for is the session's. What else the session holds is not
-    /// named: the window finds the note in the box by its whole text, made
-    /// again from the lease, so nothing in it may change while it lies there.
-    static func grant(device: String, until: String, in language: AppLanguage.Resolved) -> String {
+    /// How a note that [device] is the session's begins: what the note is
+    /// found by in its box, in whichever language it was left (task 468).
+    static func grantOpening(device: String, in language: AppLanguage.Resolved) -> String {
         switch language {
+        case .en: "Saqlume: the phone \(device) you waited for is yours until "
+        case .ru: "Saqlume: телефон \(device), которого ты ждал, твой до "
+        }
+    }
+
+    /// Whether [text] is a note that [device] is the session's (`grant`).
+    static func isGrant(_ text: String, of device: String) -> Bool {
+        AppLanguage.Resolved.allCases.contains { text.hasPrefix(grantOpening(device: device, in: $0)) }
+    }
+
+    /// A phone waited for is the session's.
+    static func grant(device: String, until: String, in language: AppLanguage.Resolved) -> String {
+        let opening = grantOpening(device: device, in: language)
+        return switch language {
         case .en:
-            "Saqlume: the phone \(device) you waited for is yours until \(until). "
+            opening + "\(until). "
                 + "Call take_device for it to keep it; otherwise it goes to the next in line. "
                 + "If you hold another device and run nothing on it now, call drop_device for that one."
         case .ru:
-            "Saqlume: телефон \(device), которого ты ждал, твой до \(until). "
+            opening + "\(until). "
                 + "Чтобы оставить его за собой, вызови для него take_device; иначе он перейдёт "
                 + "следующему в очереди. Если держишь другое устройство и сейчас на нём ничего "
                 + "не идёт, отпусти его: drop_device."

@@ -199,10 +199,14 @@ void main() {
     final first = side.restartJobUnder('975e0f1b', c2);
     final second = side.restartJobUnder('975e0f1b', c3);
     final moved = side.moveJobUnder('975e0f1b', c3);
+    // Nothing else is to bring the job up meanwhile (task 480).
+    expect(side.changesLogin('975e0f1b'), isTrue);
+    expect(side.changesLogin('0a0b0c0d'), isFalse);
 
     expect(await second, const JobLoginNotChanged(JobLoginTrouble.changing));
     expect(await moved, const JobLoginNotChanged(JobLoginTrouble.changing));
     expect(await first, isA<JobLoginChanged>());
+    expect(side.changesLogin('975e0f1b'), isFalse);
     await pumpEventQueue();
 
     expect(consoles.world.unloaded, ['975e0f1b']);

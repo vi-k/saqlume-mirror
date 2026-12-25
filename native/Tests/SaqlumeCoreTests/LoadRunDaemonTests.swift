@@ -90,7 +90,10 @@ final class LoadRunDaemonTests: XCTestCase {
         defer { fixture.remove() }
         _ = try await Self.makeTheSessionOwn(running.daemon)
         times?.set(Self.tool.identity.pid, to: 0.5)
-        times?.starve(Self.tool.identity.pid, of: Self.ncpu)
+        // Its threads in line outnumber a small Mac's cores: waiting for the
+        // three of CI's alone, with the half it gets, it would ask for
+        // `wantedFloor` and no more, which is light on any machine.
+        times?.starve(Self.tool.identity.pid, of: max(Self.ncpu, LoadRunWatch.wantedFloor * 2))
 
         try await cycles(26, fixture, running)
 

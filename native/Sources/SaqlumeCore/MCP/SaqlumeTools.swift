@@ -928,7 +928,8 @@ enum SaqlumeTools {
             + "carries their answer. Each carries recommend and reason when they were named, and a finding "
             + "verdict, what its judge found, when it has one. working_copy is where Saqlume takes the work "
             + "of the task to be, to show the owner its changes: when you do it in another copy, name that one "
-            + "in folder, here or later, as soon as it is made.",
+            + "in folder, here or later, as soon as it is made. offer_rename, when there, is a name for this "
+            + "session to offer the owner: do as it says.",
         properties: [
             "task": taskNumber, "epic": epicNumber, "slug": slugField, "routine": routineKeyField,
             "folder": copyField,
@@ -2059,7 +2060,7 @@ enum SaqlumeTools {
             + "refused (tracker_taken), a closed one too (tracker_closed), and any while releases are "
             + "switched off in the workflow (tracker_releases_off). The answer says where the release "
             + "stands, as take_task's does: stage and stage_text, or first_thing on no stage yet, and "
-            + "stages. Move it with set_stage {release}, hand it over at a gate with set_task {release, "
+            + "stages, and offer_rename. Move it with set_stage {release}, hand it over at a gate with set_task {release, "
             + "status: review, composition}, and name and close it with set_release.",
         properties: ["release": releaseNumber],
         required: ["release"]

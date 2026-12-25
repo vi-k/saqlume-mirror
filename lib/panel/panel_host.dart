@@ -603,6 +603,10 @@ final class WindowPanelHost implements PanelHost {
   /// [restartJobUnder]).
   final _changingLogin = <String>{};
 
+  /// Whether a login is being put in place for [jobId]: a console brought up
+  /// on it meanwhile would start it under the old one.
+  bool changesLogin(String jobId) => _changingLogin.contains(jobId);
+
   /// [change] for [jobId], unless another is still under way for it: then
   /// nothing is done, [JobLoginTrouble.changing]. A second pick while the
   /// first restarted the job wrote the file again and attached its console a

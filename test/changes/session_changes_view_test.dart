@@ -6,12 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_book.dart';
-import 'package:saqlume/changes/task_changes_view.dart';
-import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/dashboard/dashboard_theme.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 
+import '../support/changes_beside.dart';
 import '../support/task_changes_fakes.dart';
 
 /// A stretch of a session's work, as [sessionJson] takes them.
@@ -88,18 +87,7 @@ void main() {
           theme: dashboardLightTheme,
           localizationsDelegates: localizationDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: TaskChangesView(
-            book: book,
-            links: ConsoleLinks(
-              opener: const _NoOpener(),
-              home: '/Users/ann',
-              hostNames: const {},
-              note: (_) {},
-              beep: () {},
-            ),
-            stageName: (stage) => stage,
-            onTask: opened.add,
-          ),
+          home: ChangesBeside(book: book, onTask: opened.add),
         ),
       );
       await tester.pump();
@@ -232,7 +220,9 @@ void main() {
     await pointer.moveTo(row.center + const Offset(2, 0));
     await tester.pump(const Duration(seconds: 1));
     final card = tester.getRect(key('card-1'));
-    expect(card.left, greaterThanOrEqualTo(row.right));
+    // The panel is at the window's right edge: over the file, not over the
+    // rows beside it.
+    expect(card.right, lessThanOrEqualTo(row.left));
     expect(find.text(long), findsOneWidget);
     expect(card.height, lessThanOrEqualTo(360));
     await pointer.moveTo(card.center);
@@ -421,27 +411,4 @@ void main() {
       );
     });
   });
-
-  testWidgets('in a narrow place the stretches are in a menu', (tester) async {
-    helper.summary = sessionJson([
-      stretch(1, to: 2, files: 0),
-      stretch(2, to: 3, files: 0),
-      stretch(3),
-    ]);
-    await show(tester, size: const Size(500, 600));
-    await press(tester, 'parts-menu');
-    await press(tester, 'idle-1');
-    await press(tester, 'part-2');
-    expect(book.choice, const ChangesStretches(2, 2));
-  });
-}
-
-final class _NoOpener implements LinkOpener {
-  const _NoOpener();
-
-  @override
-  Future<bool> open(Uri target) async => true;
-
-  @override
-  Future<bool> select(String path) async => true;
 }

@@ -14,6 +14,7 @@ import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
 import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/launch/launching_row.dart';
 import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
@@ -246,6 +247,43 @@ void main() {
   // After `/new` in codex the row shows no conversation, then the new one:
   // what is written goes with it, as after Claude Code's `/clear` (task
   // 308). A guard: the field did so before, the row's words change.
+  // Task 481: a picker of eight questions would push the page out of sight.
+  testWidgets("a console's long picker takes a third of the window at most, "
+      'and a press on it opens the console', (tester) async {
+    var opened = 0;
+    await pump(
+      tester,
+      question: ConsoleQuestion(
+        changed: ValueNotifier(0),
+        asks: () => true,
+        questions: [
+          for (var i = 1; i <= 8; i++)
+            PickerQuestion(
+              question: 'Which part $i?',
+              options: [
+                for (var j = 1; j <= 8; j++)
+                  PickerOption(label: 'Way $i.$j', description: 'the why'),
+              ],
+            ),
+        ],
+        open: () => opened++,
+      ),
+    );
+    final list = find.byKey(const ValueKey('conversation-console-questions'));
+    final third =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio / 3;
+    expect(tester.getSize(list).height, moreOrLessEquals(third));
+    expect(tester.takeException(), isNull);
+    final last = find.text('  · Way 8.8 — the why', findRichText: true);
+    expect(last.hitTestable(), findsNothing);
+    await tester.drag(list, const Offset(0, -4000));
+    await tester.pump();
+    expect(last.hitTestable(), findsOneWidget);
+    expect(opened, 0);
+    await tester.tap(last);
+    expect(opened, 1);
+  });
+
   testWidgets("a codex row's draft goes with it from the old thread to the "
       'new one, straight or through none', (tester) async {
     AgentSession codex(String? conversation) => AgentSession.fromJson(

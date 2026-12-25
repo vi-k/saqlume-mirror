@@ -28,6 +28,12 @@ public struct LeaseNoticeBox: Sendable {
     /// The folder of the lease notices.
     public static let leaseFolder = "lease-notices"
 
+    /// The folder of the notes that a phone waited for is the session's:
+    /// apart from the other lease notices, as the guard takes them from the
+    /// session itself only. A subagent that read one would leave the session,
+    /// which waits for the phone, untold (task 468).
+    public static let grantFolder = "grant-notices"
+
     /// The folder of the reminders of a session's line: apart from the
     /// lease's, as the guard takes them from the session itself only, not
     /// from a subagent of it.
@@ -236,13 +242,10 @@ public struct LeaseNoticeBox: Sendable {
     ) -> [(id: String, text: String, wake: Int?)] {
         var lent: [(id: String, text: String, wake: Int?)] = []
         var left = Self.maximumBytes
-        let digits = String(moment)
-        let stamp = String(repeating: "0", count: max(0, 20 - digits.count)) + digits
         for url in waiting(vendor: vendor, sessionID: sessionID) {
             guard left > 0 else { break }
             let id = url.lastPathComponent
-            let aside = directory.appendingPathComponent(
-                Self.lentMark + stamp + "-" + lender + "-" + id, isDirectory: false)
+            let aside = lentURL(id, at: moment, by: lender)
             // A bridge that moved it first took it.
             guard rename(url.path, aside.path) == 0 else { continue }
             guard let handle = try? FileHandle(forReadingFrom: aside) else {
@@ -262,6 +265,84 @@ public struct LeaseNoticeBox: Sendable {
             lent.append((id, String(decoding: data, as: UTF8.self), Self.wake(ofNotice: id)))
         }
         return lent
+    }
+
+    /// The newest of the session's notices whose words [picks] picks, lent as
+    /// `lend` lends them; the older ones it picks are thrown away, as the
+    /// newest says the same later. Nil when none is in the box, a bridge that
+    /// took it a moment before included (task 468).
+    ///
+    /// With [process], a notice for another process under the same id stays,
+    /// as in `withdraw`.
+    func lendNewest(
+        vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil, at moment: UInt64,
+        by lender: String, running: (ProcessIdentity) -> Bool = { _ in true }, where picks: (String) -> Bool
+    ) -> (id: String, text: String)? {
+        var picked = waiting(vendor: vendor, sessionID: sessionID).compactMap { url in
+            words(of: url, named: url.lastPathComponent, for: process, running, picks).map { (url: url, text: $0) }
+        }
+        guard let newest = picked.popLast() else { return nil }
+        for older in picked { remove(named: older.url.lastPathComponent) }
+        let id = newest.url.lastPathComponent
+        guard rename(newest.url.path, lentURL(id, at: moment, by: lender).path) == 0 else { return nil }
+        return (id, newest.text)
+    }
+
+    /// Whether a notice of the session whose words [picks] picks is lent.
+    func isLent(
+        vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil,
+        running: (ProcessIdentity) -> Bool = { _ in true }, where picks: (String) -> Bool
+    ) -> Bool {
+        lent(vendor: vendor, sessionID: sessionID).contains {
+            words(of: $0.url, named: $0.id, for: process, running, picks) != nil
+        }
+    }
+
+    /// Takes away, unread, the session's notices whose words [picks] picks,
+    /// waiting and lent alike.
+    func forget(
+        vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil,
+        running: (ProcessIdentity) -> Bool = { _ in true }, where picks: (String) -> Bool
+    ) {
+        for url in waiting(vendor: vendor, sessionID: sessionID)
+        where words(of: url, named: url.lastPathComponent, for: process, running, picks) != nil {
+            remove(named: url.lastPathComponent)
+        }
+        for lent in lent(vendor: vendor, sessionID: sessionID)
+        where words(of: lent.url, named: lent.id, for: process, running, picks) != nil {
+            try? FileManager.default.removeItem(at: lent.url)
+        }
+    }
+
+    /// The words of the notice at [url], which went by [name] in the box,
+    /// when [picks] picks them and it is not for another process that runs:
+    /// a notice for one that is gone is the id's (`heldBy`), as a session
+    /// brought back in a new process reads it (task 480).
+    private func words(
+        of url: URL, named name: String, for process: ProcessIdentity?, _ running: (ProcessIdentity) -> Bool,
+        _ picks: (String) -> Bool
+    ) -> String? {
+        if let process, let addressee = Self.process(ofNotice: name), addressee != process, running(addressee) {
+            return nil
+        }
+        guard let text = try? String(contentsOf: url, encoding: .utf8), picks(text) else { return nil }
+        return text
+    }
+
+    /// Where notice [id] lies while [lender] has it lent since [moment].
+    private func lentURL(_ id: String, at moment: UInt64, by lender: String) -> URL {
+        let digits = String(moment)
+        let stamp = String(repeating: "0", count: max(0, 20 - digits.count)) + digits
+        return directory.appendingPathComponent(
+            Self.lentMark + stamp + "-" + lender + "-" + id, isDirectory: false)
+    }
+
+    /// The notices of the session lent now.
+    private func lent(vendor: AgentVendor, sessionID: String) -> [Lent] {
+        let own = file(vendor: vendor, sessionID: sessionID).lastPathComponent
+        return lent().filter {
+            $0.id.hasPrefix(own + Self.noticeMark) || $0.id.hasPrefix(own + Self.processNoticeMark)
+        }
     }
 
     /// Every notice lent and not finished nor given back yet, oldest lent
@@ -303,10 +384,7 @@ public struct LeaseNoticeBox: Sendable {
     private func moveLent(_ lent: Lent, to: String) {
         let tail = Self.tail(ofNotice: lent.id)
         guard !tail.isEmpty, !lent.id.hasPrefix(to + tail) else { return }
-        let digits = String(lent.lentAt)
-        let name = Self.lentMark + String(repeating: "0", count: max(0, 20 - digits.count)) + digits + "-"
-            + lent.lender + "-" + to + tail
-        _ = rename(lent.url.path, directory.appendingPathComponent(name, isDirectory: false).path)
+        _ = rename(lent.url.path, lentURL(to + tail, at: lent.lentAt, by: lent.lender).path)
     }
 
     /// The window typed the lent notices [ids] into their session's
@@ -466,11 +544,15 @@ public struct LeaseNoticeBox: Sendable {
     /// as a notice older than any other.
     ///
     /// With [process], a notice for another process under the same id stays:
-    /// it is that one's (task 179).
-    func withdraw(_ text: String, vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil) -> Bool {
+    /// it is that one's while it runs (task 179).
+    func withdraw(
+        _ text: String, vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil,
+        running: (ProcessIdentity) -> Bool = { _ in true }
+    ) -> Bool {
         let own = file(vendor: vendor, sessionID: sessionID)
         for url in waiting(vendor: vendor, sessionID: sessionID) {
-            if let process, let addressee = Self.process(ofNotice: url.lastPathComponent), addressee != process {
+            if let process, let addressee = Self.process(ofNotice: url.lastPathComponent), addressee != process,
+               running(addressee) {
                 continue
             }
             guard let content = try? String(contentsOf: url, encoding: .utf8) else { continue }

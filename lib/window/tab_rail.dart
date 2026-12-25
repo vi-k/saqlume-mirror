@@ -266,6 +266,7 @@ IconData tabSign(PanelTab tab) => switch (tab) {
   PanelTab.source => Icons.call_split,
   PanelTab.todo => Icons.checklist,
   PanelTab.world => Icons.public,
+  PanelTab.changes => Icons.difference_outlined,
 };
 
 class _TabButton extends StatelessWidget {

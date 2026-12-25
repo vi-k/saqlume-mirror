@@ -1468,7 +1468,9 @@ class _CompactPanelState extends State<CompactPanel>
         : controller.agentRows
               .where((row) => process.isRow(row.pid, row.startedAt))
               .firstOrNull;
-    if (session == null) return;
+    // One asleep never took the phone: it is not brought back to hear that
+    // it is gone, and reads the note when it wakes (task 480).
+    if (session == null || session.unloaded != null) return;
     var typing = answer.notice;
     void Function()? onDropped;
     if (answer.to case (:final vendor, :final sessionId, :final process)) {

@@ -47,6 +47,8 @@ extension HelperRouteKind {
              // build cannot name is an intent it would honour misread.
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
              .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
+             // A field this build cannot name is a note lost or typed twice.
+             .grantNoticeTake, .grantNoticeDone, .grantNoticeReturn, .leaveDeviceQueues,
              // Words the owner reads as the session's own: a field this build
              // cannot name is a word that would go unshown.
              .setSummary,
@@ -758,6 +760,29 @@ extension HelperRouteRequest {
                 process: try trackerProcess(payload["process"]),
                 back: try payload["back"].map { try string($0, maximum: LeaseNoticeBox.maximumBytes) }
             )
+        case .grantNoticeTake:
+            try requireKeys(payload, kind: kind, required: ["device", "vendor", "session_id"], optional: ["process"])
+            guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .grantNoticeTake(
+                device: try phoneName(payload["device"]),
+                holder: .session(vendor: vendor, sessionID: try identifierValue(payload["session_id"])),
+                process: try trackerProcess(payload["process"]))
+        case .grantNoticeDone:
+            try requireKeys(payload, kind: kind, required: ["id"])
+            return .grantNoticeDone(id: try noteID(payload["id"]))
+        case .grantNoticeReturn:
+            try requireKeys(payload, kind: kind, required: ["id"])
+            return .grantNoticeReturn(id: try noteID(payload["id"]))
+        case .leaveDeviceQueues:
+            try requireKeys(payload, kind: kind, required: ["vendor", "session_id"], optional: ["process"])
+            guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .leaveDeviceQueues(
+                holder: .session(vendor: vendor, sessionID: try identifierValue(payload["session_id"])),
+                process: try trackerProcess(payload["process"]))
         case .checkDeviceCommand:
             try requireKeys(payload, kind: kind, required: ["vendor", "session_id", "touches"], optional: ["process"])
             guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)),
@@ -1725,13 +1750,15 @@ extension HelperRouteRequest {
         guard case let .array(values)? = value, values.count <= 1_000 else {
             throw HelperRouteValidationError.invalidPayload
         }
-        return try values.map { value in
-            let id = try string(value, maximum: 1_024)
-            guard !id.isEmpty, !id.contains("/"), !id.hasPrefix(".") else {
-                throw HelperRouteValidationError.invalidPayload
-            }
-            return id
+        return try values.map { try noteID($0) }
+    }
+
+    private static func noteID(_ value: JSONValue?) throws -> String {
+        let id = try string(value, maximum: 1_024)
+        guard !id.isEmpty, !id.contains("/"), !id.hasPrefix(".") else {
+            throw HelperRouteValidationError.invalidPayload
         }
+        return id
     }
 
     /// The ids of calls about limits, as `LimitCallBook` makes them.

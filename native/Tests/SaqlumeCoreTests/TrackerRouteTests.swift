@@ -5009,6 +5009,70 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// A session that takes an item under a name that does not say it is
+    /// asked to offer the owner the name the window gives, `saqlume#12`
+    /// (task 493): once, on the take alone.
+    func testTakeTaskAsksToOfferTheItemsName() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let taken = try await Self.ask(running, .takeTask, ["task": .number(1)])
+
+        guard case let .string(offer)? = taken.payload["offer_rename"] else {
+            return XCTFail("no offer_rename in \(taken.payload)")
+        }
+        let folder = (project as NSString).lastPathComponent
+        XCTAssertTrue(offer.contains("\"/rename \(folder)#1\""), offer)
+        XCTAssertTrue(offer.contains("\"tracker\""), offer)
+        // It holds the task: neither the take again nor set_task asks.
+        let again = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        XCTAssertNil(again.payload["offer_rename"])
+        let working = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("working")])
+        XCTAssertNil(working.payload["offer_rename"])
+        await running.runtime.shutdown()
+    }
+
+    /// A session named after the item is asked nothing, one named after
+    /// another whose number begins the same is.
+    func testASessionNamedAfterTheItemIsNotAskedToRename() async throws {
+        for (suffix, asked) in [("#1", false), ("#1 design", false), ("#12", true)] {
+            let project = try Self.projectPath()
+            defer { Self.removeProject(project) }
+            let name = (project as NSString).lastPathComponent + suffix
+            let (fixture, running) = try await Self.start(agentCwd: project, name: name)
+            defer { fixture.remove() }
+            try await Self.trackerWithATask(project, running)
+            await running.daemon.runSamplingCycle()
+            let taken = try await Self.ask(running, .takeTask, ["task": .number(1)])
+            XCTAssertEqual(taken.payload["offer_rename"] != nil, asked, name)
+            await running.runtime.shutdown()
+        }
+    }
+
+    /// An epic's lead is asked for the epic and keeps its name for the
+    /// epic's tasks; a session that does not lead it is asked for a task.
+    func testAnEpicsLeadIsNotAskedToRenameForItsTasks() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let epic = try await Self.ask(running, .takeTask, ["epic": .number(1)])
+        XCTAssertNotNil(epic.payload["offer_rename"])
+        let task = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        XCTAssertNil(task.payload["offer_rename"])
+        _ = try await Self.ask(running, .setTask, ["task": .number(2), "status": .string("open")])
+        let other = try await Self.ask(running, .takeTask, ["task": .number(2)], as: Self.secondCaller)
+        XCTAssertNotNil(other.payload["offer_rename"])
+        await running.runtime.shutdown()
+    }
+
     func testDescribeTrackerAndTheWindowsListSayTheTags() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -13249,6 +13313,7 @@ extension TrackerRouteTests {
         await running.daemon.runSamplingCycle()
 
         let taken = try await Self.ask(running, .takeRelease, ["release": .number(3)])
+        XCTAssertNotNil(taken.payload["offer_rename"], "a release's lead is asked to offer its name")
 
         XCTAssertEqual(taken.payload["number"], .number(3))
         let lead = try await desk.holder(of: 3)

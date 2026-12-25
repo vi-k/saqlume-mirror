@@ -292,6 +292,15 @@ extension LiveHelperDaemon {
     /// False when the session's turn may go on.
     @discardableResult
     func endRoutineSession(_ order: RoutineSessionEnd) async -> Bool {
+        // A run cut off waits for no phone; one ended once idle is the
+        // window's to end, and it says so itself (`leaveDeviceQueues`).
+        if !order.idle, let holder = Self.trackerHolder(order.holder) {
+            do {
+                try await deviceLeaseDesk?.leave(holder, process: order.process)
+            } catch {
+                logFailure(component: "device_lease", operation: "leave", error: error)
+            }
+        }
         let codex = AgentVendor.codex.rawValue + " "
         guard order.holder.hasPrefix(codex), !order.idle else { return await endRoutineProcess(order) }
         let thread = String(order.holder.dropFirst(codex.count))

@@ -1898,6 +1898,7 @@ final class TrackerBook extends ChangeNotifier {
       if (text == null) {
         if (input.atWork) continue;
         _ending.remove(place);
+        sessions.finished(holder, ending.process);
         input.end();
         continue;
       }
@@ -1928,6 +1929,7 @@ final class TrackerBook extends ChangeNotifier {
       if (ready == null || ready.isBefore(toldAt) || input.atWork) continue;
       if (input.heardAt?.isBefore(ready) ?? false) continue;
       _ending.remove(place);
+      sessions.finished(holder, ending.process);
       input.remove();
     }
   }
@@ -1953,6 +1955,7 @@ final class TrackerBook extends ChangeNotifier {
     if (_disposed || input == null || !input.canEnd) return false;
     if (!idle) {
       _endingRuns.remove(holder);
+      sessions?.finished(holder, process);
       input.end();
       return true;
     }
@@ -1992,6 +1995,7 @@ final class TrackerBook extends ChangeNotifier {
       }
       if (input.atWork) continue;
       _endingRuns.remove(holder);
+      sessions.finished(holder, process);
       input.remove();
     }
   }
@@ -2023,7 +2027,9 @@ final class TrackerBook extends ChangeNotifier {
     if (words == null ||
         (_ending[(key, number)]?.isOf(holder, process) ?? false)) {
       _ending.remove((key, number));
-      sessions!.consoleOf(holder, process)!.end();
+      sessions!
+        ..finished(holder, process)
+        ..consoleOf(holder, process)!.end();
       return;
     }
     _ending[(key, number)] = _Ending(

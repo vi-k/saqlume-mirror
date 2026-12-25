@@ -315,6 +315,101 @@ final class LiveHelperDaemonPickerTests: XCTestCase {
         PickerAnswer(vendor: .claude, sessionID: sessionA, id: picker?.id ?? "", answers: [word])
     }
 
+    /// A picker that went past its guard — asked while the bridge was being
+    /// swapped, task 481 — is on the row all the same, read from the job's
+    /// file and marked as the console's: not at once, for the guard may be on
+    /// its way, and gone at the event that ends it, before the next cycle.
+    func testAPickerNoGuardHoldsIsReadFromTheJobsFile() async throws {
+        let fixture = try Self.fixture(askingSince: Self.now)
+        defer { fixture.remove() }
+        fixture.claudeJobs.set([Self.job(asks: [Self.colour], writtenAt: Self.now)])
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        var row = try await Self.row(of: running)
+        XCTAssertNil(row.consoleQuestions, "its guard may be on its way")
+
+        fixture.clock.advance(by: 5)
+        await running.daemon.runSamplingCycle()
+        row = try await Self.row(of: running)
+        XCTAssertEqual(row.consoleQuestions, [Self.colour])
+        XCTAssertNil(row.picker, "nothing here can answer it")
+
+        try await Self.hook("PostToolUse", prompt: "Blue", at: Self.now.addingTimeInterval(6), running: running)
+        row = try await Self.row(of: running)
+        XCTAssertNil(row.consoleQuestions)
+        await running.runtime.shutdown()
+    }
+
+    /// The guard's card and the file's question are never on a row together.
+    func testAPickerItsGuardHoldsIsNotReadFromTheJobsFile() async throws {
+        let fixture = try Self.fixture(askingSince: Self.now)
+        defer { fixture.remove() }
+        fixture.claudeJobs.set([Self.job(asks: [Self.colour], writtenAt: Self.now)])
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        let asked = Self.ask(running.daemon)
+        _ = try await Self.rowPicker(of: running, present: true)
+        for _ in 0..<3 {
+            fixture.clock.advance(by: 5)
+            await running.daemon.runSamplingCycle()
+            let row = try await Self.row(of: running)
+            XCTAssertNotNil(row.picker)
+            XCTAssertNil(row.consoleQuestions)
+        }
+        asked.cancel()
+        _ = try? await asked.value
+        await running.runtime.shutdown()
+    }
+
+    /// When the watch names a question: the clock, the two files and the
+    /// guard, each on its own.
+    func testTheWatchNamesOnlyAQuestionThatStandsUnguarded() {
+        func sight(
+            _ questions: [PickerQuestion] = [LiveHelperDaemonPickerTests.colour],
+            written: TimeInterval? = 0, asking: TimeInterval = 0, held: Bool = false
+        ) -> ConsoleQuestionWatch.Sight {
+            ConsoleQuestionWatch.Sight(
+                row: "a", questions: questions, writtenAt: written.map(Self.now.addingTimeInterval),
+                askingSince: Self.now.addingTimeInterval(asking), held: held
+            )
+        }
+        /// What is shown at the last of [looks], seconds past `now`.
+        func shown(_ looks: [(TimeInterval, ConsoleQuestionWatch.Sight?)]) -> Bool {
+            var watch = ConsoleQuestionWatch()
+            var last: [String: [PickerQuestion]] = [:]
+            for (at, sight) in looks {
+                last = watch.look(at: Self.now.addingTimeInterval(at), sight.map { [$0] } ?? [])
+            }
+            return last["a"] != nil
+        }
+
+        XCTAssertFalse(shown([(60, sight())]), "a helper just started, its guards on their way")
+        XCTAssertFalse(shown([(0, sight()), (2.9, sight())]))
+        XCTAssertTrue(shown([(0, sight()), (3, sight())]))
+        XCTAssertFalse(shown([(0, sight()), (5, sight([]))]), "answered")
+        XCTAssertFalse(shown([(0, sight()), (5, nil)]), "the session's file asks nothing")
+        XCTAssertFalse(shown([(0, sight()), (5, sight(held: true))]))
+        XCTAssertFalse(
+            shown([(0, sight(held: true)), (5, sight(held: true)), (6, sight())]),
+            "just answered from the window, the files a moment behind"
+        )
+        XCTAssertFalse(
+            shown([(0, sight()), (5, sight()), (6, sight(written: 6, asking: 6))]), "the next picker waits its own time"
+        )
+        XCTAssertFalse(
+            shown([(60, sight(written: 0, asking: 60)), (65, sight(written: 0, asking: 60))]),
+            "left by a process killed under it"
+        )
+        XCTAssertFalse(shown([(0, sight(written: nil)), (5, sight(written: nil))]))
+    }
+
+    private static func job(asks questions: [PickerQuestion], writtenAt: Date) -> ClaudeJob {
+        ClaudeJob(
+            id: "0b6c1f0e", name: "picker-a", cwd: "/private/project", state: "blocked", updatedAt: writtenAt,
+            sessionID: sessionA, questions: questions
+        )
+    }
+
     private static func hook(
         _ event: String, prompt: String?, at moment: Date = now, running: RunningDaemon
     ) async throws {
@@ -342,13 +437,20 @@ final class LiveHelperDaemonPickerTests: XCTestCase {
         return try XCTUnwrap(snapshot.agents.first { $0.pid == agent.identity.pid })
     }
 
-    private static func fixture() throws -> DaemonFixture {
+    /// With [askingSince], a background job whose own file says a question
+    /// stands on its screen since then.
+    private static func fixture(askingSince: Date? = nil) throws -> DaemonFixture {
         let fixture = try DaemonFixture(
             settings: Settings(sleepMode: .off, monitoringEnabled: true),
             processes: [[agent]]
         )
         fixture.sessionMetadataByPID = [
-            agent.identity.pid: AgentSessionMetadata(name: "picker-a", reportedState: nil, sessionID: sessionA),
+            agent.identity.pid: askingSince.map {
+                AgentSessionMetadata(
+                    name: "picker-a", reportedState: .waitingInput, stateReportedAt: $0, sessionIDs: [sessionA],
+                    jobID: "0b6c1f0e", asksForAnAnswer: true
+                )
+            } ?? AgentSessionMetadata(name: "picker-a", reportedState: nil, sessionID: sessionA),
         ]
         return fixture
     }

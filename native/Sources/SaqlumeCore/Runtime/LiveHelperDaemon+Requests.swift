@@ -167,7 +167,9 @@ extension LiveHelperDaemon {
             // nothing else, and the next prompt starts a turn of its own.
             settleTheCutGuess(event)
             if Self.letsThePickerGo(event) {
-                pickerDesk.release(PickerDesk.Key(vendor: event.vendor, sessionID: event.sessionID), at: event.timestamp)
+                let key = PickerDesk.Key(vendor: event.vendor, sessionID: event.sessionID)
+                pickerDesk.release(key, at: event.timestamp)
+                await dropConsoleQuestions(key)
             }
             if Self.letsThePermissionGo(event) {
                 permissionDesk.release(
@@ -498,6 +500,14 @@ extension LiveHelperDaemon {
             return try await handOverDeviceLease(device, to: target, context: context)
         case let .takeLeaseNotice(device, holder, process, back):
             return try await takeLeaseNotice(device, of: holder, process: process, back: back, context: context)
+        case let .grantNoticeTake(device, holder, process):
+            return try await grantNoticeTake(device, of: holder, process: process, context: context)
+        case let .grantNoticeDone(id):
+            return try await grantNoticeDone(id, context: context)
+        case let .grantNoticeReturn(id):
+            return try await grantNoticeReturn(id, context: context)
+        case let .leaveDeviceQueues(holder, process):
+            return try await leaveDeviceQueues(holder, process: process, context: context)
         case let .checkDeviceCommand(check):
             return try await checkDeviceCommand(check)
         case let .checkHeavyRun(check):
@@ -705,7 +715,7 @@ extension LiveHelperDaemon {
             }
             return try await setTaskStatus(
                 target, status: .working, slug: slug, copy: TrackerCopyNaming(folder: folder, asked: false),
-                context: context)
+                taking: true, context: context)
         case let .setTask(target, status, quote, waits, reason, advice, outcome, known, files, composition, copyAsked):
             return try await setTaskStatus(
                 target, status: status, slug: nil, quote: quote, waits: waits, reason: reason,

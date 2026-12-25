@@ -993,6 +993,29 @@ final class DeviceLeaseDeskTests: XCTestCase {
         XCTAssertEqual(after.queues[serial, default: []].count, 0)
     }
 
+    /// A session unloaded while it waited and brought back in another process
+    /// gives up its place, and is told that rather than that it let a phone
+    /// go (task 480).
+    func testASessionBroughtBackGivesUpThePlaceItWaitedIn() async throws {
+        let running = ProcessSet(leftIn)
+        let now = t0
+        let desk = DeviceLeaseDesk(
+            store: MemoryLeaseStore(), clock: { now }, isLive: { _ in true }, isRunning: { running.has($0) },
+            fate: { _ in .asleep })
+        _ = try await desk.take(phone(serial), by: bob, for: nil, apps: nil, queue: false)
+        _ = try await desk.take(phone(serial), by: alice, process: leftIn, for: nil, apps: nil, queue: true)
+        running.set(resumedIn)
+        let asleep = await desk.snapshot().queues[serial, default: []].map(\.holder)
+        XCTAssertEqual(asleep, [alice])
+
+        let dropped = try await desk.dropOrUnqueue(device: serial, by: alice, process: resumedIn)
+
+        guard case .unqueued = dropped else { return XCTFail("\(dropped)") }
+        let after = await desk.snapshot()
+        XCTAssertEqual(after.queues[serial, default: []].count, 0)
+        XCTAssertEqual(after.leases.map(\.holder), [bob])
+    }
+
     /// Two processes wait under one id after a rename: the conversation
     /// `/resume`d first, then the process that `/clear`ed into it. The phone
     /// goes to the first on a claim, and it takes it up and lets it go as

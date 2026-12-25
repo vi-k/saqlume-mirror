@@ -5,7 +5,7 @@ import XCTest
 /// What a background conversation's own file says about it, and how little of
 /// that file is read.
 final class ClaudeJobReaderTests: XCTestCase {
-    func testItReadsTheEightFieldsAndNothingElse() throws {
+    func testItReadsItsFieldsAndNothingElse() throws {
         let job = try XCTUnwrap(DarwinClaudeJobReader.job(id: "bb0b8993", in: payload(extra: [
             "providerEnv": ["CLAUDE_SECURESTORAGE_CONFIG_DIR": "/Users/owner/.claude-auth-1"],
         ])))
@@ -25,8 +25,9 @@ final class ClaudeJobReaderTests: XCTestCase {
     /// The file carries the work itself: the task, the turn's summary, and what
     /// the conversation asks of the owner. Of these only `detail` is read, the
     /// line under the row's name by the owner's word of 2026-11-06 («давай
-    /// попробуем под именем»); the task and the question are read into nothing
-    /// the reader hands on, so neither can reach a snapshot, a log or an export.
+    /// попробуем под именем»), and the questions of a picker, by task 481;
+    /// the task and the rest of what it asks are read into nothing the
+    /// reader hands on, so neither can reach a snapshot, a log or an export.
     func testTheConversationsOwnWordsDoNotLeaveTheParse() throws {
         let words = "the owner's own task, word for word"
         let job = try XCTUnwrap(DarwinClaudeJobReader.job(id: "bb0b8993", in: payload(extra: [
@@ -39,8 +40,42 @@ final class ClaudeJobReaderTests: XCTestCase {
         XCTAssertEqual(job.detail, "the line under the name")
         XCTAssertEqual(
             Mirror(reflecting: job).children.compactMap(\.label),
-            ["id", "name", "cwd", "state", "updatedAt", "sessionID", "login", "createdAt", "inFlight", "nothingOut", "workOut", "cliVersion", "detail"]
+            ["id", "name", "cwd", "state", "updatedAt", "sessionID", "login", "createdAt", "inFlight", "nothingOut", "workOut", "cliVersion", "detail", "questions"]
         )
+    }
+
+    /// The picker in the job's console, as Claude Code 2.1.358 wrote it on
+    /// 2026-12-25; cleaned as the guard cleans it, and none of a block that
+    /// holds no picker or one the window could not show.
+    func testItReadsTheQuestionsThatStandInTheConsole() throws {
+        func questions(_ block: Any) throws -> [PickerQuestion] {
+            try XCTUnwrap(DarwinClaudeJobReader.job(id: "bb0b8993", in: payload(extra: ["block": block]))).questions
+        }
+        XCTAssertEqual(try questions(["questions": [
+            [
+                "question": "Which\u{7} colour?",
+                "options": [["label": "Red", "description": "warm"], ["label": "Blue"]],
+            ],
+            ["question": "Which sizes?", "options": [["label": "Small", "description": "s"]]],
+        ]]), [
+            PickerQuestion(
+                question: "Which colour?", header: nil,
+                options: [
+                    PickerOption(label: "Red", description: "warm"), PickerOption(label: "Blue", description: nil),
+                ],
+                multiSelect: false
+            ),
+            PickerQuestion(
+                question: "Which sizes?", header: nil,
+                options: [PickerOption(label: "Small", description: "s")], multiSelect: false
+            ),
+        ])
+        for block: Any in [
+            NSNull(), "questions", ["permission": "Bash"], ["questions": "Which?"], ["questions": []],
+            ["questions": [["question": "Which?"]]], ["questions": [["question": "", "options": []]]],
+        ] {
+            XCTAssertEqual(try questions(block), [], "\(block)")
+        }
     }
 
     /// The Claude Code that last ran the job, as 2.1.312 writes it: what the

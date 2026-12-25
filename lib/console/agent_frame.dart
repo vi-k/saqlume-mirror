@@ -761,8 +761,21 @@ final class _AgentFrameState extends State<AgentFrame> {
                         ruled: fullPage != null,
                         most: constraints.maxHeight * _headerShare,
                       ),
-                    Expanded(child: fullPage ?? const SizedBox.shrink()),
-                    ...slot.footIn(constraints.maxHeight),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, rest) => Column(
+                          children: [
+                            Expanded(
+                              child: fullPage ?? const SizedBox.shrink(),
+                            ),
+                            ...slot.footIn(
+                              constraints.maxHeight,
+                              room: rest.maxHeight,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),

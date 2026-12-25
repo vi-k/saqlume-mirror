@@ -66,11 +66,12 @@ extension LiveHelperDaemon {
     /// holds is refused; one whose holder is gone goes to the caller. An
     /// epic's holder is its lead. What the caller holds goes
     /// by `heldBy`: its process's under any id (tool/tracker_model).
+    /// [taking] is `take_task`, whose answer may ask for a name (`renameOffer`).
     func setTaskStatus(
         _ target: TrackerTarget, status: TrackerStatus, slug: String?, quote: String? = nil,
         waits: [Int] = [], reason: String? = nil, advice: TrackerStageAdvice? = nil,
         outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, composition: [Int]? = nil,
-        copy: TrackerCopyNaming = .unasked, context: RequestContext
+        copy: TrackerCopyNaming = .unasked, taking: Bool = false, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = try Self.numbered(target)
         let agent = try await trackerAgent(context)
@@ -172,6 +173,9 @@ extension LiveHelperDaemon {
         if status == .working, !written.archived {
             let offers = Self.offerObjects(of: written.doc.entries, states: written.item.offers)
             if !offers.isEmpty { payload["offers"] = .array(offers) }
+        }
+        if taking, let offer = renameOffer(number, held: held, by: agent, index: place.index) {
+            payload["offer_rename"] = .string(offer)
         }
         // The caller's own event (the cycle's text of done) is its answer;
         // agentWrite told the rest, a wait it ended for a task of its epic
@@ -423,7 +427,43 @@ extension LiveHelperDaemon {
         let others = Self.sessionsUnread(written.doc)
         if others > 0 { payload["sessions_unread"] = .number(Double(others)) }
         payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 }
+        if let offer = renameOffer(number, held: held, by: agent, index: place.index) {
+            payload["offer_rename"] = .string(offer)
+        }
         return HelperRouteResponse(type: "tracker_release_taken", payload: payload)
+    }
+
+    /// `offer_rename` of an answer to a take: asks the session to offer the
+    /// owner the name the window gives a session it starts on the item,
+    /// `saqlume#12` (`trackerSessionName` in lib/launch). «хочу, чтобы
+    /// сессия, которая берёт эпик или задачу, предлагала переименовать
+    /// сессию» (the owner, 2026-12-25, task 493). Nil when [agent] held the
+    /// item already ([held] is the holder before the take), when it leads
+    /// the task's epic, whose name it keeps, and when its name says the item.
+    private func renameOffer(_ number: Int, held: TrackerHeld?, by agent: TrackerAgent, index: TrackerIndex)
+        -> String?
+    {
+        if let held, isCaller(held, agent) { return nil }
+        if let epic = index.item(number)?.epic.flatMap({ index.item($0) }), let lead = epic.session,
+            isCaller(TrackerHeld(id: lead, process: epic.sessionProcess), agent)
+        {
+            return nil
+        }
+        let name = "\((index.project as NSString).lastPathComponent)#\(number)"
+        guard !Self.names(agent.title, name) else { return nil }
+        return "This session is called \"\(agent.title)\", which does not say what it works on. In the set_summary "
+            + "that ends this turn pass the suggestion \"/rename \(name)\", exactly so, last in the list after "
+            + "the others (words the owner gathers after a command go into it), and say "
+            + "in your answer in a few words that a click on it renames the session. Offer it this once: with no "
+            + "click the name stays, and you do not remind the owner."
+    }
+
+    /// Whether a session called [title] is named [name], with more words
+    /// after it or none: `saqlume#49 design` is `saqlume#49`, and
+    /// `saqlume#493` is not.
+    nonisolated static func names(_ title: String, _ name: String) -> Bool {
+        guard title.hasPrefix(name) else { return false }
+        return title.dropFirst(name.count).first.map { !$0.isNumber } ?? true
     }
 
     /// `set_release`: its lead names the release (`title`, the version) or,

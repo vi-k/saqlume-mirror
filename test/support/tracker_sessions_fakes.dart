@@ -23,6 +23,15 @@ final class FakeSessionInput implements TrackerSessionInput {
   @override
   bool atWork;
 
+  /// Whether a new turn may be started in it; by itself what its other
+  /// marks say, as with nothing going under its turn.
+  bool? rests;
+
+  @override
+  bool get resting =>
+      rests ??
+      !(atWork || askingOwner || asksInstead || compacting || drafting);
+
   /// How many times [end] was called.
   var ended = 0;
 
@@ -153,7 +162,8 @@ final class FakeSessionInput implements TrackerSessionInput {
 /// does not live either: the holder's own process, whatever the id shows.
 ///
 /// A holder in [asleep] sleeps (task 277): live, with no console unless
-/// [inputs] gives it one, its ▶ a press on its row.
+/// [inputs] gives it one, its ▶ a press on its row. One the tracker ended
+/// for good goes to [finished], its pid after it when known.
 TrackerSessions fakeSessions({
   Map<String, FakeSessionInput> inputs = const {},
   Map<(String, int), FakeSessionInput> byProcess = const {},
@@ -167,6 +177,7 @@ TrackerSessions fakeSessions({
   Map<(String, int), String> processRows = const {},
   Map<String, int> holderPids = const {},
   List<String>? opened,
+  List<String>? finished,
 }) => TrackerSessions(
   console: (holder) => inputs[holder],
   // The console of a holder's process by its pid, as the window finds its
@@ -194,6 +205,8 @@ TrackerSessions fakeSessions({
     final pid? => TrackerProcess(pid: pid, startTime: 1),
     null => null,
   },
+  finished: (holder, process) =>
+      finished?.add(process == null ? holder : '$holder ${process.pid}'),
   open: (rowId) => opened?.add(rowId),
   start: (start) => started?.add(start),
   missed: (line) => missed?.add(line),

@@ -1174,7 +1174,7 @@ final class NativeControlChannelTests: XCTestCase {
       "setMenuWords",
       words.merging([
         "viewExplorer": "Проводник", "viewSource": "Исходники", "viewTodo": "Дела",
-        "viewWorldTab": "Мир",
+        "viewWorldTab": "Мир", "viewChangesTab": "Изменения",
       ]) { $1 })
 
     XCTAssertEqual(world.viewLabels.map(\.explorer), ["Explorer", "Проводник"])
@@ -1182,6 +1182,7 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertEqual(world.viewLabels.map(\.source), ["Source Control", "Исходники"])
     XCTAssertEqual(world.viewLabels.map(\.todo), ["To Do", "Дела"])
     XCTAssertEqual(world.viewLabels.map(\.worldTab), ["World", "Мир"])
+    XCTAssertEqual(world.viewLabels.map(\.changesTab), ["Changes", "Изменения"])
   }
 
   /// «View → Animation»: its word with the others', English from a Dart of
@@ -1266,6 +1267,19 @@ final class NativeControlChannelTests: XCTestCase {
       world.viewLabels.map(\.openInEditor), ["Open in Code Editor", "Открыть в редакторе кода"])
     XCTAssertEqual(world.viewLabels.map(\.revealInFinder), ["Show in Finder", "Показать в Finder"])
     XCTAssertEqual(world.folderMenu, ["false true", "true true"])
+    XCTAssertEqual(missing.code, "bad_arguments")
+  }
+
+  /// «View → Panels → Changes»: whether the centre shows changes to list.
+  func testTheChannelPassesWhetherThereAreChangesToList() throws {
+    let world = World()
+
+    XCTAssertNil(world.call("setChangesMenu", ["available": true]))
+    XCTAssertNil(world.call("setChangesMenu", ["available": false]))
+    let missing = try XCTUnwrap(
+      world.call("setChangesMenu", [String: Any]()) as? FlutterError)
+
+    XCTAssertEqual(world.changesMenu, [true, false])
     XCTAssertEqual(missing.code, "bad_arguments")
   }
 
@@ -1578,6 +1592,7 @@ private final class World {
   var signMotionMenu: [Bool] = []
   var signStyleMenu: [SignStyle] = []
   var folderMenu: [String] = []
+  var changesMenu: [Bool] = []
   var trackerMenu: [String?] = []
   var menuBarWords: [[String: String]] = []
   /// True unless a case says otherwise: the ordinary machine is the app the
@@ -1685,6 +1700,7 @@ private final class World {
     setSignMotionMenu: { [unowned self] on in signMotionMenu.append(on) },
     setSignStyleMenu: { [unowned self] style in signStyleMenu.append(style) },
     setFolderMenu: { [unowned self] editor, finder in folderMenu.append("\(editor) \(finder)") },
+    setChangesMenu: { [unowned self] available in changesMenu.append(available) },
     setTrackerMenu: { [unowned self] title in trackerMenu.append(title) },
     applyMenuBarWords: { [unowned self] words in menuBarWords.append(words) },
     windowInSight: { [unowned self] in windowInSight },

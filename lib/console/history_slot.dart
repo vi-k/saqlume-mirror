@@ -71,15 +71,25 @@ final class HistorySlot extends InheritedWidget {
 
   /// What stands at the foot of History's page, History [height] high: its
   /// own [prompt], and the [offers] under it, no higher than
-  /// [offersShare] of it.
-  List<Widget> footIn(double height) => [
-    ?prompt,
-    if (offers case final offers?)
-      ConstrainedBox(
-        key: const ValueKey('history-offers'),
-        constraints: BoxConstraints(maxHeight: height * offersShare),
-        child: offers,
+  /// [offersShare] of it. Together they take the [room] the header leaves at
+  /// most, all of [height] with none: what the prompt says over its field
+  /// gives way before the field goes past the edge (task 481).
+  List<Widget> footIn(double height, {double? room}) => [
+    ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: room ?? height),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (prompt case final prompt?) Flexible(child: prompt),
+          if (offers case final offers?)
+            ConstrainedBox(
+              key: const ValueKey('history-offers'),
+              constraints: BoxConstraints(maxHeight: height * offersShare),
+              child: offers,
+            ),
+        ],
       ),
+    ),
   ];
 
   /// The tracker's tasks the session holds, which its summary, History's

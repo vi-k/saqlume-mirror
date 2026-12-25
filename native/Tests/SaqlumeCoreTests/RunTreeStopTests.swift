@@ -130,12 +130,22 @@ final class RunTreeStopTests: XCTestCase {
         let lock = NSLock()
         var signals: [(Int32, Int32)] = []
         var table: [ProcessSnapshot] = []
+        /// How many readings of the table fail from now on.
+        var failures = 0
         var later: [@Sendable () -> Void] = []
     }
 
     private func stop(_ recorder: Recorder) -> RunTreeStop {
         RunTreeStop(
-            table: { recorder.lock.withLock { recorder.table } },
+            table: {
+                recorder.lock.withLock {
+                    guard recorder.failures == 0 else {
+                        recorder.failures -= 1
+                        return nil
+                    }
+                    return recorder.table
+                }
+            },
             signal: { identity, signal in recorder.lock.withLock { recorder.signals.append((identity.pid, signal)) } },
             later: { _, work in recorder.lock.withLock { recorder.later.append(work) } })
     }
@@ -167,15 +177,44 @@ final class RunTreeStopTests: XCTestCase {
     }
 
     /// A stopped process hears TERM only once it goes on: CONT after it, so
-    /// that its trap cleans up (task 152, R21).
-    func testAStandingTreeHearsTermAndGoesOn() {
+    /// that its trap cleans up (task 152, R21). Both before the running ones
+    /// hear theirs: a parent that died first left the group orphaned with a
+    /// stopped process in it, and the kernel's HUP killed that one before its
+    /// trap ran (#465).
+    func testWhatStandsHearsTermAndGoesOnBeforeTheRestIsTold() {
+        let recorder = Recorder()
+        let root = process(100, parent: 1)
+        recorder.table = [
+            root, process(101, parent: 100, stopped: true), process(102, parent: 101, stopped: true),
+        ]
+        stop(recorder).stop(root.identity)
+        XCTAssertEqual(recorder.signals.map(\.0), [102, 101, 102, 101, 100])
+        XCTAssertEqual(recorder.signals.map(\.1), [SIGTERM, SIGTERM, SIGCONT, SIGCONT, SIGTERM])
+    }
+
+    /// A root that stands goes on as well, whatever runs below it.
+    func testAStandingRootGoesOnThoughAChildRuns() {
         let recorder = Recorder()
         let root = process(100, parent: 1, stopped: true)
         recorder.table = [root, process(101, parent: 100, stopped: true), process(102, parent: 100)]
         stop(recorder).stop(root.identity)
-        XCTAssertEqual(recorder.signals.filter { $0.1 == SIGTERM }.count, 3)
-        XCTAssertEqual(recorder.signals.suffix(2).map(\.1), [SIGCONT, SIGCONT], "after every TERM")
-        XCTAssertEqual(Set(recorder.signals.filter { $0.1 == SIGCONT }.map(\.0)), [100, 101])
+        XCTAssertEqual(recorder.signals.filter { $0.1 == SIGCONT }.map(\.0), [101, 100])
+        XCTAssertEqual(Set(recorder.signals.filter { $0.1 == SIGTERM }.map(\.0)), [100, 101, 102])
+    }
+
+    /// One process of the machine failing to be read fails the whole table:
+    /// a stop reads it again, at once and after the grace (#465).
+    func testATableThatFailsOnceIsReadAgain() {
+        let recorder = Recorder()
+        let root = process(100, parent: 1)
+        recorder.table = [root]
+        recorder.failures = RunTreeStop.reads - 1
+        XCTAssertEqual(stop(recorder).stop(root.identity), [root.identity])
+        recorder.failures = RunTreeStop.reads - 1
+        recorder.later.first?()
+        recorder.failures = RunTreeStop.reads - 1
+        stop(recorder).kill(root.identity)
+        XCTAssertEqual(recorder.signals.map(\.1), [SIGTERM, SIGKILL, SIGKILL])
     }
 
     /// The wrapper keeps the place and says why its command ended: spared by

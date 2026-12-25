@@ -20,7 +20,12 @@ enum PanelTab {
 
   /// The world's chronicle, while a world exists: a tab of its own kind,
   /// which holds no blocks.
-  world;
+  world,
+
+  /// The stretches, the files and the comments of the changes the centre
+  /// shows, while it shows them (task 483): last, so that its button comes
+  /// under the others and moves none. It holds no blocks either.
+  changes;
 
   /// The key of the tab's item under «View → Panels», as the menu shows it:
   /// the host puts the items on these keys (`ViewMenu.tabs`), and the
@@ -40,12 +45,14 @@ enum PanelTab {
           source => '⌃⌘G',
           todo => '⌃⌘T',
           world => '⌃⌘W',
+          // ⌃⌘D is the system's, for a word in the dictionary.
+          changes => '⌃⌘C',
         };
 
   /// Whether blocks stand in the tab and may be carried onto it. The World
-  /// holds none: a tab that goes with the world would have to save its
-  /// blocks somewhere as it went.
-  bool get holdsBlocks => this != world;
+  /// and the changes hold none: a tab that goes with the world would have to
+  /// save its blocks somewhere as it went.
+  bool get holdsBlocks => this != world && this != changes;
 
   /// The tab a block stands in before the owner moves it, and where a
   /// layout written before the tabs puts it.
@@ -96,4 +103,5 @@ String tabName(AppLocalizations words, PanelTab tab) => switch (tab) {
   PanelTab.source => words.tabSourceControl,
   PanelTab.todo => words.tabTodo,
   PanelTab.world => words.tabWorld,
+  PanelTab.changes => words.tabChanges,
 };

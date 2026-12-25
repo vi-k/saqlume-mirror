@@ -225,6 +225,100 @@ void main() {
     await hostAsks(tester, 'beforeQuit');
   });
 
+  // Task 468: a session with a job or subagents under a turn that is over
+  // hears that its phone came; the tracker still takes it for one at work,
+  // whose end would cut the job.
+  testWidgets('a session rests when its turn is over, whatever goes under it, '
+      'with nothing asked, compacted or drafted', (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    Map<String, Object?> session(
+      String state, {
+      String? asked,
+      String? packs,
+    }) => snapshotJson(
+      agents: [
+        {
+          ...agentSessionJson(
+            id: 'waiter',
+            vendor: 'claude',
+            state: state,
+            conversationId: 'conv-1',
+            jobId: job,
+          ),
+          'asked_mid_turn_since': ?asked,
+          'compacting_since': ?packs,
+        },
+      ],
+    );
+    final opened = await openWindow(
+      tester,
+      helper,
+      world: world,
+      snapshot: session('waitingInput'),
+    );
+    final host = tester
+        .widget<CompactPanel>(find.byType(CompactPanel).first)
+        .host;
+    final conductor = opened.consoles.conductor;
+    final sessions = windowTrackerSessions(
+      opened.controller,
+      conductor,
+      host,
+      const NativeControl(),
+    );
+    Future<(bool, bool)> marks(Map<String, Object?> snapshot) async {
+      helper.publish(snapshot);
+      await tester.pump();
+      final input = sessions.console('claude conv-1')!;
+      return (input.resting, input.atWork);
+    }
+
+    const moment = '2026-12-18T10:00:00.000Z';
+    expect(await marks(session('waitingInput')), (true, false));
+    expect(await marks(session('idleInferred')), (true, false));
+    expect(await marks(session('backgroundJob')), (true, true));
+    expect(await marks(session('runningSubagents')), (true, true));
+    for (final state in [
+      'working',
+      'waitingPermission',
+      'activeInferred',
+      'possiblyStuck',
+      'of a later helper',
+    ]) {
+      expect(await marks(session(state)), (false, true), reason: state);
+    }
+    expect(await marks(session('backgroundJob', asked: moment)), (
+      false,
+      true,
+    ), reason: 'a question the turn ended with');
+    expect(await marks(session('waitingInput', packs: moment)), (
+      false,
+      false,
+    ), reason: 'its console need not be shown');
+
+    // What its console shows counts too: a question of Claude Code's, the
+    // moment after it, the owner's draft.
+    await marks(session('backgroundJob'));
+    final input = sessions.console('claude conv-1')!..open();
+    await settle(tester);
+    await ttyIn(tester, conductor.shown!);
+    world.ptys.last.say(claudePrompt);
+    await tester.pump();
+    expect(input.resting, isTrue);
+    world.ptys.last.say(claudeLimitMenu);
+    await tester.pump(const Duration(seconds: 2));
+    expect(input.resting, isFalse, reason: 'a question stands');
+    world.ptys.last.say(claudePrompt);
+    await tester.pump();
+    expect(input.resting, isFalse, reason: 'a compaction may follow it');
+    await tester.pump(const Duration(seconds: 8));
+    expect(input.resting, isTrue);
+    conductor.shown!.terminal.onOutput!('x');
+    expect(input.resting, isFalse, reason: "the owner's draft");
+    await hostAsks(tester, 'beforeQuit');
+  });
+
   /// A lead that wrapped up, deleted as the tracker deletes it, with its
   /// console in the centre: the page of its project stands there, as for
   /// «Удалить» on its row (task 342).

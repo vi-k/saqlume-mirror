@@ -14,9 +14,16 @@ and this project uses
   of every file the task changed, each with its lines added and removed, and of
   the stretches of its work: before the review, after each round of it, after
   each return of yours; several taken together have one count of files and
-  lines. What others brought in meanwhile is left out. It opens from the feed
-  and from the **Changes** block too, follows the work as it goes, and stays
-  once the task is closed and its branch is gone.
+  lines. The file open has the whole centre, and the list is a tab of the right
+  panel, **Changes** (⌃⌘C), there only while the centre shows changes; leave
+  them, and the panel is as it was. What others brought in meanwhile is left
+  out. It opens from the feed and from the **Changes** block too, follows the
+  work as it goes, and stays once the task is closed and its branch is gone.
+- **A session offers to take its task's name.** A session that takes a task,
+  an epic or a release under another name suggests `/rename saqlume#12`, the
+  project's folder and the number, as a session started on it is named. One
+  click renames it; without a click the name stays. An epic's lead keeps the
+  epic's name for the epic's tasks.
 - **Comments on the lines a task changed.** Press **+** by a line in a task's
   **Changes**, or C, and write to the session about it; **Send** sends all you
   wrote together, or returns the task with them. The session answers each one,
@@ -516,14 +523,19 @@ and this project uses
   before that release, and the release and every task archived after it drop
   out of the index, their folders kept only in the tracker's history.
 - **A session waiting for a phone hears of it at once.** When a phone is
-  handed to the next in its queue and that session's console is open in the
-  window between turns, the window types the note into it: the phone is the
-  session's for ten minutes, and a session that had ended its turn used to
-  hear of it only with its next command, often after the ten minutes. The
-  note comes once: typed into the console, it is no longer handed over with
-  the next command too. A session at work still gets it with its next
-  command. The same holds for the note of **Take now** and of a hand-over
-  the window types into the session holding the phone.
+  handed to the next in its queue, the window types the note into that
+  session's console: the phone is the session's for ten minutes, and a session
+  that had ended its turn used to hear of it only with its next command, often
+  after the ten minutes. A job or subagents still going under the ended turn
+  do not hold the note back, and a Claude Code session with no console in the
+  window gets one opened out of sight. While the session is at work, asks you
+  something or has your draft in its prompt, the note waits, and goes in once
+  that is over, if the phone is still held for the session. A window that was
+  restarted meanwhile types it too. The note comes once: typed into the
+  console, it is no longer handed over with the next command too, and a
+  subagent's command no longer takes it from the session. The same holds for
+  the note of **Take now** and of a hand-over the window types into the
+  session holding the phone.
 - **Code in colour.** A fenced code block in markdown is drawn in colours by
   its language, the one its fence names (```` ```dart ````), in the colours
   Claude Code's answers have in the console: keywords blue, strings red,
@@ -1045,6 +1057,21 @@ and this project uses
 
 ### Fixed
 
+- **A question asked while saqlume restarts is not lost.** Updating saqlume
+  took every agent's hooks away for a few seconds, and a question Claude Code
+  asked then never reached the Conversation. The hooks now stand throughout.
+  And if a background session waits on a question saqlume could not take, the
+  Conversation shows it with its options and says to answer in the console.
+- **A session unloaded while it waits for a phone keeps its place.** Claude
+  Code unloads a background session that has been idle for a while, and Codex a
+  conversation nobody has open; the session then lost its place in the queue,
+  and nobody told it. The place of a session of saqlume's now stands while it
+  is unloaded. When its turn comes the window brings it back out of sight and
+  types the note in, and tries again each minute; a session not back in five
+  minutes loses the phone to the next in the queue. With the window closed the
+  phone passes such a session by, and its place stands until the window is open
+  again. A session saqlume ends for good, or one that is deleted, leaves the
+  queue at once.
 - **The queue for a phone survives a restart of saqlume.** Each restart, an
   update's included, emptied the queues for the phones, emulators and
   simulators without a word to the sessions in them, and a phone could then go

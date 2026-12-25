@@ -693,6 +693,91 @@ final class HookStateTests: XCTestCase {
         XCTAssertEqual(state.reasons, [.guardMissing, .questionGuardMissing, .statusLineMissing])
     }
 
+    // MARK: - The hooks and the bridge during a swap
+
+    /// Task 481: a question asked while the bridge was swapped went past its
+    /// guard, for the hooks were out of the settings meanwhile and the file
+    /// was gone for a moment. Both stand at every step of a swap now, a
+    /// refused one included.
+    func testTheHooksAndTheBridgeStandThroughoutASwap() throws {
+        let presses: [(name: String, act: (StableHookManager) throws -> Void)] = [
+            ("mend", { _ = try $0.mendBridge() }),
+            ("press", { try $0.install(vendor: .codex) }),
+        ]
+        for (name, act) in presses {
+            for refused in [false, true] {
+                let case_ = "\(name), refused: \(refused)"
+                let sourceURL = root.appendingPathComponent("bundle/saqlume-hook")
+                try writeExecutable("hook-binary-rebuilt", to: sourceURL)
+                try writeExecutable("hook-binary", to: bridgeURL)
+                for vendor in AgentVendor.installationOrder {
+                    try makeEditor().install(vendor: vendor, bridgeURL: bridgeURL)
+                }
+                let settings = [codexHooksURL!, claudeSettingsURL!, agyHooksURL!]
+                let before = try settings.map { try Data(contentsOf: $0) }
+                let seen = SwapSightings { [bridgeURL = bridgeURL!, editor = makeEditor()] in
+                    let standing = try? editor.installedVendors(bridgeURL: bridgeURL)
+                    return standing == Set(AgentVendor.installationOrder)
+                        && access(bridgeURL.path, X_OK) == 0
+                }
+                let manager = StableHookManager(
+                    sourceURL: sourceURL,
+                    destinationURL: bridgeURL,
+                    editor: WatchedHookEditor(editor: makeEditor(), after: seen.look),
+                    prewarm: { _ in
+                        seen.look()
+                        return refused ? 1 : 0
+                    }
+                )
+
+                do {
+                    try act(manager)
+                    XCTAssertFalse(refused, case_)
+                } catch {
+                    XCTAssertTrue(refused, "\(case_): \(error)")
+                }
+
+                XCTAssertGreaterThan(seen.looks, 0, case_)
+                XCTAssertEqual(seen.missing, 0, case_)
+                XCTAssertEqual(try settings.map { try Data(contentsOf: $0) }, before, case_)
+                XCTAssertEqual(
+                    try Data(contentsOf: bridgeURL),
+                    Data((refused ? "hook-binary" : "hook-binary-rebuilt").utf8),
+                    case_
+                )
+                XCTAssertEqual(
+                    try FileManager.default.contentsOfDirectory(atPath: bridgeURL.deletingLastPathComponent().path),
+                    ["saqlume-hook"],
+                    "\(case_): nothing left beside the bridge"
+                )
+            }
+        }
+    }
+
+    /// The file itself is changed by one rename over the old one: a process
+    /// that looks for it all the while never finds it gone.
+    func testTheBridgeIsNeverGoneWhileItIsSwapped() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary-rebuilt")
+        try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        let sourceURL = root.appendingPathComponent("bundle/saqlume-hook")
+        let seen = SwapSightings { [bridgeURL = bridgeURL!] in access(bridgeURL.path, X_OK) == 0 }
+        let watching = expectation(description: "the watch ended")
+        Thread.detachNewThread {
+            while !seen.isOver { seen.look() }
+            watching.fulfill()
+        }
+
+        for round in 0..<200 {
+            try writeExecutable("hook-binary-\(round)", to: sourceURL)
+            XCTAssertTrue(try manager.manager.mendBridge())
+        }
+
+        seen.end()
+        wait(for: [watching], timeout: 10)
+        XCTAssertGreaterThan(seen.looks, 200)
+        XCTAssertEqual(seen.missing, 0)
+    }
+
     // MARK: - The status line around a bridge swap
 
     /// A bridge republished under Claude's hooks is not the owner's press:
@@ -759,9 +844,9 @@ final class HookStateTests: XCTestCase {
         }
     }
 
-    /// «Install» on Codex's row republishes a stale bridge, and with it takes
-    /// Claude's hooks off and puts them back. Claude's status line is not
-    /// what the owner pressed for.
+    /// «Install» on Codex's row republishes a stale bridge, and brings Claude's
+    /// hooks to this build with it. Claude's status line is not what the
+    /// owner pressed for.
     func testInstallingCodexOverAStaleBridgeLeavesClaudesStatusLine() throws {
         let manager = try makeManager(published: "hook-binary", shipped: "hook-binary-rebuilt")
         try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
@@ -827,7 +912,7 @@ final class HookStateTests: XCTestCase {
     /// agy's file refuses its write — and the rollback leaves the line as it
     /// was before the press, ours at its old bridge included.
     func testAPressFailingAfterClaudesHooksLeavesItsStatusLineAsItWas() throws {
-        let writes = AgyWriteCounter(agyHooksURL: agyHooksURL, failing: 2)
+        let writes = AgyWriteCounter(agyHooksURL: agyHooksURL, failing: 1)
         let editor = HookConfigurationEditor(
             codexHooksURL: codexHooksURL,
             codexConfigURL: codexConfigURL,
@@ -838,13 +923,20 @@ final class HookStateTests: XCTestCase {
         )
         let manager = try makeManager(published: "hook-binary", shipped: "hook-binary-rebuilt", editor: editor)
         try makeEditor().install(vendor: .claude, bridgeURL: bridgeURL)
-        try makeEditor().install(vendor: .agy, bridgeURL: bridgeURL)
+        // As an older build wrote it: what this one writes there differs.
+        try makeEditor().install(vendor: .agy, bridgeURL: root.appendingPathComponent("old/saqlume-hook"))
+        let agy = try Data(contentsOf: agyHooksURL)
         try setStatusLine(Self.ours(at: root.appendingPathComponent("old/saqlume-hook")))
         let before = try statusLineBytes()
 
         XCTAssertThrowsError(try manager.manager.install(vendor: .claude))
 
-        XCTAssertEqual(writes.count, 3, "removed, refused, and put back by the rollback")
+        XCTAssertEqual(writes.count, 1, "refused, and nothing taken off to be put back")
+        XCTAssertEqual(try Data(contentsOf: agyHooksURL), agy)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: bridgeURL.deletingLastPathComponent().path),
+            ["saqlume-hook"]
+        )
         XCTAssertEqual(try statusLineBytes(), before)
         XCTAssertEqual(try Data(contentsOf: bridgeURL), Data("hook-binary".utf8))
     }
@@ -1227,5 +1319,53 @@ private final class AgyWriteCounter: @unchecked Sendable {
             return writes
         }
         if number == failing { throw HookConfigurationEditorError.atomicReplacementFailed }
+    }
+}
+
+/// What a look at the hooks and their bridge found, from any thread.
+private final class SwapSightings: @unchecked Sendable {
+    private let lock = NSLock()
+    private let stands: () -> Bool
+    private var counts = (looks: 0, missing: 0)
+    private var over = false
+
+    init(_ stands: @escaping () -> Bool) { self.stands = stands }
+
+    var looks: Int { lock.withLock { counts.looks } }
+    var missing: Int { lock.withLock { counts.missing } }
+    var isOver: Bool { lock.withLock { over } }
+
+    func end() { lock.withLock { over = true } }
+
+    func look() {
+        let stood = stands()
+        lock.withLock {
+            counts.looks += 1
+            if !stood { counts.missing += 1 }
+        }
+    }
+}
+
+/// The real editor, with a look taken after each of its writes.
+private struct WatchedHookEditor: HookConfigurationEditing {
+    let editor: HookConfigurationEditor
+    let after: () -> Void
+
+    func installedVendors(bridgeURL: URL) throws -> Set<AgentVendor> {
+        try editor.installedVendors(bridgeURL: bridgeURL)
+    }
+
+    func inspect(vendor: AgentVendor, bridgeURL: URL) -> HookConfigurationReading {
+        editor.inspect(vendor: vendor, bridgeURL: bridgeURL)
+    }
+
+    func install(vendor: AgentVendor, bridgeURL: URL, statusLine: StatusLineOnInstall) throws {
+        defer { after() }
+        try editor.install(vendor: vendor, bridgeURL: bridgeURL, statusLine: statusLine)
+    }
+
+    func remove(vendor: AgentVendor, bridgeURL: URL, statusLine: StatusLineOnRemove) throws {
+        defer { after() }
+        try editor.remove(vendor: vendor, bridgeURL: bridgeURL, statusLine: statusLine)
     }
 }

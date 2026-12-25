@@ -118,45 +118,49 @@ file whose text is not the commit's and goes back and forth. A right-click on a
 file in the block opens it in a tab, in the code editor or in the Finder.
 
 **What a task changed.** **Changes** in the bar of a task's tab opens a tab of
-all the task changed: the files on the left, the file open on the right with
-its lines added and removed. Drag the edge between them to give the list more
-room. Above the files stand the stretches of the work, **After code review 1**
-or **After the return**, each with its files and lines; a click shows only that
-stretch, and ⇧-click takes every stretch up to it, with one count for them all
-under the list. **Edits** under an entry of the feed, on a round of review or
-on your return, opens the stretch after it, and the first row of the
-**Changes** block opens the tab of the task at work in the console shown. The
-arrows over the file, or N and P, go from edit to edit and on to the next file.
-The strip at the right of the file is a map of the whole of it: red where lines
-were removed, green where they were added, and a click goes there. A changed
-picture has what differs outlined and the rest quieted, and a click or the
-space bar shows it as it was and back. The words over it choose another way:
-**Side by side**, **Swipe** with an edge to drag across, **In place**, where a
-click turns one into the other, and **Overlay** with a slider. A pinch and a
-drag keep the place from one way to another. The task's documents stand in a
-group of their own. Commits that others brought in meanwhile, a rebase among
-them, are left out; where others' edits fell on the same lines, the file wears
-a warning sign. The tab follows the work as it goes and stays once the task is
-closed and its branch is gone. saqlume keeps the snapshots in its own folder
-and writes nothing into your project's git. A task begun before this version
-shows what can still be put together.
+all the task changed: the file open takes the whole centre, with its lines
+added and removed, and the right panel opens on **Changes**, a tab that is
+there only while the centre shows changes. It lists the files, and above them
+the stretches of the work, **After code review 1** or **After the return**,
+each with its files and lines; a click shows only that stretch, and ⇧-click
+takes every stretch up to it, with one count for them all under the list. The
+list has a width of its own: drag the panel's edge. ⌃⌘C or the tab's button
+folds it away, and the head of the file then says which stretch it shows. The
+panel's other tabs open beside the file as usual, and once you leave the
+changes the panel is as it was. **Edits** under an entry of the feed, on a
+round of review or on your return, opens the stretch after it, and the first
+row of the **Changes** block opens the tab of the task at work in the console
+shown. The arrows over the file, or N and P, go from edit to edit and on to the
+next file. The strip at the right of the file is a map of the whole of it: red
+where lines were removed, green where they were added, and a click goes there.
+A changed picture has what differs outlined and the rest quieted, and a click
+or the space bar shows it as it was and back. The words over it choose another
+way: **Side by side**, **Swipe** with an edge to drag across, **In place**,
+where a click turns one into the other, and **Overlay** with a slider. A pinch
+and a drag keep the place from one way to another. The task's documents stand
+in a group of their own. Commits that others brought in meanwhile, a rebase
+among them, are left out; where others' edits fell on the same lines, the file
+wears a warning sign. The tab follows the work as it goes and stays once the
+task is closed and its branch is gone. saqlume keeps the snapshots in its own
+folder and writes nothing into your project's git. A task begun before this
+version shows what can still be put together.
 
 **Comments on the changes.** Point at a line in a task's **Changes** and press
 the **+** beside its number, or C, to write to the session about it. Drag from
 the **+** to take several lines, or ⇧-click another **+**. The button over the
 file takes a comment on the whole file, a picture too. Enter keeps the comment,
 marked **Not sent**; a click on its words changes it, and it waits for you
-through a restart. **Send 3** above the files lists what is not sent, with room
-for words to all of it, and sends everything at once. At a gate the list says
-what becomes of the task: it stays where it is, or goes back with the comments
-to the stage chosen in **Return to a stage…**, and then the button is **Send
-and return**. The session answers each one, **Fixed.** or **Not done:** and
-why, and you close it yourself, or write more and send it again. Comments
-follow their lines from one stretch to another; where a line has changed since,
-the comment says so and shows the lines it was about. The feed has one entry
-for all that went together, with what became of each, and a click on a place
-opens it in the changes. Comments accept nothing, whatever their words.
-**Accept** asks first when some are not sent.
+through a restart. **Send 3** above the list of the files lists what is not
+sent, with room for words to all of it, and sends everything at once. At a gate
+the list says what becomes of the task: it stays where it is, or goes back with
+the comments to the stage chosen in **Return to a stage…**, and then the button
+is **Send and return**. The session answers each one, **Fixed.** or **Not
+done:** and why, and you close it yourself, or write more and send it again.
+Comments follow their lines from one stretch to another; where a line has
+changed since, the comment says so and shows the lines it was about. The feed
+has one entry for all that went together, with what became of each, and a click
+on a place opens it in the changes. Comments accept nothing, whatever their
+words. **Accept** asks first when some are not sent.
 
 **What a session changed.** A session that holds no task has the same tab:
 **Session changes** in the **Changes** block, while its console is shown, or
@@ -947,7 +951,8 @@ or **To a new session…**, which asks how it works, as ▶ on an epic does; the
 of the task's card switches between the two, and a task of an epic works the
 way its epic does. An epic or a task outside an epic working on its own says
 **on its own** on its row, after its stages. A session started on a task or an
-epic is named after the project's folder and the number, as `saqlume#12`. What
+epic is named after the project's folder and the number, as `saqlume#12`; one
+that takes it under another name suggests `/rename saqlume#12` to you. What
 you write in a task's or an epic's conversation reaches the session that works
 on it: typed into its console when the window shows it, otherwise as a note the
 session gets before its next command.
@@ -1825,7 +1830,8 @@ Three MCP tools work it, for every session, saqlume's or not:
   the holder is working on, `wait` (any duration, like `30m`) puts the session
   in the queue. The place stays until the phone comes to the session, the
   session ends or gives the place up with `drop_device`, however long the
-  leases ahead of it run. Taking a phone you hold extends the lease, unless
+  leases ahead of it run; a session of saqlume's that its agent unloaded for
+  idling has not ended. Taking a phone you hold extends the lease, unless
   another session waits for it: then the lease keeps its end. When someone else
   has the phone, the answer lists the other running devices of its kind in
   `others` (simulators for a simulator, emulators for an emulator), each free
@@ -1843,13 +1849,16 @@ Three MCP tools work it, for every session, saqlume's or not:
 
 When a phone is given back, the first in the queue gets it for ten minutes,
 enough to ask again. Asking again starts its full time, even with others
-waiting; if it does not ask, the phone goes to the next. A lease ends at its
-time, or once its session has been gone for five minutes and has not come back;
-the first five minutes after saqlume starts do not count. A session that goes
-on under another id keeps its phones: Claude Code after `/clear` or `/resume`,
-and a Codex window after `/new` or `/resume`, from the moment Codex names the
-new thread. A Codex conversation left while its turn runs keeps its phones and
-its tasks itself, in a row of its own, and the window's new one gets neither. A
+waiting; if it does not ask, the phone goes to the next. An unloaded session is
+brought back for this by the window, out of sight, and has five minutes to be
+back. With the window closed nobody can bring it back: the phone passes it by
+and its place stands until the window is open again. A lease ends at its time,
+or once its session has been gone for five minutes and has not come back; the
+first five minutes after saqlume starts do not count. A session that goes on
+under another id keeps its phones: Claude Code after `/clear` or `/resume`, and
+a Codex window after `/new` or `/resume`, from the moment Codex names the new
+thread. A Codex conversation left while its turn runs keeps its phones and its
+tasks itself, in a row of its own, and the window's new one gets neither. A
 Codex started with a server of its own (`--no-daemon`) hands nothing on: its
 old thread's phones go five minutes later. A lease survives a restart of
 saqlume and of the Mac. The queue survives a restart of saqlume: the sessions
@@ -1927,11 +1936,13 @@ press on its row opens it, and the words are typed into it and sent as your
 prompt. Where saqlume cannot type it, the guard hands the note to the session
 before its next Bash command instead, and that is all a session that is not
 saqlume's gets; either way the session hears it once. A session in
-the queue gets such a note when the phone is its for ten minutes; if its
-console is open in saqlume and it is between turns, saqlume types the note
-into it instead, so a session that waits for you hears of the phone at once,
-and only once. A hand-over
-under way is forgotten when saqlume restarts; the shortened lease stays.
+the queue gets such a note when the phone is its for ten minutes. If its turn
+is over, saqlume types the note into its console instead, even while a job or
+subagents of the session still run, and a session of Claude Code with no
+console in saqlume gets one opened out of sight. If the session is at work,
+asks you something or has your draft in its prompt, the note waits for that to
+be over. The session hears of the phone once. A hand-over under way is
+forgotten when saqlume restarts; the shortened lease stays.
 
 The card also lists, under **Without a lease**, the last five installs and
 uninstalls the guard let through on that phone for an agent session that did

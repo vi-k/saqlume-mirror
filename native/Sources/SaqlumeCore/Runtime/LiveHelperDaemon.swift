@@ -642,6 +642,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// guard holds for the owner's answer from the window. See
     /// `LiveHelperDaemon+Permission.swift`.
     nonisolated let permissionDesk = PermissionDesk()
+    /// The pickers that stand in their consoles with no guard holding them.
+    /// See `LiveHelperDaemon+Picker.swift`.
+    var consoleQuestionWatch = ConsoleQuestionWatch()
     /// The sessions whose turn the bridge's end may have cut, until their
     /// next word says. See `LiveHelperDaemon+Permission.swift`.
     nonisolated let turnsLikelyCut = CutTurnGuesses()
@@ -893,6 +896,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// Which of Claude Code's jobs were without a process last cycle. See
     /// `UnloadedJobWatch`.
     var unloadedJobWatch = UnloadedJobWatch()
+    /// Of whom of Saqlume's sessions it is not known yet whether they sleep.
+    /// See `LeaseSleeperWatch`.
+    var leaseSleeperWatch = LeaseSleeperWatch()
     /// The codex threads the panel showed as rows, for their grey rows: see
     /// `CodexThreadMemory`. Read from its file when the paths are known.
     var codexThreadMemory = CodexThreadMemory()

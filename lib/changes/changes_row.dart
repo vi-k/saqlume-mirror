@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
+import '../l10n/app_localizations.dart';
 import '../shared/app_buttons.dart';
 
 /// A row that takes a press, lit under the pointer and while [chosen].
@@ -62,4 +65,24 @@ class _ChangesRowState extends State<ChangesRow> {
       ),
     );
   }
+}
+
+/// A strip in place of a rule while what is shown is of before, and the
+/// helper works out the changes as they are.
+class ChangesAwaiting extends StatelessWidget {
+  const ChangesAwaiting({super.key, required this.height});
+
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    key: const ValueKey('changes-awaiting'),
+    height: height,
+    child: Center(
+      child: LinearProgressIndicator(
+        minHeight: math.min(height, 2),
+        semanticsLabel: AppLocalizations.of(context)!.changesReading,
+      ),
+    ),
+  );
 }

@@ -8219,6 +8219,10 @@
   "@tabWorld": {
     "description": "The tab of the right panel with the world's chronicle, there while a world exists."
   },
+  "tabChanges": "Changes",
+  "@tabChanges": {
+    "description": "The tab of the right panel with the parts of a task's or a session's work and their files, there while the centre shows its changes."
+  },
   "blockMenuToAgents": "To the Agents panel",
   "@blockMenuToAgents": {
     "description": "An item of a block's ⋯ menu in a tab of the right panel: the block goes to the bottom of the window's left side, under the agents."
@@ -8730,6 +8734,10 @@
   "conversationConsoleAsks": "The console is waiting for an answer to its question",
   "@conversationConsoleAsks": {
     "description": "Over History's own prompt while the session's console shows a question or a menu of its agent's where its input line was, one no hook names (Claude Code's question as it resumes a long conversation): nothing reaches the session until the owner answers it there. A press opens the console. Task 411."
+  },
+  "conversationConsoleAnswerThere": "The console is waiting for an answer: give it there",
+  "@conversationConsoleAnswerThere": {
+    "description": "In place of conversationConsoleAsks when the question itself stands under the line, its options with it: they cannot be pressed here, only read; the owner answers in the console, which a press on the line opens. Task 481."
   },
   "conversationConsoleAsksHeld": "The console is waiting for an answer to its question: what you pressed here goes once you answer it",
   "@conversationConsoleAsksHeld": {

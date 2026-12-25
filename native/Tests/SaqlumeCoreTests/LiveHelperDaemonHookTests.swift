@@ -27,15 +27,18 @@ final class LiveHelperDaemonHookTests: XCTestCase {
         XCTAssertEqual(try permissions(finalURL), 0o755)
         // The subject is the order of publication, not what the sleep controller was
         // doing while it happened.
-        XCTAssertEqual(fixture.events.values().filter { $0.hasPrefix("hook:") }, [
-            "hook:prewarm:\(finalURL.path):version-one",
-            "hook:install:codex:\(finalURL.path)",
-        ])
+        let hooks = fixture.events.values().filter { $0.hasPrefix("hook:") }
+        XCTAssertEqual(hooks.count, 2, "\(hooks)")
+        XCTAssertTrue(isStagedPrewarm(hooks.first, of: "version-one", beside: finalURL), "\(hooks)")
+        XCTAssertEqual(hooks.last, "hook:install:codex:\(finalURL.path)")
         XCTAssertEqual(fixture.hookEditor.installed(), [.codex])
         await runtime.runtime.shutdown()
     }
 
-    func testChangedHookDisablesEveryVendorAndRestoresOldInodeAndConfigurationWhenPrewarmFails() async throws {
+    /// A bridge that does not warm is never published, and until it warms no
+    /// hook is touched: they were all taken off before the warming, and a
+    /// picker asked meanwhile went past its guard (task 481).
+    func testAChangedHookThatDoesNotWarmLeavesTheOldInodeAndEveryHookAlone() async throws {
         let events = FixtureEventLog()
         let prewarm = FixturePrewarm(events: events)
         let fixture = try makeFixture(events: events, prewarm: prewarm)
@@ -54,6 +57,7 @@ final class LiveHelperDaemonHookTests: XCTestCase {
             ofItemAtPath: fixture.embeddedHookURL.path
         )
         prewarm.reject(contents: "version-two")
+        let before = fixture.events.values().filter { $0.hasPrefix("hook:") }.count
 
         try await XCTAssertThrowsErrorAsync {
             _ = try await runtime.daemon.handle(.installHook(.codex))
@@ -64,18 +68,13 @@ final class LiveHelperDaemonHookTests: XCTestCase {
         XCTAssertEqual(try fileIdentity(finalURL), oldIdentity)
         XCTAssertEqual(try Data(contentsOf: finalURL), Data("version-one".utf8))
         XCTAssertEqual(fixture.hookEditor.installed(), [.codex, .claude])
-        let recorded = fixture.events.values()
-        let failedPrewarm = try XCTUnwrap(recorded.lastIndex {
-            $0 == "hook:prewarm:\(finalURL.path):version-two"
-        })
-        XCTAssertTrue(recorded[..<failedPrewarm].contains("hook:remove:codex"))
-        XCTAssertTrue(recorded[..<failedPrewarm].contains("hook:remove:claude"))
-        XCTAssertTrue(recorded[failedPrewarm...].contains("hook:install:codex:\(finalURL.path)"))
-        XCTAssertTrue(recorded[failedPrewarm...].contains("hook:install:claude:\(finalURL.path)"))
+        let since = Array(fixture.events.values().filter { $0.hasPrefix("hook:") }.dropFirst(before))
+        XCTAssertEqual(since.count, 1, "\(since)")
+        XCTAssertTrue(isStagedPrewarm(since.first, of: "version-two", beside: finalURL), "\(since)")
         await runtime.runtime.shutdown()
     }
 
-    func testMissingFinalHookDisablesAllOwnedVendorsBeforePublicationAndRestoresAbsenceOnPrewarmFailure() async throws {
+    func testAMissingHookThatDoesNotWarmStaysMissingAndEveryHookStands() async throws {
         let events = FixtureEventLog()
         let prewarm = FixturePrewarm(events: events)
         prewarm.reject(contents: "version-one")
@@ -98,15 +97,18 @@ final class LiveHelperDaemonHookTests: XCTestCase {
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: finalURL.path))
         XCTAssertEqual(fixture.hookEditor.installed(), [.codex, .claude])
-        let recorded = fixture.events.values()
-        let prewarmIndex = try XCTUnwrap(recorded.firstIndex {
-            $0 == "hook:prewarm:\(finalURL.path):version-one"
-        })
-        XCTAssertTrue(recorded[..<prewarmIndex].contains("hook:remove:codex"))
-        XCTAssertTrue(recorded[..<prewarmIndex].contains("hook:remove:claude"))
-        XCTAssertTrue(recorded[prewarmIndex...].contains("hook:install:codex:\(finalURL.path)"))
-        XCTAssertTrue(recorded[prewarmIndex...].contains("hook:install:claude:\(finalURL.path)"))
+        let hooks = fixture.events.values().filter { $0.hasPrefix("hook:") }
+        XCTAssertEqual(hooks.count, 1, "\(hooks)")
+        XCTAssertTrue(isStagedPrewarm(hooks.first, of: "version-one", beside: finalURL), "\(hooks)")
         await runtime.runtime.shutdown()
+    }
+
+    /// Whether [event] is the warming of [contents] under a name of its own
+    /// beside the bridge at [finalURL].
+    private func isStagedPrewarm(_ event: String?, of contents: String, beside finalURL: URL) -> Bool {
+        let folder = finalURL.deletingLastPathComponent().path
+        return event?.hasPrefix("hook:prewarm:\(folder)/.\(finalURL.lastPathComponent).stage-") == true
+            && event?.hasSuffix(":\(contents)") == true
     }
 
     /// What the settings page draws its buttons from. It is asked when the page

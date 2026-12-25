@@ -29,32 +29,37 @@ ButtonStyle lineCommentsButton(
   textStyle: WidgetStatePropertyAll(theme.textTheme.bodySmall),
 );
 
-/// Where the list of the comments to be sent lies in its tab: under [top],
-/// or as far up as it has to go to be whole.
+/// Where the list of the comments to be sent lies in the window: its upper
+/// right corner at [corner], under the row it is opened from, or as far up as
+/// it has to go to be whole. The panel is narrower than it, and it lies over
+/// the file.
 class LineCommentsSendLayout extends SingleChildLayoutDelegate {
-  const LineCommentsSendLayout(this.top);
+  const LineCommentsSendLayout(this.corner);
 
-  final double top;
+  final Offset corner;
   static const _edge = 8.0, _widest = 520.0;
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
-    final width = math.min(_widest, constraints.maxWidth - 2 * _edge);
+    final width = math.max(0.0, math.min(_widest, corner.dx - _edge));
     return BoxConstraints(
-      minWidth: math.max(0, width),
-      maxWidth: math.max(0, width),
+      minWidth: width,
+      maxWidth: width,
       maxHeight: math.max(0, constraints.maxHeight - 2 * _edge),
     );
   }
 
   @override
   Offset getPositionForChild(Size size, Size childSize) => Offset(
-    _edge,
-    math.max(_edge, math.min(top, size.height - childSize.height - _edge)),
+    corner.dx - childSize.width,
+    math.max(
+      _edge,
+      math.min(corner.dy, size.height - childSize.height - _edge),
+    ),
   );
 
   @override
-  bool shouldRelayout(LineCommentsSendLayout old) => old.top != top;
+  bool shouldRelayout(LineCommentsSendLayout old) => old.corner != corner;
 }
 
 /// The owner's comments that go to the session together, before they go

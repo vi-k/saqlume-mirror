@@ -269,7 +269,7 @@ final class ViewMenuTests: XCTestCase {
     XCTAssertEqual(items.prefix(3).map(\.keyEquivalent), ["1", "2", "3"])
     // The right panel's tabs in a submenu of their own, the owner's word of
     // 2026-11-02 «давай выделим отдельный раздел Панели».
-    XCTAssertEqual(items[3].submenu?.items.count, 5)
+    XCTAssertEqual(items[3].submenu?.items.count, 6)
     XCTAssertTrue(items[8].isSeparatorItem)
     XCTAssertEqual(items[9].title, "Enter Full Screen")
     // Under ⌘ alone, the owner's word of 2026-10-28: the pages on ⌘1 to ⌘3
@@ -285,13 +285,13 @@ final class ViewMenuTests: XCTestCase {
 
   /// The right panel's tabs under «Panels», in the order of their buttons,
   /// each on a letter under ⌃⌘: ⌃⌘H Health, first by the owner's task 29,
-  /// ⌃⌘E Explorer, ⌃⌘G Source Control, ⌃⌘T To Do, ⌃⌘W World. Letters to
-  /// remember them by, under two modifiers so that a slip of the hand never
+  /// ⌃⌘E Explorer, ⌃⌘G Source Control, ⌃⌘T To Do, ⌃⌘W World,
+  /// ⌃⌘C Changes. Letters to remember them by, under two modifiers so that a slip of the hand never
   /// meets ⌘Q or ⌘W: the owner's word of
   /// 2026-11-06 «клавиши надо поменять. думаю, сделать буквенные […] опасно
   /// делать с одним Cmd», and of 2026-11-07 «ставь клавиши как
   /// рекомендуешь». No other item of the bar holds one of them.
-  func testThePanelsMenuHasFiveTabsOnControlCommandLetters() throws {
+  func testThePanelsMenuHasItsTabsOnControlCommandLetters() throws {
     let main = mainMenu()
     let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { _ in })
     menu.install(in: main)
@@ -299,8 +299,8 @@ final class ViewMenuTests: XCTestCase {
     let panels = try XCTUnwrap(main.items[2].submenu?.items[3].submenu?.items)
 
     XCTAssertEqual(
-      panels.map(\.title), ["Health", "Explorer", "Source Control", "To Do", "World"])
-    XCTAssertEqual(panels.map(\.keyEquivalent), ["h", "e", "g", "t", "w"])
+      panels.map(\.title), ["Health", "Explorer", "Source Control", "To Do", "World", "Changes"])
+    XCTAssertEqual(panels.map(\.keyEquivalent), ["h", "e", "g", "t", "w", "c"])
     XCTAssertTrue(
       panels.allSatisfy { $0.keyEquivalentModifierMask == [.control, .command] })
     for item in panels {
@@ -322,13 +322,14 @@ final class ViewMenuTests: XCTestCase {
     let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { toggled.append($0) })
     menu.install(in: main)
     menu.setWorld(available: true)
+    menu.setChanges(available: true)
     let panels = try XCTUnwrap(main.items[2].submenu?.items[3].submenu?.items)
 
     for item in panels {
       XCTAssertTrue(menu.validateMenuItem(item), item.title)
       _ = item.target?.perform(item.action, with: item)
     }
-    XCTAssertEqual(toggled, ["health", "explorer", "source", "todo", "world"])
+    XCTAssertEqual(toggled, ["health", "explorer", "source", "todo", "world", "changes"])
   }
 
   /// The bottom terminal's item stands after «Panels», on ⌘J as in VS
@@ -577,7 +578,7 @@ final class ViewMenuTests: XCTestCase {
     menu.items.flatMap { [$0] + ($0.submenu.map(allItems(of:)) ?? []) }
   }
 
-  /// World's item, the last under «Panels»: out of the menu and its key off
+  /// World's item under «Panels»: out of the menu and its key off
   /// until the window says a world exists, and gone again with the world,
   /// as the World's button in the column.
   func testTheWorldsItemHidesWithoutAWorld() throws {
@@ -585,9 +586,8 @@ final class ViewMenuTests: XCTestCase {
     var toggled: [String] = []
     let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { toggled.append($0) })
     menu.install(in: main)
-    let item = try XCTUnwrap(main.items[2].submenu?.items[3].submenu?.items.last)
+    let item = try XCTUnwrap(main.items[2].submenu?.items[3].submenu?.item(withTitle: "World"))
 
-    XCTAssertEqual(item.title, "World")
     XCTAssertEqual(item.keyEquivalent, "w")
     XCTAssertEqual(item.keyEquivalentModifierMask, [.control, .command])
     XCTAssertTrue(item.isHidden)
@@ -599,6 +599,30 @@ final class ViewMenuTests: XCTestCase {
     XCTAssertEqual(toggled, ["world"])
     menu.setWorld(available: false)
     XCTAssertTrue(item.isHidden)
+    XCTAssertFalse(menu.validateMenuItem(item))
+  }
+
+  /// The list of the changes the centre shows (task 483), the last under
+  /// «Panels»: always in the menu, grey until the window says the centre
+  /// shows some.
+  func testTheChangesItemIsGreyWithoutChanges() throws {
+    let main = mainMenu()
+    var toggled: [String] = []
+    let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { toggled.append($0) })
+    menu.install(in: main)
+    let item = try XCTUnwrap(main.items[2].submenu?.items[3].submenu?.items.last)
+
+    XCTAssertEqual(item.title, "Changes")
+    XCTAssertEqual(item.keyEquivalent, "c")
+    XCTAssertEqual(item.keyEquivalentModifierMask, [.control, .command])
+    XCTAssertFalse(item.isHidden)
+    XCTAssertFalse(menu.validateMenuItem(item))
+    menu.setChanges(available: true)
+    XCTAssertTrue(menu.validateMenuItem(item))
+    _ = item.target?.perform(item.action, with: item)
+    XCTAssertEqual(toggled, ["changes"])
+    menu.setChanges(available: false)
+    XCTAssertFalse(item.isHidden)
     XCTAssertFalse(menu.validateMenuItem(item))
   }
 
@@ -642,7 +666,7 @@ final class ViewMenuTests: XCTestCase {
     let items = try XCTUnwrap(main.items[2].submenu?.items)
     let panels = try XCTUnwrap(items[3].submenu?.items)
     XCTAssertEqual(
-      panels.map(\.title), ["Здоровье", "Explorer", "Source Control", "To Do", "Мир"])
+      panels.map(\.title), ["Здоровье", "Explorer", "Source Control", "To Do", "Мир", "Changes"])
     XCTAssertEqual(items[6].title, "Animation")
     XCTAssertEqual(items[7].title, "Signs")
   }
@@ -927,7 +951,7 @@ final class ViewMenuTests: XCTestCase {
         robots: "Роботы", cups: "Чашки", world: "Мир",
         openInEditor: "Открыть в редакторе кода", revealInFinder: "Показать в Finder",
         explorer: "Проводник", source: "Source Control", todo: "To Do", worldTab: "Мир",
-        panels: "Панели"))
+        changesTab: "Изменения", panels: "Панели"))
 
     let items = try XCTUnwrap(main.items[2].submenu?.items)
     XCTAssertEqual(
@@ -936,7 +960,7 @@ final class ViewMenuTests: XCTestCase {
     XCTAssertEqual(items[3].submenu?.title, "Панели")
     XCTAssertEqual(
       items[3].submenu?.items.map(\.title),
-      ["Здоровье", "Проводник", "Source Control", "To Do", "Мир"])
+      ["Здоровье", "Проводник", "Source Control", "To Do", "Мир", "Изменения"])
     let signs = try XCTUnwrap(items[7])
     XCTAssertEqual(signs.title, "Значки")
     XCTAssertEqual(signs.submenu?.items.map(\.title), ["Роботы", "Чашки"])

@@ -21689,6 +21689,45 @@ void main() {
       });
     }
 
+    /// A phone handed to a session asleep in its turn, which has not taken
+    /// it: the note waits for it to wake, and does not wake it (task 480).
+    testWidgets('a session asleep is not brought back to hear that the phone '
+        'is gone', (tester) async {
+      final host = _RecordingHost();
+      helper.reply('seize_device_lease', {
+        'result': 'seized',
+        'device': serial,
+        'notice': 'Saqlume: the owner took the phone.',
+      });
+      final held = lease(holder(row: 'job-claude-501-975e0f1b'));
+      await openCard(tester, held: held, withSession: false, host: host);
+      helper.publish(
+        world(held: held, withSession: false)
+          ..['unloaded_sessions'] = [
+            unloadedSessionJson(jobId: '975e0f1b', own: true),
+          ],
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(inCard(find.byKey(const Key('lease-seize-$serial'))));
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        [
+          for (final request in helper.requests)
+            if (request.type == 'seize_device_lease') request.payload['device'],
+        ],
+        [serial],
+      );
+      expect(host.consoles, isEmpty);
+      expect(host.typed, isEmpty);
+
+      helper.publish(world(held: lease(holder(owner: true))));
+      await tester.pump();
+      await tester.pump();
+    });
+
     /// The same note waits in the session's box for its next call: the
     /// panel takes it out first, types what came out, and puts it back when
     /// the console gives the words up (task 48 of the tracker).

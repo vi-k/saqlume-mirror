@@ -79,6 +79,7 @@ extension LiveHelperDaemon {
         await tickRoutineTasks()
         await tickReviewTasks()
         await reviewWokenTrackerHolders()
+        giveBackLentGrants()
         await retryTelegramWhileStoreLocked()
         await sampleOnce()
         // Monitoring on or off: the first cycle starts the load desk's grace,
@@ -1134,7 +1135,8 @@ extension LiveHelperDaemon {
                 uniquingKeysWith: { first, _ in first }),
             settling: true
         )
-        let unloaded = unloadedJobs(beside: delta, jobs: await jobsRead.value)
+        let jobs = await jobsRead.value
+        let unloaded = unloadedJobs(beside: delta, jobs: jobs)
         // A job unloaded before a cycle saw the id its process went on under
         // (`/clear`): its grey row names the new id first, and what the old
         // one held goes to it as the row's own move would have taken it
@@ -1153,6 +1155,8 @@ extension LiveHelperDaemon {
         await trackerState.afterRegistryReplace?()
         await borrowConversations(of: unloaded.map(\.job))
         let unloadedThreads = await unloadedCodexThreads(beside: delta)
+        await settleTheSleepers(
+            delta, jobs: jobs, asleep: unloaded.map(\.job), threads: unloadedThreads.map(\.thread), own: ownKeys)
         // A conversation with no process is a row like any other for a silence
         // and a place, a job of Claude Code and a thread of codex alike.
         let unloadedRows = unloaded.map { (id: $0.id, conversation: $0.job.sessionID) }
@@ -1460,6 +1464,9 @@ extension LiveHelperDaemon {
                 roots: delta.sessions.prefix(256).map { (id: $0.id, root: $0.rootIdentity) },
                 processes: processes, shape: delta.treeShape, window: dependencies.windowExecutable)
             : []
+        let consoleQuestions = readConsoleQuestions(
+            of: delta.sessions.prefix(256), jobs: delta.jobs, at: measured.capturedAt
+        )
         let agentRows = ownershipMarked(delta.sessions.prefix(256).map {
                 AgentSession(
                     id: $0.id,
@@ -1540,6 +1547,7 @@ extension LiveHelperDaemon {
                     // Found as the summary is.
                     conversation: sessionConversations.mark(vendor: $0.vendor, ids: spokenIDs(of: $0)),
                     picker: pickerDesk.picker(vendor: $0.vendor, ids: [$0.agentSessionID]),
+                    consoleQuestions: consoleQuestions[$0.id],
                     threadId: delta.threads[$0.id]?.id ?? delta.shownThreads[$0.id],
                     previousThreadId: previousThread(of: $0)
                 )
@@ -1563,6 +1571,45 @@ extension LiveHelperDaemon {
         // но закрепленные dartfm появились снова и какое-то время висели».
         let consumers = (lastConsumerComposition ?? composition)
             .cut(to: shared.settings().compactProcessRows)
+        let greyRows = unloaded.map {
+            let ownKeys = OwnSessionRule.keys(in: shared.settings().ownSessions)
+            return UnloadedSession(
+                id: $0.id,
+                jobId: $0.job.id,
+                conversationId: $0.job.sessionID,
+                name: $0.job.name,
+                cwd: Self.homeRelative($0.job.cwd, home: home),
+                cwdBasename: URL(fileURLWithPath: $0.job.cwd).lastPathComponent,
+                project: project(of: $0.job.cwd, home: home),
+                jobState: $0.job.state,
+                unloadedAt: $0.job.updatedAt,
+                // What the conversation goes on with when it is brought
+                // back, whichever spare takes it: see `login(of:runningJob:in:)`.
+                accountSlot: $0.job.login.accountSlot,
+                forgottenName: dependencies.claudeJobs.forgottenName(of: $0.job),
+                cliVersion: $0.job.cliVersion,
+                own: ownKeys.contains(.job($0.job.id)),
+                // The conversation the job goes on with, as its row
+                // will carry it once a process wakes it.
+                conversation: sessionConversations.mark(vendor: .claude, ids: [$0.job.sessionID])
+            )
+        } + unloadedThreads.map {
+            let facts = $0.thread.facts
+            return UnloadedSession(
+                id: $0.id,
+                vendor: .codex,
+                jobId: nil,
+                threadId: $0.thread.id,
+                name: dependencies.codexThreads.name(of: $0.thread.id),
+                cwd: Self.homeRelative(facts.cwd, home: home),
+                cwdBasename: (facts.cwd as NSString).lastPathComponent,
+                project: project(of: facts.cwd, home: home),
+                jobState: nil,
+                unloadedAt: facts.updatedAt,
+                own: ownSessionKeys().contains(.thread($0.thread.id)),
+                conversation: sessionConversations.mark(vendor: .codex, ids: [$0.thread.id])
+            )
+        }
         let snapshot = Snapshot(
             capturedAt: measured.capturedAt,
             host: measured,
@@ -1576,45 +1623,7 @@ extension LiveHelperDaemon {
             pinned: consumers.pinned,
             ownerTerminal: sessions.ownerTerminal,
             hookConfigurationStamp: dependencies.hookEditor.configurationStamp(),
-            unloadedSessions: unloaded.map {
-                let ownKeys = OwnSessionRule.keys(in: shared.settings().ownSessions)
-                return UnloadedSession(
-                    id: $0.id,
-                    jobId: $0.job.id,
-                    conversationId: $0.job.sessionID,
-                    name: $0.job.name,
-                    cwd: Self.homeRelative($0.job.cwd, home: home),
-                    cwdBasename: URL(fileURLWithPath: $0.job.cwd).lastPathComponent,
-                    project: project(of: $0.job.cwd, home: home),
-                    jobState: $0.job.state,
-                    unloadedAt: $0.job.updatedAt,
-                    // What the conversation goes on with when it is brought
-                    // back, whichever spare takes it: see `login(of:runningJob:in:)`.
-                    accountSlot: $0.job.login.accountSlot,
-                    forgottenName: dependencies.claudeJobs.forgottenName(of: $0.job),
-                    cliVersion: $0.job.cliVersion,
-                    own: ownKeys.contains(.job($0.job.id)),
-                    // The conversation the job goes on with, as its row
-                    // will carry it once a process wakes it.
-                    conversation: sessionConversations.mark(vendor: .claude, ids: [$0.job.sessionID])
-                )
-            } + unloadedThreads.map {
-                let facts = $0.thread.facts
-                return UnloadedSession(
-                    id: $0.id,
-                    vendor: .codex,
-                    jobId: nil,
-                    threadId: $0.thread.id,
-                    name: dependencies.codexThreads.name(of: $0.thread.id),
-                    cwd: Self.homeRelative(facts.cwd, home: home),
-                    cwdBasename: (facts.cwd as NSString).lastPathComponent,
-                    project: project(of: facts.cwd, home: home),
-                    jobState: nil,
-                    unloadedAt: facts.updatedAt,
-                    own: ownSessionKeys().contains(.thread($0.thread.id)),
-                    conversation: sessionConversations.mark(vendor: .codex, ids: [$0.thread.id])
-                )
-            },
+            unloadedSessions: greyRows,
             viewers: delta.viewers.prefix(256).map {
                 ViewerSession(
                     id: $0.id,
@@ -1630,7 +1639,7 @@ extension LiveHelperDaemon {
                     accountSlot: $0.accountSlot
                 )
             },
-            deviceLeases: deviceLeaseEntries(leaseBook, rows: agentRows),
+            deviceLeases: deviceLeaseEntries(leaseBook, rows: agentRows, unloaded: greyRows),
             deviceLeaseJournal: deviceLeaseJournalEntries(leaseJournal, rows: agentRows),
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,

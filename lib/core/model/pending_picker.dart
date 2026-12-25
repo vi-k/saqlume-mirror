@@ -97,6 +97,14 @@ final class PickerQuestion {
   /// of a question of several choices (`PickerQuestion.longestAnswer`).
   static const longestAnswer = 2000;
 
+  /// The questions of [json], or none when any of them is not whole.
+  static List<PickerQuestion> listFromJson(Object? json) {
+    if (json is! List<Object?>) return const [];
+    final read = [for (final question in json) fromJson(question)];
+    if (read.contains(null)) return const [];
+    return [for (final question in read) question!];
+  }
+
   static PickerQuestion? fromJson(Object? json) {
     if (json
         case {

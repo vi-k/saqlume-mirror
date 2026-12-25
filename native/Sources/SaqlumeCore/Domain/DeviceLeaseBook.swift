@@ -9,6 +9,10 @@ import Foundation
 /// a timer on `nextDeadline(isLive:)` and lets the sampling cycle say who is
 /// gone (`notice`) and, after a start, who of the waiters is there (`look`).
 ///
+/// A waiter whose process is gone is judged by what became of its session
+/// (`LeaseSleepers`): the place of one unloaded for idling stands, and goes to
+/// the process that brings the session back (task 480).
+///
 /// Durations are not validated here: the limit (`longestTerm`) is the route
 /// layer's to enforce by rejecting a request, and a book handed a longer one
 /// simply honours it.
@@ -52,8 +56,9 @@ struct DeviceLeaseBook: Equatable, Sendable {
     private(set) var unfound: Set<LeaseParty> = []
     private var unfoundUntil = Date.distantPast
     /// The free phones `settle` left waiting for a first waiter `unfound`.
-    /// Their queues have no lease to be held on by (`holdPlaces`), so nobody's
-    /// patience runs out there: a Mac that slept past the wait would else have
+    /// So too one whose session's fate or whose window is not known yet
+    /// (`Turn.wait`). Their queues have no lease to be held on by
+    /// (`holdPlaces`), so nobody's patience runs out there: a Mac that slept past the wait would else have
     /// thrown out everyone, those who run included.
     private var awaited: Set<String> = []
 
@@ -123,7 +128,8 @@ struct DeviceLeaseBook: Equatable, Sendable {
     ///
     /// A free phone with live waiters ahead of the caller is not taken: the plain
     /// call is answered `held(nil, …)` and `queue` queues the caller. With nobody
-    /// ahead the phone is taken for the full term, not the claim.
+    /// ahead the phone is taken for the full term, not the claim. A waiter
+    /// passed by (`Turn.skip`) is nobody ahead, and holds no extension back.
     ///
     /// The holder's own take extends its lease while nobody waits for the phone.
     /// With a live waiter the end does not move on, «продление при очереди
@@ -143,9 +149,11 @@ struct DeviceLeaseBook: Equatable, Sendable {
         queue: Bool,
         now: Date,
         isLive: (LeaseHolder) -> Bool,
-        running: (ProcessIdentity) -> Bool = { _ in true }
+        running: (ProcessIdentity) -> Bool = { _ in true },
+        sleepers: LeaseSleepers = .none
     ) -> TakeOutcome {
-        tidy(device, now: now, isLive: isLive, running: running)
+        comeBack(holder, in: process, now: now, running: running)
+        tidy(device, now: now, isLive: isLive, running: running, sleepers: sleepers)
         let until = now.addingTimeInterval(term ?? Self.defaultTerm)
 
         if let current = leases[device] {
@@ -153,6 +161,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
                 let queued = !current.claim
                     && (queues[device] ?? []).contains {
                         !LeaseParty.kin($0.holder, $0.process, holder, process ?? current.process)
+                            && turn(of: $0, now: now, isLive: isLive, running: running, sleepers: sleepers) != .skip
                     }
                 var end = queued ? min(until, current.until) : until
                 // A holder asked to let go keeps the end it was given.
@@ -174,7 +183,9 @@ struct DeviceLeaseBook: Equatable, Sendable {
         }
 
         let ahead = (queues[device] ?? []).prefix { !LeaseParty.kin($0.holder, $0.process, holder, process) }
-        if !ahead.isEmpty {
+        if ahead.contains(where: {
+            turn(of: $0, now: now, isLive: isLive, running: running, sleepers: sleepers) != .skip
+        }) {
             return refused(
                 device, platform: platform, by: holder, process: process, lease: nil, queue: queue,
                 now: now)
@@ -207,6 +218,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
         isLive: (LeaseHolder) -> Bool,
         running: (ProcessIdentity) -> Bool = { _ in true }
     ) -> DeviceLease? {
+        if let holder { comeBack(holder, in: process, leases: false, now: now, running: running) }
         // The lease of another running process under the same id is not
         // the caller's: it leaves its own place only (task 179). One of a
         // process gone is the id's (`heldBy`, the sixth review).
@@ -319,13 +331,20 @@ struct DeviceLeaseBook: Equatable, Sendable {
     }
 
     /// Clears what ran out, and the leases of a holder gone for `goneGrace`,
-    /// and hands each free phone with a queue to its first live waiter for
-    /// `claim`. Returns the leases it granted.
+    /// and hands each free phone with a queue to its first waiter that can
+    /// take it (`Turn`) for `claim`. Returns the leases it granted.
     @discardableResult
     mutating func settle(
         now: Date, isLive: (LeaseHolder) -> Bool,
-        running: (ProcessIdentity) -> Bool = { _ in true }
+        running: (ProcessIdentity) -> Bool = { _ in true },
+        sleepers: LeaseSleepers = .none
     ) -> [DeviceLease] {
+        follow(now: now, running: running, sleepers: sleepers)
+        if sleepers.window == .closed {
+            for device in Array(leases.keys) {
+                returnClaim(device, now: now, isLive: isLive, running: running, sleepers: sleepers)
+            }
+        }
         for device in Array(leases.keys) { dropOverdueLease(device, now: now, isLive: isLive, running: running) }
         var granted: [DeviceLease] = []
         for device in handovers.keys.sorted() {
@@ -333,11 +352,14 @@ struct DeviceLeaseBook: Equatable, Sendable {
         }
         if now >= unfoundUntil { unfound = [] }
         for device in queues.keys.sorted() {
-            pruneQueue(device, now: now, isLive: isLive, running: running)
+            pruneQueue(device, now: now, isLive: isLive, running: running, sleepers: sleepers)
             awaited.remove(device)
-            guard leases[device] == nil, let first = queues[device]?.first, let platform = platforms[device]
-            else { continue }
-            if unfound.contains(LeaseParty(first)) {
+            guard leases[device] == nil, let platform = platforms[device] else { continue }
+            let next = (queues[device] ?? []).first {
+                turn(of: $0, now: now, isLive: isLive, running: running, sleepers: sleepers) != .skip
+            }
+            guard let first = next else { continue }
+            if turn(of: first, now: now, isLive: isLive, running: running, sleepers: sleepers) == .wait {
                 awaited.insert(device)
                 continue
             }
@@ -362,9 +384,11 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// of a known process is told by the cycle's table at once: it runs or it
     /// is gone. One known by its id alone is found once the tracker names the
     /// id; until then it may be on its way. A waiter told is judged as any
-    /// other from here on.
-    mutating func look(isLive: (LeaseHolder) -> Bool) {
-        unfound = unfound.filter { $0.process == nil && !isLive($0.holder) }
+    /// other from here on. So is one whose session is found asleep.
+    mutating func look(isLive: (LeaseHolder) -> Bool, sleepers: LeaseSleepers = .none) {
+        unfound = unfound.filter {
+            $0.process == nil && !isLive($0.holder) && sleepers.fate($0.holder) != .asleep
+        }
     }
 
     /// The sampling cycle's look at the holders: one the tracker no longer
@@ -406,24 +430,32 @@ struct DeviceLeaseBook: Equatable, Sendable {
         where moves: (LeaseHolder, ProcessIdentity?) -> Bool, to new: LeaseHolder,
         process: ProcessIdentity?, now: Date
     ) -> Bool {
+        move(where: { $0 != new && moves($0, $1) }, to: new, now: now) { process ?? $0 }
+    }
+
+    /// Moves every lease in force and every place [goes] picks to `new`, in
+    /// the process [into] gives for the one it was held in; with [taking]
+    /// false the places alone.
+    private mutating func move(
+        where goes: (LeaseHolder, ProcessIdentity?) -> Bool, to new: LeaseHolder, leases taking: Bool = true,
+        now: Date,
+        into: (ProcessIdentity?) -> ProcessIdentity?
+    ) -> Bool {
         var changed = false
         var left: Set<LeaseParty> = []
-        func goes(_ holder: LeaseHolder, _ of: ProcessIdentity?) -> Bool {
-            holder != new && moves(holder, of)
-        }
-        for (device, lease) in leases where goes(lease.holder, lease.process) && lease.until > now {
+        for (device, lease) in leases where taking && goes(lease.holder, lease.process) && lease.until > now {
             left.insert(LeaseParty(lease))
             leases[device] = DeviceLease(
                 device: device, platform: lease.platform, holder: new,
                 until: lease.until, apps: lease.apps, takenAt: lease.takenAt,
-                claim: lease.claim, process: process ?? lease.process)
+                claim: lease.claim, process: into(lease.process))
             changed = true
         }
         for (device, queue) in queues {
             let moved = queue.indices.filter { goes(queue[$0].holder, queue[$0].process) }
             guard let first = moved.first else { continue }
             moved.forEach { left.insert(LeaseParty(queue[$0])) }
-            let mover = process ?? queue[first].process
+            let mover = into(queue[first].process)
             // A place under `new` is the same caller's only within its
             // process: another process's place under that id, the
             // conversation `/resume`d there, keeps its own (task 179).
@@ -453,15 +485,42 @@ struct DeviceLeaseBook: Equatable, Sendable {
         }
         if changed {
             for old in left {
-                if unfound.remove(old) != nil {
-                    unfound.insert(LeaseParty(holder: new, process: process ?? old.process))
-                }
+                let moved = LeaseParty(holder: new, process: into(old.process))
+                if unfound.remove(old) != nil { unfound.insert(moved) }
                 guard let since = gone.removeValue(forKey: old) else { continue }
-                let moved = LeaseParty(holder: new, process: process ?? old.process)
                 gone[moved] = min(since, gone[moved] ?? since)
             }
         }
         return changed
+    }
+
+    /// Gives [process] what stands under its id for a process that is gone:
+    /// the session was brought back in it, and calls before the cycle saw it
+    /// (`heldBy`). Nothing for a caller of no known process. [leases] false
+    /// moves its places alone: a phone let go of is told of as it was held.
+    mutating func comeBack(
+        _ holder: LeaseHolder, in process: ProcessIdentity?, leases: Bool = true, now: Date,
+        running: (ProcessIdentity) -> Bool
+    ) {
+        guard holder != .owner, let process else { return }
+        takeOver(holder, in: process, leases: leases, now: now, running: running)
+    }
+
+    /// A session that is over for good, whatever process it had: its places
+    /// in the queues go, and the phones handed to it and not taken yet. A
+    /// phone it took goes by the count of a holder gone.
+    mutating func leave(
+        _ holder: LeaseHolder, process: ProcessIdentity?, running: (ProcessIdentity) -> Bool
+    ) {
+        func its(_ held: LeaseHolder, _ of: ProcessIdentity?) -> Bool {
+            heldBy((id: held, process: of), caller: (id: holder, process: process), running: running)
+        }
+        for (device, lease) in leases where lease.claim && its(lease.holder, lease.process) {
+            leases[device] = nil
+        }
+        for (device, queue) in queues {
+            setQueue(queue.filter { !its($0.holder, $0.process) }, for: device)
+        }
     }
 
     /// The lease in force, never an expired one still waiting for `settle`.
@@ -490,10 +549,11 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// the places that still stand, in order. The book is not changed.
     func standing(
         _ device: String, now: Date, isLive: (LeaseHolder) -> Bool,
-        running: (ProcessIdentity) -> Bool = { _ in true }
+        running: (ProcessIdentity) -> Bool = { _ in true },
+        sleepers: LeaseSleepers = .none
     ) -> (lease: DeviceLease?, queue: [LeaseWaiter]) {
         var tidied = self
-        tidied.tidy(device, now: now, isLive: isLive, running: running)
+        tidied.tidy(device, now: now, isLive: isLive, running: running, sleepers: sleepers)
         return (tidied.leases[device], tidied.queues[device] ?? [])
     }
 
@@ -501,11 +561,12 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// throw out, the dead and those whose wait ran out.
     func standingQueues(
         now: Date, isLive: (LeaseHolder) -> Bool,
-        running: (ProcessIdentity) -> Bool = { _ in true }
+        running: (ProcessIdentity) -> Bool = { _ in true },
+        sleepers: LeaseSleepers = .none
     ) -> [String: [LeaseWaiter]] {
         return Dictionary(uniqueKeysWithValues: queues.keys.compactMap { device in
-            let standing = waiting(for: device, now: now)
-                .filter { stands($0, now: now, isLive: isLive, running: running) }
+            let standing = standingPlaces(
+                for: device, now: now, isLive: isLive, running: running, sleepers: sleepers)
             return standing.isEmpty ? nil : (device, standing)
         })
     }
@@ -516,8 +577,10 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// due goes, a handover whose end passed is completed and the queue is
     /// pruned, as the timer would have done.
     private mutating func tidy(
-        _ device: String, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool
+        _ device: String, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool,
+        sleepers: LeaseSleepers
     ) {
+        follow(now: now, running: running, sleepers: sleepers)
         dropOverdueLease(device, now: now, isLive: isLive, running: running)
         // A handover whose end passed before the timer settled it is completed
         // first, as the timer would have: otherwise the caller takes the phone
@@ -525,7 +588,48 @@ struct DeviceLeaseBook: Equatable, Sendable {
         // has passed and the phone given to the owner after it. A lease this
         // grants is the owner's, and the owner is told nothing.
         _ = completeHandover(device, now: now)
-        pruneQueue(device, now: now, isLive: isLive, running: running)
+        pruneQueue(device, now: now, isLive: isLive, running: running, sleepers: sleepers)
+    }
+
+    /// Moves what a session held in a process that is gone to the process it
+    /// goes on in: the agent unloads a conversation for idling and brings it
+    /// back in another.
+    private mutating func follow(now: Date, running: (ProcessIdentity) -> Bool, sleepers: LeaseSleepers) {
+        let parties = leases.values.map(LeaseParty.init) + queues.values.joined().map(LeaseParty.init)
+        let left = parties.filter { $0.holder != .owner && $0.process.map { !running($0) } == true }
+        for holder in Set(left.map(\.holder)) {
+            guard case let .live(process) = sleepers.fate(holder) else { continue }
+            takeOver(holder, in: process, now: now, running: running)
+        }
+    }
+
+    /// Gives [process] what [holder] has in processes that are gone.
+    private mutating func takeOver(
+        _ holder: LeaseHolder, in process: ProcessIdentity?, leases: Bool = true, now: Date,
+        running: (ProcessIdentity) -> Bool
+    ) {
+        _ = move(
+            where: { held, of in held == holder && of != process && of.map { !running($0) } == true },
+            to: holder, leases: leases, now: now
+        ) { _ in process }
+    }
+
+    /// Takes a phone handed to a sleeping session and not taken yet back to
+    /// the head of its queue: with the window closed nobody brings the
+    /// session back, and others may have the phone meanwhile.
+    private mutating func returnClaim(
+        _ device: String, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool,
+        sleepers: LeaseSleepers
+    ) {
+        guard let lease = leases[device], lease.claim else { return }
+        let waiter = LeaseWaiter(
+            holder: lease.holder, until: now.addingTimeInterval(Self.claim), since: lease.takenAt,
+            process: lease.process)
+        guard turn(of: waiter, now: now, isLive: isLive, running: running, sleepers: sleepers) == .skip
+        else { return }
+        leases[device] = nil
+        queues[device] = [waiter] + (queues[device] ?? [])
+        platforms[device] = lease.platform
     }
 
     private mutating func endHandover(_ device: String) {
@@ -601,36 +705,67 @@ struct DeviceLeaseBook: Equatable, Sendable {
 
     /// Throws out the dead and those whose wait ran out; order is kept.
     private mutating func pruneQueue(
-        _ device: String, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool
+        _ device: String, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool,
+        sleepers: LeaseSleepers
     ) {
         guard queues[device] != nil else { return }
         setQueue(
-            waiting(for: device, now: now).filter { stands($0, now: now, isLive: isLive, running: running) },
+            standingPlaces(for: device, now: now, isLive: isLive, running: running, sleepers: sleepers),
             for: device)
     }
 
-    /// The queue without the places whose wait ran out. At a phone `awaited`
-    /// none does: one past its end stands on for `claim`, as `adopt` gives it.
-    /// So too where this very call has just leased the phone, before `settle`.
-    private func waiting(for device: String, now: Date) -> [LeaseWaiter] {
-        let queue = queues[device] ?? []
-        guard awaited.contains(device) else { return queue.filter { $0.until > now } }
-        return queue.map {
-            $0.until > now
-                ? $0
-                : LeaseWaiter(
-                    holder: $0.holder, until: now.addingTimeInterval(Self.claim), since: $0.since,
-                    process: $0.process)
+    /// The places in `device`'s queue that stand: not those of sessions gone,
+    /// nor those whose wait ran out. At a phone `awaited` no wait runs out:
+    /// a place past its end stands on for `claim`, as `adopt` gives it. So
+    /// too where this very call has just leased the phone, before `settle`;
+    /// and so for one that cannot take the phone yet, asleep or not found.
+    private func standingPlaces(
+        for device: String, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool,
+        sleepers: LeaseSleepers
+    ) -> [LeaseWaiter] {
+        (queues[device] ?? []).compactMap { waiter in
+            guard let turn = turn(of: waiter, now: now, isLive: isLive, running: running, sleepers: sleepers)
+            else { return nil }
+            if waiter.until > now { return waiter }
+            let asleep = !Self.live(waiter.holder, waiter.process, isLive, running)
+            guard awaited.contains(device) || turn != .ready || asleep else { return nil }
+            return LeaseWaiter(
+                holder: waiter.holder, until: now.addingTimeInterval(Self.claim), since: waiter.since,
+                process: waiter.process)
         }
     }
 
-    /// Whether a waiter is still there to be handed a phone, or may be: one
-    /// not found since the start keeps its place until `unfoundUntil`.
-    private func stands(
-        _ waiter: LeaseWaiter, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool
-    ) -> Bool {
-        if now < unfoundUntil, unfound.contains(LeaseParty(waiter)) { return true }
-        return Self.live(waiter.holder, waiter.process, isLive, running)
+    /// What a waiter does when the phone comes to it.
+    private enum Turn {
+        /// It is handed the phone.
+        case ready
+        /// The phone waits: whether the waiter can take it is known in a
+        /// moment.
+        case wait
+        /// The phone passes it by, and its place stands.
+        case skip
+    }
+
+    /// The waiter's turn; nil when it is not there any more. One not found
+    /// since the start is waited for until `unfoundUntil`. One asleep is
+    /// brought back by the window, so without the window it is passed by.
+    private func turn(
+        of waiter: LeaseWaiter, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool,
+        sleepers: LeaseSleepers
+    ) -> Turn? {
+        if now < unfoundUntil, unfound.contains(LeaseParty(waiter)) { return .wait }
+        if Self.live(waiter.holder, waiter.process, isLive, running) { return .ready }
+        switch sleepers.fate(waiter.holder) {
+        case .live: return .ready
+        case .unsure: return .wait
+        case .gone: return nil
+        case .asleep:
+            switch sleepers.window {
+            case .open: return .ready
+            case .away: return .wait
+            case .closed: return .skip
+            }
+        }
     }
 
     /// Takes [holder]'s place of [process] out of the queue: not a place

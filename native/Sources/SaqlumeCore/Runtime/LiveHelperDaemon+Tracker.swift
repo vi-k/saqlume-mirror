@@ -1357,8 +1357,9 @@ extension LiveHelperDaemon {
     /// judge it: by the registry and by the rows of the last snapshot, which
     /// alone show a Codex thread the registry does not track (the review of
     /// the stages branch 2026-12-02, M6), or asleep (`asleep`): what is said
-    /// to it waits in its box and wakes it (task 277). The lease desk and
-    /// the panel go by `isLive` alone: a session asleep holds no phone.
+    /// to it waits in its box and wakes it (task 277). The lease desk goes
+    /// by `isLive` for who holds a phone: a session asleep keeps its place in
+    /// a queue (`fate(of:in:)`), and a phone it took no longer than one gone.
     func trackerLive(_ holder: LeaseHolder) -> Bool {
         let snapshot = shared.snapshot()
         return Self.isLive(holder, in: sessionRegistry, rows: snapshot?.agents ?? [])

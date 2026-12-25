@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/pending_picker.dart';
 
 import '../../support/snapshot_fixtures.dart';
 
@@ -236,6 +237,39 @@ void main() {
       'Rebasing onto main',
     );
     expect(AgentSession.fromJson(agentSessionJson()).jobDetail, isNull);
+  });
+
+  /// A picker no guard holds, read from the job's file (task 481); one of
+  /// them not whole leaves none, as a picker with one is no picker.
+  test('the questions its console asks are read, and none without them', () {
+    AgentSession row(Object? questions) => AgentSession.fromJson({
+      ...agentSessionJson(),
+      'console_questions': ?questions,
+    });
+    final whole = {
+      'question': 'Which colour?',
+      'multi_select': false,
+      'options': [
+        {'label': 'Red', 'description': 'warm'},
+      ],
+    };
+
+    expect(row([whole]).consoleQuestions, const [
+      PickerQuestion(
+        question: 'Which colour?',
+        options: [PickerOption(label: 'Red', description: 'warm')],
+      ),
+    ]);
+    expect(row([whole]), row([whole]));
+    expect(row([whole]), isNot(row(null)));
+    expect(row(null).consoleQuestions, isEmpty);
+    expect(
+      row([
+        whole,
+        {'question': 'Which?'},
+      ]).consoleQuestions,
+      isEmpty,
+    );
   });
 
   /// What the session said about its work through `set_summary`; nothing

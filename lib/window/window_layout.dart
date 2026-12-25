@@ -29,6 +29,7 @@ import '../tracker/tracker_model.dart'
         TrackerRef,
         TrackerRoutineKey,
         TrackerTypeKey,
+        isChangesTab,
         isTrackerTab,
         trackerNewTabOf,
         trackerPageKey,
@@ -245,6 +246,7 @@ final class WindowLayout {
     Map<PanelTab, List<CompactBlockKind>> tabs = initialTabBlocks,
     Map<String, TabMemory> tabMemory = const {},
     String place = noProjectPlace,
+    ({String row, String path})? changesAt,
     SessionHeading? sessionHeading,
     Map<String, FileTabs> fileTabs = const {},
     HistoryDrawerPlace historyDrawer = const HistoryDrawerPlace(),
@@ -302,6 +304,7 @@ final class WindowLayout {
       todoSent: todoSent,
       tabMemory: tabMemory,
       place: place,
+      changesAt: changesAt,
       sessionHeading: sessionHeading ?? SessionHeading.initial,
       fileTabs: fileTabs,
       historyDrawer: historyDrawer,
@@ -355,6 +358,7 @@ final class WindowLayout {
     required this.todoSent,
     required this.tabMemory,
     required this.place,
+    required this.changesAt,
     required this.sessionHeading,
     required this.fileTabs,
     required this.historyDrawer,
@@ -488,8 +492,9 @@ final class WindowLayout {
   /// `docs/records/2026-11-29-explorer-design.md`.
   final Map<String, List<String>> explorerOpen;
 
-  /// How wide the list of files stands in a tab of a task's changes, one for
-  /// every such tab (the owner at the trial of task 452: «нужно дать
+  /// How wide the right panel stands while it lists the changes the centre
+  /// shows, one for every tab of them (task 483; before it the list stood
+  /// in the tab; the owner at the trial of task 452: «нужно дать
   /// возможность менять ширину панели с файлами»).
   final double changesWidth;
 
@@ -673,6 +678,12 @@ final class WindowLayout {
   /// a press changes. The window's to say; never written.
   final String place;
 
+  /// The tab of changes the centre shows now, by the row it is open on, or
+  /// null: while it is there, the right panel is that tab's
+  /// ([FileTabs.panels]) and not the [place]'s. The window's to say, as
+  /// [place] is; never written.
+  final ({String row, String path})? changesAt;
+
   /// The blocks of [tab], top to bottom; none for a tab that holds none.
   List<CompactBlockKind> blocksOf(PanelTab tab) => tabs[tab] ?? const [];
 
@@ -687,27 +698,49 @@ final class WindowLayout {
   /// What the right panel shows at [place]: Health, open, at a place never
   /// seen, the World on the World's page. A World remembered while [world]
   /// is false — no world exists — reads as Health, so the panel is never
-  /// left empty.
+  /// left empty. Under changes ([changesAt]) it is what their tab keeps,
+  /// their list, open, before anything else was pressed there.
   TabMemory memoryAt({required bool world}) {
-    final kept =
-        tabMemory[place] ??
+    final usual = changesAt != null ? PanelTab.changes : PanelTab.health;
+    final kept = switch (changesAt) {
+      (:final row, :final path) => fileTabs[row]?.panels[path],
+      null => tabMemory[place],
+    };
+    final now =
+        kept ??
         (
-          tab: place == worldPlace ? PanelTab.world : PanelTab.health,
+          tab: changesAt == null && place == worldPlace
+              ? PanelTab.world
+              : usual,
           folded: false,
         );
-    if (kept.tab == PanelTab.world && !world) {
-      return (tab: PanelTab.health, folded: kept.folded);
+    if (now.tab == PanelTab.world && !world) {
+      return (tab: usual, folded: now.folded);
     }
-    return kept;
+    return now;
   }
 
   /// The same layout with the centre at [place].
   WindowLayout atPlace(String place) =>
       place == this.place ? this : copyWith(place: place);
 
+  /// The same layout with the centre on the tab of changes [at], or on none
+  /// for null.
+  WindowLayout atChanges(({String row, String path})? at) =>
+      at == changesAt ? this : copyWith(changesAt: () => at);
+
+  /// Whether the right panel is the list of the changes in the centre, seen
+  /// or folded away: its width is [changesWidth] then.
+  bool get listsChanges => memoryAt(world: true).tab == PanelTab.changes;
+
+  /// Whether that list is on the screen.
+  bool get showsChangesList => listsChanges && !rightShut;
+
   /// [tab] pressed at [place]: the tab shown, pressed again, folds the
-  /// panel; any other, or one under a folded panel, opens it.
+  /// panel; any other, or one under a folded panel, opens it. The changes'
+  /// tab is there only under changes, and changes nothing elsewhere.
   WindowLayout toggledTab(PanelTab tab, {required bool world}) {
+    if (tab == PanelTab.changes && changesAt == null) return this;
     final now = memoryAt(world: world);
     return _remembered((tab: tab, folded: now.tab == tab && !now.folded));
   }
@@ -716,12 +749,40 @@ final class WindowLayout {
   /// opens it, and folding the panel under the hand would drop the block.
   /// The same layout when it shows that already.
   WindowLayout shownTab(PanelTab tab) {
+    if (tab == PanelTab.changes && changesAt == null) return this;
     final shown = (tab: tab, folded: false);
     return memoryAt(world: true) == shown ? this : _remembered(shown);
   }
 
-  WindowLayout _remembered(TabMemory memory) =>
-      copyWith(tabMemory: Map.unmodifiable({...tabMemory, place: memory}));
+  WindowLayout _remembered(TabMemory memory) {
+    final at = changesAt;
+    if (at == null) {
+      return copyWith(
+        tabMemory: Map.unmodifiable({...tabMemory, place: memory}),
+      );
+    }
+    final tabs = fileTabs[at.row];
+    if (tabs == null || !tabs.files.contains(at.path)) return this;
+    return _withPanels(at.row, tabs, {...tabs.panels, at.path: memory});
+  }
+
+  WindowLayout _withPanels(
+    String key,
+    FileTabs tabs,
+    Map<String, TabMemory> panels,
+  ) => _withFileTabs(
+    key,
+    FileTabs(
+      files: tabs.files,
+      shown: tabs.shown,
+      held: tabs.held,
+      sources: tabs.sources,
+      changes: tabs.changes,
+      places: tabs.places,
+      anchors: tabs.anchors,
+      panels: Map.unmodifiable(panels),
+    ),
+  );
 
   /// Carried by the mouse onto [tab]: over or under the block [beside], or
   /// last in the tab with none. The same layout back when that is where it
@@ -839,6 +900,16 @@ final class WindowLayout {
   /// of the tab remembered at [place] ([memoryAt]).
   bool get rightShut => memoryAt(world: true).folded;
 
+  /// The widths [side] may have now: the list of the changes keeps its own
+  /// ([changesWidth]).
+  (double, double) limitsNow(WindowSide side) =>
+      side == WindowSide.right && listsChanges
+      ? (minChangesWidth, maxChangesWidth)
+      : limitsOf(side);
+
+  /// The width the owner gave what the right panel shows now.
+  double get _rightNow => listsChanges ? changesWidth : rightWidth;
+
   /// The widths a side of the window may have.
   static (double, double) limitsOf(WindowSide side) => switch (side) {
     WindowSide.left => (leftMinimum, leftMaximum),
@@ -858,24 +929,32 @@ final class WindowLayout {
   /// stops where the centre holds whole columns, by the owner's task of
   /// 2026-11-11: «можем сделать изменение ширины панелей кратным ширине
   /// символов в консоли?». A console fills the centre with no padding, and
-  /// what was not a whole column stood empty at its right edge.
+  /// what was not a whole column stood empty at its right edge. Under
+  /// changes the console lies at the width it has without them
+  /// ([consoleWidth]), so their list goes by no columns, and the left by
+  /// those the console has there.
   WindowLayout resized(
     WindowSide side,
     double width, {
     required double windowWidth,
     double? column,
   }) {
-    final (minimum, maximum) = limitsOf(side);
+    final (minimum, maximum) = limitsNow(side);
     final drawn = fittedWidths(windowWidth);
     final other = side == WindowSide.left ? drawn.right : drawn.left;
     final room = windowWidth - _between - other;
     final within = _within(width, minimum, maximum, room - centreMinimum);
-    final next = column == null || column <= 0
-        ? within
-        : _byColumns(within, room, minimum, maximum, column);
-    return side == WindowSide.left
-        ? copyWith(leftWidth: next)
-        : copyWith(rightWidth: next);
+    final list = side == WindowSide.right && listsChanges;
+    var next = within;
+    if (column != null && column > 0 && !list) {
+      final away = atChanges(null);
+      final over = side == WindowSide.left
+          ? windowWidth - away._between - away.fittedWidths(windowWidth).right
+          : room;
+      next = _byColumns(within, over, minimum, maximum, column);
+    }
+    if (side == WindowSide.left) return copyWith(leftWidth: next);
+    return list ? copyWith(changesWidth: next) : copyWith(rightWidth: next);
   }
 
   /// [width] moved to the nearest whole point at which the [room] it shares
@@ -976,6 +1055,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
     historyDrawer: historyDrawer,
@@ -1036,6 +1116,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
     historyDrawer: historyDrawer,
@@ -1241,6 +1322,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
     historyDrawer: historyDrawer,
@@ -1294,6 +1376,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
     historyDrawer: historyDrawer,
@@ -1348,6 +1431,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
     historyDrawer: historyDrawer,
@@ -1401,6 +1485,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
     historyDrawer: historyDrawer,
@@ -1546,8 +1631,20 @@ final class WindowLayout {
         changes: fileTabs[key]?.changes ?? const {},
         places: fileTabs[key]?.places ?? const {},
         anchors: fileTabs[key]?.anchors ?? const {},
+        panels: fileTabs[key]?.panels ?? const {},
       ),
     );
+  }
+
+  /// The tab of changes [path] open beside the console of the row [key], as
+  /// [withFileOpened] opens it, with their list in the right panel whatever
+  /// it showed over them before: the owner asked for the changes, not for
+  /// the tab they are in.
+  WindowLayout withChangesOpened(String key, String path) {
+    final opened = withFileOpened(key, path);
+    final tabs = opened.fileTabs[key];
+    if (tabs == null || !tabs.panels.containsKey(path)) return opened;
+    return opened._withPanels(key, tabs, {...tabs.panels}..remove(path));
   }
 
   /// The file [path] of the row [key] shown, or its console for null; a
@@ -1566,6 +1663,7 @@ final class WindowLayout {
         changes: tabs.changes,
         places: tabs.places,
         anchors: tabs.anchors,
+        panels: tabs.panels,
       ),
     );
   }
@@ -1606,6 +1704,7 @@ final class WindowLayout {
         }),
         places: tabs.places,
         anchors: tabs.anchors,
+        panels: tabs.panels,
       ),
     );
   }
@@ -1640,6 +1739,7 @@ final class WindowLayout {
             if (other != path) other: value,
           path: ?anchor,
         }),
+        panels: tabs.panels,
       ),
     );
   }
@@ -1668,6 +1768,7 @@ final class WindowLayout {
         changes: tabs.changes,
         places: tabs.places,
         anchors: tabs.anchors,
+        panels: tabs.panels,
       ),
     );
   }
@@ -1720,6 +1821,10 @@ final class WindowLayout {
           for (final MapEntry(key: path, :value) in tabs.anchors.entries)
             if (path != from) path: value else if (same) to: value,
         }),
+        panels: Map.unmodifiable({
+          for (final MapEntry(key: path, :value) in tabs.panels.entries)
+            if (path != from) path: value else if (same) to: value,
+        }),
       ),
     );
   }
@@ -1761,6 +1866,10 @@ final class WindowLayout {
               }),
               anchors: Map.unmodifiable({
                 for (final MapEntry(key: other, :value) in tabs.anchors.entries)
+                  if (other != path) other: value,
+              }),
+              panels: Map.unmodifiable({
+                for (final MapEntry(key: other, :value) in tabs.panels.entries)
                   if (other != path) other: value,
               }),
             ),
@@ -1892,6 +2001,13 @@ final class WindowLayout {
                   ])
                     if (!let.contains(key)) key: value,
                 }),
+                panels: Map.unmodifiable({
+                  for (final MapEntry(:key, :value) in [
+                    ...?tabs?.panels.entries,
+                    for (final page in pages) ...page.panels.entries,
+                  ])
+                    if (!let.contains(key)) key: value,
+                }),
               ),
       );
     }
@@ -1958,6 +2074,7 @@ final class WindowLayout {
         changes: tabs?.changes ?? const {},
         places: tabs?.places ?? const {},
         anchors: tabs?.anchors ?? const {},
+        panels: tabs?.panels ?? const {},
       ),
     );
   }
@@ -2231,7 +2348,10 @@ final class WindowLayout {
   /// The narrowest the window may be: every visible area at its minimum,
   /// and the column of tab buttons.
   double minimumWindowWidth() =>
-      centreMinimum + _between + leftMinimum + (rightShut ? 0 : rightMinimum);
+      centreMinimum +
+      _between +
+      leftMinimum +
+      (rightShut ? 0 : limitsNow(WindowSide.right).$1);
 
   /// The widths the sides are drawn at in a window this wide. The owner's
   /// widths while they fit; when they do not, the right gives way first,
@@ -2240,10 +2360,10 @@ final class WindowLayout {
   /// minimums and leaves the centre what is left.
   ({double left, double right}) fittedWidths(double windowWidth) {
     var left = leftWidth;
-    var right = rightShut ? 0.0 : rightWidth;
+    var right = rightShut ? 0.0 : _rightNow;
     var short = left + right + _between + centreMinimum - windowWidth;
     if (short > 0 && !rightShut) {
-      final given = math.min(short, right - rightMinimum);
+      final given = math.min(short, right - limitsNow(WindowSide.right).$1);
       right -= given;
       short -= given;
     }
@@ -2261,6 +2381,13 @@ final class WindowLayout {
     final drawn = fittedWidths(width);
     return width - drawn.left - drawn.right - _between;
   }
+
+  /// How wide the centre of a window [windowWidth] wide is once it leaves
+  /// the changes it shows, as wide as it is with none: the console under
+  /// them lies at this width, or its program would draw its whole screen
+  /// anew at each look at them and each way back.
+  double consoleWidth(double windowWidth) =>
+      atChanges(null).centreWidth(windowWidth);
 
   /// How much narrower the centre of a window [windowWidth] wide grows as a
   /// world is created: the World's tab opens where the centre is
@@ -2353,6 +2480,7 @@ final class WindowLayout {
     Map<String, TodoMarks>? todoSent,
     Map<String, TabMemory>? tabMemory,
     String? place,
+    ({String row, String path})? Function()? changesAt,
     SessionHeading? sessionHeading,
     Map<String, FileTabs>? fileTabs,
     HistoryDrawerPlace? historyDrawer,
@@ -2410,6 +2538,7 @@ final class WindowLayout {
       todoSent: todoSent ?? this.todoSent,
       tabMemory: tabMemory ?? this.tabMemory,
       place: place ?? this.place,
+      changesAt: changesAt == null ? this.changesAt : changesAt(),
       sessionHeading: sessionHeading ?? this.sessionHeading,
       fileTabs: fileTabs ?? this.fileTabs,
       historyDrawer: historyDrawer ?? this.historyDrawer,
@@ -2544,6 +2673,12 @@ final class WindowLayout {
             if (tabs.changes.isNotEmpty) 'changes': [...tabs.changes],
             if (tabs.places.isNotEmpty) 'places': tabs.places,
             if (tabs.anchors.isNotEmpty) 'anchors': tabs.anchors,
+            if (tabs.panels.isNotEmpty)
+              'panels': {
+                for (final MapEntry(key: path, value: memory)
+                    in tabs.panels.entries)
+                  path: _tabMemoryJson(memory),
+              },
           },
       },
     // Under a name of its own: the builds before 2026-11-06 wrote
@@ -2566,9 +2701,8 @@ final class WindowLayout {
     // Written empty too: its presence says the old fold, `right_folded`, has
     // been read into it.
     'tab_memory': {
-      for (final MapEntry(key: place, value: (:tab, :folded))
-          in tabMemory.entries)
-        place: {'tab': tab.name, 'folded': folded},
+      for (final MapEntry(key: place, value: memory) in tabMemory.entries)
+        place: _tabMemoryJson(memory),
     },
   };
 
@@ -2651,11 +2785,10 @@ final class WindowLayout {
     final tabMemory = <String, TabMemory>{};
     if (value['tab_memory'] case final Map stored) {
       for (final MapEntry(key: place, value: memory) in stored.entries) {
-        if (place is String && memory is Map) {
-          if (enumFromWireName(memory['tab'], PanelTab.values)
-              case final tab?) {
-            tabMemory[place] = (tab: tab, folded: memory['folded'] == true);
-          }
+        // The changes' tab is no project's: it is kept with the changes.
+        if (_tabMemoryFromJson(memory) case final read?
+            when place is String && read.tab != PanelTab.changes) {
+          tabMemory[place] = read;
         }
       }
     } else if (value['right_folded'] == true) {
@@ -2713,6 +2846,7 @@ final class WindowLayout {
       tabs: arranged.tabs,
       tabMemory: Map.unmodifiable(tabMemory),
       place: noProjectPlace,
+      changesAt: null,
       sessionHeading: SessionHeading.fromJson(value['session_heading']),
       fileTabs: _fileTabsFromJson(value['file_tabs']),
       historyDrawer: HistoryDrawerPlace.fromJson(value['history_drawer']),
@@ -3232,6 +3366,7 @@ final class FileTabs {
     this.changes = const {},
     this.places = const {},
     this.anchors = const {},
+    this.panels = const {},
   });
 
   /// The tabs open in their order, those of [held] open first, in its
@@ -3276,6 +3411,14 @@ final class FileTabs {
   /// the file puts it here too.
   final Map<String, String> anchors;
 
+  /// What the right panel showed while the centre was on each tab of
+  /// changes ([isChangesTab]), and whether it was folded; none is the list
+  /// of the changes, open. Read in place of [WindowLayout.tabMemory] there
+  /// ([WindowLayout.memoryAt]), so that a look at the changes leaves the
+  /// project's own panel as it was. See
+  /// `docs/records/2026-12-25-changes-panel-design.md`.
+  final Map<String, TabMemory> panels;
+
   @override
   bool operator ==(Object other) =>
       other is FileTabs &&
@@ -3285,7 +3428,8 @@ final class FileTabs {
       setEquals(other.sources, sources) &&
       setEquals(other.changes, changes) &&
       mapEquals(other.places, places) &&
-      mapEquals(other.anchors, anchors);
+      mapEquals(other.anchors, anchors) &&
+      mapEquals(other.panels, panels);
 
   @override
   int get hashCode => Object.hash(
@@ -3300,12 +3444,16 @@ final class FileTabs {
     Object.hashAllUnordered([
       for (final MapEntry(:key, :value) in anchors.entries) (key, value),
     ]),
+    Object.hashAllUnordered([
+      for (final MapEntry(:key, :value) in panels.entries) (key, value),
+    ]),
   );
 
   @override
   String toString() =>
       'FileTabs($files, shown: $shown, held: $held, sources: $sources, '
-      'changes: $changes, places: $places, anchors: $anchors)';
+      'changes: $changes, places: $places, anchors: $anchors, '
+      'panels: $panels)';
 }
 
 /// Whether [key] names a row whose console can have files beside it:
@@ -3341,6 +3489,19 @@ Map<String, List<String>> _explorerOpenFromJson(Object? value) {
       if (key is String && key.startsWith('/') && value is List)
         key: List<String>.unmodifiable(value.whereType<String>()),
   });
+}
+
+Map<String, Object?> _tabMemoryJson(TabMemory memory) => {
+  'tab': memory.tab.name,
+  'folded': memory.folded,
+};
+
+/// The stored memory of the right panel; null for a tab this build does not
+/// know.
+TabMemory? _tabMemoryFromJson(Object? value) {
+  if (value is! Map) return null;
+  final tab = enumFromWireName(value['tab'], PanelTab.values);
+  return tab == null ? null : (tab: tab, folded: value['folded'] == true);
 }
 
 /// A tab of the tracker's archive or deferred tasks, as the builds before
@@ -3435,6 +3596,13 @@ Map<String, FileTabs> _fileTabsFromJson(Object? value) {
                 anchor is String &&
                 isPagePlace(anchor))
               path: anchor,
+      }),
+      // Written since task 483; a build before it lets it go.
+      panels: Map.unmodifiable({
+        if (stored['panels'] case final Map panels)
+          for (final MapEntry(key: path, value: memory) in panels.entries)
+            if (path is String && files.contains(path) && isChangesTab(path))
+              path: ?_tabMemoryFromJson(memory),
       }),
     );
   }

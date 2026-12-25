@@ -522,6 +522,73 @@ extension LeaseNoticeBoxTests {
         XCTAssertNil(box.take(vendor: .claude, sessionID: "alice"))
     }
 
+    /// A notice left for a process that is gone is the session's, whatever
+    /// process it was brought back in (task 480).
+    func testANoticeOfAProcessGoneIsLentToTheNextOne() throws {
+        let gone = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        let back = ProcessIdentity(pid: 20, startTime: 1, uid: 501)
+        try box.post("sim", vendor: .claude, sessionID: "alice", process: gone)
+        func lend(running: @escaping (ProcessIdentity) -> Bool) -> String? {
+            box.lendNewest(
+                vendor: .claude, sessionID: "alice", process: back, at: 5, by: "one", running: running
+            ) { _ in true }?.text
+        }
+        XCTAssertNil(lend { _ in true })
+        XCTAssertEqual(lend { $0 == back }, "sim")
+        XCTAssertTrue(box.isLent(
+            vendor: .claude, sessionID: "alice", process: back, running: { $0 == back }) { _ in true })
+        box.forget(vendor: .claude, sessionID: "alice", process: back, running: { $0 == back }) { _ in true }
+        XCTAssertEqual(box.lent().count, 0)
+
+        try box.post("words", vendor: .claude, sessionID: "alice", process: gone)
+        XCTAssertFalse(box.withdraw("words", vendor: .claude, sessionID: "alice", process: back))
+        XCTAssertTrue(box.withdraw(
+            "words", vendor: .claude, sessionID: "alice", process: back, running: { $0 == back }))
+    }
+
+    /// `lendNewest` lends the newest of the notices picked and throws the
+    /// older ones away; `forget` takes the picked ones, lent or not. Neither
+    /// touches another's words, session or process (task 468).
+    func testTheNewestPickedIsLentAndThePickedAreForgotten() throws {
+        let mine = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        let other = ProcessIdentity(pid: 20, startTime: 1, uid: 501)
+        let picks = { (text: String) in text.hasPrefix("sim") }
+        try box.post("sim old", vendor: .claude, sessionID: "alice", process: mine)
+        try box.post("sim new", vendor: .claude, sessionID: "alice", process: mine)
+        try box.post("sim theirs", vendor: .claude, sessionID: "alice", process: other)
+        try box.post("phone", vendor: .claude, sessionID: "alice", process: mine)
+        try box.post("sim bob's", vendor: .claude, sessionID: "bob")
+        func lendNewest() -> (id: String, text: String)? {
+            box.lendNewest(vendor: .claude, sessionID: "alice", process: mine, at: 5, by: "one", where: picks)
+        }
+        func isLent() -> Bool {
+            box.isLent(vendor: .claude, sessionID: "alice", process: mine, where: picks)
+        }
+        XCTAssertFalse(isLent())
+
+        let lent = try XCTUnwrap(lendNewest())
+
+        XCTAssertEqual(lent.text, "sim new")
+        XCTAssertTrue(isLent())
+        XCTAssertFalse(box.isLent(vendor: .claude, sessionID: "alice", process: other, where: picks))
+        XCTAssertFalse(box.isLent(vendor: .claude, sessionID: "bob", where: picks))
+        XCTAssertNil(lendNewest(), "the older one is gone with it")
+        XCTAssertEqual(box.lent().map(\.lentAt), [5])
+        box.giveBack([lent.id])
+        XCTAssertEqual(box.read(vendor: .claude, sessionID: "alice"), "sim new\n\nsim theirs\n\nphone")
+
+        for borrowed in [false, true] {
+            if borrowed {
+                try box.post("sim again", vendor: .claude, sessionID: "alice", process: mine)
+                XCTAssertNotNil(lendNewest())
+            }
+            box.forget(vendor: .claude, sessionID: "alice", process: mine, where: picks)
+            XCTAssertFalse(isLent())
+            XCTAssertEqual(box.read(vendor: .claude, sessionID: "alice"), "sim theirs\n\nphone")
+        }
+        XCTAssertEqual(box.read(vendor: .claude, sessionID: "bob"), "sim bob's")
+    }
+
     /// Given back, a lent notice is in the box as it was: its moment among
     /// the others, its waking and its process; given back by the box itself
     /// too.

@@ -76,6 +76,7 @@ import '../world/view/world_page.dart';
 import '../world/world_runner.dart';
 import 'consent_plaque.dart';
 import 'consent_request.dart';
+import 'console_width.dart';
 import 'file_tabs_bar.dart';
 import 'history_drawer.dart';
 import 'html_page_view.dart';
@@ -207,7 +208,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// The view of each epic's tasks in its tab, by project
   /// ([WindowLayout.trackerEpicViewOf], task 261).
   late ValueListenable<Map<String, Map<int, HeldView>>> _epicViews;
-  late ValueListenable<double> _changesWidth;
+  late ValueListenable<bool> _changesListed;
   late ValueListenable<PictureView> _pictureView;
 
   /// Around the console, the terminal or the page: what had the keys in it
@@ -589,7 +590,7 @@ class _CentrePagesState extends State<CentrePages> {
     _panes = widget.window.watch((layout) => layout.sessionPanes);
     _drawerColours = widget.window.watch((layout) => layout.drawerColours);
     _epicViews = widget.window.watch((layout) => layout.trackerEpicViews);
-    _changesWidth = widget.window.watch((layout) => layout.changesWidth);
+    _changesListed = widget.window.watch((layout) => layout.showsChangesList);
     _pictureView = widget.window.watch((layout) => layout.pictureView);
   }
 
@@ -606,6 +607,7 @@ class _CentrePagesState extends State<CentrePages> {
       ..preview = _preview
       ..shownFile = _shownFile
       ..openFiles = _openFiles
+      ..changesShown = _changesShown
       ..showOpenFile = _showOpenFile
       ..closeOpenFile = _closeOpenFile;
   }
@@ -626,6 +628,7 @@ class _CentrePagesState extends State<CentrePages> {
     if (links.preview == _preview) links.preview = null;
     if (links.shownFile == _shownFile) links.shownFile = null;
     if (links.openFiles == _openFiles) links.openFiles = null;
+    if (links.changesShown == _changesShown) links.changesShown = null;
     if (links.showOpenFile == _showOpenFile) links.showOpenFile = null;
     if (links.closeOpenFile == _closeOpenFile) links.closeOpenFile = null;
   }
@@ -640,6 +643,34 @@ class _CentrePagesState extends State<CentrePages> {
       shown: tabs?.shown,
       fleeting: _fleeting(key),
       held: tabs?.held ?? const [],
+    );
+  }
+
+  /// The changes shown, for their list in the right panel.
+  ChangesShown? _changesShown() {
+    final key = centreFilesKey(controller, conductor);
+    final tabs = key == null ? null : _tabs.value[key];
+    final path = tabs?.shown;
+    return path == null || !isChangesTab(path)
+        ? null
+        : _changesShownOn(path, tabs);
+  }
+
+  /// The changes the tab [path] of the row whose files are [of] shows: the
+  /// centre and the panel read the same.
+  ChangesShown _changesShownOn(String path, FileTabs? of) {
+    final book = _changesBook(path, of: of);
+    return (
+      book: book,
+      comments: _commentsBook(path, book),
+      stageName: (stage) => switch (trackerChangesTabOf(path)) {
+        final task? => _stageOf(task, stage),
+        null => stage,
+      },
+      onTask: (number) {
+        final project = book.changes?.project;
+        if (project != null) _openChanges(project, number);
+      },
     );
   }
 
@@ -947,7 +978,11 @@ class _CentrePagesState extends State<CentrePages> {
     if (!isTrackerTab(path) && !(tabs?.files.contains(path) ?? false)) {
       _cameFrom[(key, path)] = (shown: tabs?.shown);
     }
-    widget.window.openFileTab(key, path);
+    if (isChangesTab(path)) {
+      widget.window.openChangesTab(key, path);
+    } else {
+      widget.window.openFileTab(key, path);
+    }
   }
 
   /// A press on the tab [path] of the row [key], null for the console's:
@@ -1042,7 +1077,14 @@ class _CentrePagesState extends State<CentrePages> {
         if (terminal != null) ...[terminal.codexQuestion, terminal.shell],
         ?tracker,
       ]),
+      questions: row.consoleQuestions,
       asks: () {
+        // The helper read the picker itself, whatever state the row is in;
+        // a console whose prompt is back has it answered, before the
+        // helper's next cycle says so (task 481).
+        if (row.consoleQuestions.isNotEmpty && job != null) {
+          return !(conductor.consoleShowing(job)?.promptStands ?? false);
+        }
         if (permission()) return false;
         if (job != null) return conductor.consoleShowing(job)?.asking ?? false;
         return terminal!.shell.commandSince != null &&
@@ -1804,8 +1846,11 @@ class _CentrePagesState extends State<CentrePages> {
                 // Every layout, a page's too: a console opened while a page
                 // is shown starts at the grid it will be shown at, not at
                 // 80×24.
+                // Under changes it keeps the width it has without them.
+                final consoles =
+                    ConsoleWidth.of(context) ?? constraints.maxWidth;
                 conductor.reportCentre(
-                  constraints.biggest,
+                  Size(consoles, constraints.maxHeight),
                   style: ConsoleFont.of(context),
                 );
                 // In a stack always, the tabs alone laid over it or not:
@@ -1820,131 +1865,141 @@ class _CentrePagesState extends State<CentrePages> {
                         sizing: StackFit.expand,
                         index: shown == null ? 0 : 1,
                         children: [
-                          Focus(
-                            focusNode: _consoleArea,
-                            // The cards of the tasks the session holds, made
-                            // over the whole centre ([TrackerHeldCards]).
-                            child: Builder(
-                              builder: (context) => HistoryDrawer(
-                                keys: _historyKeys,
-                                session: row,
-                                place: widget.window.layout.historyDrawerOf(
-                                  key,
-                                ),
-                                onPlace: (place) => widget.window
-                                    .setHistoryDrawerOf(key, place),
-                                heldView: key == null
-                                    ? HeldView.full
-                                    : widget.window.layout.heldViewOf(key),
-                                onHeldView: key == null
-                                    ? null
-                                    : (view) => widget.window.setHeldViewOf(
-                                        key,
-                                        view,
+                          // Always here, under changes or not: the console
+                          // keeps its place in the tree.
+                          OverflowBox(
+                            alignment: Alignment.topLeft,
+                            minWidth: consoles,
+                            maxWidth: consoles,
+                            child: Focus(
+                              focusNode: _consoleArea,
+                              // The cards of the tasks the session holds, made
+                              // over the whole centre ([TrackerHeldCards]).
+                              child: Builder(
+                                builder: (context) => HistoryDrawer(
+                                  keys: _historyKeys,
+                                  session: row,
+                                  place: widget.window.layout.historyDrawerOf(
+                                    key,
+                                  ),
+                                  onPlace: (place) => widget.window
+                                      .setHistoryDrawerOf(key, place),
+                                  heldView: key == null
+                                      ? HeldView.full
+                                      : widget.window.layout.heldViewOf(key),
+                                  onHeldView: key == null
+                                      ? null
+                                      : (view) => widget.window.setHeldViewOf(
+                                          key,
+                                          view,
+                                        ),
+                                  read: controller.conversation,
+                                  onAnswerPicker: controller.answerPicker,
+                                  onDeclinePicker: controller.declinePicker,
+                                  onAnswerPermission:
+                                      controller.answerPermission,
+                                  pickerDrafts: conductor.pickerDrafts,
+                                  promptDrafts: conductor.promptDrafts,
+                                  links: widget.links,
+                                  onOpenFile: key == null
+                                      ? null
+                                      : (path) => _openBeside(key, path),
+                                  conversationPlace: key == null
+                                      ? null
+                                      : _drawerPlaces[key],
+                                  onConversationPlace: key == null
+                                      ? null
+                                      : (place) => place == null
+                                            ? _drawerPlaces.remove(key)
+                                            : _drawerPlaces[key] = place,
+                                  trackerTasks: switch ((
+                                    widget.tracker,
+                                    folder,
+                                  )) {
+                                    (final tracker?, final cwd?)
+                                        when key != null =>
+                                      _SessionTasks(tracker, cwd, _openItem),
+                                    _ => null,
+                                  },
+                                  // The tasks it closed and let go of are its
+                                  // too (task 182): one held none now has some.
+                                  heldTasks: switch (widget.tracker) {
+                                    final tracker? when key != null =>
+                                      _SessionHeld(
+                                        tracker,
+                                        _tabs.value[key]?.held ?? const [],
+                                        AppLocalizations.of(context)!,
+                                        (path) => _open(key, path),
+                                        key: key,
+                                        holds: (holder) =>
+                                            trackerHolderTabs(
+                                              holder,
+                                              controller.agentRows,
+                                              widget.conductor.shellTerminals,
+                                            )?.key ==
+                                            key,
+                                        onOpenItem: _openNumber,
                                       ),
-                                read: controller.conversation,
-                                onAnswerPicker: controller.answerPicker,
-                                onDeclinePicker: controller.declinePicker,
-                                onAnswerPermission: controller.answerPermission,
-                                pickerDrafts: conductor.pickerDrafts,
-                                promptDrafts: conductor.promptDrafts,
-                                links: widget.links,
-                                onOpenFile: key == null
-                                    ? null
-                                    : (path) => _openBeside(key, path),
-                                conversationPlace: key == null
-                                    ? null
-                                    : _drawerPlaces[key],
-                                onConversationPlace: key == null
-                                    ? null
-                                    : (place) => place == null
-                                          ? _drawerPlaces.remove(key)
-                                          : _drawerPlaces[key] = place,
-                                trackerTasks: switch ((
-                                  widget.tracker,
-                                  folder,
-                                )) {
-                                  (final tracker?, final cwd?)
-                                      when key != null =>
-                                    _SessionTasks(tracker, cwd, _openItem),
-                                  _ => null,
-                                },
-                                // The tasks it closed and let go of are its
-                                // too (task 182): one held none now has some.
-                                heldTasks: switch (widget.tracker) {
-                                  final tracker? when key != null =>
-                                    _SessionHeld(
-                                      tracker,
-                                      _tabs.value[key]?.held ?? const [],
-                                      AppLocalizations.of(context)!,
-                                      (path) => _open(key, path),
-                                      key: key,
-                                      holds: (holder) =>
-                                          trackerHolderTabs(
-                                            holder,
-                                            controller.agentRows,
-                                            widget.conductor.shellTerminals,
-                                          )?.key ==
+                                    _ => null,
+                                  },
+                                  // The offers waiting on the items it holds
+                                  // or leads, under its prompt (task 219).
+                                  offers: switch (widget.tracker) {
+                                    final tracker? when key != null =>
+                                      _SessionOffers(
+                                        tracker,
+                                        _offerNotesOf(tracker),
+                                        _tabs.value[key]?.held ?? const [],
+                                        AppLocalizations.of(context)!,
+                                        _openItem,
+                                        session: key,
+                                        // Its edits of periodic tasks, held
+                                        // or not (task 334).
+                                        folder: folder,
+                                        proposed: (holder) =>
+                                            trackerHolderTabs(
+                                              holder,
+                                              controller.agentRows,
+                                              widget.conductor.shellTerminals,
+                                            )?.key ==
+                                            key,
+                                      ),
+                                    _ => null,
+                                  },
+                                  offersPlace: key == null
+                                      ? const OffersPlace()
+                                      : widget.window.layout.offersOf(key),
+                                  onOffersPlace: key == null
+                                      ? null
+                                      : (place) => widget.window.setOffersOf(
                                           key,
-                                      onOpenItem: _openNumber,
-                                    ),
-                                  _ => null,
-                                },
-                                // The offers waiting on the items it holds
-                                // or leads, under its prompt (task 219).
-                                offers: switch (widget.tracker) {
-                                  final tracker? when key != null =>
-                                    _SessionOffers(
-                                      tracker,
-                                      _offerNotesOf(tracker),
-                                      _tabs.value[key]?.held ?? const [],
-                                      AppLocalizations.of(context)!,
-                                      _openItem,
-                                      session: key,
-                                      // Its edits of periodic tasks, held
-                                      // or not (task 334).
-                                      folder: folder,
-                                      proposed: (holder) =>
-                                          trackerHolderTabs(
-                                            holder,
-                                            controller.agentRows,
-                                            widget.conductor.shellTerminals,
-                                          )?.key ==
-                                          key,
-                                    ),
-                                  _ => null,
-                                },
-                                offersPlace: key == null
-                                    ? const OffersPlace()
-                                    : widget.window.layout.offersOf(key),
-                                onOffersPlace: key == null
-                                    ? null
-                                    : (place) =>
-                                          widget.window.setOffersOf(key, place),
-                                onConsole: key == null
-                                    ? null
-                                    : () {
-                                        act(
-                                          const Act(
-                                            OwnerAction.tabOpen,
-                                            place: ActOf.conversation,
-                                            what: ActOf.console,
-                                          ),
-                                        );
-                                        _showConsole(key);
-                                      },
-                                // Its console asking a question where its
-                                // input line was, said over History's
-                                // prompt (task 411); not a permission, whose
-                                // question History shows with its answers.
-                                question: key == null || row == null
-                                    ? null
-                                    : _question(key, row),
-                                child: _shown(
-                                  key,
-                                  row,
-                                  takesKeys: takesKeys,
-                                  covered: shown != null,
+                                          place,
+                                        ),
+                                  onConsole: key == null
+                                      ? null
+                                      : () {
+                                          act(
+                                            const Act(
+                                              OwnerAction.tabOpen,
+                                              place: ActOf.conversation,
+                                              what: ActOf.console,
+                                            ),
+                                          );
+                                          _showConsole(key);
+                                        },
+                                  // Its console asking a question where its
+                                  // input line was, said over History's
+                                  // prompt (task 411); not a permission, whose
+                                  // question History shows with its answers.
+                                  question: key == null || row == null
+                                      ? null
+                                      : _question(key, row),
+                                  child: _shown(
+                                    key,
+                                    row,
+                                    takesKeys: takesKeys,
+                                    covered: shown != null,
+                                  ),
                                 ),
                               ),
                             ),
@@ -2006,41 +2061,26 @@ class _CentrePagesState extends State<CentrePages> {
                             ListenableBuilder(
                               key: ValueKey(shown),
                               listenable: _changesBook(shown, of: tabs),
-                              builder: (context, _) => TaskChangesView(
-                                book: _changesBook(shown, of: tabs),
-                                comments: _commentsBook(
-                                  shown,
-                                  _changesBook(shown, of: tabs),
-                                ),
-                                links: widget.links,
-                                stageName: (stage) =>
-                                    switch (trackerChangesTabOf(shown)) {
-                                      final task? => _stageOf(task, stage),
-                                      null => stage,
-                                    },
-                                onTask: (number) {
-                                  final project = _changesBook(
-                                    shown,
-                                    of: tabs,
-                                  ).changes?.project;
-                                  if (project != null) {
-                                    _openChanges(project, number);
-                                  }
-                                },
-                                side: _changesWidth,
-                                onSide: widget.window.resizeChanges,
-                                onSideEnd: widget.window.resizeEnded,
-                                pictureView: _pictureView,
-                                onPictureView: widget.window.setPictureView,
-                                onSpot: files == null
-                                    ? null
-                                    : (spot) => _pagePlaced(
-                                        files,
-                                        shown,
-                                        spot.place ?? 0,
-                                        spot.written,
-                                      ),
-                              ),
+                              builder: (context, _) {
+                                final changes = _changesShownOn(shown, tabs);
+                                return TaskChangesView(
+                                  book: changes.book,
+                                  comments: changes.comments,
+                                  links: widget.links,
+                                  stageName: changes.stageName,
+                                  listed: _changesListed,
+                                  pictureView: _pictureView,
+                                  onPictureView: widget.window.setPictureView,
+                                  onSpot: files == null
+                                      ? null
+                                      : (spot) => _pagePlaced(
+                                          files,
+                                          shown,
+                                          spot.place ?? 0,
+                                          spot.written,
+                                        ),
+                                );
+                              },
                             )
                           else if (consoleLinkIsImage(shown))
                             // A picture is read by its view: the book reads

@@ -180,6 +180,7 @@ public struct HookBridgeRunner {
                     bridge.flatMap { DeviceGuard.identifier(of: artifact, readBy: $0, by: deadline) }
                 },
                 notices: LeaseNoticeBox(boxes: boxes),
+                grantNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.grantFolder),
                 summaryNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.summaryFolder),
                 trackerNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.trackerFolder),
                 commentNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.commentFolder),

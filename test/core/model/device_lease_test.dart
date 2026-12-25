@@ -114,6 +114,17 @@ void main() {
 
   /// A hand-over is the owner's own press, drawn on the lease: one this
   /// build cannot read leaves the lease drawn without it, not undrawn.
+  /// Task 468.
+  test('a phone given from the queue says it is not taken yet', () {
+    final given = DeviceLease.fromJson(lease()..['claim'] = true);
+    expect(given.claim, isTrue);
+    expect(given, isNot(DeviceLease.fromJson(lease())));
+    for (final other in [null, false, 'yes']) {
+      final read = DeviceLease.fromJson(lease()..['claim'] = other);
+      expect(read.claim, isFalse, reason: '$other');
+    }
+  });
+
   test('a hand-over that cannot be read leaves the lease standing', () {
     for (final handover in <Object?>[
       null,

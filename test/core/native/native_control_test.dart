@@ -563,6 +563,23 @@ void main() {
     await const NativeControl().setSignStyleMenu(SignStyle.cups);
   });
 
+  test('the Changes item is told whether the centre shows some', () async {
+    final host = FakeNativeHost()..reply('setChangesMenu', null);
+
+    await const NativeControl().setChangesMenu(available: true);
+    host.fail('setChangesMenu', MissingPluginException());
+    await const NativeControl().setChangesMenu(available: false);
+
+    expect(host.calls.map((call) => call.method), [
+      'setChangesMenu',
+      'setChangesMenu',
+    ]);
+    expect(host.calls.map((call) => call.arguments), [
+      {'available': true},
+      {'available': false},
+    ]);
+  });
+
   test('the World item is told whether a world exists', () async {
     final host = FakeNativeHost()..reply('setWorldMenu', null);
 
@@ -716,6 +733,7 @@ const _view = ViewMenuLabels(
   source: 'Source Control',
   todo: 'To Do',
   worldTab: 'World',
+  changesTab: 'Changes',
   panels: 'Panels',
   tools: 'Tools',
   agentVersions: 'Claude and Codex Versions…',

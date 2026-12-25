@@ -99,6 +99,13 @@ abstract interface class TrackerSessionInput {
   /// owner asked, a job under the turn, words still to be typed.
   bool get atWork;
 
+  /// Whether a new turn may be started in the session: its turn is over —
+  /// a job or subagents may still go under it, unlike with [atWork] — the
+  /// owner is not asked, no question of its agent's stands, and nothing is
+  /// drafted or compacted (task 468). Whether its console takes the words
+  /// is [ready]'s to say.
+  bool get resting;
+
   /// Ends the session and keeps its conversation: Claude Code's job is
   /// unloaded (`claude stop`), codex's terminal closed. A turn going is
   /// cut off, as the red stop square of a row cuts it.
@@ -136,6 +143,7 @@ final class TrackerSessions {
     this.rowId = _noRow,
     this.open = _noOpen,
     this.asleep = _awake,
+    this.finished = _noEnd,
     this.processConsole,
     this.processLive,
     this.processRowId,
@@ -242,6 +250,14 @@ final class TrackerSessions {
   final bool Function(String holder, TrackerProcess? process) asleep;
 
   static bool _awake(String holder, TrackerProcess? process) => false;
+
+  /// Says that the tracker ends the session [holder] names, running in
+  /// [process] when known, for good: it is unloaded or its terminal closed
+  /// with nobody to come back to, and what it queued for goes to others
+  /// (task 480).
+  final void Function(String holder, TrackerProcess? process) finished;
+
+  static void _noEnd(String holder, TrackerProcess? process) {}
 
   /// Starts a new session as the panel's «+» does.
   final void Function(NewSessionStart start) start;

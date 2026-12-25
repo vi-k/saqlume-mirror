@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../core/model/agent_session.dart';
+import '../core/model/pending_picker.dart' show PickerQuestion;
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart' show launchedCodexRow, launchedRow;
@@ -214,6 +215,7 @@ final class ConsoleQuestion {
   const ConsoleQuestion({
     required this.changed,
     required this.asks,
+    this.questions = const [],
     this.waits = _none,
     this.held = _nothing,
     this.open,
@@ -224,6 +226,10 @@ final class ConsoleQuestion {
 
   /// Whether the console asks now.
   final bool Function() asks;
+
+  /// What the console asks, when the helper read it (task 481): shown
+  /// under the line while it [asks], to be answered in the console.
+  final List<PickerQuestion> questions;
 
   /// Whether the window keeps the owner's words for it till the question
   /// goes: an answer or a decision on a task pressed meanwhile.
@@ -1081,28 +1087,52 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
               if (!asks && !waits && held.isEmpty) {
                 return const SizedBox.shrink();
               }
-              final line = Text(
+              final asked = asks ? question.questions : const <Never>[];
+              final said = Text(
                 !asks
                     ? words.conversationConsoleWaits
                     : waits
                     ? words.conversationConsoleAsksHeld
-                    : words.conversationConsoleAsks,
+                    : asked.isEmpty
+                    ? words.conversationConsoleAsks
+                    : words.conversationConsoleAnswerThere,
                 key: const ValueKey('conversation-console-asks'),
                 style: type.copyWith(color: console.yellow),
                 strutStyle: grid.strut,
               );
+              final line = asked.isEmpty
+                  ? said
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        said,
+                        Flexible(
+                          child: _AskedInConsole(
+                            questions: asked,
+                            grid: grid,
+                            question: type.copyWith(color: console.cyan),
+                            option: type.copyWith(color: console.foreground),
+                            quiet: quiet,
+                          ),
+                        ),
+                      ],
+                    );
               final open = question.open;
-              return Padding(
+              // What it calls writes the press down.
+              final pressed = open == null
+                  ? line
+                  : PlainPress(act: null, onPressed: open, child: line);
+              // The questions alone give way in a low Conversation; the rest
+              // is as high as it is, under any height.
+              final gives = asked.isNotEmpty;
+              final shown = Padding(
                 padding: EdgeInsets.only(left: lead),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (open == null)
-                      line
-                    else
-                      // What it calls writes the press down.
-                      PlainPress(act: null, onPressed: open, child: line),
+                    if (gives) Flexible(child: pressed) else pressed,
                     for (final (index, words) in held.indexed)
                       Text(
                         '❯ ${words.trim()}',
@@ -1115,6 +1145,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
                   ],
                 ),
               );
+              return gives ? Flexible(child: shown) : shown;
             },
           ),
         if (_refused case final refused?)
@@ -1247,4 +1278,61 @@ final class _PressOutside extends ContextAction<EditableTextTapOutsideIntent> {
         intent.focusNode.unfocus();
     }
   }
+}
+
+/// The questions the console asks, as its picker words them, to be read
+/// here and answered there: a question after `?`, its options under it, the
+/// description quieter. A third of the window at most, and no more than a
+/// Conversation low over a raised terminal has left, scrolled past that.
+final class _AskedInConsole extends StatelessWidget {
+  const _AskedInConsole({
+    required this.questions,
+    required this.grid,
+    required this.question,
+    required this.option,
+    required this.quiet,
+  });
+
+  final List<PickerQuestion> questions;
+  final TrackerGrid grid;
+  final TextStyle question;
+  final TextStyle option;
+  final TextStyle quiet;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(
+      maxHeight: MediaQuery.sizeOf(context).height / 3,
+    ),
+    child: SingleChildScrollView(
+      key: const ValueKey('conversation-console-questions'),
+      primary: false,
+      physics: const ClampingScrollPhysics(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final asked in questions) ...[
+            Text(
+              '? ${asked.question}',
+              style: question,
+              strutStyle: grid.strut,
+            ),
+            for (final one in asked.options)
+              Text.rich(
+                TextSpan(
+                  text: '  · ${one.label}',
+                  children: [
+                    if (one.description case final description?)
+                      TextSpan(text: ' — $description', style: quiet),
+                  ],
+                ),
+                style: option,
+                strutStyle: grid.strut,
+              ),
+          ],
+        ],
+      ),
+    ),
+  );
 }

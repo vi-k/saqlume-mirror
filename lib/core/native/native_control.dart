@@ -255,6 +255,7 @@ final class NativeControl {
       'viewSource': view.source,
       'viewTodo': view.todo,
       'viewWorldTab': view.worldTab,
+      'viewChangesTab': view.changesTab,
       'viewPanels': view.panels,
       'viewTools': view.tools,
       'viewAgentVersions': view.agentVersions,
@@ -387,6 +388,22 @@ final class NativeControl {
     if (linux case final host?) return host.menu.setWorld(available);
     try {
       await _channel.invokeMethod<void>('setWorldMenu', {
+        'available': available,
+      });
+    } on MissingPluginException {
+      // Dropped, as above.
+    }
+  }
+
+  /// Whether «View → Panels → Changes» (⌃⌘C) is available: while the centre
+  /// shows the changes of a task or a session, as the tab's button is there.
+  /// Told on a change only, the first time at start.
+  ///
+  /// A host older than the item has nothing to make available.
+  Future<void> setChangesMenu({required bool available}) async {
+    if (linux case final host?) return host.menu.setChanges(available);
+    try {
+      await _channel.invokeMethod<void>('setChangesMenu', {
         'available': available,
       });
     } on MissingPluginException {
@@ -1256,6 +1273,7 @@ class ViewMenuLabels {
     required this.source,
     required this.todo,
     required this.worldTab,
+    required this.changesTab,
     required this.panels,
     required this.tools,
     required this.agentVersions,
@@ -1283,6 +1301,7 @@ class ViewMenuLabels {
   final String source;
   final String todo;
   final String worldTab;
+  final String changesTab;
 
   /// The app menu's «Settings…», the item ⌘, stands on.
   final String preferences;
@@ -1318,7 +1337,7 @@ class ViewMenuLabels {
   final String revealInFinder;
 
   /// The item whose submenu holds the right panel's tabs, [explorer],
-  /// [health], [source], [todo] and [worldTab].
+  /// [health], [source], [todo], [worldTab] and [changesTab].
   final String panels;
 
   /// The «Tools» menu the host puts after «View», and its item that runs

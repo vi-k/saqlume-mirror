@@ -311,28 +311,47 @@ struct StableHookManager: @unchecked Sendable {
         return true
     }
 
-    private func prepareStableArtifact() throws {
-        let before = try identity()
-        guard try prewarm(bridgeURL) == 0 else { throw StableHookError.prewarmFailed }
-        guard try identity() == before else { throw StableHookError.identityChanged }
+    /// Runs the bridge at [url] once, so that Gatekeeper's word on a fresh
+    /// file, a second or more, is not waited for by an agent's hook. The word
+    /// is on the file, not its name: a bridge warmed under another name is
+    /// warm at its own once renamed.
+    private func prepareStableArtifact(at url: URL) throws {
+        let before = try identity(at: url)
+        guard try prewarm(url) == 0 else { throw StableHookError.prewarmFailed }
+        guard try identity(at: url) == before else { throw StableHookError.identityChanged }
     }
 
     /// Installs `vendor`'s hooks at this build's bridge, republishing the
     /// bridge first when the one there is not it.
     ///
+    /// A swap never takes a hook off, nor the bridge away: the new one is
+    /// copied and warmed under a name of its own and renamed over the old
+    /// one, whose path the hooks name. An agent that asks meanwhile runs the
+    /// old bridge or the new, and there is no moment with neither. Until task
+    /// 481 every installed vendor's hooks were off from before the warming
+    /// till after it, and a picker asked then never came to the window: its
+    /// hook runs once. The new bridge goes in before the configurations are
+    /// brought to this build, and each is written only where it differs: a
+    /// new bridge answers the lines an older build wrote, and an old one
+    /// need not answer this build's.
+    ///
+    /// A bridge that does not warm is never published, and nothing has been
+    /// changed by then. A configuration that fails its write after the swap
+    /// puts the old bridge back, by a rename as well, so that the next mend
+    /// finds it stale and tries again; the hooks that stood go on standing.
+    ///
     /// `statusLine` is what the call does to Claude Code's status line when
     /// `vendor` is Claude: `.wrap` for the owner's press, `.repathOurs` for
-    /// the helper's mend. A swap takes every installed vendor's hooks off
-    /// and puts them back, and none of that touches the line: the swap and
-    /// its rollback write the hooks `.untouched`, and the line is written
-    /// once, after the swap has committed — Claude's by `statusLine` when it
-    /// is the vendor pressed, `.repathOurs` when it only stood beside it. A
-    /// swap that fails therefore leaves the line exactly as it was, and a
-    /// line that fails its own write fails alone, as an atomic write: the
-    /// bridge and the hooks are in by then, the line as it was.
+    /// the helper's mend. The swap and its rollback write the hooks
+    /// `.untouched`, and the line is written once, after the swap has
+    /// committed — Claude's by `statusLine` when it is the vendor pressed,
+    /// `.repathOurs` when it only stood beside it. A swap that fails
+    /// therefore leaves the line exactly as it was, and a line that fails its
+    /// own write fails alone, as an atomic write: the bridge and the hooks
+    /// are in by then, the line as it was.
     private func activate(vendor: AgentVendor, statusLine: StatusLineOnInstall) throws {
         guard sourceURL != bridgeURL else {
-            try prepareStableArtifact()
+            try prepareStableArtifact(at: bridgeURL)
             try editor.install(vendor: vendor, bridgeURL: bridgeURL, statusLine: statusLine)
             return
         }
@@ -344,116 +363,80 @@ struct StableHookManager: @unchecked Sendable {
                   try identity(at: bridgeURL) == finalIdentity else {
                 throw StableHookError.identityChanged
             }
-            try prepareStableArtifact()
+            try prepareStableArtifact(at: bridgeURL)
             try editor.install(vendor: vendor, bridgeURL: bridgeURL, statusLine: statusLine)
             return
         }
 
+        let oldIdentity = try optionalIdentity(at: bridgeURL)
         let stagedURL = try stageSource(sourceIdentity: sourceIdentity)
         defer { _ = unlink(stagedURL.path) }
-        let oldIdentity = try optionalIdentity(at: bridgeURL)
+        try prepareStableArtifact(at: stagedURL)
+        let stagedIdentity = try identity(at: stagedURL)
         let installed = try editor.installedVendors(bridgeURL: bridgeURL)
         let enabled = installed.union([vendor])
-        let claudesLine: StatusLineOnInstall = vendor == .claude ? statusLine : .repathOurs
-        var disabled: [AgentVendor] = []
-        do {
-            for installedVendor in Self.ordered(installed) {
-                try editor.remove(vendor: installedVendor, bridgeURL: bridgeURL, statusLine: .untouched)
-                disabled.append(installedVendor)
-            }
-        } catch {
-            let originalError = error
-            guard restoreConfiguration(Set(disabled)) else {
-                throw StableHookError.rollbackFailed
-            }
-            throw originalError
-        }
-
-        guard let oldIdentity else {
-            var publishedIdentity: FileIdentity?
-            do {
-                guard renamex_np(stagedURL.path, bridgeURL.path, UInt32(RENAME_EXCL)) == 0 else {
-                    throw StableHookError.copyFailed
-                }
-                publishedIdentity = try identity(at: bridgeURL)
-                try prepareStableArtifact()
-                try enableConfiguration(enabled)
-            } catch {
-                let originalError = error
-                for installedVendor in Self.ordered(enabled) {
-                    try? editor.remove(vendor: installedVendor, bridgeURL: bridgeURL, statusLine: .untouched)
-                }
-                let removedNew = publishedIdentity == nil
-                    ? (try? optionalIdentity(at: bridgeURL)) == nil
-                    : unlinkIfOwned(bridgeURL, identity: publishedIdentity)
-                let configRestored = restoreConfiguration(installed)
-                guard removedNew, configRestored else {
-                    throw StableHookError.rollbackFailed
-                }
-                throw originalError
-            }
-            try settleStatusLine(of: enabled, claudesLine)
-            return
-        }
 
         let backupURL = bridgeURL.deletingLastPathComponent().appendingPathComponent(
             ".\(bridgeURL.lastPathComponent).rollback-\(UUID().uuidString)"
         )
-        // A throw from inside a guard condition leaves through the function, not
-        // through the else branch, so the hooks removed above would stay removed.
-        guard (try? identity(at: bridgeURL)) == oldIdentity,
-              Libc.rename(bridgeURL.path, backupURL.path) == 0 else {
-            guard restoreConfiguration(Set(disabled)) else {
-                throw StableHookError.rollbackFailed
-            }
-            throw StableHookError.identityChanged
-        }
-        var publishedIdentity: FileIdentity?
+        defer { _ = unlink(backupURL.path) }
+        try publish(stagedURL, over: oldIdentity, keeping: backupURL)
         do {
-            guard renamex_np(stagedURL.path, bridgeURL.path, UInt32(RENAME_EXCL)) == 0 else {
-                throw StableHookError.copyFailed
+            guard try identity(at: bridgeURL) == stagedIdentity else { throw StableHookError.identityChanged }
+            for enabledVendor in Self.ordered(enabled) {
+                try editor.install(vendor: enabledVendor, bridgeURL: bridgeURL, statusLine: .untouched)
             }
-            publishedIdentity = try identity(at: bridgeURL)
-            try prepareStableArtifact()
-            try enableConfiguration(enabled)
-            guard unlink(backupURL.path) == 0 else { throw StableHookError.copyFailed }
         } catch {
             let originalError = error
-            for installedVendor in Self.ordered(enabled) {
-                try? editor.remove(vendor: installedVendor, bridgeURL: bridgeURL, statusLine: .untouched)
+            var restored = true
+            // The vendor pressed had no hooks before the press.
+            for added in Self.ordered(enabled.subtracting(installed)) {
+                do {
+                    try editor.remove(vendor: added, bridgeURL: bridgeURL, statusLine: .untouched)
+                } catch {
+                    // Its own file is what refused the write: nothing of ours
+                    // went into it.
+                    restored = restored && (try? editor.installedVendors(bridgeURL: bridgeURL).contains(added)) == false
+                }
             }
-            let removedNew = unlinkIfOwned(bridgeURL, identity: publishedIdentity)
-            let restoredOld = Libc.rename(backupURL.path, bridgeURL.path) == 0
-                && (try? identity(at: bridgeURL)) == oldIdentity
-            let configRestored = removedNew && restoredOld && restoreConfiguration(installed)
-            guard removedNew, restoredOld, configRestored else {
+            guard putBack(backupURL, oldIdentity, insteadOf: stagedIdentity), restored else {
                 throw StableHookError.rollbackFailed
             }
             throw originalError
         }
-        try settleStatusLine(of: enabled, claudesLine)
+        try settleStatusLine(of: enabled, vendor == .claude ? statusLine : .repathOurs)
     }
 
-    /// The hooks put back after a swap, the status line left alone: it is
-    /// written once the swap has committed (`settleStatusLine`).
-    private func enableConfiguration(_ vendors: Set<AgentVendor>) throws {
-        for installedVendor in Self.ordered(vendors) {
-            try editor.install(vendor: installedVendor, bridgeURL: bridgeURL, statusLine: .untouched)
-        }
-    }
-
-    /// The hooks put back by a rollback, the status line left exactly as the
-    /// swap found it.
-    private func restoreConfiguration(_ vendors: Set<AgentVendor>) -> Bool {
-        var restored = true
-        for vendor in Self.ordered(vendors) {
-            do {
-                try editor.install(vendor: vendor, bridgeURL: bridgeURL, statusLine: .untouched)
-            } catch {
-                restored = false
+    /// Puts [stagedURL] at the bridge's path in one rename, the bridge of
+    /// [oldIdentity] kept under [backupURL] as a second name of its file; at
+    /// a path that had none, only while it still has none.
+    private func publish(_ stagedURL: URL, over oldIdentity: FileIdentity?, keeping backupURL: URL) throws {
+        guard let oldIdentity else {
+            guard renamex_np(stagedURL.path, bridgeURL.path, UInt32(RENAME_EXCL)) == 0 else {
+                throw StableHookError.copyFailed
             }
+            return
         }
-        return restored
+        guard link(bridgeURL.path, backupURL.path) == 0 else {
+            throw errno == ENOENT ? StableHookError.identityChanged : StableHookError.copyFailed
+        }
+        guard (try? identity(at: backupURL)) == oldIdentity,
+              (try? identity(at: bridgeURL)) == oldIdentity else {
+            throw StableHookError.identityChanged
+        }
+        guard Libc.rename(stagedURL.path, bridgeURL.path) == 0 else { throw StableHookError.copyFailed }
+    }
+
+    /// The bridge as it was before the swap: the old file back over the new
+    /// one in one rename, or none where there was none. A bridge someone else
+    /// put there meanwhile is not ours to take: false.
+    private func putBack(
+        _ backupURL: URL, _ oldIdentity: FileIdentity?, insteadOf published: FileIdentity
+    ) -> Bool {
+        guard oldIdentity != nil else { return unlinkIfOwned(bridgeURL, identity: published) }
+        guard (try? identity(at: bridgeURL)) == published,
+              Libc.rename(backupURL.path, bridgeURL.path) == 0 else { return false }
+        return (try? identity(at: bridgeURL)) == oldIdentity
     }
 
     /// Claude Code's status line, once a swap has committed and Claude's
@@ -576,10 +559,6 @@ struct StableHookManager: @unchecked Sendable {
 
     private static func ordered(_ vendors: Set<AgentVendor>) -> [AgentVendor] {
         AgentVendor.installationOrder.filter(vendors.contains)
-    }
-
-    private func identity() throws -> FileIdentity {
-        try identity(at: bridgeURL)
     }
 
     /// Gatekeeper evaluates a fresh inode on first execution, which takes seconds,

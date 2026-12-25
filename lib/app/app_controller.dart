@@ -3506,9 +3506,84 @@ final class AppController extends ChangeNotifier {
     ),
   );
 
+  /// Borrows the note that the phone [device], given from the queue, is the
+  /// session's [sessionId] of [vendor] (`claude`, `codex`) now, for the
+  /// window to type into its console: `grant_notice_take` (task 468). The
+  /// helper keeps it aside till [grantNoticeDone] or [grantNoticeReturn]
+  /// names it, answering `lent` meanwhile, and puts it back into the box
+  /// itself after two minutes. [process] is the session's, of its row (task
+  /// 179). Refusals reach the caller as [HelperProtocolException].
+  Future<({TrackerNote? note, bool lent})> grantNoticeTake(
+    String device, {
+    required String vendor,
+    required String sessionId,
+    TrackerProcess? process,
+  }) async {
+    final answer = await _client.request<Map<String, Object?>>(
+      type: 'grant_notice_take',
+      payload: {
+        'device': device,
+        'vendor': vendor,
+        'session_id': sessionId,
+        'process': ?process?.toJson(),
+      },
+    );
+    return (
+      note: switch (answer['notice']) {
+        {'id': final String id, 'text': final String text}
+            when id.isNotEmpty && text.isNotEmpty =>
+          (id: id, text: text),
+        _ => null,
+      },
+      lent: answer['lent'] == true,
+    );
+  }
+
+  /// Tells the helper the note [id] lent by [grantNoticeTake] went with
+  /// Enter: `grant_notice_done`. It lets it go. Refusals reach the caller as
+  /// [HelperProtocolException].
+  Future<void> grantNoticeDone(String id) =>
+      _client.request<Map<String, Object?>>(
+        type: 'grant_notice_done',
+        payload: {'id': id},
+      );
+
+  /// Tells the helper the window ends the session [sessionId] of [vendor]
+  /// for good: `leave_device_queues`. Its places in the queues for phones
+  /// go, and the phones given to it that it has not taken: asleep, it would
+  /// keep them (task 480). A helper that does not answer keeps them; the
+  /// session is woken for one then, as any asleep.
+  Future<void> leaveDeviceQueues({
+    required String vendor,
+    required String sessionId,
+    TrackerProcess? process,
+  }) async {
+    try {
+      await _client.request<Map<String, Object?>>(
+        type: 'leave_device_queues',
+        payload: {
+          'vendor': vendor,
+          'session_id': sessionId,
+          'process': ?process?.toJson(),
+        },
+      );
+    } on Object {
+      // As said.
+    }
+  }
+
+  /// Gives the note [id] lent by [grantNoticeTake] back into the session's
+  /// box, as it was: `grant_notice_return`. Refusals reach the caller as
+  /// [HelperProtocolException].
+  Future<void> grantNoticeReturn(String id) =>
+      _client.request<Map<String, Object?>>(
+        type: 'grant_notice_return',
+        payload: {'id': id},
+      );
+
   /// The note about the phone [device] that the helper left for the session
-  /// [sessionId] of [vendor] (`claude`, `codex`) — the phone it queued for is
-  /// its now, or the owner took it or wants it back — taken out of the
+  /// [sessionId] of [vendor] (`claude`, `codex`) — the owner took the phone
+  /// it held or wants it back — taken out of the
   /// session's box for the window to type into its console, so that it does
   /// not come twice. Nothing when no such note is in the box any more (the
   /// session's own call took it, or the lease moved on), or the helper did
@@ -6320,6 +6395,7 @@ final class AppController extends ChangeNotifier {
               source: words.tabSourceControl,
               todo: words.tabTodo,
               worldTab: words.tabWorld,
+              changesTab: words.tabChanges,
               panels: words.viewPanels,
               tools: words.menuTools,
               agentVersions: words.menuAgentVersions,

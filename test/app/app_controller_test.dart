@@ -783,49 +783,162 @@ void main() {
     },
   );
 
-  /// The window types a phone handed from the line into a session at rest,
-  /// and the helper takes the same note out of its box (task 45).
-  test('the grant note is asked of the helper and put back', () async {
-    helper.reply('take_lease_notice', {
+  /// The window borrows the note of a phone given from the queue, to type
+  /// it into the session's console, and says whether it went (task 468).
+  test('the note of a grant is borrowed, let go and given back', () async {
+    helper.reply('grant_notice_take', {
       'device': 'sim-1',
-      'notice': 'Saqlume: the phone sim-1 you waited for is yours',
+      'notice': {'id': 'n1', 'text': 'Saqlume: it is yours'},
     });
     final controller = await connected();
     final before = helper.requests.length;
+    final asked = controller.grantNoticeTake;
 
     expect(
-      await controller.takeLeaseNotice(
+      await asked(
+        'sim-1',
+        vendor: 'claude',
+        sessionId: 'conv-b',
+        process: const TrackerProcess(pid: 7, startTime: 5),
+      ),
+      (note: (id: 'n1', text: 'Saqlume: it is yours'), lent: false),
+    );
+    helper.reply('grant_notice_take', {'device': 'sim-1', 'lent': true});
+    expect(await asked('sim-1', vendor: 'codex', sessionId: 'thread-c'), (
+      note: null,
+      lent: true,
+    ));
+    helper.reply('grant_notice_take', {'device': 'sim-1'});
+    expect(await asked('sim-1', vendor: 'codex', sessionId: 'thread-c'), (
+      note: null,
+      lent: false,
+    ));
+    await controller.grantNoticeDone('n1');
+    await controller.grantNoticeReturn('n2');
+
+    final sent = [
+      for (final request in helper.requests.sublist(before))
+        if (request.type.startsWith('grant_notice_'))
+          (request.type, request.payload),
+    ];
+    expect(sent.map((each) => each.$1), [
+      'grant_notice_take',
+      'grant_notice_take',
+      'grant_notice_take',
+      'grant_notice_done',
+      'grant_notice_return',
+    ]);
+    expect(sent.first.$2, {
+      'device': 'sim-1',
+      'vendor': 'claude',
+      'session_id': 'conv-b',
+      'process': {'pid': 7, 'start_time': 5},
+    });
+    expect(sent[1].$2, {
+      'device': 'sim-1',
+      'vendor': 'codex',
+      'session_id': 'thread-c',
+    });
+    expect(sent[3].$2, {'id': 'n1'});
+    expect(sent[4].$2, {'id': 'n2'});
+  });
+
+  /// A session the window ends for good leaves the queues for phones (task
+  /// 480); a helper that refuses is not waited on.
+  test('a session over is taken out of the queues', () async {
+    helper.reply('leave_device_queues', <String, Object?>{});
+    final controller = await connected();
+    final before = helper.requests.length;
+    await controller.leaveDeviceQueues(
+      vendor: 'claude',
+      sessionId: 'conv-b',
+      process: const TrackerProcess(pid: 7, startTime: 5),
+    );
+    helper.refuse(
+      'leave_device_queues',
+      code: 'unknown_type',
+      message: 'No such request.',
+    );
+    await controller.leaveDeviceQueues(vendor: 'codex', sessionId: 'thread-c');
+    expect(
+      [
+        for (final request in helper.requests.sublist(before))
+          if (request.type == 'leave_device_queues') request.payload,
+      ],
+      [
+        {
+          'vendor': 'claude',
+          'session_id': 'conv-b',
+          'process': {'pid': 7, 'start_time': 5},
+        },
+        {'vendor': 'codex', 'session_id': 'thread-c'},
+      ],
+    );
+  });
+
+  test('a refused note of a grant reaches the caller', () async {
+    helper.refuse(
+      'grant_notice_take',
+      code: 'owner_only',
+      message: 'Only the owner may do this.',
+    );
+    final controller = await connected();
+    await expectLater(
+      controller.grantNoticeTake(
         'sim-1',
         vendor: 'claude',
         sessionId: 'conv-b',
       ),
-      'Saqlume: the phone sim-1 you waited for is yours',
+      throwsA(isA<HelperProtocolException>()),
     );
-    helper.reply('take_lease_notice', {'device': 'sim-1'});
-    expect(
-      await controller.takeLeaseNotice(
-        'sim-1',
-        vendor: 'codex',
-        sessionId: 'thread-c',
-        back: 'Saqlume: the phone sim-1 you waited for is yours',
-      ),
-      isNull,
-    );
-
-    final sent = [
-      for (final request in helper.requests.sublist(before))
-        if (request.type == 'take_lease_notice') request.payload,
-    ];
-    expect(sent, [
-      {'device': 'sim-1', 'vendor': 'claude', 'session_id': 'conv-b'},
-      {
-        'device': 'sim-1',
-        'vendor': 'codex',
-        'session_id': 'thread-c',
-        'back': 'Saqlume: the phone sim-1 you waited for is yours',
-      },
-    ]);
   });
+
+  /// The panel types the owner's word about a phone into the session's
+  /// console, and the helper takes the same note out of its box (task 48).
+  test(
+    "the note of the owner's word is asked of the helper and put back",
+    () async {
+      helper.reply('take_lease_notice', {
+        'device': 'sim-1',
+        'notice': 'Saqlume: the owner took the phone sim-1',
+      });
+      final controller = await connected();
+      final before = helper.requests.length;
+
+      expect(
+        await controller.takeLeaseNotice(
+          'sim-1',
+          vendor: 'claude',
+          sessionId: 'conv-b',
+        ),
+        'Saqlume: the owner took the phone sim-1',
+      );
+      helper.reply('take_lease_notice', {'device': 'sim-1'});
+      expect(
+        await controller.takeLeaseNotice(
+          'sim-1',
+          vendor: 'codex',
+          sessionId: 'thread-c',
+          back: 'Saqlume: the owner took the phone sim-1',
+        ),
+        isNull,
+      );
+
+      final sent = [
+        for (final request in helper.requests.sublist(before))
+          if (request.type == 'take_lease_notice') request.payload,
+      ];
+      expect(sent, [
+        {'device': 'sim-1', 'vendor': 'claude', 'session_id': 'conv-b'},
+        {
+          'device': 'sim-1',
+          'vendor': 'codex',
+          'session_id': 'thread-c',
+          'back': 'Saqlume: the owner took the phone sim-1',
+        },
+      ]);
+    },
+  );
 
   /// The window borrows a sleeping holder's notes from the helper's box to
   /// type them into the console it woke, says which went, and gives back
@@ -896,7 +1009,7 @@ void main() {
     );
   });
 
-  test('a refused grant note leaves nothing to type', () async {
+  test('a refused note leaves nothing to type', () async {
     helper.refuse(
       'take_lease_notice',
       code: 'owner_only',

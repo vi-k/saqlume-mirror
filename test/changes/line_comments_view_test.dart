@@ -14,14 +14,13 @@ import 'package:saqlume/changes/line_place.dart';
 import 'package:saqlume/changes/picture_view.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_book.dart';
-import 'package:saqlume/changes/task_changes_view.dart';
-import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/dashboard/dashboard_theme.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 
 import '../markdown/md_grid_helpers.dart';
+import '../support/changes_beside.dart';
 import '../support/task_changes_fakes.dart';
 
 final class _Kept implements LineDraftStore {
@@ -91,21 +90,10 @@ void main() {
           theme: dashboardLightTheme,
           localizationsDelegates: localizationDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: TaskChangesView(
+          home: ChangesBeside(
             book: book,
             comments: comments,
-            links: ConsoleLinks(
-              opener: const _NoOpener(),
-              home: '/Users/ann',
-              hostNames: const {},
-              note: (_) {},
-              beep: () {},
-            ),
-            stageName: (stage) => stage,
             onSpot: (_) {},
-            side: ValueNotifier(320),
-            onSide: (_) {},
-            onSideEnd: () {},
             pictureView: ValueNotifier(PictureView.diff),
             onPictureView: (_) {},
           ),
@@ -909,12 +897,17 @@ void main() {
       expect(tracker.packs, isEmpty);
     });
 
-    testWidgets('a narrow tab has the same list', (tester) async {
+    testWidgets("the list ends at the panel's edge and lies over the file", (
+      tester,
+    ) async {
       written();
-      await show(tester, size: const Size(420, 400));
+      await show(tester, size: const Size(820, 400));
       await press(tester, open);
       expect(tester.takeException(), isNull);
-      expect(tester.getRect(list).width, 404);
+      final shown = tester.getRect(list);
+      expect(shown.width, 520);
+      expect(shown.right, tester.getRect(open).right);
+      expect(shown.left, lessThan(500), reason: 'the panel begins there');
       await press(tester, now);
       expect(tracker.packs, hasLength(1));
     });
@@ -987,6 +980,23 @@ void main() {
     expect(comments.field!.place!.now!.from, greaterThan(24));
   });
 
+  testWidgets('a press in the list loses no words of an open field', (
+    tester,
+  ) async {
+    await show(tester);
+    await withMouse(tester);
+    await point(tester, 3);
+    await tester.tap(plus, kind: PointerDeviceKind.mouse);
+    await settle(tester);
+    await tester.enterText(field, 'Half');
+    await tester.tap(
+      find.byKey(const ValueKey('changes-part-whole')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await settle(tester);
+    expect(find.text('Half'), findsOneWidget);
+  });
+
   testWidgets('no whole line is left empty under a comment', (tester) async {
     tracker.send(_on(3));
     await show(tester);
@@ -994,16 +1004,6 @@ void main() {
     final line = middle(tester, 6).dy - middle(tester, 5).dy;
     // The middle is said four points under the line's top.
     expect(middle(tester, 4).dy - 4 - card.bottom, lessThan(line));
-  });
-
-  testWidgets('in a narrow tab the comments are counted under the menus', (
-    tester,
-  ) async {
-    tracker.send(_on(3));
-    await show(tester, size: const Size(420, 600));
-    expect(find.text('Open 1 · not answered 1'), findsOneWidget);
-    expect(find.text('Why so?', findRichText: true), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 }
 
@@ -1023,10 +1023,3 @@ LinePlace _on(
   from: from,
   to: to,
 );
-
-final class _NoOpener implements LinkOpener {
-  const _NoOpener();
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => null;
-}

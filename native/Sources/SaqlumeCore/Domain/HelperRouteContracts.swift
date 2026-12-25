@@ -78,6 +78,10 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case seizeDeviceLease = "seize_device_lease"
     case handOverDeviceLease = "hand_over_device_lease"
     case takeLeaseNotice = "take_lease_notice"
+    case grantNoticeTake = "grant_notice_take"
+    case grantNoticeDone = "grant_notice_done"
+    case grantNoticeReturn = "grant_notice_return"
+    case leaveDeviceQueues = "leave_device_queues"
     case checkDeviceCommand = "check_device_command"
     case checkHeavyRun = "check_heavy_run"
     case askPicker = "ask_picker"
@@ -192,6 +196,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .captureScreen, .describeApp, .describeCaller, .runInApp, .describeRun, .stopRun,
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
              .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
+             .grantNoticeTake, .grantNoticeDone, .grantNoticeReturn, .leaveDeviceQueues,
              // Waits for a program's answer, up to `LimitsProbe.patience`.
              .pollLimits,
              // The picker guard's question waits for the owner, for hours
@@ -645,12 +650,27 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// phone goes to him or to the next in line.
     case handOverDeviceLease(device: String, to: HandoverTarget)
     /// The window types into a session's console a note about a phone that
-    /// the helper left in the session's box — the phone is its now, or the
-    /// owner took it or wants it back — and takes the same note out of the
+    /// the helper left in the session's box — the owner took it or wants it
+    /// back — and takes the same note out of the
     /// box so that it does not come twice; `back` puts that note back, for
     /// words the console did not take after all. Tasks 45 and 48 of the
     /// tracker.
     case takeLeaseNotice(device: String, holder: LeaseHolder, process: ProcessIdentity? = nil, back: String?)
+    /// The window borrows the note that a phone waited for is the session's,
+    /// to type it into its console: by an id of the helper's, set aside where
+    /// the hook bridge does not see it, until `grantNoticeDone` or
+    /// `grantNoticeReturn` names it, or two minutes pass and it goes back by
+    /// itself (task 468). Refused to any caller but the window.
+    case grantNoticeTake(device: String, holder: LeaseHolder, process: ProcessIdentity? = nil)
+    /// The window typed the note [id]: it goes for good. Refused to any
+    /// caller but the window.
+    case grantNoticeDone(id: String)
+    /// The window could not type the note [id]: it goes back as it was.
+    /// Refused to any caller but the window.
+    case grantNoticeReturn(id: String)
+    /// The window ended a session of Saqlume's for good: it waits for no
+    /// phone any more (task 480). Refused to any caller but the window.
+    case leaveDeviceQueues(holder: LeaseHolder, process: ProcessIdentity? = nil)
     /// The hook bridge asks whether a command that touches phones may go.
     case checkDeviceCommand(DeviceCommandCheck)
     /// The hook bridge asks whether a heavy run of a session is to go by the
@@ -1040,6 +1060,10 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .seizeDeviceLease: .seizeDeviceLease
         case .handOverDeviceLease: .handOverDeviceLease
         case .takeLeaseNotice: .takeLeaseNotice
+        case .grantNoticeTake: .grantNoticeTake
+        case .grantNoticeDone: .grantNoticeDone
+        case .grantNoticeReturn: .grantNoticeReturn
+        case .leaveDeviceQueues: .leaveDeviceQueues
         case .checkDeviceCommand: .checkDeviceCommand
         case .checkHeavyRun: .checkHeavyRun
         case .setSummary: .setSummary

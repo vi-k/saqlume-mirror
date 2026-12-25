@@ -2897,10 +2897,11 @@ void main() {
           .book;
       expect(book.of, const ChangesOfSession('claude-s1'));
       expect(book.choice, const ChangesStretches(2, 2));
-      await tester.tap(
-        find.byKey(const ValueKey('changes-task-13')),
-        kind: PointerDeviceKind.mouse,
-      );
+      // The right panel lists them on the centre's own books (task 483), and
+      // a press on a task there comes here.
+      final listed = links.changesShown!()!;
+      expect(listed.book, same(book));
+      listed.onTask(13);
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       expect(
@@ -5594,6 +5595,7 @@ void main() {
         int length, {
         Map<String, Object?>? summary,
         String state = 'idleInferred',
+        List<Map<String, Object?>>? questions,
       }) => snapshotJson(
         agents: [
           {
@@ -5602,6 +5604,7 @@ void main() {
             ...agentSessionJson(id: id, jobId: '975e0f1b', state: state),
             'conversation': {'key': 'claude:failed', 'length': length},
             'summary': ?summary,
+            'console_questions': ?questions,
           },
         ],
       );
@@ -5610,24 +5613,39 @@ void main() {
       /// written so far let go. It tells what it sends the window's own
       /// book, as the window's consoles do, for History to read
       /// ([sentPrompts]); the case leaves it as it found it.
+      /// The consoles of the last [failing].
+      late WindowConsoles shown;
+
       Future<FakeConsolePty> failing(
         WidgetTester tester,
         String id,
         List<Map<String, Object?>> entries, {
         Map<String, Object?>? summary,
         String state = 'idleInferred',
+        List<Map<String, Object?>>? questions,
+        double? raised,
       }) async {
         helper.reply('describe_conversation', {
           'key': 'claude:failed',
           'entries': entries,
         });
         final consoles = tabConsoles(world: FakeConsoleWorld()..sent = null);
+        shown = consoles;
+        if (raised != null) {
+          consoles.bottoms.remember('975e0f1b', open: true, share: raised);
+        }
         addTearDown(() => sentPrompts.forget(sentKeyOfJob('975e0f1b')));
         final controller = await open(
           tester,
           consoles: consoles,
           window: window,
-          snapshot: said(id, entries.length, summary: summary, state: state),
+          snapshot: said(
+            id,
+            entries.length,
+            summary: summary,
+            state: state,
+            questions: questions,
+          ),
         );
         await show(tester, controller, consoles, '975e0f1b');
         final pty = consoles.world.ptys.last;
@@ -5727,6 +5745,112 @@ void main() {
         expect(find.text(words.conversationConsoleWaits), findsNothing);
         expect(pty.written, ['\x1b[200~#411 accept trial\x1b[201~', '\r']);
       });
+
+      // Task 481: the console asked while the bridge was swapped, and the
+      // Conversation said «ждёт ввода» over a question it did not name.
+      testWidgets('a picker no guard holds is read over the prompt, and gone '
+          'the moment the console has its prompt back', (tester) async {
+        final words = lookupAppLocalizations(const Locale('en'));
+        final pty = await failing(
+          tester,
+          'console-questions',
+          failed,
+          state: 'waitingPermission',
+          questions: [
+            {
+              'question': 'Which colour?',
+              'multi_select': false,
+              'options': [
+                {'label': 'Red', 'description': 'warm'},
+                {'label': 'Blue'},
+              ],
+            },
+            {
+              'question': 'Which sizes?',
+              'multi_select': false,
+              'options': [
+                {'label': 'Small'},
+              ],
+            },
+          ],
+        );
+        pty.say(claudeLimitMenu);
+        await tester.pump();
+        await _pressHistoryTab(tester);
+        await tester.pump();
+
+        expect(find.text(words.conversationConsoleAnswerThere), findsOneWidget);
+        expect(find.text(words.conversationConsoleAsks), findsNothing);
+        for (final line in [
+          '? Which colour?',
+          '  · Red — warm',
+          '  · Blue',
+          '? Which sizes?',
+          '  · Small',
+        ]) {
+          expect(find.text(line, findRichText: true), findsOneWidget);
+        }
+        await tester.pump(const Duration(milliseconds: 1100));
+
+        pty.say(claudePrompt);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text(words.conversationConsoleAnswerThere), findsNothing);
+        expect(
+          find.text('? Which colour?', findRichText: true),
+          findsNothing,
+          reason: 'answered, though the helper has not said so yet',
+        );
+        await tester.pump(const Duration(seconds: 8));
+      });
+
+      // Codex review of task 481, round 1: the list was held to a third of
+      // the window, and the bottom terminal leaves the Conversation less.
+      for (final raised in [0.5, 0.7, 0.85]) {
+        testWidgets('a long picker of the console leaves the prompt its field '
+            'over a bottom terminal at $raised', (tester) async {
+          final pty = await failing(
+            tester,
+            'console-questions-$raised',
+            failed,
+            raised: raised,
+            questions: [
+              for (var i = 1; i <= 4; i++)
+                {
+                  'question': 'Which part $i?',
+                  'multi_select': false,
+                  'options': [
+                    for (var j = 1; j <= 4; j++) {'label': 'Way $i.$j'},
+                  ],
+                },
+            ],
+          );
+          pty.say(claudeLimitMenu);
+          await tester.pump();
+          await _pressHistoryTab(tester);
+          await tester.pump();
+
+          expect(tester.takeException(), isNull);
+          final list = find.byKey(
+            const ValueKey('conversation-console-questions'),
+          );
+          final field = find.byKey(const ValueKey('conversation-prompt-field'));
+          final bottom = tester
+              .getRect(find.byKey(const ValueKey('history-over')))
+              .bottom;
+          expect(field.hitTestable(), findsOneWidget);
+          expect(tester.getRect(field).bottom, lessThanOrEqualTo(bottom));
+          expect(
+            tester.getRect(list).bottom,
+            lessThanOrEqualTo(tester.getRect(field).top),
+          );
+          await tester.pump(const Duration(seconds: 8));
+          final conductor = shown.conductor;
+          await conductor
+              .existingBottomOf(conductor.shown!)!
+              .release(quitting: true);
+        });
+      }
 
       testWidgets('the strip offers «★ continue» and «try again», and a click '
           "sends one, History's and the strip's spent by it at once", (

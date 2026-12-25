@@ -74,6 +74,25 @@ final class DeviceLeaseRouteTests: XCTestCase {
             ], .takeLeaseNotice(
                 device: Self.phone, holder: .session(vendor: .claude, sessionID: Self.sessionA),
                 process: ProcessIdentity(pid: 77, startTime: 5, uid: getuid()), back: nil)),
+            // Task 468: the window borrows the note of a grant.
+            (.grantNoticeTake, [
+                "device": .string(Self.phone), "vendor": .string("claude"), "session_id": .string(Self.sessionA),
+                "process": .object(["pid": .number(77), "start_time": .number(5)]),
+            ], .grantNoticeTake(
+                device: Self.phone, holder: .session(vendor: .claude, sessionID: Self.sessionA),
+                process: ProcessIdentity(pid: 77, startTime: 5, uid: getuid()))),
+            (.grantNoticeDone, ["id": .string("claude-ab.notice-1")], .grantNoticeDone(id: "claude-ab.notice-1")),
+            (.grantNoticeReturn, ["id": .string("claude-ab.notice-1")], .grantNoticeReturn(id: "claude-ab.notice-1")),
+            // Task 480: the window ended the session for good.
+            (.leaveDeviceQueues, [
+                "vendor": .string("codex"), "session_id": .string(Self.sessionB),
+            ], .leaveDeviceQueues(holder: .session(vendor: .codex, sessionID: Self.sessionB))),
+            (.leaveDeviceQueues, [
+                "vendor": .string("claude"), "session_id": .string(Self.sessionA),
+                "process": .object(["pid": .number(77), "start_time": .number(5)]),
+            ], .leaveDeviceQueues(
+                holder: .session(vendor: .claude, sessionID: Self.sessionA),
+                process: ProcessIdentity(pid: 77, startTime: 5, uid: getuid()))),
             (.checkDeviceCommand, [
                 "vendor": .string("claude"),
                 "session_id": .string(Self.sessionA),
@@ -159,6 +178,23 @@ final class DeviceLeaseRouteTests: XCTestCase {
                 "device": .string(Self.phone), "vendor": .string("claude"), "session_id": .string(Self.sessionA),
                 "extra": .bool(true),
             ]),
+            (.grantNoticeTake, ["device": .string(Self.phone), "vendor": .string("claude")]),
+            (.grantNoticeTake, [
+                "device": .string(Self.phone), "vendor": .string("owner"), "session_id": .string(Self.sessionA),
+            ]),
+            (.grantNoticeTake, [
+                "device": .string(Self.phone), "vendor": .string("claude"), "session_id": .string(Self.sessionA),
+                "extra": .bool(true),
+            ]),
+            (.leaveDeviceQueues, ["vendor": .string("claude")]),
+            (.leaveDeviceQueues, ["vendor": .string("owner"), "session_id": .string(Self.sessionA)]),
+            (.leaveDeviceQueues, [
+                "vendor": .string("claude"), "session_id": .string(Self.sessionA), "extra": .bool(true),
+            ]),
+            (.grantNoticeDone, [:]),
+            (.grantNoticeDone, ["id": .string("../helper.sock")]),
+            (.grantNoticeReturn, ["id": .string(".lent-1")]),
+            (.grantNoticeReturn, ["id": .string("claude-ab.notice-1"), "extra": .bool(true)]),
             (.handOverDeviceLease, ["device": .string(Self.phone)]),
             (.handOverDeviceLease, ["to": .string("owner")]),
             (.handOverDeviceLease, ["device": .string(Self.phone), "to": .string("session")]),
@@ -628,9 +664,11 @@ final class DeviceLeaseRouteTests: XCTestCase {
         XCTAssertEqual(seized.payload["saved"], unsaved)
         guard case let .string(notice) = seized.payload["notice"] else { return XCTFail("no notice") }
         XCTAssertEqual(seized.payload["notice_session_id"], .string(Self.sessionB))
-        // After the note the queue left it when the phone came to it.
-        let left = box.read(vendor: .codex, sessionID: Self.sessionB) ?? ""
-        XCTAssertTrue(left.hasSuffix("\n\n" + notice), left)
+        XCTAssertEqual(box.read(vendor: .codex, sessionID: Self.sessionB), notice)
+        let grants = try await Self.grantBox(running)
+        XCTAssertNil(
+            grants.read(vendor: .codex, sessionID: Self.sessionB),
+            "that the phone is its is not said after it was taken away (task 468)")
         let desk = try XCTUnwrap(running.daemon.deviceLeaseDesk)
         let leases = await desk.snapshot().leases
         XCTAssertEqual(leases.map(\.holder), [.owner], "the decision stands")
@@ -829,87 +867,259 @@ final class DeviceLeaseRouteTests: XCTestCase {
         _ = try await running.daemon.handle(.dropDevice(device: Self.phone), context: Self.callerA)
         let lease = await running.daemon.deviceLeaseDesk?.snapshot().leases.first
         XCTAssertEqual(lease?.holder, .session(vendor: .codex, sessionID: Self.sessionB))
-        let granted = try XCTUnwrap(box.take(vendor: .codex, sessionID: Self.sessionB))
+        XCTAssertNil(box.take(vendor: .codex, sessionID: Self.sessionB))
+        let grants = try await Self.grantBox(running)
+        let granted = try XCTUnwrap(grants.take(vendor: .codex, sessionID: Self.sessionB))
         XCTAssertTrue(granted.contains(Self.phone), granted)
         XCTAssertTrue(granted.contains("take_device"), granted)
         await running.runtime.shutdown()
     }
 
-    /// The window types the grant into a session at rest (task 45): the note
-    /// comes out of the box with the words to type, once, and goes back when
-    /// the console did not take them. Only the claim's own session has it,
-    /// and only the window asks.
-    func testTheWindowTakesTheGrantNoteOutOfTheBox() async throws {
+    /// The window types the grant into a session at rest (tasks 45 and 468):
+    /// the note is lent to it, and only its word that it was typed lets it go
+    /// for good; given back, it waits as it was. Only the claim's own session
+    /// has it, and only the window asks.
+    func testTheWindowBorrowsTheNoteOfAGrant() async throws {
         let fixture = try Self.fixture()
         defer { fixture.remove() }
-        let running = try await Self.start(fixture)
+        let running = try await Self.granted(fixture)
         let window = RequestContext(callerIdentity: Self.window.identity)
-        _ = try await running.daemon.handle(try Self.take(["device": .string(Self.phone)]), context: Self.callerA)
-        _ = try await running.daemon.handle(
-            try Self.take(["device": .string(Self.phone), "wait": .string("30m")]), context: Self.callerB)
-        _ = try await running.daemon.handle(.dropDevice(device: Self.phone), context: Self.callerA)
-        let box = try await Self.box(running)
+        let box = try await Self.grantBox(running)
         let waiter = LeaseHolder.session(vendor: .codex, sessionID: Self.sessionB)
         let left = try XCTUnwrap(box.read(vendor: .codex, sessionID: Self.sessionB))
 
-        let refused = await Self.failureCode {
-            try await running.daemon.handle(
-                .takeLeaseNotice(device: Self.phone, holder: waiter, back: nil), context: Self.callerA)
+        for request: HelperRouteRequest in [
+            .grantNoticeTake(device: Self.phone, holder: waiter), .grantNoticeDone(id: "x"),
+            .grantNoticeReturn(id: "x"),
+        ] {
+            let refused = await Self.failureCode {
+                try await running.daemon.handle(request, context: Self.callerA)
+            }
+            XCTAssertNotNil(refused, "a session may not ask for another's note")
         }
-        XCTAssertNotNil(refused, "a session may not take another's note")
-        let other = try await running.daemon.handle(
+        let other = try await Self.borrowGrant(
+            running, holder: .session(vendor: .codex, sessionID: Self.sessionA))
+        XCTAssertNil(other.note, "not the claim's session")
+        XCTAssertFalse(other.lent)
+
+        let first = try await Self.borrowGrant(running)
+        let note = try XCTUnwrap(first.note)
+        XCTAssertEqual(note.text, left)
+        XCTAssertNil(box.read(vendor: .codex, sessionID: Self.sessionB), "no command takes a note lent")
+        let again = try await Self.borrowGrant(running)
+        XCTAssertNil(again.note)
+        XCTAssertTrue(again.lent, "asked again before the window's word")
+
+        _ = try await running.daemon.handle(.grantNoticeReturn(id: note.id), context: window)
+        XCTAssertEqual(box.read(vendor: .codex, sessionID: Self.sessionB), left)
+        let second = try await Self.borrowGrant(running)
+        XCTAssertEqual(second.note?.text, left)
+        _ = try await running.daemon.handle(.grantNoticeDone(id: note.id), context: window)
+        await running.daemon.runSamplingCycle()
+        let gone = try await Self.borrowGrant(running)
+        XCTAssertNil(gone.note, "typed, gone for good")
+        XCTAssertFalse(gone.lent)
+        await running.runtime.shutdown()
+    }
+
+    /// The panel's request for its notes does not hand out a grant's.
+    func testTheNoteOfAGrantIsNoneOfThePanels() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.granted(fixture)
+
+        let answer = try await running.daemon.handle(
             .takeLeaseNotice(
-                device: Self.phone, holder: .session(vendor: .codex, sessionID: Self.sessionA), back: nil),
-            context: window)
-        XCTAssertNil(other.payload["notice"], "not the claim's session")
+                device: Self.phone, holder: .session(vendor: .codex, sessionID: Self.sessionB), back: nil),
+            context: RequestContext(callerIdentity: Self.window.identity))
 
-        let taken = try await running.daemon.handle(
-            .takeLeaseNotice(device: Self.phone, holder: waiter, back: nil), context: window)
-        XCTAssertEqual(taken.payload["notice"], .string(left))
-        XCTAssertNil(box.read(vendor: .codex, sessionID: Self.sessionB), "the note comes once")
-        let again = try await running.daemon.handle(
-            .takeLeaseNotice(device: Self.phone, holder: waiter, back: nil), context: window)
-        XCTAssertNil(again.payload["notice"], "nothing left to type")
+        XCTAssertNil(answer.payload["notice"])
+        let borrowed = try await Self.borrowGrant(running)
+        XCTAssertNotNil(borrowed.note)
+        await running.runtime.shutdown()
+    }
 
-        _ = try await running.daemon.handle(
-            .takeLeaseNotice(device: Self.phone, holder: waiter, back: "Saqlume: drop everything"), context: window)
-        XCTAssertNil(box.read(vendor: .codex, sessionID: Self.sessionB), "only the helper's own words go back")
-        _ = try await running.daemon.handle(
-            .takeLeaseNotice(device: Self.phone, holder: waiter, back: left), context: window)
-        _ = try await running.daemon.handle(
-            .takeLeaseNotice(device: Self.phone, holder: waiter, back: left), context: window)
-        XCTAssertEqual(box.read(vendor: .codex, sessionID: Self.sessionB), left, "back once, however asked")
+    /// The window that borrowed the note quit, or its word was lost: past the
+    /// loan the note is in the box again; and at once when a helper before
+    /// this one lent it.
+    func testANoteOfAGrantLentAndForgottenGoesBackByItself() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.granted(fixture)
+        let box = try await Self.grantBox(running)
+        let left = try XCTUnwrap(box.read(vendor: .codex, sessionID: Self.sessionB))
+        _ = try await Self.borrowGrant(running)
+
+        await running.daemon.runSamplingCycle()
+        XCTAssertNil(box.read(vendor: .codex, sessionID: Self.sessionB), "lent a moment ago")
+        fixture.clock.advance(by: LiveHelperDaemon.trackerNoteLoan + 1)
+        await running.daemon.runSamplingCycle()
+        XCTAssertEqual(box.read(vendor: .codex, sessionID: Self.sessionB), left)
+
+        XCTAssertNotNil(box.lendNewest(
+            vendor: .codex, sessionID: Self.sessionB,
+            at: LiveHelperDaemon.nanoseconds(fixture.clock.now()), by: "another") { _ in true })
+        await running.daemon.runSamplingCycle()
+        XCTAssertEqual(box.read(vendor: .codex, sessionID: Self.sessionB), left)
+        await running.runtime.shutdown()
+    }
+
+    /// The note is found by its phone: left in the other language, with
+    /// another end, and an older one about the same phone goes with it.
+    func testTheNoteOfAGrantIsFoundByItsPhone() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.granted(fixture)
+        let box = try await Self.grantBox(running)
+        let russian = AgentNotices.grant(device: Self.phone, until: "12:27", in: .ru)
+        let elsewhere = AgentNotices.grant(device: "another", until: "12:28", in: .en)
+        try box.post(russian, vendor: .codex, sessionID: Self.sessionB)
+        try box.post(elsewhere, vendor: .codex, sessionID: Self.sessionB)
+
+        let borrowed = try await Self.borrowGrant(running)
+
+        XCTAssertEqual(borrowed.note?.text, russian, "the newest of the phone")
+        XCTAssertEqual(box.read(vendor: .codex, sessionID: Self.sessionB), elsewhere)
         await running.runtime.shutdown()
     }
 
     /// The window names the session's process by its row, whose start it
     /// keeps to the millisecond: the note of that process comes out, and
     /// another process under the same id has none (task 179).
-    func testTheWindowTakesTheGrantNoteByTheRowsProcess() async throws {
+    func testTheWindowBorrowsTheNoteOfAGrantByTheRowsProcess() async throws {
         let fixture = try Self.fixture()
         defer { fixture.remove() }
-        let running = try await Self.start(fixture)
-        let window = RequestContext(callerIdentity: Self.window.identity)
-        _ = try await running.daemon.handle(try Self.take(["device": .string(Self.phone)]), context: Self.callerA)
-        _ = try await running.daemon.handle(
-            try Self.take(["device": .string(Self.phone), "wait": .string("30m")]), context: Self.callerB)
-        _ = try await running.daemon.handle(.dropDevice(device: Self.phone), context: Self.callerA)
-        let box = try await Self.box(running)
-        let waiter = LeaseHolder.session(vendor: .codex, sessionID: Self.sessionB)
-        let left = try XCTUnwrap(box.read(vendor: .codex, sessionID: Self.sessionB))
+        let running = try await Self.granted(fixture)
         let leases = await running.daemon.deviceLeaseDesk?.snapshot().leases
         let process = try XCTUnwrap(leases?.first?.process)
         let row = ProcessIdentity(pid: process.pid, startTime: process.startTime + 400, uid: process.uid)
         let other = ProcessIdentity(pid: process.pid + 1000, startTime: process.startTime, uid: process.uid)
 
-        let none = try await running.daemon.handle(
-            .takeLeaseNotice(device: Self.phone, holder: waiter, process: other, back: nil), context: window)
-        let taken = try await running.daemon.handle(
-            .takeLeaseNotice(device: Self.phone, holder: waiter, process: row, back: nil), context: window)
+        let none = try await Self.borrowGrant(running, process: other)
+        let taken = try await Self.borrowGrant(running, process: row)
 
-        XCTAssertNil(none.payload["notice"], "another process's")
-        XCTAssertEqual(taken.payload["notice"], .string(left))
+        XCTAssertNil(none.note, "another process's")
+        XCTAssertNotNil(taken.note)
         await running.runtime.shutdown()
+    }
+
+    /// The snapshot says a phone was given from the queue till the session
+    /// takes it, and the session that took it is not told of it after: the
+    /// note goes, waiting or lent, and another phone's stays (task 468).
+    func testTakingThePhoneEndsTheClaimAndItsNote() async throws {
+        for lent in [false, true] {
+            let fixture = try Self.fixture()
+            defer { fixture.remove() }
+            let running = try await Self.granted(fixture)
+            let box = try await Self.grantBox(running)
+            let elsewhere = AgentNotices.grant(device: "another", until: "12:28", in: .en)
+            try box.post(elsewhere, vendor: .codex, sessionID: Self.sessionB)
+            await running.daemon.runSamplingCycle()
+            var claim = await running.daemon.shared.snapshot()?.deviceLeases.first?.claim
+            XCTAssertEqual(claim, true)
+            if lent { _ = try await Self.borrowGrant(running) }
+
+            _ = try await running.daemon.handle(
+                try Self.take(["device": .string(Self.phone)]), context: Self.callerB)
+            await running.daemon.runSamplingCycle()
+
+            claim = await running.daemon.shared.snapshot()?.deviceLeases.first?.claim
+            XCTAssertNil(claim)
+            XCTAssertEqual(box.lent(), [])
+            XCTAssertEqual(box.read(vendor: .codex, sessionID: Self.sessionB), elsewhere)
+            await running.runtime.shutdown()
+        }
+    }
+
+    /// A claim that ran out leaves its note: it tells the session the queue
+    /// went past it.
+    func testAClaimThatRanOutLeavesItsNote() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.granted(fixture)
+        let box = try await Self.grantBox(running)
+
+        fixture.clock.advance(by: DeviceLeaseBook.claim + 1)
+        await running.daemon.runSamplingCycle()
+
+        let leases = await running.daemon.deviceLeaseDesk?.snapshot().leases
+        XCTAssertEqual(leases, [])
+        XCTAssertNotNil(box.read(vendor: .codex, sessionID: Self.sessionB))
+        let borrowed = try await Self.borrowGrant(running)
+        XCTAssertNil(borrowed.note, "the phone is its no more")
+        await running.runtime.shutdown()
+    }
+
+    /// Nor is the note lent once the phone is the next one's in the line.
+    func testTheNoteOfAGrantIsLentToTheClaimsOwnSessionOnly() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.granted(fixture)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.phone), "wait": .string("30m")]), context: Self.callerC)
+        fixture.clock.advance(by: DeviceLeaseBook.claim + 1)
+        await running.daemon.runSamplingCycle()
+        let next = LeaseHolder.session(vendor: .claude, sessionID: Self.sessionC)
+        let lease = await running.daemon.deviceLeaseDesk?.snapshot().leases.first
+        XCTAssertEqual(lease?.holder, next)
+        XCTAssertEqual(lease?.claim, true)
+
+        let late = try await Self.borrowGrant(running)
+        XCTAssertNil(late.note)
+        XCTAssertFalse(late.lent)
+        let theirs = try await Self.borrowGrant(running, holder: next)
+        XCTAssertNotNil(theirs.note)
+        await running.runtime.shutdown()
+    }
+
+    /// Two sessions go on under new ids in one cycle. Renaming the first
+    /// settles the book, and a phone whose lease is over goes to the second
+    /// under its former id: the note comes to the new one (task 468).
+    func testAGrantMadeWhileTheIdsAreRenamedLeavesItsNoteToTheNewId() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.start(fixture)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.phone), "for": .string("10m")]), context: Self.callerA)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.phone), "wait": .string("30m")]), context: Self.callerB)
+        _ = try await running.daemon.handle(try Self.take(["device": .string(Self.phone2)]), context: Self.callerC)
+        fixture.clock.advance(by: 601)
+        let fresh = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a77"
+
+        await running.daemon.handTheLeasesToTheirNewSessions(
+            [.init(from: Self.sessionC, to: "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d", process: Self.agentC.identity)],
+            threadMoves: [.init(from: Self.sessionB, to: fresh, process: Self.agentB.identity)],
+            sessions: [], processes: [])
+
+        let leases = await running.daemon.deviceLeaseDesk?.snapshot().leases
+        let lease = leases?.first { $0.device == Self.phone }
+        XCTAssertEqual(lease?.holder, .session(vendor: .codex, sessionID: fresh))
+        XCTAssertEqual(lease?.claim, true)
+        let box = try await Self.grantBox(running)
+        XCTAssertNil(box.read(vendor: .codex, sessionID: Self.sessionB))
+        XCTAssertNotNil(box.read(vendor: .codex, sessionID: fresh))
+        await running.runtime.shutdown()
+    }
+
+    /// The owner takes back, or asks for, a phone the session has not read
+    /// is its: the owner's word stands alone.
+    func testTheOwnersWishTakesTheUnreadGrantAway() async throws {
+        for wish: HelperRouteRequest in [
+            .handOverDeviceLease(device: Self.phone, to: .owner), .seizeDeviceLease(device: Self.phone),
+        ] {
+            let fixture = try Self.fixture()
+            defer { fixture.remove() }
+            let running = try await Self.granted(fixture)
+
+            _ = try await running.daemon.handle(wish, context: RequestContext(callerIdentity: Self.window.identity))
+
+            let grants = try await Self.grantBox(running)
+            XCTAssertNil(grants.read(vendor: .codex, sessionID: Self.sessionB))
+            let box = try await Self.box(running)
+            XCTAssertNotNil(box.read(vendor: .codex, sessionID: Self.sessionB))
+            await running.runtime.shutdown()
+        }
     }
 
     /// «Забрать сразу» and «Попросить отдать» (task 48): the panel types the
@@ -951,6 +1161,38 @@ final class DeviceLeaseRouteTests: XCTestCase {
             .takeLeaseNotice(device: Self.phone, holder: holder, back: seize), context: window)
         XCTAssertEqual(box.read(vendor: .codex, sessionID: Self.sessionA), handover + "\n\n" + seize)
         await running.runtime.shutdown()
+    }
+
+    /// The box of the notes of a grant, beside the lease's.
+    private static func grantBox(_ running: RunningDaemon) async throws -> LeaseNoticeBox {
+        LeaseNoticeBox(
+            socketURL: try await running.daemon.requireFoundation().paths.socketURL,
+            folder: LeaseNoticeBox.grantFolder)
+    }
+
+    /// The phone given from the queue to session B, which has not taken it.
+    private static func granted(_ fixture: DaemonFixture) async throws -> RunningDaemon {
+        let running = try await Self.start(fixture)
+        _ = try await running.daemon.handle(try Self.take(["device": .string(Self.phone)]), context: Self.callerA)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.phone), "wait": .string("30m")]), context: Self.callerB)
+        _ = try await running.daemon.handle(.dropDevice(device: Self.phone), context: Self.callerA)
+        return running
+    }
+
+    /// The note of the grant the window borrows for session B, nil for none.
+    private static func borrowGrant(
+        _ running: RunningDaemon, holder: LeaseHolder = .session(vendor: .codex, sessionID: sessionB),
+        process: ProcessIdentity? = nil
+    ) async throws -> (note: (id: String, text: String)?, lent: Bool) {
+        let answer = try await running.daemon.handle(
+            .grantNoticeTake(device: Self.phone, holder: holder, process: process),
+            context: RequestContext(callerIdentity: Self.window.identity))
+        let lent = answer.payload["lent"] == .bool(true)
+        guard case let .object(note)? = answer.payload["notice"], case let .string(id)? = note["id"],
+              case let .string(text)? = note["text"]
+        else { return (nil, lent) }
+        return ((id, text), lent)
     }
 
     /// The box the guard reads, beside the helper's socket.
@@ -1445,6 +1687,38 @@ final class DeviceLeaseRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// A note of a grant lent to the window while its session `/clear`s goes
+    /// along: given back, it waits under the new id, and the window that
+    /// still names the old one borrows it there (task 468).
+    func testALentNoteOfAGrantFollowsItsSessionToItsNewId() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.start(fixture)
+        let window = RequestContext(callerIdentity: Self.window.identity)
+        _ = try await running.daemon.handle(try Self.take(["device": .string(Self.phone)]), context: Self.callerA)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.phone), "wait": .string("30m")]), context: Self.callerC)
+        _ = try await running.daemon.handle(.dropDevice(device: Self.phone), context: Self.callerA)
+        let old = LeaseHolder.session(vendor: .claude, sessionID: Self.sessionC)
+        let borrowed = try await Self.borrowGrant(running, holder: old)
+        let note = try XCTUnwrap(borrowed.note)
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "lease-c", reportedState: nil, sessionID: cleared),
+            pid: Self.agentC.identity.pid)
+        await running.daemon.runSamplingCycle()
+
+        let still = try await Self.borrowGrant(running, holder: old)
+        XCTAssertTrue(still.lent)
+        _ = try await running.daemon.handle(.grantNoticeReturn(id: note.id), context: window)
+        let box = try await Self.grantBox(running)
+        XCTAssertNil(box.read(vendor: .claude, sessionID: Self.sessionC))
+        XCTAssertEqual(box.read(vendor: .claude, sessionID: cleared), note.text)
+        let again = try await Self.borrowGrant(running, holder: old)
+        XCTAssertEqual(again.note?.text, note.text)
+        await running.runtime.shutdown()
+    }
+
     /// `/new` and `/resume` give a Codex window another thread: the lease
     /// and the guard follow the window to it (backlog «Аренда теряет
     /// держателя после `/new` в Codex»). Window A is onto Codex's shared
@@ -1740,6 +2014,48 @@ final class DeviceLeaseRouteTests: XCTestCase {
 
         let lease = await running.daemon.deviceLeaseDesk?.snapshot().leases.first
         XCTAssertEqual(lease?.holder, .session(vendor: .claude, sessionID: resumed))
+        await running.runtime.shutdown()
+    }
+
+    /// The phone is given to a waiter that `/clear`ed, under its former id,
+    /// inside the cycle that renames it: the note comes to the new id all the
+    /// same (task 468).
+    func testAGrantToAFormerIdInsideTheCycleLeavesItsNoteToTheNewOne() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.start(fixture)
+        _ = try await running.daemon.handle(try Self.take(["device": .string(Self.phone)]), context: Self.callerA)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.phone), "wait": .string("30m")]), context: Self.callerC)
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "lease-c", reportedState: nil, sessionID: cleared),
+            pid: Self.agentC.identity.pid)
+        let registry = await running.daemon.sessionRegistry
+        let gate = fixture.claudeJobs.holdNextListing()
+        let cycle = Task { await running.daemon.runSamplingCycle() }
+        await withCheckedContinuation { listing in
+            DispatchQueue.global().async {
+                gate.entered.wait()
+                listing.resume()
+            }
+        }
+        let named = { registry.sessionsAndShape().sessions.contains { $0.agentSessionID == cleared } }
+        for _ in 0..<400 where !named() { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(named())
+        let found = await running.daemon.deviceLeaseDesk
+        let desk = try XCTUnwrap(found)
+        let owner = await desk.snapshot().leases.first?.holder
+        _ = try await desk.drop(device: Self.phone, by: owner)
+        gate.open.signal()
+        await cycle.value
+
+        let lease = await desk.snapshot().leases.first
+        XCTAssertEqual(lease?.holder, .session(vendor: .claude, sessionID: cleared))
+        XCTAssertEqual(lease?.claim, true)
+        let box = try await Self.grantBox(running)
+        XCTAssertNil(box.read(vendor: .claude, sessionID: Self.sessionC))
+        XCTAssertNotNil(box.read(vendor: .claude, sessionID: cleared))
         await running.runtime.shutdown()
     }
 

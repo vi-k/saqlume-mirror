@@ -11,14 +11,13 @@ import 'package:saqlume/changes/picture_place.dart';
 import 'package:saqlume/changes/picture_view.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_book.dart';
-import 'package:saqlume/changes/task_changes_view.dart';
-import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/dashboard/dashboard_theme.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 
 import '../markdown/md_grid_helpers.dart';
+import '../support/changes_beside.dart';
 import '../support/golden_clock.dart';
 import '../support/task_changes_fakes.dart';
 
@@ -26,8 +25,7 @@ void main() {
   late FakeChanges helper;
   late List<ChangesSpot> spots;
   late TaskChangesBook book;
-  late ValueNotifier<double> sideWidth;
-  late int sideEnds;
+  late ValueNotifier<bool> listed;
   late ValueNotifier<PictureView> pictureView;
   final grid = find.byType(MdGridView);
   Finder key(String name) => find.byKey(ValueKey('changes-$name'));
@@ -35,8 +33,7 @@ void main() {
   setUp(() {
     helper = FakeChanges();
     spots = [];
-    sideWidth = ValueNotifier(320);
-    sideEnds = 0;
+    listed = ValueNotifier(true);
     pictureView = ValueNotifier(PictureView.diff);
   });
 
@@ -63,20 +60,11 @@ void main() {
               : dashboardLightTheme,
           localizationsDelegates: localizationDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: TaskChangesView(
+          home: ChangesBeside(
             book: book,
-            links: ConsoleLinks(
-              opener: const _NoOpener(),
-              home: '/Users/ann',
-              hostNames: const {},
-              note: (_) {},
-              beep: () {},
-            ),
             stageName: (stage) => stage == 'trial' ? 'Trial' : stage,
             onSpot: spots.add,
-            side: sideWidth,
-            onSide: (width) => sideWidth.value = width,
-            onSideEnd: () => sideEnds++,
+            listed: listed,
             pictureView: pictureView,
             onPictureView: (view) => pictureView.value = view,
           ),
@@ -123,16 +111,17 @@ void main() {
     expect(said(tester, 'part-6'), startsWith('After the comments · '));
   });
 
-  for (final (name, size) in const [
-    ('wide', Size(1000, 600)),
-    ('folded', Size(500, 600)),
+  for (final (name, beside) in const [
+    ('beside the list', true),
+    ('with the panel folded', false),
   ]) {
     testWidgets('what the helper knew is shown with a mark that the answer is '
         'on its way, which moves nothing as it goes: $name', (tester) async {
       helper
         ..kept = summaryJson()
         ..working = Completer();
-      await show(tester, size: size);
+      listed.value = beside;
+      await show(tester);
       await tester.pump();
       expect(key('awaiting'), findsOneWidget);
       expect(find.byType(MdGridView), findsOneWidget);
@@ -160,8 +149,7 @@ void main() {
     ];
     await show(tester);
     await press(tester, 'part-2');
-    expect(said(tester, 'path'), isEmpty);
-    expect(tester.widget<Text>(key('path')).data, 'lib/a.dart');
+    expect(said(tester, 'path'), 'a.dart  lib');
     expect(mdGridDrawn(tester, grid), ['text of old', 'text of new']);
     await press(tester, 'file-lib/c.dart');
     expect(mdGridDrawn(tester, grid), ['text of gone']);
@@ -188,46 +176,22 @@ void main() {
     );
     await press(tester, 'file-task:design.md');
     expect(over('A'), findsOneWidget);
-    final added = tester.widget<Text>(key('path')).style!.color;
+    Color? named() => tester
+        .widget<Text>(
+          find.descendant(of: key('path'), matching: find.byType(Text)),
+        )
+        .textSpan!
+        .getSpanForPosition(const TextPosition(offset: 0))!
+        .style!
+        .color;
+    final added = named();
     expect(
       added,
       tester.widget<Text>(key('sign-task:design.md').first).style!.color,
     );
     await press(tester, 'file-lib/a.dart');
     expect(over('M'), findsOneWidget);
-    expect(tester.widget<Text>(key('path')).style!.color, isNot(added));
-  });
-
-  testWidgets('the edge of the list of files is dragged, and leaves the file '
-      'its room', (tester) async {
-    await show(tester);
-    double side() => tester.getSize(key('side')).width;
-    Future<void> drag(double by) async {
-      await tester.dragFrom(
-        tester.getCenter(key('divider')),
-        Offset(by, 0),
-        kind: PointerDeviceKind.mouse,
-      );
-      await tester.pump();
-    }
-
-    expect(side(), 320);
-    await drag(100);
-    expect(side(), 420);
-    expect(sideEnds, 1);
-    await drag(-150);
-    expect(side(), 270);
-    await drag(900);
-    expect(side(), 640);
-    expect(sideWidth.value, 640);
-
-    // Narrower, the tab gives way; as wide as before, the side is back.
-    tester.view.physicalSize = const Size(800, 600);
-    await tester.pump();
-    expect(side(), 440);
-    tester.view.physicalSize = const Size(1000, 600);
-    await tester.pump();
-    expect(side(), 640);
+    expect(named(), isNot(added));
   });
 
   group('a picture', () {
@@ -317,7 +281,7 @@ void main() {
     testWidgets('one over the other in a narrow place', (tester) async {
       final bytes = (await tester.runAsync(() => png(40, 20)))!;
       pictureView.value = PictureView.side;
-      await open(tester, old: bytes, now: bytes, size: const Size(440, 500));
+      await open(tester, old: bytes, now: bytes, size: const Size(760, 500));
       expect(
         tester.getTopLeft(key('picture-old')).dy,
         lessThan(tester.getTopLeft(key('picture-now')).dy),
@@ -386,17 +350,17 @@ void main() {
 
         await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
         await answered(tester);
-        expect(worded(tester, 'path'), 'c.dart');
+        expect(said(tester, 'path'), 'c.dart');
         await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
         await answered(tester);
-        expect(worded(tester, 'path'), 'b.png');
+        expect(said(tester, 'path'), 'b.png');
       });
 
       testWidgets('one that came by itself takes no keys, till it is pressed', (
         tester,
       ) async {
         await open(tester, spot: ChangesSpot.parse('?part=whole&file=b.png'));
-        expect(worded(tester, 'path'), 'b.png');
+        expect(said(tester, 'path'), 'b.png');
         final before = FocusManager.instance.primaryFocus;
         await space(tester);
         expect(worded(tester, 'picture-said'), startsWith('After · '));
@@ -424,15 +388,15 @@ void main() {
         await tester.pumpAndSettle();
       });
 
-      testWidgets('what the reader left stays where the tab folds, and is '
+      testWidgets('what the reader left stays as the panel folds, and is '
           'gone with the file', (tester) async {
         await open(tester);
         await press(tester, 'file-b.png');
         await answered(tester);
         await space(tester);
         book.stand.place = const PicturePlace(scale: 4, centre: Offset(10, 9));
-        for (final width in [600.0, 1000.0]) {
-          tester.view.physicalSize = Size(width, 600);
+        for (final beside in [false, true]) {
+          listed.value = beside;
           await tester.pump();
           await answered(tester);
           expect(worded(tester, 'picture-said'), startsWith('Before · '));
@@ -517,17 +481,6 @@ void main() {
       await tester.pump(Duration.zero);
       expect(said(tester, 'together'), 'Total of 2 stretches|no edits');
     });
-
-    testWidgets('have it in the menu of a narrow place', (tester) async {
-      await show(tester, size: const Size(500, 600));
-      await take(tester);
-      await tester.pump();
-      await tester.pump(Duration.zero);
-      expect(
-        said(tester, 'parts-menu'),
-        'Before the design review — After design review 1|2 · +12 −2',
-      );
-    });
   });
 
   testWidgets('the arrows, N and P go through the edits of all the files', (
@@ -545,7 +498,7 @@ void main() {
     await press(tester, 'next');
     expect(at(), 'edit 2 of 2');
     await press(tester, 'next');
-    expect(tester.widget<Text>(key('path')).data, 'b');
+    expect(said(tester, 'path'), 'b');
     expect(book.canStep(forward: true), isFalse);
 
     await tester.tap(grid);
@@ -553,7 +506,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
     await tester.pump();
     await tester.pump(Duration.zero);
-    expect(tester.widget<Text>(key('path')).data, 'a');
+    expect(said(tester, 'path'), 'a');
     expect(at(), 'edit 2 of 2');
     await tester.tap(grid);
     await tester.pump(const Duration(milliseconds: 500));
@@ -602,23 +555,122 @@ void main() {
     expect(mdGridDrawn(tester, grid), read);
   });
 
-  testWidgets('in a narrow place the parts and the files are two menus over '
-      'the file', (tester) async {
-    await show(tester, size: const Size(500, 600));
-    expect(key('side'), findsNothing);
-    expect(said(tester, 'parts-menu'), 'The whole task');
-    expect(said(tester, 'files-menu'), 'design.md|3');
-    await tester.tap(key('parts-menu'));
-    await tester.pumpAndSettle();
-    await press(tester, 'part-2');
-    await tester.pumpAndSettle();
-    expect(key('parts'), findsNothing);
-    expect(said(tester, 'parts-menu'), 'After design review 1');
-    await tester.tap(key('files-menu'));
-    await tester.pumpAndSettle();
-    await press(tester, 'file-lib/b.dart');
-    await tester.pumpAndSettle();
-    expect(tester.widget<Text>(key('path')).data, 'lib/b.dart');
+  group('with the panel folded', () {
+    testWidgets('the head says the part, a long name of it cut and whole in '
+        'its tooltip, and the file by its name first', (tester) async {
+      listed.value = false;
+      helper.rows['1-3'] = [
+        changedFile(
+          'lib/a/very/long/way/down/the/folders/of/it/all/deep/name.dart',
+          old: 'old',
+          now: 'new',
+        ),
+      ];
+      await show(tester, size: const Size(480, 400));
+      book.choose(const ChangesStretches(1, 2));
+      await tester.pump();
+      await tester.pump(Duration.zero);
+      const both = 'Before the design review — After design review 1';
+      expect(tester.widget<Text>(key('of-part')).data, both);
+      expect(find.byTooltip(both), findsOneWidget);
+      expect(
+        tester.getSize(key('of-part')).width,
+        lessThanOrEqualTo(480 * 0.4),
+      );
+      expect(said(tester, 'path'), startsWith('name.dart  lib/a/very'));
+      expect(
+        find.byTooltip(
+          'lib/a/very/long/way/down/the/folders/of/it/all/deep/name.dart',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      // The list beside names the part itself.
+      tester.view.physicalSize = const Size(900, 400);
+      listed.value = true;
+      await tester.pump();
+      expect(key('of-part'), findsNothing);
+    });
+
+    testWidgets(
+      'what keeps the changes from being read is said over the file',
+      (tester) async {
+        await show(tester);
+        helper.failure = const HelperProtocolException('io', 'No disk');
+        helper.moved();
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        expect(key('trouble'), findsNothing);
+        listed.value = false;
+        await tester.pump();
+        expect(said(tester, 'trouble'), 'The changes did not read: No disk');
+        expect(grid, findsOneWidget);
+      },
+    );
+
+    testWidgets('a part with no edits is named all the same', (tester) async {
+      listed.value = false;
+      helper.rows['1-null'] = [];
+      await show(tester);
+      expect(tester.widget<Text>(key('of-part')).data, 'The whole task');
+      expect(find.text('No edits here.'), findsOneWidget);
+    });
+
+    testWidgets('the list comes back where it was read, and with the file '
+        'open in sight if another is open', (tester) async {
+      helper.rows['1-null'] = [
+        for (var i = 10; i < 90; i++)
+          changedFile('f$i.dart', old: 'old', now: 'new'),
+      ];
+      await show(tester);
+      await tester.drag(key('files'), const Offset(0, -400));
+      await tester.pump();
+      ScrollPosition at() => tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: key('files'),
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .position;
+      final read = at().pixels;
+      expect(read, greaterThan(100));
+      Future<void> foldAndBack({VoidCallback? meanwhile}) async {
+        listed.value = false;
+        await tester.pump();
+        meanwhile?.call();
+        await tester.pump(Duration.zero);
+        listed.value = true;
+        await tester.pump();
+        await tester.pump();
+      }
+
+      await foldAndBack();
+      expect(at().pixels, read);
+      await foldAndBack(
+        meanwhile: () => book.open(
+          book.files!.firstWhere((file) => file.path == 'f89.dart'),
+        ),
+      );
+      expect(key('file-f89.dart').hitTestable(), findsOneWidget);
+    });
+  });
+
+  testWidgets('N goes on from a press in the list, whatever '
+      'had the keys', (tester) async {
+    helper.rows['1-null'] = [
+      changedFile('a', old: 'a1', now: 'a2'),
+      changedFile('b', old: 'b1', now: 'b2'),
+    ];
+    helper.texts['a1'] = '1\n2\n3\n4\n5\n'.codeUnits;
+    helper.texts['a2'] = '1\nx\n3\n4\ny\n'.codeUnits;
+    await show(tester);
+    await press(tester, 'file-a');
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.pump();
+    await tester.pump(Duration.zero);
+    expect(tester.widget<Text>(key('at')).data, 'edit 2 of 2');
   });
 
   group('says why there is nothing', () {
@@ -708,23 +760,16 @@ void main() {
         helper.texts['v2'] = '# Title\none\nTWO\nthree\nfour\n'.codeUnits;
         await show(
           tester,
-          size: const Size(900, 360),
+          size: const Size(1100, 360),
           brightness: brightness,
           locale: const Locale('ru'),
           spot: ChangesSpot.parse('?part=whole&file=lib%2Fpanel%2Fview.dart'),
         );
         await expectLater(
-          find.byType(TaskChangesView),
+          find.byType(ChangesBeside),
           matchesGoldenFile('../goldens/task-changes-${brightness.name}.png'),
         );
       }, tags: 'macos');
     }
   });
-}
-
-final class _NoOpener implements LinkOpener {
-  const _NoOpener();
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => null;
 }

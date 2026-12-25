@@ -11,6 +11,7 @@ import '../project/worktree_facts.dart' show findGit;
 import '../project/worktree_watch.dart' show FolderWatch;
 import '../todo/todo_book.dart' show TodoDocument;
 import '../todo/todo_text.dart' show readTodoBytes;
+import 'changes_stand.dart';
 import 'picture_place.dart';
 import 'task_changes.dart';
 
@@ -196,6 +197,13 @@ class TaskChangesBook extends ChangeNotifier {
 
   /// The file open, once its texts are read; null with none.
   ShownChange? get shown => _shown;
+
+  /// What is shown is of before: the helper works out the changes as they
+  /// are.
+  bool get isAwaiting => isKept && problem == null;
+
+  /// How the reader left the list of the changes, and their keys.
+  final list = ChangesStand();
 
   /// How the reader left the picture of [shown], if it is one: kept here, as
   /// the view of it is made anew where the tab folds.
@@ -769,6 +777,7 @@ class TaskChangesBook extends ChangeNotifier {
       leave();
     }
     _disposed = true;
+    list.dispose();
     super.dispose();
   }
 }

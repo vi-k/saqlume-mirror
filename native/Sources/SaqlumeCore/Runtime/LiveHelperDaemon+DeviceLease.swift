@@ -26,7 +26,7 @@ extension LiveHelperDaemon {
         in store: any DeviceLeaseStore, journal journalStore: any DeviceLeaseJournalStore
     ) async {
         let registry = sessionRegistry
-        let box = leaseNoticeBox
+        let box = grantNoticeBox
         let preferred = dependencies.preferredLanguages.preferredLanguages
         let language: @Sendable () -> AppLanguage.Resolved = { [shared] in
             shared.settings().language.resolved(preferring: preferred)
@@ -37,13 +37,25 @@ extension LiveHelperDaemon {
             isLive: { [shared] in Self.isLive($0, in: registry, rows: shared.snapshot()?.agents ?? []) },
             oneCaller: { Self.oneCaller($0, $1, in: registry) },
             isRunning: { registry.running($0) },
+            fate: { Self.fate(of: $0, in: registry) },
+            window: { [state = deviceLeaseState, clock = dependencies.clock] in state.window(at: clock()) },
             granted: { leases in
                 for lease in leases {
                     Self.tell(
                         lease.holder, Self.grantNotice(lease, in: language()), in: box, process: lease.process)
                 }
+            },
+            returned: { leases in
+                for lease in leases {
+                    guard case let .session(vendor, sessionID) = lease.holder else { continue }
+                    box?.forget(
+                        vendor: vendor, sessionID: sessionID, process: lease.process,
+                        running: { registry.running($0) }
+                    ) { AgentNotices.isGrant($0, of: lease.device) }
+                }
             }
         )
+        deviceLeaseState.startWatchingWindow(at: dependencies.clock())
         let journal = DeviceLeaseJournal(store: journalStore, clock: dependencies.clock)
         let changes = await desk.changes()
         let recorded = await journal.changes()
@@ -123,6 +135,12 @@ extension LiveHelperDaemon {
         // cycle between the naming and the desk may have changed, or for
         // another id of the same session that holds or waits for the phone.
         let caller = await desk.caller(holder, at: phone.key, process: process)
+        switch outcome {
+        // It knows of the phone: the note that it is its would come after,
+        // with the end the claim had (task 468).
+        case .taken, .extended, .kept: forgetGrant(of: phone.key, to: caller, process: process)
+        case .held, .queued: break
+        }
         let answer = await takeAnswer("device_take", outcome, device: phone.key, caller: caller, desk: desk)
         let hints = await takeHints(
             outcome, phone: phone, listing: listing, caller: caller, process: process, desk: desk)
@@ -165,7 +183,7 @@ extension LiveHelperDaemon {
             return Self.marked(HelperRouteResponse(type: "device_drop", payload: [
                 "result": .string("held"),
                 "device": .string(key),
-                "holder": Self.wire(namer.view(other.holder)),
+                "holder": Self.wire(namer.holding(other)),
                 "until": .string(Self.leaseMoment(other.until)),
                 "until_local": .string(Self.leaseClock(other.until)),
             ]), saved: stored)
@@ -196,7 +214,7 @@ extension LiveHelperDaemon {
             if phone.simulator { entry["kind"] = .string("simulator") }
             if let lease = held[phone.key] {
                 entry["lease"] = .object([
-                    "holder": Self.wire(namer.view(lease.holder)),
+                    "holder": Self.wire(namer.holding(lease)),
                     "until": .string(Self.leaseMoment(lease.until)),
                     "until_local": .string(Self.leaseClock(lease.until)),
                     "apps": .array(lease.apps.map(JSONValue.string)),
@@ -254,6 +272,7 @@ extension LiveHelperDaemon {
         var notice: [String: JSONValue] = [:]
         if let before, case .session = before.holder {
             let words = Self.seizeNotice(lease, in: resolvedLanguage())
+            forgetGrant(of: phone.key, to: before.holder, process: before.process)
             Self.tell(before.holder, words, in: leaseNoticeBox, process: before.process)
             notice = Self.noticeHolder(before.holder, process: before.process)
                 .merging(["notice": .string(words)]) { $1 }
@@ -290,34 +309,121 @@ extension LiveHelperDaemon {
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
         let desk = try requireDeviceLeaseDesk()
-        let key = try await leaseKey(named: device, at: desk) ?? device
-        let standing = await desk.snapshot().leases.first { $0.device == key }?.process
-        // The window names a row's process by its start to the millisecond:
-        // the session's own (task 179).
-        let process = given.map { Self.rowProcess($0, among: sessionRegistry.sessions()) } ?? standing
-        let holder = await desk.current(named, process: process)
+        let (key, holder, process) = try await noticeAddressee(device, of: named, process: given, at: desk)
         var payload: [String: JSONValue] = ["device": .string(key)]
         guard case let .session(vendor, sessionID) = holder, let box = leaseNoticeBox else {
             return HelperRouteResponse(type: "lease_notice", payload: payload)
         }
         let notices = await leaseNotices(about: key, for: holder, process: process, at: desk)
+        let registry = sessionRegistry
+        let running = { registry.running($0) }
         if let back {
             if notices.contains(back) {
-                _ = box.withdraw(back, vendor: vendor, sessionID: sessionID, process: process)
+                _ = box.withdraw(back, vendor: vendor, sessionID: sessionID, process: process, running: running)
                 _ = try? box.post(back, vendor: vendor, sessionID: sessionID, process: process)
             }
         } else if let notice = notices.first(where: {
-            box.withdraw($0, vendor: vendor, sessionID: sessionID, process: process)
+            box.withdraw($0, vendor: vendor, sessionID: sessionID, process: process, running: running)
         }) {
             payload["notice"] = .string(notice)
         }
         return HelperRouteResponse(type: "lease_notice", payload: payload)
     }
 
-    /// The notes about the phone `key` the helper leaves `holder` as the
-    /// leases stand now: the phone is its claim ([grantNotice]), it is asked
-    /// to give the phone up ([handoverNotice]), or the owner took it
-    /// ([seizeNotice]: the owner's lease now, taken when the note says).
+    /// The phone, the holder and the process a request of the window about a
+    /// note means, by the names it was told: the holder under the id it goes
+    /// by now (`DeviceLeaseDesk.current`).
+    private func noticeAddressee(
+        _ device: String, of named: LeaseHolder, process given: ProcessIdentity?, at desk: DeviceLeaseDesk
+    ) async throws -> (key: String, holder: LeaseHolder, process: ProcessIdentity?) {
+        let key = try await leaseKey(named: device, at: desk) ?? device
+        let standing = await desk.snapshot().leases.first { $0.device == key }?.process
+        // The window names a row's process by its start to the millisecond:
+        // the session's own (task 179).
+        let process = given.map { Self.rowProcess($0, among: sessionRegistry.sessions()) } ?? standing
+        return (key, await desk.current(named, process: process), process)
+    }
+
+    /// The window borrows the note that the phone `device` is the session's,
+    /// to type it into its console (task 468): `notice`, with the `id` the
+    /// window names it by when it says what became of it, and the `text`. It
+    /// is lent as the tracker's notes are (`trackerNotesTake`): an answer lost
+    /// on its way loses no words.
+    ///
+    /// `lent` instead while the note is lent already and nobody said what
+    /// became of it: the window asks again later. Neither when there is no
+    /// note: the session's own call took it, or the phone is its claim no
+    /// more.
+    func grantNoticeTake(
+        _ device: String, of named: LeaseHolder, process given: ProcessIdentity? = nil, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
+        let desk = try requireDeviceLeaseDesk()
+        let (key, holder, process) = try await noticeAddressee(device, of: named, process: given, at: desk)
+        var payload: [String: JSONValue] = ["device": .string(key)]
+        let lease = await desk.snapshot().leases.first { $0.device == key }
+        let registry = sessionRegistry
+        let theirs = lease?.process.flatMap { held in
+            process.map { held != $0 && registry.running(held) }
+        } ?? false
+        if case let .session(vendor, sessionID) = holder, let box = grantNoticeBox,
+           let lease, lease.claim, Self.same(lease.holder, holder), !theirs {
+            let picks = { AgentNotices.isGrant($0, of: key) }
+            if let note = box.lendNewest(
+                vendor: vendor, sessionID: sessionID, process: process,
+                at: Self.nanoseconds(dependencies.clock()), by: trackerState.lender,
+                running: { registry.running($0) }, where: picks) {
+                payload["notice"] = .object(["id": .string(note.id), "text": .string(note.text)])
+            } else if box.isLent(
+                vendor: vendor, sessionID: sessionID, process: process, running: { registry.running($0) },
+                where: picks) {
+                payload["lent"] = .bool(true)
+            }
+        }
+        return HelperRouteResponse(type: "grant_notice_take", payload: payload)
+    }
+
+    /// The window typed the note [id] it borrowed: it goes for good.
+    func grantNoticeDone(_ id: String, context: RequestContext) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
+        grantNoticeBox?.finish([id])
+        return HelperRouteResponse(type: "grant_notice_done", payload: [:])
+    }
+
+    /// The window could not type the note [id] it borrowed: it waits in the
+    /// box again as it was.
+    func grantNoticeReturn(_ id: String, context: RequestContext) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
+        grantNoticeBox?.giveBack([id])
+        return HelperRouteResponse(type: "grant_notice_return", payload: [:])
+    }
+
+    /// Once a cycle: the notes of a grant lent past `trackerNoteLoan`, or by
+    /// a helper before this one, go back into the box. The window that
+    /// borrowed them quit, or its word was lost.
+    func giveBackLentGrants() {
+        let now = Self.nanoseconds(dependencies.clock())
+        let lender = trackerState.lender
+        let loan = UInt64(Self.trackerNoteLoan * 1_000_000_000)
+        grantNoticeBox?.giveBackLent { $0.lender != lender || now > $0.lentAt && now - $0.lentAt > loan }
+    }
+
+    /// The note that the phone `key` is [holder]'s goes unread, lent or not:
+    /// the session took the phone and knows, or was just told of the owner's
+    /// wish, which the note would speak against.
+    private func forgetGrant(of key: String, to holder: LeaseHolder, process: ProcessIdentity?) {
+        guard case let .session(vendor, sessionID) = holder else { return }
+        let registry = sessionRegistry
+        grantNoticeBox?.forget(
+            vendor: vendor, sessionID: sessionID, process: process, running: { registry.running($0) }
+        ) { AgentNotices.isGrant($0, of: key) }
+    }
+
+    /// The notes about the phone `key` the helper leaves `holder` for the
+    /// panel to type, as the leases stand now: it is asked to give the phone
+    /// up ([handoverNotice]), or the owner took it ([seizeNotice]: the
+    /// owner's lease now, taken when the note says). That the phone is its
+    /// claim is a note of its own (`grantNoticeTake`).
     ///
     /// A lease of another process than [process] under the same id is not
     /// [holder]'s (task 179).
@@ -328,9 +434,11 @@ extension LiveHelperDaemon {
         guard let lease = leases.first(where: { $0.device == key }) else { return [] }
         let language = resolvedLanguage()
         var notices: [String] = []
-        let theirs = lease.process.flatMap { held in process.map { held != $0 } } ?? false
+        let registry = sessionRegistry
+        let theirs = lease.process.flatMap { held in
+            process.map { held != $0 && registry.running(held) }
+        } ?? false
         if Self.same(lease.holder, holder), !theirs {
-            if lease.claim { notices.append(Self.grantNotice(lease, in: language)) }
             if let handover = handovers[key] { notices.append(Self.handoverNotice(lease, handover, in: language)) }
         }
         if case .owner = lease.holder { notices.append(Self.seizeNotice(lease, in: language)) }
@@ -354,6 +462,7 @@ extension LiveHelperDaemon {
         switch outcome {
         case let .handingOver(lease, handover):
             let notice = Self.handoverNotice(lease, handover, in: resolvedLanguage())
+            forgetGrant(of: lease.device, to: lease.holder, process: lease.process)
             Self.tell(lease.holder, notice, in: leaseNoticeBox, process: lease.process)
             var payload: [String: JSONValue] = [
                 "result": .string("handing_over"),
@@ -687,9 +796,11 @@ extension LiveHelperDaemon {
             // (`granted`, outside the helper's turn): that note goes too.
             let registry = sessionRegistry
             for (vendor, move) in all {
-                leaseNoticeBox?.handOn(
-                    vendor: vendor, from: move.from, to: move.to, process: move.process,
-                    running: { registry.running($0) }, bare: bare(vendor, move))
+                for box in [leaseNoticeBox, grantNoticeBox] {
+                    box?.handOn(
+                        vendor: vendor, from: move.from, to: move.to, process: move.process,
+                        running: { registry.running($0) }, bare: bare(vendor, move))
+                }
             }
         }
         // One change a tracker for all the cycle's moves: who held its items
@@ -717,6 +828,42 @@ extension LiveHelperDaemon {
         return sessions.contains {
             $0.vendor == vendor && $0.agentSessionID == id && $0.ownProcess.map { $0 != process } ?? false
         }
+    }
+
+    /// Tells the registry who of Saqlume's sleeps this cycle and of whom it
+    /// is not known yet, and the lease desk whether the window is there to
+    /// wake them (task 480). [jobs] are Claude Code's as its files say,
+    /// [asleep] the conversations of the owner's that are unloaded.
+    func settleTheSleepers(
+        _ delta: SessionDelta, jobs: [ClaudeJob], asleep jobsAsleep: [ClaudeJob],
+        threads: [CodexThreadMemory.Unloaded], own: Set<OwnSessionKey>
+    ) async {
+        let claude = { (jobs: [ClaudeJob]) in
+            Set(jobs.filter { own.contains(.job($0.id)) }.compactMap(\.sessionID).map { Self.holderKey(.claude, $0) })
+        }
+        let codex = { (ids: [String]) in
+            Set(ids.filter { own.contains(.thread($0)) }.map { Self.holderKey(.codex, $0) })
+        }
+        let asleep = claude(jobsAsleep).union(codex(threads.map(\.id)))
+        let unsure = leaseSleeperWatch.unsure(
+            known: claude(jobs).union(codex(codexThreadMemory.threads.map(\.id))),
+            asleep: asleep,
+            live: Set(Self.liveHolders(sessions: delta.sessions, shape: delta.treeShape, rows: [])))
+        sessionRegistry.settleSleepers(asleep: asleep, unsure: unsure)
+        if await routineWindowOpen() { deviceLeaseState.sawWindow(at: dependencies.clock()) } else {
+            deviceLeaseState.missedWindow()
+        }
+    }
+
+    /// The window's word that a session is over for good: it ended one of
+    /// its own, and nothing brings it back. Its places in the queues go.
+    func leaveDeviceQueues(
+        _ holder: LeaseHolder, process: ProcessIdentity?, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
+        let process = process.map { Self.rowProcess($0, among: sessionRegistry.sessions()) }
+        try await requireDeviceLeaseDesk().leave(holder, process: process)
+        return HelperRouteResponse(type: "leave_device_queues", payload: [:])
     }
 
     /// The desk's turn in the cycle, once the registry knows this cycle's
@@ -1005,6 +1152,27 @@ extension LiveHelperDaemon {
         return rows.contains { $0.vendor == .codex && $0.threadId.map { same($0, sessionID) } == true }
     }
 
+    /// What became of a holder whose process is gone, as of the last cycle
+    /// (`LeaseFate`): its conversation goes on in another process, sleeps,
+    /// or is no more. Only Saqlume's own sleep: the window brings back no
+    /// other.
+    nonisolated static func fate(of holder: LeaseHolder, in registry: LiveStopSessionRegistry) -> LeaseFate {
+        guard case let .session(vendor, sessionID) = holder else { return .gone }
+        let (sessions, shape) = registry.sessionsAndShape()
+        if let session = tracked(vendor, sessionID, sessions: sessions, shape: shape) {
+            return .live(session.ownProcess)
+        }
+        if registry.isGoingOn(sessionID) { return .unsure }
+        let id = sessionID.lowercased()
+        if vendor == .codex, (shape.rootByThread[id] ?? shape.rowByThread[id]) != nil { return .live(nil) }
+        return registry.rest(of: holderKey(vendor, id))
+    }
+
+    /// A holder as a tracker writes it, in lower case.
+    nonisolated static func holderKey(_ vendor: AgentVendor, _ id: String) -> String {
+        "\(vendor.rawValue) \(id.lowercased())"
+    }
+
     /// Every holder `isLive` calls live but for an id a cycle under way hands
     /// on, written as a tracker writes its holder and in lower case, sorted:
     /// a session by the id its agent gave it, and for Codex a thread a window
@@ -1014,7 +1182,7 @@ extension LiveHelperDaemon {
     nonisolated static func liveHolders(
         sessions: [TrackedAgentSession], shape: ProcessTreeShape, rows: [AgentSession]
     ) -> [String] {
-        func holder(_ vendor: AgentVendor, _ id: String) -> String { "\(vendor.rawValue) \(id.lowercased())" }
+        let holder = holderKey
         var live = Set<String>()
         for session in sessions {
             if let id = session.agentSessionID { live.insert(holder(session.vendor, id)) }
@@ -1432,25 +1600,27 @@ extension LiveHelperDaemon {
     /// the row said only its UDID.
     func deviceLeaseEntries(
         _ book: DeviceLeaseDesk.Book?,
-        rows: [AgentSession]
+        rows: [AgentSession],
+        unloaded: [UnloadedSession]? = nil
     ) -> [DeviceLeaseEntry] {
         guard let book else { return [] }
-        let namer = leaseHolderNamer(rows: rows)
+        let namer = leaseHolderNamer(rows: rows, unloaded: unloaded)
         let titles = deviceLeaseState.titles
         return book.leases.map { lease in
             DeviceLeaseEntry(
                 device: lease.device,
                 title: titles[lease.device],
                 platform: lease.platform,
-                holder: namer.view(lease.holder, process: lease.process),
+                holder: namer.holding(lease, process: lease.process),
                 until: lease.until,
                 apps: lease.apps,
                 waiting: (book.queues[lease.device] ?? []).map {
-                    LeaseWaiterEntry(holder: namer.view($0.holder, process: $0.process), until: $0.until)
+                    LeaseWaiterEntry(holder: namer.waiting($0.holder, process: $0.process), until: $0.until)
                 },
                 handover: book.handovers[lease.device].map {
                     LeaseHandoverEntry(to: $0.to, until: $0.until)
-                }
+                },
+                claim: lease.claim ? true : nil
             )
         }
     }
@@ -1543,10 +1713,16 @@ extension LiveHelperDaemon {
         await publish(snapshot)
     }
 
-    nonisolated func leaseHolderNamer(rows: [AgentSession]) -> LeaseHolderNamer {
-        let (sessions, shape) = sessionRegistry.sessionsAndShape()
+    /// [unloaded] are the last snapshot's grey rows unless given.
+    nonisolated func leaseHolderNamer(
+        rows: [AgentSession], unloaded: [UnloadedSession]? = nil
+    ) -> LeaseHolderNamer {
+        let registry = sessionRegistry
+        let (sessions, shape) = registry.sessionsAndShape()
         return LeaseHolderNamer(
-            sessions: sessions, shape: shape, rows: rows, goingOn: sessionRegistry.isGoingOn)
+            sessions: sessions, shape: shape, rows: rows, goingOn: registry.isGoingOn,
+            unloaded: unloaded ?? shared.snapshot()?.unloadedSessions ?? [],
+            fate: { Self.fate(of: $0, in: registry) })
     }
 
     // MARK: - Notices
@@ -1555,6 +1731,12 @@ extension LiveHelperDaemon {
     /// the helper has its folders.
     var leaseNoticeBox: LeaseNoticeBox? {
         foundation.map { LeaseNoticeBox(boxes: $0.paths.runURL) }
+    }
+
+    /// The box of the notes that a phone waited for is the session's, beside
+    /// the lease's; nil before the helper has its folders (task 468).
+    var grantNoticeBox: LeaseNoticeBox? {
+        foundation.map { LeaseNoticeBox(boxes: $0.paths.runURL, folder: LeaseNoticeBox.grantFolder) }
     }
 
     /// The box of the reminders of a session's line «Сейчас», beside the
@@ -1610,6 +1792,7 @@ extension LiveHelperDaemon {
         let registry = sessionRegistry
         let running = { @Sendable (process: ProcessIdentity) in registry.running(process) }
         leaseNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
+        grantNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
         trackerNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
         // An event the window has not said it printed waits under the id the
         // holder had when it was told: the holder's, and it went on. Kept
@@ -1719,7 +1902,7 @@ extension LiveHelperDaemon {
             payload["until"] = .string(Self.leaseMoment(lease.until))
             payload["until_local"] = .string(Self.leaseClock(lease.until))
             payload["apps"] = .array(lease.apps.map(JSONValue.string))
-            if !Self.same(lease.holder, caller) { payload["holder"] = Self.wire(namer.view(lease.holder)) }
+            if !Self.same(lease.holder, caller) { payload["holder"] = Self.wire(namer.holding(lease)) }
             payload.merge(Self.handoverField(handover)) { $1 }
         }
         func queue(_ waiting: [LeaseWaiter]) {
@@ -1805,7 +1988,7 @@ extension LiveHelperDaemon {
                 if ours(lease.holder, process: lease.process, caller, process: process) {
                     said["yours"] = .bool(true)
                 } else {
-                    said["holder"] = Self.wire(namer.view(lease.holder))
+                    said["holder"] = Self.wire(namer.holding(lease))
                 }
                 return .object(said)
             })
@@ -1836,7 +2019,7 @@ extension LiveHelperDaemon {
 
     private static func waiterEntry(_ waiter: LeaseWaiter, namer: LeaseHolderNamer) -> JSONValue {
         .object([
-            "holder": wire(namer.view(waiter.holder)),
+            "holder": wire(namer.waiting(waiter.holder)),
             "until": .string(leaseMoment(waiter.until)),
             "until_local": .string(leaseClock(waiter.until)),
         ])
@@ -2000,6 +2183,28 @@ struct LeaseHolderNamer {
     /// whose holdings have not followed it to its new one yet
     /// (`LiveStopSessionRegistry.isGoingOn`).
     var goingOn: (String) -> Bool = { _ in false }
+    /// The rows of the conversations that sleep, and what became of a holder
+    /// no process runs: who waits asleep is named by its grey row.
+    var unloaded: [UnloadedSession] = []
+    var fate: (LeaseHolder) -> LeaseFate = { _ in .gone }
+
+    /// The holder of [lease]: one handed the phone and yet to take it waits
+    /// still (`waiting`).
+    func holding(_ lease: DeviceLease, process: ProcessIdentity? = nil) -> LeaseHolderView {
+        lease.claim ? waiting(lease.holder, process: process) : view(lease.holder, process: process)
+    }
+
+    /// One that waits for a phone, or was handed one and has not taken it: a
+    /// session asleep waits as any other does, and the window wakes it
+    /// (task 480). One that holds a phone is `view`'s, gone when it is.
+    func waiting(_ holder: LeaseHolder, process: ProcessIdentity? = nil) -> LeaseHolderView {
+        let view = view(holder, process: process)
+        guard view.live == false, [.asleep, .unsure].contains(fate(holder)) else { return view }
+        let row = LiveHelperDaemon.sleepingRow(of: holder, among: unloaded)
+        return LeaseHolderView(
+            kind: view.kind, vendor: view.vendor, name: row?.name ?? row?.forgottenName ?? view.name,
+            cwd: row?.cwd ?? view.cwd, rowId: row?.id ?? view.rowId, live: true)
+    }
 
     /// A session's row is found through its tracked session; a Codex thread
     /// no tracked session claims is still found by the thread its row shows.
@@ -2055,6 +2260,32 @@ final class DeviceLeaseState: @unchecked Sendable {
     private var recordingTail: Task<Void, Never>?
     private var toolless: Set<String> = []
     private var codexToolless = false
+    private var windowIsOpen = false
+    private var windowSeenAt = Date.distantPast
+
+    /// How long a window that is gone is waited for: a restart of it takes
+    /// that long at most, and so does its coming to a helper that started.
+    static let windowPatience: TimeInterval = 120
+
+    /// Whether the window is there to bring a sleeping session back.
+    func window(at now: Date) -> LeaseWindow {
+        lock.withLock {
+            if windowIsOpen { return .open }
+            return now.timeIntervalSince(windowSeenAt) < Self.windowPatience ? .away : .closed
+        }
+    }
+
+    /// The helper starts: the window has yet to come to it.
+    func startWatchingWindow(at now: Date) { lock.withLock { windowSeenAt = now } }
+
+    func sawWindow(at now: Date) {
+        lock.withLock {
+            windowIsOpen = true
+            windowSeenAt = now
+        }
+    }
+
+    func missedWindow() { lock.withLock { windowIsOpen = false } }
 
     var desk: DeviceLeaseDesk? { lock.withLock { heldDesk } }
 

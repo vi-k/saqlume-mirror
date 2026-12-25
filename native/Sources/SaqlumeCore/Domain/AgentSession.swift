@@ -299,6 +299,12 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// to show it and answer it; nothing otherwise.
     let picker: PendingPicker?
 
+    /// The questions of a picker the session waits on in its console alone,
+    /// none of the guards holding it (`ConsoleQuestionWatch`): for the
+    /// window to show, and the owner to answer in the console. Nothing
+    /// otherwise, and never beside [picker]. A live fact, never stored.
+    let consoleQuestions: [PickerQuestion]?
+
     /// How full the session's context is, as its status line last said
     /// (`SessionContextBook`); nothing from a session whose line has not
     /// spoken since its conversation began, and from any but Claude Code's.
@@ -390,6 +396,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         summary: SessionSummary? = nil,
         conversation: ConversationMark? = nil,
         picker: PendingPicker? = nil,
+        consoleQuestions: [PickerQuestion]? = nil,
         contextWindow: ContextWindow? = nil,
         threadId: String? = nil,
         previousThreadId: String? = nil,
@@ -444,6 +451,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         self.summary = summary
         self.conversation = conversation
         self.picker = picker
+        self.consoleQuestions = picker == nil ? consoleQuestions : nil
         self.contextWindow = contextWindow
         self.threadId = threadId
         self.previousThreadId = previousThreadId
@@ -476,23 +484,28 @@ struct AgentSession: Codable, Equatable, Sendable {
 
     /// The same session with its episode's attention changed and nothing else.
     func marked(attention: SessionAttention) -> AgentSession {
-        copy(attention: attention.rawValue, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow)
+        copy(attention: attention.rawValue, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow, consoleQuestions: consoleQuestions)
     }
 
     /// The same session, the owner's or not, and nothing else changed.
     func with(own: Bool) -> AgentSession {
-        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow)
+        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow, consoleQuestions: consoleQuestions)
     }
 
     /// The same session with what it just said about its work, and its
     /// conversation as long as it is now.
     func with(summary: SessionSummary, conversation: ConversationMark?) -> AgentSession {
-        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow)
+        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow, consoleQuestions: consoleQuestions)
+    }
+
+    /// The same session with the question in its console gone.
+    func withoutConsoleQuestions() -> AgentSession {
+        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow, consoleQuestions: nil)
     }
 
     /// The same session with the picker it waits on now, or none.
     func with(picker: PendingPicker?) -> AgentSession {
-        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow)
+        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow, consoleQuestions: consoleQuestions)
     }
 
     /// The same session with its question of permission offering the
@@ -503,13 +516,13 @@ struct AgentSession: Codable, Equatable, Sendable {
         copy(
             attention: attention, own: own, summary: summary, conversation: conversation, picker: picker,
             permissionAsk: PermissionAsk.shown(held: permissionAsk, pending: pending, askingSince: askingSince),
-            contextWindow: contextWindow
+            contextWindow: contextWindow, consoleQuestions: consoleQuestions
         )
     }
 
     /// The same session with how full its context is now.
     func with(contextWindow: ContextWindow?) -> AgentSession {
-        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow)
+        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow, consoleQuestions: consoleQuestions)
     }
 
     /// The same session with the model its hooks named (task 329), which
@@ -517,14 +530,15 @@ struct AgentSession: Codable, Equatable, Sendable {
     func with(reportedModel: String?) -> AgentSession {
         copy(
             attention: attention, own: own, summary: summary, conversation: conversation, picker: picker,
-            permissionAsk: permissionAsk, contextWindow: contextWindow, reportedModel: reportedModel
+            permissionAsk: permissionAsk, contextWindow: contextWindow, reportedModel: reportedModel,
+            consoleQuestions: consoleQuestions
         )
     }
 
     private func copy(
         attention: String?, own: Bool?, summary: SessionSummary?, conversation: ConversationMark?,
         picker: PendingPicker?, permissionAsk: PermissionAsk?, contextWindow: ContextWindow?,
-        reportedModel: String? = nil
+        reportedModel: String? = nil, consoleQuestions: [PickerQuestion]?
     ) -> AgentSession {
         AgentSession(
             id: id,
@@ -576,6 +590,7 @@ struct AgentSession: Codable, Equatable, Sendable {
             summary: summary,
             conversation: conversation,
             picker: picker,
+            consoleQuestions: consoleQuestions,
             contextWindow: contextWindow,
             threadId: threadId,
             previousThreadId: previousThreadId,

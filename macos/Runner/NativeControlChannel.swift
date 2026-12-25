@@ -373,6 +373,7 @@ final class NativeControlChannel {
     setSignStyleMenu: @escaping (SignStyle) -> Void = { _ in },
     setFolderMenu: @escaping (_ editor: Bool, _ finder: Bool) -> Void = { _, _ in },
     setWorldMenu: @escaping (_ available: Bool) -> Void = { _ in },
+    setChangesMenu: @escaping (_ available: Bool) -> Void = { _ in },
     setTrackerMenu: @escaping (_ title: String?) -> Void = { _ in },
     applyMenuBarWords: @escaping ([String: String]) -> Void = { _ in },
     windowInSight: @escaping () -> Bool = { true },
@@ -427,6 +428,7 @@ final class NativeControlChannel {
     self.setSignStyleMenu = setSignStyleMenu
     self.setFolderMenu = setFolderMenu
     self.setWorldMenu = setWorldMenu
+    self.setChangesMenu = setChangesMenu
     self.setTrackerMenu = setTrackerMenu
     self.applyMenuBarWords = applyMenuBarWords
     self.windowInSight = windowInSight
@@ -772,6 +774,8 @@ final class NativeControlChannel {
   private let setFolderMenu: (_ editor: Bool, _ finder: Bool) -> Void
   /// «View → Panels → World», in the menu while a world exists.
   private let setWorldMenu: (_ available: Bool) -> Void
+  /// «View → Panels → Changes», available while the centre shows changes.
+  private let setChangesMenu: (_ available: Bool) -> Void
   /// «Tools → Delete Tracker…» under a title naming the project the window
   /// shows, unavailable with none.
   private let setTrackerMenu: (_ title: String?) -> Void
@@ -1161,6 +1165,12 @@ final class NativeControlChannel {
       }
       setWorldMenu(available)
       result(nil)
+    case "setChangesMenu":
+      guard let available = call.arguments(named: "available") as Bool? else {
+        return result(Self.badArguments)
+      }
+      setChangesMenu(available)
+      result(nil)
     case "setTrackerMenu":
       // A title names the project; none, or none readable, leaves the item
       // unavailable.
@@ -1477,6 +1487,8 @@ final class NativeControlChannel {
         ?? ViewMenuLabels.english.todo,
       worldTab: call.arguments(named: "viewWorldTab") as String?
         ?? ViewMenuLabels.english.worldTab,
+      changesTab: call.arguments(named: "viewChangesTab") as String?
+        ?? ViewMenuLabels.english.changesTab,
       panels: call.arguments(named: "viewPanels") as String?
         ?? ViewMenuLabels.english.panels,
       tools: call.arguments(named: "viewTools") as String?

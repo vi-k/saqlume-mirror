@@ -582,6 +582,10 @@ struct DeviceLeaseEntry: Codable, Equatable, Sendable {
     var waiting: [LeaseWaiterEntry]
     /// The owner's hand-over of this lease, while one is under way.
     var handover: LeaseHandoverEntry? = nil
+    /// True while the phone was given to the session from the queue and it
+    /// has not taken it yet: it is to be told (task 468). Nothing for any
+    /// other lease, and from a helper before that task.
+    var claim: Bool? = nil
 }
 
 /// A hand-over the owner started: to whom the phone goes, and by when the
@@ -603,7 +607,8 @@ struct LeaseWaiterEntry: Codable, Equatable, Sendable {
 /// its name, its folder — found by the session id the lease was taken under.
 /// None of them is there for a session the helper no longer sees, and `live`
 /// says so: such a lease still stands until it runs out, but nobody is using
-/// the phone.
+/// the phone. One that waits for a phone asleep is live here, in its grey row
+/// (`LeaseHolderNamer.waiting`).
 struct LeaseHolderView: Codable, Equatable, Sendable {
     /// `session` or `owner`.
     let kind: String
@@ -611,7 +616,8 @@ struct LeaseHolderView: Codable, Equatable, Sendable {
     var name: String?
     /// As the snapshot writes folders: `~/…` under the home folder.
     var cwd: String?
-    /// The row of the session in this snapshot's `agents`.
+    /// The row of the session in this snapshot's `agents`, or, of one that
+    /// waits asleep, in its `unloaded_sessions`.
     var rowId: String?
     /// Absent for the owner, who is always there.
     let live: Bool?

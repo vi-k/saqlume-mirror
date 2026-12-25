@@ -2863,9 +2863,12 @@ void main() {
         session: 'claude l1',
       )..['closed'] = closed ? '2026-11-23 12:00' : null;
 
+      final finished = <String>[];
+      setUp(finished.clear);
+
       Future<TrackerBook> closing(FakeSessionInput lead) => over(
         [epic(), itemJson(2, epic: 1, status: 'review', session: 'claude l1')],
-        fakeSessions(inputs: {'claude l1': lead}),
+        fakeSessions(inputs: {'claude l1': lead}, finished: finished),
         after: [
           epic(closed: true),
           itemJson(2, epic: 1, status: 'done'),
@@ -2903,6 +2906,7 @@ void main() {
         helper.publish(snapshotJson());
         await pumpEventQueue();
         expect(lead.removed, 1);
+        expect(finished, ['claude l1'], reason: 'out of the queues (task 480)');
         expect(lead.ended, 0, reason: 'removed, not unloaded');
         expect(lead.sent, hasLength(1));
         expect(book.wrappingUp(project, 1), isFalse);
@@ -3198,6 +3202,7 @@ void main() {
           await pumpEventQueue();
           expect(lead.sent, isEmpty);
           expect(lead.ended, 1);
+          expect(finished, ['claude l1']);
           expect(lead.removed, 0, reason: 'its conversation kept');
         },
       );
@@ -3456,12 +3461,14 @@ void main() {
 
       test('End the session without words ends it at once', () async {
         final lead = FakeSessionInput(atWork: true);
+        final finished = <String>[];
         final book = await over([
           epic(),
-        ], fakeSessions(inputs: {'claude l1': lead}));
+        ], fakeSessions(inputs: {'claude l1': lead}, finished: finished));
 
         book.endSession(project, 1);
         expect(lead.ended, 1);
+        expect(finished, ['claude l1']);
 
         lead.canEnd = false;
         expect(book.canEnd(project, 1), isFalse);
@@ -5809,18 +5816,24 @@ void main() {
     test('that found nothing is removed once its turn is over', () async {
       final (_, book) = await connected();
       final session = FakeSessionInput(atWork: true);
-      book.sessions = fakeSessions(inputs: {'claude r1': session});
+      final finished = <String>[];
+      book.sessions = fakeSessions(
+        inputs: {'claude r1': session},
+        finished: finished,
+      );
 
       expect(book.endRunSession('claude r1', null, idle: true), isTrue);
       expect(session.removed, 0, reason: 'its turn goes on');
       helper.publish(snapshotJson());
       await pumpEventQueue();
       expect(session.removed, 0);
+      expect(finished, isEmpty);
 
       session.atWork = false;
       helper.publish(snapshotJson());
       await pumpEventQueue();
       expect(session.removed, 1);
+      expect(finished, ['claude r1'], reason: 'out of the queues (task 480)');
       expect(session.ended, 0, reason: 'removed, not unloaded');
       helper.publish(snapshotJson());
       await pumpEventQueue();
@@ -5867,9 +5880,15 @@ void main() {
     test('that failed is ended at once, a turn cut off', () async {
       final (_, book) = await connected();
       final session = FakeSessionInput(atWork: true);
-      book.sessions = fakeSessions(inputs: {'codex t1': session});
-      expect(book.endRunSession('codex t1', null, idle: false), isTrue);
+      final finished = <String>[];
+      book.sessions = fakeSessions(
+        inputs: {'codex t1': session},
+        finished: finished,
+      );
+      const process = TrackerProcess(pid: 7, startTime: 1);
+      expect(book.endRunSession('codex t1', process, idle: false), isTrue);
       expect(session.ended, 1);
+      expect(finished, ['codex t1 7']);
     });
 
     test('the window cannot end is the helper\'s, and one gone is '

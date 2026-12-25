@@ -359,7 +359,8 @@ final class ProtocolCodecTests: XCTestCase {
                     ),
                     until: Date(timeIntervalSince1970: 1_787_185_800)
                 ),
-            ]
+            ],
+            claim: true
         )])
         // Two installs the guard let through without a lease, newest first:
         // one with its app, one whose app the bridge did not read, by a
