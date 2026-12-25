@@ -1264,9 +1264,7 @@ extension LiveHelperDaemon {
     /// edits or deletes by its author, which its request takes up to 1 024
     /// bytes long.
     nonisolated static func trackerAuthorName(_ name: String?, vendor: AgentVendor, sessionID: String) -> String {
-        let breaks = CharacterSet.newlines.union(.controlCharacters).union(CharacterSet(charactersIn: "·"))
-        let words = (name ?? "").components(separatedBy: breaks).joined(separator: " ")
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let words = signedName(name ?? "")
         var kept = ""
         for character in words.prefix(authorNameLimit) {
             guard kept.utf8.count + character.utf8.count <= authorNameBytes else { break }
@@ -1274,6 +1272,13 @@ extension LiveHelperDaemon {
         }
         while kept.last?.isWhitespace == true { kept.removeLast() }
         return kept.isEmpty ? "\(vendor.rawValue) \(sessionID.prefix(8))" : kept
+    }
+
+    /// [name] as an entry is signed with it, before its length is cut.
+    nonisolated static func signedName(_ name: String) -> String {
+        let breaks = CharacterSet.newlines.union(.controlCharacters).union(CharacterSet(charactersIn: "·"))
+        return name.components(separatedBy: breaks).joined(separator: " ")
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// The most characters of a session's name an entry is signed with.

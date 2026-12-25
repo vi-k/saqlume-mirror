@@ -55,8 +55,12 @@ struct TrackerSessionNames {
 
     /// `saqlume#49 design` begins with `saqlume#49`, `saqlume#493` does not:
     /// [ends] says whether the character after ends the name.
+    /// Both are read as the feed signs a session, the only form its name
+    /// comes in: there `API · 2432` is `API 2432`.
     private static func begins(_ title: String, _ name: String, ends: (Character) -> Bool) -> Bool {
-        guard title.hasPrefix(name) else { return false }
+        let title = LiveHelperDaemon.signedName(title)
+        let name = LiveHelperDaemon.signedName(name)
+        guard !name.isEmpty, title.hasPrefix(name) else { return false }
         return title.dropFirst(name.count).first.map(ends) ?? true
     }
 }

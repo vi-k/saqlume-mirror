@@ -230,4 +230,20 @@ final class TrackerSessionNamingTests: XCTestCase {
             XCTAssertEqual(names.fits(title, item([:])), fits, title)
         }
     }
+
+    /// A session's name comes as the feed signs it, with no `·` and no two
+    /// spaces in a row: the name the item gives still fits it.
+    func testANameFitsAsTheFeedSignsIt() throws {
+        func signed(_ name: String) -> String {
+            LiveHelperDaemon.trackerAuthorName(name, vendor: .claude, sessionID: "9f574dea")
+        }
+        let names = try names("# Sessions {name: my  tez, field: tickets mr}")
+        let api = item(["tickets": "API · 2432"])
+        XCTAssertEqual(names.name(of: api), "API · 2432")
+        XCTAssertTrue(names.fits(signed("API · 2432"), api))
+        XCTAssertTrue(names.fits(signed("API · 2432 ревью"), api))
+        XCTAssertFalse(names.fits(signed("API · 24321"), api))
+        XCTAssertEqual(names.name(of: item([:])), "my  tez#35")
+        XCTAssertTrue(names.fits(signed("my  tez#35"), item([:])))
+    }
 }
