@@ -1529,6 +1529,44 @@ void main() {
     },
   );
 
+  // The centre tells the window its place before the rows get the file of
+  // the project come to, where «Done» may stand folded (task 521).
+  rowsTest(
+    'the project left, the words typed for its done task go to its file',
+    '- [x] a\n- [ ] b\n',
+    (tester, document) async {
+      window.showPlace('/one');
+      window.setTodoDoneOpen(true);
+      await tester.pump();
+      await editAt(tester, 0);
+      await tester.enterText(_edit, 'aye');
+
+      window.showPlace('/two');
+      await tester.pump();
+
+      expect(_edit, findsNothing);
+      expect(document.text, '- [x] aye\n- [ ] b\n');
+    },
+  );
+
+  rowsTest(
+    'the project left, the comment typed for its done task goes to its file',
+    '- [x] a\n\n  why\n- [ ] b\n',
+    (tester, document) async {
+      window.showPlace('/one');
+      window.setTodoDoneOpen(true);
+      await tester.pump();
+      await noteAt(tester, 0);
+      await tester.enterText(_noteEdit, 'mine');
+
+      window.showPlace('/two');
+      await tester.pump();
+
+      expect(_noteEdit, findsNothing);
+      expect(document.text, '- [x] a\n\n  mine\n- [ ] b\n');
+    },
+  );
+
   rowsTest(
     'a field left as it was does not touch the line',
     '- [ ]  a  \n- [ ] b\n',

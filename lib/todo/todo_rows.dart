@@ -219,6 +219,9 @@ class _TodoRowsState extends State<TodoRows> {
   /// from or last followed through ([_followEdited]).
   String? _fieldSeen;
 
+  /// The project whose «Done» was read last ([WindowLayout.blocksPlace]).
+  late String _projectSeen = widget.window.layout.blocksPlace;
+
   /// Whether the comment's field had the keys since it was opened: losing
   /// them then puts the comment in the file.
   var _noteHeld = false;
@@ -365,15 +368,20 @@ class _TodoRowsState extends State<TodoRows> {
   Timer? _removedNearEnds;
 
   /// What the rows read of the window's layout: the file's folds and sent
-  /// tasks and whether «Done» is open. The rows follow it and nothing else of
-  /// the window, which changes on every drag of a divider.
+  /// tasks, whether «Done» is open, and the project it is open in. The rows
+  /// follow it and nothing else of the window, which changes on every drag of
+  /// a divider.
   late ValueListenable<Object?> _layoutPart = _watchLayout();
 
   ValueListenable<Object?> _watchLayout() {
     final path = widget.document.path;
     return widget.window.watch(
-      (layout) =>
-          (layout.todoFolded[path], layout.todoDoneOpen, layout.todoSent[path]),
+      (layout) => (
+        layout.todoFolded[path],
+        layout.todoDoneOpen,
+        layout.todoSent[path],
+        layout.blocksPlace,
+      ),
     );
   }
 
@@ -544,9 +552,17 @@ class _TodoRowsState extends State<TodoRows> {
   /// A task moved, lines come or gone above it, is no longer the one at its
   /// line, though one of the same words came there: the words typed would
   /// go to that one.
+  ///
+  /// The one field that writes as it closes is of a done task when the centre
+  /// goes to a project whose «Done» is folded: the window tells the place
+  /// before these rows get that project's file, and nobody folded anything
+  /// over the words.
   void _followEdited() {
     _followPress();
     _followMarks();
+    final project = widget.window.layout.blocksPlace;
+    final left = project != _projectSeen;
+    _projectSeen = project;
     final seen = _fieldSeen;
     final text = widget.document.text;
     _fieldSeen = text;
@@ -556,6 +572,9 @@ class _TodoRowsState extends State<TodoRows> {
         todoLineAfter(seen, text, item.line) != item.line;
     if (_editing case final item?
         when moved(item) || _stillShown(item) == null) {
+      if (left && !moved(item)) {
+        _renameLater(widget.document, item, _words.text);
+      }
       _close();
     }
     if (_noting case final item?) {
@@ -564,6 +583,9 @@ class _TodoRowsState extends State<TodoRows> {
           moved(item) ||
           again.note != item.note ||
           again.noteFixed) {
+        if (left && again == null && !moved(item)) {
+          _noteLater(widget.document, item, _note.text);
+        }
         _closeNote();
       }
     }
