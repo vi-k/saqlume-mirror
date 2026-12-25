@@ -4,6 +4,7 @@ import 'package:flutter/painting.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../console/console_metrics.dart';
+import '../markdown/md_text.dart' show mdColumns;
 import '../panel/blocks/agent_marks.dart' show AgentMark;
 
 /// The console's grid, which every word of a tracker task's tab stands on:
@@ -135,10 +136,4 @@ double trackerHeadingSignSize(TerminalStyle style) =>
 
 /// How many of the grid's cells [text] takes on a line: two for a wide
 /// letter, as the console sets it.
-int trackerCellsOf(String text) {
-  var cells = 0;
-  for (final rune in text.runes) {
-    cells += math.max(0, unicodeV11.wcwidth(rune));
-  }
-  return cells;
-}
+int trackerCellsOf(String text) => mdColumns(text);

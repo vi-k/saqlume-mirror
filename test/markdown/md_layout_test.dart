@@ -21,6 +21,9 @@ void main() {
       'a',
       '世界',
       '😀',
+      '\u{1F469}\u{200D}\u{1F4BB}',
+      '👍🏽',
+      '\u{1F1F0}\u{1F1FF}',
       'x' * 30,
       '\r',
       'é',
@@ -515,6 +518,22 @@ void main() {
     final line = layout('ёж 😀x').line(0);
     expect(line.columns, [0, 0, 1, 2, 3, 3, 5]);
     expect(line.width, 6);
+  });
+
+  // Task 502: the parts were drawn side by side, and a line could end
+  // between them.
+  test('an emoji of joined parts is one character two cells wide', () {
+    const coder = '\u{1F469}\u{200D}\u{1F4BB}';
+    final line = layout('a${coder}b').line(0);
+    expect(line.columns, [0, 1, 1, 1, 1, 1, 3]);
+    expect(line.width, 4);
+    expect(
+      [
+        for (final line in linesOf(layout('ab$coder$coder', columns: 5)))
+          line.text,
+      ],
+      ['ab$coder', coder],
+    );
   });
 
   test('a cut answer draws what it has', () {

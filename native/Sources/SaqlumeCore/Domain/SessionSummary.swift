@@ -212,7 +212,8 @@ struct SessionSummary: Codable, Equatable, Sendable {
     /// The agent's answer with its lines as written, cut to `longestAnswer`:
     /// it is Markdown, and the field draws it as text, so an indent, the
     /// spaces in code and the two of a hard break are kept. Line ends are
-    /// `\n`, control characters but tabs go, and empty lines at the ends;
+    /// `\n`, control characters but tabs go ([isDropped]), and empty lines at
+    /// the ends;
     /// with [keepingQuestions], the marks of a picker's questions stay, as in
     /// `askText`. See `docs/records/2026-11-10-md-grid-design.md`, «Ответ
     /// в helper».
@@ -222,12 +223,12 @@ struct SessionSummary: Codable, Equatable, Sendable {
             .replacingOccurrences(of: "\r", with: "\n").unicodeScalars
         where scalar == "\n" || scalar == "\t"
             || keepingQuestions && (scalar == questionStart || scalar == questionEnd)
-            || !CharacterSet.controlCharacters.contains(scalar) {
+            || !isDropped(scalar) {
             kept.unicodeScalars.append(scalar)
         }
         var lines = kept.split(separator: "\n", omittingEmptySubsequences: false)
-        while let first = lines.first, first.allSatisfy(\.isWhitespace) { lines.removeFirst() }
-        while let last = lines.last, last.allSatisfy(\.isWhitespace) { lines.removeLast() }
+        while let first = lines.first, isBlank(first) { lines.removeFirst() }
+        while let last = lines.last, isBlank(last) { lines.removeLast() }
         guard !lines.isEmpty else { return nil }
         let whole = lines.joined(separator: "\n")
         guard whole.count > longestAnswer else { return whole }
@@ -276,8 +277,7 @@ struct SessionSummary: Codable, Equatable, Sendable {
                 if gap { line.unicodeScalars.append(" ") }
                 line.unicodeScalars.append(scalar)
                 gap = false
-            } else if CharacterSet.whitespacesAndNewlines.contains(scalar)
-                || CharacterSet.controlCharacters.contains(scalar) {
+            } else if CharacterSet.whitespacesAndNewlines.contains(scalar) || isDropped(scalar) {
                 gap = !line.isEmpty
             } else {
                 if gap { line.unicodeScalars.append(" ") }
@@ -285,7 +285,25 @@ struct SessionSummary: Codable, Equatable, Sendable {
                 gap = false
             }
         }
-        return line.isEmpty ? nil : line
+        return isBlank(line[...]) ? nil : line
+    }
+
+    /// U+200D, which joins the parts of one emoji, and U+200C, which keeps
+    /// two letters of a Persian word apart: of the characters of format
+    /// these are part of the words (task 502).
+    static func isJoiner(_ scalar: Unicode.Scalar) -> Bool { scalar == "\u{200D}" || scalar == "\u{200C}" }
+
+    /// Whether [scalar] goes from the words shown: a control character or
+    /// one of format, but the joiners. The window cleans the owner's words
+    /// alike (`sentText` in `lib/console/sent_prompts.dart`).
+    static func isDropped(_ scalar: Unicode.Scalar) -> Bool {
+        CharacterSet.controlCharacters.contains(scalar) && !isJoiner(scalar)
+    }
+
+    /// Whether [text] shows nothing: white space, and joiners with nothing
+    /// to join.
+    static func isBlank(_ text: Substring) -> Bool {
+        text.unicodeScalars.allSatisfy { $0.properties.isWhitespace || isJoiner($0) }
     }
 }
 

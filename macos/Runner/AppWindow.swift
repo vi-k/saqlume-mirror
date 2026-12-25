@@ -931,7 +931,9 @@ enum ToolTips {
 ///
 /// Find, Spelling and Grammar, Substitutions, Transformations, Speech, Paste
 /// and Match Style and Delete are gone from the nib: nothing answered them.
-/// The menu stays, as macOS may add Dictation and Emoji & Symbols to it.
+/// The menu stays, as macOS adds AutoFill, Dictation and Emoji & Symbols to
+/// it, if it is taken over after that: AppKit knows the menu by the actions
+/// this one replaces.
 ///
 /// An html page in a tab (task 394) is a `WKWebView`, not Flutter: while the
 /// focus is in one, an item of the nib goes to the page with its own action,
@@ -999,8 +1001,8 @@ final class EditMenu: NSObject, NSMenuItemValidation {
       item.action = #selector(edit(_:))
     }
     // Right after Select All, as in every Mac app, and not at the end: what
-    // macOS adds to the menu, Dictation and Emoji & Symbols, comes before it
-    // or after it by the system's version, and goes under it either way.
+    // macOS has added to the menu, Dictation and Emoji & Symbols, goes under
+    // it.
     // «После "Выбрать всё"» (the owner, 2026-11-26).
     guard find.menu == nil else { return }
     let submenu = NSMenu(title: find.title)

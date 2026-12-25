@@ -111,6 +111,13 @@ final class LoadRunLine {
         return request.requestID
     }
 
+    /// Asks the helper something it answers whatever its version, for the
+    /// answer alone: whether the lock of a token nobody has is counted. It
+    /// goes through the load desk, so a desk that hung alone is found too.
+    func askWhetherItAnswers() -> String? {
+        send("load_place_locked", ["token": .string("none")])
+    }
+
     /// Everything the helper has written so far, read without waiting. A
     /// line that is no message of the protocol is skipped. The end of the
     /// connection or an error closes the line.

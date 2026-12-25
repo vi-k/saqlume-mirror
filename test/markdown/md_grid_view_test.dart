@@ -899,6 +899,30 @@ void main() {
       expect(drawnOps(tester).rects, 2);
     });
 
+    // The review of task 502: the last part of an emoji of joined ones,
+    // found alone, was counted and lit nowhere.
+    testWidgets('a match within an emoji of joined parts lights it whole', (
+      tester,
+    ) async {
+      await show(tester, 'a\u{1F469}\u{200D}\u{1F4BB}b');
+      final render = mdGridUnder(tester, grid);
+      render
+        ..found = const [(start: 4, end: 6)]
+        ..foundShown = const (start: 4, end: 6);
+      await tester.pump();
+      expect(
+        render,
+        paints..rect(
+          rect: Rect.fromLTWH(
+            render.left + render.cellSize.width,
+            0,
+            2 * render.cellSize.width,
+            render.cellSize.height,
+          ),
+        ),
+      );
+    });
+
     // The review of task 35, round 1: the ANSI ground's run across the
     // line was drawn at its end, over the first match drawn before it.
     testWidgets('the runs of grounds keep the order of a cell\'s grounds', (

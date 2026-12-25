@@ -419,7 +419,8 @@ final class MdGlyphs {
 
   /// The text style of [glyph] in [ink]: [styleOf] it, a symbol Unicode
   /// gives both a text and an emoji form in its text form, as the console
-  /// draws it (`prefersTextPresentation`, xterm2's F5) — the answer's ⏺
+  /// draws it (`prefersTextPresentation`, xterm2's F5), unless more is
+  /// joined to it — the answer's ⏺
   /// in Apple Symbols, not Apple Color Emoji's colour square (the owner's
   /// word of 2026-11-12: «у меня в консоли другая точка»).
   TextStyle styleOfGlyph(String glyph, int ink) {
@@ -427,7 +428,8 @@ final class MdGlyphs {
     final runes = glyph.runes;
     if (runes.isEmpty) return style;
     final rest = glyph.substring(String.fromCharCode(runes.first).length);
-    if (!prefersTextPresentation(runes.first, rest.isEmpty ? null : rest)) {
+    if (rest.contains('\u200D') ||
+        !prefersTextPresentation(runes.first, rest.isEmpty ? null : rest)) {
       return style;
     }
     return style.copyWith(

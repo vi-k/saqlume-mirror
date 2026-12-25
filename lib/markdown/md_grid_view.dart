@@ -4681,8 +4681,13 @@ class RenderMdGrid extends RenderBox
           final ground = _glyphs.paint.ansiColours(MdInk.ansiOf(ink)).ground;
           if (ground != null) ansiGrounds.add(place, ground);
         }
-        if (seen && _found.isNotEmpty && line.sources[u] >= 0) {
-          final at = mdFoundAt(_found, line.sources[u]);
+        if (seen && _found.isNotEmpty) {
+          // Any part of a character found lights it: an emoji of joined
+          // ones is found by its last too.
+          int? at;
+          for (var w = u; at == null && w < v; w++) {
+            if (line.sources[w] >= 0) at = mdFoundAt(_found, line.sources[w]);
+          }
           if (at != null) {
             final shown = _found[at] == _foundShown;
             if (shown) ink |= MdInk.foundShown;

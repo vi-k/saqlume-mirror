@@ -575,8 +575,7 @@ final class DarwinClaudeJobReader: ClaudeJobReading, @unchecked Sendable {
         var line = ""
         var pendingSpace = false
         for scalar in text.unicodeScalars {
-            if CharacterSet.whitespacesAndNewlines.contains(scalar)
-                || CharacterSet.controlCharacters.contains(scalar) {
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) || SessionSummary.isDropped(scalar) {
                 pendingSpace = !line.isEmpty
                 continue
             }
@@ -585,7 +584,7 @@ final class DarwinClaudeJobReader: ClaudeJobReading, @unchecked Sendable {
             line += piece
             pendingSpace = false
         }
-        return line.isEmpty ? nil : line
+        return SessionSummary.isBlank(line[...]) ? nil : line
     }
 
     /// Whether `inFlight` says no work is out: its kinds an empty list, and

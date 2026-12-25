@@ -139,6 +139,20 @@ final class PermissionGuardTests: XCTestCase {
         XCTAssertTrue(address.asked.isEmpty, "a query the line does not show")
     }
 
+    /// The line keeps what joins an emoji and parts Persian letters (task
+    /// 502), and shows it nowhere between other letters: such a call is not
+    /// asked, for its file could be taken for another (the review of #502,
+    /// finding 2).
+    func testACallWithAJoinerItsLineDoesNotShowIsNotAsked() {
+        for joiner in ["\u{200C}", "\u{200D}"] {
+            let line = Line(option: 0)
+            XCTAssertNil(Self.guardian(line).answer(
+                vendor: .claude, input: Self.request(tool: "Read", input: ["file_path": "/etc/ho\(joiner)sts"])
+            ))
+            XCTAssertTrue(line.asked.isEmpty)
+        }
+    }
+
     /// «Да» from the window allows nothing the line hides: a key of the
     /// input outside the tool's own is shown, not answered. Bash's
     /// `dangerouslyDisableSandbox` would run the command shown out of the

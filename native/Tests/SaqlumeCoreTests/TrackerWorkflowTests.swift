@@ -119,6 +119,22 @@ final class TrackerWorkflowTests: XCTestCase {
             ["changes", "version", "verify", "build", "trial", "acceptance", "publish"])
     }
 
+    /// A section before the first cycle is nobody's: it does not act, and
+    /// its line says so (task 503). An empty one loses nothing.
+    func testASectionBeforeTheFirstCycleWarns() {
+        let workflow = parsed(
+            "First thing.\n## Демо {id: demo}\nПокажи.\n## Пустой\n## Готово {on: done}\nУбери.\n"
+                + "## Ворота {gate}\n# Task\n## A {gate}\n# Epic\n## B\n")
+        XCTAssertEqual(
+            workflow.warnings,
+            [("Демо", 2), ("Готово", 5), ("Ворота", 7)].map { name, line in
+                TrackerWorkflowIssue(
+                    line: line, message: "The section \"\(name)\" stands before the first cycle; skipped.")
+            })
+        XCTAssertEqual(workflow.firstThing, "First thing.")
+        XCTAssertEqual(workflow.cycles[.task]?.stages.map(\.id), ["a"])
+    }
+
     func testHeadingsAreFoundByTagOrByNameInEitherLanguage() {
         for heading in ["# Задача", "# Task", "# Работа {task}", "#  task  "] {
             let workflow = parsed("\(heading)\n## A {gate}\n")

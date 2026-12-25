@@ -49,6 +49,18 @@ void main() {
       expect(sentText(' \n \t'), isNull);
     });
 
+    // The helper's `testJoinersStayInAnAnswerAndInALine` and
+    // `testJoinersAloneAreNothing`: the two clean alike (task 502).
+    test('keeps what joins an emoji or parts Persian letters', () {
+      const said =
+          'готово \u{1F469}\u{200D}\u{1F4BB} '
+          '\u{1F937}\u{200D}\u{2642}\u{FE0F} می\u{200C}روم';
+      expect(sentText(said), said);
+      expect(sentText('a\u{202E}b\u{200B}c\u{FEFF}'), 'abc');
+      expect(sentText('\u{200D}\n \u{200C}\n'), isNull);
+      expect(sentText('\u{200D}\nслово\n\u{200C}'), 'слово');
+    });
+
     test('cuts a long one where the helper does, by characters', () {
       final long = '${'é' * (sentLongest - 2)}  👍🏽 tail';
       final cut = sentText(long)!;

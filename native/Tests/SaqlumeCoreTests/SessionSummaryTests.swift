@@ -33,6 +33,35 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertEqual(SessionSummary.answerText("a\u{1B}[31mb\tc\r\nd"), "a[31mb\tc\nd")
     }
 
+    /// U+200D joins the parts of an emoji and U+200C keeps the letters of a
+    /// Persian word apart: without them an emoji fell into two (task 502).
+    /// The other characters of format go, those that turn the way of the
+    /// text among them.
+    func testJoinersStayInAnAnswerAndInALine() {
+        let said = "готово \u{1F469}\u{200D}\u{1F4BB} \u{1F937}\u{200D}\u{2642}\u{FE0F} می\u{200C}روم"
+        XCTAssertEqual(SessionSummary.answerText(said), said)
+        XCTAssertEqual(SessionSummary.line(said), said)
+        XCTAssertEqual(SessionSummary.askText(said), said)
+        XCTAssertEqual(DarwinClaudeJobReader.detail(said), said)
+        XCTAssertEqual(SessionSummary.answerText("a\u{202E}b\u{200B}c\u{FEFF}"), "abc")
+        XCTAssertEqual(SessionSummary.line("a\u{202E}b"), "a b")
+    }
+
+    /// Joiners with nothing to join are no words.
+    func testJoinersAloneAreNothing() {
+        XCTAssertNil(SessionSummary.answerText("\u{200D}\n \u{200C}\n"))
+        XCTAssertNil(SessionSummary.line(" \u{200D}\u{200C} "))
+        XCTAssertNil(DarwinClaudeJobReader.detail("\u{200D}"))
+        XCTAssertEqual(SessionSummary.answerText("\u{200D}\nслово\n\u{200C}"), "слово")
+    }
+
+    /// What the window may answer for is shown whole, and a joiner is not
+    /// seen: an address with one is not answered from the window.
+    func testWhatHidesAJoinerIsNotShownWhole() {
+        XCTAssertTrue(PermissionGuard.isShownWhole("https://example.com"))
+        XCTAssertFalse(PermissionGuard.isShownWhole("https://exam\u{200D}ple.com"))
+    }
+
     func testAnAnswerIsCutPastTwentyThousand() throws {
         let long = String(repeating: "я", count: 20_001)
         let cut = try XCTUnwrap(SessionSummary.answerText(long))

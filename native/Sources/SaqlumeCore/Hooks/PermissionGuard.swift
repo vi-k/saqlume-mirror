@@ -211,14 +211,21 @@ struct PermissionGuard: Sendable {
     }
 
     /// The line the Conversation shows of [call], when it is all of the
-    /// call: not folded, nothing masked, not cut, and no key of the input
-    /// but the tool's own ([inputKeys]). Nothing else.
+    /// call: not folded, nothing masked or hidden, not cut, and no key of the
+    /// input but the tool's own ([inputKeys]). Nothing else.
     static func shownWhole(_ call: Call, home: String) -> String? {
         guard let keys = inputKeys[call.tool], Set(call.input.keys).isSubset(of: keys),
               let said = PermissionAsk.said(tool: call.tool, vendor: .claude, input: call.input, cwd: call.cwd, home: home),
-              PermissionAsk.what(tool: call.tool, vendor: .claude, input: call.input, cwd: call.cwd, home: home) == said
+              PermissionAsk.what(tool: call.tool, vendor: .claude, input: call.input, cwd: call.cwd, home: home) == said,
+              !hidesAJoiner(said)
         else { return nil }
         return said
+    }
+
+    /// Whether [text] has a character its line keeps (task 502) and does not
+    /// show: between other letters a joiner is not seen.
+    private static func hidesAJoiner(_ text: String) -> Bool {
+        text.unicodeScalars.contains(where: SessionSummary.isJoiner)
     }
 
     /// Whether [call] edits a file that gives the session powers
@@ -231,9 +238,9 @@ struct PermissionGuard: Sendable {
     }
 
     /// Whether [text] is shown as it is: one line, no secret masked, not
-    /// cut.
+    /// cut, no joiner hidden.
     static func isShownWhole(_ text: String) -> Bool {
-        PermissionAsk.cut(PermissionAsk.masked(text)) == text
+        PermissionAsk.cut(PermissionAsk.masked(text)) == text && !hidesAJoiner(text)
     }
 
     /// The answers the window may give to a question of [tool] with Claude

@@ -37,6 +37,7 @@ final class LoadRunHelperDouble: @unchecked Sendable {
     private let lock = NSLock()
     private var listener: Int32 = -1
     private var stopping = false
+    private var hung = false
     private var connections: [Int: Int32] = [:]
     private var ended: Set<Int> = []
     private var recorded: [Request] = []
@@ -79,6 +80,12 @@ final class LoadRunHelperDouble: @unchecked Sendable {
     /// How every request from now on is answered.
     func reply(_ answer: @escaping @Sendable (Request) -> Reply) {
         lock.withLock { replying = answer }
+    }
+
+    /// From now on nothing is answered, a run back on its lock let go
+    /// neither: a helper that hung with its socket open.
+    func hang() {
+        lock.withLock { hung = true }
     }
 
     var requests: [Request] { lock.withLock { recorded } }
@@ -191,10 +198,11 @@ final class LoadRunHelperDouble: @unchecked Sendable {
                 guard let request = try? ProtocolCodec.decodeRequestAllowingUnsupportedVersion(frame) else { continue }
                 let recordedRequest = Request(
                     connection: number, id: request.requestID, type: request.type, payload: request.payload)
-                let answer: @Sendable (Request) -> Reply = lock.withLock {
+                let answer: (@Sendable (Request) -> Reply)? = lock.withLock {
                     recorded.append(recordedRequest)
-                    return replying
+                    return hung ? nil : replying
                 }
+                guard let answer else { continue }
                 switch standingTake(recordedRequest) ?? answer(recordedRequest) {
                 case let .payload(payload):
                     write(.object([

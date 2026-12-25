@@ -705,20 +705,20 @@ const sentLongest = 20000;
 
 /// [text] as the helper keeps a prompt of the owner's
 /// (`SessionSummary.answerText`): its lines as written, `\r\n` and `\r`
-/// a new line, control and format characters but tabs and new lines gone,
-/// blank lines at the ends gone; past [sentLongest] characters cut, the
-/// spaces at the cut trimmed and «…» after. Null for nothing left: the
-/// helper keeps no prompt then.
+/// a new line, control and format characters but tabs, new lines and the
+/// joiners gone, blank lines at the ends gone; past [sentLongest]
+/// characters cut, the spaces at the cut trimmed and «…» after. Null for
+/// nothing left: the helper keeps no prompt then.
 String? sentText(String text) {
   final kept = text
       .replaceAll('\r\n', '\n')
       .replaceAll('\r', '\n')
       .replaceAll(_dropped, '');
   final lines = kept.split('\n');
-  while (lines.isNotEmpty && lines.first.trim().isEmpty) {
+  while (lines.isNotEmpty && _isBlank(lines.first)) {
     lines.removeAt(0);
   }
-  while (lines.isNotEmpty && lines.last.trim().isEmpty) {
+  while (lines.isNotEmpty && _isBlank(lines.last)) {
     lines.removeLast();
   }
   if (lines.isEmpty) return null;
@@ -729,5 +729,15 @@ String? sentText(String text) {
 }
 
 /// What `CharacterSet.controlCharacters` holds, control and format
-/// characters, but the tab and the new line the helper keeps.
-final _dropped = RegExp(r'[^\t\n\P{Cc}]|\p{Cf}', unicode: true);
+/// characters, but the tab and the new line the helper keeps, and the
+/// joiners: U+200D of an emoji's parts and U+200C of a Persian word
+/// (`SessionSummary.isDropped`, task 502).
+final _dropped = RegExp(
+  r'[^\t\n\P{Cc}]|(?![\u200C\u200D])\p{Cf}',
+  unicode: true,
+);
+
+final _joiners = RegExp('[\u200C\u200D]');
+
+/// Whether [line] shows nothing: `SessionSummary.isBlank`.
+bool _isBlank(String line) => line.replaceAll(_joiners, '').trim().isEmpty;

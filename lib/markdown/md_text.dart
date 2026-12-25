@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/widgets.dart' show CharacterRange;
 import 'package:xterm2/core.dart' show unicodeV11;
 
 /// What a line of a markdown file is, for its colours.
@@ -401,10 +402,55 @@ int? _emphasisEnd(String line, int from, String char, int length) {
 /// character, one for a Cyrillic or a Latin one, none for a combining mark.
 int mdColumns(String text) {
   var columns = 0;
-  for (final rune in text.runes) {
-    columns += math.max(0, unicodeV11.wcwidth(rune));
+  for (var i = 0; i < text.length;) {
+    final end = mdCharacterEnd(text, i);
+    columns += mdCharacterWidth(text, i, end);
+    i = end;
   }
   return columns;
+}
+
+/// Where the character of [text] that begins at [from] ends for the grid:
+/// its code point's end, or that of an emoji made of several — joined by
+/// U+200D, of a skin's tone, a flag's two letters — which is one character
+/// (task 502). A mark of no width is one of its own.
+int mdCharacterEnd(String text, int from) {
+  final rune = _runeAt(text, from);
+  final end = from + (rune > 0xFFFF ? 2 : 1);
+  if (rune < 0x2190 || end >= text.length) return end;
+  final next = text.codeUnitAt(end) == 0xFE0F ? end + 1 : end;
+  if (next >= text.length) return end;
+  final after = _runeAt(text, next);
+  final joined =
+      after == 0x200D ||
+      after >= 0x1F3FB && after <= 0x1F3FF ||
+      _isFlagLetter(rune) && _isFlagLetter(after);
+  if (!joined) return end;
+  final whole = CharacterRange.at(text, end);
+  return math.max(end, text.length - whole.stringAfterLength);
+}
+
+/// The cells of the character of [text] from [from] to [end], as
+/// [mdCharacterEnd] has it: two at most, however many parts it is made of.
+int mdCharacterWidth(String text, int from, int end) {
+  var width = 0;
+  for (var i = from; i < end;) {
+    final rune = _runeAt(text, i);
+    width += math.max(0, unicodeV11.wcwidth(rune));
+    i += rune > 0xFFFF ? 2 : 1;
+  }
+  return math.min(2, width);
+}
+
+bool _isFlagLetter(int rune) => rune >= 0x1F1E6 && rune <= 0x1F1FF;
+
+int _runeAt(String text, int at) {
+  final unit = text.codeUnitAt(at);
+  if (unit < 0xD800 || unit > 0xDBFF || at + 1 >= text.length) return unit;
+  final low = text.codeUnitAt(at + 1);
+  return low < 0xDC00 || low > 0xDFFF
+      ? unit
+      : 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
 }
 
 /// The width of each column of [header] and [rows] in cells: its widest
@@ -526,17 +572,17 @@ List<String> consoleWrap(String text, int columns) {
       }
       // Longer than a line: cut at its edge.
       while (restWidth > most) {
-        var cut = '';
+        var cut = 0;
         var cutWidth = 0;
-        for (final rune in rest.runes) {
-          final char = String.fromCharCode(rune);
-          final charWidth = mdColumns(char);
-          if (cutWidth + charWidth > most && cut.isNotEmpty) break;
-          cut += char;
+        while (cut < rest.length) {
+          final end = mdCharacterEnd(rest, cut);
+          final charWidth = mdCharacterWidth(rest, cut, end);
+          if (cutWidth + charWidth > most && cut > 0) break;
+          cut = end;
           cutWidth += charWidth;
         }
-        lines.add(cut);
-        rest = rest.substring(cut.length);
+        lines.add(rest.substring(0, cut));
+        rest = rest.substring(cut);
         restWidth = mdColumns(rest);
       }
       line = rest;

@@ -7,6 +7,9 @@ import Musl
 #endif
 import Foundation
 import XCTest
+#if canImport(os)
+import os
+#endif
 @testable import SaqlumeCore
 
 /// `saqlume-run` against a helper double on a real socket, with place files
@@ -259,6 +262,66 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertEqual(moment.timeIntervalSince(before), 0, accuracy: 2)
         XCTAssertNil(takes[1].payload["holding"])
         XCTAssertEqual(try environment()["SAQLUME_RUN_STATE"], "held")
+    }
+
+    /// A helper that hung with the connection open: it answered the request
+    /// and then nothing. A waiter asks it now and then, and goes without the
+    /// queue when neither it nor a new connection answers (task 498).
+    func testAWaiterWhoseHelperHungRunsWithoutTheQueue() throws {
+        let answered = OSAllocatedUnfairLock(initialState: false)
+        helper.reply { request in
+            let first = answered.withLock { said in
+                defer { said = true }
+                return !said
+            }
+            return first && request.type == "take_load_place" ? .payload(Self.queued(position: 1)) : .silence
+        }
+
+        let run = start(["--", "sh", "-c", dumpEnvironment], patience: 1, checkEvery: 0.2)
+
+        XCTAssertEqual(run.finish(), 0)
+        XCTAssertEqual(try environment()["SAQLUME_RUN_STATE"], "unqueued")
+        XCTAssertTrue(run.lines.contains { $0.contains("not queued (lost the helper)") }, "\(run.lines)")
+    }
+
+    /// An honest queue is waited in for as long as it takes: a helper that
+    /// answers is never left, an older one's refusal being an answer too.
+    func testAWaiterStaysWithAHelperThatAnswers() throws {
+        let refuses = OSAllocatedUnfairLock(initialState: false)
+        helper.reply { request in
+            if request.type == "take_load_place" { return .payload(Self.queued(position: 1)) }
+            if request.payload["token"] == .string(Self.token) { return .payload(["counted": .bool(true)]) }
+            return refuses.withLock { said in
+                defer { said.toggle() }
+                return said ? .error("unknown_request") : .payload(["counted": .bool(false)])
+            }
+        }
+
+        let run = start(["--", "sh", "-c", dumpEnvironment], checkEvery: 0.05)
+        XCTAssertTrue(helper.wait { self.helper.requests.count > 12 })
+        XCTAssertEqual(helper.requests("take_load_place").count, 1, "it asked for its place again")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: work.appendingPathComponent("environment").path))
+        helper.send(event: Self.granted(place: 1), to: 0)
+
+        XCTAssertEqual(run.finish(), 0)
+        XCTAssertEqual(try environment()["SAQLUME_RUN_STATE"], "held")
+    }
+
+    /// A paused run has only the helper to let it go on: one that hung is
+    /// left as one that went away is, and the run goes on by itself.
+    func testAPausedRunWhoseHelperHungGoesOn() throws {
+        takesAndCounts()
+        let run = start(counting, patience: 1, checkEvery: 0.2)
+        let pid = try commandPID()
+        kill(pid, SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        helper.hang()
+
+        XCTAssertTrue(helper.wait(15) { run.lines.contains { $0.contains("went on") } }, "\(run.lines)")
+        XCTAssertTrue(moves(within: 10))
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
     }
 
     /// A helper lost for good while waiting: the run goes without the queue.
@@ -1280,7 +1343,7 @@ final class LoadRunClientTests: XCTestCase {
 
     private func start(
         _ arguments: [String], environment extra: [String: String] = [:], patience: Double = 2,
-        denied: Bool = false, wakeTree: (@Sendable (pid_t) -> Bool)? = nil
+        denied: Bool = false, wakeTree: (@Sendable (pid_t) -> Bool)? = nil, checkEvery: Double? = nil
     ) -> Running {
         let options: LoadRunOptions
         do {
@@ -1289,14 +1352,16 @@ final class LoadRunClientTests: XCTestCase {
             XCTFail(error.message)
             options = LoadRunOptions(label: nil, mode: .run(command: ["true"]))
         }
-        return start(options, environment: extra, patience: patience, denied: denied, wakeTree: wakeTree)
+        return start(
+            options, environment: extra, patience: patience, denied: denied, wakeTree: wakeTree,
+            checkEvery: checkEvery)
     }
 
     /// The client on a thread of its own, every wait short.
     private func start(
         _ options: LoadRunOptions, environment extra: [String: String] = [:], patience: Double = 2,
         parentPID: @escaping @Sendable () -> pid_t = { getppid() }, denied: Bool = false,
-        wakeTree: (@Sendable (pid_t) -> Bool)? = nil
+        wakeTree: (@Sendable (pid_t) -> Bool)? = nil, checkEvery: Double? = nil
     ) -> Running {
         let running = Running()
         let socket = helper.socketPath
@@ -1320,6 +1385,7 @@ final class LoadRunClientTests: XCTestCase {
             settings.retryFor = 0.5
             settings.reconnectFor = 0.8
             settings.noteEvery = 0.2
+            if let checkEvery { settings.checkEvery = checkEvery }
             settings.ownerEvery = 0.05
             settings.parentPID = parentPID
             if let wakeTree { settings.wakeTree = wakeTree }

@@ -1438,9 +1438,7 @@ final class EditMenuTests: XCTestCase {
     let ours = edit.items.filter { $0.target is EditMenu }
     XCTAssertEqual(ours.map(\.title), Self.nibItems.map(\.0))
     XCTAssertEqual(ours.map(\.keyEquivalent), Self.nibItems.map(\.2))
-    // «Find» is the host's own, right after Select All, whatever macOS adds
-    // and when: macOS 26 adds Dictation and Emoji & Symbols before the host
-    // builds its menu, macOS 15 after (the runner, 2026-11-26).
+    // «Find» is the host's own, right after Select All, whatever macOS adds.
     let selectAll = try XCTUnwrap(edit.items.lastIndex { $0.target is EditMenu })
     XCTAssertTrue(edit.items[selectAll + 1].isSeparatorItem)
     let find = edit.items[selectAll + 2]
@@ -1454,6 +1452,32 @@ final class EditMenuTests: XCTestCase {
     for title in gone {
       XCTAssertNil(edit.items.first { $0.title == title }, title)
     }
+  }
+
+  /// macOS adds Emoji & Symbols to the menu it knows for «Edit»: by its title
+  /// in the system's language, the nib's only in English, or by an item with
+  /// AppKit's own action. Taken over before macOS looked, the menu was
+  /// neither on a Russian Mac, and the item was gone (task 523). The scheme
+  /// runs the host in Russian, or an English machine would never see it.
+  func testMacOSAddsEmojiAndSymbolsToTheAppsEditMenu() throws {
+    XCTAssertEqual(
+      Bundle.main.preferredLocalizations.first, "ru", "the scheme's test language is gone")
+    let bar = try XCTUnwrap(NSApp.mainMenu)
+    let edit = try XCTUnwrap(
+      bar.items.lazy.compactMap(\.submenu).first { menu in
+        menu.items.contains { $0.target is EditMenu }
+      })
+    // One to see: the others AppKit adds hidden, for the item's other keys.
+    let shown = edit.items.indices.filter {
+      edit.items[$0].action == #selector(NSApplication.orderFrontCharacterPalette(_:))
+        && !edit.items[$0].isHidden
+    }
+    XCTAssertEqual(shown.count, 1)
+    let find = try XCTUnwrap(
+      edit.items.firstIndex { item in
+        item.submenu?.items.contains { $0.target is EditMenu } ?? false
+      })
+    XCTAssertGreaterThan(try XCTUnwrap(shown.first), find)
   }
 }
 

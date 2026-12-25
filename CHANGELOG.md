@@ -1071,6 +1071,10 @@ and this project uses
 
 ### Fixed
 
+- **Emoji & Symbols is back in the Edit menu.** On a Mac whose language is not
+  English, macOS did not know saqlume's **Edit** menu for one and left out the
+  items it adds to every app's: **Emoji & Symbols**, **Start Dictation…** and
+  **AutoFill**.
 - **A question asked while saqlume restarts is not lost.** Updating saqlume
   took every agent's hooks away for a few seconds, and a question Claude Code
   asked then never reached the Conversation. The hooks now stand throughout.

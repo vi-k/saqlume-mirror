@@ -234,6 +234,7 @@ void main() {
         tester,
         'abc 漢字テスト def\n'
         'ghi 🙂 jkl 👍🏽 mno ⏺ pqr ★ stu\n'
+        'v \u{1F469}\u{200D}\u{1F4BB} w \u{2764}\u{200D}\u{1F525} x\n'
         'café naïve x⃝ z\n'
         'a\tb\tc\tdone\n'
         'end ✓ ok',

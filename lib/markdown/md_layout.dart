@@ -1606,17 +1606,9 @@ final class _Flow {
     var i = 0;
     while (i < text.length) {
       starts.add(i);
-      var rune = text.codeUnitAt(i);
-      var length = 1;
-      if (rune >= 0xD800 && rune < 0xDC00 && i + 1 < text.length) {
-        final low = text.codeUnitAt(i + 1);
-        if (low >= 0xDC00 && low < 0xE000) {
-          rune = 0x10000 + ((rune - 0xD800) << 10) + (low - 0xDC00);
-          length = 2;
-        }
-      }
-      widths.add(rune == 0x0A ? 0 : math.max(0, unicodeV11.wcwidth(rune)));
-      i += length;
+      final end = mdCharacterEnd(text, i);
+      widths.add(mdCharacterWidth(text, i, end));
+      i = end;
     }
     starts.add(text.length);
   }

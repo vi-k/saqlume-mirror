@@ -286,6 +286,43 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
         XCTAssertEqual(ids(composed), ids(base))
     }
 
+    /// Task 503: a section above the cycle it is meant for, and a new stage
+    /// given two places, act as before, and say what of them does not.
+    func testASectionBeforeTheFirstCycleOfAnOverlayWarns() throws {
+        let base = try standard(.ru)
+        let composed = try compose(
+            "## Ревью {id: review}\nДва раза.\n## План {id: plan}\n# Задача\n", over: base
+        ).get()
+        XCTAssertEqual(
+            composed.warnings,
+            [
+                TrackerWorkflowIssue(
+                    line: 2, message: "The section \"Ревью\" stands before the first cycle; skipped.")
+            ])
+        XCTAssertEqual(shape(composed.cycles[.task]), shape(base.cycles[.task]))
+    }
+
+    func testANewStageWithTwoPlacesTakesTheFirstAndWarns() throws {
+        let base = try standard(.ru)
+        let composed = try compose(
+            "# Задача\n## Демо {id: demo, before: plan, after: build}\nПокажи.\n", over: base
+        ).get()
+        XCTAssertEqual(
+            composed.warnings,
+            [
+                TrackerWorkflowIssue(
+                    line: 3, message: "after and before do not go together; before is ignored.")
+            ])
+        let stages = try XCTUnwrap(composed.cycles[.task]?.stages.map(\.id))
+        XCTAssertEqual(stages.firstIndex(of: "demo"), stages.firstIndex(of: "build").map { $0 + 1 })
+        // Its place is not there: that alone is said.
+        let lost = try compose(
+            "# Задача\n## Демо {id: demo, before: plan, after: nowhere}\nПокажи.\n", over: base
+        ).get()
+        XCTAssertEqual(
+            lost.warnings.map(\.message), ["The base has no stage nowhere; demo is not added."])
+    }
+
     func testReplaceAndDropTogetherSkip() throws {
         let base = try standard(.ru)
         let composed = try compose(

@@ -251,7 +251,8 @@ class AppDelegate: FlutterAppDelegate {
     menuBarWords.install(in: NSApp.mainMenu)
     viewMenu.install(in: NSApp.mainMenu)
     self.viewMenu = viewMenu
-    editMenu.install(in: NSApp.mainMenu)
+    // Its words from now on; the menu itself is taken over once the launch is
+    // done, see `applicationDidFinishLaunching`.
     menuBarWords.install(find: editMenu)
     about.install(in: NSApp.mainMenu)
     launchPrepared = true
@@ -260,6 +261,12 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
+    // Only now: between the two notifications AppKit adds Emoji & Symbols,
+    // Dictation and AutoFill to the menu it knows for «Edit», by its title in
+    // the system's language or by an item with AppKit's own action. The nib's
+    // title is English, so on a Mac in another language with the actions
+    // already ours it knew none and added nothing (task 523).
+    editMenu.install(in: NSApp.mainMenu)
     wearRememberedTheme()
     // Ordinarily a no-op by now: the channel was served a notification ago. It
     // stays because it costs nothing and covers the window not being up yet.

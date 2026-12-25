@@ -894,6 +894,15 @@ enum TrackerWorkflowReading {
         return (kind, releases, offered, kind == .task ? TrackerTypeHeader.look(of: heading, warn: warn) : nil)
     }
 
+    /// A section [heading] above the first cycle, which none takes (task
+    /// 503). One that says nothing but its stage or event loses nothing.
+    static func warnBeforeCycles(_ heading: TrackerWorkflowHeading, warn: Warn) {
+        let says = heading.tags.contains { $0.key != "id" && $0.key != "on" }
+            || heading.body.contains { !$0.allSatisfy(\.isWhitespace) }
+        guard says else { return }
+        warn(heading.line, "The section \"\(heading.name)\" stands before the first cycle; skipped.")
+    }
+
     static func describedTwice(_ kind: TrackerCycleKind) -> String {
         "The \(kind.rawValue) cycle is described twice."
     }
@@ -1370,7 +1379,10 @@ private struct Parser {
                 continue
             }
 
-            guard !skipping, var current = draft else { continue }
+            guard !skipping, var current = draft else {
+                if !skipping { TrackerWorkflowReading.warnBeforeCycles(heading, warn: { warn($0, $1) }) }
+                continue
+            }
             let tags = TrackerWorkflowReading.sectionTags(heading, warn: { warn($0, $1) })
             let typed = current.kind == .task && !tags.isEvent
             if tags.except != nil, current.kind != .task, !tags.isEvent {

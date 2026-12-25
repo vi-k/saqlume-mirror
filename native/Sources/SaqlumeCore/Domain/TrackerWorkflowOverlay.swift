@@ -163,7 +163,10 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                 continue
             }
 
-            guard !skipping, var open = current else { continue }
+            guard !skipping, var open = current else {
+                if !skipping { TrackerWorkflowReading.warnBeforeCycles(heading, warn: warn) }
+                continue
+            }
             var replace = false
             var drop = false
             var after: String?
@@ -471,6 +474,9 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                             section.line,
                             "The base has no stage \(anchor); \(label) is not added.")
                         continue
+                    }
+                    if side, section.before != nil {
+                        warn(section.line, "after and before do not go together; before is ignored.")
                     }
                     if let issue = insert(newStage(section, warn: warn), at: side ? at + 1 : at) {
                         return issue

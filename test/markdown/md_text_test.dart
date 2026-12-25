@@ -222,6 +222,14 @@ void main() {
   test('widths count columns, not characters', () {
     expect(mdColumns('日本'), 4);
     expect(mdColumns('Файл'), 4);
+    // An emoji of several joined parts is one, two cells wide (task 502).
+    expect(mdColumns('\u{1F469}\u{200D}\u{1F4BB}'), 2);
+    expect(mdColumns('\u{1F937}\u{1F3FD}\u{200D}\u{2642}\u{FE0F}'), 2);
+    expect(mdColumns('\u{2764}\u{FE0F}\u{200D}\u{1F525}'), 2);
+    expect(mdColumns('\u{1F44D}\u{1F3FD}'), 2);
+    expect(mdColumns('\u{1F1F0}\u{1F1FF}\u{1F1F7}\u{1F1FA}'), 4);
+    expect(mdColumns('\u{1F469}\u{1F4BB}'), 4);
+    expect(mdColumns('می\u{200C}روم'), 5);
     expect(
       mdTableText(
         ['日本'],
@@ -232,6 +240,12 @@ void main() {
       ),
       '| 日本 |\n|------|\n| Файл |',
     );
+  });
+
+  test('a word cut at the edge keeps an emoji of joined parts whole', () {
+    const coder = '\u{1F469}\u{200D}\u{1F4BB}';
+    expect(consoleWrap('ab$coder$coder', 5), ['ab$coder', coder]);
+    expect(consoleWrap(coder * 3, 3), [coder, coder, coder]);
   });
 
   test('the rule keeps alignment colons', () {

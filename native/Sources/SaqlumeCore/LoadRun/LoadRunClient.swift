@@ -30,6 +30,10 @@ struct LoadRunSettings {
     var retryFor: Double = 30
     /// How long a lost helper is looked for.
     var reconnectFor: Double = 60
+    /// How often a helper that owes no answer, to a run that waits or stands
+    /// paused, is asked for one all the same: one that hung keeps the
+    /// connection open, and the run waited for good (task 498).
+    var checkEvery: Double = 60
     /// A waiter says it still waits at least this often.
     var noteEvery: Double = 60
     /// How often a holder looks whether its owner is still its parent.
@@ -255,6 +259,10 @@ final class LoadRunClient {
     private func obtain() -> Obtained {
         var asking: (id: String, by: Double)?
         var confirming: (id: String, by: Double)?
+        /// The question whether the helper still answers, and when the next
+        /// is due: only while the run waits in the queue.
+        var checking: (id: String, by: Double)?
+        var checkAt: Double?
         /// A place whose file is locked and whose lock the desk has not
         /// counted yet: asked back with `holding` after a lost connection.
         var granted: Place?
@@ -286,6 +294,8 @@ final class LoadRunClient {
             unread = []
             asking = nil
             confirming = nil
+            checking = nil
+            checkAt = nil
             guard answered else { return giveUp(reason) }
             let now = loadRunNow()
             let until = reconnectUntil ?? now + settings.reconnectFor
@@ -327,6 +337,7 @@ final class LoadRunClient {
                 guard granted == nil else { return nil }
                 if since == nil { since = firstAsked }
                 if queuedAt == nil { queuedAt = now }
+                if checking == nil { checkAt = now + settings.checkEvery }
                 let text = Self.waitingLine(payload)
                 if text != said {
                     note(text)
@@ -337,6 +348,8 @@ final class LoadRunClient {
                 guard granted == nil, confirming == nil, let given = Self.place(payload) else { return nil }
                 if since == nil { since = firstAsked }
                 noteAt = nil
+                checking = nil
+                checkAt = nil
                 switch lock(given.number) {
                 case .busy:
                     // A run outside the desk took the file in the gap: the desk
@@ -424,7 +437,18 @@ final class LoadRunClient {
                 }
             }
 
-            let deadline = [asking?.by, confirming?.by, askAt, noteAt, owner == nil ? nil : ownerAt]
+            if let at = checkAt, now >= at {
+                checkAt = nil
+                if let id = line?.askWhetherItAnswers() {
+                    checking = (id, now + settings.answerPatience)
+                } else if let gone = lost("the helper closed the connection") {
+                    return gone
+                }
+            }
+
+            let deadline = [
+                asking?.by, confirming?.by, checking?.by, askAt, checkAt, noteAt, owner == nil ? nil : ownerAt,
+            ]
                 .compactMap { $0 }.min()
             let wakes = events.wait(deadline.map { $0 - loadRunNow() })
             for case let .signal(signal) in wakes {
@@ -465,6 +489,9 @@ final class LoadRunClient {
                         releaseLock()
                         granted = nil
                         if let gone = lost("the desk did not count the lock") { return gone }
+                    case let .answer(id, _, _) where id == checking?.id:
+                        checking = nil
+                        checkAt = loadRunNow() + settings.checkEvery
                     case let .event(type, payload) where type == LoadPlaceWire.type:
                         if let result = handle(payload, event: true) { return leaving(result, messages) }
                     default:
@@ -485,6 +512,9 @@ final class LoadRunClient {
                 if let gone = lost("no answer from the helper") { return gone }
             }
             if let pending = confirming, later >= pending.by, let gone = lost("no answer from the helper") {
+                return gone
+            }
+            if let pending = checking, later >= pending.by, let gone = lost("no answer from the helper") {
                 return gone
             }
             if let at = noteAt, later >= at, let queuedAt {
@@ -810,6 +840,10 @@ final class LoadRunClient {
         private var parking: (id: String, by: Double)?
         /// A lock taken after a pause and not counted yet.
         private var confirming: (id: String, by: Double, place: Place)?
+        /// The question whether the helper still answers, and when the next
+        /// is due: only while the run stands.
+        private var checking: (id: String, by: Double)?
+        private var checkAt: Double?
         private var askAt: Double?
         /// When the places are tried without the helper.
         private var lockAt: Double?
@@ -829,7 +863,8 @@ final class LoadRunClient {
         func toldToEnd() { endingUntil = loadRunNow() + settings.overtakenFor }
 
         var deadline: Double? {
-            [asking?.by, parking?.by, confirming?.by, askAt, lockAt, wakeAt].compactMap { $0 }.min()
+            [asking?.by, parking?.by, confirming?.by, checking?.by, askAt, checkAt, lockAt, wakeAt]
+                .compactMap { $0 }.min()
         }
 
         private var settings: LoadRunSettings { client.settings }
@@ -840,6 +875,7 @@ final class LoadRunClient {
             let now = loadRunNow()
             if let at = lockAt, now >= at { lockAlone(now) }
             if let at = wakeAt, now >= at { wakeWhole() }
+            check(now)
             guard let at = askAt, now >= at, let held = place else { return }
             askAt = nil
             if client.line == nil {
@@ -862,9 +898,30 @@ final class LoadRunClient {
             }
         }
 
+        /// Asks a helper that owes a standing run nothing whether it is there.
+        private func check(_ now: Double) {
+            guard standing != nil, client.line != nil, asking == nil, parking == nil, confirming == nil else {
+                checking = nil
+                checkAt = nil
+                return
+            }
+            guard checking == nil else { return }
+            guard let at = checkAt else {
+                checkAt = now + settings.checkEvery
+                return
+            }
+            guard now >= at else { return }
+            checkAt = nil
+            if let id = client.line?.askWhetherItAnswers() {
+                checking = (id, now + settings.answerPatience)
+            } else {
+                lost()
+            }
+        }
+
         func expire() {
             let now = loadRunNow()
-            if [asking?.by, parking?.by, confirming?.by].contains(where: { $0.map { now >= $0 } ?? false }) { lost() }
+            if [asking?.by, parking?.by, confirming?.by, checking?.by].contains(where: { $0.map { now >= $0 } ?? false }) { lost() }
         }
 
         // MARK: What is heard
@@ -890,6 +947,8 @@ final class LoadRunClient {
                     client.releaseLock()
                     lost()
                 }
+            case let .answer(id, _, _) where id == checking?.id:
+                checking = nil
             case let .event(type, payload) where type == LoadPlaceWire.type:
                 switch payload["outcome"] {
                 case .string("pause"): paused(payload)
@@ -1079,6 +1138,8 @@ final class LoadRunClient {
             asking = nil
             parking = nil
             confirming = nil
+            checking = nil
+            checkAt = nil
             askAt = nil
         }
 

@@ -31,7 +31,15 @@ final class TerminalPathTests: XCTestCase {
             eval "$last"
             """.write(toFile: file, atomically: true, encoding: .utf8)
         chmod(file, 0o755)
+        warm(file)
         return file
+    }
+
+    /// The first start of a new file may take macOS seconds on a busy
+    /// machine, and no patience of a case is about that (task 501): it is
+    /// started once before anything is timed.
+    private func warm(_ file: String) {
+        _ = TerminalPath.askShell(file, ["-c", ":"], 60)
     }
 
     func testTakesTheMarkedAnswerAfterWhatTheProfileSays() throws {
@@ -41,15 +49,18 @@ final class TerminalPathTests: XCTestCase {
         XCTAssertEqual(path.path(), "/opt/fvm/bin:/usr/bin:/bin", "a relative folder is dropped")
     }
 
-    /// The patience covers each question, the login shell's too: a cold
-    /// start of it took 0.27 s, and 0.5 s failed it under the full check's
-    /// load (task 84's check).
+    /// Only the hung question runs out of its patience here; the login
+    /// shell's has plenty, for a busy machine failed it twice, at half a
+    /// second and at two (tasks 84 and 501).
     func testAShellHungOnItsProfileIsAskedAsALoginShell() throws {
         let path = TerminalPath(
-            shell: try shell(path: "/login/bin:/usr/bin", interactive: "sleep 30"), patience: 2)
+            shell: try shell(path: "/login/bin:/usr/bin", interactive: "sleep 300"), patience: 1
+        ) { shell, arguments, patience in
+            TerminalPath.askShell(shell, arguments, arguments.first == "-i" ? patience : 60)
+        }
         let started = Date()
         XCTAssertEqual(path.path(), "/login/bin:/usr/bin")
-        XCTAssertLessThan(Date().timeIntervalSince(started), 10, "not the 30 s of the hung profile")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 100, "not the 300 s of the hung profile")
     }
 
     func testAnAnswerWithoutTheMarkIsAskedAgain() {
@@ -91,7 +102,9 @@ final class TerminalPathTests: XCTestCase {
         let file = folder + "/failing"
         try "#!/bin/sh\necho /some/bin\nexit 1\n".write(toFile: file, atomically: true, encoding: .utf8)
         chmod(file, 0o755)
-        XCTAssertNil(TerminalPath.askShell(file, ["-l", "-c", "x"], 2))
+        warm(file)
+        // Plenty: out of patience it would say nothing too.
+        XCTAssertNil(TerminalPath.askShell(file, ["-l", "-c", "x"], 60))
     }
 
     func testTheOwnersShellIsAnAbsolutePath() {
