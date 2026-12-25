@@ -25,6 +25,9 @@ class BlockFold extends InheritedWidget {
     this.onCardChanged,
     this.sign,
     this.kind,
+    this.tall = false,
+    this.sideTall = false,
+    this.onTall,
     required super.child,
   });
 
@@ -37,9 +40,26 @@ class BlockFold extends InheritedWidget {
       cardOpen = false,
       onCardChanged = null,
       sign = null,
-      kind = null;
+      kind = null,
+      tall = false,
+      sideTall = false,
+      onTall = null;
 
+  /// Whether the block is drawn as its heading alone: the owner folded it,
+  /// or another block of the side is tall.
   final bool folded;
+
+  /// Whether the block has the whole height of its side, the others their
+  /// headings alone; and whether a block of the side has it, this or
+  /// another. The owner's word of 2026-12-25 of folding the others by hand
+  /// (task 521): «бывает тесно. постоянно делаю вручную». Nobody's fold
+  /// changes meanwhile, so every block comes back as it stood.
+  final bool tall;
+  final bool sideTall;
+
+  /// Makes the block tall, or brings the others back; null where it would
+  /// give no room, with no other block on the side.
+  final void Function({required bool tall})? onTall;
 
   /// The pointer came onto the block's heading, or left it: where the
   /// heading stands, and the card that stands beside the side for it — the
@@ -71,10 +91,31 @@ class BlockFold extends InheritedWidget {
     return fold?.onFold == null ? null : fold;
   }
 
-  /// The press that turns the fold over.
+  /// The press of the heading or of the mark at its end: turns the fold
+  /// over, or, while a block of the side is tall, makes this one tall
+  /// instead of it, and brings the others back from the tall one itself.
   void turn() {
+    if (sideTall) return turnTall();
     act(Act(OwnerAction.blockFold, what: kind, on: !folded));
     onFold?.call(folded: !folded);
+  }
+
+  /// The press of the button that makes the block tall or brings the others
+  /// back.
+  void turnTall() {
+    act(Act(OwnerAction.blockTall, what: kind, on: !tall));
+    onTall?.call(tall: !tall);
+  }
+
+  /// The block's rows are wanted in sight, by a press on a sign of its
+  /// heading: folded it opens, or becomes the tall one of its side.
+  void bringIn() {
+    if (!folded) return;
+    if (sideTall) {
+      onTall?.call(tall: true);
+    } else {
+      onFold?.call(folded: false);
+    }
   }
 
   @override
@@ -85,7 +126,10 @@ class BlockFold extends InheritedWidget {
       cardOpen != oldWidget.cardOpen ||
       onCardChanged != oldWidget.onCardChanged ||
       sign != oldWidget.sign ||
-      kind != oldWidget.kind;
+      kind != oldWidget.kind ||
+      tall != oldWidget.tall ||
+      sideTall != oldWidget.sideTall ||
+      onTall != oldWidget.onTall;
 }
 
 /// Whether the blocks under it name the project they show.

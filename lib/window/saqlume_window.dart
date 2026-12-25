@@ -931,13 +931,31 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       });
       return;
     }
+    final place = centreShowsWorld(widget.controller, widget.consoles)
+        ? worldPlace
+        : widget.todo.shownProject ?? noProjectPlace;
     widget.window.showPlace(
-      centreShowsWorld(widget.controller, widget.consoles)
-          ? worldPlace
-          : widget.todo.shownProject ?? noProjectPlace,
+      place,
+      blocks: _blocksPlaceOf(place),
       changes: _shownChanges(),
     );
   }
+
+  /// The project whose blocks stand in the panels at [place]
+  /// ([WindowLayout.blocksPlace]): a console names its project's main
+  /// checkout, a project's page the folder it was opened on, which may be a
+  /// worktree or a folder inside one. The disk is asked once for a folder.
+  String _blocksPlaceOf(String place) {
+    if (!place.startsWith('/')) return place;
+    if (_blocksPlace case (final of, final blocks) when of == place) {
+      return blocks;
+    }
+    final blocks = projectOf(place);
+    _blocksPlace = (place, blocks);
+    return blocks;
+  }
+
+  (String, String)? _blocksPlace;
 
   /// The tab of changes the centre shows, for the right panel to list them
   /// (task 483); null while it shows anything else.

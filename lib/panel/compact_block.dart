@@ -1575,6 +1575,12 @@ const double blockSideAir = panelSidePadding - _sectionInset;
 /// сделай чуть меньше».
 const double _blockSignSize = 12;
 
+/// The least ground of a block whose heading has room for the button that
+/// makes it tall beside its own signs: that of a side of 260 points, the
+/// least of the right one. The left goes down to 220, where the fullest
+/// heading had up to 17 points too few, measured in SF, ru and en.
+const double _tallBesideName = 260 - 2 * (blockSideAir + 1);
+
 /// How wide the column of marks is. One number, because rows only line up if
 /// they all reserve the same room.
 const double _markWidth = 16;
@@ -1923,6 +1929,8 @@ class CompactBlock extends StatelessWidget {
                   ? defaultSectionPaint
                   : blockPaint(context, fold.kind),
               fit,
+              // The ground of the block, its heading as wide.
+              wide: constraints.maxWidth >= _tallBesideName,
             ),
           ),
         ),
@@ -1991,8 +1999,9 @@ class CompactBlock extends StatelessWidget {
     CompactBlockKind? carried,
     BlockFold? fold,
     SectionPaint paint,
-    FitSlot? fit,
-  ) {
+    FitSlot? fit, {
+    required bool wide,
+  }) {
     final titleStyle = quieted(
       theme,
       theme.textTheme.labelSmall,
@@ -2126,6 +2135,7 @@ class CompactBlock extends StatelessWidget {
         carriable,
         held,
         fit,
+        wide: wide,
       );
     }
     // In line with its body, the heading is the whole line, and the ground it
@@ -2272,8 +2282,9 @@ class CompactBlock extends StatelessWidget {
     Widget? menu,
     Widget Function(Widget Function(MouseCursor? cursor) heading) carriable,
     Widget Function(Widget child) held,
-    FitSlot? fit,
-  ) {
+    FitSlot? fit, {
+    required bool wide,
+  }) {
     final folded = fold.folded;
     final tint = paint.colour(theme.brightness);
     final named = quieted(
@@ -2290,8 +2301,14 @@ class CompactBlock extends StatelessWidget {
     final band = headingBand(theme, tint);
     // The words stand where a row's mark does, as far in as the rows'.
     final inset = _headingSpread;
-    final press = open ?? fold.turn;
-    Widget heading(MouseCursor? cursor) => InkWell(
+    // While a block of the side is tall, every heading moves the height,
+    // the charts' that opens a page otherwise too.
+    final press = fold.sideTall ? fold.turn : open ?? fold.turn;
+    // The button that makes the block tall stands at the signs of the
+    // heading, or on a side too narrow for one more, on the block's own.
+    final sign = fold.sign;
+    final onSign = !wide && sign != null;
+    Widget heading(MouseCursor? cursor, {required bool tallButton}) => InkWell(
       key: const ValueKey('block-heading'),
       onTap: press,
       mouseCursor: cursor,
@@ -2305,19 +2322,25 @@ class CompactBlock extends StatelessWidget {
         child: Row(
           children: [
             // The block's own sign, where a section's folder stands.
-            if (fold.sign case final sign?) ...[
+            if (sign != null) ...[
               SizedBox(
                 width: _markWidth,
-                child: AgentMark(
-                  sign,
-                  key: const ValueKey('block-sign'),
-                  color: named?.color,
-                  size: _blockSignSize,
-                ),
+                child: tallButton && onSign
+                    ? _TallButton(fold: fold, color: named?.color, width: 16)
+                    : AgentMark(
+                        sign,
+                        key: const ValueKey('block-sign'),
+                        color: named?.color,
+                        size: _blockSignSize,
+                      ),
               ),
               const SizedBox(width: _markGap),
             ],
             Expanded(child: _titleWords(named)),
+            // Before the block's own signs: they stand where they stood, and
+            // the name gives the room.
+            if (tallButton && !onSign)
+              _TallButton(fold: fold, color: named?.color),
             if (titleAction case final action?)
               HeadingWords(color: named?.color, child: action),
             // A press of its own, so that it folds where the heading opens a
@@ -2354,7 +2377,14 @@ class CompactBlock extends StatelessWidget {
         tint: tint,
         ground: ground,
       ),
-      child: carriable(heading),
+      child: _PointerOn(
+        builder: (context, {required on}) {
+          final tallButton =
+              fold.onTall != null &&
+              (on || fold.tall || MediaQuery.accessibleNavigationOf(context));
+          return carriable((cursor) => heading(cursor, tallButton: tallButton));
+        },
+      ),
     );
     return DecoratedBox(
       key: const ValueKey('block-ground'),
@@ -3648,6 +3678,66 @@ class _BlockCardHeadingState extends State<_BlockCardHeading> {
       child: widget.child,
     ),
   };
+}
+
+/// The button on a heading that gives the block the whole height of its side,
+/// and brings the others back: see [BlockFold.turnTall].
+class _TallButton extends StatelessWidget {
+  const _TallButton({required this.fold, required this.color, this.width = 18});
+
+  final BlockFold fold;
+
+  /// The heading's words', which its signs wear.
+  final Color? color;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    return HeadingWords(
+      color: color,
+      child: Builder(
+        builder: (context) => SmallButton(
+          key: const ValueKey('block-tall'),
+          size: Size(width, BlockAction.size.height),
+          tooltip: fold.tall ? words.blockTallBack : words.blockTall,
+          // [BlockFold.turnTall] tells the journal, as the heading does.
+          act: null,
+          onPressed: fold.turnTall,
+          child: Center(
+            child: Icon(
+              fold.tall ? Icons.close_fullscreen : Icons.open_in_full,
+              size: 11,
+              color: blockActionColour(context),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Builds with whether the pointer is on what it builds.
+class _PointerOn extends StatefulWidget {
+  const _PointerOn({required this.builder});
+
+  final Widget Function(BuildContext context, {required bool on}) builder;
+
+  @override
+  State<_PointerOn> createState() => _PointerOnState();
+}
+
+class _PointerOnState extends State<_PointerOn> {
+  bool _on = false;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    // The card of the heading listens under the same pointer.
+    opaque: false,
+    onEnter: (_) => setState(() => _on = true),
+    onExit: (_) => setState(() => _on = false),
+    child: widget.builder(context, on: _on),
+  );
 }
 
 class _HoverRow extends StatelessWidget {

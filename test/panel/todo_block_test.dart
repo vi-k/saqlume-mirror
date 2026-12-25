@@ -1271,6 +1271,7 @@ void main() {
     List<Map<String, Object?>> archived = const [],
     TrackerShelf shelf = TrackerShelf.backlog,
     Map<String, Object?>? workflow,
+    ValueNotifier<bool>? fold,
   }) async {
     Directory('$project/.git').createSync();
     Directory('$project/.tracker').createSync();
@@ -1289,6 +1290,7 @@ void main() {
       links: links,
       tracker: tracker,
       shelf: shelf,
+      fold: fold,
     );
     await tester.pumpAndSettle();
     return helper;
@@ -3353,6 +3355,54 @@ void main() {
       expect(bookOf(tester).search(project), '');
       expect(find.textContaining('Crash'), findsOneWidget);
       expect(find.textContaining('Plain'), findsOneWidget);
+    });
+
+    // Task 521: the line of a folded block is out of sight, and the
+    // magnifier closed it there, the words typed gone with it.
+    blockTest('the magnifier of a folded block opens it, the words kept', (
+      tester,
+    ) async {
+      final fold = ValueNotifier(false);
+      addTearDown(fold.dispose);
+      await trackerShown(
+        tester,
+        [task(12, 'Crash on start'), task(3, 'Plain thing')],
+        links: tabLinks([]),
+        fold: fold,
+      );
+      final field = key('tracker-search-field');
+      bool typing() => tester
+          .widget<EditableText>(
+            find.descendant(of: field, matching: find.byType(EditableText)),
+          )
+          .focusNode
+          .hasFocus;
+
+      await press(tester, 'tracker-search');
+      await tester.enterText(field, 'crash');
+      await tester.pumpAndSettle();
+      expect(typing(), isTrue);
+
+      // Opened by its heading, the line leaves the keys where they are.
+      fold.value = true;
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+      fold.value = false;
+      await tester.pumpAndSettle();
+      expect(typing(), isFalse);
+
+      fold.value = true;
+      await tester.pumpAndSettle();
+      await press(tester, 'tracker-search');
+      expect(fold.value, isFalse);
+      expect(find.widgetWithText(TextField, 'crash'), findsOneWidget);
+      expect(typing(), isTrue);
+      expect(find.textContaining('Plain'), findsNothing);
+
+      // Open, the magnifier closes the line, as ever.
+      await press(tester, 'tracker-search');
+      expect(field, findsNothing);
+      expect(bookOf(tester).search(project), '');
     });
 
     blockTest('a tag pressed on a row ticks only it in the menu', (

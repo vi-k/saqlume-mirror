@@ -36,6 +36,7 @@ import '../tracker/tracker_model.dart'
         trackerPageOf,
         trackerTabOf;
 import '../tracker/tracker_session_offers.dart' show SessionOfferKey;
+import 'kept_blocks.dart';
 import 'panel_tab.dart';
 import 'tab_blocks.dart';
 
@@ -227,8 +228,9 @@ final class WindowLayout {
     int? consoleWeight,
     int? consoleBold,
     Map<String, String?> todoFiles = const {},
-    bool todoDoneOpen = false,
-    bool trackerWaitingOnly = false,
+    bool doneOpenAtFirst = false,
+    bool waitingOnlyAtFirst = false,
+    KeptBlocks keptBlocks = const KeptBlocks(),
     Set<String> trackerAllReleases = const {},
     Set<String> trackerArchiveByNumber = const {},
     Map<String, String> trackerRowOrder = const {},
@@ -246,6 +248,7 @@ final class WindowLayout {
     Map<PanelTab, List<CompactBlockKind>> tabs = initialTabBlocks,
     Map<String, TabMemory> tabMemory = const {},
     String place = noProjectPlace,
+    String blocksPlace = noProjectPlace,
     ({String row, String path})? changesAt,
     SessionHeading? sessionHeading,
     Map<String, FileTabs> fileTabs = const {},
@@ -287,8 +290,9 @@ final class WindowLayout {
       consoleWeight: consoleWeight,
       consoleBold: consoleBold,
       todoFiles: todoFiles,
-      todoDoneOpen: todoDoneOpen,
-      trackerWaitingOnly: trackerWaitingOnly,
+      doneOpenAtFirst: doneOpenAtFirst,
+      waitingOnlyAtFirst: waitingOnlyAtFirst,
+      keptBlocks: keptBlocks,
       trackerAllReleases: trackerAllReleases,
       trackerArchiveByNumber: trackerArchiveByNumber,
       trackerRowOrder: trackerRowOrder,
@@ -304,6 +308,7 @@ final class WindowLayout {
       todoSent: todoSent,
       tabMemory: tabMemory,
       place: place,
+      blocksPlace: blocksPlace,
       changesAt: changesAt,
       sessionHeading: sessionHeading ?? SessionHeading.initial,
       fileTabs: fileTabs,
@@ -341,8 +346,9 @@ final class WindowLayout {
     required this.consoleWeight,
     required this.consoleBold,
     required this.todoFiles,
-    required this.todoDoneOpen,
-    required this.trackerWaitingOnly,
+    required this.doneOpenAtFirst,
+    required this.waitingOnlyAtFirst,
+    required this.keptBlocks,
     required this.trackerAllReleases,
     required this.trackerArchiveByNumber,
     required this.trackerRowOrder,
@@ -358,6 +364,7 @@ final class WindowLayout {
     required this.todoSent,
     required this.tabMemory,
     required this.place,
+    required this.blocksPlace,
     required this.changesAt,
     required this.sessionHeading,
     required this.fileTabs,
@@ -575,14 +582,37 @@ final class WindowLayout {
   /// missing from the map is one he was not asked about.
   final Map<String, String?> todoFiles;
 
-  /// Whether the Tasks block shows its done items under «Done (N)». Here
-  /// rather than a [PanelFold], which keeps what is folded: this fold starts
-  /// folded, and would read the other way round from every other.
-  final bool todoDoneOpen;
+  /// What [todoDoneOpen] and [trackerWaitingOnly] are in a project where the
+  /// owner has not chosen: his one choice for the window of the builds
+  /// before each project kept its own (task 521).
+  final bool doneOpenAtFirst;
+  final bool waitingOnlyAtFirst;
 
-  /// Whether the In progress block keeps only those waiting for the owner,
-  /// «ждут меня», or shows all at work: one choice for the window (task 82).
-  final bool trackerWaitingOnly;
+  /// The blocks as the owner left them in each project, and the tall ones.
+  final KeptBlocks keptBlocks;
+
+  /// Whether the Tasks block shows its done items under «Done (N)» at
+  /// [blocksPlace]. Not a fold of [KeptBlocks]: this one starts folded.
+  bool get todoDoneOpen => _here.doneOpen ?? doneOpenAtFirst;
+
+  /// Whether the In progress block keeps only those waiting for the owner
+  /// at [blocksPlace], «ждут меня», or shows all at work (task 82).
+  bool get trackerWaitingOnly => _here.waitingOnly ?? waitingOnlyAtFirst;
+
+  ProjectBlocks get _here => keptBlocks.at(blocksPlace);
+
+  /// Whether the block of [kind] stands folded at [blocksPlace]. A block of
+  /// a project stands as the owner left it there, or, not touched there, as
+  /// by [shared], the helper's folds, which held it for every project before
+  /// task 521; a block of the machine always by them.
+  bool blockShut(CompactBlockKind kind, Iterable<String> shared) =>
+      (blockOfProject(kind) ? _here.folded[kind] : null) ??
+      blockFolded(shared, kind);
+
+  /// The block over the whole height of [tab], or of the left side for
+  /// null; none while it shows them all.
+  CompactBlockKind? tallOn(PanelTab? tab) =>
+      keptBlocks.tallOn(tab, blocksPlace);
 
   /// The projects whose Releases block shows the closed releases too, under
   /// the open ones: «все» rather than «открытые» (task 82).
@@ -678,6 +708,12 @@ final class WindowLayout {
   /// a press changes. The window's to say; never written.
   final String place;
 
+  /// The project whose blocks the panels draw as the owner left them there
+  /// ([keptBlocks]): the main checkout of the [place]'s folder, so that a
+  /// project's page opened on a worktree or a folder inside it shows them as
+  /// its sessions do. The window's to say, as [place] is; never written.
+  final String blocksPlace;
+
   /// The tab of changes the centre shows now, by the row it is open on, or
   /// null: while it is there, the right panel is that tab's
   /// ([FileTabs.panels]) and not the [place]'s. The window's to say, as
@@ -720,9 +756,12 @@ final class WindowLayout {
     return now;
   }
 
-  /// The same layout with the centre at [place].
-  WindowLayout atPlace(String place) =>
-      place == this.place ? this : copyWith(place: place);
+  /// The same layout with the centre at [place], its blocks those of
+  /// [blocks]: [place] itself for null.
+  WindowLayout atPlace(String place, {String? blocks}) =>
+      place == this.place && (blocks ?? place) == blocksPlace
+      ? this
+      : copyWith(place: place, blocksPlace: blocks ?? place);
 
   /// The same layout with the centre on the tab of changes [at], or on none
   /// for null.
@@ -885,7 +924,8 @@ final class WindowLayout {
         )) {
       return this;
     }
-    return copyWith(left: left, tabs: tabs, arranged: true);
+    final next = copyWith(left: left, tabs: tabs, arranged: true);
+    return next.copyWith(keptBlocks: keptBlocks.standing(next.tabOf));
   }
 
   static List<CompactBlockKind> _without(
@@ -1038,8 +1078,9 @@ final class WindowLayout {
     consoleWeight: consoleWeight,
     consoleBold: consoleBold,
     todoFiles: todoFiles,
-    todoDoneOpen: todoDoneOpen,
-    trackerWaitingOnly: trackerWaitingOnly,
+    doneOpenAtFirst: doneOpenAtFirst,
+    waitingOnlyAtFirst: waitingOnlyAtFirst,
+    keptBlocks: keptBlocks,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRowOrder: trackerRowOrder,
@@ -1055,6 +1096,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    blocksPlace: blocksPlace,
     changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
@@ -1099,8 +1141,9 @@ final class WindowLayout {
     consoleWeight: consoleWeight,
     consoleBold: consoleBold,
     todoFiles: todoFiles,
-    todoDoneOpen: todoDoneOpen,
-    trackerWaitingOnly: trackerWaitingOnly,
+    doneOpenAtFirst: doneOpenAtFirst,
+    waitingOnlyAtFirst: waitingOnlyAtFirst,
+    keptBlocks: keptBlocks,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRowOrder: trackerRowOrder,
@@ -1116,6 +1159,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    blocksPlace: blocksPlace,
     changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
@@ -1305,8 +1349,9 @@ final class WindowLayout {
     consoleWeight: consoleWeight,
     consoleBold: consoleBold,
     todoFiles: todoFiles,
-    todoDoneOpen: todoDoneOpen,
-    trackerWaitingOnly: trackerWaitingOnly,
+    doneOpenAtFirst: doneOpenAtFirst,
+    waitingOnlyAtFirst: waitingOnlyAtFirst,
+    keptBlocks: keptBlocks,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRowOrder: trackerRowOrder,
@@ -1322,6 +1367,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    blocksPlace: blocksPlace,
     changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
@@ -1359,8 +1405,9 @@ final class WindowLayout {
     consoleWeight: weight,
     consoleBold: consoleBold,
     todoFiles: todoFiles,
-    todoDoneOpen: todoDoneOpen,
-    trackerWaitingOnly: trackerWaitingOnly,
+    doneOpenAtFirst: doneOpenAtFirst,
+    waitingOnlyAtFirst: waitingOnlyAtFirst,
+    keptBlocks: keptBlocks,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRowOrder: trackerRowOrder,
@@ -1376,6 +1423,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    blocksPlace: blocksPlace,
     changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
@@ -1414,8 +1462,9 @@ final class WindowLayout {
     consoleWeight: consoleWeight,
     consoleBold: weight,
     todoFiles: todoFiles,
-    todoDoneOpen: todoDoneOpen,
-    trackerWaitingOnly: trackerWaitingOnly,
+    doneOpenAtFirst: doneOpenAtFirst,
+    waitingOnlyAtFirst: waitingOnlyAtFirst,
+    keptBlocks: keptBlocks,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRowOrder: trackerRowOrder,
@@ -1431,6 +1480,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    blocksPlace: blocksPlace,
     changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
@@ -1468,8 +1518,9 @@ final class WindowLayout {
     consoleWeight: consoleWeight,
     consoleBold: consoleBold,
     todoFiles: todoFiles,
-    todoDoneOpen: todoDoneOpen,
-    trackerWaitingOnly: trackerWaitingOnly,
+    doneOpenAtFirst: doneOpenAtFirst,
+    waitingOnlyAtFirst: waitingOnlyAtFirst,
+    keptBlocks: keptBlocks,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
     trackerRowOrder: trackerRowOrder,
@@ -1485,6 +1536,7 @@ final class WindowLayout {
     todoSent: todoSent,
     tabMemory: tabMemory,
     place: place,
+    blocksPlace: blocksPlace,
     changesAt: changesAt,
     sessionHeading: sessionHeading,
     fileTabs: fileTabs,
@@ -1517,10 +1569,32 @@ final class WindowLayout {
     return copyWith(unmarkedLaunches: List.unmodifiable(kept));
   }
 
-  WindowLayout withTodoDoneOpen(bool open) => copyWith(todoDoneOpen: open);
+  WindowLayout withTodoDoneOpen(bool open) =>
+      _withHere(_here.withDoneOpen(open));
 
   WindowLayout withTrackerWaitingOnly(bool only) =>
-      copyWith(trackerWaitingOnly: only);
+      _withHere(_here.withWaitingOnly(only));
+
+  /// The project's block of [kind] folded or opened at [blocksPlace].
+  WindowLayout withBlockShut(CompactBlockKind kind, {required bool shut}) =>
+      _withHere(_here.withFolded(kind, folded: shut));
+
+  WindowLayout _withHere(ProjectBlocks blocks) =>
+      copyWith(keptBlocks: keptBlocks.withProject(blocksPlace, blocks));
+
+  /// [kind] over the whole height of [tab], or of the left side for null;
+  /// for no [kind], every block of it as the owner left them.
+  WindowLayout withTall(PanelTab? tab, CompactBlockKind? kind) =>
+      tallOn(tab) == kind
+      ? this
+      : copyWith(keptBlocks: keptBlocks.withTall(tab, blocksPlace, kind));
+
+  /// The side [kind] stands on with no other block tall, which would leave
+  /// [kind] its heading alone.
+  WindowLayout withRoomFor(CompactBlockKind kind) {
+    final tab = tabOf(kind);
+    return tallOn(tab) == kind ? this : withTall(tab, null);
+  }
 
   /// [project]'s Archive block standing its rows by number, or by the time
   /// they closed ([trackerArchiveByNumber]).
@@ -2463,8 +2537,7 @@ final class WindowLayout {
     Duration? sendDelay,
     bool? actionLog,
     Map<String, String?>? todoFiles,
-    bool? todoDoneOpen,
-    bool? trackerWaitingOnly,
+    KeptBlocks? keptBlocks,
     Set<String>? trackerAllReleases,
     Set<String>? trackerArchiveByNumber,
     Map<String, String>? trackerRowOrder,
@@ -2480,6 +2553,7 @@ final class WindowLayout {
     Map<String, TodoMarks>? todoSent,
     Map<String, TabMemory>? tabMemory,
     String? place,
+    String? blocksPlace,
     ({String row, String path})? Function()? changesAt,
     SessionHeading? sessionHeading,
     Map<String, FileTabs>? fileTabs,
@@ -2518,8 +2592,9 @@ final class WindowLayout {
       consoleWeight: consoleWeight,
       consoleBold: consoleBold,
       todoFiles: todoFiles ?? this.todoFiles,
-      todoDoneOpen: todoDoneOpen ?? this.todoDoneOpen,
-      trackerWaitingOnly: trackerWaitingOnly ?? this.trackerWaitingOnly,
+      doneOpenAtFirst: doneOpenAtFirst,
+      waitingOnlyAtFirst: waitingOnlyAtFirst,
+      keptBlocks: keptBlocks ?? this.keptBlocks,
       trackerAllReleases: trackerAllReleases ?? this.trackerAllReleases,
       trackerArchiveByNumber:
           trackerArchiveByNumber ?? this.trackerArchiveByNumber,
@@ -2538,6 +2613,7 @@ final class WindowLayout {
       todoSent: todoSent ?? this.todoSent,
       tabMemory: tabMemory ?? this.tabMemory,
       place: place ?? this.place,
+      blocksPlace: blocksPlace ?? this.blocksPlace,
       changesAt: changesAt == null ? this.changesAt : changesAt(),
       sessionHeading: sessionHeading ?? this.sessionHeading,
       fileTabs: fileTabs ?? this.fileTabs,
@@ -2581,8 +2657,9 @@ final class WindowLayout {
     'console_bold': ?consoleBold,
     // Null values are written: they are the owner's «no todo here».
     'todo_files': todoFiles,
-    'todo_done_open': todoDoneOpen,
-    if (trackerWaitingOnly) 'tracker_waiting_only': true,
+    'todo_done_open': doneOpenAtFirst,
+    if (waitingOnlyAtFirst) 'tracker_waiting_only': true,
+    'kept_blocks': keptBlocks.toJson(),
     if (trackerAllReleases.isNotEmpty)
       'tracker_all_releases': [...trackerAllReleases]..sort(),
     if (trackerArchiveByNumber.isNotEmpty)
@@ -2846,6 +2923,7 @@ final class WindowLayout {
       tabs: arranged.tabs,
       tabMemory: Map.unmodifiable(tabMemory),
       place: noProjectPlace,
+      blocksPlace: noProjectPlace,
       changesAt: null,
       sessionHeading: SessionHeading.fromJson(value['session_heading']),
       fileTabs: _fileTabsFromJson(value['file_tabs']),
@@ -2959,8 +3037,9 @@ final class WindowLayout {
             if (project is String && (file == null || file is String))
               project: file as String?,
       }),
-      todoDoneOpen: value['todo_done_open'] == true,
-      trackerWaitingOnly: value['tracker_waiting_only'] == true,
+      doneOpenAtFirst: value['todo_done_open'] == true,
+      waitingOnlyAtFirst: value['tracker_waiting_only'] == true,
+      keptBlocks: KeptBlocks.fromJson(value['kept_blocks']),
       trackerAllReleases: Set.unmodifiable({
         if (value['tracker_all_releases'] case final List stored)
           ...stored.whereType<String>(),

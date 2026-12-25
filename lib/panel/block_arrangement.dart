@@ -138,6 +138,37 @@ const _blockFoldsBefore = {
 
 bool _foldedFirst(CompactBlockKind kind) => kind == CompactBlockKind.mainFiles;
 
+/// Whether the block of [kind] is about the project in the centre, and so
+/// stands folded or open as the owner left it in that project, wherever it
+/// is carried; not the machine's, which stand the same whatever the centre
+/// shows (task 521).
+bool blockOfProject(CompactBlockKind kind) => switch (kind) {
+  CompactBlockKind.todo ||
+  CompactBlockKind.worktrees ||
+  CompactBlockKind.changes ||
+  CompactBlockKind.git ||
+  CompactBlockKind.files ||
+  CompactBlockKind.openFiles ||
+  CompactBlockKind.mainFiles ||
+  CompactBlockKind.trackerWorking ||
+  CompactBlockKind.trackerRoutine ||
+  CompactBlockKind.trackerReleases ||
+  CompactBlockKind.trackerDeferred ||
+  CompactBlockKind.trackerArchive => true,
+  CompactBlockKind.charts ||
+  CompactBlockKind.charts1 ||
+  CompactBlockKind.charts2 ||
+  CompactBlockKind.charts3 ||
+  CompactBlockKind.charts4 ||
+  CompactBlockKind.charts5 ||
+  CompactBlockKind.charts6 ||
+  CompactBlockKind.agents ||
+  CompactBlockKind.alerts ||
+  CompactBlockKind.processes ||
+  CompactBlockKind.devices ||
+  CompactBlockKind.loadDesk => false,
+};
+
 /// The block that goes with [kind] wherever it is carried, the two always
 /// side by side, in the order the owner puts them in: the files of the
 /// main checkout and of the session's. The owner's word of 2026-11-30,

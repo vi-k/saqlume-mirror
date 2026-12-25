@@ -15,7 +15,7 @@ import '../../tracker/tracker_filter_menu.dart';
 import '../../tracker/tracker_model.dart';
 import '../../tracker/tracker_rows.dart';
 import '../../window/window_controller.dart';
-import '../block_fold.dart' show BlockNamesProject;
+import '../block_fold.dart' show BlockFold, BlockNamesProject;
 import '../compact_block.dart';
 import 'agent_marks.dart';
 import 'tracker_new_hidden.dart';
@@ -127,6 +127,11 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
   /// ([TrackerBook.search]).
   String? _searching;
 
+  /// Whether the search line takes the keys as it is built: the magnifier
+  /// opened it. Not once the block was folded over it: brought back by a
+  /// press elsewhere, it would take them from whoever has them.
+  bool _searchTakesKeys = false;
+
   /// The task just added that the filter hides, said under the heading.
   final _newHidden = TrackerNewHidden();
 
@@ -217,9 +222,22 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
     final searching =
         rowsShown &&
         (_searching == main || tracker.search(main, shelf: _shelf).isNotEmpty);
+    // Folded, the block shows no line, and the magnifier opens it rather
+    // than closes, the words kept.
+    final fold = BlockFold.take(context);
+    final shut = fold?.folded ?? false;
+    if (shut) _searchTakesKeys = false;
     void closeSearch() {
       tracker.setSearch(main, '', shelf: _shelf);
       setState(() => _searching = null);
+    }
+
+    void openSearch() {
+      fold?.bringIn();
+      setState(() {
+        _searching = main;
+        _searchTakesKeys = true;
+      });
     }
 
     // The cross and «Show» of a hidden new task: every kind, no tag, no
@@ -258,10 +276,12 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
           key: ValueKey(_key('tracker-search')),
           sign: const AgentMark(AgentSign.magnifier, size: 12),
           tooltip: words.trackerSearchTip,
-          act: Act(OwnerAction.searchToggle, what: _shelf, on: !searching),
-          onPressed: searching
-              ? closeSearch
-              : () => setState(() => _searching = main),
+          act: Act(
+            OwnerAction.searchToggle,
+            what: _shelf,
+            on: !searching || shut,
+          ),
+          onPressed: searching && !shut ? closeSearch : openSearch,
         ),
         if (!filter.usual)
           BlockAction.sign(
@@ -320,7 +340,7 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
                 initial: tracker.search(main, shelf: _shelf),
                 // Opened by the magnifier it takes the keys; built again
                 // over words searched before, it waits for a press.
-                takesKeys: _searching == main,
+                takesKeys: _searching == main && _searchTakesKeys,
                 onChanged: (typed) =>
                     tracker.setSearch(main, typed, shelf: _shelf),
                 onClose: closeSearch,

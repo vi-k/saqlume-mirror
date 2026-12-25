@@ -27,6 +27,23 @@ void main() {
     expect(mdCopyShown(doc, all(doc)), 'абвгдеёжз');
   });
 
+  // Task 502: the emoji is copied as written, by all of its parts.
+  test('shown copy keeps an emoji of joined parts whole', () {
+    const joined = '\u{1F469}\u200D\u{1F4BB}';
+    for (final text in [
+      '- $joined, a',
+      'a **$joined**',
+      '| a |\n|---|\n| $joined |',
+    ]) {
+      final doc = layout(text);
+      final at = text.indexOf(joined);
+      for (final selection in [all(doc), MdSelection(at, at + joined.length)]) {
+        final copied = mdCopyShown(doc, selection);
+        expect(copied, contains(joined), reason: '$text: $selection');
+      }
+    }
+  });
+
   test('shown copy keeps an item\'s marker and lines', () {
     final doc = layout('- один два\n- три', columns: 6);
     expect(mdCopyShown(doc, all(doc)), '- один два\n- три');

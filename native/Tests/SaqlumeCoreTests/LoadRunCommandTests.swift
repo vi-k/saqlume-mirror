@@ -27,8 +27,7 @@ final class LoadRunCommandTests: XCTestCase {
         let provider = LibprocProcessProvider()
         let step = try XCTUnwrap(eventually { try provider.snapshot().first { $0.parentPID == root } })
         defer { kill(step.identity.pid, SIGKILL) }
-        kill(step.identity.pid, SIGSTOP)
-        XCTAssertNotNil(eventually { try provider.snapshot().first { $0.identity == step.identity && $0.stopped } })
+        XCTAssertTrue(stopTillItStands(step.identity.pid))
 
         var reads = 0
         LoadRunCommand.wakeTree(root) {

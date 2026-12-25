@@ -1696,7 +1696,11 @@ void main() {
       ]) {
         expect(WindowLayout.decode(next.encode())!.todoDoneOpen, isTrue);
       }
-      expect(open.toJson()['todo_done_open'], isTrue);
+      expect(
+        open.toJson()['todo_done_open'],
+        isFalse,
+        reason: 'the other projects keep what stood for them all',
+      );
     });
 
     // «состояние окон История и Сводка сохранять для каждой сессии
@@ -3467,7 +3471,6 @@ void main() {
       ]) {
         expect(WindowLayout.decode(next.encode())!.trackerWaitingOnly, isTrue);
       }
-      expect(only.toJson()['tracker_waiting_only'], isTrue);
       expect(
         WindowLayout.initial.toJson().containsKey('tracker_waiting_only'),
         isFalse,

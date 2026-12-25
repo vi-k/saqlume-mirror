@@ -60,8 +60,10 @@ struct HeavyRun: Equatable, Sendable {
 /// Files a run names by a substitution alone are no files here: an empty
 /// one leaves the whole suite (task 497). But for a variable the line set to
 /// words, a loop's (`for`, `while read`) and an array's written out: those
-/// name something. What a loop or an `if` gives them counts in its body, and
-/// after it only when it was given for certain.
+/// name something. A run is judged by each value the ways through the line
+/// before it (`if`, a loop, `&&` and `||`) may have left: listed when one of
+/// them leaves it the whole suite. Of the conditions only whether a variable
+/// is empty is read.
 ///
 /// Gaps left on purpose: a run in a double-quoted `"$(…)"`, and a program
 /// named by a variable, are not seen; the arguments of a function or a
@@ -103,82 +105,205 @@ enum HeavyRunParser {
         var found: [HeavyRun] = []
         /// Whether a step other than `cd` and settings of variables was read.
         var stepped = false
-        /// The variables that name something whenever they are read: set to
-        /// words, a loop's, an array's written out in the line.
-        var filled: Set<String> = []
+        /// What the variables hold at the point read.
+        private var state = State()
+        /// What the point read stands in, the line itself first.
+        private var frames: [Frame] = []
 
-        mutating func read(_ command: String, in start: String?, depth: Int, variables outer: [String: String] = [:]) {
-            var variables = outer
+        init(home: String?) { self.home = home }
+
+        mutating func read(_ command: String, in start: String?, depth: Int) {
+            let outside = (state, frames)
+            frames = [Frame(.line)]
+            defer { (state, frames) = outside }
             var directory = start
-            var directories: [String?] = []
-            // The array each of the parentheses round this point fills, nil
-            // for a subshell and a substitution.
-            var arrays: [String?] = []
-            var blocks: [Block] = []
             let events = cut(DeviceCommandParser.stripHeredocs(command)).events
             for (index, event) in events.enumerated() {
                 switch event {
                 case let .open(array):
-                    directories.append(directory)
-                    arrays.append(array?.name)
-                    if let array {
-                        variables[array.name] = nil
-                        if !array.adds { filled.remove(array.name) }
-                    }
+                    if let array, !array.adds { state.values[array.name] = [Value(filled: false)] }
+                    frames.append(Frame(.parenthesis(array: array?.name, directory: directory, dead: state.dead)))
                 case .close:
-                    if let outside = directories.popLast() { directory = outside }
-                    _ = arrays.popLast()
+                    // `a)` of a `case` closes nothing.
+                    guard case let .parenthesis(array, outside, dead) = frames.last?.kind else { continue }
+                    leave()
+                    directory = outside
+                    state.dead = dead
+                    var last = Outcome(ifSo: state, ifNot: state)
+                    if array != nil { last.ifNot.dead = true }
+                    frames[frames.count - 1].last = last
+                case let .link(link):
+                    join(link)
                 case let .piece(text, source):
-                    if case .some(.some) = arrays.last {} else { follow(source, &blocks) }
-                    // `NAME=(a b)`: the piece before its parenthesis, and the
-                    // words in it, which are no command.
-                    if index + 1 < events.count, case .open(array: .some) = events[index + 1] { continue }
-                    if case let .some(.some(name)) = arrays.last {
+                    // The words of an array, which are no command.
+                    if case let .parenthesis(array?, _, _) = frames.last?.kind {
+                        let filled = state.filled
                         if (rawWords(source) ?? []).contains(where: { hiddenWord($0, filled: filled) == nil }) {
-                            filled.insert(name)
+                            state.values[array] = [Value(filled: true)]
                         }
                         continue
                     }
-                    step(text, source: source, directory: &directory, variables: &variables, depth: depth)
+                    follow(source)
+                    // `NAME=(a b)`: the piece before its parenthesis.
+                    if index + 1 < events.count, case .open(array: .some) = events[index + 1] { continue }
+                    step(text, source: source, directory: &directory, depth: depth)
+                    frames[frames.count - 1].last = outcome(of: source)
                 }
             }
         }
 
-        /// A loop that may not go round, or an `if`, the line is in.
-        private struct Block {
-            /// What was filled before it.
-            let before: Set<String>
-            /// What every branch of an `if` read so far filled.
-            var branches: Set<String>?
-            var hasElse = false
+        // MARK: The ways through a line
+
+        /// One value a variable may hold.
+        private struct Value: Equatable {
+            /// Nil for one the line does not show.
+            var text: String?
+            /// Whether it names something.
+            var filled: Bool
         }
 
-        /// Begins and ends the [blocks] by the shell's words [source] starts
-        /// with.
-        private mutating func follow(_ source: String, _ blocks: inout [Block]) {
+        private struct State {
+            /// The most values kept of a variable.
+            static let most = 8
+
+            /// What each variable the line set may hold, the last set first.
+            var values: [String: [Value]] = [:]
+            /// Whether the line does not come here (`exit`).
+            var dead = false
+
+            /// The variables that name something whatever way was gone.
+            var filled: Set<String> { Set(values.filter { $0.value.allSatisfy(\.filled) }.keys) }
+
+            /// Where this way and [other] meet.
+            func met(_ other: State) -> State {
+                if other.dead, !dead { return self }
+                if dead, !other.dead { return other }
+                var met = self
+                for name in Set(values.keys).union(other.values.keys) {
+                    let unset = [Value(filled: false)]
+                    let mine = values[name] ?? unset
+                    let all = mine + (other.values[name] ?? unset).filter { !mine.contains($0) }
+                    // Of many the one that names nothing is the one to keep.
+                    met.values[name] = all.count <= State.most
+                        ? all : Array(all.filter { !$0.filled }.prefix(State.most / 2) + all.filter(\.filled).prefix(State.most / 2))
+                }
+                return met
+            }
+        }
+
+        /// The variables after a command that did what it was asked, and
+        /// after one that did not.
+        private struct Outcome {
+            var ifSo: State
+            var ifNot: State
+        }
+
+        /// The line, or what stands in it as one command.
+        private struct Frame {
+            enum Kind {
+                case line, brace, branches
+                case loop(until: Bool)
+                case parenthesis(array: String?, directory: String?, dead: Bool)
+            }
+
+            let kind: Kind
+            /// The last command read, and the list of `&&` and `||` before it.
+            var last: Outcome?
+            var before: Outcome?
+            var link = Link.end
+            var negated = false
+            /// Whether the condition of the `if` or the loop is read now.
+            var asks = false
+            /// The list that ended last: the condition, at `then` and `do`.
+            var condition: Outcome?
+            /// The way that goes round the branch or the body read now.
+            var around: State?
+            /// The ways out of the branches read, and of `break`, `continue`.
+            var out: [State] = []
+
+            init(_ kind: Kind) { self.kind = kind }
+        }
+
+        /// Ends a command at [link].
+        private mutating func join(_ link: Link) {
+            let at = frames.count - 1
+            guard link != .pipe, var last = frames[at].last else { return }
+            if frames[at].negated { last = Outcome(ifSo: last.ifNot, ifNot: last.ifSo) }
+            if let before = frames[at].before {
+                switch frames[at].link {
+                case .and: last.ifNot = last.ifNot.met(before.ifNot)
+                case .or: last.ifSo = last.ifSo.met(before.ifSo)
+                case .end, .pipe: break
+                }
+            }
+            frames[at].last = nil
+            frames[at].negated = false
+            frames[at].link = link
+            frames[at].before = link == .end ? nil : last
+            frames[at].condition = last
+            switch link {
+            case .and: state = last.ifSo
+            case .or: state = last.ifNot
+            case .end, .pipe: state = last.ifSo.met(last.ifNot)
+            }
+        }
+
+        /// Ends what the innermost frame holds: one command of the frame
+        /// round it.
+        private mutating func leave() {
+            join(.end)
+            let frame = frames.removeLast()
+            for way in frame.out.reversed() + [frame.around].compactMap({ $0 }) { state = state.met(way) }
+            frames[frames.count - 1].last = Outcome(ifSo: state, ifNot: state)
+        }
+
+        /// Follows the shell's words [source] starts with.
+        private mutating func follow(_ source: String) {
             let words = rawWords(source) ?? source.split(whereSeparator: \.isWhitespace).map(String.init)
             for word in words {
-                switch word {
-                case "while", "until", "if":
-                    blocks.append(Block(before: filled))
-                case "for":
-                    // Over words written out it goes round for certain.
+                let at = frames.count - 1
+                let condition = frames[at].condition ?? Outcome(ifSo: state, ifNot: state)
+                switch (word, frames[at].kind) {
+                case ("!", _):
+                    frames[at].negated.toggle()
+                case ("{", _):
+                    frames.append(Frame(.brace))
+                case ("if", _):
+                    frames.append(Frame(.branches))
+                    frames[at + 1].asks = true
+                case ("while", _), ("until", _):
+                    frames.append(Frame(.loop(until: word == "until")))
+                    frames[at + 1].asks = true
+                case ("for", _):
+                    // Over words written out it goes round for certain, by
+                    // numbers (`for ((…))`) it may not.
+                    let filled = state.filled
                     let list = words.drop { $0 != "in" }.dropFirst()
-                    let mayBeNone = !list.isEmpty && list.allSatisfy { hiddenWord($0, filled: filled) != nil }
-                    blocks.append(Block(before: filled, hasElse: !mayBeNone))
+                    let mayBeNone = words.last == "for"
+                        || (!list.isEmpty && list.allSatisfy { hiddenWord($0, filled: filled) != nil })
+                    var loop = Frame(.loop(until: false))
+                    loop.around = state
+                    loop.around?.dead = !mayBeNone
+                    frames.append(loop)
                     return
-                case "elif", "else":
-                    guard var block = blocks.popLast() else { return }
-                    block.branches = block.branches?.intersection(filled) ?? filled
-                    block.hasElse = word == "else"
-                    filled = block.before
-                    blocks.append(block)
-                case "fi", "done":
-                    guard let block = blocks.popLast() else { return }
-                    if let branches = block.branches { filled.formIntersection(branches) }
-                    if !block.hasElse { filled.formIntersection(block.before) }
+                case ("then", .branches):
+                    (state, frames[at].around) = (condition.ifSo, condition.ifNot)
+                    frames[at].asks = false
+                case ("elif", .branches), ("else", .branches):
+                    frames[at].out.append(state)
+                    if let around = frames[at].around { state = around }
+                    frames[at].around = nil
+                    frames[at].asks = word == "elif"
+                case ("do", .loop(let until)):
+                    frames[at].asks = false
+                    // A `for` has its way round already.
+                    guard frames[at].around == nil else { continue }
+                    state = until ? condition.ifNot : condition.ifSo
+                    frames[at].around = until ? condition.ifSo : condition.ifNot
+                case ("fi", .branches), ("done", .loop), ("}", .brace):
+                    leave()
                     return
-                case "then", "do", "!", "{", "time":
+                case ("then", _), ("do", _), ("time", _):
                     continue
                 default:
                     return
@@ -186,20 +311,131 @@ enum HeavyRunParser {
             }
         }
 
-        private mutating func step(
-            _ text: String, source: String, directory: inout String?, variables: inout [String: String], depth: Int
-        ) {
-            let segment = DeviceCommandParser.segment(
-                variables.isEmpty ? text : expanded(text, variables), inString: false)
+        /// The variables after the simple command [source], read already.
+        private mutating func outcome(of source: String) -> Outcome {
+            var both = Outcome(ifSo: state, ifNot: state)
+            let words = (rawWords(source) ?? []).drop {
+                DeviceCommandParser.keywords.contains($0) || DeviceCommandParser.assignmentSplit($0) != nil
+            }
+            guard let name = words.first else {
+                // A setting of variables comes out, but for a command's in it.
+                both.ifNot.dead = !source.contains("`") && !source.contains("$(") && source.contains("=") || state.dead
+                return both
+            }
+            switch name {
+            case "exit", "return", "break", "continue":
+                if name == "break" || name == "continue",
+                   let loop = frames.lastIndex(where: { if case .loop = $0.kind { true } else { false } }) {
+                    frames[loop].out.append(state)
+                }
+                state.dead = true
+                both.ifSo.dead = true
+                both.ifNot.dead = true
+            case "[", "[[", "test":
+                guard let (variable, full) = asked(words.dropFirst(), joins: name == "[[") else { break }
+                let name = String(variable)
+                let values = state.values[name] ?? [Value(filled: false)]
+                // What it cannot answer is no way through the line.
+                var something = both.ifSo
+                something.values[name] = values.filter { $0.text != "" }.map { Value(text: $0.text, filled: true) }
+                something.dead = something.dead || something.values[name]?.isEmpty != false
+                var nothing = both.ifSo
+                nothing.values[name] = [Value(text: "", filled: false)]
+                nothing.dead = nothing.dead || values.allSatisfy(\.filled)
+                // A way not gone still reads the values there were.
+                if something.values[name]?.isEmpty != false { something.values[name] = values }
+                both = full ? Outcome(ifSo: something, ifNot: nothing) : Outcome(ifSo: nothing, ifNot: something)
+            case ":", "true":
+                both.ifNot.dead = true
+            case "wait" where words.count > 1, "mkdir" where !words.contains("-p"):
+                // The outcome of the command waited for; a folder there is.
+                break
+            case _ where sure.contains(name) && !frames[frames.count - 1].asks:
+                both.ifNot.dead = true
+            default: break
+            }
+            return both
+        }
+
+        /// The variable the words of a `[` ask of whether it holds something
+        /// (`-n "$F"`, `${#F[@]} -gt 0`), or whether it does not.
+        /// [joins] is `[[`, where one that holds nothing is a word still:
+        /// `[ -n $F ]` and `[ -n "${F[@]}" ]` of none are so, and tell nothing.
+        private func asked(_ words: ArraySlice<String>, joins: Bool) -> (variable: Substring, full: Bool)? {
+            var words = words.filter { $0 != "]" && $0 != "]]" }
+            let not = words.first == "!"
+            if not { words.removeFirst() }
+            func variable(_ word: String, _ opening: String) -> Substring? {
+                var bare = word[...]
+                if bare.count > 1, bare.first == "\"", bare.last == "\"" { bare = bare.dropFirst().dropLast() }
+                guard bare.hasPrefix(opening) else { return nil }
+                bare = bare.dropFirst(opening.count)
+                if opening.hasSuffix("#") || bare.first == "{" {
+                    guard bare.last == "}" else { return nil }
+                    bare = bare.dropLast()
+                    if bare.first == "{" { bare = bare.dropFirst() }
+                    if bare.hasSuffix("[@]") || bare.hasSuffix("[*]") { bare = bare.dropLast(3) }
+                }
+                let isName = !bare.isEmpty
+                    && bare.allSatisfy { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
+                return isName ? bare : nil
+            }
+            switch words.count {
+            case 2 where words[0] == "-n" && !joins && (!words[1].hasPrefix("\"") || words[1].contains("[@]")):
+                return nil
+            case 2 where words[0] == "-n" || words[0] == "-z":
+                return variable(words[1], "$").map { ($0, (words[0] == "-n") != not) }
+            case 3 where words[2] == "0" && ["-gt", "-ne", "-eq"].contains(words[1]):
+                return variable(words[0], "${#").map { ($0, (words[1] != "-eq") != not) }
+            default:
+                return nil
+            }
+        }
+
+        /// The values the variables [text] names may hold there, a set for
+        /// each way: the last set, each other of each variable alone, and all
+        /// that may name nothing doing so at once.
+        private func ways(of text: String) -> [[String: Value]] {
+            let last = state.values.compactMapValues(\.first)
+            var ways = [last]
+            var none = last
+            for (name, values) in state.values.sorted(by: { $0.key < $1.key }) where values.count > 1 && names(name, in: text) {
+                if let empty = values.first(where: { !$0.filled }) { none[name] = empty }
+                for value in values.dropFirst() {
+                    var way = last
+                    way[name] = value
+                    ways.append(way)
+                }
+            }
+            return ways.contains(none) ? ways : ways + [none]
+        }
+
+        private func names(_ variable: String, in text: String) -> Bool {
+            text.split(separator: "$", omittingEmptySubsequences: false).dropFirst().contains { after in
+                let name = after.drop { "{=#".contains($0) }
+                    .prefix { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
+                return name == variable
+            }
+        }
+
+        private mutating func step(_ text: String, source: String, directory: inout String?, depth: Int) {
+            let ways = ways(of: text)
+            func read(_ way: [String: Value]) -> DeviceCommandParser.Segment {
+                DeviceCommandParser.segment(expanded(text, way), inString: false)
+            }
+            let segment = read(ways[0])
             guard let program = segment.words.first else {
-                set(segment.prefix, in: &variables)
+                set(ways.map { ($0, read($0).prefix) })
                 return
             }
             if program == "export" {
-                for word in segment.words.dropFirst() {
-                    guard let equals = DeviceCommandParser.assignmentSplit(word) else { continue }
-                    set([String(word[..<equals]): String(word[word.index(after: equals)...])], in: &variables)
-                }
+                set(ways.map { way in
+                    (way, Dictionary(read(way).words.dropFirst().compactMap { word in
+                        DeviceCommandParser.assignmentSplit(word).map {
+                            (String(word[..<$0]), String(word[word.index(after: $0)...]))
+                        }
+                    }, uniquingKeysWith: { $1 }))
+                })
                 return
             }
             if program == "cd" {
@@ -214,14 +450,13 @@ enum HeavyRunParser {
             }
             let here = segment.folders.reduce(directory) { moved(from: $0, to: $1) }
             if let script = segment.script {
-                if depth < maxNesting { read(script, in: here, depth: depth + 1, variables: variables) }
+                if depth < maxNesting { self.read(script, in: here, depth: depth + 1) }
                 return
             }
             let name = DeviceCommandParser.basename(program)
             defer { stepped = true }
             if name == "for", segment.words.count > 1 {
-                variables[segment.words[1]] = nil
-                filled.insert(segment.words[1])
+                state.values[segment.words[1]] = [Value(filled: true)]
             }
             if name == "read" {
                 // A loop goes round only on what was read; any other `read`
@@ -229,14 +464,31 @@ enum HeavyRunParser {
                 let loops = (rawWords(source) ?? []).prefix { DeviceCommandParser.keywords.contains($0) }
                     .contains { $0 == "while" || $0 == "until" }
                 for word in segment.words.dropFirst() where !word.hasPrefix("-") {
-                    variables[word] = nil
-                    if loops { filled.insert(word) } else { filled.remove(word) }
+                    state.values[word] = [Value(filled: loops)]
                 }
             }
             guard isProgram(name), !trivial.contains(name) else { return }
+            let runs = ways.map { way in
+                run(way == ways[0] ? segment : read(way), source: source, filled: Set(way.filter(\.value.filled).keys))
+            }
+            // The whole suite by one way, and files or one test by another.
+            guard let run = runs.compactMap({ $0 }).first(where: \.listed) ?? runs[0] else { return }
+            found.append(HeavyRun(
+                words: run.words, program: run.program, directory: here, listed: run.listed,
+                hidesFiles: run.hidesFiles || (run.listed && !runs.allSatisfy { $0?.listed == true }),
+                identifiable: run.identifiable && ways.count == 1, first: !stepped, written: written(source)))
+        }
+
+        /// The run [segment] is with the variables of [filled] naming
+        /// something, or nil when it is none.
+        private func run(
+            _ segment: DeviceCommandParser.Segment, source: String, filled: Set<String>
+        ) -> (words: [String], program: String?, listed: Bool, hidesFiles: Bool, identifiable: Bool)? {
+            guard let program = segment.words.first else { return nil }
             let heredoc = segment.words.contains { $0.hasPrefix("<<") }
-            let words = normal([name] + DeviceCommandParser.withoutRedirections(Array(segment.words.dropFirst())))
-            guard !isLightByItself(words), !isPreparation(words) else { return }
+            let words = normal([DeviceCommandParser.basename(program)]
+                + DeviceCommandParser.withoutRedirections(Array(segment.words.dropFirst())))
+            guard !isLightByItself(words), !isPreparation(words) else { return nil }
             // A known tool is the same wherever it lies; a script is not.
             let isScript = program.contains("/") && !outputTools.contains(words[0]) && !interpreters.contains(words[0])
             let path = isScript ? DeviceCommandParser.expandUser(program, home: home) : nil
@@ -245,22 +497,30 @@ enum HeavyRunParser {
             let whole = isListed(words)
             let hidden = whole ? [] : hiddenWords(source, filled: filled)
             let hidesFiles = !hidden.isEmpty && isListed(words, hidden: hidden)
-            found.append(HeavyRun(
-                words: words, program: path, directory: here, listed: whole || hidesFiles, hidesFiles: hidesFiles,
-                identifiable: known, first: !stepped, written: written(source)))
+            return (words, path, whole || hidesFiles, hidesFiles, known)
         }
 
-        /// A value that is not plain text is not kept, but text round its
-        /// substitutions names something.
-        private mutating func set(_ values: [String: String], in variables: inout [String: String]) {
-            for (name, value) in values {
-                if HeavyRunParser.words(ofValue: value).contains(where: { substitution($0[...], filled: filled) == nil }) { filled.insert(name) } else { filled.remove(name) }
-                variables[name] = value.contains(where: { "$`(".contains($0) }) ? nil : value
+        /// Sets the variables to what each way sets them to. A value that is
+        /// not plain text is not kept, but text round its substitutions names
+        /// something.
+        private mutating func set(_ ways: [(way: [String: Value], values: [String: String])]) {
+            for name in Set(ways.flatMap(\.values.keys)) {
+                var values: [Value] = []
+                for (way, set) in ways {
+                    guard let text = set[name] else { continue }
+                    let filled = Set(way.filter(\.value.filled).keys)
+                    let value = Value(
+                        text: text.contains(where: { "$`(".contains($0) }) ? nil : text,
+                        filled: HeavyRunParser.words(ofValue: text)
+                            .contains { substitution($0[...], filled: filled) == nil })
+                    if !values.contains(value) { values.append(value) }
+                }
+                state.values[name] = values
             }
         }
 
         /// [text] with `$name` and `${name}` of [variables] put in.
-        private func expanded(_ text: String, _ variables: [String: String]) -> String {
+        private func expanded(_ text: String, _ variables: [String: Value]) -> String {
             guard text.contains("$") else { return text }
             var out = ""
             var rest = Substring(text)
@@ -271,7 +531,7 @@ enum HeavyRunParser {
                 if braced { after = after.dropFirst() }
                 let name = String(after.prefix { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) })
                 let end = after.dropFirst(name.count)
-                if let value = variables[name], !braced || end.first == "}" {
+                if let value = variables[name]?.text, !braced || end.first == "}" {
                     out += value
                     rest = braced ? end.dropFirst() : end
                 } else {
@@ -482,6 +742,12 @@ enum HeavyRunParser {
         /// A parenthesis, with the array it fills (`NAME=(`, `NAME+=(`).
         case open(array: ArrayName?)
         case close
+        case link(Link)
+    }
+
+    /// What stands between two commands: `;`, `&` and a new line are the end.
+    enum Link: Equatable {
+        case end, and, or, pipe
     }
 
     struct ArrayName: Equatable {
@@ -519,6 +785,12 @@ enum HeavyRunParser {
                 events.append(.piece(piece.read, source: piece.source))
             }
             piece = Piece()
+        }
+        /// A new line goes on after `&&`, `||` and `|`.
+        func link(_ link: Link) {
+            finish()
+            if case .link = events.last { return }
+            events.append(.link(link))
         }
         func open(_ interrupted: Piece?, backquote: Bool, array: ArrayName? = nil) {
             outer.append((interrupted, backquote, index))
@@ -603,10 +875,17 @@ enum HeavyRunParser {
                         piece = Piece()
                         open(interrupted, backquote: true)
                     }
-                case ";", "&", "|":
-                    finish()
+                case "&", "|":
+                    let twice = next < command.endIndex && command[next] == character
+                    link(twice ? (character == "&" ? .and : .or) : (character == "&" ? .end : .pipe))
+                    if twice {
+                        index = command.index(after: next)
+                        continue
+                    }
+                case ";":
+                    link(.end)
                 case _ where character.isNewline:
-                    finish()
+                    link(.end)
                 default:
                     piece.append(character)
                 }
@@ -642,6 +921,12 @@ enum HeavyRunParser {
         "shift", "sleep", "sort", "source", "stat", "sw_vers", "sysctl", "tail", "tee", "test", "touch", "tr",
         "trap", "tree", "true", "type", "typeset", "ulimit", "umask", "uname", "uniq", "unset", "unsetopt",
         "uptime", "wait", "wc", "which", "whoami", "yes",
+    ]
+
+    /// Commands taken to come out: what stands behind one and `&&` is done.
+    private static let sure: Set<String> = [
+        ":", "true", "cd", "pushd", "popd", "mkdir", "touch", "echo", "printf", "export", "local", "declare", "typeset",
+        "readonly", "set", "setopt", "unset", "sleep", "date", "wait", "for",
     ]
 
     /// Analyzers, formatters and linters that are programs of their own.

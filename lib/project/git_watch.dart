@@ -141,6 +141,13 @@ class GitWatch extends ChangeNotifier {
   /// The project's main checkout, which [checkout] may be.
   Worktree? get main => _main;
 
+  /// The main checkout while [checkout] is a worktree beside it; null while
+  /// the session works in the main checkout itself.
+  Worktree? get mainBeside => switch ((_checkout, _main)) {
+    (final here?, final main?) when main.path != here.path => main,
+    _ => null,
+  };
+
   /// Whether git was found to ask; the files are read without it.
   bool get gitFound => _git != null;
 

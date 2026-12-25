@@ -4,6 +4,7 @@ library;
 
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,7 @@ import 'package:saqlume/app/localized_app.dart' show saqlumeTheme;
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/panel/block_fold.dart';
 import 'package:saqlume/panel/block_menu.dart';
 import 'package:saqlume/panel/blocks/todo_block.dart';
@@ -89,7 +91,14 @@ void main() {
 
   /// Twelve open tasks, three of them bugs: the bugs hidden, the heading
   /// says «скрыто 3», and every sign of the heading stands.
-  Future<void> pumpHeading(WidgetTester tester, Locale locale) async {
+  /// The heading of a block [width] points wide, less its sides unless
+  /// said.
+  Future<void> pumpHeading(
+    WidgetTester tester,
+    Locale locale, {
+    double width = WindowLayout.rightMinimum - 2 * panelSidePadding,
+    bool offersTall = false,
+  }) async {
     final helper = FakeHelper();
     final list = {
       'project': project,
@@ -156,8 +165,7 @@ void main() {
             child: Align(
               alignment: Alignment.topLeft,
               child: SizedBox(
-                // The panel at its narrowest, less its sides.
-                width: WindowLayout.rightMinimum - 2 * panelSidePadding,
+                width: width,
                 child: ListView(
                   shrinkWrap: true,
                   children: [
@@ -166,6 +174,8 @@ void main() {
                       child: BlockFold(
                         folded: false,
                         onFold: ({required folded}) {},
+                        sign: blockSign(CompactBlockKind.todo),
+                        onTall: offersTall ? ({required tall}) {} : null,
                         child: TodoBlock(
                           book: book,
                           window: window,
@@ -184,6 +194,60 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  // Task 521: a side of 260 points has room for the button that makes the
+  // block tall beside the others; on a narrower left it stands on the
+  // block's own sign, and nothing of the heading moves on either.
+  for (final locale in AppLocalizations.supportedLocales) {
+    for (final width in [WindowLayout.rightMinimum, WindowLayout.leftMinimum]) {
+      testWidgets('the button of the height moves no other sign at $width '
+          'points, ${locale.languageCode}', (tester) async {
+        await closingTodoBook(tester, () => book, () async {
+          await pumpHeading(tester, locale, width: width, offersTall: true);
+          final words = lookupAppLocalizations(locale);
+          final hidden = find.text(words.trackerBlockHidden(3));
+          final button = find.byKey(const ValueKey('block-tall'));
+          final sign = find.byKey(const ValueKey('block-sign'));
+          List<double> signs() => [
+            for (final key in [
+              'tracker-filter',
+              'tracker-search',
+              'tracker-filter-reset',
+              'tracker-add',
+            ])
+              tester.getTopLeft(find.byKey(Key(key))).dx,
+            tester.getTopLeft(find.byKey(const ValueKey('block-fold'))).dx,
+          ];
+          final before = signs();
+          final signAt = tester.getRect(sign);
+          expect(button, findsNothing);
+
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
+          );
+          addTearDown(mouse.removePointer);
+          await mouse.addPointer(location: tester.getCenter(hidden));
+          await tester.pumpAndSettle();
+          expect(button, findsOneWidget);
+          expect(signs(), before);
+          final paragraph = tester.renderObject<RenderParagraph>(hidden);
+          expect(
+            paragraph.size.width,
+            greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(0)),
+          );
+          final at = tester.getRect(button);
+          if (width < WindowLayout.rightMinimum) {
+            expect(sign, findsNothing);
+            expect(at.center.dx, moreOrLessEquals(signAt.center.dx));
+          } else {
+            expect(sign, findsOneWidget);
+            expect(at.left, greaterThanOrEqualTo(tester.getRect(hidden).right));
+            expect(at.right, lessThanOrEqualTo(before.first));
+          }
+        });
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    }
   }
 
   for (final locale in AppLocalizations.supportedLocales) {

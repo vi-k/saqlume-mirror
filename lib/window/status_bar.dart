@@ -20,10 +20,11 @@ import '../core/model/settings.dart' show SleepMode;
 import '../core/native/native_control.dart' show StatusAgents;
 import '../core/platform/system_parts.dart';
 import '../l10n/app_localizations.dart';
-import '../panel/block_arrangement.dart' show CompactBlockKind, blockFoldsAsked;
+import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/block_colour.dart' show machineHue;
 import '../panel/block_menu.dart'
     show panelMenuDivider, panelMenuItemStyle, panelMenuStyle;
+import '../panel/block_state.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart'
     show
@@ -386,11 +387,9 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
     if (widget.window.layout.tabOf(kind) case final tab?) {
       widget.window.openTab(tab);
     }
-    for (final asked in blockFoldsAsked(kind, folded: false)) {
-      unawaited(
-        widget.controller.setPanelFold(asked.name, folded: asked.folded),
-      );
-    }
+    // Another block tall there would leave it its heading alone.
+    widget.window.makeRoomFor(kind);
+    leaveBlockFolded(widget.controller, widget.window, kind, folded: false);
   }
 
   /// The limits of Claude of every login in sight ([limitsInSight]), an

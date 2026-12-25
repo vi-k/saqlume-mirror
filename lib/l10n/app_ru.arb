@@ -656,6 +656,8 @@
   "trackerFilterTip": "Фильтр",
   "trackerArchiveOrderTip": "Порядок",
   "trackerArchiveOrder": "{order, select, closed{По времени завершения} number{По номеру} other{?}}",
+  "blockTall": "Развернуть на всю высоту",
+  "blockTallBack": "Вернуть остальные блоки",
   "trackerSearchTip": "Поиск",
   "trackerSearchHint": "Номер или слова",
   "trackerFilterReset": "Вернуть обычный фильтр",

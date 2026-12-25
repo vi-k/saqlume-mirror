@@ -5,6 +5,8 @@ import Glibc
 #elseif canImport(Musl)
 import Musl
 #endif
+import Foundation
+@testable import SaqlumeCore
 
 /// Stops the kernel from killing the test process over a peer that left.
 ///
@@ -23,4 +25,19 @@ import Musl
 /// their way up rather than each case remembering to.
 func ignoreSIGPIPEInThisProcess() {
     signal(SIGPIPE, SIG_IGN)
+}
+
+/// Stops [pid] and answers whether it stands. A stop sent while the process
+/// starts its program is lost on macOS (77 of 700 sent within its first
+/// 1.2 ms, measured 2026-12-25), so it is sent until the process does.
+@discardableResult
+func stopTillItStands(_ pid: pid_t, within seconds: TimeInterval = 5) -> Bool {
+    let system = SystemServices.libprocSystem()
+    let deadline = Date().addingTimeInterval(seconds)
+    repeat {
+        kill(pid, SIGSTOP)
+        if (try? system.processMetadata(pid: pid))?.stopped == true { return true }
+        Thread.sleep(forTimeInterval: 0.02)
+    } while Date() < deadline
+    return false
 }

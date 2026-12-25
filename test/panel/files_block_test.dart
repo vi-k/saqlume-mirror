@@ -9,6 +9,7 @@ import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/dragged_files.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/block_fold.dart';
 import 'package:saqlume/panel/blocks/files_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/side_fit.dart';
@@ -151,6 +152,7 @@ void main() {
     WidgetTester tester, {
     double height = 300,
     List<bool> kinds = const [false],
+    ValueNotifier<bool>? fold,
   }) async {
     final slots = [
       for (var i = 0; i <= kinds.length; i++) FitSlot(FitRole.shared),
@@ -174,7 +176,17 @@ void main() {
                     BlockFit(
                       key: ValueKey(main ? 'main-fit' : 'here-fit'),
                       slot: slots[i],
-                      child: filesBlock(main: main),
+                      child: fold == null
+                          ? filesBlock(main: main)
+                          : ValueListenableBuilder(
+                              valueListenable: fold,
+                              builder: (_, folded, _) => BlockFold(
+                                folded: folded,
+                                onFold: ({required folded}) =>
+                                    fold.value = folded,
+                                child: filesBlock(main: main),
+                              ),
+                            ),
                     ),
                   BlockFit(
                     key: const ValueKey('other'),
@@ -554,6 +566,40 @@ void main() {
     book.showProject(project, folder: project);
     await tester.pumpAndSettle();
     expect(scrollOf(tester, here).position.pixels, 60);
+  }, variant: _macOS);
+
+  // Task 521: another block tall leaves this one its heading alone, and the
+  // tree is built anew when it comes back.
+  testWidgets('opened after a fold, the tree stands scrolled where it was, '
+      'and the filter holds its words', (tester) async {
+    disk[near] = [for (var i = 0; i < 40; i++) 'f$i.md'];
+    book.showProject(project, folder: near);
+    final fold = ValueNotifier(false);
+    addTearDown(fold.dispose);
+    await pumpSide(tester, fold: fold);
+    final here = find.byKey(const ValueKey('here-fit'));
+    scrollOf(tester, here).position.jumpTo(200);
+    await tester.pump();
+    fold.value = true;
+    await tester.pumpAndSettle();
+    expect(row('f10.md'), findsNothing);
+    fold.value = false;
+    await tester.pumpAndSettle();
+    expect(scrollOf(tester, here).position.pixels, 200);
+
+    // The magnifier of the folded block opens it and keeps the words.
+    final field = find.byKey(const ValueKey('files-filter-field'));
+    await tester.tap(find.byKey(const ValueKey('files-filter')));
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'f1');
+    fold.value = true;
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('files-filter')));
+    await tester.pump();
+    await tester.pump();
+    expect(fold.value, isFalse);
+    expect(tester.widget<TextField>(field).controller!.text, 'f1');
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
   }, variant: _macOS);
 
   testWidgets('both checkouts long, the two blocks share the side, each '

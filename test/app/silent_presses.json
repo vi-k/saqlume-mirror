@@ -130,7 +130,8 @@
     "PlainPress.onPressed: fold.turn",
     "GestureDetector.onTap: onEmptyPress ?? press",
     "InkWell.onTap: section.folds ? section.onTap ?? open : null",
-    "InkWell.onTap: row.onTap ?? open"
+    "InkWell.onTap: row.onTap ?? open",
+    "SmallButton.onPressed: fold.turnTall"
   ],
   "lib/panel/compact_panel.dart": [
     "GestureDetector.onTap: open"

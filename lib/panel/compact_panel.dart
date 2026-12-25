@@ -46,6 +46,7 @@ import 'block_arrangement.dart';
 import 'block_carry.dart';
 import 'block_fold.dart';
 import 'block_menu.dart';
+import 'block_state.dart';
 import 'blocks/agent_marks.dart';
 import 'blocks/agents_block.dart';
 import 'blocks/changes_block.dart';
@@ -155,11 +156,13 @@ class _CompactPanelState extends State<CompactPanel>
     widget.controller.addListener(_closeCardOfEndedSession);
     widget.controller.addListener(_keepDevicesFresh);
     widget.host.codeEditors.addListener(_editorsChanged);
+    _listenForCheckout();
   }
 
   @override
   void didUpdateWidget(CompactPanel old) {
     super.didUpdateWidget(old);
+    _listenForCheckout();
     if (old.controller != widget.controller) {
       old.controller.removeListener(_closeCardOfEndedSession);
       old.controller.removeListener(_keepDevicesFresh);
@@ -192,6 +195,7 @@ class _CompactPanelState extends State<CompactPanel>
     widget.controller.removeListener(_closeCardOfEndedSession);
     widget.controller.removeListener(_keepDevicesFresh);
     widget.host.codeEditors.removeListener(_editorsChanged);
+    _checkoutTold?.removeListener(_followMainBeside);
     // The waits outlive the pointer by design; they must not outlive the panel.
     _cardBridge?.cancel();
     _wayTimer?.cancel();
@@ -1703,12 +1707,82 @@ class _CompactPanelState extends State<CompactPanel>
     },
   );
 
-  /// The block of [kind] folded or opened at the owner's press: the side
-  /// lays itself out anew as the block grows or shrinks ([SideFit]).
-  void _foldBlock(CompactBlockKind kind, {required bool folded}) {
-    for (final asked in blockFoldsAsked(kind, folded: folded)) {
-      _foldNamed(asked.name, folded: asked.folded);
+  /// Whether the block of [kind] is drawn as its heading alone: with a tall
+  /// block on the side, every other one, and as the owner left it otherwise.
+  bool _drawnFolded(CompactBlockKind kind) => switch (_tall) {
+    null => blockLeftFolded(widget.controller, widget.todo?.window, kind),
+    final tall => tall != kind,
+  };
+
+  /// The block that has the whole height of the side, but for the headings
+  /// of the others: the one the layout names, while it stands here with
+  /// something to show and beside another. The name stays otherwise: the
+  /// main checkout's files, gone while the session works there, come back
+  /// tall.
+  CompactBlockKind? get _tall {
+    final kind = widget.todo?.window.layout.tallOn(widget.tab);
+    return kind != null &&
+            widget.blocks.contains(kind) &&
+            _shows(kind) &&
+            _offersTall
+        ? kind
+        : null;
+  }
+
+  /// Whether a block of the side may be made tall: there is another whose
+  /// room it would take. The agents are none: they take what they need as
+  /// before.
+  bool get _offersTall =>
+      widget.todo != null &&
+      widget.blocks.where((kind) => _folds(kind) && _shows(kind)).length > 1;
+
+  /// Whether the block of [kind] draws anything here: the main checkout's
+  /// files are none while the session works in that checkout itself.
+  bool _shows(CompactBlockKind kind) =>
+      kind != CompactBlockKind.mainFiles || _mainBeside;
+
+  /// Whether the watch of the console's checkout knows a main checkout
+  /// beside it ([GitWatch.mainBeside]); yes without a watch to ask.
+  bool _mainBeside = true;
+
+  /// What says that the console's checkout may have changed: the watch
+  /// itself tells nobody of a new folder.
+  Listenable? _checkoutTold;
+
+  void _listenForCheckout() {
+    _checkoutTold?.removeListener(_followMainBeside);
+    final todo = widget.todo;
+    _checkoutTold =
+        todo == null || !widget.blocks.contains(CompactBlockKind.mainFiles)
+        ? null
+        : Listenable.merge([todo.book, todo.git, widget.controller]);
+    _checkoutTold?.addListener(_followMainBeside);
+    _mainBeside = _readMainBeside();
+  }
+
+  /// Follows the console's checkout as the blocks do, and asks.
+  bool _readMainBeside() {
+    final todo = widget.todo;
+    final git = todo?.git;
+    if (todo == null || git == null) return true;
+    git.follow(
+      gitFolderOf(
+        todo.book,
+        widget.controller.agentRows,
+        Platform.environment['HOME'] ?? '',
+      ),
+    );
+    return git.mainBeside != null;
+  }
+
+  void _followMainBeside() {
+    if (!mounted || _readMainBeside() == _mainBeside) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _followMainBeside());
+      return;
     }
+    setState(() => _mainBeside = !_mainBeside);
   }
 
   /// The block that is the head of the Agents side: the agents. A block
@@ -2502,8 +2576,21 @@ class _CompactPanelState extends State<CompactPanel>
     final card = '$blockCardPrefix${kind.name}';
     final shown = folds
         ? BlockFold(
-            folded: blockFolded(widget.controller.settings.compactFolded, kind),
-            onFold: ({required folded}) => _foldBlock(kind, folded: folded),
+            folded: _drawnFolded(kind),
+            onFold: ({required folded}) => leaveBlockFolded(
+              widget.controller,
+              widget.todo?.window,
+              kind,
+              folded: folded,
+            ),
+            tall: _tall == kind,
+            sideTall: _tall != null,
+            onTall: _offersTall
+                ? ({required tall}) => widget.todo?.window.setTall(
+                    widget.tab,
+                    tall ? kind : null,
+                  )
+                : null,
             onHover: (inside, heading, builder) =>
                 _hoverSection(inside ? card : null, heading, builder, null),
             cardOpen: _hoveredSection == card,
@@ -2563,7 +2650,7 @@ class _CompactPanelState extends State<CompactPanel>
       settings.mutedSessions,
     ];
     return [
-      if (_folds(kind)) blockFolded(settings.compactFolded, kind),
+      if (_folds(kind)) ...[_drawnFolded(kind), _tall, _offersTall],
       ...switch (kind) {
         CompactBlockKind.charts => [controller.chartsDrawnFrom],
         CompactBlockKind.agents when controller.fallbackRows.isNotEmpty => [

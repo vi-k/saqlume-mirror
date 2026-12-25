@@ -2785,6 +2785,14 @@
       }
     }
   },
+  "blockTall": "Fill the panel's height",
+  "@blockTall": {
+    "description": "Tooltip of the button on a block's heading in a side panel: the block takes the panel's whole height and the others keep their headings alone."
+  },
+  "blockTallBack": "Bring the other blocks back",
+  "@blockTallBack": {
+    "description": "Tooltip of the same button while the block has the panel's whole height: every block stands again as it did."
+  },
   "trackerSearchTip": "Search",
   "@trackerSearchTip": {
     "description": "Tooltip of the magnifier on the heading of the tracker block: it opens the search line under the heading."

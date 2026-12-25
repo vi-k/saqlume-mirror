@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
+import 'package:saqlume/window/panel_tab.dart';
+import 'package:saqlume/window/tab_blocks.dart';
 
 List<String> ids(List<CompactBlockChoice> rows) => [
   for (final row in rows) row.id,
@@ -150,6 +152,15 @@ void main() {
       'right': 'processor',
     });
     expect(moveCompactBlock(moved, moved.length - 1, from), original);
+  });
+
+  // «чтобы у каждого проекта было своё состояние блоков ToDo, Git и
+  // Explorer» (the owner, 2026-12-25, task 521).
+  test('the blocks of a project are those of its three tabs', () {
+    expect(CompactBlockKind.values.where(blockOfProject).toSet(), {
+      for (final tab in [PanelTab.todo, PanelTab.source, PanelTab.explorer])
+        ...?initialTabBlocks[tab],
+    });
   });
 
   // «основную ветку помести свёрнутой наверх» (the owner, 2026-11-29):

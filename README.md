@@ -69,10 +69,15 @@ and the open tasks. A button opens its tab, and the open tab's button folds the
 panel away and brings it back. So do ⌃⌘H, ⌃⌘E, ⌃⌘G and ⌃⌘T, also under **View →
 Panels**. Each project remembers its own tab. Drag a block by its heading to
 move it up, down, to the Agents panel or onto a tab's button, where the tab
-opens if you hold it a moment; the ⋯ at the end of the heading moves it too.
-The Agents panel always stays. Closing the window leaves saqlume running: click
-its Dock icon to bring the window back. To have saqlume start with your Mac,
-use **Open at login** in the same section of the settings.
+opens if you hold it a moment; the card that opens beside the heading moves it
+too. A click on the heading folds the block. The two arrows that show in the
+heading under the pointer give the block the whole height of the panel and
+leave the others their headings; a click on another heading moves the height
+there, and the same arrows bring every block back as it stood. Each project
+remembers how you left the blocks of Explorer, Source Control and To Do. The
+Agents panel always stays. Closing the window leaves saqlume running: click its
+Dock icon to bring the window back. To have saqlume start with your Mac, use
+**Open at login** in the same section of the settings.
 
 **Explorer.** The **Files** block shows the folder the console's session works
 in as a tree, its first row the branch, and **Open Files** above it lists the

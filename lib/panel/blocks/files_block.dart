@@ -24,6 +24,7 @@ import '../../shared/search_field.dart';
 import '../../todo/todo_book.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart' show CompactBlockKind;
+import '../block_fold.dart' show BlockFold;
 import '../block_menu.dart';
 import '../compact_block.dart';
 import '../lazy_tail.dart';
@@ -165,6 +166,14 @@ class _FilesBlockState extends State<FilesBlock> {
   /// What the filter field holds: none while it is closed, and the tree
   /// as it is while it is empty.
   String? _query;
+
+  /// Whether the field takes the keys as it is built: the magnifier opened
+  /// it. Not once the block was folded over it: brought back by a press
+  /// elsewhere, it would take them from whoever has them.
+  bool _filterTakesKeys = false;
+
+  /// Whether the block was drawn as its heading alone the last time.
+  bool _wasShut = false;
 
   /// Every file of the root [_everyOf], looked through once the filter
   /// opens on it; none until it is listed.
@@ -362,11 +371,7 @@ class _FilesBlockState extends State<FilesBlock> {
       if (checkout != null) return checkout.path;
       return folder != null && _plainFolder(folder) ? _whole(folder) : null;
     }
-    final main = _git.main;
-    final beside =
-        checkout != null && main != null && main.path != checkout.path
-        ? main.path
-        : null;
+    final beside = _git.mainBeside?.path;
     if (beside != null) {
       _mainGit ??= (widget.watch ?? GitWatch.new)()..addListener(_changed);
     }
@@ -403,6 +408,9 @@ class _FilesBlockState extends State<FilesBlock> {
         rows: const [],
       );
     }
+    final fold = BlockFold.take(context);
+    final shut = fold?.folded ?? false;
+    if (shut) _filterTakesKeys = false;
     final shownFile = links?.shownFile?.call();
     _reveal(shownFile);
     final query = _query;
@@ -456,7 +464,10 @@ class _FilesBlockState extends State<FilesBlock> {
       empty: words.filesEmptyFolder,
       titleAction: Row(
         mainAxisSize: MainAxisSize.min,
-        children: [_filterButton(words, theme), _collapseAll(words, theme)],
+        children: [
+          _filterButton(words, theme, fold),
+          _collapseAll(words, theme),
+        ],
       ),
       rows: [
         ?branch,
@@ -475,7 +486,10 @@ class _FilesBlockState extends State<FilesBlock> {
               onNear: () => setState(() => _shown = shown + filesPage),
             ),
     );
-    if (_tree.settled(root) && _settled.add(root)) _scrollBack(root);
+    final settled = _tree.settled(root) && _settled.add(root);
+    // Its rows shown again after the heading alone are a list built anew.
+    if (settled || (_wasShut && !shut)) _scrollBack(root);
+    _wasShut = shut;
     final block = NotificationListener<ScrollEndNotification>(
       onNotification: (end) {
         if (end.depth == 0 && end.metrics.axis == Axis.vertical) {
@@ -697,7 +711,12 @@ class _FilesBlockState extends State<FilesBlock> {
   }
 
   /// The magnifier that opens the filter over the tree, and closes it.
-  Widget _filterButton(AppLocalizations words, ThemeData theme) => IconButton(
+  /// Folded, the block shows no field: it opens, the words kept.
+  Widget _filterButton(
+    AppLocalizations words,
+    ThemeData theme,
+    BlockFold? fold,
+  ) => IconButton(
     key: const ValueKey('files-filter'),
     tooltip: words.filesFilter,
     iconSize: 14,
@@ -712,14 +731,22 @@ class _FilesBlockState extends State<FilesBlock> {
       Act(
         OwnerAction.searchToggle,
         what: CompactBlockKind.files,
-        on: _query == null,
+        on: _query == null || (fold?.folded ?? false),
       ),
-      () => _query == null ? _openFilter() : _closeFilter(),
+      () => _query == null || (fold?.folded ?? false)
+          ? _openFilter(fold)
+          : _closeFilter(),
     ),
     icon: const Icon(Icons.search),
   );
 
-  void _openFilter() => setState(() => _query = '');
+  void _openFilter(BlockFold? fold) {
+    fold?.bringIn();
+    setState(() {
+      _query ??= '';
+      _filterTakesKeys = true;
+    });
+  }
 
   void _closeFilter() {
     if (!mounted || _query == null) return;
@@ -786,6 +813,8 @@ class _FilesBlockState extends State<FilesBlock> {
     labelField: (style) => SearchField(
       name: 'files-filter',
       style: style,
+      initial: _query ?? '',
+      takesKeys: _filterTakesKeys,
       onChanged: (typed) {
         if (!mounted) return;
         setState(() {

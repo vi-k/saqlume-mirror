@@ -48,6 +48,8 @@ const materialGlyphs = <(String, IconData)>[
   ('Предыдущее', Icons.keyboard_arrow_up),
   ('Следующее', Icons.keyboard_arrow_down),
   ('Фильтр по имени', Icons.search),
+  ('Развернуть на всю высоту', Icons.open_in_full),
+  ('Вернуть остальные блоки', Icons.close_fullscreen),
   ('Свернуть папки', Icons.unfold_less),
   ('Свёрнута', Icons.chevron_right),
   ('Раскрыта', Icons.expand_more),

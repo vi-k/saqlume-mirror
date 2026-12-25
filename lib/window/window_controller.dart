@@ -148,6 +148,19 @@ final class WindowController extends ChangeNotifier {
   void setTodoFile(String project, String? file) =>
       _change(_layout.withTodoFile(project, file));
 
+  /// The project's block of [kind] folded or opened in the project in the
+  /// centre ([WindowLayout.withBlockShut]).
+  void setBlockShut(CompactBlockKind kind, {required bool shut}) =>
+      _change(_layout.withBlockShut(kind, shut: shut));
+
+  /// [kind] over the whole height of [tab], or of the left side for null;
+  /// for no [kind], the blocks back ([WindowLayout.withTall]).
+  void setTall(PanelTab? tab, CompactBlockKind? kind) =>
+      _change(_layout.withTall(tab, kind));
+
+  /// No other block tall where [kind] stands ([WindowLayout.withRoomFor]).
+  void makeRoomFor(CompactBlockKind kind) => _change(_layout.withRoomFor(kind));
+
   /// «Done (N)» in the Tasks block, opened or folded.
   void setTodoDoneOpen(bool open) => _change(_layout.withTodoDoneOpen(open));
 
@@ -258,10 +271,16 @@ final class WindowController extends ChangeNotifier {
 
   /// The place the centre is at: the folder of its console's project,
   /// [worldPlace] or [noProjectPlace]. The right panel draws the tab
-  /// remembered there. Nothing is written: the place is the window's to
-  /// say, and every memory is kept already.
-  void showPlace(String place, {({String row, String path})? changes}) {
-    final next = _layout.atPlace(place).atChanges(changes);
+  /// remembered there, and the panels the blocks as they were left in the
+  /// project [blocks], its main checkout ([WindowLayout.blocksPlace]).
+  /// Nothing is written: the place is the window's to say, and every memory
+  /// is kept already.
+  void showPlace(
+    String place, {
+    String? blocks,
+    ({String row, String path})? changes,
+  }) {
+    final next = _layout.atPlace(place, blocks: blocks).atChanges(changes);
     if (identical(next, _layout)) return;
     _layout = next;
     notifyListeners();

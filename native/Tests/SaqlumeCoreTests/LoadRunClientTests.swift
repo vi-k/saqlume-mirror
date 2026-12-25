@@ -831,8 +831,8 @@ final class LoadRunClientTests: XCTestCase {
         ])
         let pid = try commandPID()
         let child = try XCTUnwrap(Int32(String(contentsOf: step, encoding: .utf8).trimmingCharacters(in: .newlines)))
-        kill(pid, SIGSTOP)
-        kill(child, SIGSTOP)
+        XCTAssertTrue(stopTillItStands(pid))
+        XCTAssertTrue(stopTillItStands(child))
         helper.send(event: Self.pause("owner"), to: 0)
         XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
 
@@ -915,8 +915,8 @@ final class LoadRunClientTests: XCTestCase {
             kill(child, SIGKILL)
             kill(pid, SIGKILL)
         }
-        kill(pid, SIGSTOP)
-        kill(child, SIGSTOP)
+        XCTAssertTrue(stopTillItStands(pid))
+        XCTAssertTrue(stopTillItStands(child))
         let after = try stand(pid, child)
 
         process.terminate()

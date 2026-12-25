@@ -48,6 +48,10 @@ enum OwnerAction {
   /// whether it is folded now.
   blockFold,
 
+  /// A block was given the whole height of its side, or the side its other
+  /// blocks back: `what` is the block, `on` whether it is tall now.
+  blockTall,
+
   /// A colour was chosen for a block, a drawer or a section, `place`: `to` is
   /// the hue, `what` the session's or the machine's colour, `on` false the
   /// colour taken away.

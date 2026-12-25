@@ -204,6 +204,38 @@ final class HeavyRunParserTests: XCTestCase {
             "if [ -f a ]; then F=(test/a); elif [ -f b ]; then F=(test/b); fi; flutter test \"${F[@]}\"",
             "if [ -f a ]; then F=(test/a); else F=($(cat list)); fi; flutter test \"${F[@]}\"",
             "F=(); while read -r d; do if [ -d $d ]; then F+=($d); else F+=(x); fi; done < l; flutter test \"${F[@]}\"",
+            // A variable a branch or a loop may not have set.
+            "F=; if [ -f a ]; then F=test/a_test.dart; fi; flutter test $F",
+            "if [ -f a ]; then F=test/a_test.dart; fi; flutter test $F",
+            "F=test/a; if [ -f b ]; then F=; fi; flutter test $F",
+            "F=; if [ -f a ]; then F=test/a; elif [ -f b ]; then F=test/b; fi; flutter test $F",
+            "F=; if [ -f a ]; then F=test/a; fi; G=$F; flutter test $G",
+            // `for ((…))` may not go round.
+            "files=($(cat list)); F=(); for ((i=0; i<${#files[@]}; i+=3)); do F+=(\"${files[i]}\"); done; flutter test \"${F[@]}\"",
+            "F=(); for (( i = 0; i < n; i++ ))\ndo\n  F+=(\"test/$i\")\ndone\nflutter test \"${F[@]}\"",
+            // Given behind `&&` and `||`.
+            "F=(); for f in test/a test/b; do [ -f \"$f\" ] && F+=(\"$f\"); done; flutter test \"${F[@]}\"",
+            "F=(); [ -f a ] && F+=(test/a); flutter test \"${F[@]}\"", "[ -f a ] && F=test/a; flutter test $F",
+            "F=(); [ -f a ] &&\n  F+=(test/a)\nflutter test \"${F[@]}\"",
+            "F=(); [ -f a ] || F+=(test/b); flutter test \"${F[@]}\"",
+            "F=(); [ -f a ] && { echo x; F+=(test/a); }; flutter test \"${F[@]}\"",
+            "F=(); [ -f a ] && [ -f b ] && F+=(test/a); flutter test \"${F[@]}\"",
+            "F=(); for f in a b; do [ -f \"$f\" ] || continue; F+=(\"$f\"); done; flutter test \"${F[@]}\"",
+            "F=(); for f in a b; do if [ ! -f $f ]; then continue; fi; F+=($f); done; flutter test \"${F[@]}\"",
+            // Several at once.
+            "A=(); B=(); if [ -f a ]; then A+=(test/a); fi; if [ -f b ]; then B+=(test/b); fi; flutter test \"${A[@]}\" \"${B[@]}\"",
+            "[ -f a ] && A=test/a; [ -f b ] && B=test/b; flutter test $A $B",
+            // `[ -n ]` of no word at all is so.
+            "F=(); if [ -f a ]; then F+=(test/a); fi; [ -n \"${F[@]}\" ] && flutter test \"${F[@]}\"",
+            "F=$(cat list); [ -n $F ] && flutter test $F", "F=$(cat list); test -n $F && flutter test $F",
+            "F=$(cat list); [ ! -n $F ] || flutter test $F",
+            // Asked whether it came out, a command may not have.
+            "F=(); if wait \"$pid\"; then F+=(test/a); fi; flutter test \"${F[@]}\"",
+            "F=(); wait $pid && F+=(test/a); flutter test \"${F[@]}\"",
+            "F=(); if cp a test/a; then F+=(test/a); fi; flutter test \"${F[@]}\"",
+            "F=(); cp a test/a && F+=(test/a); flutter test \"${F[@]}\"",
+            "F=(); if mkdir lock; then F+=(test/a); fi; flutter test \"${F[@]}\"",
+            "mkdir lock && F=(test/a); flutter test \"${F[@]}\"",
         ] {
             let found = runs(command).filter(\.listed)
             XCTAssertEqual(found.map(\.hidesFiles), [true], command)
@@ -226,10 +258,41 @@ final class HeavyRunParserTests: XCTestCase {
             "F=(test/a); while read -r f; do F+=(\"$f\"); done < list; flutter test \"${F[@]}\"",
             "F=(test/a); if [ -f b ]; then F+=(test/b); fi; flutter test \"${F[@]}\"",
             "F=$(cat list); if [ -z \"$F\" ]; then F=test/a; fi; flutter test $F",
+            // Given whichever way the line goes.
+            "[ -f a ] && F=(test/a) || F=(test/b); flutter test \"${F[@]}\"",
+            "F=(); [ -f a ] && F+=(test/a) && flutter test \"${F[@]}\"",
+            "cd app && F=(test/a test/b) && flutter test \"${F[@]}\"", "cd app && F='test/a test/b'; flutter test $F",
+            "F=test/a; [ -f b ] && F=test/b; flutter test $F", "F=(test/a); [ -f b ] && F+=(b); flutter test \"${F[@]}\"",
+            "if [ -f a ]; then F=test/a; else F=test/b; fi; flutter test $F",
+            "if [ -f a ]; then F=(test/a); else exit 0; fi; flutter test \"${F[@]}\"",
+            // Asked whether it is empty.
+            "F=$(cat list); [ -z \"$F\" ] && F=test/a; flutter test $F",
+            "F=$(cat list); [ -n \"$F\" ] || exit 0; flutter test $F", "F=$(cat list); [ -n \"$F\" ] && flutter test $F",
+            "F=$(cat list); [[ -z $F ]] && { echo none; exit 1; }; flutter test $F",
+            "F=$(cat list); if ! [ -n \"${F}\" ]; then exit; fi; flutter test $F",
+            "F=($(cat list)); if [ ${#F[@]} -gt 0 ]; then flutter test \"${F[@]}\"; fi",
+            "F=(); for f in a b; do [ -f $f ] && F+=($f); done; [ ${#F[@]} -eq 0 ] || flutter test \"${F[@]}\"",
+            "F=(test/a); [ ${#F[@]} -eq 0 ] && echo none; flutter test \"${F[@]}\"",
+            "F=$(cat list); [[ -n $F ]] && flutter test $F", "F=($(cat list)); [ -n \"${F[*]}\" ] && flutter test \"${F[@]}\"",
+            "F=($(cat list)); [[ -n ${F[@]} ]] && flutter test \"${F[@]}\"",
+            "wait && F=(test/a); flutter test \"${F[@]}\"", "mkdir -p out && F=test/a; flutter test $F",
+            "while true; do F=test/a; break; done; flutter test $F",
+            "F=test/a; if [ -z \"$F\" ]; then echo none; fi; flutter test $F",
         ] {
             XCTAssertEqual(runs(command).map(\.listed).contains(true), false, command)
         }
         XCTAssertEqual(runs("flutter test -d $D").map(\.hidesFiles), [false], "the whole suite as it stands")
+        // What either way of the line leaves is the whole suite, named or not.
+        for command in [
+            "J='-j 4'; [ -n \"$CI\" ] && J='-j 8'; flutter test $J", "if [ -f a ]; then exit 0; fi; flutter test",
+            "[ -f a ] && flutter test", "[ -f a ] || flutter test",
+        ] {
+            XCTAssertEqual(runs(command).map(\.listed), [true], command)
+        }
+        let many = (0..<12).map { "[ -f a\($0) ] && F=\"$F test/a\($0)\"; " }.joined()
+        XCTAssertEqual(listed("F=; " + many + "flutter test $F").count, 1, "the empty one of many values")
+        let two = runs("F=; [ -f a ] && F=test/a; flutter test $F")
+        XCTAssertEqual(two.map(\.identifiable), [false], "one of two runs")
         XCTAssertEqual(runs("F=(test/a test/b); flutter test $F").count, 1, "an array's words are no command")
         XCTAssertEqual(runs("F=(\n  a.sh\n  b.sh\n)").count, 0, "nor on lines of their own")
         XCTAssertEqual(listed("F=($(flutter test --machine)); echo"), ["flutter test --machine"])
