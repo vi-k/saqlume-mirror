@@ -52,6 +52,25 @@ Widget trackerStagePlate(
   );
 }
 
+/// The words [child] after a strip's cells, which name the stage now: under
+/// a [TrackerStageHover] the card over them is that stage's, whichever cell
+/// the pointer came over; [cut], they have a tooltip of their own with all
+/// they say, and no card opens beside it (the review of task 500).
+Widget trackerStageWords(
+  BuildContext context,
+  Widget child, {
+  required bool cut,
+}) {
+  final hover = context
+      .dependOnInheritedWidgetOfExactType<_StageHoverScope>()
+      ?.state;
+  if (hover == null) return child;
+  return MouseRegion(
+    onEnter: (_) => hover._enterWords(cut: cut),
+    child: child,
+  );
+}
+
 /// One owner of the pointer over a strip of stages, [child]: the card of
 /// the stage under the pointer over its plate, the first after the wait of
 /// the panel's cards, a neighbour's at once as the pointer goes on to it,
@@ -99,7 +118,12 @@ final class TrackerStageHover extends StatefulWidget {
 final class _TrackerStageHoverState extends State<TrackerStageHover> {
   final _under = ValueNotifier<String?>(null);
   final _said = ValueNotifier<int>(0);
-  late final _refresh = Listenable.merge([_under, _said]);
+
+  /// The pointer came last over words with a tooltip of their own: no card
+  /// till it comes over a cell, not even while a card would stay after the
+  /// pointer left the strip.
+  final _tipped = ValueNotifier<bool>(false);
+  late final _refresh = Listenable.merge([_under, _said, _tipped]);
   final _keys = <String, GlobalKey>{};
   TrackerTask? _read;
   Object? _readFresh;
@@ -108,7 +132,15 @@ final class _TrackerStageHoverState extends State<TrackerStageHover> {
 
   GlobalKey _keyOf(String id) => _keys.putIfAbsent(id, GlobalKey.new);
 
-  void _enter(String id) => _under.value = id;
+  void _enter(String id) {
+    _under.value = id;
+    _tipped.value = false;
+  }
+
+  void _enterWords({required bool cut}) {
+    _under.value = null;
+    _tipped.value = cut;
+  }
 
   @override
   void didUpdateWidget(TrackerStageHover old) {
@@ -119,6 +151,7 @@ final class _TrackerStageHoverState extends State<TrackerStageHover> {
       _reading = false;
       _reads++;
       _under.value = null;
+      _tipped.value = false;
     }
   }
 
@@ -126,6 +159,7 @@ final class _TrackerStageHoverState extends State<TrackerStageHover> {
   void dispose() {
     _under.dispose();
     _said.dispose();
+    _tipped.dispose();
     super.dispose();
   }
 
@@ -177,6 +211,7 @@ final class _TrackerStageHoverState extends State<TrackerStageHover> {
   );
 
   Widget? _card(BuildContext context) {
+    if (_tipped.value) return null;
     final id = _under.value ?? trackerStageNow(widget.cycle, widget.item)?.id;
     if (id == null) return null;
     final task = widget.task ?? (_readFresh == widget.fresh ? _read : null);

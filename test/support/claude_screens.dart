@@ -13,6 +13,17 @@ String claudePromptWith([String words = '']) =>
 /// The empty input line, what is written next standing in it.
 final claudePrompt = claudePromptWith();
 
+/// The input line as Claude Code 2.1.358 draws it whole, seen live on
+/// 2026-12-25 (task 473): [words], one line, between two rules, the footer
+/// under them, and the cursor after the words. [hint] is what it says faint
+/// in an empty line, its first letter lit as the cursor.
+String claudePromptBox([String words = '', String hint = '']) =>
+    '${claudePromptWith(words)}'
+    '${hint.isEmpty ? '' : '\x1b[7m${hint[0]}\x1b[27m\x1b[2m'
+              '${hint.substring(1)}\x1b[22m'}'
+    '\r\n$_rule\r\n  ⏵⏵ auto mode on (shift+tab to cycle)'
+    '\x1b[4;${3 + words.length}H';
+
 String _screen(List<String> lines) =>
     '\x1b[?2004h\x1b[2J\x1b[H${lines.join('\r\n')}';
 

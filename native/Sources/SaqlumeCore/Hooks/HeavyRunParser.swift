@@ -16,8 +16,12 @@ struct HeavyRun: Equatable, Sendable {
     /// The folder it runs in, or nil when the line does not show it.
     let directory: String?
     /// Whether it is on the list of runs taken for heavy till one is
-    /// measured (``HeavyRunParser/isListed(_:)``).
+    /// measured (``HeavyRunParser/isListed(_:hidden:)``).
     let listed: Bool
+    /// Whether it is listed only because the files it names are substituted
+    /// (`$(cat list)`, `$FILES`): the line does not show whether there are
+    /// any, and with none the run is the whole suite.
+    let hidesFiles: Bool
     /// Whether its words name one and the same run each time: false with a
     /// variable left in them, a script read from its input, or words an
     /// `xargs` adds.
@@ -53,8 +57,15 @@ struct HeavyRun: Equatable, Sendable {
 /// (`pub get`, `npm install`). A command already under `saqlume-run` is none
 /// either.
 ///
+/// Files a run names by a substitution alone are no files here: an empty
+/// one leaves the whole suite (task 497). But for a variable the line set to
+/// words, a loop's (`for`, `while read`) and an array's written out: those
+/// name something. What a loop or an `if` gives them counts in its body, and
+/// after it only when it was given for certain.
+///
 /// Gaps left on purpose: a run in a double-quoted `"$(…)"`, and a program
-/// named by a variable, are not seen.
+/// named by a variable, are not seen; the arguments of a function or a
+/// script (`"$@"`, `$1`) are taken for files.
 enum HeavyRunParser {
     /// What a session writes in a comment of its command to have it go at
     /// once: `# saqlume: light`.
@@ -92,19 +103,85 @@ enum HeavyRunParser {
         var found: [HeavyRun] = []
         /// Whether a step other than `cd` and settings of variables was read.
         var stepped = false
+        /// The variables that name something whenever they are read: set to
+        /// words, a loop's, an array's written out in the line.
+        var filled: Set<String> = []
 
         mutating func read(_ command: String, in start: String?, depth: Int, variables outer: [String: String] = [:]) {
             var variables = outer
             var directory = start
             var directories: [String?] = []
-            for event in cut(DeviceCommandParser.stripHeredocs(command)).events {
+            // The array each of the parentheses round this point fills, nil
+            // for a subshell and a substitution.
+            var arrays: [String?] = []
+            var blocks: [Block] = []
+            let events = cut(DeviceCommandParser.stripHeredocs(command)).events
+            for (index, event) in events.enumerated() {
                 switch event {
-                case .open:
+                case let .open(array):
                     directories.append(directory)
+                    arrays.append(array?.name)
+                    if let array {
+                        variables[array.name] = nil
+                        if !array.adds { filled.remove(array.name) }
+                    }
                 case .close:
                     if let outside = directories.popLast() { directory = outside }
+                    _ = arrays.popLast()
                 case let .piece(text, source):
+                    if case .some(.some) = arrays.last {} else { follow(source, &blocks) }
+                    // `NAME=(a b)`: the piece before its parenthesis, and the
+                    // words in it, which are no command.
+                    if index + 1 < events.count, case .open(array: .some) = events[index + 1] { continue }
+                    if case let .some(.some(name)) = arrays.last {
+                        if (rawWords(source) ?? []).contains(where: { hiddenWord($0, filled: filled) == nil }) {
+                            filled.insert(name)
+                        }
+                        continue
+                    }
                     step(text, source: source, directory: &directory, variables: &variables, depth: depth)
+                }
+            }
+        }
+
+        /// A loop that may not go round, or an `if`, the line is in.
+        private struct Block {
+            /// What was filled before it.
+            let before: Set<String>
+            /// What every branch of an `if` read so far filled.
+            var branches: Set<String>?
+            var hasElse = false
+        }
+
+        /// Begins and ends the [blocks] by the shell's words [source] starts
+        /// with.
+        private mutating func follow(_ source: String, _ blocks: inout [Block]) {
+            let words = rawWords(source) ?? source.split(whereSeparator: \.isWhitespace).map(String.init)
+            for word in words {
+                switch word {
+                case "while", "until", "if":
+                    blocks.append(Block(before: filled))
+                case "for":
+                    // Over words written out it goes round for certain.
+                    let list = words.drop { $0 != "in" }.dropFirst()
+                    let mayBeNone = !list.isEmpty && list.allSatisfy { hiddenWord($0, filled: filled) != nil }
+                    blocks.append(Block(before: filled, hasElse: !mayBeNone))
+                    return
+                case "elif", "else":
+                    guard var block = blocks.popLast() else { return }
+                    block.branches = block.branches?.intersection(filled) ?? filled
+                    block.hasElse = word == "else"
+                    filled = block.before
+                    blocks.append(block)
+                case "fi", "done":
+                    guard let block = blocks.popLast() else { return }
+                    if let branches = block.branches { filled.formIntersection(branches) }
+                    if !block.hasElse { filled.formIntersection(block.before) }
+                    return
+                case "then", "do", "!", "{", "time":
+                    continue
+                default:
+                    return
                 }
             }
         }
@@ -142,6 +219,20 @@ enum HeavyRunParser {
             }
             let name = DeviceCommandParser.basename(program)
             defer { stepped = true }
+            if name == "for", segment.words.count > 1 {
+                variables[segment.words[1]] = nil
+                filled.insert(segment.words[1])
+            }
+            if name == "read" {
+                // A loop goes round only on what was read; any other `read`
+                // may read nothing.
+                let loops = (rawWords(source) ?? []).prefix { DeviceCommandParser.keywords.contains($0) }
+                    .contains { $0 == "while" || $0 == "until" }
+                for word in segment.words.dropFirst() where !word.hasPrefix("-") {
+                    variables[word] = nil
+                    if loops { filled.insert(word) } else { filled.remove(word) }
+                }
+            }
             guard isProgram(name), !trivial.contains(name) else { return }
             let heredoc = segment.words.contains { $0.hasPrefix("<<") }
             let words = normal([name] + DeviceCommandParser.withoutRedirections(Array(segment.words.dropFirst())))
@@ -151,13 +242,19 @@ enum HeavyRunParser {
             let path = isScript ? DeviceCommandParser.expandUser(program, home: home) : nil
             let known = segment.feed == nil && !heredoc && !readsScript(words) && isScript == (path != nil)
                 && !(words + [path ?? ""]).contains { $0.contains("$") || $0.contains("`") }
+            let whole = isListed(words)
+            let hidden = whole ? [] : hiddenWords(source, filled: filled)
+            let hidesFiles = !hidden.isEmpty && isListed(words, hidden: hidden)
             found.append(HeavyRun(
-                words: words, program: path, directory: here, listed: isListed(words), identifiable: known,
-                first: !stepped, written: written(source)))
+                words: words, program: path, directory: here, listed: whole || hidesFiles, hidesFiles: hidesFiles,
+                identifiable: known, first: !stepped, written: written(source)))
         }
 
-        private func set(_ values: [String: String], in variables: inout [String: String]) {
+        /// A value that is not plain text is not kept, but text round its
+        /// substitutions names something.
+        private mutating func set(_ values: [String: String], in variables: inout [String: String]) {
             for (name, value) in values {
+                if HeavyRunParser.words(ofValue: value).contains(where: { substitution($0[...], filled: filled) == nil }) { filled.insert(name) } else { filled.remove(name) }
                 variables[name] = value.contains(where: { "$`(".contains($0) }) ? nil : value
             }
         }
@@ -268,14 +365,137 @@ enum HeavyRunParser {
         return words
     }
 
+    // MARK: - Files the line does not show
+
+    /// The words of [source] a substitution alone makes, as the reading of
+    /// the line leaves them (`$` for a command's): the shell drops such a
+    /// word when nothing comes of it. Not those that name something: with a
+    /// variable of [filled], or a default in the braces. In quotes a word
+    /// stays, but for an array's.
+    static func hiddenWords(_ source: String, filled: Set<String>) -> Set<String> {
+        Set((rawWords(source) ?? []).compactMap { hiddenWord($0, filled: filled) })
+    }
+
+    private static func hiddenWord(_ raw: String, filled: Set<String>) -> String? {
+        let bare = raw.hasPrefix("\"${") && raw.hasSuffix("[@]}\"") ? raw.dropFirst().dropLast() : raw[...]
+        return substitution(bare, filled: filled)
+    }
+
+    /// The words of a variable's [value], its quotes gone, with a
+    /// substitution whole. Of one that does not end, as in quotes within
+    /// quotes (`"$(cat "a b")"`), only the words before it are read.
+    private static func words(ofValue value: String) -> [String] {
+        if let words = rawWords(value) { return words }
+        let starts = [value.range(of: "$(")?.lowerBound, value.firstIndex(of: "`")].compactMap { $0 }
+        return value[..<(starts.min() ?? value.endIndex)].split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    /// [word] as read, when it is substitutions from end to end that may all
+    /// come to nothing.
+    private static func substitution(_ word: Substring, filled: Set<String>) -> String? {
+        var read = ""
+        var rest = word
+        while let first = rest.first {
+            let after = rest.dropFirst()
+            if first == "`" {
+                guard let end = after.firstIndex(of: "`") else { return nil }
+                read += "$"
+                rest = after[after.index(after: end)...]
+                continue
+            }
+            guard first == "$" else { return nil }
+            if after.first == "(" {
+                // `$((…))` is a number.
+                guard !after.hasPrefix("(("), let end = closing(after) else { return nil }
+                read += "$"
+                rest = after[after.index(after: end)...]
+                continue
+            }
+            // What the reading of the line left of `$(…)`.
+            if after.isEmpty || after.first == "$" {
+                read += "$"
+                rest = after
+                continue
+            }
+            let braced = after.first == "{"
+            let inner = braced ? after.dropFirst().drop { $0 == "=" } : after
+            let name = inner.prefix { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
+            guard let letter = name.first, !letter.isNumber, !filled.contains(String(name)) else { return nil }
+            var end = name.endIndex
+            if braced {
+                guard let close = closing(rest[end...], opened: "{"),
+                      let inside = emptied(rest[end..<close], filled: filled) else { return nil }
+                read += rest[..<end] + inside + "}"
+                end = rest.index(after: close)
+            } else {
+                read += rest[..<end]
+            }
+            rest = rest[end...]
+        }
+        return read.isEmpty ? nil : read
+    }
+
+    /// [rest] of a variable's braces after its name, as read, when the whole
+    /// may come to nothing: not with a default that names something, nor
+    /// with `:?`, which ends the command.
+    private static func emptied(_ rest: Substring, filled: Set<String>) -> String? {
+        var after = rest
+        if after.first == "[", let end = after.firstIndex(of: "]") { after = after[after.index(after: end)...] }
+        let colon = after.first == ":"
+        if colon { after = after.dropFirst() }
+        guard let sign = after.first else { return String(rest) }
+        let word = after.dropFirst()
+        if sign == "?" { return colon ? nil : String(rest) }
+        guard sign == "-" || sign == "=" else { return String(rest) }
+        if word.isEmpty || word == "\"\"" || word == "''" { return String(rest.dropLast(word.count)) }
+        return substitution(word, filled: filled).map { rest[..<word.startIndex] + $0 }
+    }
+
+    /// Where the parenthesis [text] starts with closes, or the brace that
+    /// was [opened] before it.
+    private static func closing(_ text: Substring, opened: Character = "(") -> Substring.Index? {
+        let closes: Character = opened == "(" ? ")" : "}"
+        var depth = opened == "(" ? 0 : 1
+        var quote: Character?
+        for index in text.indices {
+            let character = text[index]
+            if let open = quote {
+                if character == open { quote = nil }
+            } else if character == "'" || character == "\"" {
+                quote = character
+            } else if character == opened {
+                depth += 1
+            } else if character == closes {
+                depth -= 1
+                if depth == 0 { return index }
+            }
+        }
+        return nil
+    }
+
     // MARK: - Cutting
 
     enum Event: Equatable {
         /// A simple command to read, and the same as it stands in the line,
         /// its substitutions whole.
         case piece(String, source: String)
-        case open
+        /// A parenthesis, with the array it fills (`NAME=(`, `NAME+=(`).
+        case open(array: ArrayName?)
         case close
+    }
+
+    struct ArrayName: Equatable {
+        let name: String
+        let adds: Bool
+
+        /// The one whose `NAME=` or `NAME+=` ends [source].
+        init?(endOf source: String) {
+            guard source.last == "=", let last = source.split(whereSeparator: \.isWhitespace).last else { return nil }
+            adds = last.hasSuffix("+=")
+            let name = String(last.dropLast(adds ? 2 : 1))
+            guard DeviceCommandParser.assignmentSplit(name + "=") == name.endIndex else { return nil }
+            self.name = name
+        }
     }
 
     /// The simple commands of [command] with the subshells round them, and
@@ -300,9 +520,9 @@ enum HeavyRunParser {
             }
             piece = Piece()
         }
-        func open(_ interrupted: Piece?, backquote: Bool) {
+        func open(_ interrupted: Piece?, backquote: Bool, array: ArrayName? = nil) {
             outer.append((interrupted, backquote, index))
-            events.append(.open)
+            events.append(.open(array: array))
         }
         func close() {
             finish()
@@ -368,8 +588,9 @@ enum HeavyRunParser {
                         piece = Piece()
                         open(interrupted, backquote: false)
                     } else {
+                        let array = ArrayName(endOf: piece.source)
                         finish()
-                        open(nil, backquote: false)
+                        open(nil, backquote: false, array: array)
                     }
                 case ")":
                     close()
@@ -540,27 +761,30 @@ enum HeavyRunParser {
     /// известных»): whole suites and builds of an application. `dart test`
     /// and the builds that mostly add to the last one (`swift build`,
     /// `cargo build`) are not among them: half of them are over in half a
-    /// minute.
-    static func isListed(_ words: [String]) -> Bool {
+    /// minute. [hidden] are words that name no file for certain.
+    static func isListed(_ words: [String], hidden: Set<String> = []) -> Bool {
+        func namesNoFile(_ words: ArraySlice<String>, _ withValue: Set<String>) -> Bool {
+            paths(words, withValue: withValue).allSatisfy(hidden.contains)
+        }
         guard let verb = words.dropFirst().first ?? (words[0] == "pytest" ? "" : nil) else { return false }
         let rest = words.dropFirst(2)
         switch words[0] {
         case "flutter":
-            if verb == "test" { return paths(rest, withValue: dartTestOptionsWithValue).isEmpty }
+            if verb == "test" { return namesNoFile(rest, dartTestOptionsWithValue) }
             return verb == "build" && !rest.contains("--config-only")
         case "swift":
             return verb == "test"
         case "go":
             return verb == "test" && rest.contains { $0.hasSuffix("...") }
         case "cargo":
-            return verb == "test" && paths(rest, withValue: cargoOptionsWithValue).isEmpty
+            return verb == "test" && namesNoFile(rest, cargoOptionsWithValue)
                 && !names(rest, anyOf: cargoPartOptions)
         case "pytest":
-            return paths(words.dropFirst(), withValue: pytestOptionsWithValue).isEmpty
+            return namesNoFile(words.dropFirst(), pytestOptionsWithValue)
         case "npm", "pnpm", "yarn":
             let script = verb == "run" ? rest.first : verb
             let after = verb == "run" ? rest.dropFirst() : rest
-            return script == "build" || (["test", "t"].contains(script ?? "") && isWholeScriptSuite(Array(after)))
+            return script == "build" || (["test", "t"].contains(script ?? "") && isWholeScriptSuite(Array(after), hidden: hidden))
         case "gradlew":
             return words.dropFirst().contains { word in
                 guard !word.hasPrefix("-") else { return false }
@@ -581,8 +805,10 @@ enum HeavyRunParser {
     /// Whether [words] after `npm test` leave it the whole suite: options
     /// alone, none of which picks tests, with no value but a number
     /// (`--maxWorkers 4`, `--maxWorkers=4`), `true` or `false`. Any other
-    /// value may name a file or a test: each runner has its own options.
-    private static func isWholeScriptSuite(_ words: [String]) -> Bool {
+    /// value may name a file or a test: each runner has its own options. A
+    /// word of [hidden] names none for certain, but after an option that is
+    /// no ``scriptFlags`` it may be that option's.
+    private static func isWholeScriptSuite(_ words: [String], hidden: Set<String>) -> Bool {
         guard !names(words[...], anyOf: scriptPartOptions) else { return false }
         func picksNothing(_ value: Substring) -> Bool {
             value == "true" || value == "false" || value.allSatisfy { ("0"..."9").contains($0) || $0 == "%" }
@@ -590,6 +816,10 @@ enum HeavyRunParser {
         return words.indices.allSatisfy { index in
             let word = words[index]
             if word.hasPrefix("-") { return word.firstIndex(of: "=").map { picksNothing(word[$0...].dropFirst()) } ?? true }
+            if hidden.contains(word) {
+                return index == 0 || words[index - 1] == "--" || !words[index - 1].hasPrefix("-")
+                    || words[index - 1].contains("=") || scriptFlags.contains(words[index - 1])
+            }
             return index > 0 && words[index - 1].hasPrefix("--") && words[index - 1] != "--" && picksNothing(word[...])
         }
     }
@@ -623,6 +853,11 @@ enum HeavyRunParser {
         "-t", "--testNamePattern", "--testPathPattern", "--testPathPatterns", "-g", "--grep", "-f", "--fgrep",
         "--findRelatedTests", "-o", "--onlyChanged", "--changed", "--changedSince", "--onlyFailures",
         "--test-name-pattern", "--test-only", "--listTests",
+    ]
+    /// Those runners' options that take no value.
+    private static let scriptFlags: Set<String> = [
+        "--runInBand", "-i", "--coverage", "--no-coverage", "--ci", "--run", "--passWithNoTests", "--forceExit",
+        "--detectOpenHandles", "--no-cache", "--watchAll", "--updateSnapshot", "-u", "--exit",
     ]
     private static let xcodeOptionsWithValue: Set<String> = [
         "-workspace", "-project", "-scheme", "-target", "-destination", "-configuration", "-sdk", "-arch",

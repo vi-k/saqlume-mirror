@@ -155,8 +155,8 @@ enum LoadRunWatch {
     /// other sessions' roots ([sessionRoots]) and of the desk's runs
     /// ([deskRoots]); a root that is either is no run. A command of the
     /// shared server is named by the first process of its tree, breadth
-    /// first, that the shape moved to a window's root: that window's row,
-    /// the thread the process named.
+    /// first, that names a thread some row shows: the window's the shape
+    /// moved it to, or the thread's own once no window shows it.
     static func runs(
         processes: [ProcessSnapshot],
         sessions: [LoadRunSession],
@@ -204,14 +204,16 @@ enum LoadRunWatch {
             }
         }
         for server in shape.threadServers.sorted(by: { $0.pid < $1.pid }) {
-            for child in kernel.children(of: server).compactMap({ byIdentity[$0] })
+            servers: for child in kernel.children(of: server).compactMap({ byIdentity[$0] })
             where !isCodexService(child, environment: read(child)) {
                 let members = tree(of: child.identity, in: kernel, byIdentity: byIdentity, excluded: excluded)
                 var naming: LoadRunNaming?
-                if let named = members.first(where: { shape.adoptions[$0.identity] != nil }),
-                   let window = shape.adoptions[named.identity] {
-                    guard let session = sessionByRoot[window] else { continue }
+                for named in members {
+                    let own = shape.environments[named.identity]?.thread.flatMap { shape.rowByThread[$0] }
+                    guard let row = shape.adoptions[named.identity] ?? own else { continue }
+                    guard let session = sessionByRoot[row] else { continue servers }
                     naming = LoadRunNaming(session: session.id, thread: read(named).thread)
+                    break
                 }
                 add(child, naming: naming)
             }
@@ -296,9 +298,14 @@ enum LoadRunWatch {
     /// of a shell otherwise, as codex's `zsh -lc`; and the command line
     /// itself for a root that is the command, as after the shell's `exec`.
     /// In words by spaces outside quotes, roughly as a shell reads them,
-    /// cut to `commandWords` of `wordLength`.
+    /// cut to `commandWords` of `wordLength`. Of a line that has a run known
+    /// for heavy in it, that run alone: a loop's or a script's beginning says
+    /// nothing of what runs (task 497).
     static func command(of argv: [String]) -> [String] {
-        (line(of: argv).map(shellWords) ?? argv).prefix(commandWords).map { String($0.prefix(wordLength)) }
+        let words = line(of: argv).map { line in
+            shellWords(HeavyRunParser.runs(in: line, cwd: nil, home: nil).first(where: \.listed)?.written?.command ?? line)
+        }
+        return (words ?? argv).prefix(commandWords).map { String($0.prefix(wordLength)) }
     }
 
     /// The line a shell was started with, whole; nil for a root that is no
@@ -451,8 +458,13 @@ struct LoadRunBook: Sendable {
                 meter: RunMeter(since: lastCycle), watchedSince: lastCycle ?? now, naming: nil,
                 command: run.command, why: run.why, cwd: run.root.cwd ?? "")
             // Named once, it stays the session's while its root lives: on a
-            // light step of a script the process named may be gone.
-            if record.naming == nil, let naming = run.naming { record.naming = naming }
+            // light step of a script the process named may be gone. A
+            // thread's run goes with it to the row that shows it now (task
+            // 464).
+            if let naming = run.naming,
+               record.naming.map({ $0.thread != nil && $0.thread == naming.thread }) ?? true {
+                record.naming = naming
+            }
             if !run.command.isEmpty { record.command = run.command }
             record.why = run.why
             record.queuedItself = record.queuedItself || run.queuesItself

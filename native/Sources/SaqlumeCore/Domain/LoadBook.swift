@@ -75,7 +75,8 @@ struct LoadAsk: Equatable, Sendable {
     /// The session of the window the run is of, as the route names it; nil
     /// for a run back after a restart (`reclaim`, `park`, a waiter's `since`)
     /// before the helper knows its sessions, till a sampling cycle finds it
-    /// (`LoadBook.name`), and for one in no session.
+    /// (`LoadBook.name`), and for one in no session. A Codex thread's run
+    /// goes to another row with its thread.
     var session: String?
     /// The session's name as the window shows it, for the lines a waiter
     /// reads; nil where `session` is, or its row is not drawn yet.
@@ -579,23 +580,28 @@ struct LoadBook: Equatable, Sendable {
         return token
     }
 
-    /// The runs whose session, or its name, the book does not have, and whose
-    /// process may tell it: back from a helper before this one, most of them
-    /// ahead of its first cycle. A periodic run goes by its task.
-    var unnamed: [LoadEntry] {
+    /// The runs whose session is looked for each cycle: those the book does
+    /// not have it of, or its name, back from a helper before this one, most
+    /// of them ahead of its first cycle; and those of a Codex thread, whose
+    /// window may leave it (`/new`) or another take it up (`resume`) while
+    /// the run goes (task 464). A periodic run goes by its task.
+    var sought: [LoadEntry] {
         entries.values.filter {
             $0.ask.routine == nil && $0.ask.keeper != nil
-                && ($0.ask.session == nil || $0.ask.sessionName == nil)
+                && ($0.ask.session == nil || $0.ask.sessionName == nil || $0.ask.thread != nil)
         }
     }
 
-    /// Whose run `token` is, found after it came. What is known stays, and
+    /// Whose run `token` is, found after it came. What is known stays but
+    /// for a Codex thread's run, which goes where its thread is shown; and
     /// nothing else of the run changes: its place and its turn are not the
-    /// session's.
-    mutating func name(_ token: String, session: String, sessionName: String?) {
-        guard let ask = entries[token]?.ask, ask.session == nil || ask.session == session else { return }
+    /// session's. With no [session] a thread's run is nobody's for now: the
+    /// window it stood with shows another thread.
+    mutating func name(_ token: String, session: String?, sessionName: String?) {
+        guard let ask = entries[token]?.ask, ask.session == nil || ask.session == session || ask.thread != nil
+        else { return }
         entries[token]?.ask.session = session
-        entries[token]?.ask.sessionName = ask.sessionName ?? sessionName
+        entries[token]?.ask.sessionName = (ask.session == session ? ask.sessionName : nil) ?? sessionName
     }
 
     /// The request of `token` on `connection` locked the file it was granted.

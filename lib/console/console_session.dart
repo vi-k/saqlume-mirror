@@ -16,6 +16,7 @@ import 'launch_reader.dart';
 import 'pasted_paths.dart';
 import 'saqlume_run_bin.dart';
 import 'sent_prompts.dart';
+import 'terminal_reports.dart';
 
 sealed class ConsoleState {
   const ConsoleState();
@@ -238,6 +239,7 @@ final class ConsoleSession extends ChangeNotifier {
       if (_boundTo == null && job != null) {
         _bindTo(job);
       } else if (job != _boundTo) {
+        _dropHold();
         _ending('another conversation shown', _giveUp);
       }
     }
@@ -245,7 +247,8 @@ final class ConsoleSession extends ChangeNotifier {
     // is not before what goes now, and the owner's draft there is not this
     // one's.
     _ending('another conversation shown', () => _pastedGone(sent: false));
-    _hasDraft = false;
+    _undrafted();
+    _dropHold();
     // Another conversation's question is not this one's: it settles anew.
     _asksSettling?.cancel();
     _asksSettling = null;
@@ -913,7 +916,7 @@ final class ConsoleSession extends ChangeNotifier {
 
   /// What the terminal sends: the window's pastes ([_pasting]), the
   /// owner's keys and pastes, and the terminal's own answers and pointer
-  /// reports ([_reports]). The owner's Enter sends the prompt's line
+  /// reports ([isTerminalReport]). The owner's Enter sends the prompt's line
   /// ([_lineSent]), Ctrl+C clears it ([_lineCleared]), and any other key or
   /// paste edits it ([_lineEdited]): the bytes say a key, not what it did
   /// there (the fourth and fifth reviews of 2026-12-06).
@@ -947,8 +950,16 @@ final class ConsoleSession extends ChangeNotifier {
     return (paste) {
       limit.cancel();
       if (place.done) {
-        // Let go without it already: it goes now, as it came.
-        if (paste != null && !_disposed) _letGoWith(paste);
+        // Let go without it already: it goes now, as it came, but not in
+        // before the window's Enter.
+        if (paste == null || _disposed) return;
+        if (_awaitsEnter) _holdForEnter();
+        if (_untilEnter == null) return _letGoWith(paste);
+        _held.add(
+          _HeldOutput()
+            ..run = paste
+            ..done = true,
+        );
         return;
       }
       place
@@ -958,8 +969,10 @@ final class ConsoleSession extends ChangeNotifier {
     };
   }
 
-  /// [_held] let go from its head as far as a paste still in flight.
+  /// [_held] let go from its head as far as a paste still in flight; none
+  /// of it before the window's Enter, when that is due ([_untilEnter]).
   void _letHeldGo() {
+    if (_held.isNotEmpty && _held.first.done && _awaitsEnter) _holdForEnter();
     while (_held.isNotEmpty && _held.first.done && !_disposed) {
       final next = _held.removeFirst();
       if (next.run case final run?) _letGoWith(run);
@@ -977,21 +990,26 @@ final class ConsoleSession extends ChangeNotifier {
   }
 
   void _keyed(String data) {
-    // The terminal's own answers and the window's text wait for no key.
+    if (_startsHold(data)) _holdForEnter();
+    // The terminal's own answers and the window's text wait for no key; a
+    // key into what stands where the prompt was goes there at once.
     if (_held.isNotEmpty &&
         !_lettingGo &&
         !_pasting &&
-        !_reports.hasMatch(data)) {
+        (_untilEnter == null
+            ? !isTerminalReport(data)
+            : _promptAbout &&
+                  (!isTerminalReport(data) || isPointerReport(data)))) {
       _held.add(
-        _HeldOutput()
+        _HeldOutput(key: data)
           ..run = (() => _keyed(data))
           ..done = true,
       );
       return;
     }
     if (_pasting) {
-    } else if (_reports.hasMatch(data)) {
-      if (!_pressed(data)) {
+    } else if (isTerminalReport(data)) {
+      if (!holdsPointerPress(data)) {
       } else if (_promptAbout) {
         _ending("the owner's press in the viewer", _aloneLetGo);
       } else {
@@ -1004,16 +1022,74 @@ final class ConsoleSession extends ChangeNotifier {
       // But for a paste: over a tool's permission Claude Code opens its
       // input line with it.
       if (terminal.bracketedPasteMode && data.startsWith('\x1b[200~')) {
-        _hasDraft = true;
+        _drafted();
       }
     } else if (data == '\r') {
       _ending("the owner's Enter", _lineSent);
-    } else if (data == '\x03' || _kittyCtrlC.hasMatch(data)) {
+    } else if (isCtrlC(data)) {
       _ending('the line cleared', _lineCleared);
     } else {
-      _ending("the owner's key in the line", _lineEdited);
+      _ending("the owner's key in the line", () => _lineEdited(data));
     }
     _send(data);
+  }
+
+  /// The place in [_held] of the window's Enter: from the first key or press
+  /// of the owner's after the window's paste until that Enter went, they
+  /// wait and go right after it. Else the window's words and the owner's
+  /// stood in the line together, neither sent (task 475). Claude Code
+  /// 2.1.358 sends the words alone and keeps the keys, however close they
+  /// come after the Enter. Null while nothing waits.
+  _HeldOutput? _untilEnter;
+
+  /// First in [_held], before a paste of the owner's still in flight: all
+  /// that is there is theirs.
+  void _holdForEnter() => _held.addFirst(_untilEnter = _HeldOutput());
+
+  /// Whether [data] is the first of the owner's to wait for the window's
+  /// Enter ([_untilEnter]). Their Enter sends the line and Ctrl+C clears it
+  /// at once; what stands where the prompt was is answered at once too.
+  bool _startsHold(String data) =>
+      _awaitsEnter &&
+      (isTerminalReport(data)
+          ? holdsPointerPress(data)
+          : data != '\r' && !isCtrlC(data));
+
+  /// Whether the window's words stand in the line, its Enter still to come,
+  /// and nothing of the owner's waits for it yet: a text pasted, or one a
+  /// second overtook and goes under the Enter of ([_pasted]).
+  bool get _awaitsEnter =>
+      _untilEnter == null &&
+      (_entering || (_typing != null && _sending && _pastedSent != null)) &&
+      !_lettingGo &&
+      !_pasting &&
+      _promptAbout;
+
+  /// The window's Enter went or never will: the owner's keys that waited for
+  /// it ([_untilEnter]) go into the prompt, as soon as it stands.
+  void _holdOver() {
+    final place = _untilEnter;
+    if (place == null || _entering || _typing != null || !promptStands) return;
+    _untilEnter = null;
+    place.done = true;
+    _letHeldGo();
+  }
+
+  /// The window's words stay in the line, given up on: the owner's Enter
+  /// pressed while theirs waited is not pressed, or it would send those
+  /// words, told as dropped already. The owner's keys stay in the line.
+  void _dropHeldEnters() => _held.removeWhere((held) => held.key == '\r');
+
+  /// The keys that waited for the window's Enter go nowhere: they were for
+  /// a conversation no longer shown.
+  void _dropHold() {
+    final place = _untilEnter;
+    if (place == null) return;
+    _untilEnter = null;
+    place.done = true;
+    while (_held.isNotEmpty && _held.first.done) {
+      _held.removeFirst();
+    }
   }
 
   /// The owner went about the viewer outside its prompt — the list of
@@ -1024,29 +1100,12 @@ final class ConsoleSession extends ChangeNotifier {
   /// of tasks 178 and 180).
   void _ownerTookOver() {
     if (_typing != null || _entering) {
-      if (_entering) _hasDraft = true;
+      if (_entering) _drafted();
       _giveUp();
     } else if (_pastedSent != null || _pastedDropped != null) {
-      _hasDraft = true;
+      _drafted();
       _pastedDone(sent: false);
     }
-  }
-
-  /// Ctrl+C under kitty's keyboard protocol, which disambiguates it from
-  /// the byte 0x03: `CSI 99;5u`, with the event's type or alternate keys.
-  static final _kittyCtrlC = RegExp(r'^\x1b\[99(?::[\d:]*)?;5(?::1)?u$');
-
-  /// Whether [reports] hold a press of a pointer's button: SGR or X10,
-  /// not a release, a move or the wheel.
-  static bool _pressed(String reports) {
-    bool press(int button) => button & 96 == 0 && button & 3 != 3;
-    for (final sgr in RegExp(r'\x1b\[<(\d+);\d+;\d+M').allMatches(reports)) {
-      if (press(int.parse(sgr[1]!))) return true;
-    }
-    for (final x10 in RegExp(r'\x1b\[M([\s\S])[\s\S]{2}').allMatches(reports)) {
-      if (press(x10[1]!.codeUnitAt(0) - 32)) return true;
-    }
-    return false;
   }
 
   /// The owner pressed the pointer in the viewer, or the prompt went: a
@@ -1055,11 +1114,11 @@ final class ConsoleSession extends ChangeNotifier {
   void _aloneLetGo() {
     if (!_aloneWaits) return;
     if (_pastedAlone) {
-      _hasDraft = true;
+      _drafted();
       _pastedDone(sent: false);
     }
     if (_alone && (_typing != null || _entering)) {
-      if (_entering) _hasDraft = true;
+      if (_entering) _drafted();
       _giveUp();
     }
   }
@@ -1071,18 +1130,6 @@ final class ConsoleSession extends ChangeNotifier {
 
   /// Whether the window is pasting its own text ([_typeNow]).
   var _pasting = false;
-
-  /// The terminal's own answers and pointer reports, as a whole: mouse in
-  /// SGR, X10 and urxvt, focus, the cursor's place, the status, the window's
-  /// size and modes, device attributes, OSC and DCS answers. None is the
-  /// owner's word to the prompt. Shift+F3 is sent as the cursor's place
-  /// is: taken for it, and it edits nothing in Claude Code's prompt.
-  static final _reports = RegExp(
-    r'^(?:\x1b\[<[\d;]*[Mm]|\x1b\[M[\s\S]{3}|\x1b\[\d+;\d+;\d+M'
-    r'|\x1b\[[IO]|\x1b\[\d+;\d+R|\x1b\[\d+n|\x1b\[\d+(?:;\d+)*t'
-    r'|\x1b\[[?>=]?[\d;]*\$y|\x1b\[[?>=][\d;]*[a-zA-Z]'
-    r'|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$',
-  );
 
   /// The owner sent the prompt's line. What the window pasted there went
   /// with it: one waiting for the window's Enter stays told as sent, its
@@ -1100,8 +1147,7 @@ final class ConsoleSession extends ChangeNotifier {
       told.retell(typing);
     }
     _pastedGone(sent: true);
-    _pastedEdited = false;
-    _hasDraft = false;
+    _undrafted();
     sent?.call();
   }
 
@@ -1116,8 +1162,7 @@ final class ConsoleSession extends ChangeNotifier {
       told.retell(typing);
     }
     _pastedGone(sent: false);
-    _pastedEdited = false;
-    _hasDraft = false;
+    _undrafted();
   }
 
   /// The owner edited the prompt's line: the window no longer knows its
@@ -1125,19 +1170,26 @@ final class ConsoleSession extends ChangeNotifier {
   /// what goes then, told the book as that alone. A text given [type]
   /// `alone` is not glued to the owner's draft: it is dropped and says so,
   /// what of it was pasted left in the owner's line (task 180).
-  void _lineEdited() {
-    _hasDraft = true;
+  void _lineEdited(String data) {
+    if (onlyErases(data)) {
+      _hasDraft = true;
+      _erasedLast = true;
+    } else {
+      _drafted();
+    }
+    // A key begins the wait anew: the screen may not show it yet.
+    _erasedNoMore();
+    _erasedAgain();
     // Pasted, then overtaken by a text not alone: its words are no longer
     // the ones it pasted, and it does not go glued to the owner's.
     if (_pastedAlone) _pastedDone(sent: false);
-    if (_alone && (_typing != null || _entering)) {
+    if (_alone && _typing != null) {
       _giveUp();
       _pastedGone(sent: false);
       return;
     }
     _pasted = '';
     _pastedImages = 0;
-    if (_toldPasted != null) _pastedEdited = true;
     if ((_told, _typing) case (final told?, final typing?)) {
       told.retell(typing);
     }
@@ -1147,14 +1199,70 @@ final class ConsoleSession extends ChangeNotifier {
   /// went into it: a key of the owner's other than Enter and Ctrl+C
   /// ([_lineEdited]), Backspace among them, the window's own paste with no
   /// Enter, and a text whose Enter never went. Enter, the owner's or the
-  /// window's, Ctrl+C and another conversation shown clear it. A doubt
-  /// counts as words: the owner's word of the tracker then goes as a note
-  /// rather than glued to the owner's draft (task 180).
-  bool get hasDraft => _hasDraft;
+  /// window's, Ctrl+C, another conversation shown and the words erased to the
+  /// last ([_erasedAgain]) clear it. A doubt counts as words: the owner's
+  /// word of the tracker then goes as a note rather than glued to the
+  /// owner's draft (task 180).
+  bool get hasDraft => _hasDraft || _untilEnter != null;
   var _hasDraft = false;
 
-  /// Whether the owner edited what [_toldPasted] pasted ([_lineEdited]).
-  var _pastedEdited = false;
+  /// Words went into the prompt's line that no Enter sent, or may have.
+  void _drafted() {
+    _hasDraft = true;
+    _unseen = true;
+    _erasedLast = false;
+    _erasedNoMore();
+  }
+
+  void _undrafted() {
+    _hasDraft = false;
+    _unseen = false;
+    _erasedLast = false;
+    _erasedNoMore();
+  }
+
+  /// Whether something went into the line since the viewer last showed words
+  /// in it: an empty line on the screen is then only a line not drawn yet.
+  var _unseen = false;
+
+  /// Whether the last that went into the line was the owner's Backspace or
+  /// its like ([onlyErases]).
+  var _erasedLast = false;
+
+  /// The line has stood empty since the owner's last key, for less than
+  /// [_erasedSettles] yet; [_unseenSettles] where the words were never on
+  /// the screen, typed and erased before Claude Code drew them.
+  Timer? _erased;
+  static const _erasedSettles = Duration(seconds: 1);
+  static const _unseenSettles = Duration(seconds: 5);
+
+  void _erasedNoMore() {
+    _erased?.cancel();
+    _erased = null;
+  }
+
+  /// Watches a draft for its end by Backspace, asked at each frame and each
+  /// key: the words were on the screen, and the line has stood empty there
+  /// ([showsEmptyClaudePrompt]) for [_erasedSettles] with no key pressed.
+  /// The owner's draft is over then as by Ctrl+C (task 473). Words never
+  /// seen are waited for longer, and only after a key that erases.
+  ///
+  /// Only a frame [drawn] says the words were seen: at a key the screen is
+  /// still as it was before it.
+  void _erasedAgain({bool drawn = false}) {
+    if (!_hasDraft) return;
+    final stands = promptStands;
+    final empty = stands && showsEmptyClaudePrompt(terminal);
+    if (drawn && stands && !empty) _unseen = false;
+    if (!empty || (_unseen && !_erasedLast) || _entering || _typing != null) {
+      _erasedNoMore();
+      return;
+    }
+    _erased ??= Timer(_unseen ? _unseenSettles : _erasedSettles, () {
+      _erased = null;
+      if (!_disposed) _ending('the line erased', _lineCleared);
+    });
+  }
 
   /// Text waiting for the viewer: see [type].
   String? _typing;
@@ -1340,7 +1448,7 @@ final class ConsoleSession extends ChangeNotifier {
       _onDropped = null;
       _onSent = null;
       // Its words stand in the prompt until an Enter takes them.
-      _hasDraft = true;
+      _drafted();
     }
     final joins = _typing != null && after && !_sending;
     // A text joined goes or stays with this one; any other waiting is
@@ -1354,11 +1462,10 @@ final class ConsoleSession extends ChangeNotifier {
     // A text pasted and waiting for its Enter is not sent alone: the Enter
     // it waited for goes after this one too, or never.
     if (_entering) {
-      _pasted = _pastedEdited ? '' : _toldPasted?.text ?? '';
-      _pastedImages = _pastedEdited ? 0 : _toldPasted?.images ?? 0;
+      _pasted = _toldPasted?.text ?? '';
+      _pastedImages = _toldPasted?.images ?? 0;
       _toldPasted?.unsend();
       _toldPasted = null;
-      _pastedEdited = false;
     }
     _images = joins ? [..._images, ...images] : images;
     final told = _told = _sentOf(
@@ -1500,6 +1607,8 @@ final class ConsoleSession extends ChangeNotifier {
     }
     _askedAgain();
     _answeredGo();
+    _erasedAgain(drawn: true);
+    _holdOver();
     if (_typing == null && !_entering) return;
     _quietAgain();
     if (!_promptUp) {
@@ -1534,12 +1643,13 @@ final class ConsoleSession extends ChangeNotifier {
       if (!promptStands) return;
       final sent = _onSent;
       _dropTyping();
-      _hasDraft = false;
+      _undrafted();
       _send('\r');
       _ending("the window's Enter", () {
         _pastedGone(sent: true);
         sent?.call();
       });
+      _holdOver();
       return;
     }
     final text = _typing;
@@ -1554,6 +1664,8 @@ final class ConsoleSession extends ChangeNotifier {
       _boundTo,
     );
     _dropTyping();
+    // The line is not empty any more, whatever the screen shows yet.
+    _erasedNoMore();
     _pasting = true;
     try {
       if (images.isEmpty) {
@@ -1576,18 +1688,19 @@ final class ConsoleSession extends ChangeNotifier {
     // Put in without its Enter, it stays in the prompt before what comes.
     if (!send) {
       _pasted = '$_pasted$text';
-      _hasDraft = true;
+      _drafted();
       // The texts pasted before waited for an Enter no window's text brings
       // now: they never went.
+      if (_pastedSent != null) _dropHeldEnters();
       _ending(
         'a word pasted after it with no Enter',
         () => _pastedDone(sent: false),
       );
       _ending('pasted, no Enter asked', () => sent?.call());
+      _holdOver();
       return;
     }
     _toldPasted = told;
-    _pastedEdited = false;
     _entering = true;
     _onDropped = dropped;
     _onSent = sent;
@@ -1607,16 +1720,18 @@ final class ConsoleSession extends ChangeNotifier {
   /// [_typingPatience] is over, or the text is let go of: what still waits
   /// goes, and a text that never went says so.
   void _giveUp() {
+    if (_entering || _pastedSent != null) _dropHeldEnters();
     final dropped = _onDropped;
     _dropTyping();
     dropped?.call();
     _pastedDone(sent: false);
+    _holdOver();
   }
 
   /// The pasted text's Enter never went: the text stays in the prompt, as
   /// words the window did not send ([hasDraft]), and says it never went.
   void _enterGivenUp() {
-    _hasDraft = true;
+    _drafted();
     _giveUp();
   }
 
@@ -1627,7 +1742,6 @@ final class ConsoleSession extends ChangeNotifier {
     _boundTo = null;
     _told = null;
     _toldPasted = null;
-    _pastedEdited = false;
     _typing = null;
     _images = const [];
     _sending = false;
@@ -1666,6 +1780,7 @@ final class ConsoleSession extends ChangeNotifier {
     _disposed = true;
     _stopWatching();
     _promptGone?.cancel();
+    _erased?.cancel();
     _asksSettling?.cancel();
     _lately?.cancel();
     _ending('console let go', () {
@@ -1744,6 +1859,11 @@ final class _Told {
 /// ([ConsoleSession.holdForPaste]): a key's bytes, or the paste itself once
 /// it comes.
 final class _HeldOutput {
+  _HeldOutput({this.key});
+
+  /// The key held, as the terminal sent it; null for any other place.
+  final String? key;
+
   /// What goes in this place; null for a paste that brought nothing.
   void Function()? run;
 

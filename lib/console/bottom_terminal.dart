@@ -118,7 +118,9 @@ final class BottomTerminal extends ChangeNotifier {
     terminal = Terminal(
       maxLines: 10000,
       platform: HostCommands.current.terminalPlatform,
-      onOutput: _send,
+      onOutput: (data) {
+        if (!(holdsKeys?.call(data) ?? false)) _send(data);
+      },
       onResize: _resized,
       onColorQuery: _colourQuery,
       onColorSchemeQuery: _colourScheme,
@@ -341,6 +343,12 @@ final class BottomTerminal extends ChangeNotifier {
     }
     _toRun = command;
   }
+
+  /// Takes what the owner's keys, pastes and pointer send, and the
+  /// terminal's own answers, before the shell: true when it keeps them, to
+  /// send itself later ([type]). [ShellTerminal] keeps the keys pressed
+  /// before its Return into codex's composer so. Null takes nothing.
+  bool Function(String data)? holdsKeys;
 
   /// [data] as keys pressed in whatever the terminal runs now, codex's
   /// window for one: as it is, with no Return of its own. Nothing while no

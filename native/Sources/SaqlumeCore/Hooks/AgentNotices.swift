@@ -359,7 +359,11 @@ enum AgentNotices {
         switch language {
         case .en:
             let why = measured
-                ? "a run like it was measured heavy before" : "a whole test suite or a full build, heavy until measured"
+                ? "a run like it was measured heavy before"
+                : run.hidesFiles
+                    ? "its files are substituted, and if none come of it, it is the whole test suite; files named in"
+                        + " the command itself are seen"
+                    : "a whole test suite or a full build, heavy until measured"
             return "Saqlume (the queue's rule, not the owner's word): the command was not started. `\(shown)` is a"
                 + " heavy run (\(why)), and it would go past the queue of heavy runs of \(host.thisMachine). Run it"
                 + " through the queue: \(lead)\"$SAQLUME_RUN_BIN\" --label <what> -- \(ready?.command ?? "<command>"); unset,"
@@ -368,7 +372,11 @@ enum AgentNotices {
                 + " a comment at its end: # \(HeavyRunParser.lightMark)"
         case .ru:
             let why = measured
-                ? "такой прогон уже замечен тяжёлым" : "полный набор тестов или сборка, до замера считается тяжёлым"
+                ? "такой прогон уже замечен тяжёлым"
+                : run.hidesFiles
+                    ? "список файлов подставлен, и если он пуст, пойдёт полный набор тестов; файлы, названные в самой"
+                        + " команде, видны"
+                    : "полный набор тестов или сборка, до замера считается тяжёлым"
             return "Saqlume (правило очереди, а не слово владельца): команда не запущена. `\(shown)` — тяжёлый"
                 + " прогон (\(why)), а идёт мимо очереди тяжёлых прогонов \(host.thisMachineRu). Запусти его через"
                 + " очередь: \(lead)\"$SAQLUME_RUN_BIN\" --label <что> -- \(ready?.command ?? "<команда>"); без переменной —"

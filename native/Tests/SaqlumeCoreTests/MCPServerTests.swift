@@ -1780,6 +1780,11 @@ final class MCPServerTests: XCTestCase {
                 XCTAssertEqual(required.contains("routine"), known, name)
                 XCTAssertEqual(required.contains("task"), !known, name)
             }
+            // What is kept of a line is said before it is written (task 485).
+            for (field, kept) in [("report", 200), ("next_reason", 300)] {
+                let said = try XCTUnwrap(try properties("finish_run")[field] as? [String: Any])
+                XCTAssertEqual((said["description"] as? String)?.contains("first \(kept) characters"), true, field)
+            }
             for name in ["describe_tracker", "take_task", "post_task", "put_file"] {
                 XCTAssertEqual(try properties(name)["routine"] != nil, known, name)
                 XCTAssertNotNil(try properties(name)["task"], name)

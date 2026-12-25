@@ -50,6 +50,16 @@ final class HeavyRunGuardTests: XCTestCase {
         XCTAssertFalse(text.contains("t20.txt"), text)
     }
 
+    /// A list the line does not show may be empty: the session hears why,
+    /// and the way to run it (task 497).
+    func testARunWithASubstitutedListIsRefusedWithItsReason() throws {
+        let text = try XCTUnwrap(refusal("for p in a b; do (flutter test $(cat md_$p) > $p.log) & done"))
+        XCTAssertTrue(text.contains("`flutter test $(cat md_$p)` — тяжёлый прогон (список файлов подставлен"), text)
+        XCTAssertTrue(text.contains(#""$SAQLUME_RUN_BIN" --label <что> -- flutter test $(cat md_$p);"#), text)
+        XCTAssertNil(refusal("flutter test $(cat list) # saqlume: light"))
+        XCTAssertNil(refusal("F='test/a test/b'; flutter test $F"))
+    }
+
     /// The words a run is known by are no command to repeat.
     func testTheRefusalQuotesTheCommandAsWritten() throws {
         let ways = [

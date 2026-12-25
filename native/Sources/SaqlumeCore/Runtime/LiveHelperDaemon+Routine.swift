@@ -523,9 +523,18 @@ extension LiveHelperDaemon {
             at: dependencies.clock())
         _ = try await desk.sessionFinished(project: project, routineKey: number, run: run, end: end, state: state)
         await noteRoutineSummary()
-        return HelperRouteResponse(type: "routine_finished", payload: [
-            "routine": .string(number.value), "run": .string(run),
-        ])
+        var answer: [String: JSONValue] = ["routine": .string(number.value), "run": .string(run)]
+        // The session hears what of its words was not kept (task 485).
+        let cut = [
+            ("report", report, RoutineFormat.reportLimit),
+            ("next_reason", nextReason ?? "", RoutineFormat.reasonLimit),
+        ].filter { RoutineFormat.isCut($0.1, limit: $0.2) }
+        if !cut.isEmpty {
+            answer["cut"] = .object(Dictionary(uniqueKeysWithValues: cut.map {
+                ($0.0, .string("only its first \($0.2) characters are kept"))
+            }))
+        }
+        return HelperRouteResponse(type: "routine_finished", payload: answer)
     }
 
     /// A session's full report after what the run's log already holds (a

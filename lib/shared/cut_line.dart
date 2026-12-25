@@ -4,7 +4,14 @@ import 'package:material_ui/material_ui.dart';
 /// in a tooltip then: [tip], or the words themselves without one. With room
 /// for all of them there is no tooltip: it would say what is read already.
 final class CutLine extends StatelessWidget {
-  const CutLine(this.words, {super.key, this.textKey, this.style, this.tip});
+  const CutLine(
+    this.words, {
+    super.key,
+    this.textKey,
+    this.style,
+    this.tip,
+    this.around,
+  });
 
   final TextSpan words;
 
@@ -12,6 +19,9 @@ final class CutLine extends StatelessWidget {
   final Key? textKey;
   final TextStyle? style;
   final String? tip;
+
+  /// Drawn around the line, told whether it is cut and so has its tooltip.
+  final Widget Function(Widget line, {required bool cut})? around;
 
   @override
   Widget build(BuildContext context) {
@@ -24,14 +34,18 @@ final class CutLine extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
     );
     return LayoutBuilder(
-      builder: (context, constraints) =>
-          cutLineWidth(context, words, style: style) <= constraints.maxWidth
-          ? text
-          : Tooltip(
-              message: tip ?? words.toPlainText(),
-              waitDuration: const Duration(milliseconds: 400),
-              child: text,
-            ),
+      builder: (context, constraints) {
+        final cut =
+            cutLineWidth(context, words, style: style) > constraints.maxWidth;
+        final line = cut
+            ? Tooltip(
+                message: tip ?? words.toPlainText(),
+                waitDuration: const Duration(milliseconds: 400),
+                child: text,
+              )
+            : text;
+        return around?.call(line, cut: cut) ?? line;
+      },
     );
   }
 }

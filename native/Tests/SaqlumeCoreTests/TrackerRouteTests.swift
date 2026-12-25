@@ -17785,10 +17785,11 @@ extension TrackerRouteTests {
             try FileManager.default.setAttributes(
                 [.modificationDate: Date(timeIntervalSince1970: TimeInterval(1_000_000 + old))], ofItemAtPath: file)
         }
-        _ = try await running.daemon.handle(try Self.agent(.finishRun, [
+        let ended = try await running.daemon.handle(try Self.agent(.finishRun, [
             "routine": .string("mail"), "outcome": .string("found"), "report": .string("one letter"),
             "details": .string("The letter from the bank."), "state": .object(["seen": .number(3)]),
         ]), context: Self.sessionCaller)
+        XCTAssertNil(ended.payload["cut"], "nothing of it was cut")
         let kept = try FileManager.default.contentsOfDirectory(atPath: logFolder)
         XCTAssertEqual(kept.count, RoutineCommandRunner.keptLogs, "a session's logs are kept as a command's")
         XCTAssertFalse(kept.contains("old-0.log"), "the oldest goes")
@@ -18001,8 +18002,15 @@ extension TrackerRouteTests {
         _ = await ask("post", .postTask, ["task": .number(349), "text": .string("читаю почту")])
         let feed = (try? String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8)) ?? ""
         XCTAssertTrue(feed.contains("читаю почту"), "in its feed: \(feed)")
-        _ = await ask(
-            "finish", .finishRun, ["task": .number(349), "outcome": .string("nothing"), "report": .string("тихо")])
+        // A line longer than is kept is said in the answer (task 485); one
+        // of the length kept is not.
+        let finished = await ask("finish", .finishRun, [
+            "task": .number(349), "outcome": .string("nothing"),
+            "report": .string(String(repeating: "ж", count: RoutineFormat.reportLimit + 1)),
+            "next_reason": .string(String(repeating: "ж", count: RoutineFormat.reasonLimit)),
+        ])
+        XCTAssertEqual(
+            finished?.payload["cut"], .object(["report": .string("only its first 200 characters are kept")]))
         let header = try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8)
         XCTAssertFalse(header.contains("run: 349-4"), header)
 

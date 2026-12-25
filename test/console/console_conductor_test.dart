@@ -2086,6 +2086,128 @@ void main() {
       });
     });
 
+    // Task 474: a letter typed in the half second before the Return went to
+    // codex with the window's words.
+    test("what the owner types before a task's Return goes after it", () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world);
+        final terminal = conductor.openTerminal('/Users/owner');
+        final shell = started(async, world, terminal);
+        final told = <String>[];
+        bool send(String text) => terminal.sendTask(
+          text,
+          onSent: () => told.add('$text sent'),
+          onDropped: () => told.add('$text dropped'),
+        );
+        void key(String data) => terminal.shell.terminal.onOutput!(data);
+        String pasted(String text) => '\x1b[200~$text\x1b[201~';
+
+        shell.say('\x1b[?2004h\r\n› ');
+        async.flushMicrotasks();
+        shell.written.clear();
+        expect(send('one'), isTrue);
+        async.elapse(const Duration(milliseconds: 300));
+        key('a');
+        // An answer of the terminal's own waits for nothing.
+        key('\x1b[4;3R');
+        key('b');
+        key('\r');
+        // A second task joins the first, before the owner's keys.
+        expect(send('two'), isTrue);
+        expect(shell.written, [pasted('one'), '\x1b[4;3R', pasted('two')]);
+        async.elapse(const Duration(milliseconds: 600));
+        expect(shell.written.skip(3), ['\r', 'a', 'b', '\r']);
+        expect(told, ['one sent', 'two sent']);
+        key('c');
+        expect(shell.written.last, 'c', reason: 'nothing waits any more');
+
+        // A list over the composer takes its keys at once; those pressed
+        // before it wait for the composer and the Return.
+        String? draft;
+        codexHandsItsDraft(world, terminal, shell, () => draft);
+        shell.say('\x1b[2J\x1b[H› ');
+        async.flushMicrotasks();
+        shell.written.clear();
+        expect(send('three'), isTrue);
+        key('d');
+        shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+        async.elapse(const Duration(seconds: 1));
+        key('2');
+        expect(shell.written, [pasted('three'), '2']);
+        draft = 'three';
+        shell.say('\x1b[2J\x1b[H› three');
+        async.elapse(const Duration(milliseconds: 500));
+        expect(shell.written.skip(2), [codexEditorKey, '\r', 'd']);
+        expect(told.last, 'three sent');
+
+        // Given up on under the list, the keys go nowhere there: one would
+        // choose. They wait for the composer, all but the Return, which
+        // would send the words given up on (the first review of task 474).
+        shell.say('\x1b[2J\x1b[H› ');
+        async.flushMicrotasks();
+        shell.written.clear();
+        expect(send('four'), isTrue);
+        key('1');
+        key('\r');
+        key('e');
+        shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+        async.elapse(const Duration(seconds: 92));
+        expect(told.last, 'four dropped');
+        expect(shell.written, [pasted('four')]);
+        key('2');
+        expect(shell.written, [pasted('four'), '2']);
+        shell.say('\x1b[2J\x1b[H› four');
+        async.flushMicrotasks();
+        expect(shell.written.skip(2), ['1', 'e']);
+        key('f');
+        expect(shell.written.last, 'f', reason: 'nothing waits any more');
+
+        // The composer back, its draft not the words: given up on, and the
+        // owner's Return among the keys sends no draft of both.
+        draft = null;
+        shell.say('\x1b[2J\x1b[H› ');
+        async.flushMicrotasks();
+        shell.written.clear();
+        expect(send('six'), isTrue);
+        key('g');
+        key('\r');
+        shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+        async.elapse(const Duration(seconds: 1));
+        shell.say('\x1b[2J\x1b[H› six');
+        async.elapse(const Duration(seconds: 2));
+        expect(told.last, 'six dropped');
+        expect(shell.written, [pasted('six'), codexEditorKey, 'g']);
+
+        // Codex left under the list: what was typed for it runs nowhere.
+        shell.say(
+          '\x1b]133;A\x07% \x1b]133;B\x07codex\r\n\x1b]133;C\x07'
+          '\x1b[2J\x1b[H› ',
+        );
+        async.flushMicrotasks();
+        shell.written.clear();
+        expect(send('seven'), isTrue);
+        key('h');
+        shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+        async.elapse(const Duration(seconds: 92));
+        shell.say('\x1b[2J\x1b[H\x1b]133;D;0\x07\x1b]133;A\x07% ');
+        async.elapse(const Duration(seconds: 1));
+        shell.say('\x1b[2J\x1b[H› ');
+        async.elapse(const Duration(seconds: 1));
+        expect(shell.written, [pasted('seven')]);
+
+        // The owner's own Return sends the words at once.
+        shell.say('\x1b[2J\x1b[H› ');
+        async.flushMicrotasks();
+        shell.written.clear();
+        expect(send('five'), isTrue);
+        key('\r');
+        expect(shell.written, [pasted('five'), '\r']);
+        unawaited(conductor.releaseAll());
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
+
     // Task 367: a session's suggestion `! <command>` puts codex's composer
     // into its shell mode, marked `!` for `›`, and its Return runs it.
     test("a command pasted into codex's composer is run by its Return, its "

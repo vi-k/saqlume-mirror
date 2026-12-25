@@ -616,6 +616,52 @@ final class LoadRunWatchTests: XCTestCase {
         XCTAssertNil(watch(never, for: 200).noticed)
     }
 
+    /// Another window took the thread up (`codex resume`) while its command
+    /// ran: the row goes with the thread, its measure and its note's word
+    /// kept (task 464).
+    func testANoticedRunGoesWithItsThreadToAnotherWindow() throws {
+        let swift = Self.process(320, parent: 300, ago: 1, path: "/usr/bin/swift")
+        var machine = sharedServer([swift, Self.direct], adopted: [320: "thread-w"])
+        machine.sessions = [Self.windowRow, Self.directRow]
+        let before = machine.shape(0)
+        let after = ProcessTreeShape(
+            detached: before.detached, adoptions: [swift.identity: Self.direct.identity],
+            threadServers: before.threadServers, rootByThread: ["thread-w": Self.direct.identity],
+            environments: before.environments)
+        machine.shape = { t in t <= 130 ? before : after }
+        machine.rates = { pid, _ in pid == 320 ? 8 : 0 }
+
+        XCTAssertEqual(watch(machine, for: 130).last.rows.map(\.session), ["codex-200"])
+        let moved = try XCTUnwrap(watch(machine, for: 140).last.rows.first)
+        XCTAssertEqual(moved.session, "codex-400")
+        XCTAssertEqual(moved.sessionName, "codex exec")
+        XCTAssertEqual(moved.cores, 8, accuracy: 0.01)
+    }
+
+    /// `/new` in the window amid the thread's turn: the thread has a row of
+    /// its own, under no process, and the run goes there (task 464).
+    func testANoticedRunGoesToItsThreadsOwnRow() throws {
+        let swift = Self.process(320, parent: 300, ago: 1, path: "/usr/bin/swift")
+        var machine = sharedServer([swift], adopted: [320: "thread-w"])
+        let own = LoadRunSession(
+            id: "codex-thread-w", vendor: .codex, root: ProcessIdentity(pid: 0, startTime: 7, uid: getuid()),
+            conversation: "thread-w", name: "left behind")
+        machine.sessions = [Self.windowRow, own]
+        let before = machine.shape(0)
+        let after = ProcessTreeShape(
+            detached: before.detached, threadServers: before.threadServers,
+            rootByThread: ["thread-x": Self.window.identity], rowByThread: ["thread-w": own.root],
+            environments: before.environments)
+        machine.shape = { t in t <= 130 ? before : after }
+        machine.rates = { pid, _ in pid == 320 ? 8 : 0 }
+
+        XCTAssertEqual(watch(machine, for: 130).last.rows.map(\.session), ["codex-200"])
+        let moved = try XCTUnwrap(watch(machine, for: 140).last.rows.first)
+        XCTAssertEqual(moved.session, "codex-thread-w")
+        XCTAssertEqual(moved.sessionName, "left behind")
+        XCTAssertEqual(moved.cores, 8, accuracy: 0.01)
+    }
+
     // MARK: - Codex's direct mode
 
     /// A child of a session's own `codex` is a run of that session; its MCP
@@ -705,6 +751,9 @@ final class LoadRunWatchTests: XCTestCase {
         XCTAssertEqual(LoadRunWatch.command(of: ["/bin/zsh", "-lc", "swift test --filter 'A|B'"]),
                        ["swift", "test", "--filter", "A|B"])
         XCTAssertEqual(LoadRunWatch.command(of: ["swift-test", "--parallel"]), ["swift-test", "--parallel"])
+        XCTAssertEqual(
+            LoadRunWatch.command(of: Self.claudeLine("L=/tmp/x; split -n l/3 $L/all; for p in a b; do (flutter test $(cat $p)) & done")),
+            ["flutter", "test", "$(cat", "$p)"], "the heavy run, not what the line begins with")
         XCTAssertEqual(LoadRunWatch.command(of: ["/bin/bash", "scripts/check.sh"]), ["/bin/bash", "scripts/check.sh"])
         let long = LoadRunWatch.command(of: ["x"] + Array(repeating: String(repeating: "y", count: 300), count: 30))
         XCTAssertEqual(long.count, 20)

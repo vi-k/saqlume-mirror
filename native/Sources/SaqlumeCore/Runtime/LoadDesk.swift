@@ -546,11 +546,11 @@ actor LoadDesk {
         return stream
     }
 
-    /// The runs whose session is still to be found (`LoadBook.unnamed`).
-    func unnamed() -> [LoadEntry] { book.unnamed }
+    /// The runs whose session is to be looked for (`LoadBook.sought`).
+    func sought() -> [LoadEntry] { book.sought }
 
     /// The sessions a sampling cycle found for them, by token.
-    func name(_ found: [String: (session: String, name: String?)]) {
+    func name(_ found: [String: (session: String?, name: String?)]) {
         let before = state()
         for (token, whose) in found { book.name(token, session: whose.session, sessionName: whose.name) }
         published(from: before)

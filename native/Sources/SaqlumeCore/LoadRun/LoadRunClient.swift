@@ -41,8 +41,17 @@ struct LoadRunSettings {
     var defaultSignals: [Int32] = []
     var parentPID: () -> pid_t = { getppid() }
     /// Lets a run that stands go on when no helper is there to do it (task
-    /// 152): CONT to every stopped process of the tree under the pid.
-    var wakeTree: (pid_t) -> Void = { LoadRunCommand.wakeTree($0) }
+    /// 152): CONT to every stopped process of the tree under the pid; false
+    /// when only the pid itself could be told.
+    var wakeTree: (pid_t) -> Bool = { LoadRunCommand.wakeTree($0) }
+    /// How long the tree of a run told to end, and one that could not be
+    /// woken whole, is woken again: as long as a stopped tree has till its
+    /// KILL.
+    var endFor: Double = RunTreeStop.grace
+    /// How long after a run was told to end a pause is taken for one that
+    /// was on its way. A later one is a pause as any: the command outlived
+    /// the signal.
+    var overtakenFor: Double = 5
     /// A line for whoever started the wrapper: its stderr.
     var say: (String) -> Void
 }
@@ -515,9 +524,11 @@ final class LoadRunClient {
             }
             keeper.expire()
             if finished(wakes) { return }
-            if keeper.stands, wakes.contains(where: { if case .signal = $0 { true } else { false } }) {
+            if wakes.contains(where: { if case .signal = $0 { true } else { false } }) { keeper.toldToEnd() }
+            if keeper.stands, keeper.isEnding {
                 // The run is told to end: its tree goes on to hear it, with
-                // no place and no helper to stop it again.
+                // no place and no helper to stop it again. The word of a
+                // pause may come after the signal: the tree stood by then.
                 keeper.leave()
                 if case .hold = options.mode { return }
             }
@@ -784,6 +795,15 @@ final class LoadRunClient {
         /// The tree was stopped, and this run did not wake it itself: the
         /// helper that counted the lock may be gone before it did.
         private var asleep = false
+        /// The run left the desk to end: nobody stops its tree by right.
+        private var left = false
+        /// Till when a signal heard says the run is to end.
+        private var endingUntil: Double?
+        /// When the tree is woken again, and till when: a pause on its way
+        /// as the run left may stop it after, with the helper gone from it,
+        /// or the table could not be read (#465).
+        private var wakeAt: Double?
+        private var wakeUntil = 0.0
         /// The helper knows of pauses and wakes what it lets go on.
         private var helperWakes = true
         private var asking: (id: String, by: Double)?
@@ -804,8 +824,12 @@ final class LoadRunClient {
 
         var stands: Bool { standing != nil }
 
+        var isEnding: Bool { endingUntil.map { loadRunNow() < $0 } ?? false }
+
+        func toldToEnd() { endingUntil = loadRunNow() + settings.overtakenFor }
+
         var deadline: Double? {
-            [asking?.by, parking?.by, confirming?.by, askAt, lockAt].compactMap { $0 }.min()
+            [asking?.by, parking?.by, confirming?.by, askAt, lockAt, wakeAt].compactMap { $0 }.min()
         }
 
         private var settings: LoadRunSettings { client.settings }
@@ -815,6 +839,7 @@ final class LoadRunClient {
         func act() {
             let now = loadRunNow()
             if let at = lockAt, now >= at { lockAlone(now) }
+            if let at = wakeAt, now >= at { wakeWhole() }
             guard let at = askAt, now >= at, let held = place else { return }
             askAt = nil
             if client.line == nil {
@@ -935,6 +960,7 @@ final class LoadRunClient {
             }
             client.releaseLock()
             asleep = true
+            wakeAt = nil
             standing = Standing(
                 token: held.token, by: by, since: Date(), at: loadRunNow(), silent: silent)
             if !silent { client.note(LoadRunClient.pauseWords(by)) }
@@ -993,7 +1019,14 @@ final class LoadRunClient {
         private func wake() {
             guard asleep else { return }
             asleep = false
-            settings.wakeTree(root)
+            wakeUntil = loadRunNow() + settings.endFor
+            wakeWhole()
+        }
+
+        private func wakeWhole() {
+            let whole = settings.wakeTree(root)
+            let next = loadRunNow() + settings.retryEvery
+            wakeAt = (left || !whole) && next < wakeUntil ? next : nil
         }
 
         /// The run is told to end: off the desk first, so nobody stops its
@@ -1002,6 +1035,7 @@ final class LoadRunClient {
             forget()
             standing = nil
             lockAt = nil
+            left = true
             wake()
         }
 

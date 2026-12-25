@@ -2034,12 +2034,14 @@ through the queue; the session repeats the command so by itself. Whole test
 suites and application builds count as heavy until saqlume has measured them:
 one that is over in the queue in less than two minutes goes freely from then
 on, and any other command noticed heavy past the queue is refused the next
-time. What is measured in one worktree of a project holds for all of them. One
-test, an analyzer and a formatter are never refused, nor is a command you type
-yourself with `!`. A session that is sure its run is light adds the comment
-`# saqlume: light` at the end of the command and goes at once. While monitoring
-is off or the helper does not answer, nothing is refused. saqlume keeps no text
-of the commands, only their fingerprints.
+time. What is measured in one worktree of a project holds for all of them. A
+test run whose files come from a substitution, as in
+`flutter test $(cat list)`, is refused as well: with an empty list it would run
+the whole suite. One test, an analyzer and a formatter are never refused, nor
+is a command you type yourself with `!`. A session that is sure its run is
+light adds the comment `# saqlume: light` at the end of the command and goes at
+once. While monitoring is off or the helper does not answer, nothing is
+refused. saqlume keeps no text of the commands, only their fingerprints.
 
 saqlume also notices a heavy run of one of its own sessions that goes past the
 queue: started without the wrapper, kept off the socket by a sandbox, or gone
@@ -2047,14 +2049,15 @@ at once because the helper did not answer. When such a command asks for more
 than three quarters of a place's share of cores for two minutes, the Runs block
 shows it under "outside the queue" with its reason, its session, the command
 and the cores it uses, and the session is left one note about it, which it
-reads with its next command. What it asks for counts, not what it gets: on a
-busy machine a full test suite may be left a core or two, and it is heavy all
-the same. saqlume neither stops such a run nor lowers its priority; it can be
-stopped in the Processes block or by stopping the session. Beside a run that
-holds a place, the block shows the cores its whole tree uses. A Gradle build
-often runs in a daemon left from the build before. While the daemon works for a
-command, its cores, and those of the Kotlin daemon it calls, count as the
-command's.
+reads with its next command. The note tells it to let the run finish, or to
+stop it if it is not the run the session meant. What it asks for counts, not
+what it gets: on a busy machine a full test suite may be left a core or two,
+and it is heavy all the same. saqlume neither stops such a run nor lowers its
+priority; it can be stopped in the Processes block or by stopping the session.
+Beside a run that holds a place, the block shows the cores its whole tree uses.
+A Gradle build often runs in a daemon left from the build before. While the
+daemon works for a command, its cores, and those of the Kotlin daemon it calls,
+count as the command's.
 
 **While you are away.** A heavy run that can wait, such as the full check of
 models at night, should neither take the Mac from under you nor keep your own

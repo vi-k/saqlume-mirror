@@ -11,6 +11,7 @@ import 'console_session.dart';
 import 'pasted_paths.dart';
 import 'project_history.dart';
 import 'shell_place.dart';
+import 'terminal_reports.dart';
 import 'terminal_row.dart';
 
 /// A terminal of the window with no agent: the owner's login shell in the
@@ -40,7 +41,9 @@ final class ShellTerminal {
              '${terminalShellHistory(runtime.shells.root, id).directory}'
              '/screen.ans',
          asleep: asleep,
-       );
+       ) {
+    shell.holdsKeys = _holdsKeys;
+  }
 
   /// `t` and eight hexadecimal digits: see [isTerminalId].
   final String id;
@@ -70,6 +73,7 @@ final class ShellTerminal {
     _disposed = true;
     _questionRead?.cancel();
     _questionRead = null;
+    _keysWaitNoMore();
     shell.dispose();
   }
 
@@ -180,6 +184,9 @@ final class ShellTerminal {
   /// first ([dropTask]). Exactly one of them, once, as a console's prompt
   /// calls them (the reviews of task 277).
   ///
+  /// What the owner types meanwhile waits and goes right after the Return
+  /// ([_holdsKeys]): the Return would send it with the words (task 474).
+  ///
   /// [images] go first, each a paste of its own: codex takes a path for a
   /// picture only alone in its paste, one to a paste (task 282, measured
   /// 2026-12-13). A prompt of pictures alone pastes no words.
@@ -192,11 +199,15 @@ final class ShellTerminal {
     final screen = shell.terminal;
     if (images.isNotEmpty) {
       if (!showsCodexComposer(screen)) return false;
-      for (final image in images) {
-        screen.paste(pastedPaths([image]));
-      }
+      _asWindow(() {
+        for (final image in images) {
+          screen.paste(pastedPaths([image]));
+        }
+      });
     }
-    final pasted = images.isNotEmpty && text.isEmpty ? '' : _paste(text);
+    final pasted = images.isNotEmpty && text.isEmpty
+        ? ''
+        : _asWindow(() => _paste(text));
     if (pasted == null) return false;
     if (!taskWaits) {
       _taskText = '';
@@ -287,7 +298,91 @@ final class ShellTerminal {
     for (final call in sent) {
       call();
     }
+    _letKeysGo();
   }
+
+  /// What the owner pressed in codex's composer since [sendTask] pasted
+  /// there, in order, to go once its Return was pressed. Codex 0.180.0
+  /// sends the words alone and keeps the keys in its composer, however
+  /// close they come after the Return.
+  final _keysHeld = <String>[];
+
+  /// Whether the window pastes its own words now ([_asWindow]).
+  var _pastes = false;
+
+  T _asWindow<T>(T Function() pastes) {
+    final was = _pastes;
+    _pastes = true;
+    try {
+      return pastes();
+    } finally {
+      _pastes = was;
+    }
+  }
+
+  /// Keeps [data] for after the Return of the task that waits ([_keysHeld]).
+  /// The terminal's own answers go at once, and so do keys into a list over
+  /// the composer, and the owner's Return, which sends the words, and
+  /// Ctrl+C, unless keys before them wait.
+  bool _holdsKeys(String data) {
+    if (_pastes || !taskWaits || isTerminalReport(data)) return false;
+    if (_keysHeld.isEmpty && (data == '\r' || isCtrlC(data))) return false;
+    if (!_showsTask) return false;
+    _keysHeld.add(data);
+    return true;
+  }
+
+  /// Whether the line the task was pasted into is on the screen: codex's
+  /// composer, or its shell mode with a command pasted.
+  bool get _showsTask =>
+      showsCodexComposer(shell.terminal) ||
+      codexShellLineReads(shell.terminal, _taskText);
+
+  /// Sends what [_keysHeld] kept, each as it was pressed, into the line it
+  /// was pressed in, once the task's Return was [pressed].
+  ///
+  /// Never pressed, the window's words stay in the composer, told as
+  /// dropped: the owner's Return is not pressed either, or it would send
+  /// them. Under a list the rest waits for the composer to come back
+  /// ([_keysWait]): a key there chooses.
+  void _letKeysGo({bool pressed = true}) {
+    if (!pressed) _keysHeld.removeWhere((key) => key == '\r');
+    if (_disposed) _keysHeld.clear();
+    if (_keysHeld.isEmpty) return;
+    if (!pressed && !showsCodexComposer(shell.terminal)) return _keysWait();
+    final keys = [..._keysHeld];
+    _keysHeld.clear();
+    keys.forEach(shell.type);
+  }
+
+  /// Keeps [_keysHeld] until codex's composer is back, looking at each frame
+  /// it draws; codex left meanwhile, they go nowhere: a shell would run
+  /// them.
+  void _keysWait() {
+    if (_keysWaiting != null) return;
+    final codex = shell.commandSince;
+    final screen = shell.terminal;
+    void drawn() {
+      if (shell.commandSince != codex) {
+        _keysHeld.clear();
+      } else if (!showsCodexComposer(screen)) {
+        return;
+      }
+      _keysWaitNoMore();
+      _letKeysGo();
+    }
+
+    _keysWaiting = drawn;
+    screen.addListener(drawn);
+  }
+
+  void _keysWaitNoMore() {
+    final waiting = _keysWaiting;
+    _keysWaiting = null;
+    if (waiting != null) shell.terminal.removeListener(waiting);
+  }
+
+  void Function()? _keysWaiting;
 
   /// Codex's draft being asked for ([_returnIfTheWords]): the task waits
   /// still, and [_check] tells which ask is of the task as it is now.
@@ -315,6 +410,7 @@ final class ShellTerminal {
     for (final call in dropped) {
       call();
     }
+    _letKeysGo(pressed: false);
   }
 
   void _forgetTask() {

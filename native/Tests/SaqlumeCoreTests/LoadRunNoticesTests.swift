@@ -61,6 +61,8 @@ final class LoadRunNoticesTests: XCTestCase {
         let bare = LoadRunNotices.text(Self.note(.noWrapper), of: 14, in: .en)
         XCTAssertTrue(bare.contains(#""$SAQLUME_RUN_BIN" -- <command>"#), bare)
         XCTAssertTrue(bare.contains(HostWords.current.runPath + "."), bare)
+        XCTAssertTrue(bare.contains("If it is the run you meant, let it finish"), bare)
+        XCTAssertTrue(bare.contains("If it is not (the whole suite in place of some files), stop it."), bare)
         let sandbox = LoadRunNotices.text(Self.note(.sandbox), of: 14, in: .ru)
         XCTAssertTrue(sandbox.contains("Это настройка песочницы владельца (README saqlume, «Heavy runs»)"), sandbox)
         let unanswered = LoadRunNotices.text(Self.note(.notQueued), of: 14, in: .en)

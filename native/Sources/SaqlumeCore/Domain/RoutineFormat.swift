@@ -86,9 +86,16 @@ enum RoutineFormat {
     /// [text] cut to [limit] characters on one line: what a report or a
     /// reason keeps.
     static func line(_ text: String, limit: Int) -> String {
-        let one = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-            .trimmingCharacters(in: .whitespaces)
+        let one = oneLine(text)
         return one.count <= limit ? one : String(one.prefix(limit - 1)) + "…"
+    }
+
+    /// Whether [line] keeps less than all of [text].
+    static func isCut(_ text: String, limit: Int) -> Bool { oneLine(text).count > limit }
+
+    private static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
     }
 
     /// A moment as the tracker writes it, ISO 8601 with [zone]'s offset,

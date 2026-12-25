@@ -327,15 +327,31 @@ final class LoadBookTests: XCTestCase {
         let run = book.arrive(LoadAsk(label: "run", keeper: keeper), connection: one, now: now, token: tokens.next)
         let daily = LoadRoutine(project: "/p", key: .of("tools"), title: "t", run: "1-1", away: false)
         _ = book.arrive(LoadAsk(label: "daily", routine: daily, keeper: keeper), connection: two, now: now, token: tokens.next)
-        XCTAssertEqual(book.unnamed.map(\.token), [run])
+        XCTAssertEqual(book.sought.map(\.token), [run])
         book.name(run, session: "claude 1", sessionName: nil)
-        XCTAssertEqual(book.unnamed.map(\.token), [run], "its row is not drawn yet")
+        XCTAssertEqual(book.sought.map(\.token), [run], "its row is not drawn yet")
         book.name(run, session: "claude 2", sessionName: "other")
         XCTAssertEqual(book.entries[run]?.ask.session, "claude 1")
         XCTAssertNil(book.entries[run]?.ask.sessionName)
         book.name(run, session: "claude 1", sessionName: "solo")
         XCTAssertEqual(book.entries[run]?.ask.sessionName, "solo")
-        XCTAssertEqual(book.unnamed, [])
+        XCTAssertEqual(book.sought, [])
+    }
+
+    /// A Codex thread's run goes to the row its thread is shown on, and the
+    /// name of the row before does not go with it (task 464).
+    func testARunOfAThreadGoesToTheRowOfItsThread() {
+        var (book, now) = readyBook()
+        let keeper = ProcessIdentity(pid: 7, startTime: 7, uid: 501)
+        let run = book.arrive(
+            LoadAsk(label: "run", session: "codex 1", sessionName: "one", keeper: keeper, thread: "t"),
+            connection: one, now: now, token: Tokens().next)
+        XCTAssertEqual(book.sought.map(\.token), [run])
+        book.name(run, session: "codex 2", sessionName: nil)
+        XCTAssertEqual(book.entries[run]?.ask.session, "codex 2")
+        XCTAssertNil(book.entries[run]?.ask.sessionName)
+        book.name(run, session: "codex 2", sessionName: "two")
+        XCTAssertEqual(book.entries[run]?.ask.sessionName, "two")
     }
 
     /// Back in the same helper, what the book saw counts; a grant whose lock

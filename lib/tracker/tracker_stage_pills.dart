@@ -10,7 +10,7 @@ import 'tracker_model.dart';
 import 'tracker_pill.dart' show trackerPillInk;
 import 'tracker_row_parts.dart' show trackerGlyph, trackerQuiet;
 import 'tracker_stage_actions.dart' show trackerStageOf;
-import 'tracker_stage_card.dart' show trackerStagePlate;
+import 'tracker_stage_card.dart' show trackerStagePlate, trackerStageWords;
 import 'tracker_stage_strip.dart';
 
 // The stages of an item a session holds, as the Conversation's header draws
@@ -617,7 +617,12 @@ class TrackerStageCells extends StatelessWidget {
           const SizedBox(width: nameGap),
           Flexible(
             child: tipped
-                ? CutLine(line, textKey: ValueKey('$keyPrefix-now'))
+                ? CutLine(
+                    line,
+                    textKey: ValueKey('$keyPrefix-now'),
+                    around: (line, {required cut}) =>
+                        trackerStageWords(context, line, cut: cut),
+                  )
                 : Text.rich(
                     line,
                     key: ValueKey('$keyPrefix-now'),

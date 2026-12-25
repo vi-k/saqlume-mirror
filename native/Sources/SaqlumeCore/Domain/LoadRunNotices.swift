@@ -22,13 +22,15 @@ enum LoadRunNotices {
         case (.noWrapper, .en):
             return "Saqlume noticed (the helper's observation, not the owner's word): a heavy run in this session"
                 + " went past the queue of heavy runs. `\(command)` has used about \(cores) of \(host.thisMachine)'s \(cpus)"
-                + " cores\(wanted) for \(minutes) min without a place. Let it finish: do not stop or restart it. Start the"
+                + " cores\(wanted) for \(minutes) min without a place. If it is the run you meant, let it finish: do not stop or"
+                + " restart it for the queue. If it is not (the whole suite in place of some files), stop it. Start the"
                 + " next heavy run (full suites, model checks, full builds) through the queue:"
                 + " \"$SAQLUME_RUN_BIN\" -- <command>; unset, \(host.runPath)."
         case (.noWrapper, .ru):
             return "Saqlume заметил (наблюдение helper, а не слово владельца): тяжёлый прогон в этой сессии идёт"
                 + " мимо очереди тяжёлых прогонов. `\(command)` ест около \(cores) из \(cpus) ядер \(host.thisMachineRu)\(wanted) уже"
-                + " \(minutes) мин без места. Доведи его до конца: не останавливай и не перезапускай. Следующий"
+                + " \(minutes) мин без места. Если ты хотел именно его, доведи до конца: ради очереди не останавливай"
+                + " и не перезапускай. Если не его (полный набор вместо нескольких файлов), останови. Следующий"
                 + " тяжёлый прогон (полные сюиты, проверки моделей, полные сборки) запускай через очередь:"
                 + " \"$SAQLUME_RUN_BIN\" -- <команда>; без переменной — \(host.runPath)."
         case (.sandbox, .en):

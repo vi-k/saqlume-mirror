@@ -84,10 +84,12 @@ enum LoadRunCommand {
     /// first; to `root` alone where the table cannot be read, as in a
     /// sandbox. The table is of the whole machine, and one process of it
     /// failing to be read fails it: it is read again, for a step left
-    /// stopped would stand for good.
+    /// stopped would stand for good. False when it could not be read and
+    /// `root` alone was woken.
+    @discardableResult
     static func wakeTree(
         _ root: pid_t, table: () throws -> [ProcessSnapshot] = { try LibprocProcessProvider().snapshot() }
-    ) {
+    ) -> Bool {
         var processes: [ProcessSnapshot] = []
         for _ in 0..<wakeReads {
             if let read = try? table() {
@@ -102,6 +104,7 @@ enum LoadRunCommand {
             }
         }
         kill(root, SIGCONT)
+        return !processes.isEmpty
     }
 
     /// How many times the table is read before `root` alone is woken.

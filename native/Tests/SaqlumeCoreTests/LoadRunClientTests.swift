@@ -781,6 +781,114 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertTrue(helper.wait { kill(child, 0) != 0 }, "its step stands for good")
     }
 
+    /// The pause was on its way as the run was told to end (#465): its STOP
+    /// comes after the wrapper woke the tree and let the desk go, and nobody
+    /// else wakes it.
+    func testAStandingRunToldToEndIsWokenAgainWhenAPauseOvertakesIt() throws {
+        try endsThoughStopped { pid, child in
+            self.helper.send(event: Self.pause("owner"), to: 0)
+            XCTAssertTrue(self.helper.wait { self.helper.requests("load_place_paused").count == 1 })
+            return {
+                XCTAssertTrue(self.helper.wait { self.helper.isClosed(0) }, "it did not let the desk go")
+                // Woken, and amid its clean-up.
+                let begun = self.work.appendingPathComponent("begun").path
+                XCTAssertTrue(self.helper.wait { FileManager.default.fileExists(atPath: begun) }, "it was not woken")
+                kill(pid, SIGSTOP)
+                kill(child, SIGSTOP)
+            }
+        }
+    }
+
+    /// The run is told to end after its tree was stopped and before the word
+    /// of the pause reached its wrapper (#465).
+    func testARunToldToEndBeforeItHeardOfItsPauseGoesOn() throws {
+        try endsThoughStopped { _, _ in
+            { self.helper.send(event: Self.pause("owner"), to: 0) }
+        }
+    }
+
+    /// The command outlived the signal: a pause later than one on its way
+    /// could be is a pause as any, and the run keeps its line in the queue
+    /// (#465).
+    func testAPauseLongAfterASignalTheRunOutlivedStands() throws {
+        takesAndCounts()
+        let process = try launch([
+            "--", "bash", "-c", "trap : TERM; echo $$ > '\(work.path)/pid'; while :; do sleep 0.05; done",
+        ])
+        let pid = try commandPID()
+        defer {
+            kill(pid, SIGKILL)
+            process.waitUntilExit()
+        }
+        process.terminate()
+        Thread.sleep(forTimeInterval: 6)
+        XCTAssertTrue(process.isRunning)
+        kill(pid, SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(helper.isClosed(0), "it left the queue")
+    }
+
+    /// The built wrapper over a command that cleans up on TERM, with a step
+    /// in a group of its own, both stopped: [stand] is what the helper says
+    /// before the wrapper hears TERM, and what it gives is done after.
+    private func endsThoughStopped(_ stand: (pid_t, pid_t) throws -> () -> Void) throws {
+        takesAndCounts()
+        let cleaned = work.appendingPathComponent("cleaned")
+        let begun = work.appendingPathComponent("begun")
+        let step = work.appendingPathComponent("step")
+        // The clean-up takes its time: what is stopped amid it is woken.
+        let process = try launch([
+            "--", "bash", "-c",
+            "set -m; trap 'touch \"\(begun.path)\"; for i in $(seq 20); do sleep 0.1; done; touch \"\(cleaned.path)\"; "
+                + "kill %1; exit 5' TERM; sleep 60 & echo $! > '\(step.path)'; "
+                + "echo $$ > '\(work.path)/pid'; while :; do sleep 0.05; done",
+        ])
+        defer { if process.isRunning { process.terminate() } }
+        let pid = try commandPID()
+        let child = try XCTUnwrap(Int32(String(contentsOf: step, encoding: .utf8).trimmingCharacters(in: .newlines)))
+        defer {
+            kill(child, SIGKILL)
+            kill(pid, SIGKILL)
+        }
+        kill(pid, SIGSTOP)
+        kill(child, SIGSTOP)
+        let after = try stand(pid, child)
+
+        process.terminate()
+        // The wrapper has heard it: the signal waits for the command.
+        Thread.sleep(forTimeInterval: 0.3)
+        after()
+
+        XCTAssertTrue(helper.wait(15) { !process.isRunning }, "the run stands for good")
+        guard !process.isRunning else { return }
+        XCTAssertEqual(process.terminationStatus, 5)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cleaned.path))
+        XCTAssertTrue(helper.wait { kill(child, 0) != 0 }, "its step stands for good")
+    }
+
+    /// The table of processes could not be read as the run went on: its
+    /// steps are woken once it can (#465).
+    func testATreeThatCouldNotBeWokenWholeIsWokenAgain() throws {
+        takesAndCounts()
+        let wakes = Counter()
+        let run = start(counting, wakeTree: { pid in
+            // Twice nothing but the root is told, and this case holds it back.
+            guard wakes.next() >= 2 else { return false }
+            return LoadRunCommand.wakeTree(pid)
+        })
+        kill(try commandPID(), SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        helper.shutdown()
+        XCTAssertTrue(moves(within: 15), "\(run.lines)")
+        XCTAssertEqual(wakes.value, 3)
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
+        XCTAssertEqual(wakes.value, 3, "woken on though the whole tree was")
+    }
+
     /// The class a run asks for: `--class`, else `SAQLUME_RUN_CLASS`, the
     /// flag the stronger; none asked, none sent (task 152).
     func testARunAsksForItsClassByFlagOrEnvironmentTheFlagFirst() throws {
@@ -1172,7 +1280,7 @@ final class LoadRunClientTests: XCTestCase {
 
     private func start(
         _ arguments: [String], environment extra: [String: String] = [:], patience: Double = 2,
-        denied: Bool = false
+        denied: Bool = false, wakeTree: (@Sendable (pid_t) -> Bool)? = nil
     ) -> Running {
         let options: LoadRunOptions
         do {
@@ -1181,13 +1289,14 @@ final class LoadRunClientTests: XCTestCase {
             XCTFail(error.message)
             options = LoadRunOptions(label: nil, mode: .run(command: ["true"]))
         }
-        return start(options, environment: extra, patience: patience, denied: denied)
+        return start(options, environment: extra, patience: patience, denied: denied, wakeTree: wakeTree)
     }
 
     /// The client on a thread of its own, every wait short.
     private func start(
         _ options: LoadRunOptions, environment extra: [String: String] = [:], patience: Double = 2,
-        parentPID: @escaping @Sendable () -> pid_t = { getppid() }, denied: Bool = false
+        parentPID: @escaping @Sendable () -> pid_t = { getppid() }, denied: Bool = false,
+        wakeTree: (@Sendable (pid_t) -> Bool)? = nil
     ) -> Running {
         let running = Running()
         let socket = helper.socketPath
@@ -1213,6 +1322,7 @@ final class LoadRunClientTests: XCTestCase {
             settings.noteEvery = 0.2
             settings.ownerEvery = 0.05
             settings.parentPID = parentPID
+            if let wakeTree { settings.wakeTree = wakeTree }
             // A sandbox's refusal of the socket, as Codex's gives it.
             if denied {
                 settings.connect = { _ in

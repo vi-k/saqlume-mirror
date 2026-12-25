@@ -29,6 +29,52 @@ bool showsClaudePrompt(Terminal terminal) {
   return false;
 }
 
+/// Whether [terminal] shows Claude Code's input line with no words in it:
+/// its rule, `❯` with nothing after it but a faint hint of Claude Code's
+/// own, the rule under it at once, and the cursor in the line's first
+/// column. A `!` line is no empty one: what goes there runs as a command.
+/// In a doubt, false: a line taken for empty is typed into (task 473;
+/// measured on 2.1.358).
+bool showsEmptyClaudePrompt(Terminal terminal) {
+  final buffer = terminal.buffer;
+  final first = (buffer.height - terminal.viewHeight).clamp(0, buffer.height);
+  for (var y = buffer.height - 3; y >= first; y--) {
+    if (!_opensWith(buffer, y, _rule) ||
+        !_opensWith(buffer, y + 1, _marks[0])) {
+      continue;
+    }
+    return _opensWith(buffer, y + 2, _rule) &&
+        buffer.absoluteCursorY == y + 1 &&
+        buffer.cursorX == _wordsAt &&
+        _holdsNoWords(buffer.lines[y + 1]);
+  }
+  return false;
+}
+
+/// Whether [line] holds nothing past its mark but blanks and a faint hint.
+/// Claude Code lights a hint's first letter as its cursor, not faint: the
+/// faint one after it says it is a hint's.
+bool _holdsNoWords(BufferLine line) {
+  bool blank(int x) => const {0, 0x20, 0xA0}.contains(line.getCodePoint(x));
+  bool faint(int x) => line.getAttributes(x) & CellAttr.faint != 0;
+  for (var x = 1; x < line.length; x++) {
+    if (blank(x) || faint(x)) continue;
+    final lit = line.getAttributes(x) & CellAttr.inverse != 0;
+    if (x == _wordsAt &&
+        lit &&
+        x + 1 < line.length &&
+        !blank(x + 1) &&
+        faint(x + 1)) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+/// The column the line's words start in, after its mark and a blank.
+const _wordsAt = 2;
+
 bool _opensWith(Buffer buffer, int y, int codePoint) {
   final line = buffer.lines[y];
   return line.length > 0 && line.getCodePoint(0) == codePoint;

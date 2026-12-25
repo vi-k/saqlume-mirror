@@ -632,6 +632,95 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   });
 
+  // The name of the stage now and what follows it, cut, are whole in a
+  // tooltip of their own (task 500): the card of a stage does not open
+  // beside it, whichever cell the pointer came over (the review of 500).
+  testWidgets('over the words cut after the cells is their tooltip alone', (
+    tester,
+  ) async {
+    Future<void> strip(double width) => _pump(
+      tester,
+      SizedBox(
+        width: width,
+        child: TrackerStageHover(
+          cycle: _cycle,
+          item: _item(),
+          task: _task(_item(), visits: _build),
+          child: TrackerStageCells(
+            cycle: _cycle,
+            item: _item(),
+            paint: _yellow,
+            plate: Colors.black,
+            keyPrefix: 's',
+            said: (text: 'the review runs · codex', colour: null),
+            tipped: true,
+          ),
+        ),
+      ),
+      alignment: const Alignment(0, 0.9),
+    );
+
+    await strip(160);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    final card = find.byType(TrackerStageCard);
+    final tail = find.byKey(const ValueKey('s-now'));
+    // The words of the tooltip, not the line's own.
+    final line = find.descendant(of: tail, matching: find.byType(RichText));
+    final tip = find.byElementPredicate(
+      (element) => switch (element.widget) {
+        RichText(:final text) =>
+          text.toPlainText() == 'Review · the review runs · codex' &&
+              !line.evaluate().contains(element),
+        _ => false,
+      },
+    );
+    Offset cell(String id) => tester.getCenter(find.byKey(ValueKey('s-$id')));
+    Future<void> rest() async {
+      for (var step = 0; step < 6; step++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    // Straight onto the words: the tooltip, no card.
+    await mouse.moveTo(tester.getCenter(tail));
+    await rest();
+    expect(card, findsNothing);
+    expect(tip, findsOneWidget);
+
+    // Onto a cell: its card, and the tooltip goes.
+    await mouse.moveTo(cell('acceptance'));
+    await rest();
+    expect(_says('Acceptance  ahead'), findsOneWidget);
+    expect(tip, findsNothing);
+
+    // Back over the words with that card open: the card goes at once, and
+    // does not come back as the pointer leaves the strip.
+    await mouse.moveTo(tester.getCenter(tail));
+    await tester.pump();
+    expect(card, findsNothing);
+    await rest();
+    expect(card, findsNothing);
+    expect(tip, findsOneWidget);
+    await mouse.moveTo(Offset.zero);
+    await tester.pump();
+    expect(card, findsNothing);
+    await rest();
+    expect(tip, findsNothing);
+
+    // With room for the words they have no tooltip, and the card over them
+    // is of the stage they name, not of the last cell crossed.
+    await strip(700);
+    await mouse.moveTo(cell('acceptance'));
+    await tester.pump();
+    await mouse.moveTo(tester.getCenter(tail));
+    await rest();
+    expect(_says('Review  now'), findsOneWidget);
+    await mouse.moveTo(Offset.zero);
+    await rest();
+  });
+
   // The heads of the rounds table in the window's face, in Russian, the
   // severities in words: each breaks between its words only, never inside
   // one («кру г», «критичны е» on the sheet after «бери

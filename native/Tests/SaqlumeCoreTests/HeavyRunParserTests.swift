@@ -171,6 +171,76 @@ final class HeavyRunParserTests: XCTestCase {
         }
     }
 
+    /// The run task 497 began with: the lists could not be read, and three
+    /// whole suites went at once.
+    func testFilesTheLineDoesNotShowMayBeNone() {
+        let loop = "for p in aa ab ac; do (TZ=UTC flutter test $(cat $L/md_$p) > r_$p.log 2>&1) & done; wait"
+        XCTAssertEqual(listed(loop), ["flutter test $"])
+        for command in [
+            loop, "flutter test $(cat list)", "flutter test `cat list`", "flutter test $FILES", "flutter test ${FILES}",
+            "flutter test ${=FILES} 2>&1 | tail", "F=$(git diff --name-only); flutter test --no-pub $F",
+            "flutter test -j 4 $(cat list | tr '\n' ' ')", "F=($(cat list)); flutter test \"${F[@]}\"",
+            "flutter test -d $D $FILES", "pytest $(cat list)", "cargo test $NAMES", "flutter test $A $(cat b)",
+            // A variable set to a substitution in quotes.
+            "F=\"$(cat list)\"; flutter test $F", "export F=\"$(git diff --name-only)\"; flutter test $F",
+            "F=\"`cat list`\"; flutter test $F", "F=\"$(cat \"a b\")\"; flutter test $F",
+            // An array of such words alone, and one emptied.
+            "F=($FILES); flutter test \"${F[@]}\"", "F=(test/a); F=(); flutter test \"${F[@]}\"",
+            "F=(); F+=($(cat list)); flutter test \"${F[@]}\"",
+            // A default that names nothing.
+            "flutter test ${FILES:-}", "flutter test ${FILES-}", "pytest ${FILES:-\"\"}", "cargo test ${NAMES:-$MORE}",
+            "flutter test ${FILES:-$(cat list)}", "flutter test ${FILES%-x}", "flutter test ${FILES?}",
+            // Read once, not by a loop.
+            "read -r FILES < list; flutter test $FILES", "F=test/a; read -r F < list; flutter test $F",
+            "npm test -- $(cat list)", "npm test $(cat list)", "yarn test $FILES", "pnpm test $FILES",
+            "npm run test -- --maxWorkers=4 $FILES", "npm test -- --runInBand $(cat list)", "npm test -- --coverage $FILES",
+            "pnpm test --run $FILES",
+            // Given by a loop that may not go round, or by a branch.
+            "F=(); while IFS= read -r f; do F+=(\"$f\"); done < list; flutter test \"${F[@]}\"",
+            "F=()\ncat list | while read -r f; do\n  F+=(\"$f\")\ndone\nflutter test \"${F[@]}\"",
+            "F=(); for f in $(cat list); do F+=(\"$f\"); done; flutter test \"${F[@]}\"",
+            "F=; for f in $(cat list); do F=\"$F $f\"; done; flutter test $F",
+            "F=(); if [ -f a ]; then F+=(test/a); fi; flutter test \"${F[@]}\"",
+            "if [ -f a ]; then F=(test/a); elif [ -f b ]; then F=(test/b); fi; flutter test \"${F[@]}\"",
+            "if [ -f a ]; then F=(test/a); else F=($(cat list)); fi; flutter test \"${F[@]}\"",
+            "F=(); while read -r d; do if [ -d $d ]; then F+=($d); else F+=(x); fi; done < l; flutter test \"${F[@]}\"",
+        ] {
+            let found = runs(command).filter(\.listed)
+            XCTAssertEqual(found.map(\.hidesFiles), [true], command)
+        }
+        for command in [
+            "F='test/a test/b'; flutter test $F", "F='test/a test/b'; flutter test ${=F}", "flutter test test/a $MORE",
+            "for f in test/*_test.dart; do flutter test $f; done", "while read -r f; do flutter test $f; done < list",
+            "F=(test/a test/b); flutter test $F", "F=(test/a test/b); flutter test \"${F[@]}\"",
+            "t() { flutter test \"$@\"; }; t test/a", "flutter test \"$f\"", "flutter test $DIR/a_test.dart",
+            "flutter test ${F:-test/a}", "flutter test -d $D test/a test/b", "F=\"test/a $(cat list)\"; flutter test $F",
+            "F=(\n  test/a\n  test/b\n)\nflutter test \"${F[@]}\"", "F=($MORE test/a); flutter test \"${F[@]}\"",
+            "F=(); F+=(test/a); flutter test \"${F[@]}\"", "flutter test ${F:=test/a}", "flutter test ${F:?no files}",
+            "flutter test ${F:-${G:-test/a}}", "cat list | while IFS= read -r f; do flutter test \"$f\"; done",
+            "until ! read -r f; do flutter test $f; done", "npm test -- --filter $X", "npm test -- -t $NAME",
+            "npm test -- src/a $MORE",
+            "F=(); for f in a b; do F+=(\"test/$f\"); done; flutter test \"${F[@]}\"",
+            "F=(); for f in test/*_test.dart; do F+=(\"$f\"); done; flutter test \"${F[@]}\"",
+            "while read -r f; do F=(\"$f\"); flutter test \"${F[@]}\"; done < list",
+            "if [ -f a ]; then F=(test/a); else F=(test/b); fi; flutter test \"${F[@]}\"",
+            "F=(test/a); while read -r f; do F+=(\"$f\"); done < list; flutter test \"${F[@]}\"",
+            "F=(test/a); if [ -f b ]; then F+=(test/b); fi; flutter test \"${F[@]}\"",
+            "F=$(cat list); if [ -z \"$F\" ]; then F=test/a; fi; flutter test $F",
+        ] {
+            XCTAssertEqual(runs(command).map(\.listed).contains(true), false, command)
+        }
+        XCTAssertEqual(runs("flutter test -d $D").map(\.hidesFiles), [false], "the whole suite as it stands")
+        XCTAssertEqual(runs("F=(test/a test/b); flutter test $F").count, 1, "an array's words are no command")
+        XCTAssertEqual(runs("F=(\n  a.sh\n  b.sh\n)").count, 0, "nor on lines of their own")
+        XCTAssertEqual(listed("F=($(flutter test --machine)); echo"), ["flutter test --machine"])
+        // An empty setting close to a subshell begins no array.
+        for command in ["export CI=; (flutter test)", "CI=; (flutter test)", "CI=\n(flutter test)", "CI= && (flutter test)"] {
+            XCTAssertEqual(listed(command), ["flutter test"], command)
+        }
+        // The array's name late in a long line that is not all ASCII.
+        XCTAssertEqual(runs("echo \"копия удалена, сборка в Корзине\"; cd /x; F=(test/a); flutter test $F").count, 1)
+    }
+
     func testAWrapperThatGoesToAFolder() {
         for command in [
             "env -C native flutter test", "env -Cnative flutter test", "env -iC native flutter test",

@@ -806,13 +806,18 @@ enum SaqlumeTools {
             + "rule runs once (once YYYY-MM-DD HH:MM) closes on nothing and waits for the owner on any "
             + "other outcome; its next is not taken, only shown to the owner. Failures "
             + "are the helper's to note: there is no failed. Only the session holding the run may end "
-            + "it (tracker_routine_not_running).",
+            + "it (tracker_routine_not_running). The answer's cut names what was longer than is kept.",
         properties: [
             "routine": routineKeyField,
             "outcome": .object([
                 "type": .string("string"), "enum": .array(["nothing", "found", "stopped"].map(JSONValue.string)),
             ]),
-            "report": .object(["type": .string("string"), "maxLength": .number(4096)]),
+            "report": .object([
+                "type": .string("string"), "maxLength": .number(4096),
+                "description": .string(
+                    "One line; only its first \(RoutineFormat.reportLimit) characters are kept: the rest "
+                        + "belongs in details."),
+            ]),
             "details": .object([
                 "type": .string("string"), "description": .string("At most 512 KB."),
             ]),
@@ -821,7 +826,11 @@ enum SaqlumeTools {
                 "type": .string("string"),
                 "description": .string("ISO 8601 with its offset, e.g. 2026-12-14T09:00:00+05:00."),
             ]),
-            "next_reason": .object(["type": .string("string"), "maxLength": .number(1024)]),
+            "next_reason": .object([
+                "type": .string("string"), "maxLength": .number(1024),
+                "description": .string(
+                    "One line; only its first \(RoutineFormat.reasonLimit) characters are kept."),
+            ]),
         ],
         required: ["routine", "outcome", "report"]
     )

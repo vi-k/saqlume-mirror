@@ -739,9 +739,9 @@ void main() {
         async.elapse(const Duration(seconds: 2));
         expect(book().skip(7), ['p', 'Q']);
 
-        // The fifth review of 2026-12-06. A text pasted and waiting for its
-        // Enter, the owner edits it: it goes with the next under one Enter,
-        // told as the next alone.
+        // A text pasted and waiting for its Enter, the owner types: their
+        // key waits (task 475), and the text goes with the next under one
+        // Enter, before the key.
         pty.written.clear();
         console.type('T', send: true);
         async.elapse(const Duration(milliseconds: 260));
@@ -750,11 +750,12 @@ void main() {
         async.elapse(const Duration(seconds: 2));
         expect(pty.written, [
           '\x1b[200~T\x1b[201~',
-          'x',
           '\x1b[200~U\x1b[201~',
           '\r',
+          'x',
         ]);
-        expect(book().skip(9), ['U']);
+        expect(book().skip(9), ['TU']);
+        console.terminal.onOutput!('\x03');
 
         // The owner's Enter sends it before the next comes: each goes on
         // its own.
@@ -1717,8 +1718,8 @@ void main() {
         },
       );
 
-      test('given alone is dropped when the owner types into the line, '
-          'before its paste or its Enter', () {
+      test('given alone is dropped when the owner types into the line before '
+          'its paste', () {
         fakeAsync((async) {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
@@ -1733,18 +1734,406 @@ void main() {
           expect(console.hasDraft, isTrue);
           async.elapse(const Duration(seconds: 2));
           expect(pty.written, ['x']);
+          console.dispose();
+        });
+      });
 
-          // Pasted, before its Enter: left in the owner's line, no Enter.
-          console.terminal.keyInput(TerminalKey.enter);
-          pty.written.clear();
-          final pasted = given(console, alone: true);
+      // Task 475: the window's words stood in the line beside the owner's.
+      for (final alone in [true, false]) {
+        test('pasted goes with its Enter though the owner types before it, '
+            'and their keys after it${alone ? ', given alone' : ''}', () {
+          fakeAsync((async) {
+            final world = FakeConsoleWorld();
+            final console = _console(async, world);
+            final pty = _started(async, world, console);
+            pty.say(claudePrompt);
+
+            final outcome = given(console, alone: alone);
+            async.elapse(const Duration(milliseconds: 260));
+            expect(pty.written, [pastedA]);
+            console.terminal.onOutput!('x');
+            // An answer of the terminal's own waits for nothing.
+            console.terminal.onOutput!('\x1b[4;3R');
+            console.terminal.onOutput!('\x1b[<0;4;3M');
+            console.terminal.onOutput!('\x1b[<0;4;3m');
+            console.terminal.keyInput(TerminalKey.backspace);
+            console.terminal.onOutput!('y');
+            expect(pty.written, [pastedA, '\x1b[4;3R']);
+            expect((outcome(), console.hasDraft), ((0, 0), true));
+            async.elapse(const Duration(seconds: 2));
+            expect(pty.written.skip(2), [
+              '\r',
+              'x',
+              '\x1b[<0;4;3M',
+              '\x1b[<0;4;3m',
+              '\x7f',
+              'y',
+            ]);
+            expect((outcome(), console.hasDraft), ((0, 1), true));
+
+            // Nothing waits any more: a key goes as it is pressed.
+            console.terminal.onOutput!('z');
+            expect(pty.written.last, 'z');
+            console.dispose();
+          });
+        });
+      }
+
+      test("pasted, the owner's Enter and Ctrl+C after their keys wait in "
+          'their order', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudePrompt);
+
+          final outcome = given(console, alone: true);
           async.elapse(const Duration(milliseconds: 260));
-          console.terminal.keyInput(TerminalKey.backspace);
+          console.terminal.onOutput!('x');
+          console.terminal.keyInput(TerminalKey.enter);
+          console.terminal.onOutput!('w');
+          console.terminal.onOutput!('\x03');
           async.elapse(const Duration(seconds: 2));
-          expect(pty.written, [pastedA, '\x7f']);
-          expect(pasted(), (1, 0));
+          expect(pty.written, [pastedA, '\r', 'x', '\r', 'w', '\x03']);
+          expect((outcome(), console.hasDraft), ((0, 1), false));
+          console.dispose();
+        });
+      });
+
+      test("the owner's keys that wait for its Enter go into no dialog that "
+          'comes first, but into the line once it is back', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudePrompt);
+
+          final outcome = given(console, alone: true);
+          async.elapse(const Duration(milliseconds: 260));
+          console.terminal.onOutput!('1');
+          pty.say('\x1b[?2004l Allow?');
+          async.elapse(const Duration(seconds: 1));
+          expect(pty.written, [pastedA]);
+          expect((outcome(), console.hasDraft), ((1, 0), true));
+          // The owner answers the dialog: that goes there at once.
+          console.terminal.onOutput!('2');
+          expect(pty.written, [pastedA, '2']);
+          pty.say('${claudePrompt}A');
+          async.flushMicrotasks();
+          expect(pty.written, [pastedA, '2', '1']);
           expect(console.hasDraft, isTrue);
           console.dispose();
+        });
+      });
+
+      // The first review of task 475: a paste of the clipboard's went in
+      // between, whether pressed before the window's own or after it.
+      for (final before in [false, true]) {
+        test(
+          "the owner's paste goes after its Enter, "
+          '${before ? 'begun before it was pasted' : 'and their keys too'}',
+          () {
+            fakeAsync((async) {
+              final world = FakeConsoleWorld();
+              final console = _console(async, world);
+              final pty = _started(async, world, console);
+              pty.say(claudePrompt);
+
+              final outcome = given(console, alone: true);
+              void Function(void Function()?)? release;
+              if (before) release = console.holdForPaste();
+              async.elapse(const Duration(milliseconds: 260));
+              release ??= console.holdForPaste();
+              console.terminal.onOutput!('x');
+              release(() => console.terminal.paste('own'));
+              console.terminal.onOutput!('y');
+              expect(pty.written, [pastedA]);
+              expect((outcome(), console.hasDraft), ((0, 0), true));
+              async.elapse(const Duration(seconds: 2));
+              expect(pty.written, [
+                pastedA,
+                '\r',
+                '\x1b[200~own\x1b[201~',
+                'x',
+                'y',
+              ]);
+              expect(outcome(), (0, 1));
+              console.dispose();
+            });
+          },
+        );
+      }
+
+      test("the owner's paste that came too late for its place waits for its "
+          'Enter too', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudePrompt);
+          final release = console.holdForPaste();
+          async.elapse(ConsoleSession.pasteHoldLimit);
+
+          final outcome = given(console, alone: true);
+          async.elapse(const Duration(milliseconds: 260));
+          release(() => console.terminal.paste('own'));
+          expect(pty.written, [pastedA]);
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA, '\r', '\x1b[200~own\x1b[201~']);
+          expect(outcome(), (0, 1));
+          console.dispose();
+        });
+      });
+
+      test("the owner's Enter that waited for its Enter sends no words given "
+          'up on', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudePrompt);
+
+          final outcome = given(console, alone: true);
+          async.elapse(const Duration(milliseconds: 260));
+          console.terminal.onOutput!('x');
+          console.terminal.keyInput(TerminalKey.enter);
+          console.terminal.onOutput!('y');
+          pty.say('\x1b[?2004l Allow?');
+          async.elapse(const Duration(seconds: 1));
+          expect(outcome(), (1, 0));
+          pty.say(claudePromptWith('A'));
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA, 'x', 'y']);
+          expect(console.hasDraft, isTrue);
+
+          // Pressed again, it sends the line.
+          console.terminal.keyInput(TerminalKey.enter);
+          expect(pty.written.last, '\r');
+          console.dispose();
+        });
+      });
+
+      test(
+        "the owner's keys come between it and no second that overtook it",
+        () {
+          fakeAsync((async) {
+            final world = FakeConsoleWorld();
+            final console = _console(async, world);
+            final pty = _started(async, world, console);
+            pty.say(claudePrompt);
+
+            final first = given(console);
+            async.elapse(const Duration(milliseconds: 260));
+            final second = given(console, text: 'B');
+            console.terminal.onOutput!('x');
+            expect(pty.written, [pastedA]);
+            async.elapse(const Duration(seconds: 2));
+            expect(pty.written, [pastedA, '\x1b[200~B\x1b[201~', '\r', 'x']);
+            expect((first(), second()), ((0, 1), (0, 1)));
+
+            // The second given with no Enter: none comes, and the owner's own
+            // that waited sends neither.
+            pty.written.clear();
+            final third = given(console, text: 'C');
+            async.elapse(const Duration(milliseconds: 260));
+            console.terminal.onOutput!('y');
+            console.terminal.keyInput(TerminalKey.enter);
+            final fourth = given(console, text: 'D', send: false);
+            async.elapse(const Duration(seconds: 2));
+            expect(pty.written, [
+              '\x1b[200~C\x1b[201~',
+              '\x1b[200~D\x1b[201~',
+              'y',
+            ]);
+            expect((third(), fourth()), ((1, 0), (0, 1)));
+            console.dispose();
+          });
+        },
+      );
+
+      test("the owner's keys that wait for its Enter go into no other "
+          'conversation', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudePrompt);
+
+          final outcome = given(console, alone: true);
+          async.elapse(const Duration(milliseconds: 260));
+          console.terminal.onOutput!('x');
+          console.follow('bbbbbbbb');
+          pty.say(claudePromptWith('B'));
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA]);
+          expect((outcome(), console.hasDraft), ((1, 0), false));
+          console.terminal.onOutput!('y');
+          expect(pty.written.last, 'y');
+          console.dispose();
+        });
+      });
+
+      // Task 473.
+      group('a draft erased to its last letter', () {
+        void erased(
+          void Function(
+            FakeAsync async,
+            ConsoleSession console,
+            FakeConsolePty pty,
+          )
+          body,
+        ) => fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudePromptBox());
+          async.flushMicrotasks();
+          body(async, console, pty);
+          console.dispose();
+        });
+
+        for (final (keys, how) in [
+          ('\x7f', 'Backspace'),
+          ('\x15', 'Ctrl-U'),
+          ('\x17', 'Ctrl-W'),
+          ('\x1b\x7f', 'Option-Backspace'),
+          ('\x1b[127u', "kitty's Backspace"),
+          ('\x1b[117;5u', "kitty's Ctrl-U"),
+        ]) {
+          test('by $how is none a second after the line stands empty', () {
+            erased((async, console, pty) {
+              console.terminal.onOutput!('a');
+              pty.say(claudePromptBox('a'));
+              async.elapse(const Duration(seconds: 3));
+              expect(console.hasDraft, isTrue);
+              console.terminal.onOutput!(keys);
+              async.elapse(const Duration(seconds: 3));
+              expect(console.hasDraft, isTrue, reason: 'still on the screen');
+              pty.say(claudePromptBox());
+              async.elapse(const Duration(milliseconds: 900));
+              expect(console.hasDraft, isTrue);
+              // A spinner's frame begins no new wait.
+              pty.say(claudePromptBox());
+              async.elapse(const Duration(milliseconds: 200));
+              expect(console.hasDraft, isFalse);
+
+              // The window's word goes there now, alone.
+              pty.written.clear();
+              final outcome = given(console, alone: true);
+              async.elapse(const Duration(seconds: 2));
+              expect(pty.written, [pastedA, '\r']);
+              expect(outcome(), (0, 1));
+            });
+          });
+        }
+
+        // The first review of task 473.
+        for (final send in [true, false]) {
+          test("the wait ends with the window's own paste"
+              '${send ? '' : ' without Enter'}', () {
+            erased((async, console, pty) {
+              console.terminal.onOutput!('a');
+              pty.say(claudePromptBox('a'));
+              console.terminal.onOutput!('\x7f');
+              pty.say(claudePromptBox());
+              async.elapse(const Duration(milliseconds: 740));
+              pty.written.clear();
+              final outcome = given(console, send: send);
+              async.elapse(const Duration(milliseconds: 255));
+              expect(pty.written, [pastedA]);
+              // The second since the last key is over, the paste not drawn.
+              async.elapse(const Duration(milliseconds: 30));
+              expect(console.hasDraft, isTrue);
+              pty.say(claudePromptBox('A'));
+              async.elapse(const Duration(seconds: 3));
+              expect(pty.written, [pastedA, if (send) '\r']);
+              expect((outcome(), console.hasDraft), ((0, 1), !send));
+            });
+          });
+        }
+
+        test('is none five seconds after, erased before it was drawn', () {
+          erased((async, console, pty) {
+            console.terminal.onOutput!('a');
+            console.terminal.onOutput!('\x7f');
+            async.elapse(const Duration(milliseconds: 4900));
+            expect(console.hasDraft, isTrue, reason: 'may be drawn yet');
+            async.elapse(const Duration(milliseconds: 200));
+            expect(console.hasDraft, isFalse);
+
+            // Words seen, one more typed and all erased at once.
+            console.terminal.onOutput!('ab');
+            pty.say(claudePromptBox('ab'));
+            async.flushMicrotasks();
+            console.terminal.onOutput!('c');
+            console.terminal.onOutput!('\x7f\x7f\x7f');
+            pty.say(claudePromptBox());
+            async.elapse(const Duration(milliseconds: 4900));
+            expect(console.hasDraft, isTrue);
+            async.elapse(const Duration(milliseconds: 200));
+            expect(console.hasDraft, isFalse);
+          });
+        });
+
+        test("is none under Claude Code's faint hint", () {
+          erased((async, console, pty) {
+            console.terminal.onOutput!('a');
+            pty.say(claudePromptBox('a'));
+            console.terminal.onOutput!('\x7f');
+            pty.say(claudePromptBox('', 'Try "fix lint"'));
+            async.elapse(const Duration(milliseconds: 1100));
+            expect(console.hasDraft, isFalse);
+          });
+        });
+
+        test('is one still while a key pressed after is not drawn', () {
+          erased((async, console, pty) {
+            console.terminal.onOutput!('a');
+            async.elapse(const Duration(seconds: 5));
+            expect(console.hasDraft, isTrue, reason: 'typed, not drawn');
+            pty.say(claudePromptBox('a'));
+            async.flushMicrotasks();
+            console.terminal.onOutput!('\x7f');
+            console.terminal.onOutput!('b');
+            pty.say(claudePromptBox());
+            async.elapse(const Duration(seconds: 5));
+            expect(console.hasDraft, isTrue, reason: 'the second not drawn');
+            pty.say(claudePromptBox('b'));
+            async.elapse(const Duration(seconds: 5));
+            expect(console.hasDraft, isTrue);
+          });
+        });
+
+        test('is one still in a line with blanks, a line under it, in shell '
+            'mode or with a question over it', () {
+          for (final screen in [
+            claudePromptBox('  '),
+            claudePromptBox().replaceFirst('❯ ', '❯ \r\n  x'),
+            claudePromptBox().replaceFirst('❯', '!'),
+            claudeLimitMenu,
+          ]) {
+            erased((async, console, pty) {
+              console.terminal.onOutput!('ab');
+              pty.say(claudePromptBox('ab'));
+              console.terminal.onOutput!('\x7f');
+              pty.say(screen);
+              async.elapse(const Duration(seconds: 5));
+              expect(console.hasDraft, isTrue, reason: screen);
+            });
+          }
+        });
+
+        test('takes the suggestion put into the line without Enter', () {
+          erased((async, console, pty) {
+            given(console, send: false);
+            async.elapse(const Duration(seconds: 2));
+            expect(console.hasDraft, isTrue);
+            pty.say(claudePromptBox('A'));
+            console.terminal.onOutput!('\x7f');
+            pty.say(claudePromptBox());
+            async.elapse(const Duration(milliseconds: 1100));
+            expect(console.hasDraft, isFalse);
+          });
         });
       });
 
@@ -1933,7 +2322,9 @@ void main() {
         });
       });
 
-      test('a word alone overtaken by a suggestion and edited is dropped', () {
+      // Task 475: the key went in between the two, and the word was dropped.
+      test('a word alone overtaken by a suggestion goes with it, a key of the '
+          "owner's after both", () {
         fakeAsync((async) {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
@@ -1945,8 +2336,8 @@ void main() {
           final suggestion = given(console, text: 'B');
           console.terminal.keyInput(TerminalKey.backspace);
           async.elapse(const Duration(seconds: 1));
-          expect(pty.written, [pastedA, '\x7f', '\x1b[200~B\x1b[201~', '\r']);
-          expect((word(), suggestion()), ((1, 0), (0, 1)));
+          expect(pty.written, [pastedA, '\x1b[200~B\x1b[201~', '\r', '\x7f']);
+          expect((word(), suggestion()), ((0, 1), (0, 1)));
           console.dispose();
         });
       });

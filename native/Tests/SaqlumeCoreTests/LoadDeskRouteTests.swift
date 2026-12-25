@@ -251,6 +251,55 @@ final class LoadDeskRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The window went on under another thread (`/new`), or another took the
+    /// run's thread up (`codex resume`): the run goes with its thread, and
+    /// stays where it was while nothing shows the thread (task 464).
+    func testARunOfACodexThreadGoesWithItsThread() async throws {
+        let (fixture, running) = try await startUncycled()
+        defer { fixture.remove() }
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        let server = Self.process(pid: 4_300, parent: 4_242, ago: 3_000, path: "/usr/bin/node", basename: "node")
+        let run = Self.process(pid: 4_400, parent: 4_300, ago: 60, path: Self.wrapperPath, basename: "saqlume-run")
+        let other = Self.process(pid: 4_500, parent: 1, ago: 500, path: "/usr/bin/codex", basename: "codex")
+        let thread = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"
+        _ = try await running.daemon.handle(
+            Self.place(since: Self.now, holding: LoadTake.Holding(place: 1, token: String(repeating: "ab", count: 16))),
+            context: caller(run, running).naming(thread: thread))
+        await running.daemon.runSamplingCycle()
+        let tracked = await running.daemon.sessionRegistry.sessionsAndShape().sessions
+        let rows = await running.daemon.shared.snapshot()?.agents ?? []
+        let window = try XCTUnwrap(tracked.first)
+        let second = TrackedAgentSession(
+            id: "codex-other", agentSessionID: nil, vendor: .codex, rootIdentity: other.identity,
+            state: .working, stateSource: .process, cwdBasename: "project", lastSeenAt: Self.now)
+        func shown(on shape: ProcessTreeShape) async -> String? {
+            await running.daemon.watchLoadRuns(
+                sessions: tracked + [second], rows: rows, processes: Self.table + [server, run, other],
+                shape: shape, at: Self.now)
+            return await desk.state().holders.first?.session
+        }
+        func shape(
+            window: [String: ProcessIdentity] = [:], row: [String: ProcessIdentity] = [:]
+        ) -> ProcessTreeShape {
+            ProcessTreeShape(
+                detached: [server.identity], threadServers: [server.identity], rootByThread: window, rowByThread: row)
+        }
+
+        let first = await shown(on: shape(window: [thread: Self.agent.identity]))
+        let nowhere = await shown(on: shape())
+        // The window shows the next thread, and this one has no row.
+        let left = await shown(on: shape(window: ["019a1b2c-0000-7000-8000-000000000000": Self.agent.identity]))
+        let apart = await shown(on: shape(row: [thread: other.identity]))
+        let back = await shown(on: shape(window: [thread: Self.agent.identity]))
+
+        XCTAssertEqual(first, window.id)
+        XCTAssertEqual(nowhere, window.id)
+        XCTAssertNil(left, "it read as the next thread's")
+        XCTAssertEqual(apart, "codex-other")
+        XCTAssertEqual(back, window.id)
+        await running.runtime.shutdown()
+    }
+
     /// A wrapper under a run that holds a place goes at once in its share; a
     /// caller showing the same token from outside the run's tree stands in
     /// the queue like anyone.

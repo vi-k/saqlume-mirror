@@ -228,7 +228,7 @@ extension LiveHelperDaemon {
     /// the file queue's way. A run back with its `since` or its lock stood in
     /// the queue or holds a place already, and is not asked again: its
     /// session is named if the helper knows it, by a later cycle if it does
-    /// not yet (`nameReturnedRuns`), and nothing hangs on it.
+    /// not yet (`nameRuns`), and nothing hangs on it.
     ///
     /// The root of the run is the caller, the wrapper whose command it is; a
     /// holder's (`--hold`) is its `owner`, the script it holds the place for,
@@ -294,17 +294,32 @@ extension LiveHelperDaemon {
     /// foreign session named too. One not found is looked for on the next
     /// cycle; until 2026-12-24 nobody looked again, and such a run was of an
     /// unknown session to its end (task 461).
-    func nameReturnedRuns(
+    ///
+    /// A run of a Codex thread is looked for every cycle: it is the
+    /// thread's, not the window's that showed it as the run came. Left with
+    /// that window, it read as the next thread's there, and its own did not
+    /// know it (task 464). A thread no row shows keeps the window till that
+    /// one shows another thread; the run is then of an unknown session.
+    func nameRuns(
         on desk: LoadDesk, sessions: [TrackedAgentSession], rows: [AgentSession],
         processes: [ProcessSnapshot], shape: ProcessTreeShape
     ) async {
-        var found: [String: (session: String, name: String?)] = [:]
-        for run in await desk.unnamed() {
-            guard let keeper = run.ask.keeper,
-                  let session = CallerSession.find(
-                      caller: keeper, thread: run.ask.thread, in: processes, sessions: sessions, shape: shape)
-            else { continue }
-            found[run.token] = (session.id, Self.rowName(session.id, in: rows))
+        var found: [String: (session: String?, name: String?)] = [:]
+        for run in await desk.sought() {
+            guard let keeper = run.ask.keeper else { continue }
+            guard let session = CallerSession.find(
+                caller: keeper, thread: run.ask.thread, in: processes, sessions: sessions, shape: shape)
+            else {
+                if let thread = run.ask.thread, shape.rootByThread[thread] == nil,
+                   let window = sessions.first(where: { $0.id == run.ask.session })?.rootIdentity,
+                   shape.rootByThread.values.contains(window) {
+                    found[run.token] = (nil, nil)
+                }
+                continue
+            }
+            let name = Self.rowName(session.id, in: rows)
+            if session.id == run.ask.session, run.ask.sessionName != nil || name == nil { continue }
+            found[run.token] = (session.id, name)
         }
         if !found.isEmpty { await desk.name(found) }
     }
