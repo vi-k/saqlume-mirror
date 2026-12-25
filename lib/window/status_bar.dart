@@ -747,9 +747,9 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
         onPress: (_) => _openBlock(CompactBlockKind.alerts),
       );
     }
-    // The light bar is darker than a block, and the blocks' shades stand 3.8
-    // from it: there the sign wears the deeper ones of its neighbours in the
-    // bar, of the same hues (task 506).
+    // On the light bar the sign wears the shades its neighbours there say a
+    // warning in, of the blocks' hues, so that the bar has one orange and one
+    // red (task 506).
     final colour = switch ((machine, theme.brightness)) {
       (SectionHue.grey, _) => statusBarQuiet(theme),
       (SectionHue.red, Brightness.light) => MetricChart.hotWords(

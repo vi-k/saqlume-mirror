@@ -34,7 +34,8 @@ bool blockTakesMachine(CompactBlockKind kind) => switch (kind) {
 /// monitoring is off. Green a day was taken back: «цвет блоков в спокойном
 /// состоянии машины: вернуть серый» (task 85, the owner, 2026-12-04). The
 /// status bar's incidents wear the same red and orange
-/// (`WindowStatusBar`), so that a block and the sign say one colour. By the
+/// (`WindowStatusBar`), so that a block and the sign say one colour; on the
+/// light bar in the shades of the words beside them (task 506). By the
 /// incidents alone: a hook waiting for the owner leaves it.
 SectionHue machineHue(StatusAppearance appearance) => switch (appearance) {
   StatusAppearance.critical => SectionHue.red,

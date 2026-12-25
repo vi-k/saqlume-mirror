@@ -1208,6 +1208,10 @@ and this project uses
   so and names **Register helper**, rather than the same advice; on Linux a
   failed install is said in your language, not in the helper program's
   English.
+- **A maximized window under Plasma's panel after a login.** With **Open at
+  login** on, a window left maximized could open before the panel did and keep
+  the height of the whole screen, its status bar under the panel. It now ends
+  at the panel, whichever of the two comes first.
 - **Orphans on Linux.** Inside the user's session on Linux an orphan goes to
   the user's `systemd`, not to process 1, and the helper looked for process 1
   alone: the Orphans group stayed empty, an early orphan went without its

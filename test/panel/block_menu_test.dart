@@ -14,6 +14,7 @@ import 'package:saqlume/panel/blocks/agent_sections.dart'
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/palette_strip.dart';
+import 'package:saqlume/shared/charts/metric_chart.dart';
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/status_bar.dart' show statusBarQuiet;
 import 'package:saqlume/window/tab_rail.dart' show TabRail;
@@ -694,15 +695,20 @@ void main() {
     final statusTheme = Theme.of(tester.element(status));
     final quiet = statusBarQuiet(statusTheme);
     // The status bar's sign of the incidents in the colour the block wears:
-    // the palette's red and orange, the bar's quiet grey for its grey.
+    // the palette's red and orange, the bar's quiet grey for its grey. On
+    // the light bar the red and orange of its neighbours' words (task 506).
     Color? statusColour() => tester
         .widget<AgentMark>(
           find.descendant(of: status, matching: find.byType(AgentMark)),
         )
         .color;
-    Color statusOf(SectionHue hue) => hue == SectionHue.grey
-        ? quiet
-        : sectionHueColour(hue, statusTheme.brightness);
+    final light = statusTheme.brightness == Brightness.light;
+    Color statusOf(SectionHue hue) => switch (hue) {
+      SectionHue.grey => quiet,
+      SectionHue.red when light => MetricChart.hotWords(Brightness.light),
+      SectionHue.orange when light => MetricChart.warmWords(Brightness.light),
+      _ => sectionHueColour(hue, statusTheme.brightness),
+    };
 
     Iterable<Color?> grounds() => tester
         .widgetList<DecoratedBox>(

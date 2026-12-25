@@ -87,11 +87,6 @@ afterwards.
 - **Only saqlume's own sessions.** On the Mac saqlume sees every agent session
   on the machine. On Linux the panel shows the sessions started in saqlume's
   own consoles; sessions in other terminals are not shown.
-- **After you log in, the window may reach under Plasma's panel.** With **Open
-  at login** on, a maximized window sometimes opens before the panel does and
-  keeps the height of the whole screen, so the panel covers the status bar.
-  Double-click the window's title, then double-click it again: the window comes
-  back at the right height.
 - **Agent screenshots go through KDE's dialog.** When an agent asks for a
   picture of the screen or of another app's window, Plasma asks you each time
   what to share. A picture of saqlume's own window needs no dialog.

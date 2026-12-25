@@ -787,7 +787,10 @@ void main() {
     await pump(tester, session(project), heading: SessionHeading(parts: parts));
     expect(heading(tester), 'panel  ·  saqlume', reason: 'no number, no part');
 
-    Future<void> shown(double percent) => pump(
+    Future<void> shown(
+      double percent, {
+      Brightness brightness = Brightness.dark,
+    }) => pump(
       tester,
       session(
         project,
@@ -798,6 +801,7 @@ void main() {
         ),
       ),
       heading: SessionHeading(parts: parts),
+      brightness: brightness,
     );
     await shown(41.4);
     expect(heading(tester), 'panel  ·  saqlume  ·  context 41%');
@@ -838,6 +842,16 @@ void main() {
     expect(contextSpan()?.style?.color, MetricChart.hotColour);
     await shown(12);
     expect(contextSpan()?.style?.color, quiet);
+
+    // On a light ground the words' own shades (task 506).
+    await shown(74.6, brightness: Brightness.light);
+    await tester.pumpAndSettle();
+    expect(
+      contextSpan()?.style?.color,
+      MetricChart.warmWords(Brightness.light),
+    );
+    await shown(90, brightness: Brightness.light);
+    expect(contextSpan()?.style?.color, MetricChart.hotWords(Brightness.light));
   });
 
   /// What the context's card says, and to whom: VoiceOver reads it with

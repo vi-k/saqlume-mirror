@@ -118,12 +118,6 @@ void main() {
     expect(MetricChart.memoryPercent(0, 16 * gib), 0);
   });
 
-  /// The thin line of compressed memory breaks where a bucket has no value —
-  /// a helper from before the field — rather than dropping to nought.
-  /// The strip under a chart says «here I know», and the space between two
-  /// buckets that do not touch is time nobody measured — the Mac was asleep, or
-  /// the helper was not running. Drawn edge to edge, it claimed the machine had
-  /// been watched all night; the owner said so on 2026-09-08.
   /// A word in a chart's line colour stood 1.4 to 3.1 from the light grounds
   /// (task 506). The owner took the livelier orange and red, short of the 4.5
   /// small text wants, so they are held to what was measured for him; the
@@ -144,6 +138,12 @@ void main() {
     }
   });
 
+  /// The thin line of compressed memory breaks where a bucket has no value —
+  /// a helper from before the field — rather than dropping to nought.
+  /// The strip under a chart says «here I know», and the space between two
+  /// buckets that do not touch is time nobody measured — the Mac was asleep, or
+  /// the helper was not running. Drawn edge to edge, it claimed the machine had
+  /// been watched all night; the owner said so on 2026-09-08.
   group('the stretches a series actually measured', () {
     final start = DateTime.utc(2026, 8, 24, 9);
     final end = DateTime.utc(2026, 8, 24, 10);

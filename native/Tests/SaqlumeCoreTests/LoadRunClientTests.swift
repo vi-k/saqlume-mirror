@@ -491,6 +491,17 @@ final class LoadRunClientTests: XCTestCase {
         return try XCTUnwrap(Int32(String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .newlines)))
     }
 
+    /// The step's pid, once it runs its own program: a TERM that reaches it
+    /// while it is still the shell's copy, with the shell's trap, is lost.
+    private func stepPID(_ file: URL) throws -> Int32 {
+        let child = try XCTUnwrap(Int32(String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .newlines)))
+        let system = SystemServices.libprocSystem()
+        XCTAssertTrue(
+            helper.wait(15) { (try? system.processMetadata(pid: child))?.basename == "sleep" },
+            "its step never started")
+        return child
+    }
+
     private var steps: Int {
         ((try? String(contentsOf: work.appendingPathComponent("steps"), encoding: .utf8)) ?? "").count
     }
@@ -830,7 +841,7 @@ final class LoadRunClientTests: XCTestCase {
                 + "echo $$ > '\(work.path)/pid'; while :; do sleep 0.05; done",
         ])
         let pid = try commandPID()
-        let child = try XCTUnwrap(Int32(String(contentsOf: step, encoding: .utf8).trimmingCharacters(in: .newlines)))
+        let child = try stepPID(step)
         XCTAssertTrue(stopTillItStands(pid))
         XCTAssertTrue(stopTillItStands(child))
         helper.send(event: Self.pause("owner"), to: 0)
@@ -841,7 +852,7 @@ final class LoadRunClientTests: XCTestCase {
 
         XCTAssertEqual(process.terminationStatus, 5)
         XCTAssertTrue(FileManager.default.fileExists(atPath: cleaned.path))
-        XCTAssertTrue(helper.wait { kill(child, 0) != 0 }, "its step stands for good")
+        XCTAssertTrue(helper.wait(15) { kill(child, 0) != 0 }, "its step outlived the run")
     }
 
     /// The pause was on its way as the run was told to end (#465): its STOP
@@ -910,7 +921,7 @@ final class LoadRunClientTests: XCTestCase {
         ])
         defer { if process.isRunning { process.terminate() } }
         let pid = try commandPID()
-        let child = try XCTUnwrap(Int32(String(contentsOf: step, encoding: .utf8).trimmingCharacters(in: .newlines)))
+        let child = try stepPID(step)
         defer {
             kill(child, SIGKILL)
             kill(pid, SIGKILL)
@@ -928,7 +939,7 @@ final class LoadRunClientTests: XCTestCase {
         guard !process.isRunning else { return }
         XCTAssertEqual(process.terminationStatus, 5)
         XCTAssertTrue(FileManager.default.fileExists(atPath: cleaned.path))
-        XCTAssertTrue(helper.wait { kill(child, 0) != 0 }, "its step stands for good")
+        XCTAssertTrue(helper.wait(15) { kill(child, 0) != 0 }, "its step outlived the run")
     }
 
     /// The table of processes could not be read as the run went on: its

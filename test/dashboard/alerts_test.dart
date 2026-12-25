@@ -734,33 +734,31 @@ void main() {
     expect(find.textContaining('Memory pressure is critical.'), findsWidgets);
   });
 
-  // The sign of a critical one was another red than the status bar's
-  // (the review of task 506).
-  testWidgets("a critical alert's sign is the red of the status bar", (
-    tester,
-  ) async {
-    await openAlerts(
-      tester,
-      incident: incidentJson(
-        ruleId: 'memory_pressure',
-        severity: 'critical',
-        message: 'Memory pressure is critical.',
-      ),
-    );
+  // The sign of a critical one was another red than the status bar's, and
+  // a warning's was a grey-blue (task 506 and its review).
+  for (final (severity, sign, colour) in [
+    ('critical', AgentSign.error, MetricChart.hotWords(Brightness.light)),
+    ('warning', AgentSign.warning, MetricChart.warmWords(Brightness.light)),
+  ]) {
+    testWidgets('the sign of a $severity alert is the colour of the status '
+        "bar's", (tester) async {
+      await openAlerts(
+        tester,
+        incident: incidentJson(
+          ruleId: 'memory_pressure',
+          severity: severity,
+          message: 'Memory pressure is high.',
+        ),
+      );
 
-    final sign = find.byWidgetPredicate(
-      (widget) =>
-          widget is AgentMark &&
-          widget.sign == AgentSign.error &&
-          widget.size == 24,
-    );
-    final theme = Theme.of(tester.element(sign));
-    expect(theme.brightness, Brightness.light);
-    expect(
-      tester.widget<AgentMark>(sign).color,
-      MetricChart.hotWords(Brightness.light),
-    );
-  });
+      final mark = find.byWidgetPredicate(
+        (widget) =>
+            widget is AgentMark && widget.sign == sign && widget.size == 24,
+      );
+      expect(Theme.of(tester.element(mark)).brightness, Brightness.light);
+      expect(tester.widget<AgentMark>(mark).color, colour);
+    });
+  }
 
   testWidgets('an alert can be selected', (tester) async {
     await openAlerts(tester);

@@ -117,6 +117,10 @@ final class MCPServerTests: XCTestCase {
             "with one exception: when its lease names apps and yours is not among them, you may install or "
                 + "uninstall yours there, naming the phone, but not launch it"))
         XCTAssertTrue(SaqlumeTools.leaseInstructions.contains("touch only as take_device says"))
+        // A place in the queue nobody needs keeps the holder from extending.
+        XCTAssertTrue(said.contains(
+            "do not queue for that alone: while you wait, the holder cannot extend. "
+                + "For anything else call again with wait to queue for it"))
     }
 
     /// Claude Code cuts what it is told past 4096 characters, and the

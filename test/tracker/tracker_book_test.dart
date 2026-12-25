@@ -4084,6 +4084,7 @@ void main() {
         heard = 0;
         // Asking far longer than the typing patience.
         await Future<void>.delayed(const Duration(milliseconds: 80));
+        await until(() => idsOf('tracker_events_wait').length ~/ 2 > 2);
         expect(console.sent, isEmpty);
         expect(idsOf('tracker_events_missed'), isEmpty);
         expect(idsOf('tracker_events_wait').length ~/ 2, greaterThan(2));
@@ -4091,7 +4092,11 @@ void main() {
         console
           ..asksInstead = false
           ..ready = true;
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await until(
+          () =>
+              idsOf('tracker_events_seen').isNotEmpty &&
+              !book.waitsAtQuestion(mine),
+        );
 
         expect(console.sent, [told(en.trackerToldComment('task', 2, 'Pay'))]);
         expect(idsOf('tracker_events_seen'), [project, '0-5']);

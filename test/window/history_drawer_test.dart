@@ -1641,6 +1641,18 @@ void main() {
       await toConsole();
       expect(await menu('findNext'), isFalse);
 
+      // Nor does the bar closed on them come back (the owner's word).
+      await tester.enterText(field, 'нигде');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(bar, findsNothing);
+      await toConsole();
+      expect(await menu('findNext'), isFalse);
+      expect(await menu('findPrevious'), isFalse);
+      expect(bar, findsNothing);
+      expect(keys.hasPrimaryFocus, isTrue);
+
       // The Conversation put away finds nothing.
       await tester.tap(find.byKey(const Key('stand-console-tab')));
       await tester.pump();

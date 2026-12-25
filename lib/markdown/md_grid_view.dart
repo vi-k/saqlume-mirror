@@ -977,9 +977,15 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     if (_finding && _query.text != _searched) _search(from: _from);
   }
 
-  /// Whether [_findStep] does anything.
+  /// Whether [_findStep] does anything. A bar closed on words the text has
+  /// none of is not opened to say so again (the owner's word on task 514);
+  /// the text may have them since, so it is asked anew.
   bool get _finds =>
-      widget.findable && (_finding ? _current != null : _query.text.isNotEmpty);
+      widget.findable &&
+      (_finding
+          ? _current != null
+          : _query.text.isNotEmpty &&
+                mdFind(_doc, widget.look, _query.text).isNotEmpty);
 
   /// ⌘G and ⇧⌘G, Return and Shift-Return in the bar: the next match or the
   /// one before, round past either end; the next is the one above in a
@@ -987,7 +993,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   /// the words it had, at the match past the one left selected, its own way.
   void _findStep({required bool forward}) {
     if (!_finding) {
-      if (_query.text.isEmpty) return;
+      if (!_finds) return;
       setState(() => _finding = true);
       final selection = _selection;
       if (selection == null) {

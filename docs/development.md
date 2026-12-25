@@ -518,7 +518,10 @@ in reasonable time»), `String + String + Substring`, сложении срез�
 `a.prefix(n) + b.prefix(n) + c` и на двух декабрьских, `LoadDeskReading.payload`
 и `TrackerRefusal.routeFailureMessage`. Поэтому `scripts/check.sh` собирает
 пакет с тестами второй раз, шагом «Swift 6.1's type solver» (задача 512);
-каталог сборки свой, чтобы не пересобирать обычную:
+каталог сборки свой, чтобы не пересобирать обычную. С нуля шаг стоит 4 минуты
+и 11 минут процессора из 48 минут и полутора часов всего прогона (замер
+2026-12-26 на занятой машине), а без правок Swift его пропускают вместе
+с тестами пакета:
 
 ```sh
 swift build --package-path native --build-tests \

@@ -1,5 +1,6 @@
 #include "native_control_linux.h"
 
+#include <gdk/gdkwayland.h>
 #include <glib/gstdio.h>
 #include <sys/stat.h>
 
@@ -54,6 +55,9 @@ struct NativeControl {
   // unknown.
   gint bound_width;
   gint bound_height;
+  // The window opened maximized on Wayland and asks for its size once more
+  // when it first becomes active ([maximize_anew]).
+  gboolean ask_size_again;
   // What Dart last heard of [window_in_sight], asked or told: the window
   // shows only at Flutter's first frame, after Dart asked.
   gboolean told_in_sight;
@@ -451,9 +455,38 @@ gboolean state_changed(GtkWidget* widget, GdkEventWindowState* event,
   return FALSE;
 }
 
+// Asks KWin for the maximized size once more (task 470). KWin sizes a
+// maximized window as it opens, but counts it among the windows a panel
+// makes room in only from its first frame on. After a login Plasma's panel
+// may come in between, and the window kept the height of the whole screen,
+// its status bar under the panel. KWin gives a new window the keys right
+// after it counted it in, so that is the sign. Nothing earlier is: GDK calls
+// the window focused as it shows it, and a frame sent is not yet a window
+// counted in, for KWin holds it until the picture is drawn. The two requests
+// go out together, and KWin answers them with one configure: the window is
+// never told to leave maximized, and where the size was right nothing moves.
+void maximize_anew() {
+  GdkWindow* surface =
+      gtk_widget_get_window(GTK_WIDGET(control_state->window));
+  // The owner may have taken it out of maximized before.
+  if (surface == nullptr ||
+      !(gdk_window_get_state(surface) & GDK_WINDOW_STATE_MAXIMIZED)) {
+    return;
+  }
+  // What waits to be sent goes first, or it could part the two.
+  gdk_display_flush(gdk_window_get_display(surface));
+  gdk_window_unmaximize(surface);
+  gdk_window_maximize(surface);
+}
+
 // The window became the one the keys go to, or stopped being it: the
 // console it shows is where the owner looks only while it is (design §5).
 void activity_changed(GObject* window, GParamSpec* spec, gpointer data) {
+  if (control_state->ask_size_again &&
+      gtk_window_is_active(GTK_WINDOW(window))) {
+    control_state->ask_size_again = FALSE;
+    maximize_anew();
+  }
   g_autoptr(FlValue) arguments = fl_value_new_map();
   fl_value_set_string_take(
       arguments, "focused",
@@ -931,6 +964,8 @@ void method_called(FlMethodChannel* channel, FlMethodCall* call,
     }
     if (bool_argument(arguments, "maximized")) {
       gtk_window_maximize(control_state->window);
+      control_state->ask_size_again = GDK_IS_WAYLAND_DISPLAY(
+          gtk_widget_get_display(GTK_WIDGET(control_state->window)));
     } else {
       const gdouble width = number_argument(arguments, "width");
       const gdouble height = number_argument(arguments, "height");
