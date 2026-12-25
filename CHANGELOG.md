@@ -22,8 +22,13 @@ and this project uses
 - **A session offers to take its task's name.** A session that takes a task,
   an epic or a release under another name suggests `/rename saqlume#12`, the
   project's folder and the number, as a session started on it is named. One
-  click renames it; without a click the name stays. An epic's lead keeps the
-  epic's name for the epic's tasks.
+  click renames it; without a click the name stays. A session at work on
+  another task or leading an epic keeps its name when it takes one more task.
+- **A project names its sessions.** `# Sessions {name: tez, field: tickets mr}`
+  in the project's `.tracker/workflow.md` gives a short name in place of the
+  folder's, `tez#12`, and names a task's session by its ticket, `TT-3386`,
+  once the field is filled. ▶, a new session in the project's folder, the
+  sessions of its routines and the `/rename` a session suggests all go by it.
 - **Comments on the lines a task changed.** Press **+** by a line in a task's
   **Changes**, or C, and write to the session about it; **Send** sends all you
   wrote together, or returns the task with them. The session answers each one,
@@ -638,6 +643,15 @@ and this project uses
 
 ### Changed
 
+- **A task's state is plain to see in the panel.** The states of tasks, epics
+  and releases, **IN PROGRESS** and the rest, are filled with their colour in
+  the panel's rows and on their cards, as in the task's tab. So are a routine's
+  state and **TO DECIDE**, in the panel and in the tab. The pale tint they had
+  was lost on a block of the same colour.
+- **Compact keeps a task to one line.** In the **Compact** view of a session's
+  tasks over its Conversation, and of an epic's in its tab, a long title is cut
+  with an ellipsis, and the stages and the word of a review going stand beside
+  it, not under it. Hover what is cut to read the whole of it.
 - **A busy device's answer names the others.** A session that finds its
   simulator, emulator or phone taken is told which others of the same kind run,
   which are free, and who has the rest. One that takes a second device is

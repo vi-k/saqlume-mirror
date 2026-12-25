@@ -1138,6 +1138,29 @@ final class TrackerBook extends ChangeNotifier {
     return _read(key);
   }
 
+  /// What a new session in [folder] is called by its project's own rule
+  /// (task 496), null where the project gives none: [folder] is not the
+  /// project's own but one inside it or a worktree, has no tracker, or the
+  /// helper did not say within [patience] — the dialog waits for it.
+  Future<String?> sessionBaseOf(
+    String folder, {
+    Duration patience = const Duration(seconds: 1),
+  }) async {
+    final own = folder.length > 1 && folder.endsWith('/')
+        ? folder.substring(0, folder.length - 1)
+        : folder;
+    final key = _keyOf(own);
+    if (key != own) return null;
+    if (_lists[key] case final list?) return list.sessionBase;
+    if (!connected || !_folderExists(key)) return null;
+    try {
+      final answer = await _controller.trackerList(key).timeout(patience);
+      return answer['session_base'] as String?;
+    } on Object {
+      return null;
+    }
+  }
+
   /// Whether [watch] was called for [project]: its list is kept current,
   /// or being read.
   bool watches(String project) => _watched.contains(_keyOf(project));
@@ -2808,7 +2831,7 @@ final class TrackerBook extends ChangeNotifier {
         if (told == null) return null;
         return words.trackerToldRemoved(
           !told.isEpic
-              ? 'task'
+              ? _toldKind(told)
               : withTasks
               ? 'epic'
               : 'heading',

@@ -400,6 +400,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerFolderContent.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerHistory.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerScan.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerSessionNames.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerSnapshots.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerTypeBuild.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerTypeIcon.swift
@@ -433,6 +434,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Entry/ProgramRole.swift
 $(SRCROOT)/../native/Sources/SaqlumeMultiCall/main.swift
 $(SRCROOT)/../native/Sources/SystemLibC/SystemLibC.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SnapshotOutward.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerSessionNaming.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/DBus/DBusConnection.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/DBus/DBusMessage.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/LinuxHostMetrics.swift

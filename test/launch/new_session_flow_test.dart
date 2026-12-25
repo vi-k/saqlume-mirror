@@ -122,7 +122,11 @@ final class _Case {
         mode: ask.mode,
       );
 
+  /// What the project of a folder calls its sessions (task 496).
+  Future<String?> Function(String folder) base = (folder) async => null;
+
   late final flow = NewSessionFlow(
+    sessionBase: (folder) => base(folder),
     launches: controller,
     chooseFolder: ({required hidden, startingAt}) {
       picks.add((hidden: hidden, startingAt: startingAt));
@@ -748,6 +752,25 @@ void main() {
     expect(ask.preselected, _c2);
     expect(ask.name, 'kokjai-2');
   });
+
+  test(
+    'the name is the project\'s own for its sessions, where it has one',
+    () async {
+      final it = await _Case().load();
+      it.rows = [_row('~/work/tez-taxi-monorepo', name: 'tez', slot: 'c1')];
+      final asked = <String>[];
+      it.pick = () async => '$_home/work/tez-taxi-monorepo';
+      it.base = (folder) async {
+        asked.add(folder);
+        return 'tez';
+      };
+
+      await it.flow.start(const NewSessionInFolder('~/work/saqlume'));
+
+      expect(asked, ['$_home/work/tez-taxi-monorepo']);
+      expect(it.asks.single.name, 'tez-2');
+    },
+  );
 
   /// Section 4 and decision 4: one login shown, no row of logins and that
   /// login chosen.

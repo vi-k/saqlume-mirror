@@ -269,7 +269,10 @@ void main() {
   String? pill(WidgetTester tester, int number) {
     final found = key('tracker-periodic-pill-r$number');
     if (found.evaluate().isEmpty) return null;
-    return tester.widget<TrackerPill>(found).words;
+    final pill = tester.widget<TrackerPill>(found);
+    // Solid in every state, as in its tab (task 499).
+    expect(pill.onPlate, isTrue, reason: pill.words);
+    return pill.words;
   }
 
   blockTest('a session\'s edit waits for you, its pill taking the task\'s '

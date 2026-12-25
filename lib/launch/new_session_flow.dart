@@ -65,7 +65,10 @@ final class NewSessionFlow {
     required this._ask,
     required this._rows,
     required this._launch,
+    this._sessionBase = _noBase,
   });
+
+  static Future<String?> _noBase(String folder) async => null;
 
   final LaunchController _launches;
   final FolderChooser _chooseFolder;
@@ -77,6 +80,10 @@ final class NewSessionFlow {
   /// `docs/records/2026-10-18-launching-row-design.md`.
   final List<AgentSession> Function() _rows;
   final void Function(NewSessionLaunch launch) _launch;
+
+  /// The name the project of a folder from the root gives its sessions
+  /// (task 496), null where it gives none; never fails, and answers soon.
+  final Future<String?> Function(String folder) _sessionBase;
 
   /// The picker or the dialog is open.
   bool get busy => _busy;
@@ -137,6 +144,7 @@ final class NewSessionFlow {
     if (folder == null) return;
     // Asked beside the agents: Claude Code's file is read anew each time.
     final trust = _launches.claudeTrusts(folder);
+    final base = tracker == null ? _sessionBase(folder) : null;
     final agents = await found;
     final memory = _launches.memory;
     final rows = _rows();
@@ -185,7 +193,7 @@ final class NewSessionFlow {
                   vendors: const {AgentVendor.claude, AgentVendor.codex},
                 ))
                   ?session.name,
-              ])
+              ], base: await base)
             : sessionNameOf(tracker.name),
         subject: tracker?.title,
         mode: tracker?.mode,

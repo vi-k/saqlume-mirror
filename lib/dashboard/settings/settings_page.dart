@@ -916,11 +916,7 @@ class _UninstallDialogState extends State<_UninstallDialog> {
   static String _integrationLabel(AppLocalizations words, String integration) =>
       switch (integration) {
         'codex_hook' => words.integrationCodexHook,
-        // On the Mac the removal leaves Claude's MCP server where it is.
-        'claude_hook' =>
-          keysAreLinux
-              ? words.integrationClaudeHookLinux
-              : words.integrationClaudeHook,
+        'claude_hook' => words.integrationClaudeHook,
         'agy_hook' => words.integrationAntigravityHook,
         'telegram' => words.integrationTelegram,
         _ => integration,
@@ -1906,7 +1902,8 @@ class _UninstallCardState extends State<_UninstallCard> {
         await _controller.setLoginItemEnabled(false);
         linux.removeFromMenu();
       }
-      // Linux: what the helper could not take away, with how to (task 111).
+      // What could not be taken away, with how to (task 111; on the Mac
+      // Claude's MCP server, task 471).
       if (_controller.helperLeftovers case final left?) {
         final said = [
           if (left.telegram == 'locked')

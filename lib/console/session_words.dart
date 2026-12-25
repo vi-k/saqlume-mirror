@@ -970,9 +970,23 @@ final class WordsSelection {
       act(
         const Act(OwnerAction.copyPress, by: ActBy.key, what: ActOf.selection),
       );
-      unawaited(Clipboard.setData(ClipboardData(text: _text)));
+      copy();
     }
     return KeyEventResult.handled;
+  }
+
+  /// «Edit → Copy»: the words chosen go to the clipboard; false with none.
+  bool copy() {
+    if (_text.isEmpty) return false;
+    unawaited(Clipboard.setData(ClipboardData(text: _text)));
+    return true;
+  }
+
+  /// Takes [field] for the one told: the words of the one before it, not
+  /// yet gone, go with its selection.
+  void _hear(_ChosenState field) {
+    _letGo = field._letGo;
+    _text = '';
   }
 
   /// Forgets [field], if it is the one told, its words with it.
@@ -1127,7 +1141,7 @@ final class _ChosenState extends State<_Chosen> {
   @override
   void initState() {
     super.initState();
-    widget.selection?._letGo = _letGo;
+    widget.selection?._hear(this);
   }
 
   @override
@@ -1136,7 +1150,7 @@ final class _ChosenState extends State<_Chosen> {
     if (old.said != widget.said) _letGo();
     if (identical(old.selection, widget.selection)) return;
     old.selection?._forget(this);
-    widget.selection?._letGo = _letGo;
+    widget.selection?._hear(this);
   }
 
   @override

@@ -21,6 +21,7 @@ import 'package:saqlume/markdown/md_grid_selection.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk, MdRange;
 import 'package:saqlume/markdown/md_layout.dart' show MdTableEdge;
+import 'package:saqlume/window/edit_menu.dart';
 
 import 'md_grid_helpers.dart';
 
@@ -663,6 +664,18 @@ void main() {
     expect(mdGridDrawn(tester, grid).first, 'p20');
     await show(tester, text, look: MdLook.source);
     expect(mdGridDrawn(tester, grid).first, 'p20');
+  });
+
+  /// Task 490: the source's first line is the table's header, and the text
+  /// draws a frame over it.
+  testWidgets('the text of a file begun with a table opens at its frame', (
+    tester,
+  ) async {
+    final text = '| a | b |\n|---|---|\n| 1 | 2 |\n\n${paragraphs(100, 'x')}';
+    await show(tester, text, look: MdLook.source);
+    await show(tester, text);
+    expect(mdGridUnder(tester, grid).viewTop, 0);
+    expect(mdGridDrawn(tester, grid).first, startsWith('┌'));
   });
 
   testWidgets('shrink-wraps up to maxHeight', (tester) async {
@@ -1331,6 +1344,20 @@ void main() {
     expect(copied, 'первая строка\n\nвторая строка');
     await chord(tester, LogicalKeyboardKey.keyC, alt: true);
     expect(copied, '**первая** строка\n\nвторая строка');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // Task 488.
+  testWidgets('Edit → Select All and Copy are the page\'s keys', (
+    tester,
+  ) async {
+    catchCopies(tester);
+    await show(tester, '**первая** строка\n\nвторая строка');
+    await tester.tapAt(at(tester, 0, 0.1), kind: PointerDeviceKind.mouse);
+    await tester.pump(kDoubleTapTimeout);
+    expect(editFromMenu('selectAll'), isTrue);
+    await tester.pump();
+    expect(editFromMenu('copy'), isTrue);
+    expect(copied, 'первая строка\n\nвторая строка');
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('Cmd-A selects the whole text', (tester) async {

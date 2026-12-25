@@ -1113,6 +1113,90 @@ void main() {
       expect(keyed(tester), isTrue);
     });
 
+    // Task 491: the menu stands in the overlay, outside the page.
+    for (final (way, leave) in [
+      (
+        'its copy pressed',
+        (WidgetTester tester, TestGesture mouse) async {
+          final copy = find.text('Копировать текст');
+          await mouse.moveTo(tester.getCenter(copy));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+          await mouse.down(tester.getCenter(copy));
+          await tester.pump(const Duration(milliseconds: 80));
+          await mouse.up();
+        },
+      ),
+      (
+        'its copy pressed the moment the pointer comes',
+        (WidgetTester tester, TestGesture mouse) async {
+          await mouse.moveTo(tester.getCenter(find.text('Копировать текст')));
+          await mouse.down(tester.getCenter(find.text('Копировать текст')));
+          await mouse.up();
+        },
+      ),
+      // The right button held to the item and let go there, and the left one
+      // pressed with no move between: no hover, so the item took no keys.
+      (
+        'its copy pressed with no move of the mouse',
+        (WidgetTester tester, TestGesture mouse) async {
+          final still = await tester.startGesture(
+            tester.getCenter(find.text('Копировать текст')),
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pump(const Duration(milliseconds: 80));
+          expect(keyed(tester), isTrue, reason: 'the press took none');
+          await still.up();
+          await still.removePointer();
+        },
+      ),
+      (
+        'let go with Escape',
+        (WidgetTester tester, TestGesture mouse) async {
+          await mouse.moveTo(tester.getCenter(find.text('Копировать текст')));
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        },
+      ),
+      (
+        'let go with a press on the page',
+        (WidgetTester tester, TestGesture mouse) async {
+          final page = tester.getRect(find.byType(MdGridView));
+          await mouse.down(page.bottomLeft + const Offset(4, -4));
+          await tester.pump(const Duration(milliseconds: 80));
+          await mouse.up();
+        },
+      ),
+    ]) {
+      testWidgets("its page's right menu, $way, leaves it the keys", (
+        tester,
+      ) async {
+        await show(tester, place: over, consoleKeys: keys);
+        await tester.pump();
+        final first = await choose(tester);
+        await first.up();
+        await first.removePointer();
+        expect(keyed(tester), isTrue);
+        final page = tester.getRect(find.byType(MdGridView));
+        final right = await tester.startGesture(
+          page.topLeft + const Offset(RenderMdGrid.inset + 4, 6),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await right.up();
+        await right.removePointer();
+        await tester.pumpAndSettle();
+        expect(find.text('Копировать текст'), findsOneWidget);
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        await leave(tester, mouse);
+        await tester.pumpAndSettle();
+        await mouse.removePointer();
+        expect(find.text('Копировать текст'), findsNothing);
+        expect(keyed(tester), isTrue);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    }
+
     // The second review of task 124: a press anywhere else lets them go,
     // as a text field's does on the desktop.
     testWidgets('a press beside its page lets the keys go', (tester) async {

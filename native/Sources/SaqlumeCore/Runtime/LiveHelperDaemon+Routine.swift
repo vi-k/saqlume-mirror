@@ -181,15 +181,17 @@ extension LiveHelperDaemon {
     }
 
     /// The session the window started for [launch], before it took its run
-    /// (task 366): of the run's agent, in its project, under the name the
-    /// window gave it. Two under one name are none: one of them is somebody
+    /// (task 366): of the run's agent, in its project, under a name that ends
+    /// as the window's did (`RoutineLaunch.sessionTail`): what it begins with
+    /// may have changed since (task 496). Two under one name are none: one of them is somebody
     /// else's, and a failed run ends its session.
     nonisolated static func startedSession(
         of launch: RoutineLaunch, sessions: [TrackedAgentSession], rows: [AgentSession], home: String
     ) -> RoutineStartedSession? {
         let folder = homeRelative(launch.project, home: home)
+        let tail = RoutineLaunch.sessionTail(run: launch.run)
         let named = rows.filter {
-            $0.vendor.rawValue == launch.agent && $0.name == launch.sessionName
+            $0.vendor.rawValue == launch.agent && $0.name?.hasSuffix(tail) == true && $0.name != tail
                 && ($0.cwd == folder || $0.project == folder)
         }
         guard named.count == 1, let row = named.first, let id = row.threadId ?? row.conversationId else { return nil }
@@ -247,6 +249,9 @@ extension LiveHelperDaemon {
         var arguments: [String: JSONValue] = [
             "project": .string(order.project), "routine": .string(order.routineKey.value),
             "run": .string(order.run), "agent": .string(order.agent), "prompt": .string(order.prompt),
+            "name": .string(
+                TrackerSessionNames(project: order.project, choice: trackerWorkflow(project: order.project))
+                    .run(order.run)),
         ]
         arguments["login"] = order.login.map(JSONValue.string) ?? .null
         arguments["model"] = order.model.map(JSONValue.string) ?? .null

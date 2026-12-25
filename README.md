@@ -681,6 +681,15 @@ the type, and the text of its `### … {type: <key>}` goes to it; both take the
 key of any type the project has. A type over one that is not there or does not
 apply, over itself in a circle, or more than eight types deep does not apply.
 
+**Session names.** A heading in the project's `.tracker/workflow.md` says what
+its sessions are called: `# Sessions {name: tez, field: tickets mr}`. `name` is
+a short name in place of the folder's: a session is `tez#12`, not
+`tez-taxi-monorepo#12`. `field` names text fields of the tasks, the preferred
+first: a session on a task goes by the first one filled, `TT-3386`, and by the
+number while all are empty. Of several values separated by commas the first is
+taken. Either tag may stand alone. An epic goes by its number. The names change
+for new sessions alone; the window still calls the project by its folder.
+
 The list of a project's types is the `types` tag on the task heading of its
 `workflow.md`, as in `# Task {types: post feature}`. Its order is the order of
 the type menu, the filter and the press on the sign, and its first type is a
@@ -952,10 +961,12 @@ of the task's card switches between the two, and a task of an epic works the
 way its epic does. An epic or a task outside an epic working on its own says
 **on its own** on its row, after its stages. A session started on a task or an
 epic is named after the project's folder and the number, as `saqlume#12`; one
-that takes it under another name suggests `/rename saqlume#12` to you. What
-you write in a task's or an epic's conversation reaches the session that works
-on it: typed into its console when the window shows it, otherwise as a note the
-session gets before its next command.
+that takes it under another name suggests `/rename saqlume#12` to you, unless
+it is at work on something else too. A project may name its sessions its own
+way: see **Session names** above. What you write in a task's or an epic's
+conversation reaches the session that works on it: typed into its console when
+the window shows it, otherwise as a note the session gets before its next
+command.
 
 **Routines.** A routine is a task the tracker runs on a schedule, or once at a
 time you pick: a look at the mail for new issues every half hour, the models
@@ -1256,15 +1267,14 @@ At the top of the Conversation, over its page, the summary says what the
 session is doing: its goal, which the agent writes itself through saqlume's
 `set_summary` tool, and your messages of the turn in up to three lines. Over
 them stand the tracker's tasks, epics and releases the session holds, in the
-colours of their blocks. An epic or a release is a
-section: its number and title on its band, an epic's progress at the band's
-right, its tasks under the band. A task in an epic's section stands as a
-section inside another on the Agents panel: in its epic's colour a step on,
-as a nested section takes its parent's, with a line of that colour round it,
-which the panel does not draw; one of
-no epic stands on a plate of that colour, as a section at the top. Their words
-lean toward the colour they stand on, as a row's in a section of the Agents
-panel. On it stand its kind sign, which a press turns to the next kind,
+colours of their blocks. An epic or a release is a section: its number and
+title on its band, an epic's progress at the band's right, its tasks under the
+band. A task in an epic's section stands as a section inside another on the
+Agents panel: in its epic's colour a step on, as a nested section takes its
+parent's, with a line of that colour round it, which the panel does not draw;
+one of no epic stands on a plate of that colour, as a section at the top. Their
+words lean toward the colour they stand on, as a row's in a section of the
+Agents panel. On it stand its kind sign, which a press turns to the next kind,
 its number and title, which a click opens the tab of, and on the right the pill
 of its state, solid in the state's colour. Under the title its stages stand a
 pill each: a stage passed with a green tick, one skipped with a red cross and
@@ -1272,16 +1282,17 @@ the pointer on it saying why, the stage now solid, those ahead in a contour; a
 task that waits for you has its stage now in the calling colour. Tasks of no
 epic stand under the sections. A button at the right end of the first band, or
 right of the first line when there is no epic, goes round three views: **In
-full**, as above; **Compact**, the stages as small cells after the title with
-the stage now named, and a pill only when it says more than that the task is at
-work; and **In a line**, each task its number and its stage now, the pointer on
-it showing its title. Each session keeps its view, and a new one starts in
-full. The tasks the session held when they closed stand among them, each in a
-contour of the Archive's colour, in the order they closed:
-`✓ #89  ✓ #196  ✗ #118`, a tick before a task done and a cross before one
-dropped. Those of an epic shown stand in its section, before its tasks at work;
-the others stand over everything. The pointer on one shows its title, and a
-click opens its tab. A task the session let go of and another closed is not
+full**, as above; **Compact**, each task in one line: the stages as small cells
+after the title with the stage now named, and a pill only when it says more
+than that the task is at work, a title too long for the line cut and the
+pointer on it showing the whole of it; and **In a line**, each task its number
+and its stage now, the pointer on it showing its title. Each session keeps its
+view, and a new one starts in full. The tasks the session held when they closed
+stand among them, each in a contour of the Archive's colour, in the order they
+closed: `✓ #89  ✓ #196  ✗ #118`, a tick before a task done and a cross before
+one dropped. Those of an epic shown stand in its section, before its tasks at
+work; the others stand over everything. The pointer on one shows its title, and
+a click opens its tab. A task the session let go of and another closed is not
 among them. A file the Conversation names by its name alone is looked for in
 the folders of the tasks the session holds, then of those it let go of and
 those it closed; when several have it, a Command-click on it offers a menu of
@@ -1297,16 +1308,15 @@ prompt, and a Command-click puts it into that prompt. A draft the session left
 for you to finish (marked ✎ in the Conversation) a click only puts in. A
 session may suggest a command for you to run, written `! command`: a click runs
 it in the agent's console as if you had typed it there, and one that cannot be
-undone the session leaves as a draft. The
-earlier ones go grey there and take only a Command-click, and one you chose
-goes grey in both places. When a turn ended on an error and the agent left no
-suggestions after it, the window offers its own, **★ continue** and **try
-again**, under the error in the Conversation and on the **Terminal** strip, and
-they work the same way. A turn Claude Code cut itself, on a refused permission
-or for a reason of its own, leaves the same red entry where it broke off, which
-says why in the window's language. An address or a path in a suggestion opens
-nothing: the click is the suggestion's. A session that keeps working is
-reminded to update its step.
+undone the session leaves as a draft. The earlier ones go grey there and take
+only a Command-click, and one you chose goes grey in both places. When a turn
+ended on an error and the agent left no suggestions after it, the window offers
+its own, **★ continue** and **try again**, under the error in the Conversation
+and on the **Terminal** strip, and they work the same way. A turn Claude Code
+cut itself, on a refused permission or for a reason of its own, leaves the same
+red entry where it broke off, which says why in the window's language. An
+address or a path in a suggestion opens nothing: the click is the suggestion's.
+A session that keeps working is reminded to update its step.
 
 To start a new Claude Code session, press **+** in the heading of the
 **Agents** block on the left, or ⌘N (**File → New Session…**), and pick a

@@ -121,6 +121,18 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       _told = spot.written;
       widget.onSpot?.call(spot);
     }
+    _keepKeys();
+  }
+
+  /// Leaves the keys here as the text that had them goes and what comes has
+  /// none to take them: a file that is no text, or is too large. Another text
+  /// takes them itself.
+  void _keepKeys() {
+    final hadByText = _keys.hasFocus && !_keys.hasPrimaryFocus;
+    if (!hadByText || _book.shown?.document != null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _book.list.takeKeys();
+    });
   }
 
   /// The owner opened a picture: the space and N and P are for it now. One

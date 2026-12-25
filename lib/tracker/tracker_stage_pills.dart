@@ -5,6 +5,7 @@ import '../markdown/md_glyphs.dart' show timeColour;
 import '../panel/blocks/agents_block.dart' show markCalling;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart' show loudIn;
+import '../shared/cut_line.dart';
 import 'tracker_model.dart';
 import 'tracker_pill.dart' show trackerPillInk;
 import 'tracker_row_parts.dart' show trackerGlyph, trackerQuiet;
@@ -442,6 +443,8 @@ class TrackerStageCells extends StatelessWidget {
     this.reasons = const {},
     this.calling = false,
     this.nameStyle,
+    this.said,
+    this.tipped = false,
   });
 
   final List<TrackerStageMark> cycle;
@@ -457,6 +460,14 @@ class TrackerStageCells extends StatelessWidget {
   /// so that the row does not grow (task 245).
   final TextStyle? nameStyle;
 
+  /// What is said right after the name of the stage now, before its counts,
+  /// as the review the app runs of it (task 500): in the colour of the
+  /// counts, or [Color] when it has one.
+  final ({String text, Color? colour})? said;
+
+  /// Whether the words after the cells, cut, are whole in a tooltip.
+  final bool tipped;
+
   /// The room between two cells.
   static const gap = 2.0;
 
@@ -466,6 +477,27 @@ class TrackerStageCells extends StatelessWidget {
 
   /// The gap between the cells and the name of the stage now after them.
   static const nameGap = 6.0;
+
+  /// How wide the cells of a cycle of [stages] are with the gap before the
+  /// name of the stage now, two cells wide: what is left of them when the
+  /// name has no room.
+  static double cellsWidth(int stages) =>
+      (stages + 1) * cellSize.width + stages * gap + nameGap;
+
+  /// [cells] of a cycle of [stages], cut at the right of a line narrower
+  /// than the cells alone.
+  static Widget cut(int stages, Widget cells, {Key? key}) => LayoutBuilder(
+    key: key,
+    builder: (context, constraints) =>
+        cellsWidth(stages) <= constraints.maxWidth
+        ? cells
+        : UnconstrainedBox(
+            alignment: Alignment.centerLeft,
+            constrainedAxis: Axis.vertical,
+            clipBehavior: Clip.hardEdge,
+            child: cells,
+          ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -539,6 +571,41 @@ class TrackerStageCells extends StatelessWidget {
     }
 
     final counts = now == null ? null : trackerLimitCounts(words, now, item);
+    final said = this.said;
+    // A stage gone from the cycle has no name here, and what is said of the
+    // task is said still.
+    final spoken = [
+      if (now != null)
+        TextSpan(
+          text: now.name,
+          style: named.copyWith(
+            color: inks.fillNow(calling: calling),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      if (said != null)
+        TextSpan(
+          text: said.text,
+          style: named.copyWith(color: said.colour ?? inks.quiet),
+        ),
+      if (counts != null)
+        TextSpan(
+          text: counts,
+          style: named.copyWith(color: inks.quiet),
+        ),
+    ];
+    final line = TextSpan(
+      children: [
+        for (final (index, span) in spoken.indexed) ...[
+          if (index > 0)
+            TextSpan(
+              text: ' · ',
+              style: named.copyWith(color: inks.quiet),
+            ),
+          span,
+        ],
+      ],
+    );
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -546,31 +613,18 @@ class TrackerStageCells extends StatelessWidget {
           if (index > 0) const SizedBox(width: gap),
           cell(stage, states[index]),
         ],
-        if (now != null) ...[
+        if (spoken.isNotEmpty) ...[
           const SizedBox(width: nameGap),
           Flexible(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: now.name,
-                    style: named.copyWith(
-                      color: inks.fillNow(calling: calling),
-                      fontWeight: FontWeight.w600,
-                    ),
+            child: tipped
+                ? CutLine(line, textKey: ValueKey('$keyPrefix-now'))
+                : Text.rich(
+                    line,
+                    key: ValueKey('$keyPrefix-now'),
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  if (counts != null)
-                    TextSpan(
-                      text: ' · $counts',
-                      style: named.copyWith(color: inks.quiet),
-                    ),
-                ],
-              ),
-              key: ValueKey('$keyPrefix-now'),
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.ellipsis,
-            ),
           ),
         ],
       ],

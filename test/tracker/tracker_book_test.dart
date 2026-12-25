@@ -29,6 +29,7 @@ Map<String, Object?> itemJson(
   String? status = 'open',
   int? epic,
   bool isEpic = false,
+  bool isRelease = false,
   Object? session,
   Object? sessionProcess,
   Object? mode,
@@ -36,6 +37,7 @@ Map<String, Object?> itemJson(
   'number': number,
   'folder': '$number',
   'is_epic': isEpic,
+  'is_release': isRelease,
   'epic': epic,
   'title': title,
   'status': status,
@@ -141,6 +143,50 @@ void main() {
     if (!disposes) addTearDown(book.dispose);
     return (controller, book);
   }
+
+  // Task 496: the project's own name for its sessions.
+  group('the name of a new session', () {
+    final list = {...listJson(project), 'session_base': 'tez'};
+
+    test(
+      'is the watched project\'s list\'s, and none in a folder of it',
+      () async {
+        helper.reply('tracker_list', list);
+        final (_, book) = await connected();
+        await book.watch(project);
+        final asked = helper.requests.length;
+
+        expect(await book.sessionBaseOf(project), 'tez');
+        expect(await book.sessionBaseOf('$project/'), 'tez');
+        expect(helper.requests, hasLength(asked), reason: 'the list is there');
+      },
+    );
+
+    test('of a project not watched is asked, where it has a tracker', () async {
+      final root = Directory.systemTemp.createTempSync('saqlume-base-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final folder = root.resolveSymbolicLinksSync();
+      Directory('$folder/.git').createSync();
+      helper.reply('tracker_list', list);
+      final (_, book) = await connected();
+      final asked = helper.requests.length;
+
+      expect(await book.sessionBaseOf(folder), isNull);
+      expect(helper.requests, hasLength(asked), reason: 'no tracker');
+
+      Directory('$folder/.tracker').createSync();
+      expect(await book.sessionBaseOf(folder), 'tez');
+      Directory('$folder/lib').createSync();
+      expect(await book.sessionBaseOf('$folder/lib'), isNull);
+
+      helper.hold('tracker_list');
+      expect(
+        await book.sessionBaseOf(folder, patience: Duration.zero),
+        isNull,
+        reason: 'the dialog does not wait for a helper that is silent',
+      );
+    });
+  });
 
   int listRequests() =>
       helper.requests.where((request) => request.type == 'tracker_list').length;
@@ -831,6 +877,14 @@ void main() {
         .payload['typing'];
 
     /// The book over [items], told of the window's sessions.
+    // Not a wait of a set length: a busy machine outlasted 40 ms.
+    Future<void> until(bool Function() done) async {
+      final limit = Stopwatch()..start();
+      while (!done() && limit.elapsed < const Duration(seconds: 10)) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
     Future<TrackerBook> over(
       List<Map<String, Object?>> items,
       TrackerSessions sessions, {
@@ -1655,12 +1709,12 @@ void main() {
             words: en,
           )
           .timeout(const Duration(seconds: 1));
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-
       List<Object?> idsOf(String type) => [
         for (final request in helper.requests)
           if (request.type == type) ...(request.payload['ids']! as List),
       ];
+      await until(() => idsOf('tracker_events_wait').contains('1-2'));
+
       expect(console.sent, isEmpty);
       expect(idsOf('tracker_events_missed'), isEmpty);
       expect(idsOf('tracker_events_wait'), contains('1-2'));
@@ -1668,7 +1722,7 @@ void main() {
       console
         ..asksInstead = false
         ..ready = true;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await until(() => seenIds().length > 1);
 
       expect(console.sent, [
         '[event 1-2] Saqlume: the owner accepted stage "Design".',
@@ -2828,6 +2882,32 @@ void main() {
 
         expect(lead.sent, [told(en.trackerToldRemoved(what, 1, 'Icons'))]);
       }
+    });
+
+    test('a removed release is told as a release', () async {
+      final lead = FakeSessionInput();
+      final book = await over(
+        [
+          itemJson(
+            7,
+            title: '1.4',
+            isRelease: true,
+            status: null,
+            session: 'claude l1',
+          ),
+        ],
+        fakeSessions(inputs: {'claude l1': lead}),
+        after: [],
+      );
+
+      await book.change(
+        project,
+        const TrackerRemove(ref: TrackerNumber(7)),
+        words: en,
+      );
+
+      expect(lead.sent, [told(en.trackerToldRemoved('release', 7, '1.4'))]);
+      expect(lead.sent.single, contains('release 7 “1.4”: stop working on it'));
     });
 
     test('a release is told to the lead the epic had before', () async {

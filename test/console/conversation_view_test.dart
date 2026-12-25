@@ -4334,6 +4334,84 @@ void main() {
       }
     });
 
+    // Task 489: the pointer still, the page or the agent moved on under it.
+    testWidgets('the hand over a way goes with it, scrolled away or spent', (
+      tester,
+    ) async {
+      void take(String text, {required bool send, Object? list}) {}
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      final said = [
+        ...entries,
+        entry(
+          ConversationEntryKind.suggestions,
+          'да, собери\nпочини тесты',
+          99,
+        ),
+      ];
+      await show(tester, said: said);
+      final grid = find.byType(MdGridView);
+      final render = mdGridUnder(tester, grid);
+      final cell = render.cellSize;
+      final drawn = mdGridDrawn(tester, grid);
+      final line = drawn.indexWhere((line) => line.contains('почини тесты'));
+      final way =
+          tester.getTopLeft(grid) +
+          Offset(6 * cell.width, (line + 0.5) * cell.height);
+      final mouse = await tester.createGesture(
+        pointer: 1,
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.addPointer(location: way);
+      addTearDown(mouse.removePointer);
+      Future<void> settled() async {
+        await tester.pumpAndSettle();
+        await tester.pump();
+      }
+
+      MouseCursor? cursor() =>
+          RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
+      await settled();
+      expect(cursor(), SystemMouseCursors.click);
+
+      Future<void> wheel(double by) async {
+        final pointer = TestPointer(1, PointerDeviceKind.mouse)..hover(way);
+        await tester.sendEventToBinding(pointer.scroll(Offset(0, by)));
+        await settled();
+      }
+
+      await wheel(-5 * cell.height);
+      expect(cursor(), isNot(SystemMouseCursors.click), reason: 'wheel up');
+      await wheel(50 * cell.height);
+      expect(cursor(), SystemMouseCursors.click, reason: 'wheel down');
+
+      Future<void> pan(double by) async {
+        final pad = await tester.createGesture(
+          kind: PointerDeviceKind.trackpad,
+        );
+        await pad.panZoomStart(way);
+        await pad.panZoomUpdate(way, pan: Offset(0, by));
+        await pad.panZoomEnd();
+        await settled();
+      }
+
+      await pan(5 * cell.height);
+      expect(cursor(), isNot(SystemMouseCursors.click), reason: 'pan up');
+      await pan(-50 * cell.height);
+      expect(cursor(), SystemMouseCursors.click, reason: 'pan down');
+
+      await show(
+        tester,
+        said: said,
+        of: AgentSession.fromJson({
+          ...agentSessionJson(state: 'working'),
+          'conversation': {'key': 'claude:abc', 'length': 60},
+        }),
+      );
+      await tester.pump();
+      expect(cursor(), isNot(SystemMouseCursors.click), reason: 'at work');
+    });
+
     testWidgets('ways the owner went on from stay but take no press', (
       tester,
     ) async {

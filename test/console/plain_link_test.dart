@@ -66,6 +66,162 @@ void main() {
     expect(clicked(terminal, cellOf(terminal, 1, 'html')), whole);
   });
 
+  /// As Claude Code 2.1.358 drew them, 60 columns wide: it breaks an
+  /// address at the edge, and says where it leads in its prose only.
+  group('an address its program broke at the edge', () {
+    const address =
+        'https://example.com/reports/2026/december/a-rather-long-name-that-'
+        'does-not-fit-the-line?query=one&other=two-three-four#section-nine';
+
+    void opens(Terminal terminal, Map<int, String> clicks, String? whole) {
+      for (final MapEntry(key: y, value: text) in clicks.entries) {
+        expect(
+          clicked(terminal, cellOf(terminal, y, text)),
+          whole,
+          reason: text,
+        );
+      }
+    }
+
+    test('in a block of code opens whole from each of its lines', () {
+      opens(
+        screen([
+          '  https://example.com/reports/2026/december/a-rather-long-na',
+          '  me-that-does-not-fit-the-line?query=one&other=two-three-fo',
+          '  ur#section-nine',
+          '',
+        ]),
+        {0: 'example', 1: 'does-not', 2: 'section'},
+        address,
+      );
+    });
+
+    test('in a message, a column short of the edge, opens whole', () {
+      final terminal = screen([
+        '❯ say the address https://example.com/reports/2026/december ',
+        '  /a-rather-long-name-that-does-not-fit-the-line?query=one& ',
+        '  other=two-three-four#section-nine now',
+      ]);
+      opens(terminal, {0: 'example', 1: 'rather', 2: 'section'}, address);
+      expect(clicked(terminal, cellOf(terminal, 2, 'now')), isNull);
+      expect(clicked(terminal, cellOf(terminal, 0, 'say')), isNull);
+    });
+
+    test('in brackets lets go of them', () {
+      opens(
+        screen([
+          'see (https://example.com/reports/a-name-that-is-long/an',
+          'd-more-of-it.html), then go on',
+        ], width: 55),
+        {0: 'example', 1: 'more'},
+        'https://example.com/reports/a-name-that-is-long/and-more-of-it.html',
+      );
+    });
+
+    test('takes no words of the next line', () {
+      const whole = 'https://example.com/a-page-of-32';
+      // It would have gone to a line of its own unbroken.
+      opens(screen(['the page is here: $whole', 'page-2 is next'], width: 50), {
+        0: 'example',
+      }, whole);
+      for (final next in [
+        'and then go on',
+        'и дальше',
+        '',
+        r'$ ls',
+        'https://example.com/b',
+        'http://example.com/b and more',
+      ]) {
+        opens(screen([whole, next], width: 32), {0: 'example'}, whole);
+      }
+      // Short of the edge.
+      opens(screen([whole, 'b-2.html'], width: 40), {0: 'example'}, whole);
+    });
+
+    // The first review of task 487: an address that fills its line exactly
+    // looks broken there, and the line under it is read for what it is.
+    group('that fills its line', () {
+      const whole = 'https://example.com/a-page-of-32';
+
+      test('takes no sentence, no prompt and no other link for its end', () {
+        for (final next in [
+          'Done',
+          'page-2 is next',
+          'Готово',
+          'готово',
+          r'$',
+          'user@Mac dir %',
+          'file:///work/app/handoff.md',
+          'ftp://example.org/x',
+        ]) {
+          for (final width in [32, 33]) {
+            final terminal = screen([whole, next], width: width);
+            opens(terminal, {0: 'example'}, whole);
+            if (next == 'file:///work/app/handoff.md') {
+              opens(terminal, {1: 'handoff'}, next);
+            }
+          }
+        }
+      });
+
+      test('takes no file under it', () {
+        for (final next in ['docs/handoff.md', 'docs/handoff.md is ready']) {
+          opens(screen([whole, next], width: 32), {0: 'example'}, whole);
+          opens(screen([whole, next], width: 32), {
+            1: 'handoff',
+          }, 'docs/handoff.md');
+        }
+      });
+
+      test('goes on in what no sentence has', () {
+        for (final (next, end) in [
+          ('ort', 'ort'),
+          ('ort.html now', 'ort.html'),
+          ('/отчёт.html', '/отчёт.html'),
+          ('?q=a now', '?q=a'),
+        ]) {
+          opens(screen([whole, next], width: 32), {
+            0: 'example',
+            1: end,
+          }, '$whole$end');
+        }
+      });
+    });
+
+    test('takes a last word of letters once it was broken before', () {
+      opens(
+        screen([
+          'https://example.com/downloads/20',
+          '26/december/a-rather-long-name/r',
+          'eport now',
+        ], width: 32),
+        {0: 'example', 1: 'rather', 2: 'eport'},
+        'https://example.com/downloads/2026/december/a-rather-long-name/report',
+      );
+    });
+
+    test('with another in it opens whole from each of its lines', () {
+      opens(
+        screen([
+          'https://example.com/aaaaaaaaaaaa',
+          '/link?url=https://example.org/ab',
+          'cdefghijklmn',
+        ], width: 32),
+        {0: 'example', 1: 'link', 2: 'defg'},
+        'https://example.com/aaaaaaaaaaaa/link?url=https://example.org/ab'
+        'cdefghijklmn',
+      );
+    });
+
+    test('wrapped by the terminal takes no line after it', () {
+      const whole = 'https://example.com/a-page-of-32';
+      opens(screen([whole, 'b-2.html'], width: 16), {
+        0: 'https',
+        1: 'page',
+      }, whole);
+    });
+  });
+
   test('a name the terminal itself wrapped opens as before', () {
     const name = '.git/wip/2026-11-05-human-motion-preview.html';
     final terminal = screen(['см. $name'], width: 20);

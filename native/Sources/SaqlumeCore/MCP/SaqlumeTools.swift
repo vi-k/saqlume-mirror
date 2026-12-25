@@ -813,7 +813,9 @@ enum SaqlumeTools {
                 "type": .string("string"), "enum": .array(["nothing", "found", "stopped"].map(JSONValue.string)),
             ]),
             "report": .object(["type": .string("string"), "maxLength": .number(4096)]),
-            "details": .object(["type": .string("string"), "maxLength": .number(512 * 1024)]),
+            "details": .object([
+                "type": .string("string"), "description": .string("At most 512 KB."),
+            ]),
             "state": .object(["type": .string("object")]),
             "next": .object([
                 "type": .string("string"),
@@ -1393,7 +1395,8 @@ enum SaqlumeTools {
             + "(owner_only). With expected, the values you read, a field changed since is refused "
             + "(tracker_field_changed) with the values now. Any session may, unless another live session "
             + "holds the task (tracker_taken). The feed gets a note of each field changed; the same values "
-            + "change nothing (changed: false).",
+            + "change nothing (changed: false). offer_rename, when there, is about the name of this session: "
+            + "do as it says, in place of take_task's.",
         properties: [
             "task": taskNumber,
             "fields": .object([

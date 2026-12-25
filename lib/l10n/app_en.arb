@@ -1937,7 +1937,7 @@
   "settingsRemoveLeftTelegramUnavailable": "Telegram was on, and no secret store answered to remove its token. If one holds it, delete «{entry}».",
   "@settingsRemoveLeftTelegramUnavailable": {"description": "Linux: after removal no secret store answered, so the Telegram token may remain.", "placeholders": {"entry": {"type": "String"}}},
   "settingsRemoveLeftClaudeServer": "Claude Code still lists the saqlume MCP server. Remove it with: {command}",
-  "@settingsRemoveLeftClaudeServer": {"description": "Linux: after removal Claude Code still lists the saqlume MCP server.", "placeholders": {"command": {"type": "String"}}},
+  "@settingsRemoveLeftClaudeServer": {"description": "After removal Claude Code still lists the saqlume MCP server.", "placeholders": {"command": {"type": "String"}}},
   "releaseChecksOff": "Update checks are off.",
   "releaseNoFeed": "This build has no release feed to check.",
   "releaseCurrent": "saqlume {version} is the latest release.",
@@ -4166,8 +4166,7 @@
   "subjectPtysHeld": "{value} held by one program",
   "subjectPtyHolderProcesses": "in {value} of its processes",
   "integrationCodexHook": "the Codex hook and MCP server",
-  "integrationClaudeHook": "the Claude hook",
-  "integrationClaudeHookLinux": "the Claude hook and MCP server",
+  "integrationClaudeHook": "the Claude hook and MCP server",
   "integrationAntigravityHook": "the Antigravity hook",
   "uninstallDesktopEntriesLinux": "· the autostart entry and the menu entry",
   "integrationTelegram": "the Telegram token and binding",
@@ -9378,9 +9377,9 @@
       "title": {"type": "String"}
     }
   },
-  "trackerToldRemoved": "The owner deleted {what, select, epic{epic {number} “{title}” with its tasks: stop working on them} heading{epic {number} “{title}”; its tasks stay, out of the epic: stop working on the epic} other{task {number} “{title}”: stop working on it}}.",
+  "trackerToldRemoved": "The owner deleted {what, select, epic{epic {number} “{title}” with its tasks: stop working on them} heading{epic {number} “{title}”; its tasks stay, out of the epic: stop working on the epic} release{release {number} “{title}”: stop working on it} other{task {number} “{title}”: stop working on it}}.",
   "@trackerToldRemoved": {
-    "description": "Typed into the console of the session that held a tracker task or led an epic when the owner deletes it. what: task, epic (deleted with its tasks) or heading (the epic alone; its tasks stay, out of any epic).",
+    "description": "Typed into the console of the session that held a tracker task or led an epic or a release when the owner deletes it. what: task, release, epic (deleted with its tasks) or heading (the epic alone; its tasks stay, out of any epic).",
     "placeholders": {
       "what": {"type": "String"},
       "number": {"type": "int"},

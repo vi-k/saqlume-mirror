@@ -414,6 +414,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     ask: (ask) => showNewSessionDialog(context, ask),
     rows: _rows,
     launch: _launch,
+    sessionBase: _tracker.sessionBaseOf,
   );
 
   /// The owner's sections launches go into: by the request of a launch with

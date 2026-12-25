@@ -25,6 +25,7 @@ import 'package:saqlume/tracker/tracker_offers.dart';
 import 'package:saqlume/tracker/tracker_questions.dart';
 import 'package:saqlume/tracker/tracker_session_offers.dart';
 import 'package:saqlume/tracker/tracker_stage_actions.dart';
+import 'package:saqlume/window/edit_menu.dart';
 
 import '../markdown/md_grid_helpers.dart';
 
@@ -1901,6 +1902,53 @@ void main() {
       expect(position.pixels, from, reason: 'neither moved nor flung');
       await flick(const Offset(0, 6));
       expect(position.pixels, isNot(from), reason: 'the tab takes its own');
+    });
+
+    // Task 488.
+    testWidgets('Edit → Copy takes the words chosen in the tab', (
+      tester,
+    ) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final offer = _offer(12, 1);
+      await show(tester, [
+        offer,
+      ], start: OffersPlace(open: true, shown: offer.key));
+      final grid = find.byType(MdGridView);
+      final cell = mdGridUnder(tester, grid).cellSize;
+      final line = mdGridDrawn(
+        tester,
+        grid,
+      ).indexWhere((line) => line.contains('One line'));
+      final word =
+          tester.getTopLeft(grid) +
+          Offset(RenderMdGrid.inset, 0) +
+          Offset(
+            cell.width * (mdGridDrawn(tester, grid)[line].indexOf('One') + 0.5),
+            cell.height * (line + 0.5),
+          );
+      await tester.tapAt(word, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(word, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+
+      expect(editFromMenu('copy'), isTrue);
+      expect(copied, ['One']);
+      await tester.pump(const Duration(seconds: 1));
     });
 
     testWidgets('each answer the keys light stands in sight, the first high '

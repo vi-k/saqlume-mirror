@@ -269,6 +269,11 @@ void main() {
       expect(defaultSessionName('$home/p', const ['p', 'p-2', 'p-3']), 'p-4');
       expect(defaultSessionName('$home/p', const ['p', 'p-3']), 'p-2');
       expect(defaultSessionName('$home/p', const ['p-2']), 'p');
+      expect(defaultSessionName('$home/p', const ['p'], base: 'tez'), 'tez');
+      expect(
+        defaultSessionName('$home/p', const ['tez', 'tez-2'], base: 'tez'),
+        'tez-3',
+      );
     });
 
     test('takes a name only as it is written', () {

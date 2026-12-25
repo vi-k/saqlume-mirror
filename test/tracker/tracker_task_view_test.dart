@@ -8742,7 +8742,8 @@ void main() {
     });
 
     // Task 390: a session's plate of its task says the review the app runs
-    // of it in a word under its title, in each view, as the task's row does.
+    // of it in a word under its title, as the task's row does; in the
+    // compact view in its one line, after the stage now (task 500).
     testWidgets('a held task says the review the app runs of it', (
       tester,
     ) async {
@@ -8801,13 +8802,30 @@ void main() {
         );
         await tester.runAsync(pumpEventQueue);
         await tester.pumpAndSettle();
-        final line = tester.widget<Text>(_key('held-13-review'));
-        expect(line.data, words.trackerReviewRowNobody, reason: '$view');
-        expect(
-          line.style?.color,
-          Theme.of(tester.element(_key('held-13-review'))).colorScheme.error,
-          reason: '$view',
-        );
+        final error = Theme.of(
+          tester.element(_key('held-13-plate')),
+        ).colorScheme.error;
+        if (view == HeldView.full) {
+          final line = tester.widget<Text>(_key('held-13-review'));
+          expect(line.data, words.trackerReviewRowNobody);
+          expect(line.style?.color, error);
+        } else {
+          expect(_key('held-13-review'), findsNothing);
+          final said = tester.widget<Text>(_key('held-13-cell-now')).textSpan!;
+          expect(
+            said.toPlainText(),
+            startsWith('Build · ${words.trackerReviewRowNobody}'),
+          );
+          TextStyle? style;
+          said.visitChildren((span) {
+            if (span case TextSpan(:final text?)
+                when text == words.trackerReviewRowNobody) {
+              style = span.style;
+            }
+            return true;
+          });
+          expect(style?.color, error);
+        }
       }
     });
 
@@ -11843,6 +11861,13 @@ void main() {
       expect(_key('tracker-periodic-go-on'), findsOneWidget);
     });
 
+    testWidgets('a closed one says its state solid, as the others do '
+        '(task 499)', (tester) async {
+      await pumpRoutine(tester, more: {'status': 'done', 'next': null});
+      expect(_headingPill(tester).words, _en.trackerStatusPill('done'));
+      expect(_headingPill(tester).onPlate, isTrue);
+    });
+
     testWidgets('a paused one has Resume and Run now, and no Pause', (
       tester,
     ) async {
@@ -12023,6 +12048,8 @@ void main() {
       await pumpRoutine(tester, commandChanged: true);
       expect(_key('tracker-periodic-run-now'), findsNothing);
       expect(_headingPill(tester).words, 'NEEDS ALLOW');
+      // Solid, as in the panel (task 499).
+      expect(_headingPill(tester).onPlate, isTrue);
       expect(tipOf(tester, 'tracker-periodic-allow'), contains('tool/mail.sh'));
 
       await tester.tap(_key('tracker-periodic-allow'));

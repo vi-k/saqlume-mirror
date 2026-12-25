@@ -112,6 +112,7 @@ enum TrackerWorkflowMarkdown {
             sections.append(title)
             sections += cycleSections(cycle, language: language, sharing: sharing)
         }
+        if let sessions = workflow.sessions?.markdown(language) { sections.append(sessions) }
         return sections.joined(separator: "\n\n") + "\n"
     }
 
@@ -428,6 +429,11 @@ enum TrackerWorkflowMarkdown {
                 "     Текст для типа:     \(typed)",
                 pad + "под заголовком этапа, а под ним — текст",
                 pad + "для задач этого типа.",
+            ] + (forProject ? [
+                "     Имена сессий:       # Сессии {name: имя, field: ключ-поля}",
+                pad + "краткое имя проекта вместо папки и поля",
+                pad + "задачи, по которым зовут её сессию.",
+            ] : []) + [
                 "     Ключ (id) — строчная латиница, цифры и дефис. -->",
             ]
         case .en:
@@ -447,6 +453,11 @@ enum TrackerWorkflowMarkdown {
                 "     Text for a type:    \(typed)",
                 pad + "under a stage's heading, and under it the",
                 pad + "text for tasks of the type.",
+            ] + (forProject ? [
+                "     Session names:      # Sessions {name: short, field: field-key}",
+                pad + "the project's short name for its folder's,",
+                pad + "and the task fields its session goes by.",
+            ] : []) + [
                 "     An id is lowercase latin letters, digits and hyphens. -->",
             ]
         }

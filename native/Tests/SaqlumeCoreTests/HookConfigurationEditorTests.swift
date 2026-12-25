@@ -1422,6 +1422,27 @@ final class HookConfigurationEditorTests: XCTestCase {
         }
     }
 
+    /// Claude Code keeps its servers in the older `~/.claude/.config.json`
+    /// while that has words in it, whatever `~/.claude.json` says.
+    func testClaudeStateIsReadFromTheOlderConfigWhileItHasWords() throws {
+        let current = root.appendingPathComponent("home/.claude.json")
+        let legacy = claudeSettingsURL.deletingLastPathComponent().appendingPathComponent(".config.json")
+        let ours: [String: Any] = ["mcpServers": ["saqlume": ["command": serverURL.path]]]
+        let editor = makeEditor()
+
+        try writeJSON(ours, to: legacy, permissions: 0o600)
+        XCTAssertEqual(editor.serverState(vendor: .claude, serverURL: serverURL), .installed, "no other file")
+        try writeJSON(["numStartups": 3], to: current, permissions: 0o600)
+        XCTAssertEqual(editor.serverState(vendor: .claude, serverURL: serverURL), .installed, "beside another")
+
+        try writeJSON(["numStartups": 3], to: legacy, permissions: 0o600)
+        try writeJSON(ours, to: current, permissions: 0o600)
+        XCTAssertEqual(editor.serverState(vendor: .claude, serverURL: serverURL), .missing, "not Claude's file now")
+
+        try Data().write(to: legacy)
+        XCTAssertEqual(editor.serverState(vendor: .claude, serverURL: serverURL), .installed, "an empty one is none")
+    }
+
     func testAgyHasNoServerOfOurs() throws {
         let editor = makeEditor()
         XCTAssertEqual(editor.serverState(vendor: .agy, serverURL: serverURL), .unsupported)

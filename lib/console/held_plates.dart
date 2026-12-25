@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
@@ -8,6 +10,7 @@ import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart'
     show headingBand, loudIn, quietIn, smaller, tintedGround, tintedOutline;
 import '../shared/app_buttons.dart' show PlainPress;
+import '../shared/cut_line.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import '../tracker/tracker_model.dart' show TrackerStatus;
 import '../tracker/tracker_review_bar.dart' show trackerReviewRowLine;
@@ -52,13 +55,15 @@ Widget heldOpening(VoidCallback open, Widget child) =>
 /// An item's number, `#237`, bold (w700, as the mock) in its block's
 /// words, with no part in the words chosen; and its title in the text's
 /// colour, chosen and copied as words are. An [epic]'s has its peak before
-/// it.
+/// it. A title that does not wrap is cut with an ellipsis; one cut with
+/// [tipped] says the number and the whole of it in a tooltip.
 Widget heldNumbered(
   HeldTask task, {
   required TextStyle style,
   required Color words,
   required Color text,
   bool wraps = true,
+  bool tipped = false,
   bool epic = false,
 }) => Row(
   mainAxisSize: MainAxisSize.min,
@@ -94,22 +99,34 @@ Widget heldNumbered(
         key: ValueKey('held-${task.number}-number'),
         maxLines: 1,
         softWrap: false,
-        style: style.copyWith(color: words, fontWeight: FontWeight.w700),
+        style: style.copyWith(color: words, fontWeight: _numberWeight),
       ),
     ),
-    const SizedBox(width: 4),
+    const SizedBox(width: _numberGap),
     Flexible(
-      child: Text(
-        // A command in it whole where it wraps (the owner's task 257).
-        wholeCommands(task.title),
-        key: ValueKey('held-${task.number}'),
-        maxLines: wraps ? null : 1,
-        overflow: wraps ? null : TextOverflow.ellipsis,
-        style: style.copyWith(color: text),
-      ),
+      child: tipped
+          ? CutLine(
+              TextSpan(text: task.title),
+              textKey: ValueKey('held-${task.number}'),
+              style: style.copyWith(color: text),
+              tip: '#${task.number} ${task.title}',
+            )
+          : Text(
+              // A command in it whole where it wraps (the owner's task 257).
+              wholeCommands(task.title),
+              key: ValueKey('held-${task.number}'),
+              maxLines: wraps ? null : 1,
+              overflow: wraps ? null : TextOverflow.ellipsis,
+              style: style.copyWith(color: text),
+            ),
     ),
   ],
 );
+
+/// The room between an item's number and its title.
+const _numberGap = 4.0;
+
+const _numberWeight = FontWeight.w700;
 
 /// The paint of a plate of [block] standing on what is drawn in [on]: an
 /// epic's section, a task's plate; none on the field's ground. Its block's
@@ -310,8 +327,9 @@ List<Widget> heldProgress(
 /// press turns; its number and title, which a press opens it by; its
 /// state's pill on the right, on no more than [HeldHeader.stateShare] of
 /// the line, in the compact view only when it says more than that it is at
-/// work. Under them its stages as pills in the full view; in the compact
-/// one its stages as cells after the title, under it when they do not fit.
+/// work. Under them the review the app runs of it and its stages as pills in
+/// the full view; the compact one says all of it in one line
+/// ([_CompactLine]).
 /// The stages take their colours from the plate.
 class HeldTaskPlate extends StatelessWidget {
   const HeldTaskPlate(this.keyed, {super.key, required this.view, this.epic});
@@ -333,19 +351,15 @@ class HeldTaskPlate extends StatelessWidget {
     final paint = heldPlatePaint(context, task.block, epic);
     final colour = paint.colour(brightness);
     final plate = heldPlateGround(theme, colour, depth);
-    final title = heldTitleStyle(theme);
     final n = task.number;
     final stages = task.stages;
     final turnType = task.turnType;
-    final named = heldOpening(
-      task.open,
-      heldNumbered(
-        task,
-        style: title,
-        words: paint.words(brightness),
-        text: heldTitleColour(theme, colour),
-      ),
-    );
+    // The review the app runs of it, as its row says it (task 390): in a
+    // word under its title, in the compact view after its stage now.
+    final review = switch (AppLocalizations.of(context)) {
+      final words? => trackerReviewRowLine(words, stages?.item.reviewRun),
+      null => null,
+    };
     final first = LayoutBuilder(
       builder: (context, constraints) => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -367,32 +381,26 @@ class HeldTaskPlate extends StatelessWidget {
           ),
           const SizedBox(width: HeldHeader.signGap),
           Expanded(
-            child: view == HeldView.compact && stages != null
-                ? Wrap(
-                    spacing: 8,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      named,
-                      SelectionContainer.disabled(
-                        child: heldReadStages(
-                          stages,
-                          keyed.stages,
-                          (reasons) => TrackerStageCells(
-                            key: ValueKey('held-$n-cells'),
-                            cycle: stages.cycle,
-                            item: stages.item,
-                            paint: paint,
-                            plate: plate,
-                            keyPrefix: 'held-$n-cell',
-                            reasons: reasons,
-                            calling: task.calling,
-                          ),
-                        ),
-                      ),
-                    ],
+            child: view == HeldView.compact
+                ? _CompactLine(
+                    keyed,
+                    paint: paint,
+                    plate: plate,
+                    text: heldTitleColour(theme, colour),
+                    review: review,
                   )
-                : Align(alignment: Alignment.topLeft, child: named),
+                : Align(
+                    alignment: Alignment.topLeft,
+                    child: heldOpening(
+                      task.open,
+                      heldNumbered(
+                        task,
+                        style: heldTitleStyle(theme),
+                        words: paint.words(brightness),
+                        text: heldTitleColour(theme, colour),
+                      ),
+                    ),
+                  ),
           ),
           // Two points under the top of the line, as the mock stands it.
           if (view == HeldView.full || !task.plainWork)
@@ -420,12 +428,6 @@ class HeldTaskPlate extends StatelessWidget {
         ],
       ),
     );
-    // The review the app runs of it, in a word under its title, as its row
-    // says it (task 390).
-    final review = switch (AppLocalizations.of(context)) {
-      final words? => trackerReviewRowLine(words, stages?.item.reviewRun),
-      null => null,
-    };
     return Container(
       key: ValueKey('held-$n-plate'),
       padding: HeldHeader.platePadding(view),
@@ -441,7 +443,7 @@ class HeldTaskPlate extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           first,
-          if (review != null)
+          if (view != HeldView.compact && review != null)
             Padding(
               padding: EdgeInsets.only(
                 left: HeldHeader.signCell.width + HeldHeader.signGap,
@@ -480,6 +482,141 @@ class HeldTaskPlate extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// What a task's plate says in the compact view between its sign and its
+/// pill, all in one line: «в задачах в режиме компактно можно обрезать
+/// название, чтобы всё было одной строкой» (the owner, 2026-12-25, task
+/// 500). Its number whole; its title; its stages as cells, the name of the
+/// stage now after them, the review the app runs of it and its counts. The
+/// title gives way first, to an ellipsis, while the stages take no more
+/// than [stagesShare] of the line; then the words after the cells are cut.
+/// What is cut is whole in a tooltip.
+class _CompactLine extends StatelessWidget {
+  const _CompactLine(
+    this.keyed, {
+    required this.paint,
+    required this.plate,
+    required this.text,
+    required this.review,
+  });
+
+  final HeldKeyed keyed;
+  final SectionPaint paint;
+  final Color plate;
+
+  /// The colour of the title.
+  final Color text;
+  final ({String text, bool calling})? review;
+
+  /// How much of the line the stages may take from a title that would fill
+  /// the rest. A short title leaves them all it does not need.
+  static const stagesShare = 0.6;
+
+  /// The room between the title and the cells.
+  static const gap = 8.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final task = keyed.task;
+    final theme = Theme.of(context);
+    final n = task.number;
+    final style = heldTitleStyle(theme);
+    final stages = task.stages;
+    final named = heldOpening(
+      task.open,
+      heldNumbered(
+        task,
+        style: style,
+        words: paint.words(theme.brightness),
+        text: text,
+        wraps: false,
+        tipped: true,
+      ),
+    );
+    if (stages == null) {
+      return Align(alignment: Alignment.topLeft, child: named);
+    }
+    final said = switch (review) {
+      final review? => (
+        text: review.text,
+        colour: review.calling ? theme.colorScheme.error : null,
+      ),
+      null => null,
+    };
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          Flexible(child: named),
+          const SizedBox(width: gap),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: _stagesRoom(
+                context,
+                constraints.maxWidth,
+                style,
+                stages.cycle.length,
+              ),
+            ),
+            child: SelectionContainer.disabled(
+              child: heldReadStages(
+                stages,
+                keyed.stages,
+                (reasons) => TrackerStageCells.cut(
+                  stages.cycle.length,
+                  TrackerStageCells(
+                    key: ValueKey('held-$n-cells'),
+                    cycle: stages.cycle,
+                    item: stages.item,
+                    paint: paint,
+                    plate: plate,
+                    keyPrefix: 'held-$n-cell',
+                    reasons: reasons,
+                    calling: task.calling,
+                    said: said,
+                    tipped: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The most of a line [width] wide that a cycle of [stages] may take:
+  /// what the title leaves free, or its share, or its cells, whichever is
+  /// more, and never the room of the number.
+  double _stagesRoom(
+    BuildContext context,
+    double width,
+    TextStyle style,
+    int stages,
+  ) {
+    final task = keyed.task;
+    final number = cutLineWidth(
+      context,
+      TextSpan(text: '#${task.number}'),
+      style: style.copyWith(fontWeight: _numberWeight),
+    );
+    final title = cutLineWidth(
+      context,
+      TextSpan(text: task.title),
+      style: style,
+    );
+    final beside = width - number - _numberGap - gap;
+    return math.max(
+      0,
+      math.min(
+        beside,
+        math.max(
+          math.max(width * stagesShare, beside - title),
+          TrackerStageCells.cellsWidth(stages),
+        ),
       ),
     );
   }

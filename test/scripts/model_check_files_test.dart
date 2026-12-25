@@ -96,23 +96,29 @@ void main() {
     expect(await ran(all), <String>{});
   });
 
-  test('Java options that read a file take and write no pass', () async {
-    final file = File('${root.path}/.java-args-file')
-      ..writeAsStringSync('--limit-modules java.se\n');
-    expect(await ran(['fixed']), {'fixed'});
-    for (final java in [
-      {'JDK_JAVA_OPTIONS': '@${file.path}'},
-      {'JDK_JAVA_OPTIONS': '"@${file.path}"'},
-      {'JDK_JAVA_OPTIONS': '@../.java-args-file'},
-      {'_JAVA_OPTIONS': '-XX:VMOptionsFile=${file.path}'},
-      {'JAVA_TOOL_OPTIONS': '-XX:Flags=${file.path}'},
+  // Each spelling a case of its own: nineteen runs under one case's three
+  // minutes did not end beside other sessions' checks (task 466).
+  group('Java options that read a file take and write no pass:', () {
+    for (final (variable, options) in [
+      ('JDK_JAVA_OPTIONS', '@FILE'),
+      ('JDK_JAVA_OPTIONS', '"@FILE"'),
+      ('JDK_JAVA_OPTIONS', '@../.java-args-file'),
+      ('_JAVA_OPTIONS', '-XX:VMOptionsFile=FILE'),
+      ('JAVA_TOOL_OPTIONS', '-XX:Flags=FILE'),
       // Java joins a word's quoted pieces.
-      {'_JAVA_OPTIONS': '-XX:VMOpt"ions"File=${file.path}'},
+      ('_JAVA_OPTIONS', '-XX:VMOpt"ions"File=FILE'),
     ]) {
-      // A pass written without them stands, and is not taken with them.
-      expect(await ran(['fixed']), <String>{}, reason: '$java');
-      expect(await ran(all, environment: java), all.toSet(), reason: '$java');
-      expect(await ran(all, environment: java), all.toSet(), reason: '$java');
+      test('$variable=$options', () async {
+        final file = File('${root.path}/.java-args-file')
+          ..writeAsStringSync('--limit-modules java.se\n');
+        final java = {variable: options.replaceFirst('FILE', file.path)};
+        expect(await ran(['fixed']), {'fixed'});
+        // The pass written without them is not taken with them, they write
+        // none, and it stands.
+        expect(await ran(all, environment: java), all.toSet());
+        expect(await ran(all, environment: java), all.toSet());
+        expect(await ran(['fixed']), <String>{});
+      });
     }
   });
 

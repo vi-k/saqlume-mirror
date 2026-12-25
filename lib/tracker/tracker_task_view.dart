@@ -4293,6 +4293,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           routine.status == RoutineStatus.done
               ? TrackerStatus.done
               : TrackerStatus.dropped,
+          onPlate: true,
         );
       case _:
         final summary = _routineSummary(task);
@@ -4311,6 +4312,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               state == RoutineRowState.paused ||
               state == RoutineRowState.standing ||
               state == RoutineRowState.awaitingAway,
+          onPlate: true,
         );
     }
     return Padding(

@@ -631,6 +631,7 @@ final class TrackerItem {
     this.heldBefore = const [],
     this.closeOrder,
     this.fields = const {},
+    this.sessionName,
   });
 
   factory TrackerItem.fromJson(Map<String, Object?> json) => TrackerItem(
@@ -717,6 +718,7 @@ final class TrackerItem {
     closeOrder: (json['close_order'] as num?)?.toInt(),
     // None from a helper from before task 425, and for an item of none.
     fields: trackerFieldValues(json['fields']),
+    sessionName: json['session_name'] as String?,
   );
 
   /// The stage keys of a list the helper wrote, none when it wrote none.
@@ -779,6 +781,11 @@ final class TrackerItem {
   /// does not declare too. Its type's declarations say which are shown and
   /// how ([TrackerWorkflowRef.fieldsOf], [trackerFieldReading]).
   final Map<String, String> fields;
+
+  /// What a session started on the item is called, by the project's own rule
+  /// (`TrackerSessionNames` of the helper, task 496): its ticket, or
+  /// `tez#12`. Null from a helper from before it.
+  final String? sessionName;
 
   /// The key of the stage of its cycle the item is on, or null before its
   /// first ([TrackerList.workflow] says the cycles).
@@ -1033,6 +1040,7 @@ final class TrackerList {
     this.workflow,
     this.routines = const [],
     this.routineArchive = const [],
+    this.sessionBase,
   });
 
   factory TrackerList.fromJson(Map<String, Object?> json) => TrackerList(
@@ -1049,6 +1057,7 @@ final class TrackerList {
         if (entry.value case final String path) entry.key: path,
     }),
     notes: json['notes'] as String?,
+    sessionBase: json['session_base'] as String?,
     git: TrackerGitState.fromWire(json['git']),
     archiveVersion: _archiveOf(json)['version'] as String?,
     archiveWritable: _archiveOf(json)['writable'] as bool? ?? false,
@@ -1118,6 +1127,10 @@ final class TrackerList {
   /// the window reads by pages (`tracker_archive`); null while the helper
   /// has no index read.
   final String? archiveVersion;
+
+  /// What a new session of the project is called: its short name or its
+  /// folder's (task 496). Null from a helper from before it.
+  final String? sessionBase;
 
   /// Whether a change that writes the archive's index can be made now.
   final bool archiveWritable;

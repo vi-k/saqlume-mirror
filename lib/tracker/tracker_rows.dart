@@ -1299,7 +1299,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     final named = title ?? item.title;
     return NewSessionForTracker(
       folder: list.project,
-      name: trackerSessionName(list.project, item.number),
+      name: item.sessionName ?? trackerSessionName(list.project, item.number),
       prompt: prompt(item.number, named),
       title: named,
       mode: rules.mode,
@@ -3367,6 +3367,7 @@ class _TrackerRowsState extends State<TrackerRows>
               theme,
               words,
               epic,
+              onPlate: true,
               tint: tint,
               key: ValueKey('tracker-epic-pill-${epic.number}'),
             ),
@@ -3621,6 +3622,7 @@ class _TrackerRowsState extends State<TrackerRows>
               theme,
               words,
               release,
+              onPlate: true,
               tint: tint,
               key: ValueKey('tracker-release-pill-${release.number}'),
             ),
@@ -3780,6 +3782,7 @@ class _TrackerRowsState extends State<TrackerRows>
                       key: ValueKey('tracker-pill-${item.number}'),
                       words: words.trackerMayGoOnPill,
                       colour: markCalling(theme.brightness),
+                      onPlate: true,
                     )
                   : _waitsOpen(
                       item,
@@ -3789,6 +3792,7 @@ class _TrackerRowsState extends State<TrackerRows>
                         status,
                         accepted: accepted,
                         waits: item.waits,
+                        onPlate: true,
                         tint: tint,
                         key: ValueKey('tracker-pill-${item.number}'),
                       ),
@@ -3908,21 +3912,7 @@ class _TrackerRowsState extends State<TrackerRows>
     );
     // The cells alone, the stage now's two, the gaps between them and the
     // one before the name (the review of task 245, finding 4).
-    final wide =
-        (cycle.length + 1) * TrackerStageCells.cellSize.width +
-        cycle.length * TrackerStageCells.gap +
-        TrackerStageCells.nameGap;
-    return LayoutBuilder(
-      key: ValueKey(key),
-      builder: (context, constraints) => wide <= constraints.maxWidth
-          ? cells
-          : UnconstrainedBox(
-              alignment: Alignment.centerLeft,
-              constrainedAxis: Axis.vertical,
-              clipBehavior: Clip.hardEdge,
-              child: cells,
-            ),
-    );
+    return TrackerStageCells.cut(cycle.length, cells, key: ValueKey(key));
   }
 
   /// The [stage] [item] stands at, a quiet word under its title, where its
@@ -4316,6 +4306,7 @@ class _TrackerRowsState extends State<TrackerRows>
                       theme,
                       words,
                       status,
+                      onPlate: true,
                       tint: tint,
                       key: ValueKey('tracker-pill-${row.number}'),
                     ),
@@ -4381,6 +4372,7 @@ class _TrackerRowsState extends State<TrackerRows>
                   words: says,
                   colour: trackerEpicColour(theme, TrackerEpicState.closed),
                   dim: true,
+                  onPlate: true,
                 ),
               ),
             ),
@@ -4432,6 +4424,7 @@ class _TrackerRowsState extends State<TrackerRows>
                 words: says,
                 colour: trackerEpicColour(theme, TrackerEpicState.closed),
                 dim: true,
+                onPlate: true,
               ),
             ),
           ),

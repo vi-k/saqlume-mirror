@@ -24,7 +24,6 @@ const pairs = {
   'settingsRemoveDescription': 'settingsRemoveDescriptionLinux',
   'settingsRemoveButton': 'settingsRemoveButtonLinux',
   'uninstallTitle': 'uninstallTitleLinux',
-  'integrationClaudeHook': 'integrationClaudeHookLinux',
   'trackerRoutineHold': 'trackerRoutineHoldLinux',
   'trackerRoutineOnlyAway': 'trackerRoutineOnlyAwayLinux',
   'trackerRoutineStands': 'trackerRoutineStandsLinux',

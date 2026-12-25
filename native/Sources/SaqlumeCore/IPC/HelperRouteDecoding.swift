@@ -1238,7 +1238,7 @@ extension HelperRouteRequest {
                     title: try nullable(payload["title"], trackerTitle),
                     text: try nullable(payload["text"], trackerText),
                     settings: try nullable(payload["settings"], editSettings) ?? [:],
-                    script: try nullable(payload["script"]) { try string($0, maximum: RoutineFormat.scriptLimit) }),
+                    script: try nullable(payload["script"], script)),
                 unfit: (verdictFits ? [] : ["verdict"]) + (reasonFits ? [] : ["recommend_reason"]))
         case .setEdit:
             try requireKeys(
@@ -1312,7 +1312,7 @@ extension HelperRouteRequest {
             var scheduleKey: String?
             if case var .object(fields)? = schedule {
                 if let given = fields.removeValue(forKey: "script") {
-                    script = try nullable(given) { try string($0, maximum: RoutineFormat.scriptLimit) }
+                    script = try nullable(given, Self.script)
                 }
                 if let given = fields.removeValue(forKey: "key") {
                     scheduleKey = try nullable(given) { try string($0, maximum: 256) }
@@ -1372,10 +1372,10 @@ extension HelperRouteRequest {
             return .finishRun(
                 routine: routine,
                 outcome: outcome,
-                report: try string(payload["report"], maximum: 4_096),
+                report: try characters(payload["report"], maximum: 4_096),
                 details: try nullable(payload["details"], trackerText),
                 state: state, next: next,
-                nextReason: try nullable(payload["next_reason"]) { try string($0, maximum: 1_024) })
+                nextReason: try nullable(payload["next_reason"]) { try characters($0, maximum: 1_024) })
         case .runRoutine:
             try requireKeys(payload, kind: kind, required: [], optional: ["routine", "task"])
             return .runRoutine(routine: try routineOnly(payload))
@@ -1617,7 +1617,7 @@ extension HelperRouteRequest {
 
     /// What the owner typed into the archive's search; empty is every row.
     private static func archiveQuery(_ value: JSONValue?) throws -> String {
-        let query = try string(value, maximum: 1_024)
+        let query = try characters(value, maximum: 1_024)
         guard !query.contains("\u{0}") else { throw HelperRouteValidationError.invalidPayload }
         return query
     }
@@ -3276,6 +3276,22 @@ extension HelperRouteRequest {
             throw HelperRouteValidationError.invalidPayload
         }
         return string
+    }
+
+    /// A text of a tool's field at most [maximum] characters long, counted as
+    /// the `maxLength` of its schema counts them, not in bytes: a Russian
+    /// letter is two (task 485).
+    private static func characters(_ value: JSONValue?, maximum: Int) throws -> String {
+        guard case let .string(string)? = value, string.unicodeScalars.count <= maximum else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return string
+    }
+
+    /// A routine's script, as long as its schema lets it: the bound in bytes
+    /// is the desk's, whose refusal names it (`scriptRefusal`).
+    private static func script(_ value: JSONValue?) throws -> String {
+        try characters(value, maximum: RoutineFormat.scriptLimit)
     }
 
     private static func integer(_ value: JSONValue?) throws -> Int {

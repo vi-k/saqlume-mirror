@@ -174,7 +174,7 @@ extension LiveHelperDaemon {
             let offers = Self.offerObjects(of: written.doc.entries, states: written.item.offers)
             if !offers.isEmpty { payload["offers"] = .array(offers) }
         }
-        if taking, let offer = renameOffer(number, held: held, by: agent, index: place.index) {
+        if taking, let offer = renameOffer(written.item, held: held, by: agent, index: place.index, choice: workflow) {
             payload["offer_rename"] = .string(offer)
         }
         // The caller's own event (the cycle's text of done) is its answer;
@@ -427,43 +427,74 @@ extension LiveHelperDaemon {
         let others = Self.sessionsUnread(written.doc)
         if others > 0 { payload["sessions_unread"] = .number(Double(others)) }
         payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 }
-        if let offer = renameOffer(number, held: held, by: agent, index: place.index) {
+        if let offer = renameOffer(written.item, held: held, by: agent, index: place.index, choice: workflow) {
             payload["offer_rename"] = .string(offer)
         }
         return HelperRouteResponse(type: "tracker_release_taken", payload: payload)
     }
 
     /// `offer_rename` of an answer to a take: asks the session to offer the
-    /// owner the name the window gives a session it starts on the item,
-    /// `saqlume#12` (`trackerSessionName` in lib/launch). «хочу, чтобы
+    /// owner the name the window gives a session it starts on [item]
+    /// (`TrackerSessionNames`): `saqlume#12`, or its ticket. «хочу, чтобы
     /// сессия, которая берёт эпик или задачу, предлагала переименовать
     /// сессию» (the owner, 2026-12-25, task 493). Nil when [agent] held the
-    /// item already ([held] is the holder before the take), when it leads
-    /// the task's epic, whose name it keeps, and when its name says the item.
-    private func renameOffer(_ number: Int, held: TrackerHeld?, by agent: TrackerAgent, index: TrackerIndex)
-        -> String?
-    {
+    /// item already ([held] is the holder before the take), when it works on
+    /// more (`worksOnMore`), and when its name says the item.
+    private func renameOffer(
+        _ item: TrackerItem, held: TrackerHeld?, by agent: TrackerAgent, index: TrackerIndex,
+        choice: TrackerWorkflowChoice
+    ) -> String? {
         if let held, isCaller(held, agent) { return nil }
-        if let epic = index.item(number)?.epic.flatMap({ index.item($0) }), let lead = epic.session,
-            isCaller(TrackerHeld(id: lead, process: epic.sessionProcess), agent)
-        {
-            return nil
+        let names = TrackerSessionNames(project: index.project, choice: choice)
+        guard !worksOnMore(agent, than: item, in: index), !names.fits(agent.title, item) else { return nil }
+        return Self.renameWords(from: agent.title, to: names.name(of: item))
+    }
+
+    /// `offer_rename` of `set_fields` (task 496): the field that names the
+    /// sessions of [after] was empty till this edit ([before]), so the name
+    /// the take offered is not the task's any more. Asked of the holder
+    /// alone, once a task; a session whose name says the ticket already is
+    /// told to offer none.
+    private func fillOffer(
+        before: TrackerItem, after: TrackerItem, by agent: TrackerAgent, index: TrackerIndex,
+        choice: TrackerWorkflowChoice
+    ) -> String? {
+        let names = TrackerSessionNames(project: index.project, choice: choice)
+        guard !names.isByField(before), names.isByField(after), let holder = after.session,
+            isCaller(TrackerHeld(id: holder, process: after.sessionProcess), agent),
+            !worksOnMore(agent, than: after, in: index)
+        else { return nil }
+        if names.fits(agent.title, after) {
+            return "This session's name, \"\(agent.title)\", says the task already. If an answer before asked you to "
+                + "offer the owner a /rename of this task, do not: pass set_summary without it, again if it "
+                + "has gone already."
         }
-        let name = "\((index.project as NSString).lastPathComponent)#\(number)"
-        guard !Self.names(agent.title, name) else { return nil }
-        return "This session is called \"\(agent.title)\", which does not say what it works on. In the set_summary "
+        guard trackerState.namesOffered.insert("\(index.project) \(after.number) \(holder)").inserted else { return nil }
+        return Self.renameWords(from: agent.title, to: names.name(of: after))
+            + " It takes the place of any /rename an answer before asked you to offer for this task: one alone "
+            + "stands in the list."
+    }
+
+    /// Whether [agent] works on more than [item], so that [item]'s name would
+    /// say too little of it and it keeps its own: for a task, it holds any
+    /// other item; for an epic or a release, it leads another. «сессия:
+    /// у которой много задач в работе и даже эпик, предложила переименовать
+    /// сессию по последней задаче. мне не нравится» (the owner, 2026-12-25).
+    private func worksOnMore(_ agent: TrackerAgent, than item: TrackerItem, in index: TrackerIndex) -> Bool {
+        index.items.contains { other in
+            guard other.number != item.number, item.kind == .task || other.isEpic || other.isRelease,
+                let holder = other.session
+            else { return false }
+            return isCaller(TrackerHeld(id: holder, process: other.sessionProcess), agent)
+        }
+    }
+
+    private static func renameWords(from title: String, to name: String) -> String {
+        "This session is called \"\(title)\", which does not say what it works on. In the set_summary "
             + "that ends this turn pass the suggestion \"/rename \(name)\", exactly so, last in the list after "
             + "the others (words the owner gathers after a command go into it), and say "
             + "in your answer in a few words that a click on it renames the session. Offer it this once: with no "
             + "click the name stays, and you do not remind the owner."
-    }
-
-    /// Whether a session called [title] is named [name], with more words
-    /// after it or none: `saqlume#49 design` is `saqlume#49`, and
-    /// `saqlume#493` is not.
-    nonisolated static func names(_ title: String, _ name: String) -> Bool {
-        guard title.hasPrefix(name) else { return false }
-        return title.dropFirst(name.count).first.map { !$0.isNumber } ?? true
     }
 
     /// `set_release`: its lead names the release (`title`, the version) or,
@@ -841,10 +872,13 @@ extension LiveHelperDaemon {
         try Self.check(.task(number), in: place.index)
         let held = try await heldElsewhere(number, by: agent, place: place)
         let choice = trackerWorkflow(project: place.index.project)
+        // The task as this very write found it: an edit between the read
+        // above and the write is another's.
+        var before: TrackerItem?
         let written = try await agentWrite(
             .setFields(
                 number: number, values: fields, expected: expected, by: agent, expecting: held, workflow: choice),
-            number: number, place: place, by: agent
+            number: number, place: place, by: agent, standing: { found, _ in before = found.item(number) }
         )
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
@@ -853,6 +887,11 @@ extension LiveHelperDaemon {
             "fields": .object([:]),
         ]
         payload.merge(Self.sessionFields(written.doc.fields, type: written.doc.taskType, in: choice)) { $1 }
+        if let before,
+            let offer = fillOffer(before: before, after: written.item, by: agent, index: written.index, choice: choice)
+        {
+            payload["offer_rename"] = .string(offer)
+        }
         return HelperRouteResponse(type: "tracker_fields_set", payload: payload)
     }
 

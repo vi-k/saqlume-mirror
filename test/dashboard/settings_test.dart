@@ -9,6 +9,7 @@ import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/claude_theme.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/mcp/claude_mcp_registration.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/model/settings.dart';
@@ -58,6 +59,7 @@ void main() {
     Size size = const Size(1400, 1400),
     LaunchController? launches,
     ClaudeThemeShelf? claudeThemes,
+    ClaudeMcpRegistration? claudeMcp,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -70,6 +72,7 @@ void main() {
       clock: () => DateTime.parse(fixedCapturedAt),
       ticker: noTicker,
       claudeThemes: claudeThemes,
+      claudeMcp: claudeMcp,
     );
     addTearDown(controller.dispose);
     await tester.pumpWidget(
@@ -1838,6 +1841,55 @@ void main() {
     });
   });
 
+  /// Task 471: with no `claude` to ask, the server stays in Claude Code's
+  /// list, and the owner is told the command that takes it out.
+  testWidgets('on the Mac a server left in Claude Code is said with its '
+      'command', (tester) async {
+    helper.reply('describe_hooks', {
+      'hooks': [
+        {
+          'vendor': 'claude',
+          'state': 'ready',
+          'config_path': '/Users/owner/.claude/settings.json',
+          'mcp': 'installed',
+        },
+      ],
+    });
+    helper.reply('prepare_uninstall', {
+      'integrations': ['claude_hook'],
+      'data_directory_basename': 'saqlume',
+      'service_management_owned_by_ui': true,
+    });
+    helper.reply('remove_integrations', <String, Object?>{});
+    await openSettings(
+      tester,
+      claudeMcp: ClaudeMcpRegistration(
+        claude: () async => null,
+        serverPath: '/srv/saqlume-mcp',
+        environment: const {},
+        home: '/Users/owner',
+      ),
+    );
+
+    await reveal(tester, find.text('Remove saqlume from this Mac'));
+    await tester.tap(find.text('Remove saqlume from this Mac'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    await helper.breakConnection();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+
+    expect(host.calls.map((call) => call.method), contains('unregisterHelper'));
+    expect(
+      find.text(
+        'Claude Code still lists the saqlume MCP server. Remove it with: '
+        'claude mcp remove --scope user saqlume',
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('removes integrations, stops the helper, then takes the data', (
     tester,
   ) async {
@@ -1861,8 +1913,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('· the Codex hook and MCP server'), findsOneWidget);
-    // Claude's server stays on the Mac: the dialog does not promise it.
-    expect(find.text('· the Claude hook'), findsOneWidget);
+    expect(find.text('· the Claude hook and MCP server'), findsOneWidget);
     expect(find.text('· the Antigravity hook'), findsOneWidget);
     expect(find.textContaining('autostart'), findsNothing);
     expect(

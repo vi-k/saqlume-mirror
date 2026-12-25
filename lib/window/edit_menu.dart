@@ -10,6 +10,47 @@ class MenuPasteIntent extends Intent {
   const MenuPasteIntent();
 }
 
+/// «Edit → Copy» where something other than the focus's own words may be
+/// chosen: a table's cells, a page, a console's summary. Answers whether it
+/// copied, and asks on up as Command-C itself goes up from the focus. Not
+/// [CopySelectionTextIntent]: a field under one of these would hand it its
+/// own copy, a text field's actions being overridable.
+class MenuCopyIntent extends Intent {
+  const MenuCopyIntent();
+}
+
+/// «Edit → Select All» of a page that takes Command-A by itself, as
+/// [MenuCopyIntent].
+class MenuSelectAllIntent extends Intent {
+  const MenuSelectAllIntent();
+}
+
+/// Asks [intent] of each [Actions] over [at], the nearest first, until one
+/// answers true.
+bool _answeredOver(BuildContext at, Intent intent) {
+  var answered = false;
+  at.visitAncestorElements((element) {
+    if (element.widget case Actions(:final actions)) {
+      final action = actions[intent.runtimeType];
+      answered =
+          action != null &&
+          Actions.of(element).invokeAction(action, intent, element) == true;
+    }
+    return !answered;
+  });
+  return answered;
+}
+
+/// Whether [action] copies what a text field that has the focus has chosen:
+/// its Command-C is its own before it goes up, and the page's words chosen
+/// round it stay (the review of task 488).
+bool _copiesOwn(BuildContext at, String action) =>
+    action == 'copy' &&
+    switch (at.findAncestorStateOfType<EditableTextState>()) {
+      final field? => !field.textEditingValue.selection.isCollapsed,
+      null => false,
+    };
+
 /// The items of «Edit», by the names the host sends them under.
 enum EditCommand {
   undo,
@@ -34,6 +75,14 @@ enum EditCommand {
 bool editFromMenu(String action, {BuildContext? context}) {
   final at = context ?? primaryFocus?.context;
   if (at == null) return false;
+  final over = switch (action) {
+    'copy' => const MenuCopyIntent(),
+    'selectAll' => const MenuSelectAllIntent(),
+    _ => null,
+  };
+  if (over != null && !_copiesOwn(at, action) && _answeredOver(at, over)) {
+    return true;
+  }
   const cause = SelectionChangedCause.keyboard;
   final Intent? intent = switch (action) {
     'undo' => const UndoTextIntent(cause),

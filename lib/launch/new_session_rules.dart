@@ -220,15 +220,20 @@ LaunchLogin? preselectedLogin(
   return null;
 }
 
-/// The name a new session in [folder] starts with: the folder's last part
-/// (`/` for the root), or with `-2`, `-3`, … after it, the first of them no
+/// The name a new session in [folder] starts with: [base], the project's own
+/// name for its sessions (task 496), else the folder's last part (`/` for the
+/// root), or with `-2`, `-3`, … after it, the first of them no
 /// name of [taken] is, letter for letter.
-String defaultSessionName(String folder, Iterable<String> taken) {
-  final base = _lastPart(folder);
+String defaultSessionName(
+  String folder,
+  Iterable<String> taken, {
+  String? base,
+}) {
+  final first = base ?? _lastPart(folder);
   final names = taken.toSet();
-  if (!names.contains(base)) return base;
+  if (!names.contains(first)) return first;
   for (var number = 2; ; number++) {
-    final name = '$base-$number';
+    final name = '$first-$number';
     if (!names.contains(name)) return name;
   }
 }
@@ -312,7 +317,9 @@ List<({String path, String title})> recentFolderTitles(
 /// The name of a session started on the task or epic [number] of the
 /// project in [folder]: the project's folder and the number, as `saqlume#12`.
 /// «сессиям, работающим над задачей и эпиком давай название
-/// имя_проекта#n» (the owner, 2026-11-29); the item's title before.
+/// имя_проекта#n» (the owner, 2026-11-29); the item's title before. The
+/// helper names it since task 496 (`TrackerItem.sessionName`): this is for
+/// one from before.
 String trackerSessionName(String folder, int number) =>
     '${_lastPart(folder)}#$number';
 

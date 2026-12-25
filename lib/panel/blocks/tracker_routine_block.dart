@@ -446,6 +446,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
                                   state == RoutineRowState.paused ||
                                   state == RoutineRowState.standing ||
                                   state == RoutineRowState.awaitingAway,
+                              onPlate: true,
                             ),
                           ),
                         // The row's alarm clock stands in the column before the

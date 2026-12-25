@@ -189,7 +189,11 @@ double trackerContrast(Color one, Color other) {
 /// [trackerPillInk], whatever the state. The tint was lost on a plate of
 /// the same lightness: «плашки "В работе" и "Ждёт тебя" плохо видно» (the
 /// owner, 2026-12-09 22:03); of the four ways the sixth mock drew, the
-/// owner took the solid one, «#237 А, проект принимаю» (22:25).
+/// owner took the solid one, «#237 А, проект принимаю» (22:25). The rows of
+/// the panel and their cards draw it so too, whatever they stand on:
+/// «сделать плашки "В РАБОТЕ" и другие таким же, как во вкладке задачи»
+/// (the owner's task 499); a periodic task's pill and that of what waits
+/// for a decision too, in the panel and in the tab.
 class TrackerPill extends StatelessWidget {
   const TrackerPill({
     super.key,
@@ -267,8 +271,8 @@ class TrackerPill extends StatelessWidget {
   /// The name of the stage the item stands at; none, the words alone.
   final String? stage;
 
-  /// Whether it stands on a coloured plate, not on the panel's ground:
-  /// solid then ([TrackerPill]).
+  /// Whether it is solid, as on a coloured plate, in a row of the panel
+  /// and on its card ([TrackerPill]); a tint of its colour without it.
   final bool onPlate;
 
   /// Whether it stands where a task's stage now stands on its plate in a
@@ -392,6 +396,7 @@ class TrackerOffersPill extends StatelessWidget {
     final pill = TrackerPill(
       words: AppLocalizations.of(context)!.trackerOffersPill(count),
       colour: markCalling(Theme.of(context).brightness),
+      onPlate: true,
     );
     final pressed = onPressed;
     if (pressed == null) return pill;

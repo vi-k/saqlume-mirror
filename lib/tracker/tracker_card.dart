@@ -386,6 +386,7 @@ class TrackerTaskCard extends StatelessWidget {
                       workflow,
                       heardLive: heardLive,
                     ),
+                    onPlate: true,
                     tint: tint,
                     key: const ValueKey('tracker-card-pill'),
                   ),
@@ -710,6 +711,7 @@ class TrackerEpicCard extends StatelessWidget {
                 stage: state == TrackerEpicState.closed
                     ? null
                     : trackerStageName(epic, workflow),
+                onPlate: true,
                 tint: tint,
                 key: const ValueKey('tracker-card-pill'),
               ),
@@ -922,6 +924,7 @@ class TrackerReleaseCard extends StatelessWidget {
                 stage: release.closed != null
                     ? null
                     : trackerStageName(release, workflow),
+                onPlate: true,
                 tint: tint,
                 key: const ValueKey('tracker-card-pill'),
               ),

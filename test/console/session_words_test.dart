@@ -1354,6 +1354,45 @@ void main() {
       expect(selection.text, isEmpty);
     });
 
+    /// Task 488: the new field is made before the old one goes.
+    testWidgets('goes with the field another took the place of', (
+      tester,
+    ) async {
+      final said = session(
+        project,
+        summary: SessionSummary(overall: 'чиню панель', at: now),
+      );
+      Widget field(String key) => MaterialApp(
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Material(
+          child: KeyedSubtree(
+            key: ValueKey(key),
+            child: SessionWordsField(
+              session: said,
+              links: links,
+              selection: selection,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(field('one'));
+      await tester.pump();
+      final line = tester.getRect(
+        find.byKey(const ValueKey('session-words-overall')),
+      );
+      await drag(
+        tester,
+        line.centerLeft + const Offset(1, 0),
+        line.centerRight - const Offset(1, 0),
+      );
+      expect(selection.text, 'чиню панель');
+
+      await tester.pumpWidget(field('two'));
+      await tester.pump();
+      expect(selection.text, isEmpty);
+    });
+
     /// A task taken, renamed or let go changes the field's words: the words
     /// chosen go with the selection, and Command-C in the console copies
     /// none it cannot see (the owner's task 80, 2026-12-04).
@@ -4797,6 +4836,124 @@ void main() {
       await look(HeldView.compact);
       await tester.pump();
       expect(selection.text, isEmpty);
+    });
+
+    // Task 500: «в задачах в режиме компактно можно обрезать название, чтобы
+    // всё было одной строкой» (the owner, 2026-12-25).
+    group('in the compact view a task takes one line', () {
+      const long =
+          'the run of the queue stays behind the row before when the '
+          'conversation goes to another window or leaves the one it was in';
+      final manyStages = [
+        for (var index = 0; index < 30; index++)
+          TrackerStageMark(id: index == 9 ? 'build' : 's$index', name: 'Build'),
+      ];
+
+      bool cut(WidgetTester tester, String of) => tester
+          .renderObject<RenderParagraph>(
+            find.descendant(of: key(of), matching: find.byType(RichText)),
+          )
+          .didExceedMaxLines;
+
+      for (final width in [480.0, 800.0]) {
+        testWidgets('whatever its title, its state and its cycle, at $width', (
+          tester,
+        ) async {
+          await show(
+            tester,
+            _Held([
+              held(80, 'short'),
+              held(81, long),
+              held(82, long, state: 'WAITS FOR YOU', calling: true),
+              held(83, long, stage: null),
+              held(84, long, of: longCycle),
+              held(85, long, of: manyStages),
+              held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
+              held(86, long, within: 207),
+            ]),
+            view: HeldView.compact,
+            width: width,
+          );
+          expect(tester.takeException(), isNull);
+          final one = tester.getSize(key('held-80-plate')).height;
+          for (final n in [81, 82, 83, 84, 85, 86]) {
+            final plate = tester.getRect(key('held-$n-plate'));
+            // The state's pill, two points down, adds less than a point.
+            expect(plate.height, closeTo(one, 1), reason: '#$n');
+            expect(cut(tester, 'held-$n'), isTrue, reason: '#$n');
+            // The number is whole and in its plate; so is the state.
+            expect(cut(tester, 'held-$n-number'), isFalse, reason: '#$n');
+            if (n != 83) {
+              final cells = tester.getRect(key('held-$n-cell-build'));
+              expect(
+                cells.left,
+                greaterThan(tester.getRect(key('held-$n-number')).right),
+                reason: '#$n',
+              );
+              expect(
+                cells.center.dy,
+                inInclusiveRange(plate.top, plate.bottom),
+              );
+            }
+          }
+          final state = tester.getRect(key('held-82-state'));
+          expect(
+            state.right,
+            lessThan(tester.getRect(key('held-82-plate')).right),
+          );
+          expect(
+            state.left,
+            greaterThan(tester.getRect(key('held-82-cells')).right),
+          );
+        });
+      }
+
+      testWidgets('a short title is whole, a long name of the stage taking '
+          'the room it leaves', (tester) async {
+        await show(
+          tester,
+          _Held([
+            held(80, 'short', of: longCycle),
+            held(81, long, of: longCycle),
+          ]),
+          view: HeldView.compact,
+          width: 800,
+        );
+        expect(cut(tester, 'held-80'), isFalse);
+        expect(
+          tester.getSize(key('held-80-cells')).width,
+          greaterThan(tester.getSize(key('held-81-cells')).width),
+        );
+        // A long title keeps its share of the line beside a long stage.
+        final plate = tester.getRect(key('held-81-plate'));
+        expect(
+          tester.getRect(key('held-81')).right - plate.left,
+          greaterThan(plate.width * 0.3),
+        );
+      });
+
+      testWidgets('what is cut is whole in a tooltip, what is whole has none', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          _Held([held(80, 'short'), held(81, long, of: longCycle)]),
+          view: HeldView.compact,
+          width: 480,
+        );
+        Finder tip(String of) =>
+            find.ancestor(of: key(of), matching: find.byType(Tooltip));
+        expect(tip('held-80'), findsNothing);
+        expect(tip('held-80-cell-now'), findsNothing);
+        expect(tester.widget<Tooltip>(tip('held-81')).message, '#81 $long');
+        expect(
+          tester.widget<Tooltip>(tip('held-81-cell-now')).message,
+          startsWith('Согласование с заказчиком и всей командой выпуска'),
+        );
+        // A press on the title cut opens the task still.
+        await tester.tap(key('held-81'));
+        expect(opened, ['#81']);
+      });
     });
 
     // Task 237, new case 22: the narrowest centre, every view, both themes,

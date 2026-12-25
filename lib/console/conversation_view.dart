@@ -1493,6 +1493,28 @@ class _ConversationViewState extends State<ConversationView> {
     _overAsk.value = _askAt(global);
   }
 
+  /// Whether what is under the still pointer is read again after this frame
+  /// ([_readUnderAgain]).
+  var _underAsked = false;
+
+  /// Reads again what a still pointer stands over, once the frame has laid
+  /// the page out: scrolled, or its ways spent, it had kept the hand till
+  /// the pointer moved (task 489). Not under a press, whose drag scrolls.
+  void _readUnderAgain() {
+    if (_underAsked || _hovered == null) return;
+    _underAsked = true;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        _underAsked = false;
+        if (!mounted || _wayPressed) return;
+        if (_hovered case final over?) _overWayAt(over.global, over.local);
+      })
+      ..ensureVisualUpdate();
+  }
+
+  /// Whether a press on the page has not let go yet.
+  var _wayPressed = false;
+
   void _leftWays() {
     _hovered = null;
     _overWay.value = null;
@@ -1621,6 +1643,7 @@ class _ConversationViewState extends State<ConversationView> {
     // A press says where the pointer is as a hover does: one that came
     // with no move before it is lit or put out here.
     _overWayAt(event.position, event.localPosition);
+    _wayPressed = true;
     final keys = HardwareKeyboard.instance;
     final plain =
         event.kind == PointerDeviceKind.mouse &&
@@ -1639,13 +1662,19 @@ class _ConversationViewState extends State<ConversationView> {
     if (from != null && _farFrom(from, event.position)) _wayFrom = null;
   }
 
+  void _wayLetGo() {
+    _wayFrom = null;
+    _wayPressed = false;
+    _readUnderAgain();
+  }
+
   /// A click on a way to go on hands it to the session's console, as the
   /// field under it does: sent, or put into its prompt with Command held
   /// or when the session marked it one to finish. A spent way takes only
   /// the click with Command, into the prompt.
   void _wayUp(PointerUpEvent event) {
     final from = _wayFrom;
-    _wayFrom = null;
+    _wayLetGo();
     if (from == null || _farFrom(from, event.position)) return;
     if (_answerAt(from) case final answer?) {
       _answer(answer.option);
@@ -1674,7 +1703,13 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// [grid], whose ways to go on are pressed as the field under the
   /// console's are, lit up under the pointer.
-  Widget _waysPressed(Widget grid) => MouseRegion(
+  Widget _waysPressed(Widget grid) {
+    // Built again, the page or the session is another.
+    _readUnderAgain();
+    return _waysUnder(grid);
+  }
+
+  Widget _waysUnder(Widget grid) => MouseRegion(
     // Entered too when the page comes under a pointer standing still, a
     // session's page taking another's place.
     onEnter: (event) => _overWayAt(event.position, event.localPosition),
@@ -1684,7 +1719,7 @@ class _ConversationViewState extends State<ConversationView> {
       onPointerDown: _wayDown,
       onPointerMove: _wayMove,
       onPointerUp: _wayUp,
-      onPointerCancel: (_) => _wayFrom = null,
+      onPointerCancel: (_) => _wayLetGo(),
       child: Stack(
         children: [
           grid,
@@ -1841,6 +1876,7 @@ class _ConversationViewState extends State<ConversationView> {
     widget.trackerTasks?.addListener(_tasksChanged);
     _moved.addListener(_askLit);
     _moved.addListener(_askTabs);
+    _moved.addListener(_readUnderAgain);
     _finding.addListener(_askTabs);
     _askTabs();
     _read();

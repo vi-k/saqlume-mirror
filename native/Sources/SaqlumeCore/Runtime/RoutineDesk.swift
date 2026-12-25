@@ -1453,18 +1453,16 @@ struct RoutineLaunch: Equatable, Sendable {
     let model: String?
     let prompt: String
 
-    /// The name the window gives the session. The same word as
-    /// `RoutineLaunchOrder.name` of the window.
-    var sessionName: String { Self.sessionName(project: project, run: run) }
-
-    /// The name of run [run]'s session by the base of its id (task 426):
-    /// `<project>@<key>·<count>` for a key, `<project>#<N>·<count>` for the
-    /// number of a run begun before the move apart.
-    static func sessionName(project: String, run: String) -> String {
-        let folder = project.split(separator: "/").last.map(String.init) ?? project
+    /// The end of the name of run [run]'s session, by the base of its id
+    /// (task 426): `@<key>·<count>` for a key, `#<N>·<count>` for the number
+    /// of a run begun before the move apart. What stands before it is the
+    /// project's (`TrackerSessionNames.run`), and may change while the run
+    /// goes (task 496): the session is told by this alone, for the count of
+    /// a task only grows.
+    static func sessionTail(run: String) -> String {
         let count = run.lastIndex(of: "-").map { String(run[run.index(after: $0)...]) } ?? run
         let base = RoutineFormat.runBase(run) ?? run
-        return Int(base) != nil ? "\(folder)#\(base)·\(count)" : "\(folder)@\(base)·\(count)"
+        return Int(base) != nil ? "#\(base)·\(count)" : "@\(base)·\(count)"
     }
 }
 

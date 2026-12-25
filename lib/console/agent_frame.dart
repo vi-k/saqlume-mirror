@@ -15,6 +15,7 @@ import '../markdown/md_glyphs.dart' show MdFrameInks;
 import '../panel/blocks/agents_block.dart' show callingWords;
 import '../panel/blocks/section_colours.dart' show SectionPaint;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
+import '../window/edit_menu.dart' show MenuCopyIntent;
 import 'bottom_memory.dart';
 import 'bottom_terminal.dart';
 import 'chosen_ways.dart';
@@ -403,6 +404,17 @@ final class _AgentFrameState extends State<AgentFrame> {
       }
     }
     return _bottomKeys!.onKeyEvent(node, event);
+  }
+
+  /// Copies what is chosen in the shell, as xterm2 does on Command-C: the
+  /// page and the summary over it keep their choice beside it, and «Edit →
+  /// Copy» went up to theirs (the review of task 488). False with nothing
+  /// chosen there.
+  bool _copyBottomChosen(BottomTerminal bottom) {
+    final keys = _bottomFocus.context;
+    if (keys == null || bottom.controller.selection == null) return false;
+    Actions.invoke(keys, CopySelectionTextIntent.copy);
+    return true;
   }
 
   bool _isOpen() => switch (widget.job) {
@@ -1236,35 +1248,44 @@ final class _AgentFrameState extends State<AgentFrame> {
         child: ConsoleFileMenu(
           links: widget.links,
           controller: _fileMenu,
-          child: TerminalView(
-            key: const Key('bottom-terminal'),
-            bottom.terminal,
-            controller: bottom.controller,
-            theme: theme,
-            textStyle: ConsoleFont.of(context),
-            focusNode: _bottomFocus,
-            hardwareKeyboardOnly: false,
-            onKeyEvent: _bottomKey,
-            onHyperlinkTap: (uri) =>
-                unawaited(widget.links.open(uri, folder: bottom.folder)),
-            onTapUp: (details, cell) => openPlainLink(
-              widget.links,
+          child: Actions(
+            actions: {
+              MenuCopyIntent: CallbackAction<MenuCopyIntent>(
+                onInvoke: (_) =>
+                    (_bottomKeys?.copyFromMenu() ?? false) ||
+                    _copyBottomChosen(bottom),
+              ),
+            },
+            child: TerminalView(
+              key: const Key('bottom-terminal'),
               bottom.terminal,
-              cell,
-              folder: bottom.folder,
-              menu: _fileMenu,
-              position: details.globalPosition,
-            ),
-            onContextPress: (cell, position) => _fileMenu.offer(
-              consoleLinkTextAt(
+              controller: bottom.controller,
+              theme: theme,
+              textStyle: ConsoleFont.of(context),
+              focusNode: _bottomFocus,
+              hardwareKeyboardOnly: false,
+              onKeyEvent: _bottomKey,
+              onHyperlinkTap: (uri) =>
+                  unawaited(widget.links.open(uri, folder: bottom.folder)),
+              onTapUp: (details, cell) => openPlainLink(
                 widget.links,
                 bottom.terminal,
                 cell,
                 folder: bottom.folder,
+                menu: _fileMenu,
+                position: details.globalPosition,
               ),
-              position,
-              folder: bottom.folder,
-              above: consoleTextAbove(bottom.terminal, cell),
+              onContextPress: (cell, position) => _fileMenu.offer(
+                consoleLinkTextAt(
+                  widget.links,
+                  bottom.terminal,
+                  cell,
+                  folder: bottom.folder,
+                ),
+                position,
+                folder: bottom.folder,
+                above: consoleTextAbove(bottom.terminal, cell),
+              ),
             ),
           ),
         ),

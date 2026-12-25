@@ -13,6 +13,7 @@ import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerNumber, trackerTabPath;
+import 'package:saqlume/tracker/tracker_pill.dart' show TrackerPill;
 import 'package:saqlume/window/window_controller.dart';
 
 import '../support/fake_helper.dart';
@@ -287,6 +288,11 @@ void main() {
     final older = tester.getTopLeft(key('tracker-archived-release-2')).dy;
     expect(open, lessThan(newer));
     expect(newer, lessThan(older));
+    // Solid, as in the tab of a release (task 499).
+    expect(
+      tester.widget<TrackerPill>(key('tracker-release-pill-3')).onPlate,
+      isTrue,
+    );
     // The head counts the open ones.
     expect(head(tester).title, words.trackerReleasesBlock(1));
     await tester.tap(key('tracker-releases-all'));

@@ -157,6 +157,16 @@ void main() {
       );
       expect(window.launches.last.name, 'mail#7·3');
 
+      // The project names its sessions itself (task 496).
+      expect(
+        await helper.callTheWindow('routine_launch', {
+          ...launch,
+          'name': 'm@check-mail·3',
+        }),
+        {},
+      );
+      expect(window.launches.last.name, 'm@check-mail·3');
+
       window.refusal = 'folder_not_trusted';
       expect(await helper.callTheWindow('routine_launch', launch), {
         'refused': 'folder_not_trusted',

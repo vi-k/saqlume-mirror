@@ -17,6 +17,7 @@ import '../core/platform/platform_keys.dart';
 import '../highlight/tla_symbols.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
+import '../window/edit_menu.dart' show MenuCopyIntent, MenuSelectAllIntent;
 import 'md_copy.dart';
 import 'md_diff.dart';
 import 'md_doc.dart';
@@ -665,6 +666,14 @@ final class MdGridChosen extends ChangeNotifier {
   /// nothing chosen: the keys go their own way then — «если нет выделения
   /// в беседе, то передавать Cmd+C в консоль» (the owner, 2026-11-27).
   KeyEventResult? copyOn(KeyEvent event) => _view?._copyOn(event);
+
+  /// «Edit → Copy» while something is chosen: what Command-C takes. False
+  /// with nothing chosen.
+  bool copy() {
+    if (!isChosen) return false;
+    _view!._copy(markdown: false);
+    return true;
+  }
 
   /// Escape while a menu stands open over the view, the keys elsewhere:
   /// the menu closes, choosing none, and the key goes no further, its
@@ -2913,8 +2922,22 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       },
     },
     child: Actions(
-      // «Edit → Find» in the menu bar: what ⌘F, ⌘G and ⇧⌘G do here.
+      // «Edit» in the menu bar: what ⌘C, ⌘A, ⌘F, ⌘G and ⇧⌘G do here.
       actions: {
+        if (widget.chosen == null) ...{
+          MenuCopyIntent: CallbackAction<MenuCopyIntent>(
+            onInvoke: (_) {
+              if (_chosen) _copy(markdown: false);
+              return _chosen;
+            },
+          ),
+          MenuSelectAllIntent: CallbackAction<MenuSelectAllIntent>(
+            onInvoke: (_) {
+              _selectAll();
+              return true;
+            },
+          ),
+        },
         if (widget.findable) ...{
           MenuFindIntent: CallbackAction<MenuFindIntent>(
             onInvoke: (_) => _openFind(),
@@ -3330,7 +3353,7 @@ class RenderMdGrid extends RenderBox
   }) : _fling = fling ?? MdFling(),
        _hold = place,
        _holdLines = place == null ? 0 : placeLines,
-       _holdPlaced = place != null && placeLines == 0;
+       _holdTop = place != null && placeLines == 0;
 
   /// The space left and right of the text.
   static const inset = 8.0;
@@ -3409,17 +3432,18 @@ class RenderMdGrid extends RenderBox
   /// kept so ([keepTopWhole]).
   double _holdPart = 0;
 
-  /// Whether [_hold] is the place the grid was made with, given without
-  /// [_holdLines]: a place at the text's start then is the top, its
-  /// [startLines] in sight. A conversation keeps its place so, and one
-  /// left at the top came back with its blank line over the top.
-  bool _holdPlaced;
+  /// Whether a [_hold] at the text's start is the top: what the text draws
+  /// over its first words, [startLines] or a table's frame, is in sight. So
+  /// when the view stood at its top, and when [_hold] is the place the grid
+  /// was made with, given without [_holdLines]: a conversation left at the
+  /// top came back with its blank line over the top.
+  bool _holdTop;
 
   /// Keeps what is at the top for the next layout, unless something is
   /// kept already.
   void _keepTop() {
     if (_hold != null) return;
-    _holdPlaced = false;
+    _holdTop = _offset.hasPixels && viewTop <= 0;
     _holdLines = topLines;
     _hold = topSource;
   }
@@ -4253,13 +4277,12 @@ class RenderMdGrid extends RenderBox
     if (hold != null && layout.doc.text.isNotEmpty && _offset.hasPixels) {
       _hold = null;
       final nodes = layout.doc.nodes;
-      final atStart =
-          _holdPlaced && nodes.isNotEmpty && hold <= nodes.first.start;
+      final atStart = _holdTop && nodes.isNotEmpty && hold <= nodes.first.start;
       final line = atStart
           ? 0
           : math.max(0, layout.lineNear(hold) + _holdLines);
       _holdLines = 0;
-      _holdPlaced = false;
+      _holdTop = false;
       final target = math.min(line * cellSize.height + _holdPart, most);
       _holdPart = 0;
       _offset.correctBy(target - _offset.pixels);

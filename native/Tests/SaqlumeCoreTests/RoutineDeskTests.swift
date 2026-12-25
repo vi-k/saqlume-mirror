@@ -912,7 +912,7 @@ final class RoutineDeskTests: XCTestCase {
             turnFailure: "authentication_failed")
         let desk = try await makeTask(handedRun(startedAgo: 30))
         var facts = RoutineTickFacts(windowOpen: true)
-        facts.started = { $0.sessionName.hasSuffix("@mail·1") && $0.agent == "claude" ? session : nil }
+        facts.started = { RoutineLaunch.sessionTail(run: $0.run) == "@mail·1" && $0.agent == "claude" ? session : nil }
         await desk.tick(facts)
         XCTAssertEqual(runs().map(\.why), ["login failed"])
         XCTAssertEqual(runs().map(\.session), ["claude abc"])
@@ -1156,13 +1156,8 @@ final class RoutineDeskTests: XCTestCase {
             project: "/Users/owner/work/mail", routineKey: .of("check"), run: "7-3", agent: "claude", login: nil,
             model: nil, prompt: "")
         // As `agent_desk_test.dart` has it of the window.
-        XCTAssertEqual(launch.sessionName, "mail#7·3")
-        XCTAssertEqual(
-            RoutineLaunch(
-                project: "/Users/owner/work/mail", routineKey: .of("check"), run: "check-3", agent: "claude",
-                login: nil, model: nil, prompt: ""
-            ).sessionName,
-            "mail@check·3")
+        XCTAssertEqual(RoutineLaunch.sessionTail(run: "7-3"), "#7·3")
+        XCTAssertEqual(RoutineLaunch.sessionTail(run: "check-3"), "@check·3")
         func row(
             _ id: String, _ name: String, vendor: AgentVendor = .claude, cwd: String = "~/work/mail",
             project: String? = nil, failure: String? = nil
@@ -1187,6 +1182,18 @@ final class RoutineDeskTests: XCTestCase {
             found([row("f", "mail#7·3", cwd: "~/work/mail/.claude/worktrees/x", project: "~/work/mail")])?.holder,
             "claude talk-f", "in a worktree of the project")
         XCTAssertNil(found([own, row("g", "mail#7·3")]), "two under one name: which is the run's nobody knows")
+        // The project took a short name while the run went (task 496): the
+        // end of the name tells the session, whatever stands before it.
+        XCTAssertEqual(found([row("h", "m#7·3")])?.holder, "claude talk-h")
+        XCTAssertNil(found([row("i", "#7·3")]), "a name of the end alone is nobody's")
+        XCTAssertNil(found([own, row("j", "m#7·3")]))
+        let keyed = RoutineLaunch(
+            project: "/Users/owner/work/mail", routineKey: .of("check"), run: "check-3", agent: "claude", login: nil,
+            model: nil, prompt: "")
+        let near = [row("k", "mail@check·31"), row("l", "mail@precheck·3"), row("m", "mail@check·3")]
+        XCTAssertEqual(
+            LiveHelperDaemon.startedSession(of: keyed, sessions: [], rows: near, home: "/Users/owner")?.holder,
+            "claude talk-m")
     }
 
     func testAFolderClaudeDoesNotTrustFailsTheRunAtOnce() async throws {

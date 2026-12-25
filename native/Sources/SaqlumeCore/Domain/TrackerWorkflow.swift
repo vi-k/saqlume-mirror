@@ -223,11 +223,15 @@ struct TrackerWorkflow: Equatable, Sendable {
     /// colour: green}`, task 424), nil without either: the feature's when
     /// this file is the feature's of its level. Its name is nil.
     let taskLook: TrackerTypeHeader?
+    /// How the file names the project's sessions (`# Sessions`, task 496),
+    /// nil without the heading. Only a project's own file is heeded
+    /// (`TrackerWorkflowSource`).
+    let sessions: TrackerSessionNaming?
 
     init(
         version: Int?, firstThing: String, cycles: [TrackerCycleKind: TrackerCycle],
         releases: TrackerReleases, warnings: [TrackerWorkflowIssue], offered: [TrackerTypeKey]? = nil,
-        taskLook: TrackerTypeHeader? = nil
+        taskLook: TrackerTypeHeader? = nil, sessions: TrackerSessionNaming? = nil
     ) {
         self.version = version
         self.firstThing = firstThing
@@ -236,6 +240,7 @@ struct TrackerWorkflow: Equatable, Sendable {
         self.warnings = warnings
         self.offered = offered
         self.taskLook = taskLook
+        self.sessions = sessions
     }
 
     static let maximumBytes = 65_536
@@ -287,7 +292,8 @@ extension TrackerWorkflow {
     func warning(_ more: [TrackerWorkflowIssue]) -> TrackerWorkflow {
         TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases,
-            warnings: TrackerWorkflowIssue.byLine(warnings + more), offered: offered, taskLook: taskLook)
+            warnings: TrackerWorkflowIssue.byLine(warnings + more), offered: offered, taskLook: taskLook,
+            sessions: sessions)
     }
 }
 
@@ -1296,6 +1302,7 @@ private struct Parser {
         var releases: TrackerReleases?
         var offered: [TrackerTypeKey]?
         var taskLook: TrackerTypeHeader?
+        var sessions: TrackerSessionNaming?
         var draft: Draft?
         var skipping = false
 
@@ -1333,6 +1340,15 @@ private struct Parser {
                     draft = nil
                 }
                 skipping = false
+                if TrackerSessionNaming.isHeading(heading) {
+                    skipping = true
+                    if sessions == nil {
+                        sessions = TrackerSessionNaming.read(heading, warn: { warn($0, $1) })
+                    } else {
+                        warn(heading.line, TrackerSessionNaming.describedTwice)
+                    }
+                    continue
+                }
                 guard let named = TrackerWorkflowReading.cycle(heading, warn: { warn($0, $1) })
                 else {
                     skipping = true
@@ -1418,6 +1434,6 @@ private struct Parser {
             TrackerWorkflow(
                 version: version, firstThing: firstThing, cycles: cycles,
                 releases: cycles[.release] == nil ? .none : (releases ?? .accumulate),
-                warnings: warnings, offered: offered, taskLook: taskLook))
+                warnings: warnings, offered: offered, taskLook: taskLook, sessions: sessions))
     }
 }

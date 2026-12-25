@@ -96,8 +96,10 @@ Map<String, Object?> _item(
   String? type,
   List<int>? waits,
   Map<String, String>? fields,
+  String? sessionName,
 }) => {
   'number': number,
+  'session_name': ?sessionName,
   'folder':
       folder ??
       (isEpic
@@ -2330,6 +2332,83 @@ void main() {
     expect(tester.widget<TrackerPill>(_key('tracker-pill-5')).dim, isTrue);
   });
 
+  // A tint of the state's colour sank into the section it stood on, while
+  // the task's tab drew the same pill solid (the owner's task 499).
+  for (final brightness in Brightness.values) {
+    testWidgets('every state of a row is solid, as in the tab of its task, '
+        'in the ${brightness.name} theme', (tester) async {
+      final seen = <String>{};
+      void solid() {
+        final pills = find.byWidgetPredicate(
+          (w) => w is TrackerPill && '${w.key}'.contains('pill-'),
+        );
+        for (final element in pills.evaluate()) {
+          final pill = element.widget as TrackerPill;
+          final box = tester.widget<Container>(
+            find.descendant(
+              of: find.byWidget(pill),
+              matching: find.byType(Container),
+            ),
+          );
+          final fill = (box.decoration! as BoxDecoration).color;
+          expect(fill, pill.colour, reason: pill.words);
+          expect(fill!.a, 1.0, reason: pill.words);
+          final said = tester.widget<Text>(
+            find.descendant(
+              of: find.byWidget(pill),
+              matching: find.byType(Text),
+            ),
+          );
+          expect(
+            said.style!.color,
+            trackerPillInk(Theme.of(element), fill),
+            reason: pill.words,
+          );
+          seen.add((pill.key! as ValueKey<String>).value);
+        }
+      }
+
+      rowsView = TrackerRowsView.working;
+      await pumpRows(
+        tester,
+        [
+          _item(1, isEpic: true, session: 'claude lead'),
+          _item(2, epic: 1, status: 'working', session: 'claude abc'),
+          _item(3, status: 'review', session: 'claude abc'),
+          _item(4),
+          _item(5, status: 'returned'),
+          _item(6, status: 'waiting', waits: const [4]),
+          {..._item(7), 'woke': '2026-12-01 10:00'},
+          _item(8, isEpic: true),
+          _item(9, epic: 8, status: 'deferred'),
+          _item(20, isRelease: true, next: true),
+        ],
+        sessions: fakeSessions(live: const {'claude abc', 'claude lead'}),
+        workflow: _releases(),
+        archive: _archive,
+        archived: [
+          _archived(10),
+          _archived(11, epic: 12),
+          _archived(12, kind: 'epic', type: null),
+        ],
+        brightness: brightness,
+      );
+      for (final view in TrackerRowsView.values) {
+        shownView.value = view;
+        await tester.pumpAndSettle();
+        solid();
+      }
+      expect(
+        seen,
+        containsAll([
+          for (final n in [2, 3, 4, 5, 6, 7, 9, 10]) 'tracker-pill-$n',
+          for (final n in [1, 8, 12]) 'tracker-epic-pill-$n',
+          'tracker-release-pill-20',
+        ]),
+      );
+    });
+  }
+
   // «ЖДЁТ #10» links #10 in the list, as in the card and the tab (the
   // codex review of task 135, finding 5).
   testWidgets("a waiting row's pill opens the task it waits on, and its "
@@ -3913,6 +3992,23 @@ void main() {
       expect(start.prompt, words.trackerDoTaskPrompt(5, 'Pay'));
       expect(start.mode, TrackerMode.auto);
       expect(start.kind, TrackerCycleKind.task);
+    });
+
+    testWidgets('a new session is called as the helper names the task '
+        '(task 496)', (tester) async {
+      final started = <NewSessionStart>[];
+      await pumpRows(
+        tester,
+        [_item(5, title: 'Pay', sessionName: 'TT-3386')],
+        sessions: fakeSessions(started: started),
+        onSend: _sendsAll,
+      );
+      await mouseOver(tester, find.text('Pay'));
+      await tester.tap(_key('tracker-play-5'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(words.trackerToNewSession));
+      await tester.pumpAndSettle();
+      expect((started.single as NewSessionForTracker).name, 'TT-3386');
     });
 
     testWidgets('«To a new session» of a task a session was launched for is '

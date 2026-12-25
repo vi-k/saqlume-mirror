@@ -498,7 +498,7 @@ final class MdFrame {
 }
 
 final _quote = RegExp(r'^ {0,3}((?:>[ \t]?)+)');
-final _item = RegExp(r'^( *)([-*+]|\d{1,9}[.)])( +|$)');
+final _item = RegExp(r'^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)');
 final _task = RegExp(r'\[([ xX])\][ \t]');
 final _reference = RegExp(
   r'''^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$''',
@@ -506,6 +506,11 @@ final _reference = RegExp(
 final _headingMarks = RegExp(r'^ {0,3}#{1,6}[ \t]*');
 final _commentOpen = RegExp(r'^[ \t]*<!--');
 final _closingHashes = RegExp(r'[ \t]+#+[ \t]*$|^#+[ \t]*$');
+
+/// A reference's label as its links and its definition are matched: in one
+/// case, a run of blanks as one.
+String mdReferenceLabel(String label) =>
+    label.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
 
 /// A paragraph being gathered.
 final class _Open {
@@ -601,6 +606,16 @@ final class _Reader {
       count++;
     }
     return count;
+  }
+
+  /// The column [text] stands at after its first [end] units: a tab goes to
+  /// the next fourth one, as in CommonMark.
+  static int _column(String text, int end) {
+    var column = 0;
+    for (var i = 0; i < end; i++) {
+      column += text.codeUnitAt(i) == 0x09 ? 4 - column % 4 : 1;
+    }
+    return column;
   }
 
   MdDoc read(List<MdFrame> frames, {bool? hidesComments}) {
@@ -736,7 +751,8 @@ final class _Reader {
   int _code(List<MdBlock> blocks, int b) {
     final first = (blocks[b] as MdLine).line;
     final fenceIndent = _leading(lines[first]);
-    while (lists.isNotEmpty && fenceIndent < lists.last) {
+    final fenceColumn = _column(lines[first], fenceIndent);
+    while (lists.isNotEmpty && fenceColumn < lists.last) {
       lists.removeLast();
     }
     final indent = lists.isEmpty ? 0 : lists.last;
@@ -810,17 +826,25 @@ final class _Reader {
       column = quote.end;
     }
     final rest = text.substring(column);
+    // The columns of [rest], counted from its own start.
+    final before = _column(text, column);
+    int columnAt(int end) => _column(text, column + end) - before;
     if (_item.matchAsPrefix(rest) case final item?) {
-      final marker = item[1]!.length;
+      final mark = item[1]!.length;
+      final marker = columnAt(mark);
       while (lists.isNotEmpty && lists.last > marker) {
         lists.removeLast();
       }
-      var content = item.end;
-      if (item[3]!.length > 4) content = marker + item[2]!.length + 1;
+      var words = item.end;
+      var content = columnAt(words);
+      final marked = mark + item[2]!.length;
+      if (content - columnAt(marked) > 4) {
+        words = marked + 1;
+        content = columnAt(marked) + 1;
+      }
       lists.add(content);
       bool? task;
-      var words = content;
-      if (_task.matchAsPrefix(rest, content) case final box?) {
+      if (_task.matchAsPrefix(rest, words) case final box?) {
         task = box[1] != ' ';
         words = box.end;
       }
@@ -833,7 +857,7 @@ final class _Reader {
         item: MdItemMark(
           item[2]!,
           column: marker,
-          start: at + column + marker,
+          start: at + column + mark,
           task: task,
         ),
       )..content.add((start: at + column + words, end: at + text.length));
@@ -858,12 +882,13 @@ final class _Reader {
         if (target.startsWith('<')) {
           target = target.substring(1, target.length - 1);
         }
-        references.putIfAbsent(definition[1]!.toLowerCase(), () => target);
+        references.putIfAbsent(mdReferenceLabel(definition[1]!), () => target);
         return;
       }
     }
     _close();
-    while (lists.isNotEmpty && leading < lists.last) {
+    final indented = columnAt(leading);
+    while (lists.isNotEmpty && indented < lists.last) {
       lists.removeLast();
     }
     open = _Open(

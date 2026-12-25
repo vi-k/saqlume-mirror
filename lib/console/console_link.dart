@@ -610,6 +610,160 @@ List<String> hardWrappedLinksAt(
   return found.toList()..sort((a, b) => b.length.compareTo(a.length));
 }
 
+/// The web address a Command-click at [index] of `lineAt(0)` names when the
+/// program that wrote it broke it over lines of its own, whole; null when
+/// it is on one line. [lineAt] answers the line so many below, above with a
+/// minus, padded to [width] columns; null at the end of the screen's text
+/// and for a line the terminal wrapped: its program breaks none itself.
+/// [onDisk] says whether a word names a file: such a word is itself.
+///
+/// Claude Code 2.1.358 breaks an address so in a block of code and in the
+/// owner's message, with no OSC 8 link over it (task 487). No disk tells a
+/// joined address from an address and the next line's word, so two things
+/// must hold: the line runs to the edge, at most a column short of it, and
+/// what is joined would not fit a line of its own — a program breaks no
+/// word that would. An address that fills its line exactly passes both, and
+/// its next line is then read for a word of a sentence ([_goesOn]).
+///
+/// Of an address inside another, as after `?url=`, the outer one is meant:
+/// the search goes on above the first it finds.
+String? brokenAddressAt(
+  String? Function(int offset) lineAt,
+  int index, {
+  required int width,
+  bool Function(String word)? onDisk,
+}) {
+  final here = lineAt(0);
+  if (here == null || index >= here.length || here[index] == ' ') return null;
+  String? found;
+  var word = _wordAround(here, index);
+  for (var first = 0; ; first--) {
+    final line = lineAt(first)!;
+    if (_webScheme.hasMatch(word.text)) {
+      found =
+          _joinedFrom(
+            lineAt,
+            first,
+            word,
+            index,
+            width: width,
+            onDisk: onDisk,
+          ) ??
+          found;
+    }
+    // The line above goes on in this one only from its first word.
+    if (!_addressPart.hasMatch(word.text) ||
+        line.substring(0, word.start).trim().isNotEmpty) {
+      return found;
+    }
+    final above = lineAt(first - 1);
+    final last = above == null ? null : _wordAtEdge(above);
+    if (last == null) return found;
+    word = last;
+  }
+}
+
+/// The address that starts in [word] of `lineAt(first)`, joined with the
+/// lines it goes on in down from there, when it goes on at all and the
+/// character at [index] of `lineAt(0)` is in it.
+String? _joinedFrom(
+  String? Function(int offset) lineAt,
+  int first,
+  ({int start, String text}) word,
+  int index, {
+  required int width,
+  required bool Function(String word)? onDisk,
+}) {
+  final scheme = _webScheme.firstMatch(word.text)!.start;
+  final text = StringBuffer(word.text.substring(scheme));
+  var at = first == 0 ? index - word.start - scheme : null;
+  if (at != null && at < 0) return null;
+  var line = lineAt(first)!;
+  var joined = false;
+  for (var y = first + 1; ; y++) {
+    if (_wordAtEdge(line)?.start != word.start) break;
+    final next = lineAt(y);
+    if (next == null || next.trim().isEmpty) break;
+    final indent = next.length - next.trimLeft().length;
+    word = _wordAround(next, indent);
+    final more = next.substring(indent + word.text.length).trim().isNotEmpty;
+    if (text.length + word.text.length < width - indent ||
+        !_goesOn('$text', word.text, more: more, joined: joined) ||
+        (onDisk?.call(word.text) ?? false)) {
+      break;
+    }
+    if (y == 0) {
+      at = index < indent + word.text.length
+          ? text.length + index - indent
+          : null;
+    }
+    text.write(word.text);
+    joined = true;
+    line = next;
+  }
+  if (!joined || at == null) return null;
+  final link = implicitLinkAt(text.toString(), at);
+  return link != null && link.start == 0 ? link.text : null;
+}
+
+/// Whether [word], the first of its line, goes on the [address] that ran to
+/// the edge above it. [more] is whether words follow it, and [joined]
+/// whether the address has gone on over a line already.
+///
+/// A guess: `ort` alone under `…/rep` may be the end of the address or a
+/// word of its own, and is taken for the end. With words after it, it is a
+/// sentence's, unless the address was seen broken before.
+bool _goesOn(
+  String address,
+  String word, {
+  required bool more,
+  required bool joined,
+}) {
+  if (!_addressPart.hasMatch(word) || _promptWord.hasMatch(word)) return false;
+  if (!_plainWord.hasMatch(word)) return true;
+  // A sentence starts so, and an address in Latin goes on in Latin.
+  if (_capital.hasMatch(word) ||
+      (_beyondAscii.hasMatch(word) && !_beyondAscii.hasMatch(address))) {
+    return false;
+  }
+  return joined || !more;
+}
+
+({int start, String text}) _wordAround(String line, int index) {
+  final start = line.lastIndexOf(' ', index) + 1;
+  final end = line.indexOf(' ', index);
+  return (start: start, text: line.substring(start, end < 0 ? null : end));
+}
+
+/// The last word of [line], padded to the console's width, when it ends at
+/// its edge or a column short of it, as in a message of Claude Code's.
+({int start, String text})? _wordAtEdge(String line) {
+  final end = line.trimRight().length;
+  if (end == 0 || line.length - end > 1) return null;
+  return _wordAround(line, end - 1);
+}
+
+final _webScheme = RegExp('https?://');
+
+/// A word that may go on an address: of letters, digits and ASCII's signs,
+/// and no address itself, a `file:` one neither.
+final _addressPart = RegExp(
+  r'^(?!.{0,2}[A-Za-z][A-Za-z0-9+.\-]*:/)[!-~\p{L}\p{M}\p{N}]+$',
+  unicode: true,
+);
+
+/// The start of a shell's line, as `%` alone or `user@Mac`.
+final _promptWord = RegExp(r'^(?:[^\p{L}\p{N}]+|[^/@]+@.*)$', unicode: true);
+
+/// A word of a sentence, `page-2` too.
+final _plainWord = RegExp(
+  r'^\p{P}*[\p{L}\p{M}]+(?:-[\p{L}\p{M}\p{N}]+)*[.,:;!?)]*$',
+  unicode: true,
+);
+
+final _capital = RegExp(r'^\p{P}*\p{Lu}', unicode: true);
+final _beyondAscii = RegExp(r'[^\x00-\x7F]');
+
 /// SwiftTerm's pattern, its parts copied as they are, with ICU's `\w` spelled
 /// out for Dart, whose `\w` is ASCII only: a path in Cyrillic is as much a
 /// path as one in Latin.

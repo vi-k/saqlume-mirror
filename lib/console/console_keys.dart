@@ -348,6 +348,37 @@ final class ConsoleKeyRouter {
         : down.meta && !down.shift && !down.control;
   }
 
+  /// Whether Command-C is the program's now: nothing chosen in xterm2, and
+  /// the program can be told Command.
+  bool get _copiesItself =>
+      _commandC != null &&
+      _chosen != null &&
+      !_chosen() &&
+      (_readsCsiU || _kitty());
+
+  /// «Edit → Copy»: tells the program Command-C, pressed and let go, where
+  /// the key would be its; false where the key is xterm2's.
+  bool copyFromMenu() {
+    if (!_copiesItself) return false;
+    const physical = PhysicalKeyboardKey.keyC;
+    const logical = LogicalKeyboardKey.keyC;
+    _commandC!(
+      const KeyDownEvent(
+        physicalKey: physical,
+        logicalKey: logical,
+        timeStamp: Duration.zero,
+      ),
+    );
+    _commandC(
+      const KeyUpEvent(
+        physicalKey: physical,
+        logicalKey: logical,
+        timeStamp: Duration.zero,
+      ),
+    );
+    return true;
+  }
+
   /// For TerminalView.onKeyEvent.
   ///
   /// `skipRemainingHandlers` stops the key in Flutter and still tells the
@@ -362,11 +393,7 @@ final class ConsoleKeyRouter {
       paste: _paste != null,
       reveal: _reveal != null,
       find: _finds,
-      commandC:
-          _commandC != null &&
-          _chosen != null &&
-          !_chosen() &&
-          (_readsCsiU || _kitty()),
+      commandC: _copiesItself,
     );
     var outcome = switch (event) {
       KeyUpEvent() => _pressed.remove(event.physicalKey) ?? decide(),

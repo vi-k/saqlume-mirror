@@ -18,7 +18,7 @@ import 'package:saqlume/tracker/tracker_card.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_page.dart' show trackerWhen;
 import 'package:saqlume/tracker/tracker_pill.dart'
-    show TrackerPill, trackerPillWords, trackerStatusClosed;
+    show TrackerPill, trackerPillInk, trackerPillWords, trackerStatusClosed;
 import 'package:saqlume/tracker/tracker_release_parts.dart';
 
 import '../support/selected_words.dart';
@@ -107,6 +107,23 @@ List<TrackerItem> _epicTasks() => [
 ];
 
 Finder _key(String key) => find.byKey(ValueKey(key));
+
+/// The state on the card is solid in its colour, its words in the ink that
+/// reads on it, as in the tab of its task.
+void _expectSolidState(WidgetTester tester) {
+  final found = _key('tracker-card-pill');
+  final pill = tester.widget<TrackerPill>(found);
+  final box = tester.widget<Container>(
+    find.descendant(of: found, matching: find.byType(Container)),
+  );
+  expect((box.decoration! as BoxDecoration).color, pill.colour);
+  expect(pill.colour.a, 1.0);
+  final said = find.descendant(of: found, matching: find.text(pill.words));
+  expect(
+    tester.widget<Text>(said).style!.color,
+    trackerPillInk(Theme.of(tester.element(found)), pill.colour),
+  );
+}
 
 void main() {
   final words = lookupAppLocalizations(const Locale('en'));
@@ -281,6 +298,13 @@ void main() {
     expect(underline(), TextDecoration.underline);
     await tester.tap(find.text('saqlume-tracker'));
     expect(pressed, 1);
+  });
+
+  testWidgets('a task says its state solid, as in its tab (task 499)', (
+    tester,
+  ) async {
+    await pumpCard(tester, _task());
+    _expectSolidState(tester);
   });
 
   // Column А of the fourth mock the owner approved (2026-11-30).
@@ -482,6 +506,18 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('an epic says its state solid, as in its tab (task 499)', (
+    tester,
+  ) async {
+    await pumpEpicCard(
+      tester,
+      _epic(),
+      _epicTasks(),
+      count: (done: 3, total: 7),
+    );
+    _expectSolidState(tester);
+  });
 
   // Column Б of the fourth mock the owner approved (2026-11-30).
   testWidgets('an epic card: lead, mode, done of all with the bar and the '
@@ -1185,6 +1221,11 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('its state is solid, as in its tab (task 499)', (tester) async {
+      await pumpRelease(tester, release());
+      _expectSolidState(tester);
     });
 
     testWidgets('at its acceptance it lists the composition the owner sees, '

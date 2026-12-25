@@ -21,6 +21,12 @@ void main() {
   /// Written by a fake that hangs, once it does.
   late String hung;
 
+  /// Written by a child deaf to TERM that came to its own end.
+  late String outlived;
+
+  /// The pid of that child's own sleep.
+  late String deafSleep;
+
   const cases = [
     'SaqlumeCoreTests.ATests/testOne',
     'SaqlumeCoreTests.ATests/testTwo',
@@ -76,6 +82,8 @@ void main() {
     bin = '${root.path}/native/.build/debug';
     calls = '${root.path}/calls';
     hung = '${root.path}/hung';
+    outlived = '${root.path}/outlived';
+    deafSleep = '${root.path}/deaf-sleep';
     Directory('$bin/SaqlumeNativePackageTests.xctest')
         .createSync(recursive: true);
     Directory(calls).createSync();
@@ -139,9 +147,11 @@ case " \$* " in
     if [[ -n "\${FAKE_SERIAL_HANGS:-}" ]]; then
       first=\$(head -n 1 "\$list")
       echo "Test Case '-[\${first/\\// }]' started."
-      # A child deaf to TERM, holding the output the serial run tees.
+      # A child deaf to TERM, holding the output the serial run tees; its
+      # own sleep, as deaf, holds none, so the run does not wait for it.
       if [[ -n "\${FAKE_DEAF_CHILD:-}" ]]; then
-        bash -c 'trap "" TERM; : >"$hung"; sleep 30' &
+        bash -c 'trap "" TERM; sleep 120 >/dev/null 2>&1 &
+          echo \$! >"$deafSleep"; : >"$hung"; wait; : >"$outlived"' &
       else
         : >"$hung"
       fi
@@ -576,22 +586,38 @@ exec /bin/sleep "\$@"
     );
   });
 
-  test('a child deaf to TERM gets the KILL', () async {
-    final clock = Stopwatch()..start();
-    final result = await run(
-      environment: {
-        'SWIFT_TEST_SHARDS': '1',
-        'SAQLUME_SWIFT_STEP_LIMIT': '2',
-        'FAKE_SERIAL_HANGS': '1',
-        'FAKE_DEAF_CHILD': '1',
-      },
-    );
-    expect(result.exitCode, 1);
-    expect(result.stdout, contains('timed out after 2 s: the serial run;'));
-    // The limit, then ten seconds to TERM, then the KILL: before that the
-    // run waited for the child's own end, thirty seconds on.
-    expect(clock.elapsed, lessThan(const Duration(seconds: 25)));
-  });
+  test(
+    'a child deaf to TERM gets the KILL',
+    timeout: const Timeout(Duration(minutes: 5)),
+    () async {
+      final result = await run(
+        environment: {
+          'SWIFT_TEST_SHARDS': '1',
+          'SAQLUME_SWIFT_STEP_LIMIT': '2',
+          'FAKE_SERIAL_HANGS': '1',
+          'FAKE_DEAF_CHILD': '1',
+        },
+      );
+      expect(result.exitCode, 1);
+      expect(result.stdout, contains('timed out after 2 s: the serial run;'));
+      // The limit, then ten seconds to TERM, then the KILL: without it the
+      // run waits for the child's own end, two minutes on. What the child
+      // did says which, not the clock: a run under load took 56 s in all
+      // (task 466).
+      expect(File(outlived).existsSync(), isFalse);
+      // The KILL goes to the whole tree: the child's sleep is gone too. One
+      // killed is a moment from gone, one missed sleeps on.
+      final pid = File(deafSleep).readAsStringSync().trim();
+      Future<bool> alive() async =>
+          (await Process.run('/bin/kill', ['-0', pid])).exitCode == 0;
+      for (var i = 0; i < 50 && await alive(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      final left = await alive();
+      if (left) await Process.run('/bin/kill', ['-KILL', pid]);
+      expect(left, isFalse, reason: 'pid $pid lives on');
+    },
+  );
 
   test('the self-check past its limit fails the run and says so', () async {
     final result = await run(

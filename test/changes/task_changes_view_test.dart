@@ -673,6 +673,61 @@ void main() {
     expect(tester.widget<Text>(key('at')).data, 'edit 2 of 2');
   });
 
+  group('N goes on past a file with no lines, the keys in the text', () {
+    Future<void> inText(WidgetTester tester) async {
+      helper.rows['1-null'] = [
+        changedFile('a', old: 'a1', now: 'a2'),
+        changedFile('b.zip')..['binary'] = true,
+        changedFile('c', old: 'c1', now: 'c2'),
+      ];
+      for (final name in ['a', 'c']) {
+        helper.texts['${name}1'] = '1\n2\n3\n'.codeUnits;
+        helper.texts['${name}2'] = '1\nx\n3\n'.codeUnits;
+      }
+      await show(tester);
+      await tester.tapAt(tester.getTopLeft(grid) + const Offset(120, 12));
+      await tester.pump(kDoubleTapTimeout);
+      // The text itself has them, not the file's place.
+      expect(book.list.keys.hasFocus, isTrue);
+      expect(book.list.keys.hasPrimaryFocus, isFalse);
+    }
+
+    Future<void> next(WidgetTester tester) async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+      await tester.pump();
+      await tester.pump(Duration.zero);
+      await tester.pump();
+    }
+
+    String? open() => book.shown?.file.path;
+
+    testWidgets('opened in the list', (tester) async {
+      await inText(tester);
+      await press(tester, 'file-b.zip');
+      expect(open(), 'b.zip');
+      await next(tester);
+      expect(open(), 'c');
+    });
+
+    testWidgets('come to by N', (tester) async {
+      await inText(tester);
+      await next(tester);
+      expect(open(), 'b.zip');
+      await next(tester);
+      expect(open(), 'c');
+    });
+
+    testWidgets('and on in the text of another', (tester) async {
+      await inText(tester);
+      await press(tester, 'file-c');
+      expect(open(), 'c');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.pump();
+      await tester.pump(Duration.zero);
+      expect(open(), 'b.zip');
+    });
+  });
+
   group('says why there is nothing', () {
     Future<void> says(WidgetTester tester, String text) async {
       await show(tester);

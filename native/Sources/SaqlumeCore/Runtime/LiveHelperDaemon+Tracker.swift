@@ -31,6 +31,10 @@ struct TrackerState {
     var reviewHolders: Set<String> = []
     /// The changes of the tasks at work (task 452).
     var changes = TaskChangesState()
+    /// The tasks whose session was asked to offer the name a filled field
+    /// gave (`fillOffer`, task 496), by project, number and holder: once is
+    /// enough. Gone with the helper.
+    var namesOffered: Set<String> = []
     /// What the snapshot says of the periodic tasks, as the desk last
     /// summed them up.
     var routineSummary: [RoutineSummary] = []
@@ -1949,6 +1953,20 @@ extension LiveHelperDaemon {
             if case let .releaseHolder(holder, _) = change {
                 tellTheLeads(ofTasksReleasedFrom: holder, before: before, after: standing)
             }
+            // And a deletion: its folder is gone, and the owner cannot press
+            // it again (the review of task 486).
+            if case let .remove(number, withTasks, _) = change,
+               before.item(number) != nil, standing.item(number) == nil {
+                if let note = trackerNote(
+                    for: change, before: before, after: standing, archived: nil, typing: typing) {
+                    tellTracker(note.holder, note.text, process: note.process, about: number)
+                }
+                if withTasks {
+                    tellTheHolders(
+                        ofTasksRemovedWith: number, before: before,
+                        lead: trackerRecipient(of: number, in: before, typing: typing))
+                }
+            }
             if let madeElsewhere, case let .decideOffer(number, offer, _, _, _, _) = change {
                 await noteUndecidedOffer(
                     offer, of: number, in: deskProject, madeElsewhere, desk: desk, because: error)
@@ -2107,6 +2125,10 @@ extension LiveHelperDaemon {
             // live lead of an epic whose task it held hears the task is
             // free, as of a task the owner took back.
             tellTheLeads(ofTasksReleasedFrom: holder, before: before, after: index)
+        case .remove(let number, withTasks: true, _):
+            tellTheHolders(
+                ofTasksRemovedWith: number, before: before,
+                lead: trackerRecipient(of: number, in: before, typing: typing))
         default:
             break
         }
@@ -2252,6 +2274,35 @@ extension LiveHelperDaemon {
         }
     }
 
+    /// Tells the live holders of the tasks of epic [number], which the owner
+    /// deleted with them, each once and of its own tasks (task 486). Its
+    /// [lead] heard of the epic whole, whatever task of it it held.
+    func tellTheHolders(
+        ofTasksRemovedWith number: Int, before: TrackerIndex,
+        lead: (holder: LeaseHolder, process: ProcessIdentity?)?
+    ) {
+        guard let epic = before.item(number), epic.isEpic else { return }
+        let held = before.items.compactMap {
+            task -> (task: TrackerItem, by: (holder: LeaseHolder, process: ProcessIdentity?))? in
+            guard task.epic == number, task.closed == nil, !task.duplicate, let value = task.session,
+                  let holder = Self.trackerHolder(value), trackerLive(holder)
+            else { return nil }
+            return (task, (holder, task.sessionProcess))
+        }
+        for one in trackerHearers(held.map(\.by), mover: lead?.holder, moverProcess: lead?.process) {
+            // Those whose holder is this one, by any id it goes by.
+            let own = held.filter {
+                trackerHearers([$0.by], mover: one.holder, moverProcess: one.process).isEmpty
+            }.map(\.task)
+            tellTracker(
+                one.holder,
+                "Saqlume: the owner deleted epic \(number) \"\(epic.title)\" with its tasks, "
+                    + own.map { "task \($0.number) \"\($0.title)\"" }.joined(separator: ", ")
+                    + " among them: stop working on \(own.count == 1 ? "it" : "them").",
+                process: one.process, about: number)
+        }
+    }
+
     /// Tells of the owner's move of task [number] between [before] and
     /// [after] whoever `trackerMoveNotes` names.
     func tellTrackerMove(of number: Int, before: TrackerIndex, after: TrackerIndex) {
@@ -2338,7 +2389,11 @@ extension LiveHelperDaemon {
             _ lead: (holder: LeaseHolder, process: ProcessIdentity?), _ other: LeaseHolder,
             _ process: ProcessIdentity?
         ) -> Bool {
-            if let process, let own = lead.process { return process == own }
+            // By their processes while both run: one written before the
+            // conversation was resumed says nothing (`heldBy`).
+            if let process, let own = lead.process, sessionRegistry.running(process), sessionRegistry.running(own) {
+                return process == own
+            }
             return oneSession(lead.holder, other)
         }
         var heard: [(holder: LeaseHolder, process: ProcessIdentity?)] = []
@@ -3246,8 +3301,12 @@ extension LiveHelperDaemon {
         _ index: TrackerIndex, revision: Int, workflow: TrackerWorkflowChoice?,
         language: AppLanguage.Resolved = .en
     ) -> HelperRouteResponse {
+        let names = TrackerSessionNames(project: index.project, choice: workflow)
         var payload: [String: JSONValue] = [
             "project": .string(index.project),
+            // What a new session of the project is called, and each item its
+            // own (task 496): the window makes no name itself.
+            "session_base": .string(names.base),
             "exists": .bool(index.exists),
             "revision": .number(Double(revision)),
             "items": .array(index.items.compactMap { item in
@@ -3256,6 +3315,7 @@ extension LiveHelperDaemon {
                 // A tab reads its task again when its stamp changes, not on
                 // a change of a neighbour's (task 159).
                 if let stamp = item.stamp { fields["stamp"] = .string(stamp) }
+                fields["session_name"] = .string(names.name(of: item))
                 return .object(fields)
             }),
             // Built by hand: the codec's key strategy would rewrite folder

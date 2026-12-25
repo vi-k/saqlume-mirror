@@ -162,7 +162,7 @@ struct HookConfigurationEditor {
     private let claudeSettingsURL: URL
 
     /// Claude Code's own `~/.claude.json`, where `claude mcp add-json --scope
-    /// user` keeps its servers. Read and never written: the file is Claude's
+    /// user` keeps its servers, but for an older one (`claudeConfig`). Read and never written: the file is Claude's
     /// whole state, rewritten by every session it starts.
     private let claudeConfigURL: URL
     private let agyHooksURL: URL
@@ -418,6 +418,19 @@ struct HookConfigurationEditor {
         try apply(.remove, vendor: vendor, bridgeURL: bridgeURL, statusLine: StatusLineChange(statusLine))
     }
 
+    /// The file `claude mcp` keeps its user's servers in: the older
+    /// `~/.claude/.config.json` while it has words in it, else
+    /// `~/.claude.json`. Claude Code 2.1.358 writes to the older one then, and
+    /// never makes the other (task 471); the window reads the same way
+    /// (`claudeGlobalConfigPath`).
+    private func claudeConfig() -> Data? {
+        let legacy = claudeSettingsURL.deletingLastPathComponent().appendingPathComponent(".config.json")
+        for url in [legacy, claudeConfigURL] {
+            if case let .existing(data, _)? = try? snapshot(at: url), !data.isEmpty { return data }
+        }
+        return nil
+    }
+
     /// Whether `saqlume-mcp` at `serverURL` stands in this vendor's servers.
     ///
     /// Reading only, like `inspect`. A file that does not parse says nothing
@@ -431,7 +444,7 @@ struct HookConfigurationEditor {
                   let reading = try? Self.codexServer(inTOML: source) else { return .missing }
             return Self.state(of: reading, serverURL: serverURL)
         case .claude:
-            guard case let .existing(data, _)? = try? snapshot(at: claudeConfigURL),
+            guard let data = claudeConfig(),
                   let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let servers = root["mcpServers"] as? [String: Any],
                   let ours = servers["saqlume"] else { return .missing }

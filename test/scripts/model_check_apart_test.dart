@@ -509,62 +509,63 @@ echo '100 states generated, 42 distinct states found, 0 states left on queue.'
     // Each edit a case of its own, from the fresh model: thirteen runs under
     // one case's three minutes did not end at the load of a full check
     // (2026-12-14, task 300), as the toy model's did (task 279). And each
-    // case ten minutes: at a load of 100 on 14 cores a case's four runs took
-    // three minutes and more (2026-12-14).
+    // case twenty minutes: at a load of 100 on 14 cores a case's four runs
+    // took three minutes and more (2026-12-14), and six of them did not end
+    // in ten (task 466).
     group('checks each world and mutant apart, and an edit runs again only '
         'what reads it:', () {
       final everything = {...worlds, 'mutant $mutant'};
-      // After the first run, each step: what is edited, how the run after
-      // it is asked, what it checks again.
+      // What is edited after the first run, how the run after it is asked,
+      // what it checks again.
       final edits = [
-        ('none', [(() {}, both, <String>{})]),
-        ('check.sh', [(() => edit('check.sh'), both, <String>{})]),
-        (
-          'check_world.sh',
-          [
-            (() => edit('check_world.sh'), both, worlds.toSet()),
-            // The worlds run again are written down with the file as it is.
-            (() => edit('check_mutant.sh'), both, {'mutant $mutant'}),
-          ],
-        ),
+        ('none', () {}, both, <String>{}),
+        ('check.sh', () => edit('check.sh'), both, <String>{}),
+        ('check_world.sh', () => edit('check_world.sh'), both, worlds.toSet()),
         (
           'check_mutant.sh',
-          [
-            (() => edit('check_mutant.sh'), both, {'mutant $mutant'}),
-          ],
+          () => edit('check_mutant.sh'),
+          both,
+          {'mutant $mutant'},
         ),
         (
           'MCStages.tla',
-          [
-            (
-              () {
-                final stages = File('$tool/tracker_model/MCStages.tla');
-                stages.writeAsStringSync(
-                  stages.readAsStringSync().replaceFirst(
-                    r'\* actions: ',
-                    r'\* actions: Spare ',
-                  ),
-                );
-              },
-              () => run(worlds),
-              {'stages_l'},
-            ),
-          ],
+          () {
+            final stages = File('$tool/tracker_model/MCStages.tla');
+            stages.writeAsStringSync(
+              stages.readAsStringSync().replaceFirst(
+                r'\* actions: ',
+                r'\* actions: Spare ',
+              ),
+            );
+          },
+          () => run(worlds),
+          {'stages_l'},
         ),
         (
           'model_check.sh',
-          [(() => edit('../tla/model_check.sh'), both, everything)],
+          () => edit('../tla/model_check.sh'),
+          both,
+          everything,
         ),
       ];
-      for (final (what, steps) in edits) {
-        test(what, timeout: const Timeout(Duration(minutes: 10)), () async {
+      for (final (what, change, again, checked) in edits) {
+        test(what, timeout: const Timeout(Duration(minutes: 20)), () async {
           expect(await both(), everything, reason: 'the first run');
-          for (final (i, (change, again, checked)) in steps.indexed) {
-            change();
-            expect(await again(), checked, reason: '$what, step ${i + 1}');
-          }
+          change();
+          expect(await again(), checked);
         });
       }
+
+      test(
+        'the worlds run again are written down with the file as it is',
+        timeout: const Timeout(Duration(minutes: 20)),
+        () async {
+          expect(await run(worlds), worlds.toSet(), reason: 'the first run');
+          edit('check_world.sh');
+          expect(await run(worlds), worlds.toSet());
+          expect(await run(worlds), <String>{});
+        },
+      );
     });
   });
 }

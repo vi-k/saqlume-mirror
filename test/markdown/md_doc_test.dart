@@ -50,6 +50,30 @@ void main() {
     expect(first.item?.task, isNull);
   });
 
+  /// Task 490: a tab stands to the next fourth column, as in CommonMark.
+  test('an item indented by a tab nests as one indented by spaces', () {
+    final doc = MdDoc.parse('- a\n\t- b\n\n\t  c\n\t\t1.\td\n-\t[x] e');
+    expect(doc.nodes, hasLength(5));
+    final [first, nested, under, deep, task] = doc.nodes;
+    expect(content(doc, first), ['a']);
+    expect((nested.item?.column, nested.indent), (4, 6));
+    expect(nested.item?.start, 5);
+    expect(content(doc, nested), ['b']);
+    expect((under.item, under.indent), (null, 6));
+    expect(content(doc, under), ['c']);
+    expect((deep.item?.column, deep.indent), (8, 12));
+    expect(content(doc, deep), ['d']);
+    expect((task.item?.column, task.item?.task, task.indent), (0, true, 4));
+    expect(content(doc, task), ['e']);
+  });
+
+  test('code fenced under a tab belongs to its item', () {
+    final doc = MdDoc.parse('1. a\n\t```\n\tx\n\t```');
+    expect(doc.nodes, hasLength(2));
+    expect(doc.nodes[1].indent, 3);
+    expect(content(doc, doc.nodes[1]), ['x']);
+  });
+
   test('a paragraph after a blank line inside an item keeps its indent', () {
     final doc = MdDoc.parse('1. a\n\n   b\n\nc');
     expect(doc.nodes, hasLength(3));
@@ -103,6 +127,10 @@ void main() {
       MdNodeKind.rule,
     ]);
     expect(content(doc, doc.nodes.first), ['a', 'b']);
+  });
+
+  test('a reference is kept by its label as a link reads it', () {
+    expect(MdDoc.parse('[ My  Label ]: /p').references, {'my label': '/p'});
   });
 
   test('a reference definition makes no node', () {

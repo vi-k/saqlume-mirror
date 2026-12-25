@@ -659,7 +659,12 @@ final class _CopyStand {
     await tester.pump();
     if (all) await _command(LogicalKeyboardKey.keyA);
     await _command(LogicalKeyboardKey.keyC);
-    return [..._copied];
+    final byKey = [..._copied];
+    _copied.clear();
+    expect(editFromMenu('copy'), isTrue);
+    await tester.pump();
+    expect(_copied, byKey, reason: 'Edit → Copy');
+    return byKey;
   }
 
   Future<void> _drag(Offset from, Offset to) async {
@@ -2137,9 +2142,13 @@ void main() {
     pty.say('hello from the agent');
     await tester.pump();
 
+    pty.written.clear();
     expect(editFromMenu('copy'), isTrue);
     await tester.pump();
     expect(copied, isEmpty, reason: 'nothing is selected yet');
+    // What the program chose by itself is its own to copy: it is told
+    // Command-C, as by the key.
+    expect(pty.written.join(), '\x1b[99;9u');
 
     expect(editFromMenu('selectAll'), isTrue);
     expect(editFromMenu('copy'), isTrue);
@@ -2211,6 +2220,13 @@ void main() {
       'one',
     ]);
     expect(pty.written.join(), '', reason: 'the keys went to no program');
+
+    // Task 488: «Edit → Copy» took nothing.
+    copied.clear();
+    expect(editFromMenu('copy'), isTrue);
+    await tester.pump();
+    expect(copied.single, contains('│ one  │'));
+    expect(pty.written.join(), '');
 
     // A click on words is the program's again, and lets the cell go.
     await rig.click(tester, rig.cell(tester, 3, 3));
@@ -2311,6 +2327,10 @@ void main() {
     expect(rig.promptKeys.hasPrimaryFocus, isTrue);
     await commandC();
     expect(copied, ['слова', 'writing the field test']);
+    copied.clear();
+    expect(editFromMenu('copy'), isTrue);
+    await tester.pump();
+    expect(copied, ['writing the field test'], reason: 'Edit → Copy');
     expect(pty.written.join(), '');
   }, variant: _macOS);
 
@@ -2392,6 +2412,10 @@ void main() {
     shell.written.clear();
     await commandC();
     expect(copied, ['слова']);
+    copied.clear();
+    expect(editFromMenu('copy'), isTrue);
+    await tester.pump();
+    expect(copied, ['слова'], reason: 'Edit → Copy');
     expect(shell.written.join(), '', reason: 'the keys went to no program');
 
     // The summary's words chosen: the page's go, and Command-C is theirs.
@@ -2484,6 +2508,44 @@ void main() {
         await stand.leave();
       }, variant: _macOS);
     }
+
+    // The choice there and one in the shell live side by side: the key was
+    // the shell's, and the menu took the page's (the review of task 488).
+    testWidgets('over $round Edit → Copy in the terminal under it copies what '
+        'is chosen there, not on the page', (tester) async {
+      final stand = _CopyStand(tester, codex: codex);
+      await stand.show(const SizedBox.shrink());
+      await tester.tap(_handle);
+      for (var frame = 0; frame < 4; frame++) {
+        await tester.pump();
+      }
+      stand.pty.say('hello from the shell');
+      await tester.pump();
+      await stand.choosePage();
+      final view = tester.widget<TerminalView>(_bottomView);
+      view.focusNode!.requestFocus();
+      await tester.pump();
+      expect(editFromMenu('selectAll'), isTrue);
+      await tester.pump();
+      expect(stand.chosen.isChosen, isTrue, reason: 'both chosen');
+      stand._copied.clear();
+      expect(editFromMenu('copy'), isTrue);
+      await tester.pump();
+      expect(stand._copied, [contains('hello from the shell')]);
+
+      // With nothing chosen there the page's are the ones, as by the key.
+      view.controller!.clearSelection();
+      stand._copied.clear();
+      expect(editFromMenu('copy'), isTrue);
+      await tester.pump();
+      expect(stand._copied, ['слова']);
+      final bottom = codex
+          ? stand.rig.conductor.terminalBottomOf(stand.rig.codex!)
+          : stand.rig.conductor.bottomOf(stand.rig.conductor.shown!);
+      await bottom.release(quitting: true);
+      stand.pty.written.clear();
+      await stand.leave();
+    }, variant: _macOS);
 
     // The field did not say what it came with: chosen again, it changed
     // nothing, and nothing was told (the review of task 362).
@@ -2897,6 +2959,10 @@ void main() {
     await tester.sendKeyUpEvent(_meta, platform: 'macos');
     await tester.pump();
     expect(copied, ['writing the field test']);
+    copied.clear();
+    expect(editFromMenu('copy'), isTrue);
+    await tester.pump();
+    expect(copied, ['writing the field test'], reason: 'Edit → Copy');
     expect(pty.written.join(), '', reason: 'the keys went to no program');
 
     // The console's own chosen: the field's goes, and Command-C is the

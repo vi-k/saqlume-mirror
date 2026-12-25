@@ -5073,6 +5073,165 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    // MARK: - The project's own names of its sessions (task 496)
+
+    /// A tracker whose sessions go by the ticket, else by the merge request,
+    /// else by `tez` and the number: task 2 of the type that has the fields.
+    private static func namedByTicket(
+        _ project: String, _ running: RunningDaemon, prepared: Bool = false
+    ) async throws {
+        if !prepared { try await trackerWithATask(project, running) }
+        _ = try TrackerTypedProject.choice(
+            in: project,
+            workflow: TrackerTypedProject.list("work feature") + "# Sessions {name: tez, field: tickets mr}\n",
+            types: [
+                "work": """
+                    # Work
+
+                    ### Tickets {field: tickets, text}
+                    ### MR {field: mr, text}
+
+                    ## Do {id: do}
+                    Do it.
+
+                    ## Out {id: out, gate}
+                    Hand it over.
+                    """,
+            ])
+        try await owner(
+            project, running, ["kind": .string("add_task"), "title": .string("Refunds"), "type": .string("work")])
+        await running.daemon.runSamplingCycle()
+    }
+
+    private static func offer(_ answer: HelperRouteResponse) -> String? { answer.payload["offer_rename"]?.text }
+
+    /// The window's list names each item's session and a new one's.
+    func testTheWindowsListNamesTheSessions() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let folder = (project as NSString).lastPathComponent
+        let plain = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        XCTAssertEqual(plain.payload["session_base"], .string(folder))
+        XCTAssertEqual(try Self.items(plain).first?["session_name"], .string(folder + "#1"))
+
+        try await Self.namedByTicket(project, running, prepared: true)
+        _ = try await Self.setFields(running, 2, ["mr": .string("!2432")])
+        let named = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        XCTAssertEqual(named.payload["session_base"], .string("tez"))
+        XCTAssertEqual(try Self.items(named).map { $0["session_name"] }, [.string("tez#1"), .string("!2432")])
+        await running.runtime.shutdown()
+    }
+
+    /// A session that takes a task with a ticket is offered the ticket; one
+    /// that finds the ticket later is asked once, by `set_fields`.
+    func testAFilledTicketAsksForItsNameOnce() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.namedByTicket(project, running)
+
+        let before = try await Self.setFields(running, 2, ["tickets": .string("TT-1")])
+        XCTAssertNil(Self.offer(before), "not the holder")
+        _ = try await Self.setFields(running, 2, ["tickets": .null])
+
+        let taken = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        XCTAssertEqual(Self.offer(taken)?.contains("\"/rename tez#2\""), true)
+        let merge = try await Self.setFields(running, 2, ["mr": .string("!2432")])
+        let offer = try XCTUnwrap(Self.offer(merge))
+        XCTAssertTrue(offer.contains("\"/rename !2432\""), offer)
+        XCTAssertTrue(offer.contains("takes the place"), offer)
+        // The name is by a field already: another value asks nothing.
+        let ticket = try await Self.setFields(running, 2, ["tickets": .string("TT-3386")])
+        XCTAssertNil(Self.offer(ticket))
+        // Nor does a value taken away and given again: once a task.
+        _ = try await Self.setFields(running, 2, ["tickets": .null, "mr": .null])
+        let again = try await Self.setFields(running, 2, ["tickets": .string("TT-3386")])
+        XCTAssertNil(Self.offer(again))
+        await running.runtime.shutdown()
+    }
+
+    func testATaskWithATicketIsTakenUnderIt() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.namedByTicket(project, running)
+        _ = try await Self.setFields(running, 2, ["tickets": .string("TT-3386, TT-3390")])
+        let taken = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        XCTAssertEqual(Self.offer(taken)?.contains("\"/rename TT-3386\""), true)
+        await running.runtime.shutdown()
+    }
+
+    /// A session called by the ticket already is told to drop the name the
+    /// take offered, and is asked for no other.
+    func testASessionCalledByTheTicketIsToldToOfferNone() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, name: "TT-3386 review")
+        defer { fixture.remove() }
+        try await Self.namedByTicket(project, running)
+        let taken = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        XCTAssertEqual(Self.offer(taken)?.contains("/rename tez#2"), true)
+        let filled = try await Self.setFields(running, 2, ["tickets": .string("TT-3386")])
+        let offer = try XCTUnwrap(Self.offer(filled))
+        XCTAssertTrue(offer.contains("do not"), offer)
+        XCTAssertFalse(offer.contains("/rename TT"), offer)
+        await running.runtime.shutdown()
+    }
+
+    /// A session at work on more than the task keeps its name when it fills
+    /// the task's ticket, as when it takes the task.
+    func testALeadIsNotAskedForATicket() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.namedByTicket(project, running)
+        try await Self.owner(
+            project, running, ["kind": .string("add_epic"), "title": .string("Payments")], delivered: nil)
+        _ = try await Self.ask(running, .takeTask, ["epic": .number(3)])
+        let taken = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        XCTAssertNil(Self.offer(taken), "a task of no epic, taken by a lead")
+        let filled = try await Self.setFields(running, 2, ["tickets": .string("TT-3386")])
+        XCTAssertEqual(filled.payload["changed"], .bool(true))
+        XCTAssertNil(Self.offer(filled))
+        await running.runtime.shutdown()
+    }
+
+    /// A session at work on another task is not asked to go by the last one
+    /// it took; one that let the first go is; and one that takes an epic
+    /// beside its tasks is asked for the epic.
+    func testASessionOfManyTasksKeepsItsName() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.namedByTicket(project, running)
+        try await Self.owner(
+            project, running, ["kind": .string("add_epic"), "title": .string("Payments")], delivered: nil)
+        try await Self.owner(
+            project, running, ["kind": .string("add_epic"), "title": .string("Refunds")], delivered: nil)
+
+        let first = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        XCTAssertNotNil(Self.offer(first))
+        let second = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        XCTAssertNil(Self.offer(second))
+        for number in [1.0, 2.0] {
+            _ = try await Self.ask(running, .setTask, ["task": .number(number), "status": .string("open")])
+        }
+        let alone = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        XCTAssertNotNil(Self.offer(alone))
+        let epic = try await Self.ask(running, .takeTask, ["epic": .number(3)])
+        XCTAssertEqual(Self.offer(epic)?.contains("/rename tez#3"), true)
+        let another = try await Self.ask(running, .takeTask, ["epic": .number(4)])
+        XCTAssertNil(Self.offer(another))
+        await running.runtime.shutdown()
+    }
+
     func testDescribeTrackerAndTheWindowsListSayTheTags() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -6818,6 +6977,137 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertNil(typed)
         let left = await desk.index().items
         XCTAssertEqual(left, [])
+        await running.runtime.shutdown()
+    }
+
+    /// An epic deleted with its tasks is told to the sessions at work on
+    /// them too, each once, naming its own (task 486); one that led the epic
+    /// and held a task of it hears of the epic alone. The tasks of an epic
+    /// deleted alone stay, and their holders hear nothing.
+    func testAnEpicRemovedWithItsTasksIsToldToTheirHolders() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, codexThread: Self.codexThread, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        try await Self.owner(project, running, [
+            "kind": .string("add_task"), "title": .string("Receipts"), "epic": .number(1),
+        ])
+        try await Self.owner(project, running, [
+            "kind": .string("add_task"), "title": .string("Taxes"), "epic": .number(1),
+        ])
+        await running.daemon.runSamplingCycle()
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        for (number, agent) in [(1, Self.leadAgent), (2, second), (3, Self.leadAgent), (4, second)] {
+            _ = try await desk.apply(
+                .agentStatus(number: number, by: agent, status: .working, slug: nil, expecting: nil))
+        }
+        // The window types it into the lead's console: the holder of the
+        // tasks hears of it from the helper.
+        try await Self.owner(
+            project, running, ["kind": .string("remove"), "number": .number(1), "with_tasks": .bool(true)],
+            delivered: nil)
+        let toHolder = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(
+            toHolder,
+            "Saqlume: the owner deleted epic 1 \"Payments\" with its tasks, task 2 \"Refunds\", "
+                + "task 4 \"Taxes\" among them: stop working on them.")
+        let toLead = await Self.notice(running)
+        XCTAssertNil(toLead)
+
+        // With no lead, the holder of the one task all the same.
+        for change in [
+            ["kind": .string("add_epic"), "title": .string("Cards")],
+            ["kind": .string("add_task"), "title": .string("Limits"), "epic": .number(5)],
+        ] as [[String: JSONValue]] {
+            try await Self.owner(project, running, change, delivered: nil)
+        }
+        _ = try await desk.apply(.agentStatus(number: 6, by: second, status: .working, slug: nil, expecting: nil))
+        try await Self.owner(
+            project, running, ["kind": .string("remove"), "number": .number(5), "with_tasks": .bool(true)],
+            delivered: nil)
+        let alone = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(
+            alone,
+            "Saqlume: the owner deleted epic 5 \"Cards\" with its tasks, task 6 \"Limits\" among them: "
+                + "stop working on it.")
+
+        for change in [
+            ["kind": .string("add_epic"), "title": .string("Icons")],
+            ["kind": .string("add_task"), "title": .string("Sizes"), "epic": .number(7)],
+        ] as [[String: JSONValue]] {
+            try await Self.owner(project, running, change, delivered: nil)
+        }
+        _ = try await desk.apply(.agentStatus(number: 8, by: second, status: .working, slug: nil, expecting: nil))
+        try await Self.owner(
+            project, running, ["kind": .string("remove"), "number": .number(7), "with_tasks": .bool(false)],
+            delivered: nil)
+        let stays = await Self.notice(running, session: Self.secondSession)
+        XCTAssertNil(stays)
+        await running.runtime.shutdown()
+    }
+
+    /// An epic whose deletion git refused to commit is gone from the disk all
+    /// the same: its lead and the holders of its tasks hear of it.
+    func testARemoveGitRefusedIsToldAllTheSame() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, codexThread: Self.codexThread, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        _ = try await desk.apply(.agentStatus(number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
+        let lock = project + "/.tracker/.git/index.lock"
+        XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
+        defer { try? FileManager.default.removeItem(atPath: lock) }
+
+        let refused = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.change(
+                    project, ["kind": .string("remove"), "number": .number(1), "with_tasks": .bool(true)]),
+                context: Self.windowCaller)
+        }
+
+        XCTAssertEqual(refused, "tracker_git_failed")
+        let left = await desk.index().items
+        XCTAssertEqual(left, [], "the deletion stands on the disk")
+        let toLead = await Self.notice(running)
+        XCTAssertEqual(
+            toLead, "Saqlume: the owner deleted epic 1 \"Payments\" with its tasks: stop working on them.")
+        let toHolder = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(
+            toHolder,
+            "Saqlume: the owner deleted epic 1 \"Payments\" with its tasks, task 2 \"Refunds\" among them: "
+                + "stop working on it.")
+        await running.runtime.shutdown()
+    }
+
+    /// A lead whose conversation was resumed took a task of its epic from
+    /// the new process, and the epic still names the one that ended: it is
+    /// one session, told once.
+    func testAResumedLeadHearsOfItsDeletedEpicOnce() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let ended = ProcessIdentity(pid: 999_991, startTime: 1, uid: getuid())
+        let holder = "claude \(Self.claudeSession)"
+        for (number, process) in [(1, ended), (2, Self.agent.identity)] {
+            _ = try await desk.apply(.agentStatus(
+                number: number, by: TrackerAgent(holder: holder, author: "session tracker", process: process),
+                status: .working, slug: nil, expecting: nil))
+        }
+
+        try await Self.owner(
+            project, running, ["kind": .string("remove"), "number": .number(1), "with_tasks": .bool(true)])
+
+        let first = await Self.notice(running)
+        XCTAssertEqual(
+            first, "Saqlume: the owner deleted epic 1 \"Payments\" with its tasks: stop working on them.")
         await running.runtime.shutdown()
     }
 
@@ -17646,6 +17936,43 @@ extension TrackerRouteTests {
             .finishRun(
                 routine: .number(349), outcome: .nothing, report: "quiet", details: nil, state: nil, next: nil,
                 nextReason: nil))
+    }
+
+    /// What a tool's schema promises in characters is read in characters: a
+    /// Russian letter is two bytes, and a text half the promised length was
+    /// refused (task 485). One past the promise is still refused.
+    func testATextAsLongAsTheSchemaPromisesIsRead() throws {
+        for letter in ["я", "🚚"] {
+            func report(_ count: Int, reason: Int) throws -> HelperRouteRequest {
+                try HelperRouteRequest.decode(kind: .finishRun, payload: [
+                    "routine": .string("mail"), "outcome": .string("found"),
+                    "report": .string(String(repeating: letter, count: count)),
+                    "next_reason": .string(String(repeating: letter, count: reason)),
+                ])
+            }
+            XCTAssertNoThrow(try report(4_096, reason: 1_024), letter)
+            XCTAssertThrowsError(try report(4_097, reason: 1), letter)
+            XCTAssertThrowsError(try report(1, reason: 1_025), letter)
+            for field in ["archive", "deferred", "routine_archive"] {
+                func search(_ count: Int) throws -> HelperRouteRequest {
+                    try HelperRouteRequest.decode(
+                        kind: .describeTracker, payload: [field: .string(String(repeating: letter, count: count))])
+                }
+                XCTAssertNoThrow(try search(1_024), "\(field) \(letter)")
+                XCTAssertThrowsError(try search(1_025), "\(field) \(letter)")
+            }
+        }
+    }
+
+    /// A routine's script is bounded in bytes, and one past the bound goes on
+    /// to the desk, whose refusal names it (task 485).
+    func testAScriptTooLongIsReadToBeRefusedByName() throws {
+        let script = String(repeating: "я", count: RoutineFormat.scriptLimit / 2 + 1)
+        guard case let .proposeEdit(_, proposal, _) = try HelperRouteRequest.decode(kind: .proposeEdit, payload: [
+            "routine": .string("mail"), "reason": .string("r"), "verdict": .string("v"),
+            "recommend": .string("accept"), "script": .string(script),
+        ]) else { return XCTFail("not an edit") }
+        XCTAssertEqual(proposal.script, script)
     }
 
     /// A session launched before routines went apart names its routine by

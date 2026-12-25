@@ -19,6 +19,7 @@ final class RoutineLaunchOrder {
     required this.prompt,
     this.login,
     this.model,
+    this._name,
   });
 
   /// The order [arguments] give; a [FormatException] for anything else.
@@ -35,6 +36,7 @@ final class RoutineLaunchOrder {
       prompt: _text(arguments, 'prompt'),
       login: _optional(arguments, 'login'),
       model: _optional(arguments, 'model'),
+      name: _optional(arguments, 'name'),
     );
   }
 
@@ -54,11 +56,15 @@ final class RoutineLaunchOrder {
   /// The model; null for the agent's own.
   final String? model;
 
-  /// The session's name, as `RoutineLaunch.sessionName` of the helper
-  /// gives it (task 426): `<project>@<key>·<count>`, the run's count after
-  /// its last dash; `<project>#<number>·<count>` for a run begun before the
-  /// move apart.
-  String get name {
+  /// The session's name: the one the helper gives, by the project's rule
+  /// (task 496), else `<project>@<key>·<count>`, the run's count after its
+  /// last dash; `<project>#<number>·<count>` for a run begun before the
+  /// move apart. The helper tells the session by the end of it, from the
+  /// `@` or the `#` on (`RoutineLaunch.sessionTail`).
+  String get name => _name ?? _nameByFolder;
+  final String? _name;
+
+  String get _nameByFolder {
     final folder = project
         .split('/')
         .lastWhere((part) => part.isNotEmpty, orElse: () => project);

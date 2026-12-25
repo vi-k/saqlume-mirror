@@ -4668,12 +4668,33 @@ final class AppController extends ChangeNotifier {
 
   Future<bool> removeIntegrations() => _command(() async {
     _telegramLeft = null;
+    _claudeServerLeft = false;
     final said = await _client.request<Map<String, Object?>>(
       type: 'remove_integrations',
       payload: const {},
     );
     if (said['telegram_left'] case final String left) _telegramLeft = left;
+    // Linux: `saqlume-helper uninstall` does it, with or without a window.
+    if (NativeControl.linux == null) await _removeClaudeServerForGood();
   });
+
+  /// Has Claude Code forget Saqlume's MCP server as Saqlume leaves the Mac:
+  /// the helper only reads Claude's file (task 471). While the helper is up,
+  /// for the file is judged by its answer. One that stays stops nothing: the
+  /// removal goes on and says it ([helperLeftovers]).
+  Future<void> _removeClaudeServerForGood() async {
+    final registration = _claudeMcp;
+    if (registration == null) return;
+    await refreshHooks();
+    if (_serverOf(AgentVendor.claude) != McpServerState.installed) return;
+    await registration.remove();
+    await refreshHooks();
+    _claudeServerLeft =
+        _serverOf(AgentVendor.claude) == McpServerState.installed;
+  }
+
+  /// Whether Claude Code still lists the server after [removeIntegrations].
+  bool _claudeServerLeft = false;
 
   /// What of Telegram [removeIntegrations] said is left: the token's store
   /// was locked or out of reach. The uninstall after it reads the channel
@@ -4951,12 +4972,17 @@ final class AppController extends ChangeNotifier {
     _helperRegistration = await _native.removeHelper();
   });
 
-  /// What the last [removeHelper] could not take away, on Linux.
-  /// Linux: what the removal left, with how to take it away; the Telegram
-  /// token's word from [removeIntegrations] when the uninstall had none.
+  /// What the removal left, with how to take it away. On the Mac, Claude's
+  /// MCP server ([removeIntegrations]); on Linux, what the last
+  /// [removeHelper] could not take away, and the Telegram token's word from
+  /// [removeIntegrations] when the uninstall had none.
   HelperLeftovers? get helperLeftovers {
+    if (NativeControl.linux == null) {
+      return _claudeServerLeft
+          ? const HelperLeftovers(claudeServer: true)
+          : null;
+    }
     final left = _native.helperLeftovers;
-    if (NativeControl.linux == null) return left;
     final telegram = left?.telegram ?? _telegramLeft;
     if (left == null && telegram == null) return null;
     return HelperLeftovers(

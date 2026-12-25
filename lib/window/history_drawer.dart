@@ -513,7 +513,10 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
                     // A press on the offers under it moves the keys to
                     // them, not nowhere (task 219).
                     keeps: (press) =>
-                        _onPage(press) || _onHeader(press) || _onOffers(press),
+                        _onPage(press) ||
+                        _onHeader(press) ||
+                        _onOffers(press) ||
+                        _onMenu(press),
                     colours: _colours(context),
                     question: widget.question,
                   ),
@@ -690,6 +693,29 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// keys from it with the press, and the prompt letting them go after
   /// that left them nowhere (task 219).
   bool _onOffers(PointerDownEvent press) => _pressOn(_offersArea, press);
+
+  /// Whether [press] fell on a menu: the page's own, of its right button,
+  /// stands in the overlay and not on the page. An item takes the keys as
+  /// the mouse moves over it, and gives them back; pressed where the menu
+  /// came up, with no move, it took none, and the press let the prompt's go
+  /// for good (task 491). Where the keys were to go, the press that opened
+  /// the menu has said already.
+  ///
+  /// What a menu hangs from is in its tap region too, a whole page of links
+  /// among them, but in the route, where no menu open is.
+  bool _onMenu(PointerDownEvent press) {
+    final route = ModalRoute.of(context)?.subtreeContext?.findRenderObject();
+    if (route == null) return false;
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(result, press.position, press.viewId);
+    return result.path.any(
+          (entry) => switch (entry.target) {
+            RenderTapRegion(groupId: MenuController()) => true,
+            _ => false,
+          },
+        ) &&
+        !result.path.any((entry) => entry.target == route);
+  }
 
   /// Whether [press] fell on what [area] keys, as the window's tap regions
   /// tell it.

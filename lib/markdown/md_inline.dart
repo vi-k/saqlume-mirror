@@ -975,17 +975,15 @@ final class _Inline {
       final close = text.indexOf(']', at + 2);
       if (close >= 0) {
         final label = text.substring(at + 2, close);
-        final target = references[_label(label.isEmpty ? words : label)];
+        final target =
+            references[mdReferenceLabel(label.isEmpty ? words : label)];
         if (target != null) return (target, close + 1);
         if (label.isNotEmpty) return null;
       }
     }
-    final target = references[_label(words)];
+    final target = references[mdReferenceLabel(words)];
     return target == null ? null : (target, at + 1);
   }
-
-  static String _label(String label) =>
-      label.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
 
   static String _unescape(String text) => text.replaceAllMapped(
     RegExp(r'''\\([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])'''),

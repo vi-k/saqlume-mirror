@@ -10,6 +10,7 @@ import '../core/model/agent_session.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_grid_view.dart' show MdGridChosen;
+import '../window/edit_menu.dart' show MenuCopyIntent;
 import 'agent_frame.dart';
 import 'bottom_memory.dart';
 import 'bottom_terminal.dart';
@@ -402,7 +403,14 @@ final class _ShellViewState extends State<ShellView> {
           _words.copyOn(event) ??
           _page?.copyOn(event) ??
           KeyEventResult.ignored,
-      child: frame,
+      child: Actions(
+        actions: {
+          MenuCopyIntent: CallbackAction<MenuCopyIntent>(
+            onInvoke: (_) => _words.copy() || (_page?.copy() ?? false),
+          ),
+        },
+        child: frame,
+      ),
     ),
   );
 
@@ -595,59 +603,67 @@ final class _ShellViewState extends State<ShellView> {
   Widget _terminalView(TerminalTheme theme) {
     final shell = widget.terminal.shell;
     final folder = widget.terminal.folder;
-    return ConsoleFileDrop(
-      folder: () => widget.terminal.folder,
-      onPaste: (text) {
-        shell.terminal.paste(text);
-        _focus.requestFocus();
+    return Actions(
+      actions: {
+        MenuCopyIntent: CallbackAction<MenuCopyIntent>(
+          onInvoke: (_) =>
+              _words.copy() || (_page?.copy() ?? false) || _keys.copyFromMenu(),
+        ),
       },
-      child: ConsoleFileMenu(
-        links: widget.links,
-        controller: _fileMenu,
-        child: WordsLetGoOnDrag(
-          selection: _words,
-          alsoLetGo: () => _page?.letGo(),
-          child: TerminalView(
-            key: const Key('shell-terminal'),
-            shell.terminal,
-            controller: shell.controller,
-            theme: theme,
-            textStyle: ConsoleFont.of(context),
-            focusNode: _focus,
-            autofocus: true,
-            hardwareKeyboardOnly: false,
-            onKeyEvent: _key,
-            onHyperlinkTap: (uri) => openConsoleHyperlink(
-              widget.links,
-              uri,
-              folder: widget.terminal.folder,
-              files: consoleTaskFiles(
-                context,
-                widget.links,
-                widget.terminal.folder,
-              ),
-            ),
-            onTapUp: (details, cell) => openPlainLink(
-              widget.links,
+      child: ConsoleFileDrop(
+        folder: () => widget.terminal.folder,
+        onPaste: (text) {
+          shell.terminal.paste(text);
+          _focus.requestFocus();
+        },
+        child: ConsoleFileMenu(
+          links: widget.links,
+          controller: _fileMenu,
+          child: WordsLetGoOnDrag(
+            selection: _words,
+            alsoLetGo: () => _page?.letGo(),
+            child: TerminalView(
+              key: const Key('shell-terminal'),
               shell.terminal,
-              cell,
-              folder: widget.terminal.folder,
-              menu: _fileMenu,
-              position: details.globalPosition,
-              files: consoleTaskFiles(
-                context,
+              controller: shell.controller,
+              theme: theme,
+              textStyle: ConsoleFont.of(context),
+              focusNode: _focus,
+              autofocus: true,
+              hardwareKeyboardOnly: false,
+              onKeyEvent: _key,
+              onHyperlinkTap: (uri) => openConsoleHyperlink(
                 widget.links,
-                widget.terminal.folder,
+                uri,
+                folder: widget.terminal.folder,
+                files: consoleTaskFiles(
+                  context,
+                  widget.links,
+                  widget.terminal.folder,
+                ),
               ),
-            ),
-            onContextPress: (cell, position) => offerConsoleLink(
-              widget.links,
-              shell.terminal,
-              cell,
-              folder: folder,
-              menu: _fileMenu,
-              position: position,
-              files: consoleTaskFiles(context, widget.links, folder),
+              onTapUp: (details, cell) => openPlainLink(
+                widget.links,
+                shell.terminal,
+                cell,
+                folder: widget.terminal.folder,
+                menu: _fileMenu,
+                position: details.globalPosition,
+                files: consoleTaskFiles(
+                  context,
+                  widget.links,
+                  widget.terminal.folder,
+                ),
+              ),
+              onContextPress: (cell, position) => offerConsoleLink(
+                widget.links,
+                shell.terminal,
+                cell,
+                folder: folder,
+                menu: _fileMenu,
+                position: position,
+                files: consoleTaskFiles(context, widget.links, folder),
+              ),
             ),
           ),
         ),

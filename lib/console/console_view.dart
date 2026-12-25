@@ -238,6 +238,16 @@ final class _ConsoleViewState extends State<ConsoleView> {
     return KeyEventResult.handled;
   }
 
+  /// «Edit → Copy»: what Command-C copies here ([_keyed]), but for the
+  /// console's own words, which are xterm2's to copy; false for them.
+  bool _copyChosen() {
+    if (_words.copy() || (_page?.copy() ?? false)) return true;
+    final cells = _cells.copy(ConsoleCopy.table);
+    if (cells == null) return _keys.copyFromMenu();
+    unawaited(Clipboard.setData(ClipboardData(text: cells)));
+    return true;
+  }
+
   /// Command-V: the clipboard's files as Terminal pastes them, their paths
   /// ([pastedPaths]); else its text as xterm2 pastes it; else its picture,
   /// as the path of the window's own copy ([_pictureCopy]); and Control-V
@@ -545,7 +555,14 @@ final class _ConsoleViewState extends State<ConsoleView> {
           _words.copyOn(event) ??
           _page?.copyOn(event) ??
           KeyEventResult.ignored,
-      child: frame,
+      child: Actions(
+        actions: {
+          MenuCopyIntent: CallbackAction<MenuCopyIntent>(
+            onInvoke: (_) => _words.copy() || (_page?.copy() ?? false),
+          ),
+        },
+        child: frame,
+      ),
     ),
   );
 
@@ -637,6 +654,9 @@ final class _ConsoleViewState extends State<ConsoleView> {
         actions: {
           MenuPasteIntent: CallbackAction<MenuPasteIntent>(
             onInvoke: (_) => unawaited(_paste(console)),
+          ),
+          MenuCopyIntent: CallbackAction<MenuCopyIntent>(
+            onInvoke: (_) => _copyChosen(),
           ),
         },
         child: _WholeRows(
@@ -915,7 +935,8 @@ const _hardWrapReach = 2;
 
 /// What a Command-click on [cell] opens, as text: the text in its look
 /// around it that names a file or folder ([_styledRunsAt]), a path in
-/// backticks as Claude Code colours it; else a path with spaces in it that
+/// backticks as Claude Code colours it; else the web address the program
+/// broke at the edge ([brokenAddressAt]); else a path with spaces in it that
 /// names something ([spacedPathAt]); else the link in its line, or the
 /// longest of it cut at a space ([spaceCutsAt]), when it names something;
 /// else the longest the program broke over its lines that names a file
@@ -950,6 +971,14 @@ String? plainLinkText(
       return run;
     }
   }
+  final broken = _brokenAddressAt(
+    terminal,
+    cell,
+    around.index,
+    onDisk: (word) =>
+        links.target(word, folder: folder)?.isScheme('file') ?? false,
+  );
+  if (broken != null) return broken;
   final spaced = spacedPathAt(links, line, around.index, folder: folder);
   if (spaced != null) return spaced;
   final found = implicitLinkAt(line, around.index);
@@ -973,6 +1002,27 @@ String? plainLinkText(
   final word = slashWordAt(line, around.index);
   if (word != null && links.target(word, folder: folder) != null) return word;
   return link ?? bareNameWordAt(links, line, around.index, folder: folder);
+}
+
+/// [brokenAddressAt] of the terminal's own rows.
+String? _brokenAddressAt(
+  Terminal terminal,
+  CellOffset cell,
+  int index, {
+  required bool Function(String word) onDisk,
+}) {
+  final rows = terminal.buffer.lines;
+  return brokenAddressAt(
+    (offset) {
+      final y = cell.y + offset;
+      if (y < 0 || y >= rows.length) return null;
+      final line = _rowsOf(terminal, y);
+      return line.first == line.last ? line.text : null;
+    },
+    index,
+    width: terminal.viewWidth,
+    onDisk: onDisk,
+  );
 }
 
 /// The line [cell] is in ([_lineAt]) and up to [reach] lines above and below

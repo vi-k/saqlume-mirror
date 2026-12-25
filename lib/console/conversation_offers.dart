@@ -24,6 +24,7 @@ import '../tracker/tracker_offers.dart';
 import '../tracker/tracker_questions.dart' show trackerQuestionPresses;
 import '../tracker/tracker_session_offers.dart';
 import '../tracker/tracker_stage_actions.dart';
+import '../window/edit_menu.dart' show MenuCopyIntent;
 import 'chosen_ways.dart' show WayPlace;
 import 'console_font.dart';
 import 'console_link.dart';
@@ -1204,7 +1205,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
         ),
       ),
     );
-    return Focus(
+    final page = Focus(
       focusNode: _focus,
       onKeyEvent: _key,
       child: Listener(
@@ -1230,6 +1231,15 @@ class _ConversationOffersState extends State<ConversationOffers> {
           ),
         ),
       ),
+    );
+    return Actions(
+      actions: {
+        MenuCopyIntent: CallbackAction<MenuCopyIntent>(
+          // The field's own words are its own to copy, as for the key.
+          onInvoke: (_) => !_typing.hasFocus && _chosen.copy(),
+        ),
+      },
+      child: page,
     );
   }
 

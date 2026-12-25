@@ -7150,6 +7150,39 @@ void main() {
         }
       });
 
+      test('the removal of Saqlume has claude forget the server', () async {
+        final controller = await withClaude('installed');
+        helper.reply('remove_integrations', const {});
+
+        expect(await controller.removeIntegrations(), isTrue);
+
+        expect(ran.single, ['mcp', 'remove', '--scope', 'user', 'saqlume']);
+        expect(controller.helperLeftovers, isNull);
+      });
+
+      test('a server claude kept is said, and the removal goes on', () async {
+        final controller = await withClaude('installed');
+        helper.reply('remove_integrations', const {});
+        answer = ProcessResult(1, 1, '', 'no\n');
+
+        expect(await controller.removeIntegrations(), isTrue);
+
+        expect(controller.operationError, isNull);
+        expect(controller.helperLeftovers?.claudeServer, isTrue);
+      });
+
+      test('the removal asks nothing of a server not ours', () async {
+        for (final mcp in ['missing', 'conflict']) {
+          final controller = await withClaude(mcp);
+          helper.reply('remove_integrations', const {});
+
+          expect(await controller.removeIntegrations(), isTrue);
+
+          expect(ran, isEmpty, reason: mcp);
+          expect(controller.helperLeftovers, isNull, reason: mcp);
+        }
+      });
+
       test('another vendor does not run claude', () async {
         final controller = await withClaude('missing');
         helper.reply('install_hook', const {'vendor': 'codex'});

@@ -801,6 +801,18 @@ void main() {
       ),
       findsOneWidget,
     );
+    // Solid beside the state, which is solid too (task 499).
+    expect(
+      tester
+          .widget<TrackerPill>(
+            find.descendant(
+              of: _key('tracker-card-offers-pill'),
+              matching: find.byType(TrackerPill),
+            ),
+          )
+          .onPlate,
+      isTrue,
+    );
     await card({
       'offers': [
         {'number': 1, 'state': 'task'},

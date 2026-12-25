@@ -61,7 +61,15 @@ extension TrackerWorkflow {
         cycles[.task] = cycle
         return TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases, warnings: warnings,
-            offered: offered, taskLook: taskLook)
+            offered: offered, taskLook: taskLook, sessions: sessions)
+    }
+
+    /// This workflow with [sessions] for the names of the project's sessions.
+    func withSessions(_ sessions: TrackerSessionNaming?) -> TrackerWorkflow {
+        guard self.sessions != sessions else { return self }
+        return TrackerWorkflow(
+            version: version, firstThing: firstThing, cycles: cycles, releases: releases, warnings: warnings,
+            offered: offered, taskLook: taskLook, sessions: sessions)
     }
 }
 
@@ -119,6 +127,10 @@ struct TrackerWorkflowChoice: Equatable, Sendable {
         }
         self.typeFiles = typeFiles
     }
+
+    /// How the project names its sessions (task 496), nil for one that does
+    /// not say.
+    var sessions: TrackerSessionNaming? { workflow.sessions }
 
     /// The type of [key] as the project has it, nil for one it has not.
     func type(_ key: TrackerTypeKey) -> TrackerTypeChoice? {
@@ -333,12 +345,34 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         let built = TrackerTypeBuild.build(levels, language: language)
         files = files.map { $0.warning(built.workflowWarnings[$0.path] ?? []) }
 
+        // How the project names its sessions (task 496): by its own file
+        // alone, a short name being one project's, and by the fields its
+        // types have, known only now.
+        if let line = userApplies?.sessions?.line {
+            let ignored = TrackerWorkflowIssue(
+                line: line, message: "The names of the sessions are read in a project's own workflow alone; ignored.")
+            files = files.map { $0.origin == .user ? $0.warning([ignored]) : $0 }
+        }
+        var naming: TrackerSessionNaming?
+        if let own = projectPlace?.workflow?.sessions {
+            var said: [TrackerWorkflowIssue] = []
+            naming = own.checked(
+                kinds: { key in
+                    built.types.filter { $0.problem == nil }.compactMap { type in
+                        type.fields.first { $0.key == key }?.kind
+                    }
+                },
+                warn: { said.append(TrackerWorkflowIssue(line: $0, message: $1)) })
+            files = files.map { $0.origin == .project ? $0.warning(said) : $0 }
+        }
+
         func choice(
             _ workflow: TrackerWorkflow, _ origin: TrackerWorkflowOrigin, outdated: TrackerWorkflowOrigin? = nil,
             base: TrackerWorkflowOrigin? = nil
         ) -> TrackerWorkflowChoice {
             TrackerWorkflowChoice(
-                workflow: workflow.withTaskCycle(built.feature), origin: origin, files: files,
+                workflow: workflow.withTaskCycle(built.feature).withSessions(origin == .project ? naming : nil),
+                origin: origin, files: files,
                 standardIsNewer: outdated != nil, base: base, outdated: outdated, types: built.types,
                 offered: built.offered, typeFiles: built.typeFiles, language: language)
         }
