@@ -338,7 +338,7 @@ void main() {
       );
       expect(
         said(ru, 'offer 2 decided by the owner: task #4 in /Users/o/dev/pty'),
-        'владелец завёл из находки 2 задачу #4 в проекте pty',
+        'владелец завёл из находки 2 задачу pty#4',
       );
       expect(
         said(ru, 'offer 3 decided by the owner: fix it here'),
@@ -380,7 +380,7 @@ void main() {
           'added from offer 2 of #7 in /Users/o/dev/pty by the owner',
           epic: false,
         ),
-        'задачу завёл владелец из находки 2 задачи #7 проекта pty',
+        'задачу завёл владелец из находки 2 задачи pty#7',
       );
       expect(
         trackerNoted(
@@ -388,7 +388,7 @@ void main() {
           'added from offer 2 of #7 in /Users/o/dev/pty by the owner',
           epic: false,
         ),
-        'the owner made the task of finding 2 of #7 in the project pty',
+        'the owner made the task of finding 2 of pty#7',
       );
     });
 
@@ -406,12 +406,12 @@ void main() {
       ));
       expect(
         trackerNoted(ru, note, epic: false),
-        'решение по находке 2 задачи #7 проекта pty не записалось: '
+        'решение по находке 2 задачи pty#7 не записалось: '
         'the offer is decided already',
       );
       expect(
         trackerNoted(en, note, epic: false),
-        'the decision of finding 2 of #7 in the project pty was not written: '
+        'the decision of finding 2 of pty#7 was not written: '
         'the offer is decided already',
       );
     });
@@ -582,6 +582,28 @@ void main() {
       // `#21` as written, not escaped: the page's Markdown links it.
       expect(page.text, contains('Decided: task #21'));
       expect(page.text, contains('the owner made task \\#21 of finding 1'));
+    });
+
+    // Task 527: `my_pty#4`, which the page's Markdown links once the helper
+    // says the project's names.
+    test('an offer decided into another project names the task there', () {
+      final page = pageOf(
+        _taskOf(
+          _task13(
+            offers: [
+              {'number': 1, 'state': 'task'},
+            ],
+          ),
+          [
+            _note(_offer),
+            _note(
+              'offer 1 decided by the owner: task #4 in /Users/o/dev/my_pty',
+              at: '2026-12-06 10:20',
+            ),
+          ],
+        ),
+      );
+      expect(page.text, contains(r'Decided: task my\_pty#4'));
     });
 
     test(

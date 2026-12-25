@@ -624,6 +624,8 @@ extension LiveHelperDaemon {
             return try await trackerRoutine(project: project, key: key, context: context)
         case let .trackerArchivedRoutine(project, key):
             return try await trackerArchivedRoutine(project: project, key: key, context: context)
+        case .trackerDirectory:
+            return try await trackerDirectory(context: context)
         case let .trackerArchive(project, page):
             return try await trackerArchive(project: project, page: page, context: context)
         case let .trackerArchivedTask(project, number):

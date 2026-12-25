@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import '../app/dashboard_section.dart';
 import '../changes/picture_view.dart';
 import '../console/console_launch.dart';
-import '../console/console_link.dart' show consoleLinkInTab;
 import '../console/drawer_colour.dart';
 import '../console/held_sends.dart' show heldSendDelay, heldSends;
 import '../console/held_view.dart';
@@ -25,20 +24,24 @@ import '../tracker/tracker_filter.dart'
 import '../tracker/tracker_model.dart'
     show
         TrackerDatePeriod,
-        TrackerNumber,
-        TrackerRef,
-        TrackerRoutineKey,
         TrackerTypeKey,
-        isChangesTab,
-        isTrackerTab,
         trackerNewTabOf,
         trackerPageKey,
         trackerPageOf,
         trackerTabOf;
-import '../tracker/tracker_session_offers.dart' show SessionOfferKey;
+import 'file_tabs.dart';
+import 'history_drawer_place.dart';
 import 'kept_blocks.dart';
 import 'panel_tab.dart';
+import 'session_panes.dart';
 import 'tab_blocks.dart';
+import 'todo_sent.dart';
+
+export 'file_tabs.dart'
+    show FileTabs, isFileTabsKey, isPagePlace, projectPageKey;
+export 'history_drawer_place.dart';
+export 'session_panes.dart' show SessionPanes;
+export 'todo_sent.dart';
 
 /// A terminal of the window as the layout keeps it: its id, and the folder
 /// its shell stood in last.
@@ -49,132 +52,6 @@ typedef KeptTerminal = ({String id, String folder});
 /// opens it there again by `codex resume`, as it opens the console of
 /// [WindowLayout.centreJob].
 typedef KeptThread = ({String folder, String thread});
-
-/// A task of To Do taken to a session's console ([WindowLayout.todoSent]):
-/// the task's words and line, the session's id among the panel's rows and
-/// its name then, none when the panel had no row for what the centre
-/// showed, and when.
-@immutable
-final class TodoSent {
-  const TodoSent({
-    required this.words,
-    this.line,
-    this.session,
-    this.name,
-    required this.at,
-  });
-
-  /// The task's words where it was last found.
-  final String words;
-
-  /// The task's 0-based line in [TodoMarks.text], or null for a mark whose
-  /// task is not there: gone, or read from a build that kept no lines.
-  final int? line;
-
-  /// The id of the session's row, `AgentSession.id`.
-  final String? session;
-
-  /// The name its row bore at the time.
-  final String? name;
-
-  final DateTime at;
-
-  /// The same mark on the task of [words] at [line].
-  TodoSent placed({required String words, int? line}) =>
-      TodoSent(words: words, line: line, session: session, name: name, at: at);
-
-  Map<String, Object?> toJson() => {
-    'words': words,
-    'line': ?line,
-    'session': ?session,
-    'name': ?name,
-    'at': at.toUtc().toIso8601String(),
-  };
-
-  /// One a build wrote, or null for what it did not. A build that kept the
-  /// marks by their words ([words]) wrote neither words nor line.
-  static TodoSent? fromJson(Object? value, {String? words}) {
-    if (value is! Map) return null;
-    final session = value['session'];
-    final name = value['name'];
-    final line = value['line'];
-    final task = value['words'] is String ? value['words'] as String : words;
-    if (task == null) return null;
-    if (value['at'] case final String at) {
-      if (DateTime.tryParse(at) case final moment?) {
-        return TodoSent(
-          words: task,
-          line: line is int && line >= 0 ? line : null,
-          session: session is String ? session : null,
-          name: name is String ? name : null,
-          at: moment,
-        );
-      }
-    }
-    return null;
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is TodoSent &&
-      other.words == words &&
-      other.line == line &&
-      other.session == session &&
-      other.name == name &&
-      other.at == at;
-
-  @override
-  int get hashCode => Object.hash(words, line, session, name, at);
-
-  @override
-  String toString() => 'TodoSent($words @$line, $session, $name, $at)';
-}
-
-/// The marks of one task file's tasks taken to a session
-/// ([WindowLayout.todoSent]), and the text of the file their lines are lines
-/// of: a change made while no view of the file is open is followed from it
-/// when one opens.
-@immutable
-final class TodoMarks {
-  const TodoMarks({this.text, this.marks = const []});
-
-  /// The text of the file [marks] were last placed in, or null for marks
-  /// read from a build that kept none.
-  final String? text;
-
-  final List<TodoSent> marks;
-
-  Map<String, Object?> toJson() => {
-    'text': ?text,
-    'marks': [for (final mark in marks) mark.toJson()],
-  };
-
-  /// One a build wrote, or null for what it did not or one with no mark.
-  static TodoMarks? fromJson(Object? value) {
-    if (value is! Map || value['marks'] is! List) return null;
-    final text = value['text'];
-    final marks = [
-      for (final mark in value['marks'] as List) ?TodoSent.fromJson(mark),
-    ];
-    if (marks.isEmpty) return null;
-    return TodoMarks(
-      text: text is String ? text : null,
-      marks: List.unmodifiable(marks),
-    );
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is TodoMarks &&
-      other.text == text &&
-      listEquals(other.marks, marks);
-
-  @override
-  int get hashCode => Object.hash(text, Object.hashAll(marks));
-
-  @override
-  String toString() => 'TodoMarks($marks)';
-}
 
 /// The two sides of the window, either side of its centre: the agents' on
 /// the left, and on the right the panel of tabs ([PanelTab]).
@@ -1019,8 +896,8 @@ final class WindowLayout {
       .clamp(minimum, math.max(minimum, math.min(maximum, room)))
       .toDouble();
 
-  /// The centre shows [centre], or the console of [job] over it. Written
-  /// out rather than copied: a page shown takes the console away, and
+  /// The centre shows [centre], or the console of [job] over it. Every field
+  /// of the centre is given: a page shown takes the console away, and
   /// [copyWith] keeps what it is not given.
   WindowLayout showing(
     DashboardSection centre, {
@@ -1028,29 +905,25 @@ final class WindowLayout {
     String? terminal,
     String? item,
     String? project,
-  }) => WindowLayout._(
-    left: left,
-    tabs: tabs,
-    chartRows: chartRows,
-    leftWidth: leftWidth,
-    rightWidth: rightWidth,
+  }) => copyWith(
     centre: centre,
-    centreJob: isJobName(job) ? job : null,
-    centreTerminal: job == null && terminals.any((kept) => kept.id == terminal)
+    centreJob: () => isJobName(job) ? job : null,
+    centreTerminal: () =>
+        job == null && terminals.any((kept) => kept.id == terminal)
         ? terminal
         : null,
     // A terminal that is none of [terminals] is codex's: what it resumes is
     // told by [withTerminals].
-    centreThread:
+    centreThread: () =>
         job == null &&
             terminal != null &&
             terminals.every((kept) => kept.id != terminal)
         ? centreThread
         : null,
-    centreItem: job == null && terminal == null && item != null
+    centreItem: () => job == null && terminal == null && item != null
         ? (trackerTabOf(item) == null ? null : item)
         : null,
-    centreProject:
+    centreProject: () =>
         job == null &&
             terminal == null &&
             item == null &&
@@ -1058,46 +931,6 @@ final class WindowLayout {
             project.isNotEmpty
         ? project
         : null,
-    terminals: terminals,
-    unmarkedLaunches: unmarkedLaunches,
-    arranged: arranged,
-    signsMove: signsMove,
-    signStyle: signStyle,
-    sendDelay: sendDelay,
-    actionLog: actionLog,
-    codeEditor: codeEditor,
-    consoleFont: consoleFont,
-    consoleWeight: consoleWeight,
-    consoleBold: consoleBold,
-    todoFiles: todoFiles,
-    doneOpenAtFirst: doneOpenAtFirst,
-    waitingOnlyAtFirst: waitingOnlyAtFirst,
-    keptBlocks: keptBlocks,
-    trackerAllReleases: trackerAllReleases,
-    trackerArchiveByNumber: trackerArchiveByNumber,
-    trackerRowOrder: trackerRowOrder,
-    trackerRoutinePausedShown: trackerRoutinePausedShown,
-    trackerRoutineClosedShown: trackerRoutineClosedShown,
-    todoFolded: todoFolded,
-    trackerFolded: trackerFolded,
-    trackerGroupsShown: trackerGroupsShown,
-    trackerEpicViews: trackerEpicViews,
-    trackerHiddenTypes: trackerHiddenTypes,
-    trackerHiddenPeriods: trackerHiddenPeriods,
-    todoSent: todoSent,
-    tabMemory: tabMemory,
-    place: place,
-    blocksPlace: blocksPlace,
-    changesAt: changesAt,
-    sessionHeading: sessionHeading,
-    fileTabs: fileTabs,
-    historyDrawer: historyDrawer,
-    sessionPanes: sessionPanes,
-    drawerColours: drawerColours,
-    blockColours: blockColours,
-    explorerOpen: explorerOpen,
-    changesWidth: changesWidth,
-    pictureView: pictureView,
   );
 
   /// The window's terminals as they are now; the centre's one stays only if
@@ -1106,60 +939,12 @@ final class WindowLayout {
   WindowLayout withTerminals(
     List<KeptTerminal> terminals, {
     KeptThread? centreThread,
-  }) => WindowLayout._(
-    left: left,
-    tabs: tabs,
-    chartRows: chartRows,
-    leftWidth: leftWidth,
-    rightWidth: rightWidth,
-    centre: centre,
-    centreJob: centreJob,
-    centreTerminal: terminals.any((kept) => kept.id == centreTerminal)
+  }) => copyWith(
+    centreTerminal: () => terminals.any((kept) => kept.id == centreTerminal)
         ? centreTerminal
         : null,
-    centreThread: centreJob == null ? centreThread : null,
-    centreItem: centreItem,
-    centreProject: centreProject,
+    centreThread: () => centreJob == null ? centreThread : null,
     terminals: List.unmodifiable(terminals),
-    unmarkedLaunches: unmarkedLaunches,
-    arranged: arranged,
-    signsMove: signsMove,
-    signStyle: signStyle,
-    sendDelay: sendDelay,
-    actionLog: actionLog,
-    codeEditor: codeEditor,
-    consoleFont: consoleFont,
-    consoleWeight: consoleWeight,
-    consoleBold: consoleBold,
-    todoFiles: todoFiles,
-    doneOpenAtFirst: doneOpenAtFirst,
-    waitingOnlyAtFirst: waitingOnlyAtFirst,
-    keptBlocks: keptBlocks,
-    trackerAllReleases: trackerAllReleases,
-    trackerArchiveByNumber: trackerArchiveByNumber,
-    trackerRowOrder: trackerRowOrder,
-    trackerRoutinePausedShown: trackerRoutinePausedShown,
-    trackerRoutineClosedShown: trackerRoutineClosedShown,
-    todoFolded: todoFolded,
-    trackerFolded: trackerFolded,
-    trackerGroupsShown: trackerGroupsShown,
-    trackerEpicViews: trackerEpicViews,
-    trackerHiddenTypes: trackerHiddenTypes,
-    trackerHiddenPeriods: trackerHiddenPeriods,
-    todoSent: todoSent,
-    tabMemory: tabMemory,
-    place: place,
-    blocksPlace: blocksPlace,
-    changesAt: changesAt,
-    sessionHeading: sessionHeading,
-    fileTabs: fileTabs,
-    historyDrawer: historyDrawer,
-    sessionPanes: sessionPanes,
-    drawerColours: drawerColours,
-    blockColours: blockColours,
-    explorerOpen: explorerOpen,
-    changesWidth: changesWidth,
-    pictureView: pictureView,
   );
 
   WindowLayout withSignsMove(bool signsMove) => copyWith(signsMove: signsMove);
@@ -1315,225 +1100,20 @@ final class WindowLayout {
       copyWith(sessionHeading: heading);
 
   /// [font] as the consoles' family, or nothing for the default.
-  WindowLayout withConsoleFont(String? font) => WindowLayout._(
-    left: left,
-    tabs: tabs,
-    chartRows: chartRows,
-    leftWidth: leftWidth,
-    rightWidth: rightWidth,
-    centre: centre,
-    centreJob: centreJob,
-    centreTerminal: centreTerminal,
-    centreThread: centreThread,
-    centreItem: centreItem,
-    centreProject: centreProject,
-    terminals: terminals,
-    unmarkedLaunches: unmarkedLaunches,
-    arranged: arranged,
-    signsMove: signsMove,
-    signStyle: signStyle,
-    sendDelay: sendDelay,
-    actionLog: actionLog,
-    codeEditor: codeEditor,
-    consoleFont: font,
-    consoleWeight: consoleWeight,
-    consoleBold: consoleBold,
-    todoFiles: todoFiles,
-    doneOpenAtFirst: doneOpenAtFirst,
-    waitingOnlyAtFirst: waitingOnlyAtFirst,
-    keptBlocks: keptBlocks,
-    trackerAllReleases: trackerAllReleases,
-    trackerArchiveByNumber: trackerArchiveByNumber,
-    trackerRowOrder: trackerRowOrder,
-    trackerRoutinePausedShown: trackerRoutinePausedShown,
-    trackerRoutineClosedShown: trackerRoutineClosedShown,
-    todoFolded: todoFolded,
-    trackerFolded: trackerFolded,
-    trackerGroupsShown: trackerGroupsShown,
-    trackerEpicViews: trackerEpicViews,
-    trackerHiddenTypes: trackerHiddenTypes,
-    trackerHiddenPeriods: trackerHiddenPeriods,
-    todoSent: todoSent,
-    tabMemory: tabMemory,
-    place: place,
-    blocksPlace: blocksPlace,
-    changesAt: changesAt,
-    sessionHeading: sessionHeading,
-    fileTabs: fileTabs,
-    historyDrawer: historyDrawer,
-    sessionPanes: sessionPanes,
-    drawerColours: drawerColours,
-    blockColours: blockColours,
-    explorerOpen: explorerOpen,
-    changesWidth: changesWidth,
-    pictureView: pictureView,
-  );
+  WindowLayout withConsoleFont(String? font) =>
+      copyWith(consoleFont: () => font);
 
   /// [weight] as the consoles' text weight, or nothing for regular.
-  WindowLayout withConsoleWeight(int? weight) => WindowLayout._(
-    left: left,
-    tabs: tabs,
-    chartRows: chartRows,
-    leftWidth: leftWidth,
-    rightWidth: rightWidth,
-    centre: centre,
-    centreJob: centreJob,
-    centreTerminal: centreTerminal,
-    centreThread: centreThread,
-    centreItem: centreItem,
-    centreProject: centreProject,
-    terminals: terminals,
-    unmarkedLaunches: unmarkedLaunches,
-    arranged: arranged,
-    signsMove: signsMove,
-    signStyle: signStyle,
-    sendDelay: sendDelay,
-    actionLog: actionLog,
-    codeEditor: codeEditor,
-    consoleFont: consoleFont,
-    consoleWeight: weight,
-    consoleBold: consoleBold,
-    todoFiles: todoFiles,
-    doneOpenAtFirst: doneOpenAtFirst,
-    waitingOnlyAtFirst: waitingOnlyAtFirst,
-    keptBlocks: keptBlocks,
-    trackerAllReleases: trackerAllReleases,
-    trackerArchiveByNumber: trackerArchiveByNumber,
-    trackerRowOrder: trackerRowOrder,
-    trackerRoutinePausedShown: trackerRoutinePausedShown,
-    trackerRoutineClosedShown: trackerRoutineClosedShown,
-    todoFolded: todoFolded,
-    trackerFolded: trackerFolded,
-    trackerGroupsShown: trackerGroupsShown,
-    trackerEpicViews: trackerEpicViews,
-    trackerHiddenTypes: trackerHiddenTypes,
-    trackerHiddenPeriods: trackerHiddenPeriods,
-    todoSent: todoSent,
-    tabMemory: tabMemory,
-    place: place,
-    blocksPlace: blocksPlace,
-    changesAt: changesAt,
-    sessionHeading: sessionHeading,
-    fileTabs: fileTabs,
-    historyDrawer: historyDrawer,
-    sessionPanes: sessionPanes,
-    drawerColours: drawerColours,
-    blockColours: blockColours,
-    explorerOpen: explorerOpen,
-    changesWidth: changesWidth,
-    pictureView: pictureView,
-  );
+  WindowLayout withConsoleWeight(int? weight) =>
+      copyWith(consoleWeight: () => weight);
 
   /// [weight] as the consoles' bold weight, or nothing for three steps
   /// over their text weight.
-  WindowLayout withConsoleBold(int? weight) => WindowLayout._(
-    left: left,
-    tabs: tabs,
-    chartRows: chartRows,
-    leftWidth: leftWidth,
-    rightWidth: rightWidth,
-    centre: centre,
-    centreJob: centreJob,
-    centreTerminal: centreTerminal,
-    centreThread: centreThread,
-    centreItem: centreItem,
-    centreProject: centreProject,
-    terminals: terminals,
-    unmarkedLaunches: unmarkedLaunches,
-    arranged: arranged,
-    signsMove: signsMove,
-    signStyle: signStyle,
-    sendDelay: sendDelay,
-    actionLog: actionLog,
-    codeEditor: codeEditor,
-    consoleFont: consoleFont,
-    consoleWeight: consoleWeight,
-    consoleBold: weight,
-    todoFiles: todoFiles,
-    doneOpenAtFirst: doneOpenAtFirst,
-    waitingOnlyAtFirst: waitingOnlyAtFirst,
-    keptBlocks: keptBlocks,
-    trackerAllReleases: trackerAllReleases,
-    trackerArchiveByNumber: trackerArchiveByNumber,
-    trackerRowOrder: trackerRowOrder,
-    trackerRoutinePausedShown: trackerRoutinePausedShown,
-    trackerRoutineClosedShown: trackerRoutineClosedShown,
-    todoFolded: todoFolded,
-    trackerFolded: trackerFolded,
-    trackerGroupsShown: trackerGroupsShown,
-    trackerEpicViews: trackerEpicViews,
-    trackerHiddenTypes: trackerHiddenTypes,
-    trackerHiddenPeriods: trackerHiddenPeriods,
-    todoSent: todoSent,
-    tabMemory: tabMemory,
-    place: place,
-    blocksPlace: blocksPlace,
-    changesAt: changesAt,
-    sessionHeading: sessionHeading,
-    fileTabs: fileTabs,
-    historyDrawer: historyDrawer,
-    sessionPanes: sessionPanes,
-    drawerColours: drawerColours,
-    blockColours: blockColours,
-    explorerOpen: explorerOpen,
-    changesWidth: changesWidth,
-    pictureView: pictureView,
-  );
+  WindowLayout withConsoleBold(int? weight) =>
+      copyWith(consoleBold: () => weight);
 
   /// [id] remembered as the editor to open with, or nothing to be asked.
-  WindowLayout withCodeEditor(String? id) => WindowLayout._(
-    left: left,
-    tabs: tabs,
-    chartRows: chartRows,
-    leftWidth: leftWidth,
-    rightWidth: rightWidth,
-    centre: centre,
-    centreJob: centreJob,
-    centreTerminal: centreTerminal,
-    centreThread: centreThread,
-    centreItem: centreItem,
-    centreProject: centreProject,
-    terminals: terminals,
-    unmarkedLaunches: unmarkedLaunches,
-    arranged: arranged,
-    signsMove: signsMove,
-    signStyle: signStyle,
-    sendDelay: sendDelay,
-    actionLog: actionLog,
-    codeEditor: id,
-    consoleFont: consoleFont,
-    consoleWeight: consoleWeight,
-    consoleBold: consoleBold,
-    todoFiles: todoFiles,
-    doneOpenAtFirst: doneOpenAtFirst,
-    waitingOnlyAtFirst: waitingOnlyAtFirst,
-    keptBlocks: keptBlocks,
-    trackerAllReleases: trackerAllReleases,
-    trackerArchiveByNumber: trackerArchiveByNumber,
-    trackerRowOrder: trackerRowOrder,
-    trackerRoutinePausedShown: trackerRoutinePausedShown,
-    trackerRoutineClosedShown: trackerRoutineClosedShown,
-    todoFolded: todoFolded,
-    trackerFolded: trackerFolded,
-    trackerGroupsShown: trackerGroupsShown,
-    trackerEpicViews: trackerEpicViews,
-    trackerHiddenTypes: trackerHiddenTypes,
-    trackerHiddenPeriods: trackerHiddenPeriods,
-    todoSent: todoSent,
-    tabMemory: tabMemory,
-    place: place,
-    blocksPlace: blocksPlace,
-    changesAt: changesAt,
-    sessionHeading: sessionHeading,
-    fileTabs: fileTabs,
-    historyDrawer: historyDrawer,
-    sessionPanes: sessionPanes,
-    drawerColours: drawerColours,
-    blockColours: blockColours,
-    explorerOpen: explorerOpen,
-    changesWidth: changesWidth,
-    pictureView: pictureView,
-  );
+  WindowLayout withCodeEditor(String? id) => copyWith(codeEditor: () => id);
 
   /// [file] remembered as [project]'s task file; null is «no todo for this
   /// project», which is kept, not dropped.
@@ -2492,7 +2072,9 @@ final class WindowLayout {
 
   /// Given [left] or [tabs], the blocks are held as [WindowLayout.new]
   /// holds them ([arrangedBlocks]); given neither, they are kept as they
-  /// are.
+  /// are. A field that may be null is given as a function, whose null takes
+  /// it away; what the centre shows goes by [showing] and [withTerminals],
+  /// which hold its fields together.
   WindowLayout copyWith({
     List<CompactBlockKind>? left,
     Map<PanelTab, List<CompactBlockKind>>? tabs,
@@ -2500,12 +2082,22 @@ final class WindowLayout {
     double? leftWidth,
     double? rightWidth,
     DashboardSection? centre,
+    String? Function()? centreJob,
+    String? Function()? centreTerminal,
+    KeptThread? Function()? centreThread,
+    String? Function()? centreItem,
+    String? Function()? centreProject,
+    List<KeptTerminal>? terminals,
     List<String>? unmarkedLaunches,
     bool? arranged,
     bool? signsMove,
     SignStyle? signStyle,
     Duration? sendDelay,
     bool? actionLog,
+    String? Function()? codeEditor,
+    String? Function()? consoleFont,
+    int? Function()? consoleWeight,
+    int? Function()? consoleBold,
     Map<String, String?>? todoFiles,
     KeptBlocks? keptBlocks,
     Set<String>? trackerAllReleases,
@@ -2544,22 +2136,28 @@ final class WindowLayout {
       leftWidth: leftWidth ?? this.leftWidth,
       rightWidth: rightWidth ?? this.rightWidth,
       centre: centre ?? this.centre,
-      centreJob: centreJob,
-      centreTerminal: centreTerminal,
-      centreThread: centreThread,
-      centreItem: centreItem,
-      centreProject: centreProject,
-      terminals: terminals,
+      centreJob: centreJob == null ? this.centreJob : centreJob(),
+      centreTerminal: centreTerminal == null
+          ? this.centreTerminal
+          : centreTerminal(),
+      centreThread: centreThread == null ? this.centreThread : centreThread(),
+      centreItem: centreItem == null ? this.centreItem : centreItem(),
+      centreProject: centreProject == null
+          ? this.centreProject
+          : centreProject(),
+      terminals: terminals ?? this.terminals,
       unmarkedLaunches: unmarkedLaunches ?? this.unmarkedLaunches,
       arranged: arranged ?? this.arranged,
       signsMove: signsMove ?? this.signsMove,
       signStyle: signStyle ?? this.signStyle,
       sendDelay: sendDelay ?? this.sendDelay,
       actionLog: actionLog ?? this.actionLog,
-      codeEditor: codeEditor,
-      consoleFont: consoleFont,
-      consoleWeight: consoleWeight,
-      consoleBold: consoleBold,
+      codeEditor: codeEditor == null ? this.codeEditor : codeEditor(),
+      consoleFont: consoleFont == null ? this.consoleFont : consoleFont(),
+      consoleWeight: consoleWeight == null
+          ? this.consoleWeight
+          : consoleWeight(),
+      consoleBold: consoleBold == null ? this.consoleBold : consoleBold(),
       todoFiles: todoFiles ?? this.todoFiles,
       doneOpenAtFirst: doneOpenAtFirst,
       waitingOnlyAtFirst: waitingOnlyAtFirst,
@@ -2704,21 +2302,7 @@ final class WindowLayout {
     if (fileTabs.isNotEmpty)
       'file_tabs': {
         for (final MapEntry(key: row, value: tabs) in fileTabs.entries)
-          row: {
-            'files': tabs.files,
-            'shown': ?tabs.shown,
-            if (tabs.held.isNotEmpty) 'held': tabs.held,
-            if (tabs.sources.isNotEmpty) 'sources': [...tabs.sources],
-            if (tabs.changes.isNotEmpty) 'changes': [...tabs.changes],
-            if (tabs.places.isNotEmpty) 'places': tabs.places,
-            if (tabs.anchors.isNotEmpty) 'anchors': tabs.anchors,
-            if (tabs.panels.isNotEmpty)
-              'panels': {
-                for (final MapEntry(key: path, value: memory)
-                    in tabs.panels.entries)
-                  path: _tabMemoryJson(memory),
-              },
-          },
+          row: tabs.toJson(),
       },
     // Under a name of its own: the builds before 2026-11-06 wrote
     // `todo_sent`, the marks by their words, which is still read.
@@ -2741,7 +2325,7 @@ final class WindowLayout {
     // been read into it.
     'tab_memory': {
       for (final MapEntry(key: place, value: memory) in tabMemory.entries)
-        place: _tabMemoryJson(memory),
+        place: tabMemoryJson(memory),
     },
   };
 
@@ -2825,7 +2409,7 @@ final class WindowLayout {
     if (value['tab_memory'] case final Map stored) {
       for (final MapEntry(key: place, value: memory) in stored.entries) {
         // The changes' tab is no project's: it is kept with the changes.
-        if (_tabMemoryFromJson(memory) case final read?
+        if (tabMemoryFromJson(memory) case final read?
             when place is String && read.tab != PanelTab.changes) {
           tabMemory[place] = read;
         }
@@ -2888,9 +2472,9 @@ final class WindowLayout {
       blocksPlace: noProjectPlace,
       changesAt: null,
       sessionHeading: SessionHeading.fromJson(value['session_heading']),
-      fileTabs: _fileTabsFromJson(value['file_tabs']),
+      fileTabs: fileTabsFromJson(value['file_tabs']),
       historyDrawer: HistoryDrawerPlace.fromJson(value['history_drawer']),
-      sessionPanes: _sessionPanesFromJson(value['session_panes']),
+      sessionPanes: sessionPanesFromJson(value['session_panes']),
       drawerColours: drawerColoursFromJson(value['drawer_colours']),
       blockColours: blockColoursFromJson(value['block_colours']),
       explorerOpen: _explorerOpenFromJson(value['explorer_open']),
@@ -3139,382 +2723,6 @@ final class WindowLayout {
   }
 }
 
-/// How History of the agents' consoles was left: its tab shown or not, and
-/// its filter. One for every session ([WindowLayout.historyDrawerOf]).
-/// History stood as a drawer under the console as well, open or not and at
-/// its share of the height, «иметь перед собой одновременно всегда готовую
-/// сводку и часть консоли» (the owner, 2026-11-12), until «убери Беседу
-/// из Консоли» (2026-12-04): what a build before it wrote of the drawer
-/// is read as nothing. It kept when the owner was last told what History
-/// is, and whether to tell again, till «Беседу хранить всегда на диске»
-/// (the owner's task 296, 2026-12-13) took the telling away: what a build
-/// before it wrote of that is read as nothing too.
-@immutable
-final class HistoryDrawerPlace {
-  const HistoryDrawerPlace({
-    this.filter = HistoryFilter.all,
-    this.full = false,
-  });
-
-  /// Which entries its page shows, chosen in the row of filters in its
-  /// header or in its menu.
-  final HistoryFilter filter;
-
-  /// Whether History's tab is shown, over the whole agent, its console
-  /// under it unseen: «беседу сделать отдельной вкладкой наравне
-  /// с Консолью» (the owner's task 74, 2026-12-03). ⌘Y and «View →
-  /// Conversation» turn it on and off; a file shown over it keeps it, to
-  /// come back to.
-  final bool full;
-
-  HistoryDrawerPlace copyWith({HistoryFilter? filter, bool? full}) =>
-      HistoryDrawerPlace(
-        filter: filter ?? this.filter,
-        full: full ?? this.full,
-      );
-
-  Map<String, Object?> toJson() => {
-    if (filter != HistoryFilter.all) 'filter': filter.name,
-    if (full) 'full': true,
-  };
-
-  /// What was written, or History as it starts. «Сводка» written as its
-  /// filter, before 2026-11-28, is «Всё».
-  static HistoryDrawerPlace fromJson(Object? value) {
-    if (value is! Map) return const HistoryDrawerPlace();
-    return HistoryDrawerPlace(
-      filter: HistoryFilter.fromName(value['filter']),
-      full: value['full'] == true,
-    );
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is HistoryDrawerPlace &&
-      other.filter == filter &&
-      other.full == full;
-
-  @override
-  int get hashCode => Object.hash(filter, full);
-
-  @override
-  String toString() => 'HistoryDrawerPlace(filter: $filter, full: $full)';
-}
-
-/// History of one row as the owner left it ([WindowLayout.sessionPanes]):
-/// its tab shown or not, and its filter. A filter of none is the one
-/// History starts with. A build before «убери Беседу из Консоли» (the
-/// owner, 2026-12-04) kept the drawer under the console here as well, open
-/// or not, its share, its lines, the summary alone and put away from over
-/// the whole agent: read as nothing.
-///
-/// And how the tasks the row's session holds are drawn at the top of its
-/// Conversation ([heldView], task 237): as the tab and the filter, kept for
-/// the row, over a restart too. None is the full view, which a new session
-/// starts with: «вид 1. с остальным согласен» (the owner, 2026-12-09); a
-/// row in it is not written, and `held_view: 'full'` reads as it.
-///
-/// And how the offers under its Conversation's prompt were left
-/// ([offersOpen], [offersShown], task 219): open or folded, and the offer
-/// whose tab was shown. A new session's are folded, and so is a layout
-/// written before them. And the offer the owner chose, gone for a moment
-/// while another stands in for it, with its stage ([offersChosen],
-/// [offersChosenStage], task 283).
-@immutable
-final class SessionPanes {
-  const SessionPanes({
-    this.historyFilter,
-    this.historyFull = false,
-    this.heldView,
-    this.offersOpen = false,
-    this.offersShown,
-    this.offersChosen,
-    this.offersChosenStage,
-  });
-
-  final HistoryFilter? historyFilter;
-
-  /// History's tab shown ([HistoryDrawerPlace.full]).
-  final bool historyFull;
-
-  /// The view of the tasks held at the top of the Conversation
-  /// ([WindowLayout.heldViewOf]); none, or [HeldView.full], the full one.
-  final HeldView? heldView;
-
-  /// Whether the offers under the Conversation's prompt are open
-  /// ([WindowLayout.offersOf]).
-  final bool offersOpen;
-
-  /// The offer whose tab they showed; none, the first.
-  final SessionOfferKey? offersShown;
-
-  /// The offer the owner chose, gone from the list while [offersShown]
-  /// stands in for it ([OffersPlace.chosen]), and the stage of an
-  /// acceptance chosen ([OffersPlace.chosenStage]).
-  final SessionOfferKey? offersChosen;
-  final String? offersChosenStage;
-
-  /// As a row with none of its own: nothing worth keeping.
-  bool get isDefault =>
-      historyFilter == null &&
-      !historyFull &&
-      (heldView == null || heldView == HeldView.full) &&
-      !offersOpen &&
-      offersShown == null &&
-      offersChosen == null &&
-      offersChosenStage == null;
-
-  SessionPanes copyWith({
-    HistoryFilter? historyFilter,
-    bool? historyFull,
-    HeldView? heldView,
-  }) => SessionPanes(
-    historyFilter: historyFilter ?? this.historyFilter,
-    historyFull: historyFull ?? this.historyFull,
-    heldView: heldView ?? this.heldView,
-    offersOpen: offersOpen,
-    offersShown: offersShown,
-    offersChosen: offersChosen,
-    offersChosenStage: offersChosenStage,
-  );
-
-  Map<String, Object?> toJson() => {
-    'history_filter': ?historyFilter?.name,
-    if (historyFull) 'history_full': true,
-    if (heldView case final view? when view != HeldView.full)
-      'held_view': view.name,
-    if (offersOpen) 'offers_open': true,
-    if (offersShown case final shown?)
-      'offers_shown': {
-        'project': shown.project,
-        ..._offerItemJson(shown.item),
-        'offer': shown.offer,
-      },
-    if (offersChosen case final chosen?)
-      'offers_chosen': {
-        'project': chosen.project,
-        ..._offerItemJson(chosen.item),
-        'offer': chosen.offer,
-        'stage': ?offersChosenStage,
-      },
-  };
-
-  /// An offer's item as the file writes it: `item`, a number, or a
-  /// routine's `routine`, its key (task 426).
-  static Map<String, Object> _offerItemJson(TrackerRef item) => switch (item) {
-    TrackerNumber(:final value) => {'item': value},
-    TrackerRoutineKey(:final value) => {'routine': value},
-  };
-
-  static SessionOfferKey? _offerKeyOf(Object? value) => switch (value) {
-    {
-      'project': final String project,
-      'routine': final String key,
-      'offer': final int offer,
-    } =>
-      (project: project, item: TrackerRoutineKey(key), offer: offer),
-    {
-      'project': final String project,
-      'item': final int item,
-      'offer': final int offer,
-    } =>
-      (project: project, item: TrackerNumber(item), offer: offer),
-    _ => null,
-  };
-
-  /// What was written; a filter or a view this build does not know is
-  /// none: «Сводка», of a build before 2026-11-28, too.
-  static SessionPanes fromJson(Map<Object?, Object?> value) {
-    final filter = value['history_filter'];
-    final view = value['held_view'];
-    return SessionPanes(
-      historyFilter: HistoryFilter.values
-          .where((known) => known.name == filter)
-          .firstOrNull,
-      historyFull: value['history_full'] == true,
-      heldView: HeldView.values
-          .where((known) => known.name == view)
-          .firstOrNull,
-      offersOpen: value['offers_open'] == true,
-      offersShown: _offerKeyOf(value['offers_shown']),
-      offersChosen: _offerKeyOf(value['offers_chosen']),
-      offersChosenStage: switch (value['offers_chosen']) {
-        {'stage': final String stage} => stage,
-        _ => null,
-      },
-    );
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is SessionPanes &&
-      other.historyFilter == historyFilter &&
-      other.historyFull == historyFull &&
-      other.heldView == heldView &&
-      other.offersOpen == offersOpen &&
-      other.offersShown == offersShown &&
-      other.offersChosen == offersChosen &&
-      other.offersChosenStage == offersChosenStage;
-
-  @override
-  int get hashCode => Object.hash(
-    historyFilter,
-    historyFull,
-    heldView,
-    offersOpen,
-    offersShown,
-    offersChosen,
-    offersChosenStage,
-  );
-
-  @override
-  String toString() =>
-      'SessionPanes(history: $historyFilter, full: $historyFull, '
-      'held: $heldView, offers open: $offersOpen, shown: $offersShown, '
-      'chosen: $offersChosen $offersChosenStage)';
-}
-
-/// The stored panes this build can read: a key of [isFileTabsKey]'s shape;
-/// a row left as one with none is dropped.
-Map<String, SessionPanes> _sessionPanesFromJson(Object? value) {
-  if (value is! Map) return const {};
-  return Map.unmodifiable({
-    for (final MapEntry(:key, value: stored) in value.entries)
-      if (key is String && isFileTabsKey(key) && stored is Map)
-        if (SessionPanes.fromJson(stored) case final panes
-            when !panes.isDefault)
-          key: panes,
-  });
-}
-
-/// The files open beside a row's console, in the order they were opened,
-/// and the one the centre shows; null [shown] is the console.
-@immutable
-final class FileTabs {
-  const FileTabs({
-    required this.files,
-    this.shown,
-    this.held = const [],
-    this.sources = const {},
-    this.changes = const {},
-    this.places = const {},
-    this.anchors = const {},
-    this.panels = const {},
-  });
-
-  /// The tabs open in their order, those of [held] open first, in its
-  /// order ([heldOpen]).
-  final List<String> files;
-  final String? shown;
-
-  /// The tracker's items the row's session holds, in the order it took them
-  /// ([WindowLayout.withTasksHeld]), whether their tabs are open or not: an
-  /// item here and not among [files] had its tab closed, and it stays
-  /// closed while the session holds the item, after a restart too (task
-  /// 238, requirement 8). Those open stand first among [files], right of
-  /// the console, as task 62 of the tracker put them: «показывать её
-  /// вкладкой на ряду с консолью, сразу справа от неё».
-  final List<String> held;
-
-  /// The items of [held] whose tabs are open, in [held]'s order.
-  List<String> get heldOpen => [
-    for (final path in held)
-      if (files.contains(path)) path,
-  ];
-
-  /// The files shown as [MdLook.source]; the others, and every tab new, as
-  /// [MdLook.text].
-  final Set<String> sources;
-
-  /// The files shown as [MdLook.changes] while they have changes since
-  /// their last commit; with none, as [sources] says. A file stays here
-  /// when its changes go, committed, and is shown in them again when new
-  /// ones come: the window writes no layout for what git does.
-  final Set<String> changes;
-
-  /// Where each file was read: the source offset at its top, which it opens
-  /// at again, after a restart too (the owner's word of 2026-11-11: «да,
-  /// помни через рестарт»).
-  final Map<String, int> places;
-
-  /// The place each html page was at in its address, `#…` and since task
-  /// 406 its parameters `?…` before it ([isPagePlace]), which it opens at
-  /// again after a restart with its [places] (task 394): a slide of a deck
-  /// that goes by its anchor, a deck in its language. A link to a place in
-  /// the file puts it here too.
-  final Map<String, String> anchors;
-
-  /// What the right panel showed while the centre was on each tab of
-  /// changes ([isChangesTab]), and whether it was folded; none is the list
-  /// of the changes, open. Read in place of [WindowLayout.tabMemory] there
-  /// ([WindowLayout.memoryAt]), so that a look at the changes leaves the
-  /// project's own panel as it was. See
-  /// `docs/records/2026-12-25-changes-panel-design.md`.
-  final Map<String, TabMemory> panels;
-
-  @override
-  bool operator ==(Object other) =>
-      other is FileTabs &&
-      other.shown == shown &&
-      listEquals(other.files, files) &&
-      listEquals(other.held, held) &&
-      setEquals(other.sources, sources) &&
-      setEquals(other.changes, changes) &&
-      mapEquals(other.places, places) &&
-      mapEquals(other.anchors, anchors) &&
-      mapEquals(other.panels, panels);
-
-  @override
-  int get hashCode => Object.hash(
-    shown,
-    Object.hashAll(files),
-    Object.hashAll(held),
-    Object.hashAllUnordered(sources),
-    Object.hashAllUnordered(changes),
-    Object.hashAllUnordered([
-      for (final MapEntry(:key, :value) in places.entries) (key, value),
-    ]),
-    Object.hashAllUnordered([
-      for (final MapEntry(:key, :value) in anchors.entries) (key, value),
-    ]),
-    Object.hashAllUnordered([
-      for (final MapEntry(:key, :value) in panels.entries) (key, value),
-    ]),
-  );
-
-  @override
-  String toString() =>
-      'FileTabs($files, shown: $shown, held: $held, sources: $sources, '
-      'changes: $changes, places: $places, anchors: $anchors, '
-      'panels: $panels)';
-}
-
-/// Whether [key] names a row whose console can have files beside it:
-/// `job:` and a job of Claude's, `thread:` and a conversation of codex's,
-/// `terminal:` and a terminal of the window, each of its own shape; or a
-/// page of the centre with files over it, `page:` and its section's name
-/// (task 77).
-bool isFileTabsKey(String key) {
-  final colon = key.indexOf(':');
-  if (colon < 0) return false;
-  final id = key.substring(colon + 1);
-  return switch (key.substring(0, colon)) {
-    'job' => isJobName(id),
-    'thread' => isThreadId(id),
-    'terminal' => isTerminalId(id),
-    'page' => DashboardSection.values.any((section) => section.name == id),
-    // A tracker item's page (task 125).
-    'tracker-page' => trackerPageOf(key) != null,
-    // A project's page (task 41), by its folder.
-    'project-page' => id.isNotEmpty,
-    _ => false,
-  };
-}
-
-/// The key the files open over the page of the project in [folder] go by,
-/// as [isFileTabsKey] reads it: `project-page:<folder>` (task 41).
-String projectPageKey(String folder) => 'project-page:$folder';
-
 Map<String, List<String>> _explorerOpenFromJson(Object? value) {
   if (value is! Map) return const {};
   return Map.unmodifiable({
@@ -3523,132 +2731,6 @@ Map<String, List<String>> _explorerOpenFromJson(Object? value) {
         key: List<String>.unmodifiable(value.whereType<String>()),
   });
 }
-
-Map<String, Object?> _tabMemoryJson(TabMemory memory) => {
-  'tab': memory.tab.name,
-  'folded': memory.folded,
-};
-
-/// The stored memory of the right panel; null for a tab this build does not
-/// know.
-TabMemory? _tabMemoryFromJson(Object? value) {
-  if (value is! Map) return null;
-  final tab = enumFromWireName(value['tab'], PanelTab.values);
-  return tab == null ? null : (tab: tab, folded: value['folded'] == true);
-}
-
-/// A tab of the tracker's archive or deferred tasks, as the builds before
-/// task 82 opened them.
-bool _goneTrackerTab(String path) =>
-    path.startsWith('tracker-archive:') || path.startsWith('tracker-deferred:');
-
-/// The stored tabs this build can read: a key of [isFileTabsKey]'s shape,
-/// absolute paths of markdown files and pictures ([consoleLinkInTab]),
-/// and tracker tasks ([trackerTabOf]) each said once, the shown one among
-/// them, the tasks held ([FileTabs.held]), open among them and first or
-/// closed (task 238); a row left with no file and nothing held is dropped.
-Map<String, FileTabs> _fileTabsFromJson(Object? value) {
-  final read = <String, FileTabs>{};
-  if (value is! Map) return const {};
-  for (final MapEntry(:key, value: stored) in value.entries) {
-    if (key is! String || !isFileTabsKey(key) || stored is! Map) continue;
-    final files = <String>[];
-    final said = stored['shown'];
-    // The archive's and the deferred tasks' tabs gave way to the tracker
-    // block (task 82): one shown gives way to the tab before it, none
-    // before it to the one after it.
-    final gone = said is String && _goneTrackerTab(said);
-    String? instead;
-    var passed = false;
-    // A new tracker item's tab (`tracker-new:`) stays: its draft waits on
-    // the disk over the quit (task 336), and the window lets go of one
-    // that waits for none (`withNewItemTabsKept`).
-    if (stored['files'] case final List paths) {
-      for (final path in paths) {
-        if (gone && path == said) {
-          passed = true;
-          instead ??= files.lastOrNull;
-          continue;
-        }
-        if (path is String &&
-            (path.startsWith('/') && consoleLinkInTab(path) ||
-                isTrackerTab(path)) &&
-            !files.contains(path)) {
-          files.add(path);
-          if (passed) instead ??= path;
-        }
-      }
-    }
-    final shown = gone ? instead : said;
-    // Only a task's tab is held, open or closed (task 238), and those held
-    // open stand first.
-    final held = <String>{
-      if (stored['held'] case final List paths)
-        for (final path in paths)
-          if (path is String && trackerTabOf(path) != null) path,
-    };
-    if (files.isEmpty && held.isEmpty) continue;
-    read[key] = FileTabs(
-      files: List.unmodifiable([
-        for (final path in held)
-          if (files.contains(path)) path,
-        for (final path in files)
-          if (!held.contains(path)) path,
-      ]),
-      shown: shown is String && files.contains(shown) ? shown : null,
-      held: List.unmodifiable(held),
-      // The builds of 2026-11-10 wrote the tabs shown as text under
-      // `texts`, when a tab opened as its source; they are let go, and every
-      // tab is text, as one opens now.
-      sources: Set.unmodifiable({
-        if (stored['sources'] case final List sources)
-          for (final source in sources)
-            if (source is String && files.contains(source)) source,
-      }),
-      // Written since task 27; a build before it lets it go.
-      changes: Set.unmodifiable({
-        if (stored['changes'] case final List changes)
-          for (final path in changes)
-            if (path is String && files.contains(path)) path,
-      }),
-      places: Map.unmodifiable({
-        if (stored['places'] case final Map places)
-          for (final MapEntry(key: path, value: place) in places.entries)
-            if (path is String &&
-                files.contains(path) &&
-                place is int &&
-                place >= 0)
-              path: place,
-      }),
-      // Written since task 394; a build before it lets it go.
-      anchors: Map.unmodifiable({
-        if (stored['anchors'] case final Map anchors)
-          for (final MapEntry(key: path, value: anchor) in anchors.entries)
-            if (path is String &&
-                files.contains(path) &&
-                anchor is String &&
-                isPagePlace(anchor))
-              path: anchor,
-      }),
-      // Written since task 483; a build before it lets it go.
-      panels: Map.unmodifiable({
-        if (stored['panels'] case final Map panels)
-          for (final MapEntry(key: path, value: memory) in panels.entries)
-            if (path is String && files.contains(path) && isChangesTab(path))
-              path: ?_tabMemoryFromJson(memory),
-      }),
-    );
-  }
-  return Map.unmodifiable(read);
-}
-
-/// Whether [place] is a place in an html page's address, as its tab keeps
-/// it ([FileTabs.anchors]): its parameters and its section, `?…#…`, either
-/// alone, as `location.search + location.hash` gives them. A section alone
-/// was all it kept before task 406, and is one still; a build before that
-/// task reads one with parameters as none, and opens the page at its top.
-bool isPagePlace(String place) =>
-    place.length > 1 && (place.startsWith('?') || place.startsWith('#'));
 
 /// The shape of a key of a type's field (task 425), the helper's.
 final _fieldKey = RegExp(r'^[a-z0-9][a-z0-9-]{0,39}$');

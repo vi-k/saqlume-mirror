@@ -52,35 +52,29 @@ extension LiveHelperDaemon {
         var held: [(desk: TrackerDesk, number: Int)] = []
         for project in trackerState.desks.keys.sorted() {
             guard let desk = trackerState.desks[project] else { continue }
-            held += await Self.feeds(of: desk, heldBy: mine, words: words).map { (desk, $0) }
+            held += await Self.feeds(of: desk, heldBy: mine, words: words, by: desk.names()).map { (desk, $0) }
         }
         if held.isEmpty,
            let own = await trackerProjectOfSession(vendor: vendor, sessionID: sessionID, process: process),
            trackerState.desks[own] == nil, let desk = try? sessionTrackerDesk(project: own) {
-            held = await Self.feeds(of: desk, heldBy: mine, words: words).map { (desk, $0) }
+            held = await Self.feeds(of: desk, heldBy: mine, words: words, by: desk.names()).map { (desk, $0) }
         }
-        let named = TrackerDesk.ownersNamedTasks(in: words)
-        // Only the lines naming no task choose their addressee: a
-        // «#143 продолжай» is no «продолжай» to it (the codex review of
-        // task 170, round 4).
-        let continuing = TrackerAcceptance.continues(
-            TrackerDesk.unnamedLines(words), language: trackerLanguage()())
         // Each line is said by itself (task 170): a line naming no task
         // goes to the addressee, though another names one.
-        let addressee =
-            TrackerDesk.everyLineNamesATask(words)
-            ? nil : await addressee(of: mine, in: held.map(\.desk), continuing: continuing, words: words)
+        let addressee = await addressee(of: mine, in: held.map(\.desk), words: words)
         var owed = false
         for (desk, number) in held {
             do {
                 let project = await desk.index().project
                 let workflow = trackerWorkflow(project: project)
+                let names = desk.names()
+                let named = TrackerDesk.ownersNamedTasks(in: words, by: names)
                 let (index, revision) = try await desk.applying(
                     .ownerSaid(
                         number: number, holder: holder, text: words,
                         addressee: addressee.map { $0.desk === desk ? $0.number : 0 } ?? 0,
                         process: process, workflow: workflow, pictures: pictures))
-                if !Self.onlyDecides(words, in: workflow, language: trackerLanguage()()) { owed = true }
+                if !Self.onlyDecides(words, in: workflow, language: trackerLanguage()(), by: names) { owed = true }
                 await noteTrackerRevision(project: index.project, revision: revision)
                 guard let epic = index.item(number), epic.isEpic, mine(epic) else { continue }
                 let at = await Self.lastSaid(in: number, on: desk)
@@ -97,11 +91,11 @@ extension LiveHelperDaemon {
     /// Whether the owner's [words] only accept a gate or let a task go on
     /// (`TrackerAcceptance.onlyDecides`): the tracker writes the line itself.
     nonisolated static func onlyDecides(
-        _ words: String, in workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved
+        _ words: String, in workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved, by names: TrackerMentions
     ) -> Bool {
         TrackerAcceptance.onlyDecides(
             TrackerFormat.withoutPictures(TrackerDesk.unquoted(words)), language: language,
-            workflow: workflow.workflow)
+            workflow: workflow.workflow, by: names)
     }
 
     /// Leaves [holder] what it owes a feed, once however often it is said
@@ -132,11 +126,12 @@ extension LiveHelperDaemon {
     ) -> Bool {
         guard !places.isEmpty else { return false }
         let workflow = trackerWorkflow(project: project), language = trackerLanguage()()
+        let names = trackerMentions(in: project)()
         let packets = doc.packets
         return places.contains { place in
             guard doc.entries.indices.contains(place) else { return false }
             if let packet = packets[place] { return comments?.due(in: packet).isEmpty == false }
-            return !Self.onlyDecides(doc.entries[place].text, in: workflow, language: language)
+            return !Self.onlyDecides(doc.entries[place].text, in: workflow, language: language, by: names)
         }
     }
 
@@ -220,21 +215,30 @@ extension LiveHelperDaemon {
     /// 290). With more, the one whose gate [words] accept by their form
     /// (`TrackerDesk.takesByForm`, the first review of task 233); nil when
     /// none or more are left.
-    /// Words [continuing], a «продолжай» by its form, go to the one such
+    /// Words that go on, a «продолжай» by its form, go to the one such
     /// task on review or at work stopped at a stage's limit, whose
     /// «продолжай» the desk reads, when there are any (task 170, the codex
     /// review, rounds 2 and 3): other words keep to the task on review, a
     /// stop of another task taking nothing from it.
     private func addressee(
-        of holder: (TrackerItem) -> Bool, in desks: [TrackerDesk], continuing: Bool, words: String
+        of holder: (TrackerItem) -> Bool, in desks: [TrackerDesk], words: String
     ) async -> (desk: TrackerDesk, number: Int)? {
         var found: [(desk: TrackerDesk, number: Int)] = []
         // The items of [found] with their workflows, to read the words at
         // their gates.
-        var gates: [(item: TrackerItem, workflow: TrackerWorkflowChoice)] = []
+        var gates: [(item: TrackerItem, workflow: TrackerWorkflowChoice, unnamed: String, names: TrackerMentions)] = []
         var stopped: [(desk: TrackerDesk, number: Int)] = []
         var seen: Set<ObjectIdentifier> = []
+        let language = trackerLanguage()()
         for desk in desks where seen.insert(ObjectIdentifier(desk)).inserted {
+            // By the names its project's words have (task 527). Only the
+            // lines naming no task choose their addressee: a «#143
+            // продолжай» is no «продолжай» to it (the codex review of task
+            // 170, round 4).
+            let names = desk.names()
+            guard !TrackerDesk.everyLineNamesATask(words, by: names) else { continue }
+            let unnamed = TrackerDesk.unnamedLines(words, by: names)
+            let continuing = TrackerAcceptance.continues(unnamed, language: language, by: names)
             let index = await desk.index()
             let items = index.items.filter { $0.closed == nil }
             let led = Set(items.filter { $0.isEpic && holder($0) }.map(\.number))
@@ -244,7 +248,7 @@ extension LiveHelperDaemon {
             let workflow = trackerWorkflow(project: index.project)
             for epic in items where led.contains(epic.number) && TrackerDesk.waitsOnWords(epic, in: workflow) {
                 found.append((desk, epic.number))
-                gates.append((epic, workflow))
+                gates.append((epic, workflow, unnamed, names))
             }
             // A release it leads waiting at its gate before publishing, as
             // an epic (task 290).
@@ -252,7 +256,7 @@ extension LiveHelperDaemon {
                 && TrackerDesk.waitsOnWords(release, in: workflow)
             {
                 found.append((desk, release.number))
-                gates.append((release, workflow))
+                gates.append((release, workflow, unnamed, names))
             }
             for item in items where !item.isEpic && (item.status == .review || item.status == .working) {
                 let mine = holder(item)
@@ -260,18 +264,17 @@ extension LiveHelperDaemon {
                 guard mine || ((item.epic.map(led.contains) ?? false) && !others) else { continue }
                 if item.status == .review {
                     found.append((desk, item.number))
-                    gates.append((item, workflow))
+                    gates.append((item, workflow, unnamed, names))
                 }
-                if item.limits?.over != nil { stopped.append((desk, item.number)) }
+                if continuing, item.limits?.over != nil { stopped.append((desk, item.number)) }
             }
         }
-        let pool = continuing && !stopped.isEmpty ? stopped : found
+        let pool = stopped.isEmpty ? found : stopped
         if pool.count == 1 { return pool[0] }
-        guard pool.count > 1, !(continuing && !stopped.isEmpty) else { return nil }
-        let unnamed = TrackerDesk.unnamedLines(words)
-        let language = trackerLanguage()()
+        guard pool.count > 1, stopped.isEmpty else { return nil }
         let fit = found.indices.filter {
-            TrackerDesk.takesByForm(unnamed, gates[$0].item, workflow: gates[$0].workflow, language: language)
+            TrackerDesk.takesByForm(
+                gates[$0].unnamed, gates[$0].item, workflow: gates[$0].workflow, language: language, by: gates[$0].names)
         }
         return fit.count == 1 ? found[fit[0]] : nil
     }
@@ -336,19 +339,23 @@ extension LiveHelperDaemon {
     /// on none of the others (task 63). Words that name none of them go
     /// into all of them, and so do words with a line naming no task
     /// (task 170).
-    static func feeds(of desk: TrackerDesk, heldBy holder: String, words: String) async -> [Int] {
-        await feeds(of: desk, heldBy: { $0.session == holder }, words: words)
+    static func feeds(
+        of desk: TrackerDesk, heldBy holder: String, words: String, by names: TrackerMentions
+    ) async -> [Int] {
+        await feeds(of: desk, heldBy: { $0.session == holder }, words: words, by: names)
     }
 
     /// `feeds`, of the items [holder] says are the session's (`holds`).
-    static func feeds(of desk: TrackerDesk, heldBy holder: (TrackerItem) -> Bool, words: String) async -> [Int] {
+    static func feeds(
+        of desk: TrackerDesk, heldBy holder: (TrackerItem) -> Bool, words: String, by names: TrackerMentions
+    ) async -> [Int] {
         let items = await desk.index().items.filter { $0.closed == nil }
         let held = items.filter(holder)
         let led = Set(held.filter(\.isEpic).map(\.number))
-        let mentioned = TrackerDesk.namedTasks(in: words)
+        let mentioned = TrackerDesk.namedTasks(in: words, by: names).tasks
         // A line naming no task beside them goes to the addressee, whose
         // feed has to have it (task 170, the codex review, round 4).
-        let named = TrackerDesk.everyLineNamesATask(words) && items.contains { item in
+        let named = TrackerDesk.everyLineNamesATask(words, by: names) && items.contains { item in
             !item.isEpic && mentioned.contains(item.number)
                 && (holder(item) || (item.epic.map(led.contains) ?? false))
         }

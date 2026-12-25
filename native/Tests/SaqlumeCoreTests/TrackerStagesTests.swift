@@ -123,13 +123,14 @@ final class TrackerStagesTests: XCTestCase {
         isLive: @escaping @Sendable (String) -> Bool = { _ in true },
         isAsleep: @escaping @Sendable (String) -> Bool = { _ in false },
         isRunning: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
-        processUnder: @escaping @Sendable (String) -> ProcessIdentity? = { _ in nil }
+        processUnder: @escaping @Sendable (String) -> ProcessIdentity? = { _ in nil },
+        names: TrackerMentions = .bare
     ) async throws -> TrackerDesk {
         let clock = self.clock
         let make = {
             TrackerDesk(
                 project: self.project, clock: { clock.now }, zone: self.zone, isLive: isLive, isAsleep: isAsleep,
-                isRunning: isRunning, processUnder: processUnder)
+                isRunning: isRunning, processUnder: processUnder, names: { names })
         }
         guard clock.now == start else {
             let desk = make()
@@ -254,10 +255,11 @@ final class TrackerStagesTests: XCTestCase {
         isLive: @escaping @Sendable (String) -> Bool = { _ in true },
         isAsleep: @escaping @Sendable (String) -> Bool = { _ in false },
         isRunning: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
-        processUnder: @escaping @Sendable (String) -> ProcessIdentity? = { _ in nil }
+        processUnder: @escaping @Sendable (String) -> ProcessIdentity? = { _ in nil },
+        names: TrackerMentions = .bare
     ) async throws -> TrackerDesk {
         let desk = try await createdDesk(
-            isLive: isLive, isAsleep: isAsleep, isRunning: isRunning, processUnder: processUnder)
+            isLive: isLive, isAsleep: isAsleep, isRunning: isRunning, processUnder: processUnder, names: names)
         _ = try await desk.apply(.addTask(epic: nil, title: "Задача", body: nil, after: nil))
         write("1-zadacha/task.md", item(keys, feed: feed))
         // Into the history now, so a later snapshot sees only the change.
@@ -269,9 +271,10 @@ final class TrackerStagesTests: XCTestCase {
     private func epicDesk(
         _ epic: KeyValuePairs<String, String>, _ two: KeyValuePairs<String, String>,
         _ three: KeyValuePairs<String, String>? = nil,
-        isLive: @escaping @Sendable (String) -> Bool = { _ in true }
+        isLive: @escaping @Sendable (String) -> Bool = { _ in true },
+        names: TrackerMentions = .bare
     ) async throws -> TrackerDesk {
-        let desk = try await createdDesk(isLive: isLive)
+        let desk = try await createdDesk(isLive: isLive, names: names)
         _ = try await desk.apply(.addEpic(title: "Эпик", after: nil))
         _ = try await desk.apply(.addTask(epic: 1, title: "a", body: nil, after: nil))
         write("1-epik/epic.md", item(epic))
@@ -1254,6 +1257,101 @@ final class TrackerStagesTests: XCTestCase {
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#83 design принимаю"))
         let refused = await refusal { try await desk.apply(self.stage(1, "plan")) }
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
+    }
+
+    /// A project called sq beside tez, which has tasks 1 to 41 (task 527).
+    private static let besideTez = TrackerMentions(
+        own: ["sq", "saqlume"],
+        others: [
+            TrackerNeighbour(
+                project: "/w/tez-taxi-monorepo", names: ["tez", "tez-taxi-monorepo"],
+                numbers: TrackerNumberSet(1...41), routines: [])
+        ])
+
+    /// Task 1 handed over at `design`, the owner's [said] typed into its
+    /// console, or written as a comment in its feed: whether the next stage
+    /// is open.
+    private func passes(
+        _ said: String, then after: String? = nil, comment: Bool = false, names: TrackerMentions
+    ) async throws -> Bool {
+        try? fm.removeItem(atPath: project + "/.tracker")
+        let desk = try await taskDesk(
+            [
+                "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+                "stage": "design", "entered": "design", "skipped": "requirements",
+            ], names: names)
+        _ = try await desk.apply(status(1, .review))
+        for words in [said, after].compactMap({ $0 }) {
+            clock.advance(1)
+            _ = try await desk.apply(
+                comment
+                    ? .comment(number: 1, text: words, images: [])
+                    : .ownerSaid(number: 1, holder: a.holder, text: words))
+        }
+        return await refusal { try await desk.apply(self.stage(1, "plan")) } == nil
+    }
+
+    // Task 527: words that name another project's task are no word on this
+    // one, whether its number is the task's own here (`tez #1`) or not, and
+    // in the task's own feed, whose comments count whole, the phrase with it
+    // accepts nothing.
+    func testWordsOnAnotherProjectsTaskAcceptNothingHere() async throws {
+        for said in ["tez#41 design принимаю", "tez #41 design принимаю", "tez #1 design принимаю", "tez#1 design принимаю"] {
+            let typed = try await passes(said, names: Self.besideTez)
+            XCTAssertFalse(typed, "typed: \(said)")
+            let written = try await passes(said, comment: true, names: Self.besideTez)
+            XCTAssertFalse(written, "in the feed: \(said)")
+        }
+        // Said after the acceptance, words on another project's task take
+        // nothing back.
+        for later in ["tez#41 погоди", "tez #1 погоди"] {
+            let stands = try await passes("design принимаю", then: later, names: Self.besideTez)
+            XCTAssertTrue(stands, later)
+        }
+        let taken = try await passes("design принимаю", then: "sq#1 погоди", names: Self.besideTez)
+        XCTAssertFalse(taken, "words on this one do")
+        // On a line of its own it takes nothing from the acceptance.
+        let beside = try await passes("design принимаю\nкак в tez #41", names: Self.besideTez)
+        XCTAssertTrue(beside)
+        let remark = try await passes("сделай как в tez#41, design принимаю", comment: true, names: Self.besideTez)
+        XCTAssertTrue(remark, "a remark before the phrase, in the task's own feed")
+    }
+
+    // Task 527: the own project's name before the number is a part of the
+    // number: the phrase accepts, in the console and in the feed.
+    func testTheOwnProjectsNameBeforeTheNumberAccepts() async throws {
+        for said in ["sq#1 design принимаю", "sq #1 design принимаю", "saqlume#1 design принимаю"] {
+            let typed = try await passes(said, names: Self.besideTez)
+            XCTAssertTrue(typed, "typed: \(said)")
+            let written = try await passes(said, comment: true, names: Self.besideTez)
+            XCTAssertTrue(written, "in the feed: \(said)")
+        }
+        let other = try await passes("sq#7 design принимаю", names: Self.besideTez)
+        XCTAssertFalse(other, "another task of the project")
+        let unknown = try await passes("#941 design принимаю", names: Self.besideTez)
+        XCTAssertFalse(unknown, "a number nobody has is no word on the one at hand")
+    }
+
+    // Task 527: in an epic's feed a line on another project's task is said
+    // to none here: neither to the epic at its gate nor to its task on
+    // review, though the numbers are theirs.
+    func testAnotherProjectsTaskInAnEpicsFeedIsSaidToNone() async throws {
+        let desk = try await epicDesk(
+            ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "plan", "entered": "plan"],
+            ["title": "a", "status": "open", "workflow": "1"], names: Self.besideTez)
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: workflow))
+        for said in ["tez #1 plan принимаю", "tez#1 plan принимаю", "tez #2 plan принимаю"] {
+            clock.advance(1)
+            _ = try await desk.apply(.comment(number: 1, text: said, images: []))
+            let refused = await refusal { try await desk.apply(self.stage(1, "work")) }
+            XCTAssertNotNil(refused, said)
+            XCTAssertNil(doc("1-epik/epic.md").addressed[doc("1-epik/epic.md").entries.count - 1].flatMap { $0 > 0 ? $0 : nil }, said)
+        }
+        clock.advance(1)
+        _ = try await desk.apply(.comment(number: 1, text: "sq #1 plan принимаю", images: []))
+        _ = try await desk.apply(stage(1, "work"))
+        XCTAssertEqual(doc("1-epik/epic.md").stage, "work")
     }
 
     // The codex review of task 170, round 4: a line of nothing but Claude

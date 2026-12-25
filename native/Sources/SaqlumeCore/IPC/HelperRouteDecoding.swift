@@ -63,6 +63,7 @@ extension HelperRouteKind {
              // Paths, and writes into the owner's project: a field this build
              // cannot name is a change it would make misread.
              .trackerList, .trackerTask, .trackerChange, .trackerArchive, .trackerArchivedTask,
+             .trackerDirectory,
              .describeTaskChanges, .taskChangesFiles, .keepChangeTexts,
              .sessionComments, .sendSessionComments, .closeSessionComment,
              .trackerArchivedRoutine,
@@ -826,6 +827,9 @@ extension HelperRouteRequest {
             return .trackerTask(
                 project: try projectPath(payload["project"]), number: try itemNumber(payload["number"])
             )
+        case .trackerDirectory:
+            try requireEmpty(payload, kind: kind)
+            return .trackerDirectory
         case .trackerArchive:
             try requireKeys(
                 payload, kind: kind, required: ["project"], optional: ["version", "cursor", "query", "number"])

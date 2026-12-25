@@ -132,13 +132,14 @@ extension TrackerDesk {
         var said = ((index.map { $0 + 1 } ?? 0)..<doc.entries.count).compactMap { Self.ownersWord(at: $0, of: doc) }
         if let index, let since = TrackerFormat.moment(doc.entries[index].at, zone: zone),
            let epic = item.epic, let lead = try? readHeader(of: self.item(epic)).doc {
+            let names = names()
             let ours: Set<Int> = naming.map { [item.number, $0] } ?? [item.number]
             for entry in lead.entries where (TrackerFormat.moment(entry.at, zone: zone) ?? .distantPast) > since {
                 if entry.author == "owner" {
-                    guard !Self.saidTo(entry.text, addressee: item.number).isDisjoint(with: ours) else { continue }
+                    guard !Self.saidTo(entry.text, addressee: item.number, by: names).isDisjoint(with: ours) else { continue }
                     said.append(TrackerFormat.withoutPictures(Self.unquoted(entry.text)))
                 } else if let answer = TrackerFormat.ownersAnswer(in: entry, of: lead),
-                          !Self.answeredTo(entry, of: lead).isDisjoint(with: ours) {
+                          !Self.answeredTo(entry, of: lead, by: names).isDisjoint(with: ours) {
                     said.append(answer)
                 }
             }
@@ -154,7 +155,9 @@ extension TrackerDesk {
     /// nobody: it is where other tasks are cited. None for an answer the
     /// owner did not give themselves, such as one a session closed on their
     /// word, which is an entry of theirs already.
-    static func answeredTo(_ entry: TrackerEntry, of epic: TrackerDocument) -> Set<Int> {
+    static func answeredTo(
+        _ entry: TrackerEntry, of epic: TrackerDocument, by names: TrackerMentions
+    ) -> Set<Int> {
         guard let outcome = TrackerFormat.questionEnd(in: entry) else { return [] }
         let words: String
         switch outcome.end {
@@ -163,10 +166,10 @@ extension TrackerDesk {
         case .onWord, .withdrawn, .lapsed: return []
         }
         let title = TrackerFormat.questions(in: epic).first { $0.number == outcome.question }?.title ?? ""
-        let addressees = ownersLines(title).reduce(into: Set<Int>()) { $0.formUnion($1.named) }
-        var tasks = ownersLines(TrackerFormat.withoutPictures(unquoted(words)))
-            .reduce(into: Set<Int>()) { $0.formUnion($1.named) }
-        if !everyLineNamesATask(words) { tasks.formUnion(addressees) }
+        let addressees = ownersLines(title, by: names).reduce(into: Set<Int>()) { $0.formUnion($1.named.tasks) }
+        var tasks = ownersLines(TrackerFormat.withoutPictures(unquoted(words)), by: names)
+            .reduce(into: Set<Int>()) { $0.formUnion($1.named.tasks) }
+        if !everyLineNamesATask(words, by: names) { tasks.formUnion(addressees) }
         return tasks
     }
 

@@ -1,0 +1,196 @@
+import 'package:flutter/foundation.dart';
+
+import '../console/held_view.dart';
+import '../console/offers_place.dart';
+import '../core/model/conversation.dart' show HistoryFilter;
+import '../tracker/tracker_model.dart'
+    show TrackerNumber, TrackerRef, TrackerRoutineKey;
+import '../tracker/tracker_session_offers.dart' show SessionOfferKey;
+import 'file_tabs.dart' show isFileTabsKey;
+import 'history_drawer_place.dart';
+
+/// History of one row as the owner left it (`WindowLayout.sessionPanes`):
+/// its tab shown or not, and its filter. A filter of none is the one
+/// History starts with. A build before «убери Беседу из Консоли» (the
+/// owner, 2026-12-04) kept the drawer under the console here as well, open
+/// or not, its share, its lines, the summary alone and put away from over
+/// the whole agent: read as nothing.
+///
+/// And how the tasks the row's session holds are drawn at the top of its
+/// Conversation ([heldView], task 237): as the tab and the filter, kept for
+/// the row, over a restart too. None is the full view, which a new session
+/// starts with: «вид 1. с остальным согласен» (the owner, 2026-12-09); a
+/// row in it is not written, and `held_view: 'full'` reads as it.
+///
+/// And how the offers under its Conversation's prompt were left
+/// ([offersOpen], [offersShown], task 219): open or folded, and the offer
+/// whose tab was shown. A new session's are folded, and so is a layout
+/// written before them. And the offer the owner chose, gone for a moment
+/// while another stands in for it, with its stage ([offersChosen],
+/// [offersChosenStage], task 283).
+@immutable
+final class SessionPanes {
+  const SessionPanes({
+    this.historyFilter,
+    this.historyFull = false,
+    this.heldView,
+    this.offersOpen = false,
+    this.offersShown,
+    this.offersChosen,
+    this.offersChosenStage,
+  });
+
+  final HistoryFilter? historyFilter;
+
+  /// History's tab shown ([HistoryDrawerPlace.full]).
+  final bool historyFull;
+
+  /// The view of the tasks held at the top of the Conversation
+  /// (`WindowLayout.heldViewOf`); none, or [HeldView.full], the full one.
+  final HeldView? heldView;
+
+  /// Whether the offers under the Conversation's prompt are open
+  /// (`WindowLayout.offersOf`).
+  final bool offersOpen;
+
+  /// The offer whose tab they showed; none, the first.
+  final SessionOfferKey? offersShown;
+
+  /// The offer the owner chose, gone from the list while [offersShown]
+  /// stands in for it ([OffersPlace.chosen]), and the stage of an
+  /// acceptance chosen ([OffersPlace.chosenStage]).
+  final SessionOfferKey? offersChosen;
+  final String? offersChosenStage;
+
+  /// As a row with none of its own: nothing worth keeping.
+  bool get isDefault =>
+      historyFilter == null &&
+      !historyFull &&
+      (heldView == null || heldView == HeldView.full) &&
+      !offersOpen &&
+      offersShown == null &&
+      offersChosen == null &&
+      offersChosenStage == null;
+
+  SessionPanes copyWith({
+    HistoryFilter? historyFilter,
+    bool? historyFull,
+    HeldView? heldView,
+  }) => SessionPanes(
+    historyFilter: historyFilter ?? this.historyFilter,
+    historyFull: historyFull ?? this.historyFull,
+    heldView: heldView ?? this.heldView,
+    offersOpen: offersOpen,
+    offersShown: offersShown,
+    offersChosen: offersChosen,
+    offersChosenStage: offersChosenStage,
+  );
+
+  Map<String, Object?> toJson() => {
+    'history_filter': ?historyFilter?.name,
+    if (historyFull) 'history_full': true,
+    if (heldView case final view? when view != HeldView.full)
+      'held_view': view.name,
+    if (offersOpen) 'offers_open': true,
+    if (offersShown case final shown?)
+      'offers_shown': {
+        'project': shown.project,
+        ..._offerItemJson(shown.item),
+        'offer': shown.offer,
+      },
+    if (offersChosen case final chosen?)
+      'offers_chosen': {
+        'project': chosen.project,
+        ..._offerItemJson(chosen.item),
+        'offer': chosen.offer,
+        'stage': ?offersChosenStage,
+      },
+  };
+
+  /// An offer's item as the file writes it: `item`, a number, or a
+  /// routine's `routine`, its key (task 426).
+  static Map<String, Object> _offerItemJson(TrackerRef item) => switch (item) {
+    TrackerNumber(:final value) => {'item': value},
+    TrackerRoutineKey(:final value) => {'routine': value},
+  };
+
+  static SessionOfferKey? _offerKeyOf(Object? value) => switch (value) {
+    {
+      'project': final String project,
+      'routine': final String key,
+      'offer': final int offer,
+    } =>
+      (project: project, item: TrackerRoutineKey(key), offer: offer),
+    {
+      'project': final String project,
+      'item': final int item,
+      'offer': final int offer,
+    } =>
+      (project: project, item: TrackerNumber(item), offer: offer),
+    _ => null,
+  };
+
+  /// What was written; a filter or a view this build does not know is
+  /// none: «Сводка», of a build before 2026-11-28, too.
+  static SessionPanes fromJson(Map<Object?, Object?> value) {
+    final filter = value['history_filter'];
+    final view = value['held_view'];
+    return SessionPanes(
+      historyFilter: HistoryFilter.values
+          .where((known) => known.name == filter)
+          .firstOrNull,
+      historyFull: value['history_full'] == true,
+      heldView: HeldView.values
+          .where((known) => known.name == view)
+          .firstOrNull,
+      offersOpen: value['offers_open'] == true,
+      offersShown: _offerKeyOf(value['offers_shown']),
+      offersChosen: _offerKeyOf(value['offers_chosen']),
+      offersChosenStage: switch (value['offers_chosen']) {
+        {'stage': final String stage} => stage,
+        _ => null,
+      },
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SessionPanes &&
+      other.historyFilter == historyFilter &&
+      other.historyFull == historyFull &&
+      other.heldView == heldView &&
+      other.offersOpen == offersOpen &&
+      other.offersShown == offersShown &&
+      other.offersChosen == offersChosen &&
+      other.offersChosenStage == offersChosenStage;
+
+  @override
+  int get hashCode => Object.hash(
+    historyFilter,
+    historyFull,
+    heldView,
+    offersOpen,
+    offersShown,
+    offersChosen,
+    offersChosenStage,
+  );
+
+  @override
+  String toString() =>
+      'SessionPanes(history: $historyFilter, full: $historyFull, '
+      'held: $heldView, offers open: $offersOpen, shown: $offersShown, '
+      'chosen: $offersChosen $offersChosenStage)';
+}
+
+/// The stored panes this build can read: a key of [isFileTabsKey]'s shape;
+/// a row left as one with none is dropped.
+Map<String, SessionPanes> sessionPanesFromJson(Object? value) {
+  if (value is! Map) return const {};
+  return Map.unmodifiable({
+    for (final MapEntry(:key, value: stored) in value.entries)
+      if (key is String && isFileTabsKey(key) && stored is Map)
+        if (SessionPanes.fromJson(stored) case final panes
+            when !panes.isDefault)
+          key: panes,
+  });
+}

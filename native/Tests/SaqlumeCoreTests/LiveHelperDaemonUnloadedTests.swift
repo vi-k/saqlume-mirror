@@ -1175,7 +1175,7 @@ final class UnloadedSessionWireTests: XCTestCase {
                 accountSlot: "c1",
                 cliVersion: "2.1.312"
             )],
-            trackerWorkflowMark: 0
+            trackerWorkflowMark: 0, trackerDirectoryMark: 0
         ))
 
         guard case let .array(rows)? = wire["unloaded_sessions"], case let .object(row)? = rows.first else {
@@ -1210,7 +1210,7 @@ final class UnloadedSessionWireTests: XCTestCase {
             agents: [],
             incidents: [],
             settings: Settings(sleepMode: .off),
-            trackerWorkflowMark: 0
+            trackerWorkflowMark: 0, trackerDirectoryMark: 0
         ))
         wire.removeValue(forKey: "unloaded_sessions")
 
@@ -1233,7 +1233,7 @@ final class ViewerSessionWireTests: XCTestCase {
             incidents: [],
             settings: Settings(sleepMode: .off),
             viewers: viewers,
-            trackerWorkflowMark: 0
+            trackerWorkflowMark: 0, trackerDirectoryMark: 0
         )
     }
 

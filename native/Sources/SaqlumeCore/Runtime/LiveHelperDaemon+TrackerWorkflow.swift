@@ -248,8 +248,9 @@ extension LiveHelperDaemon {
             let zone = desk.zone
             let added = TrackerWorkflowNotes.stamp(dependencies.clock(), zone: desk.writingZone)
             let root = desk.root
+            let names = trackerMentions(in: index.project)()
             let seen = await Task.detached {
-                Self.returnsSeen(to: stage, at: added, index: index, root: root, cycle: cycle, zone: zone)
+                Self.returnsSeen(to: stage, at: added, index: index, root: root, cycle: cycle, zone: zone, by: names)
             }.value
             changed = try TrackerWorkflowNotes.adding(
                 text ?? "", key: key, added: added, seen: seen, stage: target, to: before, kind: place.kind,
@@ -503,7 +504,7 @@ extension LiveHelperDaemon {
             }
         }
         guard publishing, let current = shared.snapshot() else { return }
-        await publish(current.replacingTrackers(trackerEntries, workflowMark: trackerState.workflowMark))
+        await publish(replacingTrackers(in: current))
     }
 
     /// Looks at each watched tracker's `.tracker/workflow.md` as the source

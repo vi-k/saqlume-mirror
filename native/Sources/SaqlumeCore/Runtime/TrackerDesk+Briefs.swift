@@ -243,7 +243,7 @@ extension TrackerDesk {
         return TrackerBriefAbout.summary(
             task: .init(number: item.number, doc: doc, folder: "task"),
             epic: epic.flatMap { epic in epicDoc.map { .init(number: epic.number, doc: $0, folder: "epic") } },
-            language: language,
+            language: language, by: names(),
             reading: TrackerBriefAbout.Reading(
                 picture: { [self] place, name in
                     let owner = place == "epic" ? epic : item

@@ -62,7 +62,9 @@ struct TopConsumer: Codable, Equatable, Sendable {
     /// `flutter_tester` of a test run killed under them sat this way for an
     /// hour and a half on 2026-11-05, idle, and the list, which took only busy
     /// processes, never showed them. The owner's word that day, «можем
-    /// показать в процессах сирот?».
+    /// показать в процессах сирот?». Said too of a build daemon that one let
+    /// go started, a Kotlin one of Gradle's: it is let go with it, though its
+    /// parent lives.
     ///
     /// `true` or absent on the wire, never `false`: a helper too old to know
     /// says nothing, the way a process that is no orphan does.
@@ -229,6 +231,12 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// files again when it moves. Zero from a helper that predates it.
     let trackerWorkflowMark: Int
 
+    /// Moves whenever a project with a tracker came or went, was named anew
+    /// or got a task (task 527): the window reads the directory again
+    /// (`tracker_directory`) and draws the links to other projects' tasks by
+    /// it. Zero from a helper that predates it.
+    let trackerDirectoryMark: Int
+
     /// Every session the helper calls live as it publishes the snapshot, as
     /// a tracker's holder is written (`claude <id>`, `codex <thread>`, in
     /// lower case): `LiveHelperDaemon.liveHolders`. The window's tracker
@@ -309,6 +317,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         // No default: a snapshot built without the mark would take it back
         // to zero, and the window reads the files again by its every move.
         trackerWorkflowMark: Int,
+        trackerDirectoryMark: Int,
         rateLimits: [LoginRateLimits] = []
     ) {
         self.capturedAt = capturedAt
@@ -329,12 +338,13 @@ struct Snapshot: Codable, Equatable, Sendable {
         self.deviceLeaseJournal = deviceLeaseJournal
         self.trackers = trackers
         self.trackerWorkflowMark = trackerWorkflowMark
+        self.trackerDirectoryMark = trackerDirectoryMark
         self.rateLimits = rateLimits
     }
 
-    /// The same snapshot with the trackers' revisions and the workflow's
-    /// mark as they are now.
-    func replacingTrackers(_ trackers: [SnapshotTracker], workflowMark: Int) -> Snapshot {
+    /// The same snapshot with the trackers' revisions, the workflow's mark
+    /// and the directory's as they are now.
+    func replacingTrackers(_ trackers: [SnapshotTracker], workflowMark: Int, directoryMark: Int) -> Snapshot {
         Snapshot(
             capturedAt: capturedAt, host: host, agents: agents, incidents: incidents,
             settings: settings, telegram: telegram, sleep: sleep, topConsumers: topConsumers,
@@ -342,7 +352,7 @@ struct Snapshot: Codable, Equatable, Sendable {
             ownerTerminal: ownerTerminal, hookConfigurationStamp: hookConfigurationStamp,
             unloadedSessions: unloadedSessions, viewers: viewers, deviceLeases: deviceLeases,
             deviceLeaseJournal: deviceLeaseJournal, trackers: trackers,
-            trackerWorkflowMark: workflowMark, rateLimits: rateLimits
+            trackerWorkflowMark: workflowMark, trackerDirectoryMark: directoryMark, rateLimits: rateLimits
         )
     }
 
@@ -418,6 +428,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         case deviceLeaseJournal
         case trackers
         case trackerWorkflowMark
+        case trackerDirectoryMark
         case liveSessions
         case sleepingSessions
         case trackerOwed
@@ -481,6 +492,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         ) ?? []
         trackers = try container.decodeIfPresent([SnapshotTracker].self, forKey: .trackers) ?? []
         trackerWorkflowMark = try container.decodeIfPresent(Int.self, forKey: .trackerWorkflowMark) ?? 0
+        trackerDirectoryMark = try container.decodeIfPresent(Int.self, forKey: .trackerDirectoryMark) ?? 0
         liveSessions = try container.decodeIfPresent([String].self, forKey: .liveSessions)
         sleepingSessions = try container.decodeIfPresent([String].self, forKey: .sleepingSessions)
         trackerOwed = try container.decodeIfPresent([TrackerOwed].self, forKey: .trackerOwed)

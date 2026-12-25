@@ -1724,6 +1724,7 @@ extension LiveHelperDaemon {
             deviceLeaseJournal: deviceLeaseJournalEntries(journal, rows: current.agents),
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,
+            trackerDirectoryMark: trackerState.directory.mark,
             rateLimits: rateLimitBook.entries
         )
         await publish(snapshot)

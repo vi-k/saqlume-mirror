@@ -45,6 +45,7 @@ import '../shared/app_buttons.dart' show buttonTooltipWait;
 import '../shared/entry_pictures.dart';
 import '../tracker/tracker_feed.dart'
     show TrackerActionWord, TrackerPictureSizes;
+import '../tracker/tracker_model.dart' show TrackerRef;
 import '../tracker/tracker_numbers.dart';
 import '../tracker/tracker_page.dart'
     show trackerPictureColumns, trackerPictureFill;
@@ -278,14 +279,16 @@ abstract interface class ConversationTasks implements Listenable {
   /// the tracker does not have.
   String? titleOf(int number);
 
-  /// Opens task [number]'s tab.
-  void open(int number);
+  /// The names a number or a routine's key may stand after: the tracker's
+  /// own project and the others the helper knows (task 527).
+  List<MdLinkName> get names;
+
+  /// Opens the tab of [item], of the project at the path [project] when a
+  /// link names one ([trackerItemOfAddress]).
+  void open(TrackerRef item, {String? project});
 
   /// Whether the tracker has a routine of [key], live or closed (task 426).
   bool knowsRoutine(String key);
-
-  /// Opens the tab of the routine of [key].
-  void openRoutine(String key);
 }
 
 class _ConversationViewState extends State<ConversationView> {
@@ -791,6 +794,7 @@ class _ConversationViewState extends State<ConversationView> {
             tasks.titleOf(number) == null ? null : trackerTaskAddress(number),
         routine: (key) =>
             tasks.knowsRoutine(key) ? trackerRoutineAddress(key) : null,
+        names: tasks.names,
         at: _numberedAt(_madeNumbered),
         key: (tasks, known, page),
       ),
@@ -2883,14 +2887,10 @@ class _ConversationViewState extends State<ConversationView> {
     findsUp: true,
     ownsAddress: widget.trackerTasks == null
         ? null
-        : (address) =>
-              trackerTaskOfAddress(address) != null ||
-              trackerRoutineOfAddress(address) != null,
+        : (address) => trackerItemOfAddress(address) != null,
     onAddress: (address) {
-      if (trackerTaskOfAddress(address) case final number?) {
-        widget.trackerTasks?.open(number);
-      } else if (trackerRoutineOfAddress(address) case final key?) {
-        widget.trackerTasks?.openRoutine(key);
+      if (trackerItemOfAddress(address) case (:final item, :final project)?) {
+        widget.trackerTasks?.open(item, project: project);
       }
     },
     chosen: widget.chosen,

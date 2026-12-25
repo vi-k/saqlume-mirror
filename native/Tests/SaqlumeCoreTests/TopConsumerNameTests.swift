@@ -468,6 +468,49 @@ final class TopConsumerNameTests: XCTestCase {
             rows.first { $0.pid == 9280 }?.programName, "java", "a pin and an incident go by the program")
     }
 
+    /// The Kotlin daemon is a child of the Gradle one that started it, and is
+    /// let go with it: idle, it stands beside it, whether a session claimed it
+    /// or it came with a later build. One of a Gradle daemon a session still
+    /// holds is that session's own, and what else the daemon starts is work.
+    func testAKotlinDaemonIsLetGoWithTheGradleDaemonThatStartedIt() {
+        func java(_ pid: Int32, cpu: Double = 0, parentPID: Int32 = 1) -> ProcessSnapshot {
+            process(pid: pid, basename: "java", path: "/jdk/bin/java", cpu: cpu, parentPID: parentPID)
+        }
+        let gradle = java(9280)
+        let claimed = java(9870, parentPID: 9280)
+        let later = java(13008, parentPID: 9280)
+        let worker = java(9900, cpu: 0.4, parentPID: 9280)
+        let shell = process(pid: 500, basename: "zsh", path: "/bin/zsh", cpu: 0, parentPID: 300)
+        let held = java(9500, parentPID: 500)
+        let heldKotlin = java(9510, cpu: 0.3, parentPID: 9500)
+        var membership = DescendantMembership()
+        membership.remember(
+            sessionID: "session-a", label: "hb#77",
+            descendants: [gradle, claimed, worker, shell, held, heldKotlin].map(\.identity))
+
+        let composition = LiveHelperDaemon.consumerComposition(
+            processes: [gradle, claimed, later, worker, shell, held, heldKotlin],
+            measuredSystemProcesses: [],
+            systemProcesses: [],
+            processorCount: 10,
+            home: "/Users/owner",
+            count: 5,
+            invocations: RecordingArgumentReader(invocations: [:]),
+            membership: membership,
+            buildDaemons: [
+                gradle.identity: .gradle, claimed.identity: .kotlin, later.identity: .kotlin,
+                held.identity: .gradle, heldKotlin.identity: .kotlin,
+            ]
+        )
+
+        let strays = composition.orphanRows.flatMap { $0 }
+        XCTAssertEqual(Set(strays.map(\.pid)), [9280, 9870, 13008])
+        XCTAssertEqual(strays.allSatisfy { $0.orphaned == true }, true)
+        let plain = composition.plainRows.flatMap { $0 }
+        XCTAssertEqual(plain.map(\.pid), [9900, 9510])
+        XCTAssertEqual(plain.allSatisfy { $0.orphaned == nil }, true)
+    }
+
     /// One `java` of a session is not another: its orphaned test JVM, its
     /// Gradle daemon and its Kotlin one are three rows.
     func testTheDaemonsOfASessionAreRowsApartFromItsOtherJava() {

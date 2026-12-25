@@ -543,7 +543,7 @@ final class SessionContextTests: XCTestCase {
             capturedAt: now,
             host: try! HostSample(
                 capturedAt: now, cpuPercent: MachineCPUShare(percent: 1), memoryUsedBytes: 1, memoryTotalBytes: 2),
-            agents: rows, incidents: [], settings: monitoring, trackerWorkflowMark: 0))
+            agents: rows, incidents: [], settings: monitoring, trackerWorkflowMark: 0, trackerDirectoryMark: 0))
     }
 
     /// How many snapshots have been published so far.

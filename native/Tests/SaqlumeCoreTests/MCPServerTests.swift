@@ -2044,9 +2044,12 @@ final class MCPServerTests: XCTestCase {
 
     /// The window makes a task's number a link to it: a session writes the
     /// number alone. «надо, чтобы агенты печатали только номер без названия»
-    /// (the owner, 2026-11-28).
+    /// (the owner, 2026-11-28). One of another project it names by the
+    /// project too (task 527).
     func testASessionNamesATaskByItsNumberAlone() async throws {
-        let phrase = "Name a task or an epic by its number alone, as #12: the window makes it a link to it."
+        let phrase = "Name a task or an epic of this project by its number alone, as #12, and one of another "
+            + "project by the project's name and the number, as tez#41, the name again at each number: "
+            + "the window makes them links."
 
         let helper = FakeHelperLine()
         helper.answer("describe_caller", ownCaller)

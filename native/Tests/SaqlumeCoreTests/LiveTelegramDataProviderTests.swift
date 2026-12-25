@@ -166,7 +166,7 @@ final class LiveTelegramDataProviderTests: XCTestCase {
             agents: agents,
             incidents: [],
             settings: Settings(sleepMode: .agentsOnly),
-            trackerWorkflowMark: 0
+            trackerWorkflowMark: 0, trackerDirectoryMark: 0
         ))
         return LiveTelegramDataProvider(shared: shared, language: language)
     }

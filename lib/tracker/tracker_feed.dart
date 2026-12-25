@@ -129,6 +129,7 @@ class TrackerFeed extends StatefulWidget {
     this.onOpenFile,
     this.onOpenTask,
     this.onOpenRoutine,
+    this.onOpenElsewhere,
     this.onOpenChanges,
     this.onOpenComment,
     this.readOnly = false,
@@ -253,6 +254,10 @@ class TrackerFeed extends StatefulWidget {
 
   /// Opens the tab of the routine whose `@key` was pressed (task 426).
   final ValueChanged<String>? onOpenRoutine;
+
+  /// Opens an item of another project, whose name stood before its number:
+  /// `tez#41` (task 527).
+  final void Function(String project, TrackerRef item)? onOpenElsewhere;
 
   /// Opens what the task changed after an entry of a round of review or of
   /// the owner's return (task 452); none, those entries offer nothing.
@@ -897,15 +902,17 @@ class TrackerFeedState extends State<TrackerFeed> {
       if (widget.task.folder.isNotEmpty)
         (number: widget.task.item.number, folder: widget.task.folder),
     ],
-    ownsAddress: (address) =>
-        trackerTaskOfAddress(address) != null ||
-        trackerRoutineOfAddress(address) != null,
-    onAddress: (address) {
-      if (trackerTaskOfAddress(address) case final number?) {
-        widget.onOpenTask?.call(number);
-      } else if (trackerRoutineOfAddress(address) case final key?) {
-        widget.onOpenRoutine?.call(key);
-      }
+    ownsAddress: (address) => trackerItemOfAddress(address) != null,
+    onAddress: (address) => switch (trackerItemOfAddress(address)) {
+      (:final item, project: final project?) => widget.onOpenElsewhere?.call(
+        project,
+        item,
+      ),
+      (item: TrackerNumber(value: final number), project: null) =>
+        widget.onOpenTask?.call(number),
+      (item: TrackerRoutineKey(value: final key), project: null) =>
+        widget.onOpenRoutine?.call(key),
+      null => null,
     },
     autofocus: false,
     followEnd: true,

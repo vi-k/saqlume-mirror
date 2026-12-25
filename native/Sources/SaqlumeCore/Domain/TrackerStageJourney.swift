@@ -189,9 +189,10 @@ struct TrackerStageJourney: Equatable, Sendable {
     /// the epic's (codex review of task 322, finding 12). Without it, those
     /// that name no other item.
     static func readEpic(
-        _ entries: [TrackerEntry], epic: Int, order: [String]?, zone: TimeZone, addressed: [Int: Int]? = nil
+        _ entries: [TrackerEntry], epic: Int, order: [String]?, zone: TimeZone, addressed: [Int: Int]? = nil,
+        by names: TrackerMentions
     ) -> TrackerStageJourney {
-        var reader = Reader(order: order, zone: zone, epic: epic)
+        var reader = Reader(order: order, zone: zone, epic: epic, names: names)
         // The lines chosen as the gate reads them are the epic's: a number
         // left in them (`C#12` in code, a line naming the epic and a task)
         // does not drop them again (codex review of task 322, round 2).
@@ -203,9 +204,7 @@ struct TrackerStageJourney: Equatable, Sendable {
             }
             let words = TrackerFormat.withoutPictures(TrackerDesk.unquoted(entry.text))
             let unnamed = addressed[place] == epic
-            let lines = TrackerDesk.ownersLines(words).filter { line in
-                line.named.isEmpty ? unnamed : line.named.contains(epic)
-            }
+            let lines = TrackerDesk.ownersLines(words, by: names).filter { $0.isSaid(to: epic, unnamed: unnamed) }
             guard lines.contains(where: { !$0.blank }) else { continue }
             reader.take(TrackerEntry(at: entry.at, author: entry.author, text: lines.map(\.text).joined(separator: "\n")))
         }
@@ -217,6 +216,8 @@ struct TrackerStageJourney: Equatable, Sendable {
         let zone: TimeZone
         /// The epic's number when the feed is an epic's.
         var epic: Int?
+        /// Which tasks the owner's words name.
+        let names: TrackerMentions
         /// Whether the owner's entries of an epic's feed come as the lines
         /// said to it (`readEpic` with the feed's addressing).
         var chosen = false
@@ -237,10 +238,11 @@ struct TrackerStageJourney: Equatable, Sendable {
         /// of task 163, finding 2).
         var moment = Date.distantPast
 
-        init(order: [String]?, zone: TimeZone, epic: Int? = nil) {
+        init(order: [String]?, zone: TimeZone, epic: Int? = nil, names: TrackerMentions = .bare) {
             self.order = order
             self.zone = zone
             self.epic = epic
+            self.names = names
         }
 
         mutating func take(_ entry: TrackerEntry) {
@@ -252,7 +254,7 @@ struct TrackerStageJourney: Equatable, Sendable {
             moment = TrackerFormat.hasOffset(entry.at) ? own : at
             if entry.author == "owner" {
                 let said = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let epic, !chosen, Self.namesAnother(said, than: epic) { return }
+                if let epic, !chosen, Self.namesAnother(said, than: epic, by: names) { return }
                 if !said.isEmpty { words.append(said) }
                 endWait(at, .word)
                 return
@@ -505,9 +507,9 @@ struct TrackerStageJourney: Equatable, Sendable {
         static let ownersAnswers = ["goes on", "half an hour more", "one more round", "limits anew"]
 
         /// Whether the owner's [words] in epic [epic]'s feed name another
-        /// item (#N): they are for that one.
-        static func namesAnother(_ words: String, than epic: Int) -> Bool {
-            words.matches(of: /#(\d+)/).contains { Int($0.1) != epic }
+        /// item, of this project or of another: they are for that one.
+        static func namesAnother(_ words: String, than epic: Int, by names: TrackerMentions) -> Bool {
+            names.mentions(in: words).contains { $0.owner != .own || $0.number != epic }
         }
 
         /// The text between [head] and [tail] in [text], whatever it is.

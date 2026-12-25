@@ -62,7 +62,8 @@ import '../tracker/tracker_book.dart';
 import '../tracker/tracker_comments_first.dart';
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_new_view.dart';
-import '../tracker/tracker_numbers.dart' show trackerKnownNumbers;
+import '../tracker/tracker_numbers.dart'
+    show TrackerKnownNumbers, trackerKnownNumbers;
 import '../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import '../tracker/tracker_row_parts.dart' show trackerNextType;
 import '../tracker/tracker_rows.dart' show TrackerHeldCards;
@@ -3581,18 +3582,25 @@ final class _SessionTasks implements ConversationTasks {
   /// revision number would not do either: it starts again from zero with
   /// the helper, and another project's may be the same.
   @override
-  Object? get revision => switch (_list) {
-    final list? => trackerKnownNumbers(list, book.archive(cwd)),
+  TrackerKnownNumbers? get revision => switch (_list) {
+    final list? => trackerKnownNumbers(list, book.archive(cwd), book.directory),
     null => null,
   };
+
+  @override
+  List<MdLinkName> get names => revision?.names ?? const [];
 
   /// Live or archived ([TrackerBook.titleOf]).
   @override
   String? titleOf(int number) => book.titleOf(cwd, TrackerNumber(number));
 
   @override
-  void open(int number) {
-    if (_list case final list?) onOpen(list.project, TrackerNumber(number));
+  void open(TrackerRef item, {String? project}) {
+    if (project != null) {
+      if (book.knowsProject(project)) onOpen(project, item);
+    } else if (_list case final list?) {
+      onOpen(list.project, item);
+    }
   }
 
   @override
@@ -3600,11 +3608,6 @@ final class _SessionTasks implements ConversationTasks {
     final list? => list.routine(key) != null || list.closedRoutine(key) != null,
     null => false,
   };
-
-  @override
-  void openRoutine(String key) {
-    if (_list case final list?) onOpen(list.project, TrackerRoutineKey(key));
-  }
 
   @override
   void addListener(VoidCallback listener) => book.addListener(listener);

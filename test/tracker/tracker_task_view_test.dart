@@ -3692,6 +3692,76 @@ void main() {
     expect(opened, [12]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // Task 527: «ссылка на задачу другого проекта». The link comes with the
+  // directory, and one an agent wrote to a folder of no known project opens
+  // nothing.
+  testWidgets('a ⌘-click on tez #41 opens the task of that project', (
+    tester,
+  ) async {
+    final opened = <(String, TrackerRef)>[];
+    final links = ConsoleLinks(
+      opener: _Opener([]),
+      home: '/nonexistent-home',
+      hostNames: const {},
+      note: (_) {},
+    )..trackerItem = (project, ref) => opened.add((project, ref));
+    helper.reply('tracker_directory', {
+      'mark': 1,
+      'projects': [
+        {
+          'project': '/w/tez',
+          'names': ['tez'],
+          'numbers': [
+            [1, 41],
+          ],
+          'routines': <String>[],
+        },
+      ],
+    });
+    await pumpTab(
+      tester,
+      list: _list(items: [_item()]),
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 16:10',
+            'author': 'session x',
+            'text': 'see tez #41',
+          },
+          {
+            'at': '2026-11-19 16:11',
+            'author': 'session x',
+            'text': '[elsewhere](saqlume-task:1?in=%2Fw%2Fevil)',
+          },
+        ],
+      ),
+      links: links,
+    );
+    Future<void> press(int entry, double column) async {
+      final words = wordsOf(tester, entry);
+      final at = Offset(
+        words.left + column * consoleCell().width,
+        words.top + pitchOf(tester) / 2,
+      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    await press(0, 5.5);
+    expect(opened, isEmpty, reason: 'the directory is not read yet');
+    await tester.runAsync(() async {
+      helper.publish({...snapshotJson(), 'tracker_directory_mark': 1});
+      await pumpEventQueue();
+    });
+    await tester.pumpAndSettle();
+    await press(0, 5.5);
+    expect(opened, [('/w/tez', const TrackerNumber(41))]);
+    await press(1, 3.5);
+    expect(opened, hasLength(1), reason: 'a folder of no known project');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   // Task 426: a routine's key the tracker has opens its routine's tab.
   testWidgets('a ⌘-click on @mail opens its routine\'s tab', (tester) async {
     final opened = <(String, TrackerRef)>[];
@@ -8802,9 +8872,9 @@ void main() {
         );
         await tester.runAsync(pumpEventQueue);
         await tester.pumpAndSettle();
-        final error = Theme.of(
-          tester.element(_key('held-13-plate')),
-        ).colorScheme.error;
+        final error = Theme.of(tester.element(_key('held-13-plate')))
+            .colorScheme
+            .error;
         if (view == HeldView.full) {
           final line = tester.widget<Text>(_key('held-13-review'));
           expect(line.data, words.trackerReviewRowNobody);

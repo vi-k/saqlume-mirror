@@ -2458,6 +2458,9 @@ actor TrackerDesk {
     /// The user's language, asked anew at each reading: the owner's words
     /// accept a stage in it and in English (task 170).
     private let language: @Sendable () -> AppLanguage.Resolved
+    /// Which tasks words name, of this project and of others, asked anew at
+    /// each reading: a project gets a name or a task meanwhile (task 527).
+    nonisolated let names: @Sendable () -> TrackerMentions
 
     init(
         project: String, clock: @escaping @Sendable () -> Date, zone: TimeZone,
@@ -2468,6 +2471,7 @@ actor TrackerDesk {
         processUnder: @escaping @Sendable (String) -> ProcessIdentity? = { _ in nil },
         sameSession: @escaping @Sendable (String, String) -> Bool = { $0 == $1 },
         language: @escaping @Sendable () -> AppLanguage.Resolved = { .ru },
+        names: @escaping @Sendable () -> TrackerMentions = { .bare },
         owing owedHandOvers: [[TrackerRekey]] = [],
         moveRoutineCache: (@Sendable (String, Int, RoutineKey) -> Void)? = nil
     ) {
@@ -2480,6 +2484,7 @@ actor TrackerDesk {
         self.processUnder = processUnder
         self.sameSession = sameSession
         self.language = language
+        self.names = names
         self.root = (project as NSString).appendingPathComponent(TrackerScan.folderName)
         self.clock = clock
         self.zone = zone
@@ -3795,11 +3800,12 @@ actor TrackerDesk {
         let deferredAt = doc.nonEmpty("deferred_at").flatMap(TrackerFormat.preciseDate)
             ?? Self.legacyDeferral(of: doc, zone: writingZone) ?? .distantFuture
         let wanted = Self.plainWords(quote).lowercased()
+        let names = names()
         var earlier = false
         var named = false
         var quoted = false
         for prompt in heard {
-            for line in Self.ownersLines(prompt.words) where !line.code {
+            for line in Self.ownersLines(prompt.words, by: names) where !line.code {
                 // The line as typed is read for the order: a quote mark
                 // round it makes it an example, not one (the review of task
                 // 187, round 5); the quote is matched without them.
@@ -3810,9 +3816,9 @@ actor TrackerDesk {
                     continue
                 }
                 quoted = true
-                guard line.named.contains(number) else { continue }
+                guard line.named.tasks.contains(number) else { continue }
                 named = true
-                guard Self.plainOrder(text).contains(number) else { continue }
+                guard Self.plainOrder(names.plain(text)).contains(number) else { continue }
                 try setStatus(
                     number: number, status: .open, seen: nil, workflow: nil,
                     undefer: (by, Self.oneLine(text)))
@@ -4484,11 +4490,11 @@ actor TrackerDesk {
         // where the owner's words pass it (task 213), none when there are
         // more. A quote pasted into it names no task of the owner's.
         let addressee: Int? =
-            Self.everyLineNamesATask(text) ? nil
+            Self.everyLineNamesATask(text, by: names()) ? nil
             : !item.isEpic ? number
             : Self.epicAddressee(
                 of: item, in: current.items, workflow: workflow ?? Self.standardWorkflow, text: text,
-                language: language()) ?? 0
+                language: language(), by: names()) ?? 0
         try writing(into: item.folder) {
             var copied: [String] = []
             do {
@@ -4545,8 +4551,8 @@ actor TrackerDesk {
         // those it reads, and so the one that accepts.
         let words = TrackerFormat.withoutPictures(Self.unquoted(doc.entries[place].text))
         let unnamed = doc.addressed[place] == number
-        guard Self.ownersLines(words).contains(where: { line in
-            !line.blank && (line.named.isEmpty ? unnamed : line.named.contains(number))
+        guard Self.ownersLines(words, by: names()).contains(where: { line in
+            !line.blank && line.isSaid(to: number, unnamed: unnamed)
         }) else { return }
         let last = cycle.last.id
         let stages = TrackerStageRules.state(of: doc)
@@ -4949,8 +4955,8 @@ actor TrackerDesk {
     /// the reply spoke to (codex review of task 115, finding 2).
     /// The task numbers the owner's own words in [text] name: a reply's
     /// quote and the pictures aside, as [ownerApproval] reads them.
-    static func ownersNamedTasks(in text: String) -> Set<Int> {
-        namedTasks(in: TrackerFormat.withoutPictures(unquoted(text)))
+    static func ownersNamedTasks(in text: String, by names: TrackerMentions) -> Set<Int> {
+        namedTasks(in: TrackerFormat.withoutPictures(unquoted(text)), by: names).tasks
     }
 
     /// The lines of the owner's [words], already without a reply's quote
@@ -4958,7 +4964,7 @@ actor TrackerDesk {
     /// itself (the owner's word of 2026-12-08, task 170): «принимаю» on one
     /// line is said to the task the entry is said to, «бери #143» on the
     /// next to task 143. A line inside a fenced block of code names none.
-    static func ownersLines(_ words: String) -> [OwnersLine] {
+    static func ownersLines(_ words: String, by names: TrackerMentions) -> [OwnersLine] {
         var fence: String?
         return words.scalarComponents(separatedBy: "\n").map { line in
             let blank = line.replacingOccurrences(of: #"\[Image #\d+\]"#, with: "", options: .regularExpression)
@@ -4966,54 +4972,66 @@ actor TrackerDesk {
             let mark = TrackerAcceptance.fenceMark(line)
             if let open = fence {
                 if mark == open { fence = nil }
-                return OwnersLine(text: line, named: [], code: true, blank: blank)
+                return OwnersLine(text: line, named: .nobody, code: true, blank: blank)
             }
             if let mark {
                 fence = mark
-                return OwnersLine(text: line, named: [], code: true, blank: blank)
+                return OwnersLine(text: line, named: .nobody, code: true, blank: blank)
             }
-            return OwnersLine(text: line, named: namedTasks(in: line), code: false, blank: blank)
+            return OwnersLine(text: line, named: namedTasks(in: line, by: names), code: false, blank: blank)
         }
     }
 
     /// A line of the owner's words, as [ownersLines] reads it.
     struct OwnersLine {
         let text: String
-        /// The tasks it names: none in a block of code.
-        let named: Set<Int>
+        /// Whom it names: nobody in a block of code.
+        let named: TrackerMentions.Named
         /// A line of a fenced block of code, or its fence.
         let code: Bool
         /// Nothing on it but spaces and Claude Code's marks of pictures
         /// (`[Image #1]`): it is said to no one (the codex review of task
         /// 170, round 4).
         let blank: Bool
+
+        /// Whether it is said to item [number]: it names it, or names nobody
+        /// in an entry whose [unnamed] lines are said to it. A line that
+        /// names only another project's tasks is said to none here (task
+        /// 527): «tez #41 требования принимаю» is no word on this one.
+        func isSaid(to number: Int, unnamed: Bool) -> Bool {
+            switch named {
+            case .nobody: unnamed
+            case .own(let tasks): tasks.contains(number)
+            case .onlyOthers: false
+            }
+        }
     }
 
     /// Whether every line of the owner's [text] that has words, but for a
     /// block of code, names a task: then the entry is said to no task
     /// besides the ones it names (task 63), and nobody else is its
     /// addressee (task 170).
-    static func everyLineNamesATask(_ text: String) -> Bool {
-        let lines = ownersLines(TrackerFormat.withoutPictures(unquoted(text))).filter { !$0.blank && !$0.code }
-        return !lines.isEmpty && lines.allSatisfy { !$0.named.isEmpty }
+    static func everyLineNamesATask(_ text: String, by names: TrackerMentions) -> Bool {
+        let lines = ownersLines(TrackerFormat.withoutPictures(unquoted(text)), by: names).filter { !$0.blank && !$0.code }
+        return !lines.isEmpty && lines.allSatisfy { $0.named != .nobody }
     }
 
     /// The tasks the owner's [text] is said to, line by line: the ones its
     /// lines name, and [addressee], the task it was said to, when a line
     /// names none (task 170).
-    static func saidTo(_ text: String, addressee: Int?) -> Set<Int> {
-        var tasks = ownersLines(TrackerFormat.withoutPictures(unquoted(text)))
-            .reduce(into: Set<Int>()) { $0.formUnion($1.named) }
-        if !everyLineNamesATask(text), let addressee, addressee > 0 { tasks.insert(addressee) }
+    static func saidTo(_ text: String, addressee: Int?, by names: TrackerMentions) -> Set<Int> {
+        var tasks = ownersLines(TrackerFormat.withoutPictures(unquoted(text)), by: names)
+            .reduce(into: Set<Int>()) { $0.formUnion($1.named.tasks) }
+        if !everyLineNamesATask(text, by: names), let addressee, addressee > 0 { tasks.insert(addressee) }
         return tasks
     }
 
     /// The lines of the owner's [text] that name no task, but for a block
     /// of code: the words whose addressee the helper decides (the codex
     /// review of task 170, round 4).
-    static func unnamedLines(_ text: String) -> String {
-        ownersLines(TrackerFormat.withoutPictures(unquoted(text)))
-            .filter { !$0.blank && !$0.code && $0.named.isEmpty }
+    static func unnamedLines(_ text: String, by names: TrackerMentions) -> String {
+        ownersLines(TrackerFormat.withoutPictures(unquoted(text)), by: names)
+            .filter { !$0.blank && !$0.code && $0.named == .nobody }
             .map(\.text).joined(separator: "\n")
     }
 
@@ -5231,7 +5249,7 @@ actor TrackerDesk {
         if words.count > Self.longestOwnersWords {
             words = String(words.prefix(Self.longestOwnersWords - 1)) + "…"
         }
-        let named = Self.everyLineNamesATask(words)
+        let named = Self.everyLineNamesATask(words, by: names())
         let said =
             named
             ? nil
@@ -5240,7 +5258,7 @@ actor TrackerDesk {
                     among: onReview(closableBy: caller, workflow: workflow ?? Self.standardWorkflow).compactMap { one in
                         current.items.first { $0.number == one }
                     },
-                    text: words, workflow: workflow ?? Self.standardWorkflow, language: language()) ?? 0
+                    text: words, workflow: workflow ?? Self.standardWorkflow, language: language(), by: names()) ?? 0
         func takes(_ doc: TrackerDocument) -> Bool { !doc.headerBroken && isHeld(doc.held, by: caller) }
         let wrote = try writing(into: item.folder) {
             guard takes(TrackerFormat.parse(try read(file))) else { return false }
@@ -5683,7 +5701,8 @@ actor TrackerDesk {
                 throw TrackerRefusal.noAccept(
                     number, last, phrase: phrase, kind: .epic,
                     near: Self.epicNearAcceptance(
-                        epic, doc: doc, workflow: workflow ?? Self.standardWorkflow, language: language()) != nil)
+                        epic, doc: doc, workflow: workflow ?? Self.standardWorkflow, language: language(),
+                        by: names()) != nil)
             case let .accepted(entry, _):
                 said = entry
             }
@@ -5796,6 +5815,7 @@ actor TrackerDesk {
         by: TrackerAgent?, strict: Bool
     ) throws -> (task: [OwnersEntry], epic: [OwnersEntry]) {
         let lead = try task.epic.flatMap { try readHeader(of: try item($0)).doc }
+        let names = names()
         // A reply's quote of the session's words and the pictures are not
         // the owner's words: only what they wrote themselves counts.
         func owners(
@@ -5821,14 +5841,12 @@ actor TrackerDesk {
                 // (the codex review of task 170, round 4). A comment in the
                 // task's own feed is its own whole: a number in it is a
                 // reference (task 156).
-                let all = Self.namedTasks(in: words)
+                let waited = !waitsOn.isEmpty
+                    && names.mentions(in: words).allSatisfy { $0.owner == .own && waitsOn.contains($0.number) }
                 let unnamed = addressed[place] == task.number
                 let whole = commented.contains(place)
-                let lines = Self.ownersLines(words).filter { line in
-                    if whole { return true }
-                    return line.named.isEmpty
-                        ? unnamed
-                        : line.named.contains(task.number) || (!waitsOn.isEmpty && all.isSubset(of: waitsOn))
+                let lines = Self.ownersLines(words, by: names).filter { line in
+                    whole || line.isSaid(to: task.number, unnamed: unnamed) || (waited && line.named != .nobody)
                 }
                 guard lines.contains(where: { !$0.blank }) else { return nil }
                 return OwnersEntry(
@@ -5915,13 +5933,14 @@ actor TrackerDesk {
                 ? ownersEntries(task: task, doc: doc, after: since, by: by, strict: true) : ([], [])
         } ?? ownersEntries(by, task: task, doc: doc, strict: true)
         let language = language()
+        let names = names()
         var last = lastOfTheOwners(own, epic)
         guard !last.isEmpty else { return .silent }
         // Entries of «continue» alone, last, take nothing back (task 292);
         // with no acceptance before them they accept nothing, as before.
         var wentOn = false
         while !last.isEmpty, !last.contains(where: \.doubtful),
-            last.allSatisfy({ TrackerAcceptance.continuesAlone($0.words, language: language) })
+            last.allSatisfy({ TrackerAcceptance.continuesAlone($0.words, language: language, by: names) })
         {
             wentOn = true
             for entry in last {
@@ -5939,7 +5958,7 @@ actor TrackerDesk {
             gate.flatMap(cycle.index(of:)).map { Array(cycle.stages[($0 + 1)...]) }
         } ?? []
         let at = TrackerAcceptance.Gate(gate, of: cycle, closing: true)
-        let read = last.map { TrackerAcceptance.parse($0.words, language: language, gate: at, ahead: ahead) }
+        let read = last.map { TrackerAcceptance.parse($0.words, language: language, gate: at, ahead: ahead, by: names) }
         guard let first = read.first, let accepted = first, read.allSatisfy({ $0 == accepted }) else {
             return .notAccepted
         }
@@ -5965,20 +5984,20 @@ actor TrackerDesk {
             return .silent
         }
         let addressed = doc.addressed
+        let names = names()
         let said: [OwnersEntry] = doc.entries.enumerated().compactMap { place, entry in
             guard place > handed, entry.author == "owner" else { return nil }
             let words = TrackerFormat.withoutPictures(Self.unquoted(entry.text))
             let unnamed = addressed[place] == epic.number
-            let lines = Self.ownersLines(words).filter { line in
-                line.named.isEmpty ? unnamed : line.named.contains(epic.number)
-            }
+            let lines = Self.ownersLines(words, by: names).filter { $0.isSaid(to: epic.number, unnamed: unnamed) }
             guard lines.contains(where: { !$0.blank }) else { return nil }
             return OwnersEntry(at: entry.at, words: lines.map(\.text).joined(separator: "\n"), whole: words)
         }
         guard let last = said.last else { return .silent }
         let ahead = cycle.index(of: gate).map { Array(cycle.stages[($0 + 1)...]) } ?? []
         let at = TrackerAcceptance.Gate(gate, of: cycle, kind: Self.kind(of: epic))
-        guard let accepted = TrackerAcceptance.parse(last.words, language: language(), gate: at, ahead: ahead)
+        guard let accepted = TrackerAcceptance.parse(
+            last.words, language: language(), gate: at, ahead: ahead, by: names)
         else {
             return .notAccepted
         }
@@ -5998,7 +6017,7 @@ actor TrackerDesk {
     ) -> [TrackerNearAcceptance] {
         // A release's own, at its gate before publishing (task 290).
         if item.isRelease {
-            return Self.epicNearAcceptance(item, doc: doc, workflow: workflow, language: language()).map {
+            return Self.epicNearAcceptance(item, doc: doc, workflow: workflow, language: language(), by: names()).map {
                 [TrackerNearAcceptance(entry: $0.entry, stage: $0.stage, item: item.number)]
             } ?? []
         }
@@ -6007,7 +6026,7 @@ actor TrackerDesk {
             return [TrackerNearAcceptance(entry: near.place, stage: near.stage, item: item.number)]
         }
         var found: [TrackerNearAcceptance] = []
-        if let near = Self.epicNearAcceptance(item, doc: doc, workflow: workflow, language: language()) {
+        if let near = Self.epicNearAcceptance(item, doc: doc, workflow: workflow, language: language(), by: names()) {
             found.append(TrackerNearAcceptance(entry: near.entry, stage: near.stage, item: item.number))
         }
         for task in current.items
@@ -6045,9 +6064,10 @@ actor TrackerDesk {
         let last = lastOfTheOwners(own, epic)
         guard !last.isEmpty, !last.contains(where: \.doubtful) else { return nil }
         let language = language()
+        let names = names()
         let ahead = cycle.index(of: stage).map { Array(cycle.stages[($0 + 1)...]) } ?? []
         let gate = TrackerAcceptance.Gate(stage, of: cycle, closing: true)
-        let read = last.map { TrackerAcceptance.parse($0.words, language: language, gate: gate, ahead: ahead) }
+        let read = last.map { TrackerAcceptance.parse($0.words, language: language, gate: gate, ahead: ahead, by: names) }
         if let first = read.first, let accepted = first, read.allSatisfy({ $0 == accepted }) { return nil }
         guard let near = zip(last, read).first(where: { entry, accepted in
             accepted == nil && TrackerAcceptance.mentionsAccepting(entry.words, language: language)
@@ -6065,7 +6085,8 @@ actor TrackerDesk {
     /// or says nothing of accepting. Its place among [doc]'s entries, and
     /// the gate's key.
     static func epicNearAcceptance(
-        _ epic: TrackerItem, doc: TrackerDocument, workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved
+        _ epic: TrackerItem, doc: TrackerDocument, workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved,
+        by names: TrackerMentions
     ) -> (entry: Int, stage: String)? {
         guard epic.isEpic || epic.isRelease, let cycle = cycle(of: epic, in: workflow),
               waitsOnWords(epic, in: workflow),
@@ -6077,16 +6098,14 @@ actor TrackerDesk {
         for (place, entry) in doc.entries.enumerated() where place > handed && entry.author == "owner" {
             let words = TrackerFormat.withoutPictures(unquoted(entry.text))
             let unnamed = addressed[place] == epic.number
-            let lines = ownersLines(words).filter { line in
-                line.named.isEmpty ? unnamed : line.named.contains(epic.number)
-            }
+            let lines = ownersLines(words, by: names).filter { $0.isSaid(to: epic.number, unnamed: unnamed) }
             guard lines.contains(where: { !$0.blank }) else { continue }
             last = (place, lines.map(\.text).joined(separator: "\n"))
         }
         guard let last, TrackerAcceptance.mentionsAccepting(last.words, language: language) else { return nil }
         let gate = TrackerAcceptance.Gate(key, of: cycle, kind: kind(of: epic))
         let ahead = cycle.index(of: key).map { Array(cycle.stages[($0 + 1)...]) } ?? []
-        guard TrackerAcceptance.parse(last.words, language: language, gate: gate, ahead: ahead) == nil else {
+        guard TrackerAcceptance.parse(last.words, language: language, gate: gate, ahead: ahead, by: names) == nil else {
             return nil
         }
         return (last.place, key)
@@ -6108,12 +6127,12 @@ actor TrackerDesk {
     /// one they mean (`#207`, `#48`).
     static func epicAddressee(
         of epic: TrackerItem, in items: [TrackerItem], workflow: TrackerWorkflowChoice, text: String,
-        language: AppLanguage.Resolved
+        language: AppLanguage.Resolved, by names: TrackerMentions
     ) -> Int? {
         let tasks = items.filter { $0.epic == epic.number && $0.closed == nil && $0.status == .review }
         return addressee(
             among: tasks + (waitsOnWords(epic, in: workflow) ? [epic] : []), text: text, workflow: workflow,
-            language: language)
+            language: language, by: names)
     }
 
     /// Of [candidates], the one the owner's words [text] naming none of
@@ -6125,19 +6144,20 @@ actor TrackerDesk {
     /// are left.
     static func addressee(
         among candidates: [TrackerItem], text: String, workflow: TrackerWorkflowChoice,
-        language: AppLanguage.Resolved
+        language: AppLanguage.Resolved, by names: TrackerMentions
     ) -> Int? {
         guard candidates.count > 1 else { return only(candidates.map(\.number)) }
-        let words = unnamedLines(text)
+        let words = unnamedLines(text, by: names)
         return only(
-            candidates.filter { takesByForm(words, $0, workflow: workflow, language: language) }.map(\.number))
+            candidates.filter { takesByForm(words, $0, workflow: workflow, language: language, by: names) }.map(\.number))
     }
 
     /// Whether [words] accept the gate [item] waits at by their form: a
     /// task's stage, its last when it is on none, an epic's or a release's
     /// gate, with the stages after it for a skip.
     static func takesByForm(
-        _ words: String, _ item: TrackerItem, workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved
+        _ words: String, _ item: TrackerItem, workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved,
+        by names: TrackerMentions
     ) -> Bool {
         let kind = kind(of: item)
         let cycle = cycle(of: item, in: workflow)
@@ -6146,7 +6166,7 @@ actor TrackerDesk {
             key.flatMap(cycle.index(of:)).map { Array(cycle.stages[($0 + 1)...]) }
         } ?? []
         let gate = TrackerAcceptance.Gate(key, of: cycle, kind: kind, closing: kind == .task)
-        return TrackerAcceptance.parse(words, language: language, gate: gate, ahead: ahead) != nil
+        return TrackerAcceptance.parse(words, language: language, gate: gate, ahead: ahead, by: names) != nil
     }
 
     /// Whether epic [epic] waits where the owner's words pass it, as
@@ -6291,18 +6311,8 @@ actor TrackerDesk {
     /// written bare or in raw HTML, `[#12][t]`, `https://x/?ref=#12`,
     /// `<!-- #12 -->`, `<a href="#12">`, names its task here, while the
     /// window links it where that link goes or keeps it as written.
-    static func namedTasks(in words: String) -> Set<Int> {
-        guard let kept = try? NSRegularExpression(
-                  pattern: #"^[ \t]*(`{3,}|~{3,})[\s\S]*?(?:^[ \t]*\1|\z)|(`+)[\s\S]*?\2|!?\[[^\]]*\]\([^)]*\)|<[^>\s]+>|\[Image #\d+\]"#,
-                  options: .anchorsMatchLines),
-              let mention = try? NSRegularExpression(
-                  pattern: #"(?<![\p{L}\p{N}_/#&])#([1-9][0-9]{0,8})(?![\p{L}\p{N}_])"#)
-        else { return [] }
-        let text = kept.stringByReplacingMatches(
-            in: words, range: NSRange(words.startIndex..., in: words), withTemplate: " ")
-        return Set(mention.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
-            Range(match.range(at: 1), in: text).flatMap { Int(text[$0]) }
-        })
+    static func namedTasks(in words: String, by names: TrackerMentions) -> TrackerMentions.Named {
+        names.named(in: words)
     }
 
     /// The owner's words the note of closing shows, when [quote] stands in
@@ -6736,7 +6746,7 @@ actor TrackerDesk {
                 throw TrackerRefusal.noAccept(
                     number, gate, phrase: acceptPhrase(item, doc: doc, workflow: workflow), kind: .epic,
                     near: Self.epicNearAcceptance(
-                        item, doc: doc, workflow: workflow, language: language()) != nil)
+                        item, doc: doc, workflow: workflow, language: language(), by: names()) != nil)
             case let .accepted(entry, accepted):
                 passed = (gate, entry)
                 from.atGate = nil
@@ -6758,7 +6768,7 @@ actor TrackerDesk {
                 throw TrackerRefusal.noAccept(
                     number, gate, phrase: acceptPhrase(item, doc: doc, workflow: workflow), kind: .release,
                     near: Self.epicNearAcceptance(
-                        item, doc: doc, workflow: workflow, language: language()) != nil)
+                        item, doc: doc, workflow: workflow, language: language(), by: names()) != nil)
             case let .accepted(entry, _):
                 try acceptReleaseOnWords(item, file: file, text: text, doc: doc, gate: gate, by: by, words: entry)
                 return try agentStage(
@@ -7586,18 +7596,19 @@ actor TrackerDesk {
         var answer = StopAnswer()
         var (own, epic) = try ownersEntries(task: task, doc: doc, after: since, by: by, strict: true)
         let language = language()
+        let names = names()
         let at = gate.map { TrackerAcceptance.Gate($0, of: cycle, closing: true) }
         let ahead = gate.flatMap(cycle.index(of:)).map { Array(cycle.stages[($0 + 1)...]) } ?? []
         while true {
             let last = lastOfTheOwners(own, epic)
             guard !last.isEmpty, !last.contains(where: \.doubtful) else { break }
             let read = at.map { at in
-                last.map { TrackerAcceptance.parse($0.words, language: language, gate: at, ahead: ahead) }
+                last.map { TrackerAcceptance.parse($0.words, language: language, gate: at, ahead: ahead, by: names) }
             } ?? []
             // Its word of going on last on a line, or beside the acceptance
             // either way round (the first review of task 231, finding 6).
             let goesOn = last.indices.allSatisfy { index in
-                TrackerAcceptance.continues(last[index].words, language: language)
+                TrackerAcceptance.continues(last[index].words, language: language, by: names)
                     || (index < read.count && read[index]?.goesOn == true)
             }
             let accepts = read.first.flatMap { $0 }.flatMap { first in read.allSatisfy { $0 == first } ? first : nil }

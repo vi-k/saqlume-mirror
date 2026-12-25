@@ -1340,22 +1340,9 @@ class _TurningChevronPainter extends CustomPainter {
 /// заморозки. повторный заморозка - новая генерация». The frost going takes
 /// this widget out of the tree, and its state with the sizes.
 class Icicles extends StatefulWidget {
-  const Icicles({
-    super.key,
-    required this.colour,
-    this.top = true,
-    this.bottom = true,
-  });
+  const Icicles({super.key, required this.colour});
 
   final Color colour;
-
-  /// Whether the cluster at the right end of the top edge hangs.
-  final bool top;
-
-  /// Whether the cluster at the left end of the bottom edge hangs too: a
-  /// section hangs the top one alone, by the owner's word of 2026-10-23,
-  /// «нижние сосульки у разделов убери».
-  final bool bottom;
 
   /// Where the sizes come from: a fixed seed where they are pictured — the
   /// golden tests and the catalog of icons in tool/.
@@ -1378,8 +1365,6 @@ final class IciclesState extends State<Icicles> {
       painter: _IciclePainter(
         widget.colour,
         clusters,
-        top: widget.top,
-        bottom: widget.bottom,
         dark: Theme.of(context).brightness == Brightness.dark,
       ),
     ),
@@ -1399,19 +1384,11 @@ typedef IcicleCluster = List<(double, double, double, double)>;
 /// light one, where white alone would vanish, they are plain white with an
 /// edge of the frost's colour.
 class _IciclePainter extends CustomPainter {
-  const _IciclePainter(
-    this.colour,
-    this.clusters, {
-    this.top = true,
-    required this.bottom,
-    required this.dark,
-  });
+  const _IciclePainter(this.colour, this.clusters, {required this.dark});
 
   /// The frost's colour: the icicles' edge.
   final Color colour;
   final List<IcicleCluster> clusters;
-  final bool top;
-  final bool bottom;
   final bool dark;
 
   static const _white = Color(0xFFFFFFFF);
@@ -1457,8 +1434,8 @@ class _IciclePainter extends CustomPainter {
     // The line is a point wide inside the block's edge, so its middle is half
     // a point in from it.
     for (final (cluster, left, line) in [
-      if (top) (clusters[0], size.width - _inset - span, 0.5),
-      if (bottom) (clusters[1], _inset, size.height - 0.5),
+      (clusters[0], size.width - _inset - span, 0.5),
+      (clusters[1], _inset, size.height - 0.5),
     ]) {
       if (dark) canvas.drawPath(_snow(left - 4, left + span + 4, line), white);
       for (final (index, (at, length, half, lean)) in cluster.indexed) {
@@ -1548,8 +1525,6 @@ class _IciclePainter extends CustomPainter {
   @override
   bool shouldRepaint(_IciclePainter old) =>
       old.colour != colour ||
-      old.top != top ||
-      old.bottom != bottom ||
       old.dark != dark ||
       !identical(old.clusters, clusters);
 }
@@ -1780,8 +1755,8 @@ class CompactBlock extends StatelessWidget {
   final EdgeInsets sectionSides;
 
   /// Whether the block is drawn inside a line with [Icicles] hanging from it,
-  /// and from the top edge of each of its top sections, which is how a list
-  /// says it is holding still rather than showing the machine as it is.
+  /// which is how a list says it is holding still rather than showing the
+  /// machine as it is.
   ///
   /// The room for the line is taken whether or not it is drawn, and the padding
   /// around the rows is short by exactly its width — so turning it on changes a
@@ -2742,26 +2717,6 @@ class CompactBlock extends StatelessWidget {
         ),
       ),
     );
-    // A section at the top of a held block wears the block's frost too: the
-    // owner's word of 2026-10-23, «можем мы сосульки повешать на каждый раздел
-    // первого уровня?». After the ground, so that it stays the same element
-    // whether the frost is there or not.
-    final frosted = Builder(
-      builder: (context) => Stack(
-        clipBehavior: Clip.none,
-        fit: StackFit.passthrough,
-        children: [
-          grounded,
-          if (framed && section.depth == 0)
-            Positioned.fill(
-              key: ValueKey('section-icicles-${section.id}'),
-              child: const IgnorePointer(
-                child: Icicles(colour: frameColour, bottom: false),
-              ),
-            ),
-        ],
-      ),
-    );
     // A drop target with nothing to take too, so that a section keeps what
     // it holds when it comes to be carried or stops.
     return _SectionDrop(
@@ -2769,7 +2724,7 @@ class CompactBlock extends StatelessWidget {
       carry: section.carry,
       id: section.id,
       gap: first ? 0 : _sectionGap,
-      child: frosted,
+      child: grounded,
     );
   }
 

@@ -8,8 +8,8 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:wayland_native_view/wayland_native_view.dart';
 
 import '../core/native/native_control.dart';
+import 'file_tabs.dart' show isPagePlace;
 import 'page_host.dart';
-import 'window_layout.dart' show isPagePlace;
 
 /// Plasma's keyboard as the page types in it: its layouts as XKB names and
 /// the one it has now, `group`, -1 when Plasma did not say.

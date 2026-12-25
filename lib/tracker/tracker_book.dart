@@ -15,6 +15,7 @@ import '../launch/launch_login.dart';
 import 'routine_rule_choice.dart';
 import 'tracker_acts.dart';
 import 'tracker_analytics.dart';
+import 'tracker_directory.dart';
 import 'tracker_drafts.dart';
 import 'tracker_filter.dart' show TrackerShelf;
 import 'tracker_folds.dart' show TrackerFoldKey;
@@ -59,6 +60,7 @@ final class TrackerBook extends ChangeNotifier {
   }) : _store = drafts,
        _wasConnected = _controller.isConnected {
     _controller.addListener(_onController);
+    unawaited(_readDirectory());
   }
 
   final AppController _controller;
@@ -223,6 +225,22 @@ final class TrackerBook extends ChangeNotifier {
   /// snapshot's mark): the workflow dialog reads the files again by it.
   /// The book tells its listeners when it moves.
   int get workflowMark => _controller.snapshot?.trackerWorkflowMark ?? 0;
+
+  /// The projects with a tracker, whose tasks the words of a page may name,
+  /// `tez#41` (task 527); null before the helper said them, and with one
+  /// that has no such answer.
+  TrackerDirectory? get directory => _directory;
+  TrackerDirectory? _directory;
+
+  /// Whether [project] is one of [directory]'s: the only ones a link
+  /// written in a page opens.
+  bool knowsProject(String project) => _directory?.of(project) != null;
+
+  /// The snapshot's `trackerDirectoryMark` [_directory] was asked at: zero
+  /// before the first asking and after the helper came back, whose count
+  /// begins again.
+  int _directoryMark = 0;
+  bool _directoryReading = false;
   bool _disposed = false;
 
   /// The window's sessions: whose console is in the window, for [change] to
@@ -3085,12 +3103,47 @@ final class TrackerBook extends ChangeNotifier {
     } while (cursor != null);
   }
 
+  /// Asks for [directory] while the snapshot's mark is not the one it was
+  /// asked at.
+  Future<void> _readDirectory() async {
+    if (_directoryReading) return;
+    _directoryReading = true;
+    try {
+      while (!_disposed && _controller.isConnected) {
+        final mark = _controller.snapshot?.trackerDirectoryMark ?? 0;
+        if (mark == _directoryMark) return;
+        _directoryMark = mark;
+        if (mark == 0) return;
+        final read = TrackerDirectory.fromJson(
+          await _controller.trackerDirectory(),
+        );
+        if (_disposed) return;
+        if (read != _directory) {
+          _directory = read;
+          _notify();
+        }
+      }
+    } on HelperProtocolException {
+      // A refusal: what was read stays, and the next mark asks again.
+    } on HelperDisconnectedException {
+      // Asked again once the helper is back.
+    } on FormatException {
+      // An answer of a shape this window does not know.
+    } on TypeError {
+      // The same.
+    } finally {
+      _directoryReading = false;
+    }
+  }
+
   void _onController() {
     _endIdleLeads();
     final connected = _controller.isConnected;
     final returned = connected && !_wasConnected;
     final changed = connected != _wasConnected;
     _wasConnected = connected;
+    if (returned) _directoryMark = 0;
+    unawaited(_readDirectory());
     final mark = workflowMark;
     final marked = mark != _workflowMark;
     _workflowMark = mark;

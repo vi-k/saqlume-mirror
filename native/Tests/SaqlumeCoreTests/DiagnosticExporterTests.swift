@@ -229,7 +229,7 @@ private final class DiagnosticFixture {
                 openedAt: Date(timeIntervalSince1970: 1_777_000_000)
             )],
             settings: Settings(sleepMode: .agentsOnly),
-            trackerWorkflowMark: 0
+            trackerWorkflowMark: 0, trackerDirectoryMark: 0
         )
     }
 

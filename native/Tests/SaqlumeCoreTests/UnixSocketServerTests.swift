@@ -1414,7 +1414,7 @@ final class UnixSocketServerTests: XCTestCase {
             agents: [],
             incidents: [],
             settings: Settings(sleepMode: .agentsOnly),
-            trackerWorkflowMark: 0
+            trackerWorkflowMark: 0, trackerDirectoryMark: 0
         )
     }
 }

@@ -74,6 +74,7 @@ extension LiveHelperDaemon {
         // Monitoring on or off: the owner's workflow file is edited in an
         // editor outside, and nothing watches it but this.
         await noticeTrackerWorkflowChange()
+        noticeTrackerDirectoryChange()
         await tickTrackerStageClocks()
         await gateAwayRuns()
         await tickRoutineTasks()
@@ -269,6 +270,7 @@ extension LiveHelperDaemon {
             deviceLeaseJournal: deviceLeaseJournalEntries(leaseJournal, rows: previousAgents),
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,
+            trackerDirectoryMark: trackerState.directory.mark,
             rateLimits: rateLimitBook.entries
         )
         await publish(snapshot)
@@ -727,10 +729,26 @@ extension LiveHelperDaemon {
         // see the claim below — and the root of a session is never one, whoever
         // its parent is.
         let adopters = adopters ?? ProcessAdopters(processes: processes)
-        func isOrphan(_ candidate: ConsumerCandidate) -> Bool {
-            guard let process = candidate.process, adopters.adopted(process) else { return false }
-            return sessionRoots[process.identity] == nil
+        func isLetGo(_ process: ProcessSnapshot) -> Bool {
+            adopters.adopted(process) && sessionRoots[process.identity] == nil
                 && membership.sessionID(of: process.identity) != nil
+        }
+        // A build daemon is let go with the one that started it, too: Gradle
+        // starts the Kotlin daemon as its child, and a later build may, which
+        // no session claims (task 524).
+        func isOrphan(_ candidate: ConsumerCandidate) -> Bool {
+            guard let process = candidate.process else { return false }
+            if isLetGo(process) { return true }
+            guard buildDaemons[process.identity] != nil, sessionRoots[process.identity] == nil else {
+                return false
+            }
+            var seen: Set<Int32> = [process.identity.pid]
+            var above = process.parentPID
+            while seen.insert(above).inserted, let ancestor = ownByPID[above] {
+                if buildDaemons[ancestor.identity] != nil, isLetGo(ancestor) { return true }
+                above = ancestor.parentPID
+            }
+            return false
         }
         func buildDaemon(_ candidate: ConsumerCandidate) -> BuildDaemonKind? {
             candidate.process.flatMap { buildDaemons[$0.identity] }
@@ -1665,6 +1683,7 @@ extension LiveHelperDaemon {
             deviceLeaseJournal: deviceLeaseJournalEntries(leaseJournal, rows: agentRows),
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,
+            trackerDirectoryMark: trackerState.directory.mark,
             rateLimits: rateLimitBook.entries
         )
         await publish(snapshot)
@@ -2493,6 +2512,7 @@ extension LiveHelperDaemon {
             deviceLeaseJournal: current.deviceLeaseJournal,
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,
+            trackerDirectoryMark: trackerState.directory.mark,
             rateLimits: rateLimitBook.entries
         )
         await publish(snapshot)
@@ -2570,6 +2590,7 @@ extension LiveHelperDaemon {
             deviceLeaseJournal: current.deviceLeaseJournal,
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,
+            trackerDirectoryMark: trackerState.directory.mark,
             rateLimits: rateLimitBook.entries
         )
         await publish(snapshot)
@@ -2631,6 +2652,7 @@ extension LiveHelperDaemon {
             deviceLeaseJournal: current.deviceLeaseJournal,
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,
+            trackerDirectoryMark: trackerState.directory.mark,
             rateLimits: rateLimitBook.entries
         )
         await publish(snapshot)

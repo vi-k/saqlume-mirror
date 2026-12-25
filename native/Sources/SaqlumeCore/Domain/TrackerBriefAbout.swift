@@ -36,7 +36,7 @@ enum TrackerBriefAbout {
     }
 
     static func summary(
-        task: Item, epic: Item?, language: AppLanguage.Resolved, reading: Reading
+        task: Item, epic: Item?, language: AppLanguage.Resolved, by names: TrackerMentions, reading: Reading
     ) -> Summary {
         let words = Words(language)
         var files: [String: Data] = [:]
@@ -70,7 +70,7 @@ enum TrackerBriefAbout {
         for item in [task] + (epic.map { [$0] } ?? []) {
             for entry in item.doc.entries where entry.author == "owner" {
                 if item.folder == "epic",
-                    !TrackerDesk.saidTo(entry.text, addressee: task.number).contains(task.number)
+                    !TrackerDesk.saidTo(entry.text, addressee: task.number, by: names).contains(task.number)
                 {
                     continue
                 }
@@ -101,7 +101,7 @@ enum TrackerBriefAbout {
             }
             for question in TrackerFormat.questions(in: item.doc) {
                 if isEpic,
-                    !TrackerDesk.saidTo(question.title + "\n" + question.text, addressee: task.number)
+                    !TrackerDesk.saidTo(question.title + "\n" + question.text, addressee: task.number, by: names)
                         .contains(task.number)
                 {
                     continue

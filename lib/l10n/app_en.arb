@@ -3543,22 +3543,20 @@
       "task": {"type": "String", "example": "#12"}
     }
   },
-  "trackerNoteAddedFromOfferIn": "the owner made the task of finding {offer} of {task} in the project {project}",
+  "trackerNoteAddedFromOfferIn": "the owner made the task of finding {offer} of {task}",
   "@trackerNoteAddedFromOfferIn": {
-    "description": "A service entry of a tracker task's feed (note added from offer ... of #... in ... by the owner in the file): the owner made this task, deferred, of an offer a session made on a task of another project. {offer} is the offer's number among that task's offers, {task} that task's number as #12, {project} the name of that project's folder. Shown on the left of the feed, as the agents' messages are.",
+    "description": "A service entry of a tracker task's feed (note added from offer ... of #... in ... by the owner in the file): the owner made this task, deferred, of an offer a session made on a task of another project. {offer} is the offer's number among that task's offers, {task} that task as its project's folder and its number, pty#12. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
       "offer": {"type": "int"},
-      "task": {"type": "String", "example": "#12"},
-      "project": {"type": "String"}
+      "task": {"type": "String", "example": "pty#12"}
     }
   },
-  "trackerNoteOfferNotDecided": "the decision of finding {offer} of {task} in the project {project} was not written: {reason}",
+  "trackerNoteOfferNotDecided": "the decision of finding {offer} of {task} was not written: {reason}",
   "@trackerNoteOfferNotDecided": {
-    "description": "A service entry of a tracker task's feed (note offer ... of #... in ... was not decided: ... in the file): the owner chose to make this task of an offer a session made on a task of another project, the task was made, and then the decision could not be written into that task, so this task stands without one. {offer} is the offer's number among that task's offers, {task} that task's number as #12, {project} the name of that project's folder, {reason} the helper's words of why, in English. Shown on the left of the feed, as the agents' messages are.",
+    "description": "A service entry of a tracker task's feed (note offer ... of #... in ... was not decided: ... in the file): the owner chose to make this task of an offer a session made on a task of another project, the task was made, and then the decision could not be written into that task, so this task stands without one. {offer} is the offer's number among that task's offers, {task} that task as its project's folder and its number, pty#12, {reason} the helper's words of why, in English. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
       "offer": {"type": "int"},
-      "task": {"type": "String", "example": "#12"},
-      "project": {"type": "String"},
+      "task": {"type": "String", "example": "pty#12"},
       "reason": {"type": "String"}
     }
   },
@@ -3579,13 +3577,12 @@
       "quote": {"type": "String"}
     }
   },
-  "trackerNoteOfferTaskIn": "the owner made task {task} of finding {offer} in the project {project}",
+  "trackerNoteOfferTaskIn": "the owner made task {task} of finding {offer}",
   "@trackerNoteOfferTaskIn": {
-    "description": "A service entry of a tracker task's feed (note offer ... decided by the owner: task #... in ... in the file): the owner made a deferred task, {task} as #12, of the session's offer number {offer} in another project's tracker; {project} is that project's folder name. Shown on the left of the feed, as the agents' messages are.",
+    "description": "A service entry of a tracker task's feed (note offer ... decided by the owner: task #... in ... in the file): the owner made a deferred task, {task} as its project's folder and its number, pty#12, of the session's offer number {offer} in another project's tracker. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
       "offer": {"type": "int"},
-      "task": {"type": "String", "example": "#12"},
-      "project": {"type": "String"}
+      "task": {"type": "String", "example": "pty#12"}
     }
   },
   "trackerNoteOfferFix": "the owner wants finding {offer} fixed in this task",
@@ -9907,13 +9904,12 @@
       "task": {"type": "String", "example": "#12"}
     }
   },
-  "trackerOfferDecidedTaskIn": "Decided: task {task} in the project {project}",
+  "trackerOfferDecidedTaskIn": "Decided: task {task}",
   "@trackerOfferDecidedTaskIn": {
-    "description": "The last line of a decided offer's card in a tracker task's feed: the owner made a task of it in another project's tracker; {task} is its number as #12, {project} that project's folder name.",
+    "description": "The last line of a decided offer's card in a tracker task's feed: the owner made a task of it in another project's tracker; {task} is that project's folder and its number, pty#12.",
     "context": "tracker",
     "placeholders": {
-      "task": {"type": "String", "example": "#12"},
-      "project": {"type": "String"}
+      "task": {"type": "String", "example": "pty#12"}
     }
   },
   "trackerOfferDecidedTaskMade": "Decided: a task made of it",

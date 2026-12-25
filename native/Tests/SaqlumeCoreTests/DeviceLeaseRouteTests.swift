@@ -3579,7 +3579,7 @@ final class DeviceLeaseRouteTests: XCTestCase {
                 memoryUsedBytes: 1, memoryTotalBytes: 2
             ),
             agents: [], incidents: [], settings: Settings(sleepMode: .off),
-            trackerWorkflowMark: 0
+            trackerWorkflowMark: 0, trackerDirectoryMark: 0
         )
         var wire = try ProtocolCodec.encodeDomain(snapshot)
         wire["device_leases"] = nil
@@ -3596,7 +3596,7 @@ final class DeviceLeaseRouteTests: XCTestCase {
                     kind: "session", vendor: .codex, name: nil, cwd: nil, rowId: nil, live: false
                 )
             )],
-            trackerWorkflowMark: 0
+            trackerWorkflowMark: 0, trackerDirectoryMark: 0
         )
         XCTAssertEqual(try Snapshot(payload: ProtocolCodec.encodeDomain(journaled)), journaled)
 
@@ -3613,7 +3613,7 @@ final class DeviceLeaseRouteTests: XCTestCase {
                     until: Self.now
                 )]
             )],
-            trackerWorkflowMark: 0
+            trackerWorkflowMark: 0, trackerDirectoryMark: 0
         )
         XCTAssertEqual(try Snapshot(payload: ProtocolCodec.encodeDomain(leased)), leased)
     }

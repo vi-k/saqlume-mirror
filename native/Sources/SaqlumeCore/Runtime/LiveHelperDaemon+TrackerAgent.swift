@@ -659,6 +659,13 @@ extension LiveHelperDaemon {
             "folder": .string(written.folder),
         ]
         if project != nil {
+            // Its number is a link in the caller's words at once (task 527).
+            await refreshTrackerDirectory([written.index.project])
+            // How the caller names it there, `tez#41`.
+            if let own = place.own,
+               let name = trackerState.directory.name(of: written.index.project, in: own) {
+                payload["mention"] = .string("\(name)#\(written.item.number)")
+            }
             payload["project"] = .string(written.index.project)
             payload["deferred"] = .bool(written.doc.status == .deferred)
         }
@@ -1587,6 +1594,7 @@ extension LiveHelperDaemon {
         let index = place.index
         let workflow = trackerWorkflow(project: index.project)
         let language = trackerLanguage()()
+        let names = trackerMentions(in: index.project)()
         func holds(_ item: TrackerItem?) -> Bool {
             guard let item else { return false }
             return item.session == agent.holder || (agent.process != nil && item.sessionProcess == agent.process)
@@ -1613,7 +1621,8 @@ extension LiveHelperDaemon {
             TrackerDesk.acceptPhrase(item, stage: stage(of: item), workflow: workflow, language: language)
         }
         for said in marked {
-            let named = TrackerDesk.namedTasks(in: said)
+            let whom = TrackerDesk.namedTasks(in: said, by: names)
+            let named = whom.tasks
             if TrackerAcceptance.mentions(said) {
                 let right = waiting.map(phrase)
                 guard !named.isEmpty else { throw SummaryWordsRefusal(said, .noNumber, right: right) }
@@ -1635,18 +1644,18 @@ extension LiveHelperDaemon {
                     let ahead = cycle.flatMap { cycle in
                         key.flatMap(cycle.index(of:)).map { Array(cycle.stages[($0 + 1)...]) }
                     } ?? []
-                    guard TrackerAcceptance.parse(said, language: language, gate: gate, ahead: ahead) != nil else {
+                    guard TrackerAcceptance.parse(said, language: language, gate: gate, ahead: ahead, by: names) != nil else {
                         throw SummaryWordsRefusal(said, .notCounted(number), right: [phrase(item)])
                     }
                 }
             } else {
                 let right = stopped.map { TrackerAcceptance.continuePhrase(number: $0.number, language: language) }
-                if named.isEmpty {
+                if whom == .nobody {
                     if !stopped.isEmpty { throw SummaryWordsRefusal(said, .noNumber, right: right) }
                     continue
                 }
                 for number in named.sorted() where stopped.contains(where: { $0.number == number }) {
-                    guard TrackerAcceptance.continues(said, language: language) else {
+                    guard TrackerAcceptance.continues(said, language: language, by: names) else {
                         throw SummaryWordsRefusal(
                             said, .notGoingOn(number),
                             right: [TrackerAcceptance.continuePhrase(number: number, language: language)])

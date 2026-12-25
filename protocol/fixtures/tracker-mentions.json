@@ -1,0 +1,524 @@
+{
+  "own": {
+    "project": "/w/saqlume",
+    "names": [
+      "sq",
+      "saqlume"
+    ],
+    "numbers": [
+      [
+        1,
+        527
+      ]
+    ],
+    "routines": [
+      "models-full"
+    ]
+  },
+  "others": [
+    {
+      "project": "/w/tez-taxi-monorepo",
+      "names": [
+        "tez",
+        "tez-taxi-monorepo"
+      ],
+      "numbers": [
+        [
+          1,
+          30
+        ],
+        [
+          32,
+          41
+        ]
+      ],
+      "routines": [
+        "check-mail"
+      ]
+    },
+    {
+      "project": "/w/solo",
+      "names": [
+        "solo"
+      ],
+      "numbers": [
+        [
+          1,
+          59
+        ]
+      ],
+      "routines": []
+    },
+    {
+      "project": "/a/api",
+      "names": [
+        "api"
+      ],
+      "numbers": [
+        [
+          1,
+          9
+        ]
+      ],
+      "routines": []
+    },
+    {
+      "project": "/b/api",
+      "names": [
+        "api"
+      ],
+      "numbers": [
+        [
+          1,
+          9
+        ]
+      ],
+      "routines": []
+    },
+    {
+      "project": "/other/saqlume",
+      "names": [
+        "saqlume"
+      ],
+      "numbers": [
+        [
+          1,
+          900
+        ]
+      ],
+      "routines": []
+    },
+    {
+      "project": "/w/My App",
+      "names": [
+        "My App"
+      ],
+      "numbers": [
+        [
+          1,
+          4
+        ]
+      ],
+      "routines": []
+    },
+    {
+      "project": "/w/c++",
+      "names": [
+        "c++"
+      ],
+      "numbers": [
+        [
+          1,
+          4
+        ]
+      ],
+      "routines": []
+    }
+  ],
+  "cases": [
+    {
+      "why": "a bare number is the project's own",
+      "text": "смотри #41",
+      "mentions": [
+        {
+          "said": "#41",
+          "project": "/w/saqlume",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "another project's name, joined",
+      "text": "ревью tez#41 прошло",
+      "mentions": [
+        {
+          "said": "tez#41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "the folder's name does as well",
+      "text": "ревью tez-taxi-monorepo#41 прошло",
+      "mentions": [
+        {
+          "said": "tez-taxi-monorepo#41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "a space between",
+      "text": "ревью tez #41 прошло",
+      "mentions": [
+        {
+          "said": "tez #41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "a no-break space between",
+      "text": "ревью tez #41 прошло",
+      "mentions": [
+        {
+          "said": "tez #41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "case does not matter",
+      "text": "TEZ#41 и Tez #41",
+      "mentions": [
+        {
+          "said": "TEZ#41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        },
+        {
+          "said": "Tez #41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "a name goes to one number",
+      "text": "tez #41 и #42",
+      "mentions": [
+        {
+          "said": "tez #41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        },
+        {
+          "said": "#42",
+          "project": "/w/saqlume",
+          "number": 42
+        }
+      ]
+    },
+    {
+      "why": "two spaces part them",
+      "text": "tez  #41",
+      "mentions": [
+        {
+          "said": "#41",
+          "project": "/w/saqlume",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "a comma parts them",
+      "text": "tez, #41",
+      "mentions": [
+        {
+          "said": "#41",
+          "project": "/w/saqlume",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "the own name is the own project, by either name",
+      "text": "sq#482, saqlume#482, sq #482, saqlume #482",
+      "mentions": [
+        {
+          "said": "sq#482",
+          "project": "/w/saqlume",
+          "number": 482
+        },
+        {
+          "said": "saqlume#482",
+          "project": "/w/saqlume",
+          "number": 482
+        },
+        {
+          "said": "sq #482",
+          "project": "/w/saqlume",
+          "number": 482
+        },
+        {
+          "said": "saqlume #482",
+          "project": "/w/saqlume",
+          "number": 482
+        }
+      ]
+    },
+    {
+      "why": "joined, a number the other project has not is words",
+      "text": "tez#42",
+      "mentions": []
+    },
+    {
+      "why": "after a space, a number the other project has not is the own",
+      "text": "для solo #482",
+      "mentions": [
+        {
+          "said": "#482",
+          "project": "/w/saqlume",
+          "number": 482
+        }
+      ]
+    },
+    {
+      "why": "an unknown name, joined, is words",
+      "text": "foo#7",
+      "mentions": []
+    },
+    {
+      "why": "an unknown name before a space changes nothing",
+      "text": "foo #7",
+      "mentions": [
+        {
+          "said": "#7",
+          "project": "/w/saqlume",
+          "number": 7
+        }
+      ]
+    },
+    {
+      "why": "a name of two other projects chooses neither",
+      "text": "api#5",
+      "mentions": []
+    },
+    {
+      "why": "after a space it leaves the number its own",
+      "text": "api #5",
+      "mentions": [
+        {
+          "said": "#5",
+          "project": "/w/saqlume",
+          "number": 5
+        }
+      ]
+    },
+    {
+      "why": "a longer word is not the name",
+      "text": "xtez#41 и нетtez#41",
+      "mentions": []
+    },
+    {
+      "why": "a longer word before a space is not the name",
+      "text": "xtez #41",
+      "mentions": [
+        {
+          "said": "#41",
+          "project": "/w/saqlume",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "a hyphen before the name joins it to a word",
+      "text": "tez-solo#5",
+      "mentions": []
+    },
+    {
+      "why": "a hyphen before the name, a space after",
+      "text": "tez-solo #5",
+      "mentions": [
+        {
+          "said": "#5",
+          "project": "/w/saqlume",
+          "number": 5
+        }
+      ]
+    },
+    {
+      "why": "a path is not the name",
+      "text": "~/dev/tez #41, ~/dev/tez#41",
+      "mentions": [
+        {
+          "said": "#41",
+          "project": "/w/saqlume",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "a dot before the name joins it to a word",
+      "text": "www.tez #41",
+      "mentions": [
+        {
+          "said": "#41",
+          "project": "/w/saqlume",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "brackets and quotes stand round it",
+      "text": "(tez#41), «tez #41», \"solo#59\".",
+      "mentions": [
+        {
+          "said": "tez#41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        },
+        {
+          "said": "tez #41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        },
+        {
+          "said": "solo#59",
+          "project": "/w/solo",
+          "number": 59
+        }
+      ]
+    },
+    {
+      "why": "a name with a space in it",
+      "text": "в My App#3 и my app #4",
+      "mentions": [
+        {
+          "said": "My App#3",
+          "project": "/w/My App",
+          "number": 3
+        },
+        {
+          "said": "my app #4",
+          "project": "/w/My App",
+          "number": 4
+        }
+      ]
+    },
+    {
+      "why": "a name with marks at its end",
+      "text": "c++#2",
+      "mentions": [
+        {
+          "said": "c++#2",
+          "project": "/w/c++",
+          "number": 2
+        }
+      ]
+    },
+    {
+      "why": "letters after the number",
+      "text": "tez#41a, tez #41a, #41a",
+      "mentions": []
+    },
+    {
+      "why": "a leading zero",
+      "text": "tez#041, tez #041",
+      "mentions": []
+    },
+    {
+      "why": "a code span",
+      "text": "`tez#41` и `tez #41` и `#41`",
+      "mentions": []
+    },
+    {
+      "why": "a name in code does not go to the number after it",
+      "text": "`tez` #41",
+      "mentions": [
+        {
+          "said": "#41",
+          "project": "/w/saqlume",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "code between them does not join them",
+      "text": "tez`x`#41",
+      "mentions": [
+        {
+          "said": "#41",
+          "project": "/w/saqlume",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "another link's words",
+      "text": "[tez #41](https://example.org/41)",
+      "mentions": []
+    },
+    {
+      "why": "a picture's mark",
+      "text": "tez [Image #1]",
+      "mentions": []
+    },
+    {
+      "why": "a number the own project has not",
+      "text": "#941 посмотрел",
+      "mentions": [],
+      "helper": [
+        {
+          "said": "#941",
+          "project": "/w/saqlume",
+          "number": 941
+        }
+      ]
+    },
+    {
+      "why": "a line's end, soft in a paragraph",
+      "text": "как в tez\n#41 тоже",
+      "mentions": [
+        {
+          "said": "tez #41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        }
+      ],
+      "helper": [
+        {
+          "said": "#41",
+          "project": "/w/saqlume",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "a routine of another project",
+      "text": "запусти tez@check-mail",
+      "mentions": [
+        {
+          "said": "tez@check-mail",
+          "project": "/w/tez-taxi-monorepo",
+          "routine": "check-mail"
+        }
+      ]
+    },
+    {
+      "why": "a routine of the own project",
+      "text": "@models-full и sq@models-full",
+      "mentions": [
+        {
+          "said": "@models-full",
+          "project": "/w/saqlume",
+          "routine": "models-full"
+        },
+        {
+          "said": "sq@models-full",
+          "project": "/w/saqlume",
+          "routine": "models-full"
+        }
+      ]
+    },
+    {
+      "why": "a routine the other project has not",
+      "text": "tez@models-full",
+      "mentions": []
+    },
+    {
+      "why": "a routine is named joined alone",
+      "text": "tez @check-mail",
+      "mentions": []
+    },
+    {
+      "why": "an address of mail",
+      "text": "owner@tez.ru, a.tez@check-mail",
+      "mentions": []
+    }
+  ]
+}

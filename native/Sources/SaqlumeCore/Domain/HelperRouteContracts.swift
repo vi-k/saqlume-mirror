@@ -96,6 +96,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerTask = "tracker_task"
     case trackerChange = "tracker_change"
     case trackerArchive = "tracker_archive"
+    case trackerDirectory = "tracker_directory"
     case trackerArchivedTask = "tracker_archived_task"
     case describeTaskChanges = "describe_task_changes"
     case taskChangesFiles = "task_changes_files"
@@ -734,6 +735,8 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// a position in it; `query` narrows them, and `number` asks for one row
     /// alone. A `version` the index no longer has is answered stale.
     case trackerArchive(project: String, page: TrackerArchivePage)
+    /// The projects with a tracker, as words name their tasks (task 527).
+    case trackerDirectory
     /// An archived task or epic, read from its snapshot unpacked into the
     /// cache.
     case trackerArchivedTask(project: String, number: Int)
@@ -1084,6 +1087,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .trackerTask, .trackerRoutine: .trackerTask
         case .trackerChange: .trackerChange
         case .trackerArchive: .trackerArchive
+        case .trackerDirectory: .trackerDirectory
         case .trackerArchivedTask: .trackerArchivedTask
         case .describeTaskChanges: .describeTaskChanges
         case .taskChangesFiles: .taskChangesFiles

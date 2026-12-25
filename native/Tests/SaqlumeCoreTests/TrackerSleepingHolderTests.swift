@@ -1147,7 +1147,7 @@ final class TrackerSleepingHolderTests: XCTestCase {
         await running.daemon.publish(Snapshot(
             capturedAt: current?.capturedAt ?? now, host: host, agents: current?.agents ?? [],
             incidents: current?.incidents ?? [], settings: Settings(sleepMode: .off, monitoringEnabled: true),
-            unloadedSessions: rows, trackers: current?.trackers ?? [], trackerWorkflowMark: 0))
+            unloadedSessions: rows, trackers: current?.trackers ?? [], trackerWorkflowMark: 0, trackerDirectoryMark: 0))
     }
 
     /// The snapshot as the window gets it.

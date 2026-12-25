@@ -138,6 +138,10 @@ struct TrackerState {
     /// How many times `workflowStamp` changed since the helper started: the
     /// snapshot's `trackerWorkflowMark`.
     var workflowMark = 0
+    /// The projects with a tracker, as words name their tasks (task 527).
+    let directory = TrackerDirectory()
+    /// The look at the directory under way (`noticeTrackerDirectoryChange`).
+    var directoryLook: Task<Void, Never>?
     /// The file each watched tracker's `.tracker/workflow.md` leads to and
     /// its folder of types, by project, as the last look saw them
     /// (`noticeProjectWorkflowChanges`); a desk absent before its first look.
@@ -338,9 +342,10 @@ extension LiveHelperDaemon {
         // The stays on its stages for the card of a stage (task 322).
         let root = desk.root
         let zone = desk.zone
+        let names = trackerMentions(in: index.project)()
         payload.merge(
             await Task.detached {
-                Self.visitFields(of: view, index: index, root: root, workflow: workflow, zone: zone)
+                Self.visitFields(of: view, index: index, root: root, workflow: workflow, zone: zone, by: names)
             }.value) { $1 }
         // The log of the review the app runs of the task (task 390).
         if let run = view.item.reviewRun,
@@ -606,10 +611,12 @@ extension LiveHelperDaemon {
         // The stays on its stages, by the order it went (task 322).
         let root = desk.root
         let zone = desk.zone
+        let names = trackerMentions(in: index.project)()
         let went = row.cycle
         payload.merge(
             await Task.detached {
-                Self.visitFields(of: view, index: index, root: root, workflow: workflow, went: went, zone: zone)
+                Self.visitFields(
+                    of: view, index: index, root: root, workflow: workflow, went: went, zone: zone, by: names)
             }.value) { $1 }
         payload["archived"] = .bool(true)
         payload["row"] = Self.archiveRowObject(row)
@@ -1310,6 +1317,7 @@ extension LiveHelperDaemon {
                 LiveHelperDaemon.trackerSameSession(one, other, in: registry)
             },
             language: trackerLanguage(),
+            names: trackerMentions(in: project),
             owing: trackerState.owedHandOvers.removeValue(forKey: project) ?? [],
             moveRoutineCache: { [prints = routinePrints(), logs = Self.routineLogs(baseDirectory: baseDirectory)]
                 project, number, key in
@@ -2110,7 +2118,8 @@ extension LiveHelperDaemon {
         case let .comment(number, text, _, _, _, _), let .reply(number, text, _, _, _, _, _, _, _):
             if index != before, index.item(number)?.isEpic == true {
                 let workflow = trackerWorkflow(project: index.project)
-                let named = TrackerDesk.ownersNamedTasks(in: text)
+                let names = trackerMentions(in: index.project)()
+                let named = TrackerDesk.ownersNamedTasks(in: text, by: names)
                 let at = await Self.lastSaid(in: number, on: desk)
                 let open = index.items.filter { $0.epic == number && $0.closed == nil }
                 for task in open where named.contains(task.number) {
@@ -2118,9 +2127,10 @@ extension LiveHelperDaemon {
                 }
                 // A line naming no task is said to it, though another
                 // names one (task 170, the codex review, round 4).
-                if !TrackerDesk.everyLineNamesATask(text), let epic = before.item(number),
+                if !TrackerDesk.everyLineNamesATask(text, by: names), let epic = before.item(number),
                    let one = TrackerDesk.epicAddressee(
-                       of: epic, in: before.items, workflow: workflow, text: text, language: trackerLanguage()()),
+                       of: epic, in: before.items, workflow: workflow, text: text, language: trackerLanguage()(),
+                       by: names),
                    one != number,
                    let task = index.item(one) {
                     tellTheHolder(of: task, saidTo: "in a comment on epic \(number)", at: at, in: index)
@@ -2208,6 +2218,8 @@ extension LiveHelperDaemon {
                 workflow: trackerWorkflow(project: target)),
             number: nil)
         await noteTrackerRevision(project: written.index.project, revision: written.revision)
+        // The decision names the task: a link from the first reading.
+        await refreshTrackerDirectory([written.index.project])
         return (written.item.number, written.index.project)
     }
 
@@ -3257,7 +3269,7 @@ extension LiveHelperDaemon {
         trackerState.revisions[project] = revision
         if let desk = trackerState.desks[project] { trackerState.movedRoutines[project] = await desk.movedRoutines }
         if let current = shared.snapshot() {
-            let snapshot = current.replacingTrackers(trackerEntries, workflowMark: trackerState.workflowMark)
+            let snapshot = replacingTrackers(in: current)
             await publish(snapshot)
         }
         // After the snapshot is out: a second call for the same revision,

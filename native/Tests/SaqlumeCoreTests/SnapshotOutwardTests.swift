@@ -57,7 +57,7 @@ final class SnapshotOutwardTests: XCTestCase {
             deviceLeases: [lease],
             deviceLeaseJournal: [DeviceLeaseJournalEntry(
                 device: "phone", platform: .android, at: Self.now, what: "took", app: nil, holder: holder("foreign"))],
-            trackerWorkflowMark: 3)
+            trackerWorkflowMark: 3, trackerDirectoryMark: 0)
             .naming(live: ["claude mine", "claude foreign", "claude asleep-mine"])
             .showing(loadDesk: desk("foreign"))
     }
@@ -81,7 +81,7 @@ final class SnapshotOutwardTests: XCTestCase {
             unloadedAt: Self.now, own: false, conversation: ConversationMark(key: "claude:one", length: 2))
         let shown = Snapshot(
             capturedAt: Self.now, host: host, agents: [], incidents: [], settings: Settings(sleepMode: .off),
-            topConsumers: [], unloadedSessions: [asleep], trackerWorkflowMark: 0
+            topConsumers: [], unloadedSessions: [asleep], trackerWorkflowMark: 0, trackerDirectoryMark: 0
         ).marking(reviewing: [], changes: ["claude-one": 4, "claude-two": 7])
         XCTAssertEqual(shown.unloadedSessions.map(\.changes), [4])
         XCTAssertEqual(shown.unloadedSessions.map { $0.with(own: true).changes }, [4])
@@ -105,7 +105,7 @@ final class SnapshotOutwardTests: XCTestCase {
                 live("process-claude-501-11", conversation: "conv-mine", own: true),
                 live("process-claude-501-12", conversation: "conv-foreign", own: false),
             ],
-            incidents: [], settings: Settings(sleepMode: .off), trackerWorkflowMark: 0)
+            incidents: [], settings: Settings(sleepMode: .off), trackerWorkflowMark: 0, trackerDirectoryMark: 0)
             .naming(live: ["claude conv-mine", "claude conv-foreign"])
             .ownSessionsOnly()
 

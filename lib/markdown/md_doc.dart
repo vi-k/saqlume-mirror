@@ -90,13 +90,24 @@ final class MdNode {
 /// are equal when their [key]s are: what [target] and [at] know, as a
 /// value.
 final class MdNumberLinks {
-  const MdNumberLinks(this.target, {required this.key, this.at, this.routine});
+  const MdNumberLinks(
+    this.target, {
+    required this.key,
+    this.at,
+    this.routine,
+    this.names = const [],
+  });
 
   final String? Function(int number) target;
 
   /// The address of the routine written `@key`, or null for a word that
   /// names none (task 426). None: no `@` links.
   final String? Function(String key)? routine;
+
+  /// The names a number or a routine's key may stand after, `tez#41`,
+  /// `tez #41` and `tez@check-mail`: the link is the name and the number
+  /// together (task 527). None: a name is a word like any.
+  final List<MdLinkName> names;
 
   /// Whether a number at this offset of the text may link: the words of
   /// the page's own, not a quote of the owner's (codex's review of task
@@ -111,6 +122,27 @@ final class MdNumberLinks {
 
   @override
   int get hashCode => key.hashCode;
+}
+
+/// A project's name as [MdNumberLinks.names] has it: the project the page's
+/// words are written in ([own]), or another.
+final class MdLinkName {
+  MdLinkName(this.name, {required this.own, required this.target, this.routine})
+    : folded = name.toLowerCase();
+
+  final String name;
+
+  /// [name] as it is looked for: letters alike in either case.
+  final String folded;
+
+  final bool own;
+
+  /// The address of task [number] of the project, or null when its tracker
+  /// has none.
+  final String? Function(int number) target;
+
+  /// The address of its routine of [key], or null.
+  final String? Function(String key)? routine;
 }
 
 /// A markdown text read into [nodes], each knowing its place in [text].
@@ -706,6 +738,7 @@ final class _Reader {
       given.target,
       key: given.key,
       routine: given.routine,
+      names: given.names,
       at: (source) =>
           (at?.call(source) ?? true) &&
           !comments.any(

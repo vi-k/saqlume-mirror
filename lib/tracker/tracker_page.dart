@@ -1316,8 +1316,7 @@ String trackerNoted(
       TrackerOfferDecision.task => switch (decided.project) {
         final project? => words.trackerNoteOfferTaskIn(
           decided.offer,
-          '#${decided.task}',
-          _folderName(project),
+          _taskIn(project, decided.task),
         ),
         null => words.trackerNoteOfferTask(decided.offer, '#${decided.task}'),
       },
@@ -1337,8 +1336,7 @@ String trackerNoted(
   if (trackerOfferNotDecidedOf(said) case final missed?) {
     return words.trackerNoteOfferNotDecided(
       missed.offer,
-      '#${missed.task}',
-      _folderName(missed.project),
+      _taskIn(missed.project, missed.task),
       missed.reason,
     );
   }
@@ -1346,8 +1344,7 @@ String trackerNoted(
     return switch (added.project) {
       final project? => words.trackerNoteAddedFromOfferIn(
         added.offer,
-        '#${added.task}',
-        _folderName(project),
+        _taskIn(project, added.task),
       ),
       null => words.trackerNoteAddedFromOffer(added.offer, '#${added.task}'),
     };
@@ -1608,6 +1605,10 @@ String _folderName(String path) {
   final parts = path.split('/').where((part) => part.isNotEmpty);
   return parts.isEmpty ? path : parts.last;
 }
+
+/// Task [task] of the project at [project], as words of this one name it:
+/// `tez#41` (task 527).
+String _taskIn(String project, int? task) => '${_folderName(project)}#$task';
 
 /// A session closing a task on the owner's words, which it quoted (task
 /// 60): the name runs to the first « on the owner's word: ».
@@ -2660,7 +2661,9 @@ int _paletteInk(int colour) =>
         _plain(words.trackerOfferDecidedTask(_fileMark))
             .replaceFirst(_fileMark, '#$task'),
       (task: final task?, project: final project?, decision: _, offer: _) =>
-        _plain(words.trackerOfferDecidedTaskIn('#$task', _folderName(project))),
+        // The same of another project's, `tez#41` (task 527).
+        _plain(words.trackerOfferDecidedTaskIn(_fileMark))
+            .replaceFirst(_fileMark, '${_plain(_folderName(project))}#$task'),
       _ => _plain(words.trackerOfferDecidedTaskMade),
     },
     TrackerOfferState.fix => _plain(words.trackerOfferDecidedFix),

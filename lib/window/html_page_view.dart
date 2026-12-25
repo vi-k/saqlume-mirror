@@ -9,9 +9,9 @@ import 'package:wayland_native_view/wayland_native_view.dart';
 import '../console/console_link.dart' show consoleLinkIsTabPage, pathExists;
 import '../console/project_files.dart' show checkoutOf;
 import '../project/folder_watcher.dart';
+import 'file_tabs.dart' show FileTabs, isPagePlace;
 import 'linux_pages.dart';
 import 'page_host.dart';
-import 'window_layout.dart' show FileTabs, isPagePlace;
 
 /// An html file in a tab of the centre, as Safari shows it: the system's
 /// `WKWebView`, made on the native side by `HtmlPageFactory`

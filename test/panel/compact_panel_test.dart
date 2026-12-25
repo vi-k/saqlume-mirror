@@ -16409,6 +16409,16 @@ void main() {
               pid: 500,
               startedAt: at,
             ),
+            // A daemon its session still holds is the session's own.
+            topConsumerJson(
+              programName: 'java',
+              cpuCores: 0.5,
+              pid: 9200,
+              startedAt: at,
+              sessionId: 'session-b',
+              sessionName: 'hb#77',
+              buildDaemon: 'gradle',
+            ),
             stray(9280, 'java', daemon: 'gradle'),
             stray(9300, 'java', daemon: 'kotlin'),
             stray(9400, 'java'),
@@ -16420,20 +16430,21 @@ void main() {
         of: find.byType(ConsumersBlock),
         matching: find.byKey(ValueKey('group-line-$label')),
       );
-      final gradle = _row('hb#77: Gradle daemon');
+      final gradle = _row('Gradle daemon');
       final tops = [
         for (final part in [
           _row('grep'),
+          _row('hb#77: Gradle daemon'),
           line('Build daemons'),
           gradle,
-          _row('hb#77: Kotlin daemon'),
+          _row('Kotlin daemon'),
           line('Orphans'),
           _row('hb#77: java'),
         ])
           tester.getRect(part).top,
       ];
       expect(tops, [...tops]..sort());
-      expect(tops.toSet(), hasLength(6));
+      expect(tops.toSet(), hasLength(7));
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
@@ -16454,6 +16465,8 @@ void main() {
         findsOneWidget,
       );
       expect(inCard('nothing waits'), findsNothing);
+      // The row leaves the session out; the card says who started it.
+      expect(inCard('hb#77'), findsOneWidget);
 
       helper.reply('prepare_process_stop', {
         'id': 'challenge-1',
@@ -23965,8 +23978,7 @@ void _expectInkOn(WidgetTester tester, Finder mark, Color ink) => expect(
 );
 
 /// A block holding its rows still: the line round it, which every held block
-/// draws. The icicles hang from its top sections, and a block of none has
-/// none.
+/// draws and its icicles hang from.
 final _held = find.byKey(const ValueKey('block-frame'));
 
 /// The line round the processes block alone: the blocks above the one under

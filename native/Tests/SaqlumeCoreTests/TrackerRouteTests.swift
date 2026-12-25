@@ -4147,6 +4147,136 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// Task 527: the directory of projects has a tracker known from before
+    /// with no desk made for it, which would commit what it finds; it hears
+    /// of a task made, one closed, a name given and a folder gone, with the
+    /// monitoring off too, and a session is not told of it.
+    func testTheDirectoryFollowsTheProjectsWithoutADesk() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        let (fixture, first) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(other, first)
+        await first.daemon.runSamplingCycle()
+        await first.runtime.shutdown()
+
+        let root = other + "/.tracker"
+        try "Not yet.\n".write(toFile: root + "/stray.md", atomically: true, encoding: .utf8)
+        let second = try await fixture.start()
+        let daemon = second.daemon
+        func listed() async throws -> [String: JSONValue]? {
+            let answer = try await daemon.handle(.trackerDirectory, context: Self.windowCaller)
+            guard case let .array(rows)? = answer.payload["projects"] else { return nil }
+            return rows.compactMap { row -> [String: JSONValue]? in
+                guard case let .object(fields) = row else { return nil }
+                return fields
+            }.first { $0["project"] == .string(other) }
+        }
+        func look() async {
+            await daemon.runSamplingCycle()
+            await daemon.trackerState.directoryLook?.value
+        }
+        func ranges(_ pairs: [[Double]]) -> JSONValue { .array(pairs.map { .array($0.map(JSONValue.number)) }) }
+
+        // Known before the first request, and before any cycle.
+        let atFirst = try await listed()
+        XCTAssertEqual(atFirst?["names"], .array([.string("app")]))
+        XCTAssertEqual(atFirst?["numbers"], ranges([[1, 1]]))
+
+        _ = try await daemon.handle(
+            .updateSettings(Settings(sleepMode: .off, monitoringEnabled: false)), context: Self.windowCaller)
+        await look()
+        let before = await daemon.shared.snapshot()?.trackerDirectoryMark ?? -1
+
+        // Task 3 made by hand, 2 in the archive, a short name.
+        try FileManager.default.createDirectory(atPath: root + "/3-c", withIntermediateDirectories: true)
+        try "---\ntitle: c\nstatus: open\n---\n".write(toFile: root + "/3-c/task.md", atomically: true, encoding: .utf8)
+        try Self.writeArchive(other, [
+            TrackerArchiveRow(
+                number: 2, kind: .task, status: .done, title: "b", epic: nil, release: nil, path: "2-b",
+                created: nil, closed: nil, commit: String(repeating: "a", count: 40))
+        ])
+        try Self.writeWorkflow(TrackerWorkflowDocument.extendsMark + "\n\n# Sessions {name: tez}\n", into: other)
+        // A routine closed: its link opens it as an archived task's does.
+        try FileManager.default.createDirectory(
+            atPath: root + "/" + RoutineScan.folderName, withIntermediateDirectories: true)
+        try RoutineArchive(rows: [
+            RoutineArchiveRow(
+                key: XCTUnwrap(RoutineKey("check-mail")), title: "m", status: .done, created: nil, closed: nil,
+                commit: String(repeating: "a", count: 40), path: "routines/check-mail")
+        ]).rendered().write(to: URL(fileURLWithPath: root + "/" + RoutineArchive.path))
+        await look()
+        let grown = try await listed()
+        XCTAssertEqual(grown?["routines"], .array([.string("check-mail")]))
+        XCTAssertEqual(grown?["names"], .array([.string("tez"), .string("app")]))
+        XCTAssertEqual(grown?["numbers"], ranges([[1, 3]]))
+        let after = await daemon.shared.snapshot()?.trackerDirectoryMark ?? -1
+        XCTAssertGreaterThan(after, before, "published with the monitoring off")
+        await look()
+        let still = await daemon.shared.snapshot()?.trackerDirectoryMark
+        XCTAssertEqual(still, after, "nothing changed, nothing moved")
+
+        let desks = await daemon.trackerState.desks
+        XCTAssertNil(desks[other], "no desk made")
+        XCTAssertNil(TrackerHistory.show(root, revision: "HEAD", path: "stray.md"), "left uncommitted")
+        for caller in [Self.sessionCaller, RequestContext.unknown] {
+            let refused = await Self.failureCode { try await daemon.handle(.trackerDirectory, context: caller) }
+            XCTAssertEqual(refused, "owner_only")
+        }
+
+        try FileManager.default.moveItem(atPath: root, toPath: other + "/away")
+        await look()
+        let gone = try await listed()
+        XCTAssertNil(gone)
+        try FileManager.default.moveItem(atPath: other + "/away", toPath: root)
+        await look()
+        let back = try await listed()
+        XCTAssertEqual(back?["numbers"], ranges([[1, 3]]))
+        await second.runtime.shutdown()
+    }
+
+    /// Task 527: the desks read the owner's words by the directory, and a
+    /// task a session adds to another project is in it at once, its answer
+    /// saying how to name it.
+    func testATaskAddedToAnotherProjectIsNamedAtOnce() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try await Self.trackerWithATask(other, running)
+        await running.daemon.runSamplingCycle()
+        await running.daemon.trackerState.directoryLook?.value
+        func add() async throws -> [String: JSONValue] {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+                cwdBasename: "app", timestamp: Self.now, prompt: "заведи задачу в соседнем проекте"
+            )), context: .unknown)
+            return try await running.daemon.handle(
+                try Self.agent(.addTask, [
+                    "title": .string("Там"), "project": .string(other), "quote": .string("заведи задачу"),
+                ]), context: Self.sessionCaller).payload
+        }
+        // Both folders are called app: no name chooses one of them.
+        let unnamed = try await add()
+        XCTAssertEqual(unnamed["number"], .number(2))
+        XCTAssertNil(unnamed["mention"])
+
+        try Self.writeWorkflow(TrackerWorkflowDocument.extendsMark + "\n\n# Sessions {name: tez}\n", into: other)
+        await running.daemon.runSamplingCycle()
+        await running.daemon.trackerState.directoryLook?.value
+        let named = try await add()
+        XCTAssertEqual(named["mention"], .string("tez#3"))
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        XCTAssertEqual(desk.names().mentions(in: "tez #3").map(\.owner), [.other(other)])
+        await running.runtime.shutdown()
+    }
+
     func testWithoutATrackerTheWritesSaySo() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -11663,7 +11793,7 @@ extension TrackerRouteTests {
                 capturedAt: Date(timeIntervalSince1970: 1_777_000_000),
                 cpuPercent: MachineCPUShare(percent: 1), memoryUsedBytes: 1, memoryTotalBytes: 2),
             agents: [row], incidents: [], settings: Settings(sleepMode: .off, monitoringEnabled: true),
-            trackerWorkflowMark: 0))
+            trackerWorkflowMark: 0, trackerDirectoryMark: 0))
 
         _ = try await running.daemon.handle(
             try Self.accept(project, stage: "acceptance", since: 1), context: Self.windowCaller)

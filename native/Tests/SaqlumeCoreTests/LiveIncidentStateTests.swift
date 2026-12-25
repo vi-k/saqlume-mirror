@@ -81,7 +81,7 @@ final class LiveIncidentStateTests: XCTestCase {
             agents: [],
             incidents: [hugeIncident],
             settings: Settings(sleepMode: .agentsOnly),
-            trackerWorkflowMark: 0
+            trackerWorkflowMark: 0, trackerDirectoryMark: 0
         )
         let router = RequestRouter(snapshot: snapshot)
 

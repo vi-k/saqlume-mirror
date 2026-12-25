@@ -1,3 +1,4 @@
+import '../core/model/protocol_values.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart';
@@ -86,6 +87,19 @@ const double tabRailWidth = 36;
 /// What the right panel showed at one place of the centre: its tab, and
 /// whether the panel was folded away.
 typedef TabMemory = ({PanelTab tab, bool folded});
+
+Map<String, Object?> tabMemoryJson(TabMemory memory) => {
+  'tab': memory.tab.name,
+  'folded': memory.folded,
+};
+
+/// The stored memory of the right panel; null for a tab this build does not
+/// know.
+TabMemory? tabMemoryFromJson(Object? value) {
+  if (value is! Map) return null;
+  final tab = enumFromWireName(value['tab'], PanelTab.values);
+  return tab == null ? null : (tab: tab, folded: value['folded'] == true);
+}
 
 /// The place of the World's page, among the project folders that are the
 /// other places: no folder is named so, every one starts with `/`.

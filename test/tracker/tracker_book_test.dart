@@ -254,6 +254,71 @@ void main() {
     expect(listRequests(), 2);
   });
 
+  // Task 527: the projects whose tasks a page links.
+  test('the directory is read by its mark, and again from a helper that '
+      'came back', () async {
+    int asked() =>
+        helper.requests.where((r) => r.type == 'tracker_directory').length;
+    void say(int last) => helper.reply('tracker_directory', {
+      'mark': 1,
+      'projects': [
+        {
+          'project': '/w/tez',
+          'names': ['tez'],
+          'numbers': [
+            [1, last],
+          ],
+          'routines': <String>[],
+        },
+      ],
+    });
+    Future<void> publish(int mark) async {
+      helper.publish({...snapshotJson(), 'tracker_directory_mark': mark});
+      await pumpEventQueue();
+    }
+
+    say(4);
+    final (_, book) = await connected();
+    var told = 0;
+    book.addListener(() => told++);
+    helper.publish(snapshotJson());
+    await pumpEventQueue();
+    expect(asked(), 0, reason: 'a helper that has none');
+    expect(book.directory, isNull);
+
+    await publish(1);
+    expect(asked(), 1);
+    expect(told, 1);
+    expect(book.knowsProject('/w/tez'), isTrue);
+    expect(book.knowsProject('/w/evil'), isFalse);
+    await publish(1);
+    expect(asked(), 1);
+
+    say(5);
+    await publish(2);
+    expect(asked(), 2);
+    expect(book.directory!.of('/w/tez')!.knows(5), isTrue);
+
+    // Its marks begin again: the same one says nothing.
+    say(6);
+    await helper.breakConnection();
+    await pumpEventQueue();
+    helper.acceptsConnections = true;
+    helper.allowReconnect();
+    await pumpEventQueue();
+    await publish(2);
+    expect(book.directory!.of('/w/tez')!.knows(6), isTrue);
+
+    // One this window cannot read leaves what was read, and is not asked
+    // for again until the next mark.
+    helper.reply('tracker_directory', {'mark': 3});
+    final before = asked();
+    await publish(3);
+    await publish(3);
+    expect(asked(), before + 1);
+    expect(book.directory!.of('/w/tez')!.knows(6), isTrue);
+  });
+
   test('the book tells when the helper goes and comes back', () async {
     final (_, book) = await connected();
     expect(book.connected, isTrue);

@@ -559,6 +559,10 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
     return worst;
   }
 
+  /// The session named before [consumer]'s own name in its row, if any.
+  static String? _sessionOf(TopConsumer consumer) =>
+      consumer.isDetachedDaemon ? null : consumer.sessionName;
+
   /// The words on the line over [group], for the groups whose line has any.
   static String? _lineOver(AppLocalizations words, ConsumerGroup group) =>
       switch (group) {
@@ -670,14 +674,18 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
               // opened one row at a time. The owner's words of 2026-10-19 —
               // «у процессов сразу в названии пиши сессию, если она известна
               // или можно вычислить» and «сделай название сессии жёлтым. оно
-              // важнее, чем название процесса».
-              lead: row.lead.sessionName,
+              // важнее, чем название процесса». A build daemon the session let
+              // go is not its any more, and stands by its own name alone: the
+              // owner's word of 2026-12-26, «если демон уже не привязан
+              // к сессии, то можно не добавлять в имя её название». The card
+              // still says which session started it.
+              lead: _sessionOf(row.lead),
               leadIsSession: true,
               leadColour: sessionNameColour(context, row.lead.sessionId),
               // The sign of the session's program beside its name, as every
               // card names a session, rather than in the column of marks.
               nameMark: switch (_vendorOf(row.lead)) {
-                final vendor? when row.lead.sessionName != null => VendorMark(
+                final vendor? when _sessionOf(row.lead) != null => VendorMark(
                   vendor,
                   color: _vendorColour(theme, vendor, dimmed: !row.alive),
                   // As small as the session's name it stands beside.

@@ -87,9 +87,10 @@ extension LiveHelperDaemon {
             }
         // An epic's words sorted out by task, counted for a test (task 298).
         let sorted = trackerState.epicSorted
+        let names = trackerMentions(in: index.project)()
         let sortWords: @Sendable (TrackerDocument) -> [Int: [TrackerEntry]] = { doc in
             sorted?()
-            return Self.epicWords(doc)
+            return Self.epicWords(doc, by: names)
         }
         // The project's reading of a key: another project's may miss what
         // this one has (codex review of task 165, finding 3).
@@ -143,7 +144,7 @@ extension LiveHelperDaemon {
                                     row.kind == .epic
                                         ? .epic(words: sortWords(doc), offers: Self.offerNotes(doc))
                                         : .task(
-                                            entries: Self.ownEntries(of: row.number, feed: doc), type: doc.taskType))
+                                            entries: Self.ownEntries(of: row.number, feed: doc, by: names), type: doc.taskType))
                             case .missing: read[key] = .missing
                             case .failed: read[key] = .failed
                             }
@@ -223,7 +224,7 @@ extension LiveHelperDaemon {
                     continue
                 }
                 let entries = Self.stageFeed(
-                    of: item.number, entries: Self.ownEntries(of: item.number, feed: feed),
+                    of: item.number, entries: Self.ownEntries(of: item.number, feed: feed, by: names),
                     words: epic(item.epic).words[item.number] ?? [], zone: zone)
                 // By its type's whole order: a step from a stage its type
                 // has since left out is still a step back (review of task
@@ -473,7 +474,8 @@ extension LiveHelperDaemon {
     /// read from the archive's commit in [root]: the analytics count its
     /// returns too (review of task 163, finding 4).
     static func returnsSeen(
-        to stage: String, at: String, index: TrackerIndex, root: String, cycle: TrackerCycle, zone: TimeZone
+        to stage: String, at: String, index: TrackerIndex, root: String, cycle: TrackerCycle, zone: TimeZone,
+        by names: TrackerMentions
     ) -> Set<TrackerWorkflowNotes.Key> {
         var seen: Set<TrackerWorkflowNotes.Key> = []
         guard let moment = TrackerStageJourney.time(at, zone: zone) else { return seen }
@@ -487,7 +489,7 @@ extension LiveHelperDaemon {
             look(
                 item.number,
                 TrackerStageJourney.read(
-                    stageFeed(of: item.number, feed: feed, epic: nil, zone: zone), cycle: cycle, zone: zone))
+                    stageFeed(of: item.number, feed: feed, epic: nil, zone: zone, by: names), cycle: cycle, zone: zone))
         }
         for row in index.archive?.rows ?? [] where row.kind == .task && row.status != .dropped {
             // Read as the figures read it, the history's own objects (codex
@@ -499,7 +501,7 @@ extension LiveHelperDaemon {
             look(
                 row.number,
                 TrackerStageJourney.read(
-                    stageFeed(of: row.number, feed: feed, epic: nil, zone: zone),
+                    stageFeed(of: row.number, feed: feed, epic: nil, zone: zone, by: names),
                     order: archivedOrder(row, cycle: cycle), zone: zone))
         }
         return seen
@@ -569,16 +571,18 @@ extension LiveHelperDaemon {
     /// where `TrackerDesk.epicWordsPlace` puts them, as the desk hears them
     /// (task 164).
     static func stageFeed(
-        of number: Int, feed: TrackerDocument, epic: TrackerDocument?, zone: TimeZone
+        of number: Int, feed: TrackerDocument, epic: TrackerDocument?, zone: TimeZone, by names: TrackerMentions
     ) -> [TrackerEntry] {
         stageFeed(
-            of: number, entries: ownEntries(of: number, feed: feed),
-            words: epic.map { epicWords($0)[number] ?? [] } ?? [], zone: zone)
+            of: number, entries: ownEntries(of: number, feed: feed, by: names),
+            words: epic.map { epicWords($0, by: names)[number] ?? [] } ?? [], zone: zone)
     }
 
     /// The entries of task [number]'s own [feed] said to it: all but the
     /// owner's words said to another task.
-    static func ownEntries(of number: Int, feed: TrackerDocument) -> [TrackerEntry] {
+    static func ownEntries(
+        of number: Int, feed: TrackerDocument, by names: TrackerMentions
+    ) -> [TrackerEntry] {
         let addressed = feed.addressed
         let commented = Set(feed.commented)
         return feed.entries.enumerated().filter { place, entry in
@@ -587,14 +591,14 @@ extension LiveHelperDaemon {
             if commented.contains(place) { return true }
             // Line by line (task 170): a line naming no task is said to
             // the entry's addressee, though another names one.
-            return TrackerDesk.saidTo(entry.text, addressee: addressed[place] ?? number).contains(number)
+            return TrackerDesk.saidTo(entry.text, addressee: addressed[place] ?? number, by: names).contains(number)
         }.map(\.element)
     }
 
     /// The owner's words of [epic]'s feed, by the task each was said to:
     /// the tasks it names, or the one its feed's `addressed` names; in the
     /// epic's order.
-    static func epicWords(_ epic: TrackerDocument) -> [Int: [TrackerEntry]] {
+    static func epicWords(_ epic: TrackerDocument, by names: TrackerMentions) -> [Int: [TrackerEntry]] {
         let lead = epic.addressed
         var words: [Int: [TrackerEntry]] = [:]
         for (place, entry) in epic.entries.enumerated() where entry.author == "owner" {
@@ -602,7 +606,7 @@ extension LiveHelperDaemon {
             // (codex review of task 165, round 5, finding 7). Line by line
             // (task 170): the tasks the lines name, and the addressee of
             // those naming none.
-            let to = TrackerDesk.saidTo(entry.text, addressee: lead[place])
+            let to = TrackerDesk.saidTo(entry.text, addressee: lead[place], by: names)
             for task in to.sorted() where task > 0 { words[task, default: []].append(entry) }
         }
         return words

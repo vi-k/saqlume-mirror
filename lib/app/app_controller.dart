@@ -1764,6 +1764,14 @@ final class AppController extends ChangeNotifier {
     },
   );
 
+  /// The projects with a tracker the helper knows, as words name their
+  /// tasks (task 527).
+  Future<Map<String, Object?>> trackerDirectory() =>
+      _client.request<Map<String, Object?>>(
+        type: 'tracker_directory',
+        payload: const {},
+      );
+
   /// What task [number] of [project]'s tracker changed: the stretches of
   /// its work between rounds of review and the owner's returns (task 452);
   /// with [renames], the files that changed their names too, which a helper

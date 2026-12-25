@@ -41,6 +41,7 @@ extension Snapshot {
         "deviceLeaseJournal": "the same for each entry's holder",
         "trackers": "kept: projects and revisions",
         "trackerWorkflowMark": "kept",
+        "trackerDirectoryMark": "kept: a count",
         "liveSessions": "own holders only",
         "sleepingSessions": "kept: own rows only already",
         "trackerOwed": "kept: own rows only already",
@@ -99,7 +100,8 @@ extension Snapshot {
                 shown.holder = own.shown(entry.holder)
                 return shown
             },
-            trackers: trackers, trackerWorkflowMark: trackerWorkflowMark, rateLimits: rateLimits)
+            trackers: trackers, trackerWorkflowMark: trackerWorkflowMark,
+            trackerDirectoryMark: trackerDirectoryMark, rateLimits: rateLimits)
         shown = shown.naming(
             live: liveSessions.map { $0.filter(own.contains) } ?? [],
             sleeping: sleepingSessions ?? [],

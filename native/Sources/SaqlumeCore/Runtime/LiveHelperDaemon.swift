@@ -1377,6 +1377,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         await restoreClaudeRowConversations(from: mode)
         await restoreCodexWindowThreads(from: mode)
         await restoreTrackerProjects(from: mode)
+        await readTrackerDirectory()
         await readRoutineTasks()
         await restoreRateLimits(from: mode)
         await readReviewTasks()

@@ -385,23 +385,31 @@ final _bare = RegExp(
 );
 final _entityEnd = RegExp(r'&[A-Za-z0-9]+;$');
 
-/// A number written `#N`: no leading zero, not inside a word or a path,
-/// nor before a letter or a digit; after a space, a bracket, a quote or a
-/// dash alike ([MdNumberLinks]).
-final _number = RegExp(
-  r'(?<![\p{L}\p{N}_/#&])#([1-9][0-9]*)(?![\p{L}\p{N}_])',
-  unicode: true,
-);
+/// A number written `#N`: no leading zero, nor before a letter or a digit
+/// ([MdNumberLinks]). What stands before it, [_numberStarts] or a project's
+/// name says ([_Inline._linkOf]).
+final _number = RegExp(r'#([1-9][0-9]*)(?![\p{L}\p{N}_])', unicode: true);
 
-/// A routine's key written `@check-mail` (task 426): not inside a word, an
-/// address of mail or a path, nor before a letter, a digit, a dash or a
-/// slash; a stop after it ends a sentence. A key the tracker does not have
-/// is no link ([MdNumberLinks.routine]).
+/// Where a number may stand with no name joined to it: not inside a word or
+/// a path; after a space, a bracket, a quote or a dash alike.
+final _numberStarts = RegExp(r'(?<![\p{L}\p{N}_/#&])', unicode: true);
+
+/// Where a project's name may start: not inside a longer word, a path or
+/// an address.
+final _nameStarts = RegExp(r'(?<![\p{L}\p{N}_/#&@.\-])', unicode: true);
+
+/// A routine's key written `@check-mail` (task 426): not before a letter, a
+/// digit, a dash or a slash; a stop after it ends a sentence. A key the
+/// tracker does not have is no link ([MdNumberLinks.routine]).
 final _routineKey = RegExp(
-  r'(?<![\p{L}\p{N}_/@.&+\-])@([a-z][a-z0-9]*(?:-[a-z0-9]+)*)'
+  r'@([a-z][a-z0-9]*(?:-[a-z0-9]+)*)'
   r'(?![\p{L}\p{N}_@/\-]|\.[\p{L}\p{N}])',
   unicode: true,
 );
+
+/// Where a routine's key may stand with no name joined to it: not inside a
+/// word, an address of mail or a path.
+final _routineStarts = RegExp(r'(?<![\p{L}\p{N}_/@.&+\-])', unicode: true);
 
 /// A mark Claude Code puts in a prompt for a picture or a paste, its number
 /// its own, no task's: `[Image #1]`, `[Pasted text #2 +12 lines]`.
@@ -699,10 +707,93 @@ final class _Inline {
     return slashes.isOdd;
   }
 
+  /// Where the link of the number or the key [match] found in [text] starts
+  /// and its address, or null when it stays words. The rule of task 527,
+  /// one with the helper's (`TrackerMentions.swift`), both held to
+  /// `protocol/fixtures/tracker-mentions.json`: joined to a known name it
+  /// is that project's or words; after a name and one space, that
+  /// project's when it has the number; otherwise the page's own. A key is
+  /// joined to its name alone. [named] says whether a name may start there.
+  static (int, String)? _linkOf(
+    String text,
+    RegExpMatch match,
+    MdNumberLinks numbers,
+    bool Function(int index) named,
+  ) {
+    final routine = match.pattern == _routineKey;
+    String? address(
+      String? Function(int number)? target,
+      String? Function(String key)? routineTarget,
+    ) => routine
+        ? routineTarget?.call(match[1]!)
+        // Too long for an int: no address for it.
+        : switch (int.tryParse(match[1]!)) {
+            final number? => target?.call(number),
+            null => null,
+          };
+    (int, String)? of((int, List<MdLinkName>) found) {
+      final (start, names) = found;
+      final name =
+          names.where((name) => name.own).firstOrNull ??
+          (names.length == 1 ? names.single : null);
+      final target = address(name?.target, name?.routine);
+      return target == null ? null : (start, target);
+    }
+
+    if (_nameBefore(text, match.start, numbers.names) case final found?
+        when named(found.$1)) {
+      return of(found);
+    }
+    if ((routine ? _routineStarts : _numberStarts).matchAsPrefix(
+          text,
+          match.start,
+        ) ==
+        null) {
+      return null;
+    }
+    if (!routine &&
+        match.start > 0 &&
+        const {' ', '\u00A0', '\n'}.contains(text[match.start - 1])) {
+      if (_nameBefore(text, match.start - 1, numbers.names) case final found?
+          when named(found.$1)) {
+        final link = of(found);
+        if (link != null || found.$2.any((name) => name.own)) return link;
+      }
+    }
+    final target = address(numbers.target, numbers.routine);
+    return target == null ? null : (match.start, target);
+  }
+
+  /// The longest of [names] that ends at [end] of [text] and is a word by
+  /// itself there: where it starts, and every project of that name.
+  static (int, List<MdLinkName>)? _nameBefore(
+    String text,
+    int end,
+    List<MdLinkName> names,
+  ) {
+    var length = 0;
+    var found = <MdLinkName>[];
+    for (final name in names) {
+      final size = name.name.length;
+      final start = end - size;
+      if (size < length ||
+          start < 0 ||
+          text.substring(start, end).toLowerCase() != name.folded ||
+          _nameStarts.matchAsPrefix(text, start) == null) {
+        continue;
+      }
+      if (size > length) found = [];
+      length = size;
+      found.add(name);
+    }
+    return found.isEmpty ? null : (end - length, found);
+  }
+
   /// [run] with each `#N` in it that [numbers] gives an address a link to
-  /// it, the number alone, where [MdNumberLinks.at] takes it and [kept]
-  /// does not keep it as written; a run that is a link or code already,
-  /// and every run without [numbers], as it is.
+  /// it, the number alone or with its project's name before it ([_linkOf]),
+  /// where [MdNumberLinks.at] takes it and [kept] does not keep it as
+  /// written; a run that is a link or code already, and every run without
+  /// [numbers], as it is.
   static Iterable<MdRun> _numberLinks(
     MdRun run,
     MdNumberLinks? numbers,
@@ -724,28 +815,29 @@ final class _Inline {
       if (routine != null) ..._routineKey.allMatches(text),
     ]..sort((a, b) => a.start.compareTo(b.start));
     for (final match in matches) {
-      final source = run.sources[match.start];
-      if (!(numbers.at?.call(source) ?? true) || kept(source)) continue;
-      final String? target;
-      if (match.pattern == _routineKey) {
-        target = routine!(match[1]!);
-      } else {
-        // Too long for an int: no address for it.
-        final number = int.tryParse(match[1]!);
-        target = number == null ? null : numbers.target(number);
-      }
-      if (target == null) continue;
-      if (match.start > from) {
+      bool taken(int index) =>
+          (numbers.at?.call(run.sources[index]) ?? true) &&
+          !kept(run.sources[index]);
+      if (!taken(match.start)) continue;
+      final link = _linkOf(
+        text,
+        match,
+        numbers,
+        (index) => index >= from && taken(index),
+      );
+      if (link == null) continue;
+      final (start, target) = link;
+      if (start > from) {
         yield MdRun(
-          text.substring(from, match.start),
-          List.unmodifiable(run.sources.sublist(from, match.start)),
+          text.substring(from, start),
+          List.unmodifiable(run.sources.sublist(from, start)),
           ink: run.ink,
           wraps: run.wraps,
         );
       }
       yield MdRun(
-        match[0]!,
-        List.unmodifiable(run.sources.sublist(match.start, match.end)),
+        text.substring(start, match.end),
+        List.unmodifiable(run.sources.sublist(start, match.end)),
         ink: run.ink | MdInk.link,
         target: target,
         wraps: run.wraps,

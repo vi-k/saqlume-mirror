@@ -29,6 +29,11 @@ and this project uses
   folder's, `tez#12`, and names a task's session by its ticket, `TT-3386`,
   once the field is filled. ▶, a new session in the project's folder, the
   sessions of its routines and the `/rename` a session suggests all go by it.
+- **A link to a task of another project.** `tez#41` or `tez #41`, the
+  project's name before the number, is a link to task 41 of the project tez in
+  a task's feed and in the Conversation, by the folder's name or the short
+  one; `#41` alone is the project's own, as before. Your words go by the same
+  rule: «tez #41 accept plan» accepts nothing here.
 - **A project of several repositories.** `# Repositories` in the project's
   `.tracker/workflow.md` lists the others its tasks change, a line each:
   `- ../api {main: develop}`. A task done in one of them is reviewed by the app

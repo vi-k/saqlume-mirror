@@ -10,10 +10,10 @@ extension LiveHelperDaemon {
     /// tasks; [root] the tracker's folder, for the archived ones.
     static func visitFields(
         of view: TrackerTaskView, index: TrackerIndex, root: String?, workflow: TrackerWorkflowChoice,
-        went: [TrackerArchiveStage]? = nil, zone: TimeZone
+        went: [TrackerArchiveStage]? = nil, zone: TimeZone, by names: TrackerMentions
     ) -> [String: JSONValue] {
         let order = went?.map(\.id) ?? TrackerDesk.cycle(of: view.item, in: workflow)?.order
-        let journey = journey(of: view, index: index, order: order, zone: zone)
+        let journey = journey(of: view, index: index, order: order, zone: zone, by: names)
         var fields: [String: JSONValue] = ["stage_visits": .array(journey.visits.map(visitObject))]
         if view.item.isEpic {
             fields["epic_tasks"] = .array(
@@ -26,18 +26,20 @@ extension LiveHelperDaemon {
     /// read it: a task's own entries with its epic's words said to it; an
     /// epic's by `TrackerStageJourney.readEpic`.
     static func journey(
-        of view: TrackerTaskView, index: TrackerIndex, order: [String]?, zone: TimeZone
+        of view: TrackerTaskView, index: TrackerIndex, order: [String]?, zone: TimeZone, by names: TrackerMentions
     ) -> TrackerStageJourney {
         if view.item.isEpic {
             if let doc = view.doc {
                 return TrackerStageJourney.readEpic(
-                    doc.entries, epic: view.item.number, order: order, zone: zone, addressed: doc.addressed)
+                    doc.entries, epic: view.item.number, order: order, zone: zone, addressed: doc.addressed,
+                    by: names)
             }
-            return TrackerStageJourney.readEpic(view.entries, epic: view.item.number, order: order, zone: zone)
+            return TrackerStageJourney.readEpic(
+                view.entries, epic: view.item.number, order: order, zone: zone, by: names)
         }
-        let own = view.doc.map { ownEntries(of: view.item.number, feed: $0) } ?? view.entries
+        let own = view.doc.map { ownEntries(of: view.item.number, feed: $0, by: names) } ?? view.entries
         let epic = view.item.epic.flatMap { index.item($0) }.flatMap { liveFeed(of: $0, in: index) }
-        let words = epic.map { epicWords($0)[view.item.number] ?? [] } ?? []
+        let words = epic.map { epicWords($0, by: names)[view.item.number] ?? [] } ?? []
         return TrackerStageJourney.read(
             stageFeed(of: view.item.number, entries: own, words: words, zone: zone), order: order, zone: zone)
     }

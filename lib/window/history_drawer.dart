@@ -34,7 +34,7 @@ import '../l10n/app_localizations.dart';
 import '../markdown/md_find_bar.dart' show MenuFindStepIntent;
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import '../panel/block_menu.dart' show panelMenuDivider;
-import 'window_layout.dart' show HistoryDrawerPlace;
+import 'history_drawer_place.dart';
 
 /// Where the keys go back to in History's drawer and the console under
 /// it, as the centre shows them again from under a file

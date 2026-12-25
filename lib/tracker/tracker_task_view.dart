@@ -57,6 +57,7 @@ import 'tracker_book.dart';
 import 'tracker_card.dart'
     show trackerOwnersStatusWords, trackerOwnersStatusesFrom;
 import 'tracker_comments_first.dart';
+import 'tracker_directory.dart' show TrackerDirectory;
 import 'tracker_edits.dart';
 import 'tracker_feed.dart';
 import 'tracker_field_bar.dart';
@@ -1223,6 +1224,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// among those the feed links ([trackerKnownNumbers]).
   TrackerArchiveRows? _archive;
 
+  /// The directory the feed was last drawn with: the names of other
+  /// projects its numbers link by (task 527).
+  TrackerDirectory? _directory;
+
   /// Counts the reads, so that only the last one asked is taken.
   var _reads = 0;
 
@@ -1624,6 +1629,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     widget.book.addListener(_bookChanged);
     _tagsShown = _shownTags();
     _archive = widget.book.archive(widget.project);
+    _directory = widget.book.directory;
     _where = _whereNow();
     _source = _sourceNow(_where);
     _takeDraft();
@@ -1791,7 +1797,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     // The archive's rows read anew are numbers the feed links: drawn
     // again, not read again.
     final archive = widget.book.archive(widget.project);
-    if (!identical(archive, _archive)) {
+    final directory = widget.book.directory;
+    if (!identical(archive, _archive) || !identical(directory, _directory)) {
+      _directory = directory;
       _archive = archive;
       if (mounted) setState(() {});
     }
@@ -3374,6 +3382,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               final list? => trackerKnownNumbers(
                 list,
                 widget.book.archive(widget.project),
+                widget.book.directory,
               ).links,
               null => null,
             },
@@ -3399,6 +3408,11 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               widget.project,
               TrackerRoutineKey(key),
             ),
+            onOpenElsewhere: (project, item) {
+              if (widget.book.knowsProject(project)) {
+                widget.links.trackerItem?.call(project, item);
+              }
+            },
             readOnly: readOnly,
             // The owner decides an open offer under its card (task
             // 167).

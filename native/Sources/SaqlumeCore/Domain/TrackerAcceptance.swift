@@ -156,7 +156,7 @@ enum TrackerAcceptance {
         func said(_ subject: String) -> String {
             words.nameFirst ? "\(subject) \(words.accept)" : "\(words.accept) \(subject)"
         }
-        let subject = subjects.first { parse(said($0), language: language, gate: gate, ahead: []) != nil } ?? item
+        let subject = subjects.first { parse(said($0), language: language, gate: gate, ahead: [], by: .bare) != nil } ?? item
         return (number.map { "#\($0) " } ?? "") + said(subject)
     }
 
@@ -198,15 +198,18 @@ enum TrackerAcceptance {
     /// itself (the owner's word of 2026-12-08: «принимаю» on one line, «бери
     /// #143» on the next): the entry accepts when a line does, the other
     /// lines are remarks or words for other tasks, and two lines that
-    /// accept with different skips hold the gate.
+    /// accept with different skips hold the gate. A task of the project's own
+    /// that [names] finds in it is no part of the phrase, whichever way it is
+    /// written («sq#170 требования принимаю»); one of another project stays
+    /// in it as a word, and a phrase with it accepts nothing (task 527).
     static func parse(
-        _ entry: String, language: AppLanguage.Resolved, gate: Gate, ahead: [TrackerStage]
+        _ entry: String, language: AppLanguage.Resolved, gate: Gate, ahead: [TrackerStage], by names: TrackerMentions
     ) -> Accepted? {
         let read = languages(for: language).map(words)
         var remarks: [String] = []
         var skips: [String]?
         var goesOn = false
-        for line in lines(of: entry) {
+        for line in lines(of: entry, by: names) {
             guard let accepted = parse(line: line, read: read, gate: gate, ahead: ahead) else {
                 remarks += pieces(of: line)
                 continue
@@ -271,8 +274,9 @@ enum TrackerAcceptance {
 
     /// The lines of [entry] with words, as the owner wrote them, but for a
     /// fenced block of code: a sample in it is no word of theirs (the codex
-    /// review of task 170, round 4).
-    static func lines(of entry: String) -> [String] {
+    /// review of task 170, round 4). With [names], a task's number stands
+    /// alone or joined to another project's name (`TrackerMentions.plain`).
+    static func lines(of entry: String, by names: TrackerMentions? = nil) -> [String] {
         var fence: String?
         var kept: [String] = []
         for line in entry.split(whereSeparator: \.isNewline).map(String.init) {
@@ -285,6 +289,7 @@ enum TrackerAcceptance {
                 fence = mark
                 continue
             }
+            let line = names?.plain(line) ?? line
             if !pieces(of: line).isEmpty { kept.append(line) }
         }
         return kept
@@ -336,9 +341,9 @@ enum TrackerAcceptance {
     /// user's [language] (tasks 72 and 170): a line of it, each read by
     /// itself as [parse] reads them, ends with a word of going on of that
     /// language or English, the owner's remarks before it on the line.
-    static func continues(_ entry: String, language: AppLanguage.Resolved) -> Bool {
+    static func continues(_ entry: String, language: AppLanguage.Resolved, by names: TrackerMentions) -> Bool {
         let read = languages(for: language).map(words)
-        return lines(of: entry).contains { line in
+        return lines(of: entry, by: names).contains { line in
             guard let last = pieces(of: line).last, !last.contains("?") else { return false }
             return read.contains { words in words.goOn.contains { same(last, $0, cyrillic: words.cyrillic) } }
         }
@@ -347,9 +352,13 @@ enum TrackerAcceptance {
     /// Whether [entry] is nothing but words of going on (task 292): every
     /// piece of it, task numbers aside, is one, as in «#48 продолжай». Such
     /// an entry lets a task go on and says nothing of an acceptance.
-    static func continuesAlone(_ entry: String, language: AppLanguage.Resolved) -> Bool {
-        let read = languages(for: language).map(words)
-        let all = pieces(of: entry)
+    static func continuesAlone(_ entry: String, language: AppLanguage.Resolved, by names: TrackerMentions) -> Bool {
+        onlyContinues(names.plain(entry), read: languages(for: language).map(words))
+    }
+
+    /// `continuesAlone` of words whose numbers stand plain already.
+    private static func onlyContinues(_ plain: String, read: [Words]) -> Bool {
+        let all = pieces(of: plain)
         return !all.isEmpty && all.allSatisfy { piece in
             read.contains { words in words.goOn.contains { same(piece, $0, cyrillic: words.cyrillic) } }
         }
@@ -360,11 +369,13 @@ enum TrackerAcceptance {
     /// (task 447): the tracker writes what such words decided itself, and
     /// the session owes the feed nothing of them. A remark beside the word
     /// is more than that.
-    static func onlyDecides(_ entry: String, language: AppLanguage.Resolved, workflow: TrackerWorkflow) -> Bool {
+    static func onlyDecides(
+        _ entry: String, language: AppLanguage.Resolved, workflow: TrackerWorkflow, by names: TrackerMentions
+    ) -> Bool {
         let read = languages(for: language).map(words)
-        let all = lines(of: entry)
+        let all = lines(of: entry, by: names)
         return !all.isEmpty && all.allSatisfy { line in
-            continuesAlone(line, language: language)
+            onlyContinues(line, read: read)
                 || workflow.cycles.contains { kind, cycle in
                     cycle.stages.indices.contains { at in
                         let gate = Gate(cycle.stages[at].id, of: cycle, kind: kind)
@@ -405,7 +416,8 @@ enum TrackerAcceptance {
     /// and 2).
     private static let imagePattern = try! NSRegularExpression(pattern: #"\[Image #\d+\]"#)
 
-    /// A task's number, as `TrackerDesk.namedTasks` finds one.
+    /// A task's number, as `TrackerMentions.plain` leaves one of the
+    /// project's own: not joined to a word.
     private static let numberPattern = try! NSRegularExpression(
         pattern: #"(?<![\p{L}\p{N}_/#&])#[1-9][0-9]{0,8}(?![\p{L}\p{N}_])"#)
 

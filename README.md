@@ -251,27 +251,31 @@ with links to files, and the pointer over an entry shows reply, edit and delete
 in the blank line under it. A task's number, such as #12, begins its title in
 the panel, a second line of the title starting under it; here and in a
 session's Conversation it is a link to the task, the number alone, and ⌘-click
-opens it at its place. A task that another live session works on is not taken a
-second time, and `dropped` stays yours. So does `done`, except that a task on
-review you have approved, in its conversation or in its session's console, is
-closed by the session holding it or by the lead of its epic. The feed keeps the
-story of the task, so what you tell a session in its console does not stand
-there: the session writes a short entry where your words changed something.
-Your words themselves lie beside the task as you said them, and **Your words**
-in the bar shows them among the entries. What only tells how the work goes,
-such as a stage taken up or a file put, is folded into one row for each stage,
-«▸ Design · 24 service entries»: a press on it opens the entries at their
-places, and another folds them. A question you answered stands as the question
-and your answer, and a press opens its text and what the judge said. While a
-live session works on the task, the field at the bottom writes to that session
-and says so. What you send stands in the feed as sent to the session until it
-answers there, and then its answer stays. With no live session it is a comment,
-and it reaches the session that takes the task. A session of saqlume's that
-holds a task and was unloaded still holds it: what you or another session write
-in its feed wakes it unseen, in the background, and its notes are typed in once
-its prompt is up; its ▶ opens it. While the window is closed nothing wakes it,
-and on opening the window wakes every such session at once. One woken is not
-woken again until it reads the task it was woken for.
+opens it at its place. A task of another project is written with the project's
+name before the number, tez#41 or tez #41: its folder's name, or the short one
+its `.tracker/workflow.md` gives. The link opens the task in that project, and
+a number with no name is always of the project at hand. A task that another
+live session works on is not taken a second time, and `dropped` stays yours. So
+does `done`, except that a task on review you have approved, in its
+conversation or in its session's console, is closed by the session holding it
+or by the lead of its epic. The feed keeps the story of the task, so what you
+tell a session in its console does not stand there: the session writes a short
+entry where your words changed something. Your words themselves lie beside the
+task as you said them, and **Your words** in the bar shows them among the
+entries. What only tells how the work goes, such as a stage taken up or a file
+put, is folded into one row for each stage, «▸ Design · 24 service entries»: a
+press on it opens the entries at their places, and another folds them. A
+question you answered stands as the question and your answer, and a press opens
+its text and what the judge said. While a live session works on the task, the
+field at the bottom writes to that session and says so. What you send stands in
+the feed as sent to the session until it answers there, and then its answer
+stays. With no live session it is a comment, and it reaches the session that
+takes the task. A session of saqlume's that holds a task and was unloaded still
+holds it: what you or another session write in its feed wakes it unseen, in the
+background, and its notes are typed in once its prompt is up; its ▶ opens it.
+While the window is closed nothing wakes it, and on opening the window wakes
+every such session at once. One woken is not woken again until it reads the
+task it was woken for.
 
 **Saving the tracker.** The tracker's history stays on your Mac until you give
 it a remote. Make an empty **private** repository for it: the tracker holds

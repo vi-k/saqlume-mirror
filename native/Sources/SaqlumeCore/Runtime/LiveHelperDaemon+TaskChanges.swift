@@ -306,7 +306,7 @@ extension LiveHelperDaemon {
     private func noteChanges(of project: String) async {
         trackerState.changes.marks[project, default: 0] += 1
         guard !trackerState.stopped, let current = shared.snapshot() else { return }
-        await publish(current.replacingTrackers(trackerEntries, workflowMark: trackerState.workflowMark))
+        await publish(replacingTrackers(in: current))
     }
 
     /// Task [number] as its folder or its archive has it.

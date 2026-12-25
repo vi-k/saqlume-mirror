@@ -36,9 +36,9 @@ import '../tracker/tracker_book.dart';
 import '../tracker/tracker_item_block.dart';
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_task_view.dart';
+import 'file_tabs.dart';
 import 'tab_act.dart';
 import 'tabs_fit.dart';
-import 'window_layout.dart';
 
 /// The tabs over the centre: the console's first, or over a page the
 /// page's ([page]), then, beside a session's console, its History's

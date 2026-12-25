@@ -83,7 +83,8 @@ class TopConsumer {
   /// (on Linux the user's `systemd`) is its parent now, and nobody waits for
   /// what it does. The helper puts
   /// such rows in a group of their own under the busy ones, idle too — idle
-  /// is how they went unseen. False from a helper too old to say.
+  /// is how they went unseen. Said too of a build daemon that one let go
+  /// started, though its parent lives. False from a helper too old to say.
   final bool orphaned;
 
   /// Which build daemon this process is, and nothing for every other one and
@@ -93,13 +94,17 @@ class TopConsumer {
   /// 524).
   final BuildDaemon? buildDaemon;
 
+  /// Whether this is a build daemon its session let go of: [sessionName] says
+  /// who started it, and not whose it is.
+  bool get isDetachedDaemon => orphaned && buildDaemon != null;
+
   /// Which of the list's groups this process stands in. A pinned orphan or
   /// daemon stays with the pins, where the owner asked to see it.
   ConsumerGroup get group => pinned
       ? ConsumerGroup.pinned
       : !orphaned
       ? ConsumerGroup.busy
-      : buildDaemon != null
+      : isDetachedDaemon
       ? ConsumerGroup.buildDaemons
       : ConsumerGroup.orphans;
 
@@ -318,6 +323,7 @@ class Snapshot {
     this.taskChanges = const {},
     this.movedRoutines = const {},
     this.trackerWorkflowMark = 0,
+    this.trackerDirectoryMark = 0,
     this.liveSessions,
     this.sleepingSessions = const {},
     this.trackerOwed = const [],
@@ -423,6 +429,11 @@ class Snapshot {
   /// the tracker's workflow dialog read the files again when it moves. Zero
   /// from a helper that predates it.
   final int trackerWorkflowMark;
+
+  /// Moves when the projects the helper knows trackers of changed: one came
+  /// or went, was named anew or got a task (task 527). The window reads the
+  /// directory again by it. Zero from a helper that has none.
+  final int trackerDirectoryMark;
 
   /// Every session the helper called live as it published this snapshot,
   /// as a tracker writes its holder (`claude <id>`, `codex <thread>`) and in
@@ -585,6 +596,10 @@ class Snapshot {
           }),
     }),
     trackerWorkflowMark: switch (json['tracker_workflow_mark']) {
+      final int mark => mark,
+      _ => 0,
+    },
+    trackerDirectoryMark: switch (json['tracker_directory_mark']) {
       final int mark => mark,
       _ => 0,
     },

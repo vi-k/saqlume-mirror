@@ -29,7 +29,14 @@ import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart'
-    show MdDoc, MdFrame, MdGround, MdLook, MdNodeKind, MdNumberLinks;
+    show
+        MdDoc,
+        MdFrame,
+        MdGround,
+        MdLinkName,
+        MdLook,
+        MdNodeKind,
+        MdNumberLinks;
 import 'package:saqlume/markdown/md_find_bar.dart' show MdFindBar;
 import 'package:saqlume/markdown/md_glyphs.dart' show MdGlyphs, MdPaint;
 import 'package:saqlume/markdown/md_grid_view.dart';
@@ -37,6 +44,8 @@ import 'package:saqlume/markdown/md_inline.dart' show MdInk, mdPlain, mdRuns;
 import 'package:saqlume/markdown/md_layout.dart' show MdLayout;
 import 'package:saqlume/markdown/md_map.dart';
 import 'package:saqlume/tracker/tracker_book.dart' show trackerToldMark;
+import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_numbers.dart';
 import 'package:saqlume/tracker/tracker_page.dart' show trackerPictureFill;
 
 import '../markdown/md_grid_helpers.dart';
@@ -460,6 +469,44 @@ void main() {
     expect(shownGrid().text, 'see #3 and #4');
     expect(link(4), 'saqlume-task:4');
     expect(shownGrid().numbers, isNot(numbers));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // Task 527: another project's name before the number.
+  testWidgets('a ⌘-click on tez #41 opens the task of that project', (
+    tester,
+  ) async {
+    final said = [
+      ConversationEntry(
+        kind: ConversationEntryKind.answer,
+        text: 'see tez #41 now',
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+    ];
+    final tasks = _Tasks({41: 'The own one'})
+      ..names = [
+        MdLinkName(
+          'tez',
+          own: false,
+          target: (number) => trackerTaskAddress(number, project: '/w/tez'),
+        ),
+      ];
+    await show(tester, said: said, of: ofTasks, trackerTasks: tasks);
+    final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+    final grid = tester.getRect(find.byType(MdGridView));
+    final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+    final page = conversationPage(said, time: (_) => '');
+    final words = view.linesBetween(page.frames[0].start, null)!;
+    // On the name, «tez», after «see »: the link is the name too.
+    final at = Offset(
+      grid.left + (MdFrame.lead + 5.5) * cell.width,
+      grid.top + words.top + cell.height / 2,
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tasks.elsewhere, [('/w/tez', const TrackerNumber(41))]);
+    expect(tasks.opened, isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   // The owner's task 86: «сессия может в своём ответе сослаться на файл из
@@ -7855,7 +7902,17 @@ final class _Tasks extends ChangeNotifier implements ConversationTasks {
   String? titleOf(int number) => _titles[number];
 
   @override
-  void open(int number) => opened.add(number);
+  List<MdLinkName> names = const [];
+
+  /// The items of other projects opened (task 527).
+  final elsewhere = <(String, TrackerRef)>[];
+
+  @override
+  void open(TrackerRef item, {String? project}) => switch (item) {
+    _ when project != null => elsewhere.add((project, item)),
+    TrackerNumber(:final value) => opened.add(value),
+    TrackerRoutineKey(:final value) => openedRoutines.add(value),
+  };
 
   /// The routines' keys it has (task 426), and those opened.
   final routines = <String>{};
@@ -7863,9 +7920,6 @@ final class _Tasks extends ChangeNotifier implements ConversationTasks {
 
   @override
   bool knowsRoutine(String key) => routines.contains(key);
-
-  @override
-  void openRoutine(String key) => openedRoutines.add(key);
 }
 
 /// A picture of a pixel, its header's size changed by the cases.
