@@ -52,6 +52,15 @@ let package = Package(
         .executableTarget(name: "SaqlumeMCP", dependencies: ["SaqlumeCore"]),
         .executableTarget(name: "SaqlumeRun", dependencies: ["SaqlumeCore"]),
         .executableTarget(name: "SaqlumeMultiCall", dependencies: ["SaqlumeCore"]),
-        .testTarget(name: "SaqlumeCoreTests", dependencies: ["SaqlumeCore"]),
+        // In the tests alone: takes the bundle's entry out of macOS's symbols
+        // cache when a run ends (task 494). Empty on Linux.
+        .target(name: "CSymbolsTidy", path: "Tests/CSymbolsTidy"),
+        .testTarget(
+            name: "SaqlumeCoreTests",
+            dependencies: [
+                "SaqlumeCore",
+                .target(name: "CSymbolsTidy", condition: .when(platforms: [.macOS])),
+            ]
+        ),
     ]
 )

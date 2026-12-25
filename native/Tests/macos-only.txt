@@ -38,6 +38,15 @@ ProcessTreeBuilderTests.testDarwinLibprocStillReportsAHardPathFailure — Darwin
 RunTreePriorityTests.testARealProcessIsLoweredAndRaised — reads a process's priority through proc_pidinfo; Linux does not lower priority (RunFreezer: a raised nice is not given back)
 ScalarComponentsTests.testItAgreesWithFoundationOnMacOS — compares with NSString, whose answer is macOS's; on Linux the published pieces check it
 SessionTerminalTests.testAKnownDeviceIsNamedAsTheKernelNamesIt — names a terminal through devname, which Linux lacks; Linux names it from tty_nr (LinuxProcTests)
+SymbolsTidyTests.testADeadRunsMarkOutlivesTheFirstRunThatFindsIt — empties macOS's symbols cache of the test bundle; Linux has no such cache
+SymbolsTidyTests.testAForeignFileIsNeitherReadNorRemoved — empties macOS's symbols cache of the test bundle; Linux has no such cache
+SymbolsTidyTests.testARunStillGoingKeepsItsMarkAndItsEntry — empties macOS's symbols cache of the test bundle; Linux has no such cache
+SymbolsTidyTests.testARunThatEndedDeletesItsOwnEntryAndLeavesNoMark — empties macOS's symbols cache of the test bundle; Linux has no such cache
+SymbolsTidyTests.testAToolThatFailsLeavesTheMarkToTheNextRun — empties macOS's symbols cache of the test bundle; Linux has no such cache
+SymbolsTidyTests.testAToolThatHangsIsStoppedAtTheLimit — empties macOS's symbols cache of the test bundle; Linux has no such cache
+SymbolsTidyTests.testAToolThatIsNotThereLeavesTheMark — empties macOS's symbols cache of the test bundle; Linux has no such cache
+SymbolsTidyTests.testTheNextRunDeletesTheEntryOfARunThatDied — empties macOS's symbols cache of the test bundle; Linux has no such cache
+SymbolsTidyTests.testThisVeryRunLeftItsMark — empties macOS's symbols cache of the test bundle; Linux has no such cache
 SystemProcessReaderTests.testTheRealCallSeesTheProcessEveryMacIsRunning — reads the real ps of macOS, whose pid 1 is launchd; Linux reads /proc instead (LinuxProcTests)
 TrackerArchivingTests.testAKeptFileAnIgnoreRuleCoversStaysKeptWhenRespelled — a folder renamed only in case, which a volume blind to case (macOS) keeps from git; on Linux it is a rename like any other
 TrackerArchivingTests.testAnUnreadableFileKeepsItsPlaceInTheHistoryWhenRespelled — a folder renamed only in case, which a volume blind to case (macOS) keeps from git; on Linux it is a rename like any other
