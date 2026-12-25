@@ -57,6 +57,17 @@ enum PanelChartSize {
 const panelTimeLabelStep = Duration(minutes: 30);
 const panelTimeGridStep = Duration(minutes: 10);
 
+/// What the number right of a chart's name is: the average of [series]'s last
+/// interval, which began on the clock's own mark and is still filling, where
+/// the Overview's tile says the last reading (task 515). Nothing for the
+/// series of a helper that answers none, a single reading an interval.
+String? _valueTip(AppLocalizations words, HostSeries series) {
+  final interval = Duration(seconds: series.bucketSeconds);
+  return interval < const Duration(minutes: 1)
+      ? null
+      : words.chartValueTip(formatDuration(words, interval));
+}
+
 /// The last hour of the machine's processor, in the height a glance can spare.
 ///
 /// The same chart the dashboard draws — not a second one written for a narrow
@@ -90,6 +101,7 @@ class ProcessorBlock extends StatelessWidget {
       now: now,
       // The Overview tile's number, said of the last bucket, in the colour the
       // line ends in.
+      valueTooltip: _valueTip(words, series),
       value: last == null
           ? null
           : (
@@ -97,6 +109,7 @@ class ProcessorBlock extends StatelessWidget {
               colour: MetricChart.endColour(
                 series: series,
                 calm: Theme.of(context).colorScheme.primary,
+                ground: Theme.of(context).brightness,
                 bands: bands,
               ),
             ),
@@ -152,6 +165,7 @@ class MemoryBlock extends StatelessWidget {
       now: now,
       // The memory in use, as the Overview tile says it, coloured by how hard
       // the machine was pressed for it at the end of the line.
+      valueTooltip: _valueTip(words, series),
       value: last == null
           ? null
           : (
@@ -159,6 +173,7 @@ class MemoryBlock extends StatelessWidget {
               colour: MetricChart.endColour(
                 series: series,
                 calm: Theme.of(context).colorScheme.primary,
+                ground: Theme.of(context).brightness,
                 pressure: MetricChart.memoryPressure,
               ),
             ),
@@ -198,6 +213,7 @@ class ChartFrame extends StatelessWidget {
     required this.now,
     required this.chart,
     this.value,
+    this.valueTooltip,
     this.valueIsWord = false,
     this.padding = const EdgeInsets.symmetric(
       horizontal: panelSidePadding,
@@ -214,6 +230,9 @@ class ChartFrame extends StatelessWidget {
   /// правой стороны — текущее значение. тем же цветом, что и линия графика».
   /// Nothing when there is nothing to say.
   final ({String text, Color colour})? value;
+
+  /// What [value] is, said over it.
+  final String? valueTooltip;
 
   /// Whether [value] is a word rather than a number. A word gives way to the
   /// name past the name's floor, cut short with an ellipsis; a number never
@@ -319,12 +338,16 @@ class ChartFrame extends StatelessWidget {
                     ),
                     child: Padding(
                       padding: const EdgeInsetsDirectional.only(start: 4),
-                      child: Text(
-                        value.text,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: heading?.copyWith(color: value.colour),
+                      child: Tooltip(
+                        message: valueTooltip ?? '',
+                        waitDuration: const Duration(milliseconds: 600),
+                        child: Text(
+                          value.text,
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: heading?.copyWith(color: value.colour),
+                        ),
                       ),
                     ),
                   ),

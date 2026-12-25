@@ -683,6 +683,14 @@ final class MdGridChosen extends ChangeNotifier {
   /// finding 1).
   KeyEventResult? dismissOn(KeyEvent event) => _view?._dismissOn(event);
 
+  /// Whether «Find Next» has where to go in the view, the keys elsewhere:
+  /// matches under its find bar, or, the bar closed, the words it had.
+  bool get finds => _view?._finds ?? false;
+
+  /// «Find Next» and «Find Previous» in the view, the keys staying where
+  /// they are.
+  void findStep({required bool forward}) => _view?._findStep(forward: forward);
+
   void _told() => notifyListeners();
 }
 
@@ -947,10 +955,16 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
 
   /// Finds [_query] again, the match shown the one [from] starts at,
   /// brought into sight when [reveal].
-  void _search({required int from, bool reveal = true}) {
+  /// The first match is looked for [down] the text, or up it; the way the
+  /// view finds ([MdGridView.findsUp]) when it is not said.
+  void _search({required int from, bool reveal = true, bool? down}) {
     _searched = _query.text;
     final found = mdFind(_doc, widget.look, _searched);
-    final current = _foundFrom(found, from);
+    final current = switch (down) {
+      null => _foundFrom(found, from),
+      true => mdFoundFrom(found, from),
+      false => mdFoundUpFrom(found, from),
+    };
     setState(() {
       _found = found;
       _current = current;
@@ -963,21 +977,27 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     if (_finding && _query.text != _searched) _search(from: _from);
   }
 
+  /// Whether [_findStep] does anything.
+  bool get _finds =>
+      widget.findable && (_finding ? _current != null : _query.text.isNotEmpty);
+
   /// ⌘G and ⇧⌘G, Return and Shift-Return in the bar: the next match or the
   /// one before, round past either end; the next is the one above in a
-  /// view that [MdGridView.findsUp]. With the bar closed, ⌘G opens it on
-  /// the words it had.
+  /// view that [MdGridView.findsUp]. With the bar closed, either opens it on
+  /// the words it had, at the match past the one left selected, its own way.
   void _findStep({required bool forward}) {
     if (!_finding) {
       if (_query.text.isEmpty) return;
       setState(() => _finding = true);
       final selection = _selection;
+      if (selection == null) {
+        _search(from: _from);
+        return;
+      }
+      final down = forward != widget.findsUp;
       _search(
-        from: selection == null
-            ? _from
-            : widget.findsUp
-            ? selection.start - 1
-            : selection.end,
+        from: down ? selection.end : selection.start - 1,
+        down: down,
       );
       return;
     }
@@ -4835,7 +4855,12 @@ class RenderMdGrid extends RenderBox
       _numbers = const [];
     }
     canvas.restore();
+    // The label is what was drawn, and a scroll lays nothing out: told here
+    // of new lines in sight, it is read again after this very paint. With
+    // no one to read it, it is not compared even.
+    final heard = owner?.semanticsOwner != null && !listEquals(_drawn, drawn);
     _drawn = drawn;
+    if (heard) markNeedsSemanticsUpdate();
     _glyphs.letGo();
   }
 

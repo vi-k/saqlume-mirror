@@ -170,14 +170,41 @@ struct StableHookManager: @unchecked Sendable {
     /// A line of his is not wrapped — the row goes on asking for the one
     /// press that does — and ours is not given back; ours naming another
     /// bridge is only moved to this one.
+    ///
+    /// The guard a former build did not know goes in too, under a bridge that
+    /// is this build's already (task 509): on Linux the bridge is the program
+    /// itself and never lags behind, and on a Mac the helper of the former
+    /// build may publish the new bridge before it goes, with the entries it
+    /// knows.
     func mendBridge() throws -> Bool {
-        let laid = try layRoleLinks()
+        var mended = try layRoleLinks()
         let faults: Set<HookRepairReason> = [.bridgeMissing, .bridgeStale]
-        guard let vendor = AgentVendor.installationOrder.first(where: {
+        if let vendor = AgentVendor.installationOrder.first(where: {
             !faults.isDisjoint(with: state(vendor: $0).reasons)
-        }) else { return laid }
-        try activate(vendor: vendor, statusLine: .repathOurs)
-        return true
+        }) {
+            try activate(vendor: vendor, statusLine: .repathOurs)
+            mended = true
+        }
+        var refusal: (any Error)?
+        for vendor in AgentVendor.installationOrder
+            where state(vendor: vendor).reasons.contains(.trackerGuardMissing) && !hooksTurnedOff(vendor) {
+            do {
+                try activate(vendor: vendor, statusLine: .repathOurs)
+                mended = true
+            } catch {
+                // One vendor's file that refuses leaves the other's to write.
+                refusal = refusal ?? error
+            }
+        }
+        if let refusal { throw refusal }
+        return mended
+    }
+
+    /// Whether the user switched this vendor's hooks off in its own settings.
+    /// Writing the entries switches them on again (`installCodex`), which only
+    /// a press on that vendor's row may do.
+    private func hooksTurnedOff(_ vendor: AgentVendor) -> Bool {
+        state(vendor: vendor).reasons.contains(.hooksDisabledInConfig)
     }
 
     private func bridgeReasons() -> [HookRepairReason] {
@@ -349,9 +376,15 @@ struct StableHookManager: @unchecked Sendable {
     /// therefore leaves the line exactly as it was, and a line that fails its
     /// own write fails alone, as an atomic write: the bridge and the hooks
     /// are in by then, the line as it was.
+    ///
+    /// The entries of a vendor whose hooks the user switched off are left as
+    /// they stand, but for the owner's press on that very vendor.
     private func activate(vendor: AgentVendor, statusLine: StatusLineOnInstall) throws {
+        let pressed = statusLine == .wrap ? vendor : nil
+        let untouched = Set(AgentVendor.installationOrder.filter { $0 != pressed && hooksTurnedOff($0) })
         guard sourceURL != bridgeURL else {
             try prepareStableArtifact(at: bridgeURL)
+            guard !untouched.contains(vendor) else { return }
             try editor.install(vendor: vendor, bridgeURL: bridgeURL, statusLine: statusLine)
             return
         }
@@ -364,6 +397,7 @@ struct StableHookManager: @unchecked Sendable {
                 throw StableHookError.identityChanged
             }
             try prepareStableArtifact(at: bridgeURL)
+            guard !untouched.contains(vendor) else { return }
             try editor.install(vendor: vendor, bridgeURL: bridgeURL, statusLine: statusLine)
             return
         }
@@ -374,7 +408,7 @@ struct StableHookManager: @unchecked Sendable {
         try prepareStableArtifact(at: stagedURL)
         let stagedIdentity = try identity(at: stagedURL)
         let installed = try editor.installedVendors(bridgeURL: bridgeURL)
-        let enabled = installed.union([vendor])
+        let enabled = installed.union([vendor]).subtracting(untouched)
 
         let backupURL = bridgeURL.deletingLastPathComponent().appendingPathComponent(
             ".\(bridgeURL.lastPathComponent).rollback-\(UUID().uuidString)"

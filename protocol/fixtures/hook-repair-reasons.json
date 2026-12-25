@@ -10,6 +10,7 @@
     "hooksNotTrusted",
     "questionGuardMissing",
     "statusLineMissing",
-    "stopGuardMissing"
+    "stopGuardMissing",
+    "trackerGuardMissing"
   ]
 }

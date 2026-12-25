@@ -32,19 +32,25 @@ class MachineStateBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
     final at = now;
+    // The word for the state it stands in now, in its lane's colour. The lid
+    // chart says none: whoever reads it knows where their lid is.
+    final value = at == null || kind == MachineChartKind.lid
+        ? null
+        : kind
+              .lane(context, series: series, now: at, incidents: incidents)
+              .now(series);
     return ChartFrame(
       padding: padding,
       title: kind.label(words),
       titleTooltip: kind.meaning(words),
       series: series,
       now: now,
-      // The word for the state it stands in now, in its lane's colour. The lid
-      // chart says none: whoever reads it knows where their lid is.
-      value: at == null || kind == MachineChartKind.lid
+      value: value == null
           ? null
-          : kind
-                .lane(context, series: series, now: at, incidents: incidents)
-                .now(series),
+          : (
+              text: value.text,
+              colour: laneWords(value.colour, Theme.of(context).brightness),
+            ),
       valueIsWord: true,
       chart: (at) => StateChart(
         key: Key('${kind.name}-chart'),

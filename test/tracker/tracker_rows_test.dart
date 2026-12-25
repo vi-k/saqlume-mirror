@@ -4054,6 +4054,41 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    // Task 513: a row was words with a tap to VoiceOver, not a button.
+    testWidgets('every row that opens is a button to VoiceOver', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      void buttons(List<String> names) {
+        for (final name in names) {
+          expect(
+            find.semantics.byLabel(RegExp(name)).evaluate().single,
+            isSemantics(isButton: true, hasTapAction: true),
+            reason: name,
+          );
+        }
+      }
+
+      await pumpRows(tester, [
+        _item(3, title: 'The epic', isEpic: true),
+        _item(5, title: 'Pay', epic: 3),
+      ]);
+      buttons(['The epic', 'Pay']);
+      rowsView = TrackerRowsView.archive;
+      await pumpRows(
+        tester,
+        [_item(5)],
+        archive: _archive,
+        archived: [
+          _archived(6, epic: 3),
+          _archived(3, kind: 'epic', type: null),
+          _archived(4),
+        ],
+      );
+      buttons(['Old 6', 'Old 3', 'Old 4']);
+      semantics.dispose();
+    });
+
     // «Пункт «В текущую сессию» здесь всегда был бы серым» — with no
     // session shown ▶ opens the new session's dialog at once, on the panel
     // as in a task's tab (task 157, requirement 2 and the design's question

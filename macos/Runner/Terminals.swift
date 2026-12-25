@@ -1077,7 +1077,8 @@ final class Terminals {
     NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { _, error in
       let asked = application.bundleIdentifier ?? "unnamed"
       if let error {
-        Terminals.log.error("\(asked, privacy: .public) would not come forward: \(error.localizedDescription, privacy: .public)")
+        HostErrors.shared.record(
+          .terminal, "An application would not come forward.", error: error, fields: [.app: asked])
         return
       }
       // Whether it actually arrived, because «in front» is the only thing the
@@ -1343,13 +1344,11 @@ final class OwnerTerminalWatcher {
     // overwrote the first subscription, whose process then ran to the end of the
     // session, asking the tree a second time on every focus with nothing left
     // holding it.
-    var halted = false
-    let started: CmuxEventSubscription? = lock.withLock {
-      guard !stopped else {
-        halted = true
-        return nil
-      }
-      guard subscription == nil else { return nil }
+    var failed = false
+    lock.withLock {
+      // One that stands is no failure: every known terminal launched asks
+      // here, not cmux alone.
+      guard !stopped, subscription == nil else { return }
       subscriptionGeneration += 1
       let generation = subscriptionGeneration
       let opened = subscribe(
@@ -1357,12 +1356,13 @@ final class OwnerTerminalWatcher {
         { [weak self] in self?.eventArrived() },
         { [weak self] in self?.subscriptionEnded(generation) })
       subscription = opened
-      return opened
+      failed = opened == nil
     }
-    if started == nil && !halted {
+    if failed {
       // Once, and the rest keeps working: activation still asks the tree, and a
       // socket that refuses this refuses the tree too.
-      Self.log.error("cmux events could not be started; focus inside cmux is not followed")
+      HostErrors.shared.record(
+        .terminal, "cmux events could not be started; focus inside cmux is not followed.")
     }
   }
 

@@ -160,6 +160,7 @@ class _TrackerReleasesBlockState extends State<TrackerReleasesBlock> {
                   tooltip: all
                       ? words.trackerReleasesShowOpen
                       : words.trackerReleasesShowAll,
+                  toggle: (name: words.trackerReleasesShowAll, on: all),
                   act: Act(
                     OwnerAction.trackerView,
                     what: ActOf.allReleases,

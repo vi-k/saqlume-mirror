@@ -285,6 +285,31 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertEqual(result as? String, "not_registered")
   }
 
+  /// The journal the owner sends names what the system refused: the app and
+  /// the helper go through the same service (the review of task 511).
+  func testARefusalNamesTheAppOrTheHelper() {
+    let world = World()
+    let refused = NSError(domain: "test", code: 1)
+    for service in [world.mainApp, world.helper] {
+      service.status = .enabled
+      service.registerFailure = refused
+      service.unregisterFailure = refused
+    }
+    XCTAssertEqual(
+      toldToTheWindow {
+        _ = world.call("setMainAppLoginEnabled", ["enabled": true])
+        _ = world.call("setMainAppLoginEnabled", ["enabled": false])
+        _ = world.call("registerHelper")
+        _ = world.call("unregisterHelper")
+      },
+      [
+        "The app could not be set to open at login.",
+        "The app could not be set not to open at login.",
+        "The helper could not be registered.",
+        "The helper could not be unregistered.",
+      ])
+  }
+
   func testItOpensTheLoginItemsPaneWhenAsked() {
     let world = World()
 

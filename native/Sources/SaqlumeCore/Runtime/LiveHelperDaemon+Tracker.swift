@@ -1609,12 +1609,14 @@ extension LiveHelperDaemon {
         // A closed item has no current stage: the one it closed on is passed
         // when it is done — an epic or a release closed, which has no status
         // but its `closed`, as the archive reads it — and ahead when it is
-        // dropped (task 122), as the window's strip draws it.
+        // dropped (task 122), as the window's strip draws it. A deferred
+        // one's is ahead too, till it is back in the plan (task 508).
         let done = item.isEpic || item.isRelease ? item.closed != nil : item.status == .done
         let stages: [JSONValue] = (cycle?.stages ?? []).enumerated().map { place, stage in
             let state: String
             if stage.id == current {
-                state = done ? "passed" : item.status == .dropped ? "ahead" : "current"
+                let still = item.status == .dropped || item.status == .deferred
+                state = done ? "passed" : still ? "ahead" : "current"
             } else if skipped.contains(stage.id) {
                 state = "skipped"
             } else if let at, place < at {

@@ -113,11 +113,13 @@ class _OverviewPageState extends State<OverviewPage> {
               MetricTile(
                 title: words.tileProcessor,
                 value: formatMachineCPU(host.cpuPercent),
+                valueTooltip: words.tileReadingTip,
                 footnote: words.tileProcessCount(host.userProcessCount),
               ),
               MetricTile(
                 title: words.tileMemory,
                 value: formatBytes(words, host.memoryUsedBytes),
+                valueTooltip: words.tileReadingTip,
                 footnote: words.tileOfTotal(
                   formatBytes(words, host.memoryTotalBytes),
                 ),
@@ -319,6 +321,7 @@ class MetricTile extends StatelessWidget {
     required this.title,
     required this.value,
     required String this.footnote,
+    this.valueTooltip,
   }) : counts = null;
 
   /// A tile whose small line is a short table instead: a name on the left and
@@ -330,10 +333,14 @@ class MetricTile extends StatelessWidget {
     required this.title,
     required this.value,
     required List<(String, int)> this.counts,
-  }) : footnote = null;
+  }) : footnote = null,
+       valueTooltip = null;
 
   final String title;
   final String value;
+
+  /// What [value] is, said over it.
+  final String? valueTooltip;
   final String? footnote;
   final List<(String, int)>? counts;
 
@@ -386,10 +393,14 @@ class MetricTile extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              maxLines: 1,
-              style: theme.textTheme.headlineSmall,
+            child: Tooltip(
+              message: valueTooltip ?? '',
+              waitDuration: const Duration(milliseconds: 600),
+              child: Text(
+                value,
+                maxLines: 1,
+                style: theme.textTheme.headlineSmall,
+              ),
             ),
           ),
           const Spacer(),

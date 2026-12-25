@@ -162,6 +162,19 @@ void main() {
     }
   });
 
+  /// An installation of a build before the tracker's guard (task 509).
+  test('a missing tracker guard has a line of its own', () {
+    for (final locale in const [Locale('en'), Locale('ru')]) {
+      final words = lookupAppLocalizations(locale);
+      final line = hookRepairReasonLabel(
+        words,
+        HookRepairReason.fromWire('trackerGuardMissing'),
+      );
+      expect(line, words.settingsHookReasonTrackerGuardMissing);
+      expect(line, isNot(words.settingsHookReasonGuardMissing));
+    }
+  });
+
   /// The hooks stand and Claude Code's status line does not run saqlume's
   /// bridge: the row says so in both languages, in its own words.
   test('a status line without saqlume is read and has a line in both '

@@ -52,6 +52,12 @@ enum HookRepairReason: String, CaseIterable, Codable, Equatable, Sendable {
     /// holds.
     case guardMissing
 
+    /// The event handlers stand, and the guard before the session's calls of
+    /// the tracker does not (`DeviceGuard.trackerTools`, task 509), as in an
+    /// installation of a build before it: the owner's words that did not reach
+    /// the console wait for the session's next Bash command.
+    case trackerGuardMissing
+
     /// The event handlers stand, and the summary's stop guard
     /// (`SummaryStopGuard`) does not, or stands in a shape that stops
     /// nothing: a session whose call to `set_summary` failed ends its turn

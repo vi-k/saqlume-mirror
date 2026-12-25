@@ -383,6 +383,8 @@ String? hookRepairReasonLabel(
   HookRepairReason.statusLineMissing =>
     words.settingsHookReasonStatusLineMissing,
   HookRepairReason.stopGuardMissing => words.settingsHookReasonStopGuardMissing,
+  HookRepairReason.trackerGuardMissing =>
+    words.settingsHookReasonTrackerGuardMissing,
   HookRepairReason.unknown => null,
 };
 

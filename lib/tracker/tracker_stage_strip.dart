@@ -19,7 +19,9 @@ enum TrackerStageState { passed, skipped, missed, current, ahead }
 /// is done — an epic or a release closed, which has no status but its
 /// `closed`, as the helper's archive reads it — and ahead when it is
 /// dropped: «в выполненных задач этап приёмки выделен жирным, будто он
-/// до сих пор выполняется» (the owner, task 122).
+/// до сих пор выполняется» (the owner, task 122). A deferred one has none
+/// either, no work going on it: its stage is ahead till it is back in the
+/// plan (task 508).
 List<TrackerStageState> trackerStageStates(
   List<TrackerStageMark> cycle,
   TrackerItem item,
@@ -34,7 +36,8 @@ List<TrackerStageState> trackerStageStates(
       if (index == at)
         done
             ? TrackerStageState.passed
-            : item.status == TrackerStatus.dropped
+            : item.status == TrackerStatus.dropped ||
+                  item.status == TrackerStatus.deferred
             ? TrackerStageState.ahead
             : TrackerStageState.current
       else if (item.skipped.contains(stage.id))

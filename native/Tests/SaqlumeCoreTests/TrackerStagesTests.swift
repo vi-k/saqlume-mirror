@@ -3736,6 +3736,15 @@ extension TrackerStagesTests {
         XCTAssertEqual(marks(taskOnAcceptance(.review, closed: nil)), before + ["acceptance current"])
     }
 
+    // Task 508: a deferred task is not at work on the stage it reached; back
+    // in the plan, it stands on it again.
+    func testADeferredTaskHasNoCurrentStage() {
+        let before = ["requirements passed", "design skipped", "plan skipped", "build passed", "verify passed"]
+
+        XCTAssertEqual(marks(taskOnAcceptance(.deferred, closed: nil)), before + ["acceptance ahead"])
+        XCTAssertEqual(marks(taskOnAcceptance(.open, closed: nil)), before + ["acceptance current"])
+    }
+
     // An epic and a release have no status: closed, they carry `closed`
     // alone, and the stage they closed on is passed.
     func testAClosedEpicOrReleaseHasNoCurrentStage() {

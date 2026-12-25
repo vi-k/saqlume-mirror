@@ -9,6 +9,7 @@ import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/compact_block.dart' show tintedGround;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_stage_pills.dart';
+import 'package:saqlume/tracker/tracker_stage_strip.dart';
 
 import '../support/contrast.dart';
 
@@ -26,13 +27,14 @@ TrackerItem _task({
   String stage = 'build',
   List<String> entered = const ['requirements', 'design'],
   List<String> skipped = const ['plan'],
+  TrackerStatus status = TrackerStatus.working,
 }) => TrackerItem(
   number: 237,
   folder: '237-header',
   isEpic: false,
   epic: null,
   title: 'the header',
-  status: TrackerStatus.working,
+  status: status,
   order: 0,
   created: null,
   closed: null,
@@ -48,6 +50,33 @@ TrackerItem _task({
 const _yellow = SectionPaint(hue: SectionHue.yellow, step: 0, byOwner: true);
 
 void main() {
+  // Task 508: no work goes on a deferred task, so the stage it reached is
+  // quiet, as a dropped one's; back in the plan, it is the stage now again.
+  test('a deferred task stands at no stage till it is back in the plan', () {
+    const before = [
+      TrackerStageState.passed,
+      TrackerStageState.passed,
+      TrackerStageState.skipped,
+    ];
+    const after = [TrackerStageState.ahead, TrackerStageState.ahead];
+    for (final status in [TrackerStatus.deferred, TrackerStatus.dropped]) {
+      final item = _task(status: status);
+      expect(trackerStageStates(_cycle, item), [
+        ...before,
+        TrackerStageState.ahead,
+        ...after,
+      ]);
+      expect(trackerStageNow(_cycle, item), isNull);
+    }
+    final back = _task(status: TrackerStatus.open);
+    expect(trackerStageStates(_cycle, back), [
+      ...before,
+      TrackerStageState.current,
+      ...after,
+    ]);
+    expect(trackerStageNow(_cycle, back)!.id, 'build');
+  });
+
   // «черный цвет для непройденных этапов - плохо. давай контур» (the
   // owner, 2026-12-09 20:50), then «#237 А1, принимаю» (21:46): a stage
   // ahead is a contour a step from its block's colour, a stage passed is

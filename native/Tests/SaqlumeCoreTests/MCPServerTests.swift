@@ -100,6 +100,25 @@ final class MCPServerTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(tracker["description"] as? String).contains(".tracker"))
     }
 
+    /// The guard lets an install or uninstall of another app onto a phone
+    /// someone holds with their apps named, and the words said never to touch
+    /// it (task 510). The instructions and the tool say one thing, and say no
+    /// more than the guard lets through.
+    func testAHeldPhoneTakesAnotherAppsInstallInWordsToo() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", foreignCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let take = try XCTUnwrap(tools.first { $0["name"] as? String == "take_device" })
+        let said = try XCTUnwrap(take["description"] as? String)
+        XCTAssertTrue(said.contains(
+            "with one exception: when its lease names apps and yours is not among them, you may install or "
+                + "uninstall yours there, naming the phone, but not launch it"))
+        XCTAssertTrue(SaqlumeTools.leaseInstructions.contains("touch only as take_device says"))
+    }
+
     /// Claude Code cuts what it is told past 4096 characters, and the
     /// paragraph on the summary was cut away from every session (task 56).
     func testEverySessionIsToldItsInstructionsWhole() {

@@ -62,6 +62,22 @@ enum CodexHookAdapter {
         ]
     }
 
+    /// The tools the tracker guard stands behind, on [guardEvent] too: a
+    /// session's notices ride along with its calls of them
+    /// (`DeviceGuard.trackerTools`, task 509). A group of its own rather than
+    /// more names in the device guard's matcher: Codex signs a handler
+    /// together with its matcher, and one changed would not run, the phones
+    /// unguarded, until its owner reviewed it again in `/hooks`.
+    static let trackerGuardMatcher = DeviceGuard.trackerTools.joined(separator: "|")
+
+    /// The tracker guard's group: the same line as the device guard's.
+    static func trackerGuardEntry(command: String) -> [String: Any] {
+        [
+            "matcher": trackerGuardMatcher,
+            "hooks": [["type": "command", "command": command, "timeout": 5]],
+        ]
+    }
+
     /// The event the summary's stop guard stands on (`SummaryStopGuard`):
     /// the end of the session's turn, which has no matcher.
     static let stopGuardEvent = "Stop"

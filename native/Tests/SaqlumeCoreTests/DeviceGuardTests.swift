@@ -593,6 +593,91 @@ final class DeviceGuardTests: XCTestCase {
         XCTAssertNotNil(guardian.answer(vendor: .claude, input: bash("ls")))
     }
 
+    /// A lead that hands its work to subagents calls only the tracker, and
+    /// heard the owner at its next command (task 509). Its calls of the
+    /// tracker take every notice now, once, whichever kind of call is first.
+    func testTheSessionsCallsOfTheTrackerTakeItsNotices() throws {
+        for vendor in [AgentVendor.claude, .codex] {
+            for name in ["describe_tracker", "take_task", "set_task", "post_task"] {
+                let boxes = try everyBox()
+                let line = StubDeviceGuardLine(answer: Self.deny("never asked"))
+                let guardian = guardian(boxes, line: line)
+                for box in boxes { try box.post(box.directory.lastPathComponent, vendor: vendor, sessionID: session) }
+
+                let told = try told(guardian, vendor, tracker(name))
+                XCTAssertEqual(
+                    told, "grant-notices\n\nlease-notices\n\nsummary-notices\n\ntracker-notices\n\ncomment-notices",
+                    "\(vendor) \(name)")
+                XCTAssertNil(try self.told(guardian, vendor, bash("ls")), "taken once, \(vendor) \(name)")
+
+                try boxes[3].post("again", vendor: vendor, sessionID: session)
+                XCTAssertEqual(try self.told(guardian, vendor, bash("ls")), "again")
+                XCTAssertNil(try self.told(guardian, vendor, tracker(name)), "nor the other way, \(vendor) \(name)")
+                XCTAssertEqual(line.requests.count, 0, "nothing of a phone to ask")
+            }
+        }
+    }
+
+    /// The words are the session's: a subagent reading the tracker takes none
+    /// of them, the lease's either, which it takes on a command.
+    func testASubagentsCallOfTheTrackerTakesNothing() throws {
+        let boxes = try everyBox()
+        let guardian = guardian(boxes, line: StubDeviceGuardLine(answer: nil))
+        for box in boxes { try box.post("words", vendor: .claude, sessionID: session) }
+
+        for name in ["describe_tracker", "take_task", "set_task", "post_task"] {
+            XCTAssertNil(try told(guardian, .claude, tracker(name, agent: "a1b2c3")), name)
+        }
+        for box in boxes {
+            XCTAssertNotNil(box.read(vendor: .claude, sessionID: session), box.directory.lastPathComponent)
+        }
+    }
+
+    /// No other tool takes them, nor one of the same name of another server.
+    func testOtherToolsTakeNoNotice() throws {
+        let boxes = try everyBox()
+        let guardian = guardian(boxes, line: StubDeviceGuardLine(answer: nil))
+        try boxes[3].post("words", vendor: .claude, sessionID: session)
+
+        for name in ["mcp__saqlume__set_summary", "mcp__other__post_task", "post_task", "Read"] {
+            XCTAssertNil(try told(guardian, .claude, bash("ls", tool: name)), name)
+        }
+        XCTAssertNotNil(boxes[3].read(vendor: .claude, sessionID: session))
+    }
+
+    /// The boxes of a session, in the order their notices are told.
+    private func everyBox() throws -> [LeaseNoticeBox] {
+        let socket = try temporaryFolder().appendingPathComponent("run/helper.sock")
+        return [
+            LeaseNoticeBox.grantFolder, LeaseNoticeBox.leaseFolder, LeaseNoticeBox.summaryFolder,
+            LeaseNoticeBox.trackerFolder, LeaseNoticeBox.commentFolder,
+        ].map { LeaseNoticeBox(socketURL: socket, folder: $0) }
+    }
+
+    private func guardian(_ boxes: [LeaseNoticeBox], line: StubDeviceGuardLine) -> DeviceGuard {
+        DeviceGuard(
+            line: line, environment: [:], notices: boxes[1], grantNotices: boxes[0], summaryNotices: boxes[2],
+            trackerNotices: boxes[3], commentNotices: boxes[4])
+    }
+
+    /// A call of the tracker's tool `name`, by the session or its subagent.
+    private func tracker(_ name: String, agent: String? = nil) throws -> Data {
+        var input: [String: Any] = [
+            "session_id": session, "cwd": "/tmp/project", "hook_event_name": "PreToolUse",
+            "tool_name": "mcp__saqlume__\(name)", "tool_input": ["task": 7, "text": "adb -s R5CX install a.apk"],
+        ]
+        input["agent_id"] = agent
+        return try JSONSerialization.data(withJSONObject: input)
+    }
+
+    private func told(_ guardian: DeviceGuard, _ vendor: AgentVendor, _ input: Data) throws -> String? {
+        guard let output = guardian.answer(vendor: vendor, input: input, by: DeviceGuard.deadline(from: .now()))
+        else { return nil }
+        let printed = try JSONSerialization.jsonObject(with: output) as? [String: [String: String]]
+        XCTAssertNil(printed?["hookSpecificOutput"]?["permissionDecision"])
+        return printed?["hookSpecificOutput"]?["additionalContext"]
+    }
+
     /// The notice is taken before the helper is waited for, so a helper that
     /// misses the deadline loses the verdict, not the notice.
     func testANoticeOutlivesALateHelper() throws {

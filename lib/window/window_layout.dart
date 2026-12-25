@@ -1904,18 +1904,20 @@ final class WindowLayout {
   }
 
   /// The file [path] of the row [key] closed. Shown, it leaves the one on
-  /// its left shown, the console when it was the first. An item the row's
-  /// session holds stays held ([FileTabs.held]), its tab closed till it is
-  /// opened again or let go: task 238, requirement 8, «Пока сессия держит
+  /// its left shown, the console when it was the first, or the first after
+  /// the items held, which stand beside the console (task 507). An item the
+  /// row's session holds stays held ([FileTabs.held]), its tab closed till it
+  /// is opened again or let go: task 238, requirement 8, «Пока сессия держит
   /// пункт, закрытая вкладка сама не возвращается».
   WindowLayout withFileClosed(String key, String path) {
     final tabs = fileTabs[key];
     final at = tabs?.files.indexOf(path) ?? -1;
     if (tabs == null || at < 0) return this;
     final files = [...tabs.files]..removeAt(at);
+    final held = tabs.held.contains(path);
     final shown = tabs.shown != path
         ? tabs.shown
-        : at == 0
+        : at == 0 || (tabs.held.contains(files[at - 1]) && !held)
         ? null
         : files[at - 1];
     return _withFileTabs(

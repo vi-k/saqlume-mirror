@@ -179,7 +179,8 @@ class BlockAction extends StatelessWidget {
     required this.act,
     required this.onPressed,
   }) : sign = null,
-       count = null;
+       count = null,
+       toggle = null;
 
   /// A control that wears a sign its block draws itself rather than a glyph
   /// of the icon font. The sign takes its colour and size from the icon theme
@@ -191,6 +192,7 @@ class BlockAction extends StatelessWidget {
     required this.act,
     required this.onPressed,
     this.count,
+    this.toggle,
   }) : icon = null;
 
   /// The cell every control takes, whatever its sign; one with a [count] is
@@ -204,6 +206,11 @@ class BlockAction extends StatelessWidget {
   /// the funnel of In progress hides, whose heading has no room for the
   /// words (task 448). None without it.
   final int? count;
+
+  /// Of a control that turns something on and off, as VoiceOver says it:
+  /// what it turns on, and whether it is on. Its [tooltip] says what the next
+  /// press does, which changes with it. Null for one that does not.
+  final ({String name, bool on})? toggle;
 
   /// What the press does, in the owner's language: the icon is 12 points, and
   /// twelve points of arrow cannot say «half the height» on its own.
@@ -222,6 +229,7 @@ class BlockAction extends StatelessWidget {
     return SmallButton(
       size: count == null ? size : null,
       tooltip: tooltip,
+      toggle: toggle,
       act: act,
       onPressed: onPressed,
       child: IconTheme(
@@ -267,10 +275,14 @@ class SmallButton extends StatelessWidget {
     required this.act,
     required this.onPressed,
     required this.child,
+    this.toggle,
   });
 
   final Size? size;
   final String tooltip;
+
+  /// [BlockAction.toggle].
+  final ({String name, bool on})? toggle;
 
   /// What a press is in the journal ([acted]).
   final Act? act;
@@ -278,15 +290,32 @@ class SmallButton extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Tooltip(
-    message: tooltip,
-    waitDuration: buttonTooltipWait,
-    child: InkWell(
-      onTap: acted(act, onPressed),
-      borderRadius: smallButtonCorners,
-      child: size == null ? child : SizedBox.fromSize(size: size, child: child),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final toggle = this.toggle;
+    final button = Tooltip(
+      message: tooltip,
+      excludeFromSemantics: toggle != null,
+      waitDuration: buttonTooltipWait,
+      child: InkWell(
+        onTap: acted(act, onPressed),
+        borderRadius: smallButtonCorners,
+        child: size == null
+            ? child
+            : SizedBox.fromSize(size: size, child: child),
+      ),
+    );
+    return toggle == null
+        ? button
+        : MergeSemantics(
+            // No `button`: of a node that is both, Flutter tells macOS the
+            // button alone, and VoiceOver hears no state (task 513).
+            child: Semantics(
+              label: toggle.name,
+              toggled: toggle.on,
+              child: button,
+            ),
+          );
+  }
 }
 
 /// A button of the rows on a ground of its own while the pointer is on it:

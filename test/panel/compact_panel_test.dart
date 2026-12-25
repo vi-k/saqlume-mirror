@@ -6027,7 +6027,7 @@ void main() {
             expect(said, findsOneWidget, reason: '$kind at $cpu');
             expect(
               tester.widget<Text>(said).style?.color,
-              hot ? MetricChart.hotColour : calm,
+              hot ? MetricChart.hotWords(Brightness.light) : calm,
               reason: '$kind at $cpu',
             );
             final name = tester.getRect(inside(find.text(title)));

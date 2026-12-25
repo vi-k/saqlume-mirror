@@ -3242,8 +3242,7 @@ class _TrackerRowsState extends State<TrackerRows>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
+                    child: _RowPress(
                       onTap: () => widget.onOpen(epic.number),
                       child: Padding(
                         padding: trackerWordsPadding(context, title),
@@ -3510,8 +3509,7 @@ class _TrackerRowsState extends State<TrackerRows>
           },
           child: DecoratedBox(
             decoration: trackerLitRow(theme, lit: shown),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: _RowPress(
               onTap: () => widget.onOpen(release.number),
               child: Padding(
                 padding: trackerWordsPadding(context, title),
@@ -3670,9 +3668,8 @@ class _TrackerRowsState extends State<TrackerRows>
       decoration: trackerLitRow(theme, lit: lit),
       child: Padding(
         padding: inEpic ? _inEpicRoom : const EdgeInsets.only(bottom: 2),
-        child: GestureDetector(
+        child: _RowPress(
           key: ValueKey('tracker-words-${item.number}'),
-          behavior: HitTestBehavior.opaque,
           onTap: () => widget.onOpen(item.number),
           child: Padding(
             padding: trackerWordsPadding(context, title),
@@ -4434,6 +4431,26 @@ class _TrackerRowsState extends State<TrackerRows>
   }
 }
 
+/// The press on a row's words, live or archived, which opens its item
+/// ([onTap]): a button to VoiceOver, all its words its name (task 513).
+class _RowPress extends StatelessWidget {
+  const _RowPress({super.key, required this.onTap, required this.child});
+
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: child,
+    ),
+  );
+}
+
 /// A row that hands no card (task 82), an archived task's, an archived
 /// epic's heading or a closed release's: lit under the pointer as a task's row is while its card
 /// is open, a press opens it ([onTap]).
@@ -4478,8 +4495,7 @@ class _TrackerArchivedRowState extends State<_TrackerArchivedRow> {
     return MouseRegion(
       onEnter: (_) => setState(() => _lit = true),
       onExit: (_) => setState(() => _lit = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: _RowPress(
         onTap: widget.onTap,
         child: widget.placed?.call(lit) ?? lit,
       ),

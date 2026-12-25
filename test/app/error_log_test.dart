@@ -148,6 +148,48 @@ void main() {
     addTearDown(() => ErrorLog.channel.setMethodCallHandler(null));
   });
 
+  // Task 511: they stayed in the system's journal, and the file a user sent
+  // said nothing of them.
+  test("the host's own errors go in beside the window's", () async {
+    journal.serve();
+    addTearDown(() => ErrorLog.channel.setMethodCallHandler(null));
+    Future<Object?> tell(Object? line) async {
+      final reply = await TestDefaultBinaryMessengerBinding
+          .instance
+          .defaultBinaryMessenger
+          .handlePlatformMessage(
+            ErrorLog.channel.name,
+            ErrorLog.channel.codec.encodeMethodCall(
+              MethodCall('hostError', line),
+            ),
+            null,
+          );
+      return ErrorLog.channel.codec.decodeEnvelope(reply!);
+    }
+
+    expect(
+      await tell({
+        'message': 'The helper could not be registered.',
+        'at': '2026-12-25T18:00:00Z',
+        'category': 'native_control',
+        'error': 'SMAppServiceErrorDomain 1',
+      }),
+      isTrue,
+    );
+    expect(await tell('no line'), isFalse);
+    expect(await tell({'at': 'no message'}), isFalse);
+
+    final [record] = records(await sent());
+    expect(jsonEncode(record), contains('The helper could not be registered.'));
+    expect(jsonEncode(record), contains('host'));
+    expect(record['level'], LogLevels.error);
+    expect(record['data'], {
+      'at': '2026-12-25T18:00:00Z',
+      'category': 'native_control',
+      'error': 'SMAppServiceErrorDomain 1',
+    });
+  });
+
   group('the file the user sends', () {
     late ErrorLog full;
     late Directory helperLogs;

@@ -24,7 +24,10 @@ protocol DeviceGuardLine: Sendable {
 /// phones it makes are read here, the helper is asked whether this session
 /// may make them, and its denial is printed in the form the agent's CLI
 /// reads. A notice the helper left for the session (`LeaseNoticeBox`) rides
-/// along as `additionalContext`, on any Bash call, denied or not.
+/// along as `additionalContext`, on any Bash call, denied or not, and on the
+/// session's own calls of the tracker's tools ([trackerTools], task 509): a
+/// lead that hands its work to subagents calls nothing else, and heard the
+/// owner late.
 ///
 /// Only the outcome of the parse leaves the process: what each touch does,
 /// the phone it names, whether it only installs or removes an application,
@@ -95,9 +98,10 @@ struct DeviceGuard: Sendable {
     /// here, and printed whatever the verdict did: one taken and not printed
     /// would be lost.
     func answer(vendor: AgentVendor, input: Data, by deadline: DispatchTime) -> Data? {
-        guard let call = Self.bashCall(vendor: vendor, input: input) else { return nil }
+        guard let call = Self.guardedCall(vendor: vendor, input: input) else { return nil }
         let reader = reader(vendor)
         let notice = takeNotice(vendor: vendor, call: call, reader: reader)
+        guard call.toolName == Self.shellTool else { return Self.output(reason: nil, context: notice) }
         let reason = Box<String>()
         let done = DispatchSemaphore(value: 0)
         let guardian = self
@@ -117,15 +121,28 @@ struct DeviceGuard: Sendable {
     /// What to print for the vendor, or `nil` to print nothing and let the
     /// command go.
     func answer(vendor: AgentVendor, input: Data) -> Data? {
-        guard let call = Self.bashCall(vendor: vendor, input: input) else { return nil }
+        guard let call = Self.guardedCall(vendor: vendor, input: input) else { return nil }
         let reader = reader(vendor)
         let notice = takeNotice(vendor: vendor, call: call, reader: reader)
+        guard call.toolName == Self.shellTool else { return Self.output(reason: nil, context: notice) }
         return Self.output(
             reason: deniedReason(vendor: vendor, call: call, process: reader.session), context: notice)
     }
 
+    /// The tool whose commands the guard judges.
+    static let shellTool = "Bash"
+
+    /// The tools of Saqlume's own server a session's notices ride along with,
+    /// as both CLIs name them: `mcp__`, the server's name, `__`, the tool's.
+    /// The guard judges nothing about them, and a subagent's call of one takes
+    /// nothing at all: the words are for whoever works the tracker, the
+    /// session itself. They come from the hook and not in the tool's answer,
+    /// for the server is not told which of the two calls, and an answer cut
+    /// short would take the notice with it (task 509).
+    static let trackerTools = ["describe_tracker", "take_task", "set_task", "post_task"].map { "mcp__saqlume__\($0)" }
+
     /// The call the guard answers: a `Bash` call of a session, from Claude
-    /// Code or Codex.
+    /// Code or Codex, or the session's own call of one of [trackerTools].
     ///
     /// Claude Code hands PreToolUse four fields read here: the shell tool is
     /// `Bash`, its command line is the string `tool_input.command`, and the
@@ -134,10 +151,11 @@ struct DeviceGuard: Sendable {
     /// fixture and have not been checked on a live Codex. Anything else —
     /// another tool, no session — goes unasked. agy runs every hook inside
     /// its own loop, and gets no guard.
-    private static func bashCall(vendor: AgentVendor, input: Data) -> ToolCall? {
+    private static func guardedCall(vendor: AgentVendor, input: Data) -> ToolCall? {
         guard vendor != .agy,
               let call = try? JSONDecoder().decode(ToolCall.self, from: input),
-              call.toolName == "Bash",
+              let tool = call.toolName,
+              tool == shellTool || (call.agentID == nil && trackerTools.contains(tool)),
               let sessionID = call.sessionID, !sessionID.isEmpty
         else { return nil }
         return call

@@ -5143,6 +5143,46 @@ void main() {
         expect(window.layout.fileTabs[job]?.files, isEmpty);
       });
 
+      // Task 507 and its review: left of the first tab of the owner's own
+      // stands the console, whatever kind of tab it is, and left of the
+      // others the one the bar shows there, the tracker's before the files
+      // however they were opened.
+      testWidgets('the first tab after the held ones closed: the console, '
+          'the next ones: their left on the bar', (tester) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(13, 'Feed', status: 'working'),
+          itemOf(14, 'Card'),
+        ]);
+        final held = trackerTabPath(project, TrackerNumber(13));
+        final item = trackerTabPath(project, TrackerNumber(14));
+        final changes = trackerChangesTabPath(project, 13);
+        await show(tester, controller, consoles, '975e0f1b');
+        for (final first in [item, changes]) {
+          window
+            ..holdTrackerTabs({
+              job: [held],
+            })
+            ..openFileTab(job, held)
+            ..openFileTab(job, a)
+            ..openFileTab(job, first)
+            ..showFileTab(job, a);
+          await tester.pumpAndSettle();
+          expect(window.layout.fileTabs[job]?.files, [held, a, first]);
+
+          void close(String path) => tester
+              .widget<FileTabsBar>(find.byType(FileTabsBar))
+              .onClose(path);
+          close(a);
+          await tester.pumpAndSettle();
+          expect(window.layout.fileTabs[job]?.shown, first);
+          close(first);
+          await tester.pumpAndSettle();
+          expect(window.layout.fileTabs[job]?.files, [held]);
+          expect(window.layout.fileTabs[job]?.shown, isNull);
+          expect(conversationShown(job), isFalse);
+        }
+      });
+
       testWidgets("on an item's page, a tab of an item closed first on the "
           "bar: the page's item", (tester) async {
         final (controller, consoles) = await withTracker(tester, [

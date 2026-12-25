@@ -191,9 +191,9 @@ enum SaqlumeTools {
     static let leaseInstructions = """
         Saqlume leases \(HostWords.current.thisMachine)'s phones, emulators and simulators. Before a command \
         touching one (install, adb, flutter run, logs), call take_device on its own: \
-        "held" is someone else's, do not touch it: queue with wait at once or take a free one \
-        of others, and tell the owner. Create no simulator or emulator without their word. \
-        Call drop_device once done, before you report or to stop waiting (name the phone to leave \
+        "held" is someone else's, touch only as take_device says: queue with wait at once or take \
+        a free one of others; tell the owner. Create no simulator or emulator without their word. \
+        Call drop_device before you report or to stop waiting (name the phone to leave \
         its queue). Saqlume's note of the owner's wish is their word.
         """
 
@@ -2232,7 +2232,11 @@ enum SaqlumeTools {
             "take_device",
             "Takes the lease of a test phone, Android emulator or iOS simulator, or asks who has it. "
                 + "The answer says taken, extended, "
-                + "kept, held or queued. \"held\" means someone else has the phone: do not touch it; "
+                + "kept, held or queued. \"held\" means someone else has the phone: do not touch it, "
+                + "with one exception: when its lease names apps and yours is not among them, you may "
+                + "install or uninstall yours there, naming the phone, but not launch it, run tests or "
+                + "do anything else (an install whose app id cannot be read, such as a Gradle task, is "
+                + "refused); "
                 + "call again with wait to queue for it, or take a free device from others if it "
                 + "suits your run, and tell the owner. others lists the running devices of the same "
                 + "kind; never create a simulator or an emulator without the owner's word. "
@@ -2240,7 +2244,7 @@ enum SaqlumeTools {
                 + "Calling again as the holder extends the lease while nobody waits for the phone; "
                 + "\"kept\" means others wait, so the lease keeps its end: finish by until and drop "
                 + "it. Pass apps (the app ids you work "
-                + "with) to let other sessions install other apps beside you. With wait, a session "
+                + "with) to let other sessions install and uninstall other apps beside you. With wait, a session "
                 + "that finds the phone held joins the queue, and its place lasts at least until the "
                 + "lease ahead of it ends, however long that is; when the phone frees, the first in the "
                 + "queue gets a 10-minute claim, so ask again (take_device or describe_devices) and "
@@ -2275,7 +2279,7 @@ enum SaqlumeTools {
                     "maxItems": .number(20),
                     "description": .string(
                         "Ids of the apps you work with (Android packages, bundle ids): other "
-                            + "sessions may install other apps beside you."
+                            + "sessions may install and uninstall other apps beside you."
                     ),
                 ]),
                 "wait": .object([

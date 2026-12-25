@@ -193,6 +193,46 @@ final class HookStateTests: XCTestCase {
         )
     }
 
+    /// An installation of a build before the tracker's guard (task 509) says
+    /// so, and the write that brings it to this one leaves the device guard in
+    /// its place as it was: Codex keeps its owner's review of it by the place
+    /// and the matcher, and only the new one asks for a review.
+    func testAnOlderInstallationGetsTheTrackerGuardBesideTheOther() throws {
+        let editor = makeEditor()
+        try writeData(
+            Data(trustedHooksTOML(events: CodexHookAdapter.events, extra: ["pre_tool_use:1:0", "stop:1:0"]).utf8),
+            to: codexConfigURL)
+        for (vendor, url) in [(AgentVendor.claude, claudeSettingsURL!), (.codex, codexHooksURL!)] {
+            try editor.install(vendor: vendor, bridgeURL: bridgeURL)
+            var object = try XCTUnwrap(
+                try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+            var hooks = try XCTUnwrap(object["hooks"] as? [String: Any])
+            var groups = try XCTUnwrap(hooks["PreToolUse"] as? [[String: Any]])
+            let matchers = groups.map { $0["matcher"] as? String }
+            XCTAssertEqual(matchers, [nil, "Bash", DeviceGuard.trackerTools.joined(separator: "|")], "\(vendor)")
+            groups.removeLast()
+            // Another's group after ours stays between the two.
+            groups.append(["matcher": "Read", "hooks": [["type": "command", "command": "/usr/bin/other"]]])
+            hooks["PreToolUse"] = groups
+            object["hooks"] = hooks
+            try writeJSON(object, to: url)
+            XCTAssertEqual(editor.inspect(vendor: vendor, bridgeURL: bridgeURL).reasons, [.trackerGuardMissing])
+
+            try editor.install(vendor: vendor, bridgeURL: bridgeURL)
+
+            let mended = try XCTUnwrap(
+                (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["hooks"]
+                    as? [String: Any])
+            let after = try XCTUnwrap(mended["PreToolUse"] as? [[String: Any]])
+            XCTAssertEqual(after.count, 4, "\(vendor)")
+            XCTAssertEqual(Array(after[..<3]) as NSArray, groups as NSArray, "\(vendor)")
+            XCTAssertEqual(after[3]["matcher"] as? String, matchers[2], "\(vendor)")
+            XCTAssertEqual(
+                editor.inspect(vendor: vendor, bridgeURL: bridgeURL).reasons,
+                vendor == .codex ? [.hooksNotTrusted] : [], "\(vendor)")
+        }
+    }
+
     /// A guard standing on another event is not the guard: it is ours to
     /// rewrite, and it answers for nothing.
     func testAGuardOnAnotherEventIsMissing() throws {
@@ -287,9 +327,9 @@ final class HookStateTests: XCTestCase {
 
     /// Trust is read where each handler of ours stands, not at the first
     /// group of its event: an owner's own `PreToolUse` hook ahead of ours
-    /// moves our event handler to the second group and the guard to the
-    /// third, and his trusted hook in the first place says nothing about
-    /// either.
+    /// moves our event handler to the second group and the guards to the
+    /// third and fourth, and his trusted hook in the first place says nothing
+    /// about any.
     func testCodexTrustIsReadWhereEachHandlerStands() throws {
         try writeJSON([
             "hooks": ["PreToolUse": [[
@@ -305,7 +345,10 @@ final class HookStateTests: XCTestCase {
         XCTAssertEqual(editor.inspect(vendor: .codex, bridgeURL: bridgeURL).reasons, [.hooksNotTrusted])
 
         try writeData(
-            Data(trustedHooksTOML(events: others, extra: ["pre_tool_use:1:0", "pre_tool_use:2:0", "stop:1:0"]).utf8),
+            Data(trustedHooksTOML(
+                events: others,
+                extra: ["pre_tool_use:1:0", "pre_tool_use:2:0", "pre_tool_use:3:0", "stop:1:0"]
+            ).utf8),
             to: codexConfigURL
         )
         XCTAssertEqual(editor.inspect(vendor: .codex, bridgeURL: bridgeURL).reasons, [])
@@ -821,6 +864,81 @@ final class HookStateTests: XCTestCase {
         XCTAssertFalse(manager.manager.state(vendor: .claude).reasons.contains(.eventsMissing))
     }
 
+    /// The same for the tracker's guard (task 509) under a bridge that is
+    /// this build's already, where nothing else would write the entries: in
+    /// every vendor's file, once.
+    func testMendingAddsTheTrackerGuardUnderACurrentBridge() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        let matcher = ClaudeHookAdapter.trackerGuardMatcher
+        let files = [(AgentVendor.claude, claudeSettingsURL!), (.codex, codexHooksURL!)]
+        for (vendor, url) in files {
+            try manager.editor.install(vendor: vendor, bridgeURL: bridgeURL)
+            var object = try XCTUnwrap(
+                try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+            var hooks = try XCTUnwrap(object["hooks"] as? [String: Any])
+            var groups = try XCTUnwrap(hooks["PreToolUse"] as? [[String: Any]])
+            groups.removeAll { $0["matcher"] as? String == matcher }
+            hooks["PreToolUse"] = groups
+            object["hooks"] = hooks
+            try writeJSON(object, to: url)
+            XCTAssertTrue(manager.manager.state(vendor: vendor).reasons.contains(.trackerGuardMissing), "\(vendor)")
+        }
+
+        XCTAssertTrue(try manager.manager.mendBridge())
+
+        for (vendor, _) in files {
+            XCTAssertFalse(manager.manager.state(vendor: vendor).reasons.contains(.trackerGuardMissing), "\(vendor)")
+        }
+        XCTAssertFalse(try manager.manager.mendBridge(), "nothing left to mend")
+    }
+
+    /// Hooks the owner switched off in `config.toml` stay off: the helper
+    /// writes nothing there by itself, neither for the new guard nor with a
+    /// bridge it swaps, nor by a press on another vendor's row. The press on
+    /// Codex's own switches them on (the review of task 509).
+    func testHooksSwitchedOffAreNotSwitchedOnByAMend() throws {
+        let off = "[features]\nhooks = false\n"
+        for shipped in ["hook-binary", "hook-binary-rebuilt"] {
+            let manager = try makeManager(published: "hook-binary", shipped: shipped)
+            for vendor in [AgentVendor.claude, .codex] {
+                try manager.editor.install(vendor: vendor, bridgeURL: bridgeURL)
+            }
+            var object = try XCTUnwrap(
+                try JSONSerialization.jsonObject(with: Data(contentsOf: codexHooksURL)) as? [String: Any])
+            var hooks = try XCTUnwrap(object["hooks"] as? [String: Any])
+            var groups = try XCTUnwrap(hooks["PreToolUse"] as? [[String: Any]])
+            groups.removeLast()
+            hooks["PreToolUse"] = groups
+            object["hooks"] = hooks
+            try writeJSON(object, to: codexHooksURL)
+            try writeData(Data(off.utf8), to: codexConfigURL)
+            let entries = try Data(contentsOf: codexHooksURL)
+
+            XCTAssertEqual(try manager.manager.mendBridge(), shipped != "hook-binary", shipped)
+            XCTAssertEqual(try Data(contentsOf: bridgeURL), Data(shipped.utf8), shipped)
+            XCTAssertFalse(try manager.manager.mendBridge(), "once, \(shipped)")
+            try manager.manager.install(vendor: .claude)
+
+            XCTAssertEqual(try String(contentsOf: codexConfigURL, encoding: .utf8), off, shipped)
+            XCTAssertEqual(try Data(contentsOf: codexHooksURL), entries, shipped)
+
+            try manager.manager.install(vendor: .codex)
+            XCTAssertFalse(
+                manager.manager.state(vendor: .codex).reasons.contains(.hooksDisabledInConfig), shipped)
+            XCTAssertFalse(manager.manager.state(vendor: .codex).reasons.contains(.trackerGuardMissing), shipped)
+        }
+    }
+
+    /// A vendor whose hooks the owner took out gets no guard by a mend.
+    func testMendingGivesNoTrackerGuardToAVendorWithoutHooks() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+
+        XCTAssertFalse(try manager.manager.mendBridge())
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: codexHooksURL.path))
+    }
+
     /// Ours stays ours across a mend, with the line it holds; ours naming
     /// another bridge is moved to this one, so it does not run a bridge the
     /// hooks have left.
@@ -1012,11 +1130,12 @@ final class HookStateTests: XCTestCase {
     }
 
     /// Where the guards stand in a Codex file Saqlume wrote alone: the second
-    /// group of `PreToolUse` and of `Stop`, after the event handler.
-    private static let codexGuardKeys = ["pre_tool_use:1:0", "stop:1:0"]
+    /// and third groups of `PreToolUse` and the second of `Stop`, after the
+    /// event handler.
+    private static let codexGuardKeys = ["pre_tool_use:1:0", "pre_tool_use:2:0", "stop:1:0"]
 
     /// Rewrites the group holding our guard on `event`, or takes it out for
-    /// `nil`.
+    /// `nil`. Of the two on `PreToolUse` it is the device guard's.
     private func editGuard(
         in url: URL,
         vendor: AgentVendor,
@@ -1029,9 +1148,10 @@ final class HookStateTests: XCTestCase {
         var hooks = try XCTUnwrap(object["hooks"] as? [String: Any])
         var groups = try XCTUnwrap(hooks[event] as? [[String: Any]])
         let index = try XCTUnwrap(groups.firstIndex { group in
-            (group["hooks"] as? [[String: Any]] ?? []).contains {
-                ($0["command"] as? String)?.hasSuffix(" --guard --vendor \(vendor.rawValue)") == true
-            }
+            group["matcher"] as? String != ClaudeHookAdapter.trackerGuardMatcher
+                && (group["hooks"] as? [[String: Any]] ?? []).contains {
+                    ($0["command"] as? String)?.hasSuffix(" --guard --vendor \(vendor.rawValue)") == true
+                }
         }, "no guard to edit")
         if let edited = edit(groups[index]) {
             groups[index] = edited

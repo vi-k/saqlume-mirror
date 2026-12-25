@@ -147,6 +147,43 @@ void main() {
     await tester.pump();
   }
 
+  // Task 513: the label was made as the grid was laid out and never again,
+  // so VoiceOver read the text that had long scrolled away.
+  testWidgets('its label follows what is in sight as it scrolls', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await show(tester, [for (var n = 0; n < 200; n++) 'row $n'].join('\n\n'));
+    String label() => mdGridUnder(tester, grid).debugSemantics!.label;
+    expect(label(), contains('row 0\n'));
+    tester
+        .state<ScrollableState>(
+          find.descendant(of: grid, matching: find.byType(Scrollable)).first,
+        )
+        .position
+        .jumpTo(2000);
+    await tester.pump();
+    final drawn = mdGridDrawn(tester, grid).join('\n');
+    expect(drawn, isNot(contains('row 0\n')));
+    expect(label(), drawn);
+    semantics.dispose();
+  });
+
+  testWidgets('with no one to read it, a scroll makes no label', (
+    tester,
+  ) async {
+    await show(tester, [for (var n = 0; n < 200; n++) 'row $n'].join('\n\n'));
+    tester
+        .state<ScrollableState>(
+          find.descendant(of: grid, matching: find.byType(Scrollable)).first,
+        )
+        .position
+        .jumpTo(2000);
+    await tester.pump();
+    expect(mdGridDrawn(tester, grid), isNot(contains('row 0')));
+    expect(mdGridUnder(tester, grid).debugSemantics, isNull);
+  }, semanticsEnabled: false);
+
   /// What the cases copy, caught from the platform channel.
   String? catchCopies(WidgetTester tester) {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(

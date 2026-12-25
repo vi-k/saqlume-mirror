@@ -2657,6 +2657,26 @@ void main() {
       expect(find.textContaining('Crash'), findsOneWidget);
     });
 
+    blockTest('the funnel tells VoiceOver what is ticked', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await trackerShown(tester, [
+        task(1, 'Crash', type: 'bug', tags: ['db']),
+        task(2, 'Plain', type: 'feature'),
+      ]);
+      await press(tester, 'tracker-filter');
+      Matcher says({required bool on}) =>
+          isSemantics(hasCheckedState: true, isChecked: on, hasTapAction: true);
+      final bug = key('tracker-filter-type-bug');
+      final tag = key('tracker-filter-tag-db');
+      expect(tester.getSemantics(bug), says(on: true));
+      expect(tester.getSemantics(tag), says(on: false));
+      await press(tester, 'tracker-filter-type-bug');
+      await press(tester, 'tracker-filter-tag-db');
+      expect(tester.getSemantics(bug), says(on: false));
+      expect(tester.getSemantics(tag), says(on: true));
+      semantics.dispose();
+    });
+
     // Task 424: the funnel offers the project's types, by their names; a
     // key hidden that the project no longer offers keeps its item, by its
     // key, while it is hidden, else its tasks would not come back.

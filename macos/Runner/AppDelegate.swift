@@ -89,7 +89,8 @@ class AppDelegate: FlutterAppDelegate {
       self.showWindow()
       channel.invokeMethod("quitAsk", arguments: nil) { result in
         if let quit = result as? Bool { return answer(quit) }
-        AppDelegate.log.error("quitAsk: no plaque in the window, asked by the alert")
+        HostErrors.shared.record(
+          .nativeControl, "No plaque in the window to ask of quitting; asked by the alert.")
         answer(ConsoleQuit.alert(question))
       }
     },
@@ -182,6 +183,13 @@ class AppDelegate: FlutterAppDelegate {
     // Before anything is built: a copy that gives way leaves no window and no
     // channel behind.
     claimTheOnlyCopy()
+    // The test host writes nothing into the owner's journal.
+    if !AppWindow.runsUnderTests(ProcessInfo.processInfo.environment) {
+      HostErrors.shared.send = HostErrors.overChannel { [weak self] in
+        (self?.mainFlutterWindow?.contentViewController as? FlutterViewController)?
+          .engine.binaryMessenger
+      }
+    }
     // An ordinary app for the owner, an accessory one for the test host. See
     // `AppWindow.activationPolicy`.
     NSApp.setActivationPolicy(
@@ -527,10 +535,12 @@ class AppDelegate: FlutterAppDelegate {
       let messenger = (mainFlutterWindow?.contentViewController as? FlutterViewController)?
         .engine.binaryMessenger
     else {
-      Self.log.error("No window engine to save the log.")
+      HostErrors.shared.record(.nativeControl, "No window engine to save the log.")
       return
     }
-    FlutterMethodChannel(name: "saqlume/log", binaryMessenger: messenger)
+    // What the window has not written yet goes before the word to save.
+    HostErrors.shared.deliver()
+    FlutterMethodChannel(name: HostErrors.channel, binaryMessenger: messenger)
       .invokeMethod("saveLog", arguments: ["path": target.path]) { [weak self] result in
         let failure: String? =
           if let error = result as? FlutterError {
@@ -544,7 +554,9 @@ class AppDelegate: FlutterAppDelegate {
           NSWorkspace.shared.activateFileViewerSelecting([target])
           return
         }
-        Self.log.error("The log was not saved: \(failure, privacy: .public)")
+        HostErrors.shared.record(
+          .nativeControl, "The log was not saved.",
+          fields: [.code: (result as? FlutterError)?.code ?? "not_implemented"], detail: failure)
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = self?.viewMenu?.logNotSaved ?? ViewMenuLabels.english.logNotSaved
@@ -568,7 +580,8 @@ class AppDelegate: FlutterAppDelegate {
       let messenger = (mainFlutterWindow?.contentViewController as? FlutterViewController)?
         .engine.binaryMessenger
     else {
-      Self.log.error("No window engine to tell \(method, privacy: .public) to.")
+      HostErrors.shared.record(
+        .nativeControl, "No window engine to tell a method to.", fields: [.method: method])
       return nil
     }
     return FlutterMethodChannel(name: "saqlume/window", binaryMessenger: messenger)
@@ -624,7 +637,8 @@ class AppDelegate: FlutterAppDelegate {
       if let holder { Self.show(anotherCopy: holder) }
       exit(0)
     case .unavailable:
-      Self.log.error("No single-instance lock; this copy runs without it.")
+      HostErrors.shared.record(
+        .nativeControl, "No single-instance lock; this copy runs without it.")
     }
   }
 
@@ -640,6 +654,8 @@ class AppDelegate: FlutterAppDelegate {
     NSWorkspace.shared.openApplication(at: bundle, configuration: NSWorkspace.OpenConfiguration()) {
       _, error in
       if let error {
+        // The system's journal alone: this copy exits right after, and has
+        // no window to write its own.
         log.error("showing the other copy failed: \(error.localizedDescription, privacy: .public)")
       }
       opened.signal()
@@ -674,15 +690,16 @@ class AppDelegate: FlutterAppDelegate {
   func serveNativeControlIfNeeded() {
     guard nativeControl == nil else { return }
     guard launchPrepared else {
-      Self.log.error(
-        "The launch has not prepared the window yet; the native channel is not served.")
+      HostErrors.shared.record(
+        .nativeControl, "The launch has not prepared the window yet; the native channel is not served.")
       return
     }
     guard
       let flutterViewController = mainFlutterWindow?.contentViewController
         as? FlutterViewController
     else {
-      Self.log.error(
+      HostErrors.shared.record(
+        .nativeControl,
         "No Flutter view controller yet; the native channel is not served. It is tried again when the dashboard is shown."
       )
       return
@@ -724,7 +741,12 @@ class AppDelegate: FlutterAppDelegate {
       activateTerminal: { [weak self] tty in self?.activateTerminal(tty) ?? .noTerminal },
       ownerTerminal: { [weak self] in self?.focusWatcher.ownerTerminal },
       madeUpCharts: { [weak self] in self?.memory.showsMadeUpCharts ?? false },
-      rememberedTheme: { [weak self] in self?.memory.rememberedTheme },
+      rememberedTheme: { [weak self] in
+        // The window's first question, asked once its journal is open: what
+        // went wrong before it listened is told now.
+        HostErrors.shared.deliver()
+        return self?.memory.rememberedTheme
+      },
       rememberTheme: { [weak self] theme in self?.rememberTheme(theme) },
       windowLayout: { [weak self] in self?.memory.windowLayout },
       rememberWindowLayout: { [weak self] layout in self?.memory.rememberWindowLayout(layout) },

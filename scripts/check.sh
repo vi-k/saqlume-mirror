@@ -200,6 +200,18 @@ native_tests() {
     "${ROOT}/scripts/swift_test_shards.sh" "${flags[@]+"${flags[@]}"}"
 }
 
+# The package once more, tests and all, with the type solver's old heuristics:
+# an expression this Mac's Swift 6.3 infers in milliseconds the runner's 6.1
+# gives up as «unable to type-check», and the night was the first to say so (red
+# from 2026-12-14 to 24, task 512). Its own folder, so that neither build
+# throws the other's work away. Green here is not green there: of 6.1's Sendable
+# checks it says nothing.
+old_solver_build() {
+  swift build --package-path native --build-tests --scratch-path native/.build/old-solver \
+    -Xswiftc -Xfrontend -Xswiftc -enable-constraint-solver-performance-hacks \
+    -Xswiftc -Xfrontend -Xswiftc -solver-disable-prepared-overloads
+}
+
 # Least-covered files first: a branch nobody reaches is the signal worth reading,
 # and a total percentage hides it.
 native_coverage_report() {
@@ -388,6 +400,7 @@ if ((RUN_swift)); then
   else
     SKIPPED+=("native coverage")
   fi
+  part_step swift "swift build --package-path native (Swift 6.1's type solver)" old_solver_build
 elif ((RUN_app)); then
   # test_integration runs the helper this builds; `swift test` built it before.
   part_step app "swift build --package-path native" swift build --package-path native

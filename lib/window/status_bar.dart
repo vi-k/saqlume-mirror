@@ -38,7 +38,7 @@ import '../panel/blocks/agents_block.dart'
         markWaitingSeen;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart' show quietIn;
-import '../shared/charts/machine_lanes.dart' show thermalFairColour;
+import '../shared/charts/machine_lanes.dart' show thermalFairWords;
 import '../shared/charts/metric_chart.dart';
 import '../shared/sign_beside.dart';
 import '../shared/whole_items_row.dart';
@@ -747,9 +747,19 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
         onPress: (_) => _openBlock(CompactBlockKind.alerts),
       );
     }
-    final colour = machine == SectionHue.grey
-        ? statusBarQuiet(theme)
-        : sectionHueColour(machine, theme.brightness);
+    // The light bar is darker than a block, and the blocks' shades stand 3.8
+    // from it: there the sign wears the deeper ones of its neighbours in the
+    // bar, of the same hues (task 506).
+    final colour = switch ((machine, theme.brightness)) {
+      (SectionHue.grey, _) => statusBarQuiet(theme),
+      (SectionHue.red, Brightness.light) => MetricChart.hotWords(
+        Brightness.light,
+      ),
+      (SectionHue.orange, Brightness.light) => MetricChart.warmWords(
+        Brightness.light,
+      ),
+      (final hue, final ground) => sectionHueColour(hue, ground),
+    };
     return _reading(
       'status-bar-incidents',
       tip: words.statusBarIncidentsOpen('$count'),
@@ -837,11 +847,15 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
     final (sign, colour, tip) = !connected && !silent
         ? (
             AgentSign.plugCrossed,
-            MetricChart.hotColour,
+            MetricChart.hotWords(theme.brightness),
             words.statusBarHelperGone,
           )
         : silent
-        ? (AgentSign.plug, MetricChart.warmColour, words.statusBarHelperSilent)
+        ? (
+            AgentSign.plug,
+            MetricChart.warmWords(theme.brightness),
+            words.statusBarHelperSilent,
+          )
         : (AgentSign.plug, statusBarQuiet(theme), words.statusBarHelperLinked);
     return _reading(
       'status-bar-helper',
@@ -880,6 +894,7 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
     final colour = MetricChart.pressureColour(
       host.memoryPressure,
       calm: statusBarQuiet(theme),
+      ground: theme.brightness,
     );
     final total = host.memoryTotalBytes;
     return _reading(
@@ -996,7 +1011,12 @@ Color statusBarQuiet(ThemeData theme) =>
 /// bar's quiet grey where the chart is green: «процент нагрузки делай цветом
 /// как на графике. только вместо зеленого серый» (the owner, 2026-11-11).
 Color loadColour(ThemeData theme, double percent, LoadBands bands) =>
-    MetricChart.loadColour(percent, bands, calm: statusBarQuiet(theme));
+    MetricChart.loadColour(
+      percent,
+      bands,
+      calm: statusBarQuiet(theme),
+      ground: theme.brightness,
+    );
 
 /// The colour of the machine's heat at [level]: the colours its lane on the
 /// chart of states wears ([MachineLane.thermal]), calm to hot, but the bar's
@@ -1004,7 +1024,7 @@ Color loadColour(ThemeData theme, double percent, LoadBands bands) =>
 /// 2026-11-11).
 Color heatColour(ThemeData theme, ThermalLevel level) => switch (level) {
   ThermalLevel.unknown || ThermalLevel.nominal => statusBarQuiet(theme),
-  ThermalLevel.fair => thermalFairColour,
-  ThermalLevel.serious => MetricChart.warmColour,
-  ThermalLevel.critical => MetricChart.hotColour,
+  ThermalLevel.fair => thermalFairWords(theme.brightness),
+  ThermalLevel.serious => MetricChart.warmWords(theme.brightness),
+  ThermalLevel.critical => MetricChart.hotWords(theme.brightness),
 };

@@ -238,6 +238,21 @@ class MetricChart extends StatelessWidget {
   /// it as no colour at all.
   static const Color hotColour = Color(0xFFE5342B);
 
+  /// [warmColour] for a word, a number or a small sign on a [ground] of the
+  /// theme. The line's own orange stands 1.7 from the light status bar and
+  /// 1.8 from a block of the light panel: there a deeper one, 3.4 and 3.8.
+  /// Small text wants 4.5; the owner chose the livelier pair of the two shown
+  /// knowing it (2026-12-26). The lines and their fills keep [warmColour]
+  /// (task 506).
+  static Color warmWords(Brightness ground) =>
+      ground == Brightness.dark ? warmColour : const Color(0xFFB85800);
+
+  /// [hotColour] for a word, a number or a small sign on a [ground] of the
+  /// theme: 3.1 from the light status bar, so there the red of the blocks'
+  /// palette, 3.7, of the owner's pair too (task 506).
+  static Color hotWords(Brightness ground) =>
+      ground == Brightness.dark ? hotColour : const Color(0xFFD0271E);
+
   /// Where the drawing begins: the oldest bucket the helper sent. The ribbon
   /// under the chart is laid out against the same two moments, so they are
   /// stated once.
@@ -665,7 +680,14 @@ class MetricChart extends StatelessWidget {
     double value,
     LoadBands bands, {
     required Color calm,
-  }) => _banded(value, bands, calm: calm);
+    required Brightness ground,
+  }) => _banded(
+    value,
+    bands,
+    calm: calm,
+    warm: warmWords(ground),
+    hot: hotWords(ground),
+  );
 
   /// The colour of a budget used [percent] — a Claude limit, a session's
   /// context: [calm] under 75, from 75 the processor's orange and from 90
@@ -674,11 +696,14 @@ class MetricChart extends StatelessWidget {
   ///
   /// [percent] is the whole number shown, rounded once by the caller: 74.6
   /// is said `75%`, and a `75%` in grey would contradict itself.
-  static Color usedColour(double percent, {required Color calm}) =>
-      percent >= 90
-      ? hotColour
+  static Color usedColour(
+    double percent, {
+    required Color calm,
+    required Brightness ground,
+  }) => percent >= 90
+      ? hotWords(ground)
       : percent >= 75
-      ? warmColour
+      ? warmWords(ground)
       : calm;
 
   /// The colour of the kernel's memory pressure [level], as the memory
@@ -687,7 +712,13 @@ class MetricChart extends StatelessWidget {
   static Color pressureColour(
     MemoryPressureLevel? level, {
     required Color calm,
-  }) => _pressed(level, calm: calm);
+    required Brightness ground,
+  }) => _pressed(
+    level,
+    calm: calm,
+    warm: warmWords(ground),
+    hot: hotWords(ground),
+  );
 
   /// The colour of the kernel's memory pressure [level]: calm unless it says
   /// warning or critical.
@@ -707,19 +738,23 @@ class MetricChart extends StatelessWidget {
   /// [pressure] in the last bucket, the processor's by its average there
   /// against [bands], and [calm] for a chart coloured by neither or with
   /// nothing measured. What the panel writes a chart's value in, so the number
-  /// beside the name reads as the line's own.
+  /// beside the name reads as the line's own; on a light [ground] in the words'
+  /// deeper shades ([warmWords], [hotWords]).
   static Color endColour({
     required HostSeries series,
     required Color calm,
+    required Brightness ground,
     LoadBands? bands,
     MemoryPressureLevel? Function(HostSeriesBucket bucket)? pressure,
   }) {
     final last = series.buckets.lastOrNull;
     if (last == null) return calm;
     if (pressure != null) {
-      return _pressed(pressure(last), calm: calm);
+      return pressureColour(pressure(last), calm: calm, ground: ground);
     }
-    if (bands != null) return _banded(cpuAverage(last), bands, calm: calm);
+    if (bands != null) {
+      return loadColour(cpuAverage(last), bands, calm: calm, ground: ground);
+    }
     return calm;
   }
 

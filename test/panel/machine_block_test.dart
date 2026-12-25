@@ -445,14 +445,14 @@ void main() {
         [bucketAt(0, hasNameService: true), bucketAt(1, hasNameService: false)],
         'Network',
         'unavailable',
-        MetricChart.hotColour,
+        MetricChart.hotWords(Brightness.light),
       ),
       (
         MachineChartKind.thermal,
         [bucketAt(0), bucketAt(1, thermal: ThermalLevel.serious)],
         'Heat',
         'serious',
-        MetricChart.warmColour,
+        MetricChart.warmWords(Brightness.light),
       ),
       (
         MachineChartKind.swap,

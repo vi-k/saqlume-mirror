@@ -512,21 +512,24 @@ CI не запускается на push. Полный набор на чужо�
 `docs/records/2026-10-24-nightly-ci-on-swift-6-1-report.md`.
 
 Отказы решателя типов Swift 6.1 ловятся и на машине: Swift 6.3 со старыми
-эвристиками решателя падает по меньшей мере на трёх выражениях, которые красили
-ночной CI, — склейке шести массивов («the compiler is unable to type-check this
-expression in reasonable time»), `String + String + Substring` и сложении
-срезов `a.prefix(n) + b.prefix(n) + c`. Что 6.1 согласен с ними во всём,
-не доказано. Каталог сборки свой, чтобы не пересобирать обычную:
+эвристиками решателя падает на всех выражениях, которые красили ночной CI, —
+склейке шести массивов («the compiler is unable to type-check this expression
+in reasonable time»), `String + String + Substring`, сложении срезов
+`a.prefix(n) + b.prefix(n) + c` и на двух декабрьских, `LoadDeskReading.payload`
+и `TrackerRefusal.routeFailureMessage`. Поэтому `scripts/check.sh` собирает
+пакет с тестами второй раз, шагом «Swift 6.1's type solver» (задача 512);
+каталог сборки свой, чтобы не пересобирать обычную:
 
 ```sh
 swift build --package-path native --build-tests \
-  --scratch-path <каталог> \
+  --scratch-path native/.build/old-solver \
   -Xswiftc -Xfrontend -Xswiftc -enable-constraint-solver-performance-hacks \
   -Xswiftc -Xfrontend -Xswiftc -solver-disable-prepared-overloads
 ```
 
-Отказ Sendable у замыкания по умолчанию так не ловится: это проверка изоляции,
-а не решатель. Разбор —
+Зелёный шаг не значит зелёный GitHub. Отказ Sendable у замыкания по умолчанию
+так не ловится: это проверка изоляции, а не решатель. И что 6.1 согласен
+со старыми эвристиками во всём, не доказано. Разбор —
 `docs/records/2026-12-02-ci-swift-6-1-type-check-report.md`.
 
 ## Форк xterm2

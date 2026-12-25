@@ -1,12 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/app/localized_app.dart';
 import 'package:saqlume/core/model/host_sample.dart';
 import 'package:saqlume/core/model/host_series.dart';
 import 'package:saqlume/core/model/rule_catalogue.dart';
 import 'package:saqlume/shared/charts/chart_time_axis.dart';
 import 'package:saqlume/shared/charts/incident_ribbon.dart';
+import 'package:saqlume/shared/charts/machine_lanes.dart';
 import 'package:saqlume/shared/charts/metric_chart.dart';
+
+import '../support/contrast.dart';
 
 void main() {
   HostSeriesBucket bucketAt(String start, double average) => HostSeriesBucket(
@@ -120,6 +124,26 @@ void main() {
   /// buckets that do not touch is time nobody measured — the Mac was asleep, or
   /// the helper was not running. Drawn edge to edge, it claimed the machine had
   /// been watched all night; the owner said so on 2026-09-08.
+  /// A word in a chart's line colour stood 1.4 to 3.1 from the light grounds
+  /// (task 506). The owner took the livelier orange and red, short of the 4.5
+  /// small text wants, so they are held to what was measured for him; the
+  /// dark theme takes the line's own.
+  test('the words of a level are read on every light ground', () {
+    final scheme = saqlumeTheme.colorScheme;
+    for (final (line, bar) in [
+      (thermalFairColour, 4.9),
+      (MetricChart.warmColour, 3.35),
+      (MetricChart.hotColour, 3.7),
+    ]) {
+      final words = laneWords(line, Brightness.light);
+      expect(contrast(words, scheme.surfaceDim), greaterThanOrEqualTo(bar));
+      for (final ground in [scheme.surfaceContainerLow, scheme.surface]) {
+        expect(contrast(words, ground), greaterThanOrEqualTo(bar + 0.8));
+      }
+      expect(laneWords(line, Brightness.dark), line);
+    }
+  });
+
   group('the stretches a series actually measured', () {
     final start = DateTime.utc(2026, 8, 24, 9);
     final end = DateTime.utc(2026, 8, 24, 10);

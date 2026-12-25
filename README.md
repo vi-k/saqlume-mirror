@@ -1263,7 +1263,8 @@ goals, the steps and your prompts: a click on a mark brings that place into
 sight. ⌘F finds words in it, in the console too, showing the Conversation with
 all its entries; it finds in a markdown file opened in a tab as well: every
 match is marked, Return and ⌘G go to the next one, Shift-Return and ⇧⌘G to the
-one before, and Esc closes the search with the match selected. In the
+one before, and Esc closes the search with the match selected. ⌘G and ⇧⌘G go on
+in the open Conversation from the console too, which keeps the keys. In the
 Conversation and in a task the search goes from the bottom up: the first match
 is the lowest one, and the next is above it. Conversations are kept on disk
 ([Privacy](#privacy)).
@@ -2346,8 +2347,10 @@ place in its code where it happened to a log on this Mac:
 
 The log keeps the last week of launches, 50 MB at most. Each line is an error
 with its stack trace, or a moment that places it: the app starting, the helper
-connecting or going away. It holds no prompts, responses or terminal output,
-and your home folder is written as `~`.
+connecting or going away. An error of macOS, such as a helper that would not
+register, has the system's error number instead of a stack trace. The log holds
+no prompts, responses or terminal output, and your home folder is written as
+`~`.
 
 To send it, choose **Help → Save Log…**. saqlume saves every launch it kept
 into one file, `saqlume-log-<date>.jsonl.gz`, and shows it in the Finder. The

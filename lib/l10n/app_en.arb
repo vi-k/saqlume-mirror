@@ -1826,6 +1826,7 @@
   "settingsHookReasonEventsMissing": "some events are missing",
   "settingsHookReasonGuardMissing": "the phone guard is missing",
   "settingsHookReasonHooksDisabledInConfig": "hooks are switched off in config.toml",
+  "settingsHookReasonTrackerGuardMissing": "your words to a session wait for its next command",
   "settingsHookReasonStopGuardMissing": "the summary check at the end of a turn is missing",
   "settingsHookReasonQuestionGuardMissing": "questions are not answered in the conversation",
   "settingsHookReasonStatusLineMissing": "limits are not read from the status line",
@@ -4724,6 +4725,20 @@
     "description": "Linux: machineRowSwapExplanation with «the system» for «macOS» (task 421)."
   },
   "chartHoverNoData": "No data",
+  "chartValueTip": "Average over the chart's current interval, up to {interval}.\nThe last reading is on the Overview tile.",
+  "@chartValueTip": {
+    "description": "Over the number right of a chart's name in the panel, the processor's or the memory's: why it differs from the Overview tile's (task 515).",
+    "placeholders": {
+      "interval": {
+        "type": "String",
+        "description": "The width of the interval, as «1 min»."
+      }
+    }
+  },
+  "tileReadingTip": "The last reading.\nThe panel's chart shows an average.",
+  "@tileReadingTip": {
+    "description": "Over the number of the Overview's Processor and Memory tiles (task 515)."
+  },
   "chartHoverAverage": "Average: {value}",
   "chartHoverPeak": "Peak: {value}",
   "chartHoverCompressed": "Compressed: {value}",

@@ -685,7 +685,9 @@ enum HeavyRunParser {
             if braced {
                 guard let close = closing(rest[end...], opened: "{"),
                       let inside = emptied(rest[end..<close], filled: filled) else { return nil }
-                read += rest[..<end] + inside + "}"
+                read += rest[..<end]
+                read += inside
+                read += "}"
                 end = rest.index(after: close)
             } else {
                 read += rest[..<end]

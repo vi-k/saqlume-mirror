@@ -233,6 +233,29 @@ void main() {
     );
   });
 
+  // Task 513: its tooltip says what the next press does, and nothing said
+  // whether it is on.
+  blockTest('the toggle tells VoiceOver whether it is on', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await shown(tester, [task(2, 'Working', status: 'working')]);
+    Matcher says({required bool on}) => isSemantics(
+      label: words.trackerWorkingShowWaiting,
+      tooltip: '',
+      // A button that is on is read by macOS as a button alone.
+      isButton: false,
+      hasTapAction: true,
+      hasToggledState: true,
+      isToggled: on,
+    );
+    final toggle = find.semantics.byLabel(words.trackerWorkingShowWaiting);
+    expect(toggle.evaluate().single, says(on: false));
+    tester.semantics.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(window.layout.trackerWaitingOnly, isTrue);
+    expect(toggle.evaluate().single, says(on: true));
+    semantics.dispose();
+  });
+
   blockTest('the head says no waiting while none waits', (tester) async {
     await shown(tester, [task(2, 'Working', status: 'working')]);
     expect(head(tester).title, words.trackerWorkingBlock(1));
@@ -581,6 +604,30 @@ void main() {
       await press(tester, 'tracker-row-order@working');
       await press(tester, 'tracker-row-order-number');
       expect(rows(tester, all), [2, 3, 4, 5]);
+    });
+
+    blockTest('the order in use is told to VoiceOver', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await shown(tester, posts(), workflow: workflow(one: true));
+      window.setTrackerRowOrder('$project@working', 'day');
+      await tester.pumpAndSettle();
+      await press(tester, 'tracker-row-order@working');
+      for (final (item, on) in [
+        ('tracker-row-order-number', false),
+        ('tracker-row-order-day-day', true),
+      ]) {
+        expect(
+          tester.getSemantics(key(item)),
+          isSemantics(
+            hasCheckedState: true,
+            isChecked: on,
+            isInMutuallyExclusiveGroup: true,
+            hasTapAction: true,
+          ),
+          reason: item,
+        );
+      }
+      semantics.dispose();
     });
 
     blockTest('the funnel hides by the days alone, says how many, and its '

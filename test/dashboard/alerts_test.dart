@@ -6,6 +6,8 @@ import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/blocks/agent_marks.dart';
+import 'package:saqlume/shared/charts/metric_chart.dart';
 
 import '../support/centre_app.dart';
 import '../support/fake_helper.dart';
@@ -730,6 +732,34 @@ void main() {
     // time is all there is, and it is shown. Twice over, because the recovered
     // card behind the dialog shows its opening evidence too.
     expect(find.textContaining('Memory pressure is critical.'), findsWidgets);
+  });
+
+  // The sign of a critical one was another red than the status bar's
+  // (the review of task 506).
+  testWidgets("a critical alert's sign is the red of the status bar", (
+    tester,
+  ) async {
+    await openAlerts(
+      tester,
+      incident: incidentJson(
+        ruleId: 'memory_pressure',
+        severity: 'critical',
+        message: 'Memory pressure is critical.',
+      ),
+    );
+
+    final sign = find.byWidgetPredicate(
+      (widget) =>
+          widget is AgentMark &&
+          widget.sign == AgentSign.error &&
+          widget.size == 24,
+    );
+    final theme = Theme.of(tester.element(sign));
+    expect(theme.brightness, Brightness.light);
+    expect(
+      tester.widget<AgentMark>(sign).color,
+      MetricChart.hotWords(Brightness.light),
+    );
   });
 
   testWidgets('an alert can be selected', (tester) async {

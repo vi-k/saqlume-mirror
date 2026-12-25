@@ -57,7 +57,7 @@ import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/compact_panel.dart';
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/shared/charts/machine_lanes.dart'
-    show thermalFairColour;
+    show thermalFairWords;
 import 'package:saqlume/shared/charts/metric_chart.dart';
 import 'package:saqlume/shared/whole_items_row.dart';
 import 'package:saqlume/todo/todo_book.dart';
@@ -2954,7 +2954,7 @@ void main() {
       find.descendant(of: heat, matching: find.byType(HeatSign)),
     );
     expect(thermometer.level, ThermalLevel.serious);
-    expect(thermometer.fill, MetricChart.warmColour);
+    expect(thermometer.fill, MetricChart.warmWords(Brightness.light));
     expect(tester.getRect(heat).right, lessThanOrEqualTo(drawn.right));
     // A dot between the load and the heat, as between each two: «между cpu
     // и термометром нужна средняя точка» (the owner, 2026-11-11).
@@ -2994,7 +2994,10 @@ void main() {
       matching: find.text('80%'),
     );
     // Between the rule's «stays open» and «opens», the fallback 75 and 85.
-    expect(tester.widget<Text>(load).style?.color, MetricChart.warmColour);
+    expect(
+      tester.widget<Text>(load).style?.color,
+      MetricChart.warmWords(Brightness.light),
+    );
     // Its chip as well: «в статусбаре пусть значки памяти и cpu тоже меняют
     // цвет» (the owner's TODO.md, 2026-11-16).
     expect(
@@ -3006,7 +3009,7 @@ void main() {
             ),
           )
           .color,
-      MetricChart.warmColour,
+      MetricChart.warmWords(Brightness.light),
     );
     expect(
       tester
@@ -3017,7 +3020,7 @@ void main() {
             ),
           )
           .fill,
-      thermalFairColour,
+      thermalFairWords(Brightness.light),
     );
 
     final sides = Theme.of(tester.element(load));
@@ -3025,11 +3028,20 @@ void main() {
     const bands = LoadBands.fallback;
     expect(loadColour(sides, 40, bands), quiet);
     expect(loadColour(sides, 75, bands), quiet);
-    expect(loadColour(sides, 92, bands), MetricChart.hotColour);
+    expect(
+      loadColour(sides, 92, bands),
+      MetricChart.hotWords(Brightness.light),
+    );
     expect(heatColour(sides, ThermalLevel.nominal), quiet);
     expect(heatColour(sides, ThermalLevel.unknown), quiet);
-    expect(heatColour(sides, ThermalLevel.serious), MetricChart.warmColour);
-    expect(heatColour(sides, ThermalLevel.critical), MetricChart.hotColour);
+    expect(
+      heatColour(sides, ThermalLevel.serious),
+      MetricChart.warmWords(Brightness.light),
+    );
+    expect(
+      heatColour(sides, ThermalLevel.critical),
+      MetricChart.hotWords(Brightness.light),
+    );
   });
 
   /// «настройки сделай сразу в контекстном меню (только показать/убрать).
@@ -3169,14 +3181,11 @@ void main() {
     Text textIn(String key, String text) => tester.widget<Text>(
       find.descendant(of: find.byKey(ValueKey(key)), matching: find.text(text)),
     );
-    final brightness = Theme.of(
-      tester.element(find.byKey(const ValueKey('status-bar-incidents'))),
-    ).brightness;
     // Two open, one critical: the count in the worst one's colour, the red
-    // a block wearing the machine's colour wears (task 85).
+    // the machine's own words are in on a light ground (task 506).
     expect(
       textIn('status-bar-incidents', '2').style?.color,
-      sectionHueColour(SectionHue.red, brightness),
+      MetricChart.hotWords(Brightness.light),
     );
     expect(
       tester
@@ -3193,7 +3202,7 @@ void main() {
     // the memory chart draws it.
     expect(
       textIn('status-bar-memory', '75%').style?.color,
-      MetricChart.warmColour,
+      MetricChart.warmWords(Brightness.light),
     );
     // Its stick in that colour too: «в статусбаре пусть значки памяти
     // и cpu тоже меняют цвет» (the owner's TODO.md, 2026-11-16).
@@ -3204,7 +3213,10 @@ void main() {
       ),
     );
     expect(stick, findsOneWidget);
-    expect(tester.widget<AgentMark>(stick).color, MetricChart.warmColour);
+    expect(
+      tester.widget<AgentMark>(stick).color,
+      MetricChart.warmWords(Brightness.light),
+    );
     // The helper answers: its plug, not crossed.
     expect(
       tester

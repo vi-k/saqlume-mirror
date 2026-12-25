@@ -81,6 +81,11 @@ enum HookRepairReason {
   /// not: a session whose summary failed ends its turn without trying again.
   stopGuardMissing,
 
+  /// The event handlers stand and the guard before a session's calls of the
+  /// tracker does not, as an older build left them: the owner's words that
+  /// did not reach the console wait for the session's next command.
+  trackerGuardMissing,
+
   /// A word from a later helper. Never sent, only read.
   unknown;
 

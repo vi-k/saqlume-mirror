@@ -115,7 +115,7 @@ final class ErrorLog {
   static const longest = 4000;
 
   /// The channel the host asks over to save the journal where the user
-  /// chose, from «Help → Save Log…».
+  /// chose, from «Help → Save Log…», and tells its own errors on.
   static const channel = MethodChannel('saqlume/log');
 
   final FileLogStorage _storage;
@@ -193,10 +193,30 @@ final class ErrorLog {
   StreamSubscription<String> followPages(Stream<String> notes) =>
       notes.listen((note) => log.w('html pages', data: {'event': note}));
 
+  /// An error of the Mac's side of the window as it hands it over
+  /// (`HostErrors`, task 511): [line] has its message, `at`, `category` and
+  /// what else it names, all words. The moment is said in the line, for the
+  /// host keeps an error until the journal is there to take it.
+  bool _recordHostError(Object? line) {
+    if (line is! Map || line['message'] is! String) return false;
+    _host.e(
+      line['message'] as String,
+      data: {
+        for (final MapEntry(:key, :value) in line.entries)
+          if (key != 'message') '$key': value,
+      },
+    );
+    return true;
+  }
+
+  late final Logger _host = log.createChild(name: 'host');
+
   /// Answers the host's «save the journal to this path»: everything written
-  /// so far, every kept session in one gzipped JSON Lines file.
+  /// so far, every kept session in one gzipped JSON Lines file. And takes the
+  /// host's own errors, answering true for one written.
   void serve() {
     channel.setMethodCallHandler((call) async {
+      if (call.method == 'hostError') return _recordHostError(call.arguments);
       if (call.method != 'saveLog') {
         throw MissingPluginException('saqlume/log has no ${call.method}');
       }

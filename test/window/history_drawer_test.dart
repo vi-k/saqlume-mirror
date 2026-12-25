@@ -48,6 +48,7 @@ import 'package:saqlume/tracker/tracker_model.dart'
 import 'package:saqlume/tracker/tracker_offers.dart' show TrackerOffer;
 import 'package:saqlume/tracker/tracker_questions.dart' show TrackerQuestion;
 import 'package:saqlume/tracker/tracker_session_offers.dart';
+import 'package:saqlume/window/edit_menu.dart';
 import 'package:saqlume/window/history_drawer.dart';
 import 'package:saqlume/window/window_layout.dart';
 
@@ -1421,6 +1422,98 @@ void main() {
       await tester.pump();
       expect(finds(), isFalse);
       expect(keyed(tester), isTrue);
+    });
+
+    // Task 514: ⌘G did nothing with the keys in the console.
+    testWidgets('«Find Next» in the console goes on in the Conversation over '
+        'it, the keys staying', (tester) async {
+      final keys = FocusNode(debugLabel: 'console');
+      addTearDown(keys.dispose);
+      final bar = find.byType(MdFindBar);
+      final field = find.byKey(const ValueKey('markdown-find-field'));
+      String count() => tester
+          .widget<Text>(find.byKey(const ValueKey('markdown-find-count')))
+          .data!;
+      Future<bool> menu(String action) async {
+        final answered = editFromMenu(action);
+        await tester.pump();
+        await tester.pump();
+        return answered;
+      }
+
+      Future<void> toConsole() async {
+        keys.requestFocus();
+        await tester.pump();
+      }
+
+      await show(
+        tester,
+        place: const HistoryDrawerPlace(full: true),
+        consoleKeys: keys,
+        page: [
+          for (var n = 0; n < 3; n++)
+            ConversationEntry(
+              kind: ConversationEntryKind.answer,
+              text: 'ответ $n',
+              at: DateTime.utc(2026, 11, 12, 10, n),
+            ),
+        ],
+      );
+      await tester.pump();
+      await toConsole();
+      expect(await menu('findNext'), isFalse, reason: 'nothing looked for');
+      expect(bar, findsNothing);
+
+      expect(await menu('find'), isTrue);
+      await tester.enterText(field, 'ответ');
+      await tester.pump();
+      await tester.pump();
+      expect(count(), '1 из 3');
+      await toConsole();
+      expect(await menu('findNext'), isTrue);
+      expect(count(), '2 из 3');
+      expect(await menu('findNext'), isTrue);
+      expect(count(), '3 из 3');
+      expect(await menu('findPrevious'), isTrue);
+      expect(count(), '2 из 3');
+      expect(keys.hasPrimaryFocus, isTrue);
+
+      // Closed by Escape, it is opened again on its words, as from a file.
+      await menu('find');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(bar, findsNothing);
+      await toConsole();
+      expect(await menu('findNext'), isTrue);
+      expect(bar, findsOneWidget);
+      expect(keys.hasPrimaryFocus, isTrue);
+      expect(count(), '3 из 3');
+      expect(await menu('findPrevious'), isTrue);
+      expect(count(), '2 из 3');
+
+      // And by «Find Previous» it is opened at the one before.
+      await menu('find');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await toConsole();
+      expect(await menu('findPrevious'), isTrue);
+      expect(bar, findsOneWidget);
+      expect(count(), '1 из 3');
+
+      // Words found nowhere have no next one.
+      await tester.enterText(field, 'нигде');
+      await tester.pump();
+      await tester.pump();
+      await toConsole();
+      expect(await menu('findNext'), isFalse);
+
+      // The Conversation put away finds nothing.
+      await tester.tap(find.byKey(const Key('stand-console-tab')));
+      await tester.pump();
+      await tester.pump();
+      await toConsole();
+      expect(await menu('findNext'), isFalse);
+      expect(bar, findsNothing);
     });
 
     // The page takes no keys, its prompt holds them: Escape went to the

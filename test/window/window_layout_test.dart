@@ -4721,6 +4721,55 @@ void main() {
         );
       });
 
+      // Task 507: left of the first tab of the owner's own stand those held,
+      // and past them the console.
+      test('closing the first tab after the held ones shows the console', () {
+        final held = WindowLayout.initial
+            .withFileOpened(job, a)
+            .withFileOpened(job, b)
+            .withTasksHeld({
+              job: [t13, t9],
+            });
+        final closed = held.withFileShown(job, a).withFileClosed(job, a);
+        expect(closed.fileTabs[job]!.files, [t13, t9, b]);
+        expect(closed.fileTabs[job]!.shown, isNull);
+        // The only one of his own goes the same way.
+        expect(
+          closed
+              .withFileShown(job, b)
+              .withFileClosed(job, b)
+              .fileTabs[job]!
+              .shown,
+          isNull,
+        );
+        // The next ones show the tab on their left, and one held as before.
+        expect(
+          held
+              .withFileShown(job, b)
+              .withFileClosed(job, b)
+              .fileTabs[job]!
+              .shown,
+          a,
+        );
+        expect(
+          held
+              .withFileShown(job, t9)
+              .withFileClosed(job, t9)
+              .fileTabs[job]!
+              .shown,
+          t13,
+        );
+        // Closed while another is shown, it changes nothing in sight.
+        expect(
+          held
+              .withFileShown(job, t9)
+              .withFileClosed(job, a)
+              .fileTabs[job]!
+              .shown,
+          t9,
+        );
+      });
+
       // Task 238, requirement 8: «Пока сессия держит пункт, закрытая
       // вкладка сама не возвращается».
       group('closed while held', () {

@@ -31,6 +31,7 @@ import '../core/model/conversation.dart';
 import '../core/model/pending_picker.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
+import '../markdown/md_find_bar.dart' show MenuFindStepIntent;
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import '../panel/block_menu.dart' show panelMenuDivider;
 import 'window_layout.dart' show HistoryDrawerPlace;
@@ -466,10 +467,12 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
       // Always there, its map empty with no session: the console keeps its
       // place in the tree.
       actions: {
-        if (session != null)
+        if (session != null) ...{
           FindInHistoryIntent: CallbackAction<FindInHistoryIntent>(
             onInvoke: (_) => _find(),
           ),
+          MenuFindStepIntent: _FindStep(_chosen),
+        },
       },
       child: Focus(
         focusNode: _childArea,
@@ -1014,3 +1017,20 @@ String _filterLabel(AppLocalizations words, HistoryFilter filter) =>
       HistoryFilter.tasks => words.historyFilterTasks,
       HistoryFilter.prompts => words.historyFilterPrompts,
     };
+
+/// «Find Next» and «Find Previous» with the keys in the console or in the
+/// prompt: the next match in the page over them, the keys left where they
+/// are. With its tab not shown, or nothing looked for in it, nothing (task
+/// 514).
+final class _FindStep extends Action<MenuFindStepIntent> {
+  _FindStep(this.page);
+
+  final MdGridChosen page;
+
+  @override
+  bool isEnabled(MenuFindStepIntent intent) => page.finds;
+
+  @override
+  void invoke(MenuFindStepIntent intent) =>
+      page.findStep(forward: intent.forward);
+}

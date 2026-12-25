@@ -42,7 +42,9 @@
 		E1A0C0DE5A1E4F11B0E1A003 /* EmulatorsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A0C0DE5A1E4F11B0E1A004 /* EmulatorsTests.swift */; };
 		20A61113F23FDA130A5C6259 /* NativeControlChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16A7D2276EEA8BA59C8685C /* NativeControlChannel.swift */; };
 		4637EA3D73C3CF8D958C3F6D /* HelperSocketTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B6694ED4BF388CFEC67A7DD /* HelperSocketTests.swift */; };
+		4511EA3D73C3CF8D958C3F51 /* HostErrorsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B5114ED4BF388CFEC67A511 /* HostErrorsTests.swift */; };
 		A667A07468798FD0175760B3 /* HelperSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = C46370BE4E08B0EF26A16AC1 /* HelperSocket.swift */; };
+		A511A07468798FD017576051 /* HostErrors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C51170BE4E08B0EF26A16A51 /* HostErrors.swift */; };
 		5A1E0C0D2B7F4E19A3C6D801 /* SingleInstance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1E0C0D2B7F4E19A3C6D802 /* SingleInstance.swift */; };
 		7C0A5E9D2B4F4E19A3C6D801 /* ConsentPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A5E9D2B4F4E19A3C6D802 /* ConsentPanel.swift */; };
 		7C0A5E9D2B4F4E19A3C6D803 /* ConsentPanelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A5E9D2B4F4E19A3C6D804 /* ConsentPanelTests.swift */; };
@@ -120,7 +122,9 @@
 		E1A0C0DE5A1E4F11B0E1A004 /* EmulatorsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmulatorsTests.swift; sourceTree = "<group>"; };
 		D16A7D2276EEA8BA59C8685C /* NativeControlChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeControlChannel.swift; sourceTree = "<group>"; };
 		6B6694ED4BF388CFEC67A7DD /* HelperSocketTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperSocketTests.swift; sourceTree = "<group>"; };
+		6B5114ED4BF388CFEC67A511 /* HostErrorsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostErrorsTests.swift; sourceTree = "<group>"; };
 		C46370BE4E08B0EF26A16AC1 /* HelperSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperSocket.swift; sourceTree = "<group>"; };
+		C51170BE4E08B0EF26A16A51 /* HostErrors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostErrors.swift; sourceTree = "<group>"; };
 		5A1E0C0D2B7F4E19A3C6D802 /* SingleInstance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SingleInstance.swift; sourceTree = "<group>"; };
 		7C0A5E9D2B4F4E19A3C6D802 /* ConsentPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsentPanel.swift; sourceTree = "<group>"; };
 		7C0A5E9D2B4F4E19A3C6D804 /* ConsentPanelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsentPanelTests.swift; sourceTree = "<group>"; };
@@ -158,6 +162,7 @@
 			children = (
 				331C80D7294CF71000263BE5 /* RunnerTests.swift */,
 				6B6694ED4BF388CFEC67A7DD /* HelperSocketTests.swift */,
+				6B5114ED4BF388CFEC67A511 /* HostErrorsTests.swift */,
 				5A1E0C0D2B7F4E19A3C6D804 /* SingleInstanceTests.swift */,
 				7C0A5E9D2B4F4E19A3C6D804 /* ConsentPanelTests.swift */,
 				7C0A5E9D2B4F4E19A3C6D814 /* ScreenCaptureTests.swift */,
@@ -232,6 +237,7 @@
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				C46370BE4E08B0EF26A16AC1 /* HelperSocket.swift */,
+				C51170BE4E08B0EF26A16A51 /* HostErrors.swift */,
 				5A1E0C0D2B7F4E19A3C6D802 /* SingleInstance.swift */,
 				7C0A5E9D2B4F4E19A3C6D802 /* ConsentPanel.swift */,
 				7C0A5E9D2B4F4E19A3C6D812 /* ScreenCapture.swift */,
@@ -448,6 +454,7 @@
 			files = (
 				331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */,
 				4637EA3D73C3CF8D958C3F6D /* HelperSocketTests.swift in Sources */,
+				4511EA3D73C3CF8D958C3F51 /* HostErrorsTests.swift in Sources */,
 				5A1E0C0D2B7F4E19A3C6D803 /* SingleInstanceTests.swift in Sources */,
 				7C0A5E9D2B4F4E19A3C6D803 /* ConsentPanelTests.swift in Sources */,
 				7C0A5E9D2B4F4E19A3C6D813 /* ScreenCaptureTests.swift in Sources */,
@@ -467,6 +474,7 @@
 			files = (
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				A667A07468798FD0175760B3 /* HelperSocket.swift in Sources */,
+				A511A07468798FD017576051 /* HostErrors.swift in Sources */,
 				5A1E0C0D2B7F4E19A3C6D801 /* SingleInstance.swift in Sources */,
 				7C0A5E9D2B4F4E19A3C6D801 /* ConsentPanel.swift in Sources */,
 				7C0A5E9D2B4F4E19A3C6D811 /* ScreenCapture.swift in Sources */,

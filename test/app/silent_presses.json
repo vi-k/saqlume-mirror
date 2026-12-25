@@ -288,15 +288,16 @@
     "MenuItemButton.onPressed: () => unawaited( _change( TrackerSetMode( number: item.number, mode: a…",
     "RowAction.sign.onPressed: () => menu.isOpen ? menu.close() : menu.open()",
     "RowAction.sign.onPressed: () { _closeCard?.call(); unawaited(_delete(list, item)); }",
-    "GestureDetector.onTap: () => widget.onOpen(epic.number)",
+    "_RowPress.onTap: () => widget.onOpen(epic.number)",
     "TrackerOffersPill.onPressed: epic.duplicate || epic.headerBroken ? null : () => _openOffers(epic.nu…",
-    "GestureDetector.onTap: () => widget.onOpen(release.number)",
-    "GestureDetector.onTap: () => widget.onOpen(item.number)",
+    "_RowPress.onTap: () => widget.onOpen(release.number)",
+    "_RowPress.onTap: () => widget.onOpen(item.number)",
     "TrackerOffersPill.onPressed: item.duplicate || item.headerBroken ? null : () => _openOffers(item.nu…",
     "_TrackerArchivedRow.onTap: () => widget.onOpen(row.number)",
     "_TrackerArchivedRow.onTap: () => widget.onOpen(row.number)",
     "_TrackerArchivedRow.onTap: () => widget.onOpen(row.number)",
-    "GestureDetector.onTap: widget.onTap"
+    "GestureDetector.onTap: onTap",
+    "_RowPress.onTap: widget.onTap"
   ],
   "lib/tracker/tracker_stage_actions.dart": [
     "TrackerActionWord.onPressed: onPressed",

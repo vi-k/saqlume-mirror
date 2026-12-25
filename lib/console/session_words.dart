@@ -1660,7 +1660,11 @@ extension on _SessionStatus {
               [shown, tokens, ?compacts].join('\n'),
               // The quiet words always carry a colour (see `build`).
               style: quiet.copyWith(
-                color: MetricChart.usedColour(said, calm: quiet.color!),
+                color: MetricChart.usedColour(
+                  said,
+                  calm: quiet.color!,
+                  ground: brightness,
+                ),
               ),
               // «сделай карточку, а не тултип», «и покороче» (the owner,
               // 2026-12-07, task 94): the tokens of the window, and when

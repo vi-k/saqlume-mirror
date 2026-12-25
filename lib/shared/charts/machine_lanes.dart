@@ -13,6 +13,22 @@ import 'state_points.dart';
 
 const Color thermalFairColour = Color(0xFFE8B517);
 
+/// [thermalFairColour] for a word or a small sign on a [ground] of the theme:
+/// the line's yellow stands 1.4 from the light status bar, so there a deep one
+/// of its hue, 4.9 (task 506).
+Color thermalFairWords(Brightness ground) =>
+    ground == Brightness.dark ? thermalFairColour : const Color(0xFF6E5712);
+
+/// The colour to say in words, on a [ground] of the theme, what a lane draws
+/// in [line]: the lanes' yellow, orange and red have deeper shades for words
+/// on a light ground, the rest are said in their own.
+Color laneWords(Color line, Brightness ground) => switch (line) {
+  thermalFairColour => thermalFairWords(ground),
+  MetricChart.warmColour => MetricChart.warmWords(ground),
+  MetricChart.hotColour => MetricChart.hotWords(ground),
+  _ => line,
+};
+
 /// The step of the machine's heat, coolest first; nothing where there was
 /// no reading ([ThermalLevel.unknown], Linux without thermal zones), as the
 /// screen and the network leave a gap where they were not read.

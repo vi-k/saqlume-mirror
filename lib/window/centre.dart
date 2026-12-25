@@ -728,21 +728,28 @@ class _CentrePagesState extends State<CentrePages> {
     }());
   }
 
-  /// Closes the tab [path] of the row [key]. A tracker's tab shown leaves
-  /// shown its neighbour on the left as the bar stands
-  /// ([FileTabsBar.orderOf]: the epics first, whatever order they were
-  /// taken in); with none, the row's Conversation, or on an item's page the
-  /// item itself (task 238, requirement 8: «Показывается соседняя слева, а
-  /// если её нет — Беседа»). A file's goes as the layout has it.
+  /// Closes the tab [path] of the row [key]. Shown, it leaves shown its
+  /// neighbour on the left as the bar stands ([FileTabsBar.orderOf]: the
+  /// epics first, whatever order they were taken in). The first tab after
+  /// the items held, which stand beside the console, leaves the console
+  /// (task 507). With none on its left, a file leaves the console, and a
+  /// tracker's tab the row's Conversation, or on an item's page the item
+  /// itself (task 238, requirement 8: «Показывается соседняя слева, а если
+  /// её нет — Беседа»).
   void _closeTabNow(String key, String path) {
     final before = widget.window.layout.fileTabs[key];
     widget.window.closeFileTab(key, path);
-    if (before == null || before.shown != path || !isTrackerTab(path)) return;
+    if (before == null || before.shown != path) return;
     final order = FileTabsBar.orderOf(before, widget.tracker);
     final at = order.indexOf(path);
-    if (at > 0) {
-      widget.window.showFileTab(key, order[at - 1]);
-    } else if (trackerPageOf(key) == null && _centreRow(key) != null) {
+    final left = at > 0 ? order[at - 1] : null;
+    final held = before.heldOpen;
+    if (left != null) {
+      final first = held.contains(left) && !held.contains(path);
+      widget.window.showFileTab(key, first ? null : left);
+    } else if (isTrackerTab(path) &&
+        trackerPageOf(key) == null &&
+        _centreRow(key) != null) {
       _showConversation(key);
     } else {
       widget.window.showFileTab(key, null);

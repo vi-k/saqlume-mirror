@@ -863,7 +863,8 @@ struct HookConfigurationEditor {
     typealias GuardShape = (event: String, matcher: String?, holds: Double?)
 
     /// The guards this vendor gets, each with its group: the device guard
-    /// before a Bash command, the summary's stop guard at the end of a turn
+    /// before a Bash command, the one that hands a session its notices before
+    /// its calls of the tracker (task 509), the summary's stop guard at the end of a turn
     /// (`SummaryStopGuard`), and for Claude Code the picker guard at the
     /// picker's permission request (`PickerGuard`). All run the same line;
     /// the payload says which of them answers.
@@ -876,6 +877,10 @@ struct HookConfigurationEditor {
             (
                 (ClaudeHookAdapter.guardEvent, ClaudeHookAdapter.guardMatcher, nil),
                 ClaudeHookAdapter.guardEntry, .guardMissing
+            ),
+            (
+                (ClaudeHookAdapter.guardEvent, ClaudeHookAdapter.trackerGuardMatcher, nil),
+                ClaudeHookAdapter.trackerGuardEntry, .trackerGuardMissing
             ),
             ((ClaudeHookAdapter.stopGuardEvent, nil, nil), ClaudeHookAdapter.stopGuardEntry, .stopGuardMissing),
             (
@@ -892,6 +897,10 @@ struct HookConfigurationEditor {
             (
                 (CodexHookAdapter.guardEvent, CodexHookAdapter.guardMatcher, nil),
                 CodexHookAdapter.guardEntry, .guardMissing
+            ),
+            (
+                (CodexHookAdapter.guardEvent, CodexHookAdapter.trackerGuardMatcher, nil),
+                CodexHookAdapter.trackerGuardEntry, .trackerGuardMissing
             ),
             ((CodexHookAdapter.stopGuardEvent, nil, nil), CodexHookAdapter.stopGuardEntry, .stopGuardMissing),
         ]
@@ -1070,16 +1079,32 @@ struct HookConfigurationEditor {
                 : ClaudeHookAdapter.handler(event: event, command: command)
             return ["hooks": [handler]]
         }
-        // The events whose handler, and whose guard, a group of ours already
-        // stands for: written anew in its place.
+        // The events whose handler a group of ours already stands for, and the
+        // guards, by their place among [guards]: written anew in its place.
         var placedHandlers: Set<String> = []
-        var placedGuards: Set<String> = []
+        var placedGuards: Set<Int> = []
+        // The guard a group of ours on `event` is written anew as: the one
+        // behind the same matcher, so that of two guards on one event neither
+        // takes the other's place; behind a matcher of no guard, the first
+        // one of the event no group stands for.
+        func guardIndex(on event: String, matcher: String?, standing: [String?]) -> Int? {
+            let free = guards.indices.filter { guards[$0].shape.event == event && !placedGuards.contains($0) }
+            return free.first { guards[$0].shape.matcher == matcher }
+                ?? free.first { !standing.contains(guards[$0].shape.matcher) }
+        }
 
         for event in hooks.keys {
             guard let groups = hooks[event] as? [Any] else {
                 throw HookConfigurationEditorError.malformedConfiguration
             }
             var retainedGroups: [[String: Any]] = []
+            let standingGuards = groups.compactMap { value -> String?? in
+                guard let group = value as? [String: Any], let values = group["hooks"] as? [[String: Any]],
+                      !values.isEmpty,
+                      values.allSatisfy({ Self.ownedCommand(handler: $0, vendor: vendor)?.isGuard == true })
+                else { return nil }
+                return .some(group["matcher"] as? String)
+            }
             for value in groups {
                 guard var group = value as? [String: Any],
                       let values = group["hooks"] as? [Any] else {
@@ -1107,9 +1132,11 @@ struct HookConfigurationEditor {
                     // place and read as changed. A second group of ours for
                     // the same handler goes.
                     if removedGuard {
-                        if let guardLine, let entry = guards.first(where: { $0.shape.event == event })?.entry,
-                           placedGuards.insert(event).inserted {
-                            retainedGroups.append(entry(guardLine))
+                        if let guardLine,
+                           let index = guardIndex(
+                               on: event, matcher: group["matcher"] as? String, standing: standingGuards) {
+                            placedGuards.insert(index)
+                            retainedGroups.append(guards[index].entry(guardLine))
                         }
                     } else if operation == .install, supported.contains(event),
                               placedHandlers.insert(event).inserted {
@@ -1139,10 +1166,11 @@ struct HookConfigurationEditor {
             // place it had before there was a guard, and with it whatever
             // review Codex recorded of it there.
             if let guardLine {
-                for (shape, entry, _) in guards where !placedGuards.contains(shape.event) {
-                    var groups = hooks[shape.event] as? [[String: Any]] ?? []
-                    groups.append(entry(guardLine))
-                    hooks[shape.event] = groups
+                for index in guards.indices where !placedGuards.contains(index) {
+                    let event = guards[index].shape.event
+                    var groups = hooks[event] as? [[String: Any]] ?? []
+                    groups.append(guards[index].entry(guardLine))
+                    hooks[event] = groups
                 }
             }
         }

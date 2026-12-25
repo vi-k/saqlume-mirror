@@ -271,6 +271,36 @@ void main() {
     expect(key('tracker-archived-release-3'), findsNothing);
   });
 
+  blockTest('all tells VoiceOver whether it is on, and a closed one is a '
+      'button', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await shown(
+      tester,
+      [release(5, 'v1.0')],
+      archived: [closed(3, 'v0.9', 20)],
+    );
+    final all = find.semantics.byLabel(words.trackerReleasesShowAll);
+    Matcher says({required bool on}) => isSemantics(
+      // A button that is on is read by macOS as a button alone.
+      isButton: false,
+      hasTapAction: true,
+      hasToggledState: true,
+      isToggled: on,
+    );
+    expect(all.evaluate().single, says(on: false));
+    tester.semantics.tap(all);
+    await tester.pumpAndSettle();
+    expect(all.evaluate().single, says(on: true));
+    for (final name in ['v1.0', 'v0.9']) {
+      expect(
+        find.semantics.byLabel(RegExp(RegExp.escape(name))).evaluate().single,
+        isSemantics(isButton: true, hasTapAction: true),
+        reason: name,
+      );
+    }
+    semantics.dispose();
+  });
+
   blockTest('all adds the closed ones below, newest first, for the project', (
     tester,
   ) async {

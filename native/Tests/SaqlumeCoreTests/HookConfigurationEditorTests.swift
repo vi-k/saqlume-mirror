@@ -1483,20 +1483,26 @@ final class HookConfigurationEditorTests: XCTestCase {
             XCTAssertEqual(Set(ownedEvents(in: installed, vendor: vendor)), Set(events), "\(vendor)")
             XCTAssertEqual(ownedCommands(in: installed, vendor: vendor).count, events.count, "\(vendor)")
             let preTool = try groups(event: "PreToolUse", object: installed)
-            XCTAssertEqual(preTool.count, 2, "the event handler and the guard, \(vendor)")
+            XCTAssertEqual(preTool.count, 3, "the event handler and the two guards, \(vendor)")
             XCTAssertNil(preTool[0]["matcher"], "\(vendor)")
             XCTAssertEqual(
                 try handlers(group: preTool[0])[0]["command"] as? String,
                 ownedCommand(path: bridgeURL.path, vendor: vendor)
             )
             XCTAssertEqual(preTool[1]["matcher"] as? String, "Bash", "\(vendor)")
+            XCTAssertEqual(
+                preTool[2]["matcher"] as? String,
+                "mcp__saqlume__describe_tracker|mcp__saqlume__take_task|mcp__saqlume__set_task|mcp__saqlume__post_task",
+                "\(vendor)")
+            XCTAssertEqual(preTool[2]["hooks"] as? NSArray, preTool[1]["hooks"] as? NSArray, "\(vendor)")
             let stop = try groups(event: "Stop", object: installed)
             XCTAssertEqual(stop.count, 2, "the event handler and the stop guard, \(vendor)")
             XCTAssertEqual(
                 guardGroups(in: installed, vendor: vendor).map(\.event).sorted(),
                 // Claude Code's picker is answered from the window; Codex's
                 // was never measured.
-                vendor == .claude ? ["PermissionRequest", "PreToolUse", "Stop"] : ["PreToolUse", "Stop"],
+                vendor == .claude
+                    ? ["PermissionRequest", "PreToolUse", "PreToolUse", "Stop"] : ["PreToolUse", "PreToolUse", "Stop"],
                 "\(vendor)"
             )
             if vendor == .claude {
@@ -1582,22 +1588,22 @@ final class HookConfigurationEditorTests: XCTestCase {
 
         try editor.install(vendor: vendor, bridgeURL: root.appendingPathComponent("old/saqlume-hook"))
         var preTool = try groups(event: "PreToolUse", object: try object(at: url))
-        XCTAssertEqual(preTool.count, 4, file: file, line: line)
+        XCTAssertEqual(preTool.count, 5, file: file, line: line)
         XCTAssertEqual(try canonical(preTool[0]), ownersBytes, file: file, line: line)
         XCTAssertEqual(try canonical(preTool[1]), lookalikeBytes, file: file, line: line)
 
         try editor.install(vendor: vendor, bridgeURL: bridgeURL)
         let repaired = try object(at: url)
         preTool = try groups(event: "PreToolUse", object: repaired)
-        XCTAssertEqual(preTool.count, 4, "the old guard and event handler replaced, not added to", file: file, line: line)
+        XCTAssertEqual(preTool.count, 5, "the old guards and event handler replaced, not added to", file: file, line: line)
         XCTAssertEqual(try canonical(preTool[0]), ownersBytes, file: file, line: line)
         XCTAssertEqual(try canonical(preTool[1]), lookalikeBytes, file: file, line: line)
         XCTAssertEqual(
             guardGroups(in: repaired, vendor: vendor).filter { $0.event == "PreToolUse" }.compactMap {
                 (($0.group["hooks"] as? [[String: Any]])?.first?["command"] as? String)
             }.filter { $0.contains("saqlume-v1 ") },
-            [guardCommand(path: bridgeURL.path, vendor: vendor)],
-            "one guard of ours, on the new bridge",
+            Array(repeating: guardCommand(path: bridgeURL.path, vendor: vendor), count: 2),
+            "the two guards of ours, on the new bridge",
             file: file,
             line: line
         )
@@ -1653,6 +1659,7 @@ final class HookConfigurationEditorTests: XCTestCase {
             ("PermissionRequest", ClaudeHookAdapter.questionGuardMatcher, 90_000, []),
             ("PreToolUse", "Bash", 1, [.guardMissing]),
             ("PreToolUse", "Bash", nil, []),
+            ("PreToolUse", ClaudeHookAdapter.trackerGuardMatcher, 1, [.trackerGuardMissing]),
             ("Stop", nil, "5", [.stopGuardMissing]),
             ("Stop", nil, 2, []),
         ]
@@ -1685,7 +1692,9 @@ final class HookConfigurationEditorTests: XCTestCase {
     ) throws {
         try makeEditor().install(vendor: vendor, bridgeURL: bridgeURL)
 
-        let found = guardGroups(in: try object(at: url), vendor: vendor).filter { $0.event == "PreToolUse" }
+        let found = guardGroups(in: try object(at: url), vendor: vendor).filter {
+            $0.event == "PreToolUse" && $0.group["matcher"] as? String == "Bash"
+        }
         XCTAssertEqual(found.count, 1, file: file, line: line)
         let entry = try XCTUnwrap(found.first, file: file, line: line)
         XCTAssertEqual(entry.event, "PreToolUse", file: file, line: line)

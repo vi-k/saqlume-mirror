@@ -93,8 +93,11 @@ DateTime? limitsNextChange(List<LoginRateLimits> inSight, DateTime now) {
 
 /// The colour of a limit used [percent]: the bar's quiet grey under 75, then
 /// as [MetricChart.usedColour] says.
-Color limitColour(ThemeData theme, double percent) =>
-    MetricChart.usedColour(percent, calm: statusBarQuiet(theme));
+Color limitColour(ThemeData theme, double percent) => MetricChart.usedColour(
+  percent,
+  calm: statusBarQuiet(theme),
+  ground: theme.brightness,
+);
 
 /// How long a window whose reset has passed still stands: a poll goes out
 /// right after the reset ([LimitsPoller]), and its answer takes the number's

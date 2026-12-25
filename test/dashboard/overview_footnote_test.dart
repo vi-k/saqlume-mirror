@@ -115,6 +115,22 @@ void main() {
       expect(countedTile(tester).counts, [('Claude', 2), ('Antigravity', 1)]);
     });
 
+    // Task 515: the number by the panel's chart is an average, and nothing
+    // said why the two differ.
+    testWidgets('the processor and memory tiles say theirs is the last '
+        'reading', (tester) async {
+      await open(tester, snapshotJson());
+      final tips = {
+        for (final tile in tester.widgetList<MetricTile>(
+          find.byType(MetricTile),
+        ))
+          tile.title: ?tile.valueTooltip,
+      };
+      const tip = "The last reading.\nThe panel's chart shows an average.";
+      expect(tips, {'Processor': tip, 'Memory': tip});
+      expect(find.byTooltip(tip), findsNWidgets(2));
+    });
+
     testWidgets('a quiet machine says it with the number alone', (tester) async {
       await open(tester, snapshotJson());
 

@@ -10,6 +10,7 @@ import '../../app/phrases.dart';
 import '../../core/model/incident.dart';
 import '../../l10n/app_localizations.dart';
 import '../../panel/blocks/agent_marks.dart';
+import '../../shared/charts/metric_chart.dart';
 import '../../shared/rules/rule_copy.dart';
 import '../../shared/section_page.dart';
 import 'alert_explanation.dart';
@@ -239,8 +240,11 @@ class _IncidentRow extends StatelessWidget {
             color: closed
                 ? theme.colorScheme.onSurfaceVariant
                 : critical
-                ? theme.colorScheme.error
-                : theme.colorScheme.tertiary,
+                // One red with the status bar's sign of it on a light ground.
+                ? theme.brightness == Brightness.light
+                      ? MetricChart.hotWords(theme.brightness)
+                      : theme.colorScheme.error
+                : MetricChart.warmWords(theme.brightness),
           ),
           const SizedBox(width: 10),
           Expanded(

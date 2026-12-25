@@ -308,8 +308,6 @@ final class NativeControlChannel {
   static let name = "com.saqlume/native_control"
   static let helperPlistName = "com.saqlume.Saqlume.helper.plist"
 
-  private static let log = Logger(subsystem: "com.saqlume.Saqlume", category: "native_control")
-
   init(
     helperService: LoginService,
     mainAppService: LoginService,
@@ -559,8 +557,8 @@ final class NativeControlChannel {
         try data.write(to: file, options: .atomic)
         return file.path
       } catch {
-        log.error(
-          "A refused picture could not be kept: \(error.localizedDescription, privacy: .public)")
+        HostErrors.shared.record(
+          .nativeControl, "A refused picture could not be kept.", error: error)
         return nil
       }
     }
@@ -606,8 +604,8 @@ final class NativeControlChannel {
       }
       return path
     } catch {
-      log.error(
-        "A picture could not be made smaller: \(String(describing: error), privacy: .public)")
+      HostErrors.shared.record(
+        .nativeControl, "A picture could not be made smaller.", error: error)
       return nil
     }
   }
@@ -635,8 +633,8 @@ final class NativeControlChannel {
             code: "image_too_large",
             message: "The picture is larger than the tracker takes.", details: kept)
       } catch {
-        log.error(
-          "A pasted picture could not be written: \(error.localizedDescription, privacy: .public)")
+        HostErrors.shared.record(
+          .nativeControl, "A pasted picture could not be written.", error: error)
         answer = FlutterError(
           code: "paste_failed", message: "The picture could not be written to \(folder).",
           details: nil)
@@ -896,7 +894,11 @@ final class NativeControlChannel {
       }
       guard allowedToInstall(result) else { return }
       let service = mainAppService
-      askTheSystem(result) { enabled ? Self.register(service) : Self.unregister(service) }
+      askTheSystem(result) { 
+        enabled
+          ? Self.register(service, refused: "The app could not be set to open at login.")
+          : Self.unregister(service, refused: "The app could not be set not to open at login.")
+      }
     case "showLoginItemsSettings":
       showLoginItemsSettings()
       result(nil)
@@ -1516,9 +1518,8 @@ final class NativeControlChannel {
   /// unregistering the owner's helper and putting its own in its place.
   private func allowedToInstall(_ result: FlutterResult) -> Bool {
     guard !servesTheAccountsOwnInstallation else { return true }
-    Self.log.error(
-      "Refused to change login items: this application is not the account's own installation."
-    )
+    HostErrors.shared.record(
+      .nativeControl, "Refused to change login items: this application is not the account's own installation.")
     result(
       FlutterError(
         code: "not_this_installation",
@@ -1548,7 +1549,11 @@ final class NativeControlChannel {
     }
   }
 
-  private static func register(_ service: LoginService) -> Any? {
+  /// [refused] names the service in the journal: the app itself goes through
+  /// here too, for «Open at login».
+  private static func register(
+    _ service: LoginService, refused: StaticString = "The helper could not be registered."
+  ) -> Any? {
     do {
       try service.register()
       return Self.wireName(service.registrationStatus)
@@ -1557,8 +1562,8 @@ final class NativeControlChannel {
       // What the owner can act on is the same in every case: approve it. It
       // still belongs in the log: a refusal nobody can read is a refusal nobody
       // can act on from another machine.
-      Self.log.error(
-        "The helper could not be registered: \(error.localizedDescription, privacy: .public)")
+      HostErrors.shared.record(
+        .nativeControl, refused, error: error)
       return FlutterError(
         code: "registration_failed",
         message: "saqlume could not register its background helper. "
@@ -1567,7 +1572,9 @@ final class NativeControlChannel {
     }
   }
 
-  private static func unregister(_ service: LoginService) -> Any? {
+  private static func unregister(
+    _ service: LoginService, refused: StaticString = "The helper could not be unregistered."
+  ) -> Any? {
     do {
       try service.unregister()
       return Self.wireName(service.registrationStatus)
@@ -1592,8 +1599,8 @@ final class NativeControlChannel {
       // The system's own words, which the owner's sentence cannot carry: paths
       // and identifiers that belong in a log rather than in a dialog. Without
       // this line the one fact that tells these two cases apart was thrown away.
-      Self.log.error(
-        "The helper could not be unregistered: \(error.localizedDescription, privacy: .public)")
+      HostErrors.shared.record(
+        .nativeControl, refused, error: error)
       return FlutterError(
         code: "unregistration_failed",
         message: "saqlume could not unregister its background helper. "
@@ -1621,8 +1628,8 @@ final class NativeControlChannel {
         do {
           try moveToTrash(logDirectory)
         } catch {
-          Self.log.error(
-            "The log folder stayed: \(error.localizedDescription, privacy: .public)")
+          HostErrors.shared.record(
+            .nativeControl, "The log folder stayed.", error: error)
         }
       }
       // The window's memory of its shape and its launches goes with the

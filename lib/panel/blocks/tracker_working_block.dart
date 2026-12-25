@@ -207,6 +207,7 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
             tooltip: only
                 ? words.trackerWorkingShowAll
                 : words.trackerWorkingShowWaiting,
+            toggle: (name: words.trackerWorkingShowWaiting, on: only),
             act: Act(
               OwnerAction.trackerView,
               what: ActOf.waitingOnly,

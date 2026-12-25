@@ -640,6 +640,15 @@ and this project uses
   stands still for twenty seconds, the helper samples itself into
   `~/Library/Application Support/Saqlume/stalls/`, the five newest kept, and
   says so in the system log, so that what held it can be found.
+- **Why two numbers of one machine differ.** Under the pointer, the number by
+  the panel's **Processor** and **Memory** charts says that it is an average and
+  over how long, and the one on the Overview's tiles that it is the last
+  reading.
+- **The saved log has the errors of the Mac's side.** A helper that would not
+  register, a picture that could not be written, a window with no engine:
+  **Help → Save Log…** puts them into the file beside the window's own errors.
+  A line has what failed and the system's error number, never the system's
+  words, which name files and folders.
 
 ### Changed
 
@@ -1060,6 +1069,31 @@ and this project uses
   count. When the Mac sleeps past the end of a lease, the phone goes to the
   first in the queue who was waiting when the lease ended; before, every wait
   that ran out in the sleep was dropped, and the phone woke up free.
+- **Closing your first tab shows the console.** With the tabs of the tasks a
+  session holds pinned beside its console, closing the first tab after them
+  opened the last pinned task. Now it shows the console; any other tab still
+  gives way to the one on its left.
+- **A deferred task has no stage under way.** The stage it had reached was
+  bold, as if the work went on. It is as quiet as a dropped task's now, in the
+  window and in what sessions read, and stands out again once the task is back
+  in the plan.
+- **⌘G goes on finding from the console.** With the Conversation open over the
+  console and words looked for in it, **Find Next** and **Find Previous** go
+  through its matches while the console keeps the keys. They did nothing there.
+- **A session is told it may put its app on a phone someone holds.** Saqlume let
+  it install or uninstall another app beside a session that had named its own,
+  while the words given to every session said not to touch the phone at all.
+- **Your words reach a session that runs no commands.** What you wrote to a
+  session and Saqlume could not type into its console came with its next
+  command, and a session that only hands out work through the tracker heard it
+  late. It comes with its next call of the tracker too: reading a task, taking
+  it, changing its status or writing in its feed. A subagent's call takes
+  nothing. Codex asks you once to review the new hook in `/hooks`; until then
+  all works as before.
+- **Warnings are read on a light ground.** In the light theme the orange, red
+  and yellow of the charts said a warning in words too, pale on the status bar
+  and the panel. The words, numbers and small signs are in deeper shades of
+  them now; the charts keep their colours, and the dark theme is as it was.
 
 ### Removed
 
@@ -1605,6 +1639,13 @@ and this project uses
   already unplugged until the next look; the queue in a card no longer lists
   sessions that ended or stopped waiting. A lease the helper could not write is
   tried again within seconds.
+- **VoiceOver says what the tracker's controls are set to.** The ticks of the
+  filter and of the order say whether they are ticked, **waiting for you** and
+  the closed releases whether they are on, and the rows, those of the Archive
+  too, are buttons.
+- **VoiceOver reads the text in sight.** In the Conversation, in files and in
+  tasks it had none to read, or the one shown first; now it follows the
+  scrolling.
 
 ## [0.5.0] - 2026-11-16
 

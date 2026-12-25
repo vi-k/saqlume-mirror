@@ -852,7 +852,10 @@ void main() {
           );
           final spans = (tester.widget<Text>(line(model)).textSpan! as TextSpan)
               .children!;
-          expect(spans.first.style?.color, MetricChart.warmColour);
+          expect(
+            spans.first.style?.color,
+            MetricChart.warmWords(theme.brightness),
+          );
           expect(spans.last.style?.color, cardQuietColour(theme));
           expect(tester.takeException(), isNull);
           expect(

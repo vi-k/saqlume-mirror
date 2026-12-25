@@ -112,7 +112,7 @@ class TrackerFilterMenu extends StatelessWidget {
               style: TextStyle(color: quiet),
             ),
       onPressed: onPressed,
-      child: Text(label),
+      child: Semantics(checked: on, child: Text(label)),
     );
     final daysOnly = shelf == TrackerShelf.working;
     final ticked = {for (final tag in filter.tags) tag.toLowerCase()};
@@ -402,7 +402,11 @@ class TrackerRowOrderButton extends StatelessWidget {
           ),
           onPressed,
         ),
-        child: Text(label),
+        child: Semantics(
+          inMutuallyExclusiveGroup: true,
+          checked: order == to,
+          child: Text(label),
+        ),
       );
       return MenuAnchor(
         style: panelMenuStyle(theme),

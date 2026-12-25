@@ -341,6 +341,25 @@ final class OwnerTerminalWatcherTests: XCTestCase {
     XCTAssertEqual(watch.reported, ["ttys041"], "activation still asks the tree")
   }
 
+  /// Another terminal launched beside a cmux that is followed is no failure,
+  /// and the journal the owner sends does not say it is (the review of task
+  /// 511); one that cannot be followed is said.
+  func testOnlyASubscriptionThatFailedIsAnError() {
+    let watch = Watch()
+    let said = toldToTheWindow {
+      watch.watcher.start()
+      watch.watcher.applicationLaunched()
+    }
+    XCTAssertEqual(watch.subscriptions, 1)
+    XCTAssertEqual(said, [])
+
+    let refused = Watch()
+    refused.startFails = true
+    XCTAssertEqual(
+      toldToTheWindow { refused.watcher.start() },
+      ["cmux events could not be started; focus inside cmux is not followed."])
+  }
+
   func testCmuxQuittingIsNoTerminalAndItsReturnIsWatchedAgain() {
     let watch = Watch()
     watch.watcher.start()
