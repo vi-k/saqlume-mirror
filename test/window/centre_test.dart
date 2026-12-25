@@ -6121,6 +6121,30 @@ void main() {
           expect(quiet(tester, 1), isTrue);
         });
 
+        // «сначала /rename, потом „принимаю“» (task 495).
+        testWidgets('are not spent by a command sent from it', (tester) async {
+          final pty = await failing(
+            tester,
+            'own-command',
+            asked,
+            summary: {
+              ...given,
+              'suggestions': ['/rename it', 'build it'],
+            },
+          );
+          await tester.tap(box(0));
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pump(const Duration(seconds: 1));
+          expect(pty.written, ['\x1b[200~/rename it\x1b[201~', '\r']);
+          pty.written.clear();
+          expect(quiet(tester, 1), isFalse);
+
+          await tester.tap(box(1));
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pump(const Duration(seconds: 11));
+          expect(pty.written, ['\x1b[200~build it\x1b[201~', '\r']);
+        });
+
         testWidgets('are spent while the agent is at work: a plain click '
             'sends nothing, one with Command puts the way into the prompt', (
           tester,

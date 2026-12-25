@@ -42,6 +42,12 @@ enum TrackerBrief {
         /// With `noStart`: the base is the main branch's tip when the task
         /// first entered build, by the time in the feed.
         var startByTime = false
+        /// The project's folder, where the tracker lies, when the work is in
+        /// another of its repositories (task 469); nil in the tracker's own.
+        var trackerFolder: String?
+        /// With `noStart`, in a project of several repositories: the start
+        /// recorded is of another one, or there is none.
+        var startIsNotHere = false
         /// The subject of a design review, paths in the package.
         var files: [String] = []
         /// The summary of the task, a path in the package.
@@ -92,6 +98,15 @@ enum TrackerBrief {
             : "The whole report is your one last message: a program takes it, and what you say before is lost. Write no file of it, and ask nothing: there is nobody to answer."
     }
 
+    /// Whose rules the work goes by in a repository that is not the
+    /// tracker's: the code's are its own, and what the workflow's additions
+    /// name lies mostly by the tracker, in [folder].
+    static func otherRepository(_ folder: String, ru: Bool) -> String {
+        ru
+            ? "- Это другой репозиторий проекта, трекер лежит в `\(folder)`. Правила кода — в клоне. Файл, который называют дополнения порядка работы, ищи в клоне, а нет его там — в той папке: только читай, ничего в ней не меняй."
+            : "- This is another repository of the project, whose tracker lies in `\(folder)`. The rules of the code are in the clone. A file the additions of the workflow name, look for in the clone, and with none there, in that folder: only read it, and change nothing in it."
+    }
+
     // MARK: Words
 
     private struct Words {
@@ -131,6 +146,7 @@ enum TrackerBrief {
                 ru
                     ? "- Репозиторий `\(facts.repository)`\(branch). Твоя рабочая папка — его готовый клон на коммите `\(commit)`: проверь, что `git rev-parse HEAD` — ровно он, и работай в нём. Другого клона не делай, в папке репозитория ничего не меняй."
                     : "- The repository `\(facts.repository)`\(branch). Your working folder is a clone of it, made for you, at the commit `\(commit)`: see that `git rev-parse HEAD` is exactly it, and work there. Make no other clone, and change nothing in the repository's folder.")
+            if let folder = facts.trackerFolder { lines.append(TrackerBrief.otherRepository(folder, ru: ru)) }
             if facts.stage == "design" {
                 lines += designFiles(facts)
                 lines.append(
@@ -145,16 +161,20 @@ enum TrackerBrief {
                         ? "- Работа задачи — изменения от `\(base)` до `\(commit)`: `git diff \(base) \(commit)`."
                         : "- The task's work is the changes from `\(base)` to `\(commit)`: `git diff \(base) \(commit)`.")
             }
+            let why =
+                facts.startIsNotHere
+                ? (ru ? "в этом репозитории её нет" : "there is none in this repository")
+                : (ru ? "задачу начали до этой версии трекера" : "the task began before this version of the tracker")
             if facts.noStart, facts.startByTime {
                 lines.append(
                     ru
-                        ? "- Начальная точка работы не записана (задачу начали до этой версии трекера): база — вершина главной ветки, когда задача вошла на «Реализацию», по времени в ленте. Сверь с запросом, что ничего не пропало и чужого в диапазоне нет."
-                        : "- Where the work began was not recorded (the task began before this version of the tracker): the base is the main branch's tip when the task entered Build, by the time in the feed. Check against the request that nothing is missing and nothing of another's is in the range.")
+                        ? "- Начальная точка работы не записана (\(why)): база — вершина главной ветки, когда задача вошла на «Реализацию», по времени в ленте. Сверь с запросом, что ничего не пропало и чужого в диапазоне нет."
+                        : "- Where the work began was not recorded (\(why)): the base is the main branch's tip when the task entered Build, by the time in the feed. Check against the request that nothing is missing and nothing of another's is in the range.")
             } else if facts.noStart {
                 lines.append(
                     ru
-                        ? "- Начальная точка работы не записана (задачу начали до этой версии трекера): база — вершина главной ветки сейчас, и уже влитое в неё показом могло выпасть из диапазона. Сверь с запросом, что ничего не пропало."
-                        : "- Where the work began was not recorded (the task began before this version of the tracker): the base is the main branch's tip now, and what a show merged into it may have fallen out of the range. Check against the request that nothing is missing.")
+                        ? "- Начальная точка работы не записана (\(why)): база — вершина главной ветки сейчас, и уже влитое в неё показом могло выпасть из диапазона. Сверь с запросом, что ничего не пропало."
+                        : "- Where the work began was not recorded (\(why)): the base is the main branch's tip now, and what a show merged into it may have fallen out of the range. Check against the request that nothing is missing.")
             }
             if !facts.merged.isEmpty {
                 lines.append(

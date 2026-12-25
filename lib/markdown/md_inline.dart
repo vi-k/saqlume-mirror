@@ -92,6 +92,12 @@ abstract final class MdInk {
   /// In the match the search shows ([MdPaint.foundShown]), in the colour of
   /// the console's own shown match: the paint adds it, no text carries it.
   static const foundShown = 1 << 40;
+
+  /// Fainter than [quiet]: a way to go on that takes no press now, told from
+  /// one chosen before, «мы обычным серым отмечаем ранее нажатые подсказки.
+  /// сейчас они не отличаются от заблокированных. может сделать цвет темнее
+  /// у заблокированных?» (the owner's task 495, 2026-12-26).
+  static const off = 1 << 41;
 }
 
 /// A code block's text as drawn, its lines joined by `\n`, with each

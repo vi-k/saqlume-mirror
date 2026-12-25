@@ -98,7 +98,7 @@ extension HelperRouteKind {
              .pollLimits,
              // The owner's hand on the load desk: a stop sends signals, and
              // the window is built with the helper it answers.
-             .setLoadHold, .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer,
+             .setLoadHold, .setLoadOrder, .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer,
              // An agent's read of the queue: a field it cannot name is a
              // question misread.
              .describeLoad:
@@ -594,6 +594,13 @@ extension HelperRouteRequest {
         case .setLoadHold:
             try requireKeys(payload, kind: kind, required: ["held"])
             return .setLoadHold(held: try flag(payload["held"]))
+        case .setLoadOrder:
+            try requireKeys(payload, kind: kind, required: ["order"])
+            guard case let .array(raw)? = payload["order"], raw.count <= 1_000
+            else { throw HelperRouteValidationError.invalidPayload }
+            let tokens = try raw.map { try loadToken($0) }
+            guard Set(tokens).count == tokens.count else { throw HelperRouteValidationError.invalidPayload }
+            return .setLoadOrder(tokens: tokens)
         case .stopLoadRun:
             try requireKeys(payload, kind: kind, required: ["token"])
             return .stopLoadRun(token: try loadToken(payload["token"]))

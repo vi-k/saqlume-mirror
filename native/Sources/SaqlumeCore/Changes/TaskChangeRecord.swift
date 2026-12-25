@@ -62,6 +62,10 @@ struct TaskChangeRecord: Codable, Equatable, Sendable {
     /// The copy the work goes on in, and whether the session named it.
     var root: String?
     var isNamed = false
+    /// The other repository of the project the copy is of (task 469), nil
+    /// for the tracker's own. The record outlives the copy and the line of
+    /// the project's list that named it.
+    var repository: Repository?
     var spans: [Span] = []
     /// The task's commits found so far.
     var own: [String] = []
@@ -103,6 +107,13 @@ struct TaskChangeRecord: Codable, Equatable, Sendable {
     struct Span: Codable, Equatable, Sendable {
         var root: String?
         var work: WorkSpan
+    }
+
+    struct Repository: Codable, Equatable, Sendable {
+        /// Its main clone.
+        let folder: String
+        /// Its main branch as the project listed it.
+        var main: String?
     }
 
     struct Awaiting: Codable, Equatable, Sendable {

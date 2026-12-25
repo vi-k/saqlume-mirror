@@ -32,11 +32,14 @@ struct LoadDeskState: Codable, Equatable, Sendable {
     /// The runs that stand without a place, in the order they came (task
     /// 152). A window that does not know the list shows none of them.
     var standing: [LoadDeskStanding] = []
+    /// This helper takes the owner's order of the waiting (`set_load_order`,
+    /// task 526): a window draws no buttons for one that does not.
+    var reorders = false
 }
 
 extension LoadDeskState {
     private enum CodingKeys: String, CodingKey {
-        case held, places, share, files, holders, waiting, outside, cpus, standing
+        case held, places, share, files, holders, waiting, outside, cpus, standing, reorders
     }
 
     /// One row of `outside`: a place, a session's run, or a row of a kind
@@ -70,7 +73,8 @@ extension LoadDeskState {
             outside: outside.compactMap { if case let .place(place) = $0 { place } else { nil } },
             cpus: try container.decodeIfPresent(Int.self, forKey: .cpus),
             sessionRuns: outside.compactMap { if case let .run(run) = $0 { run } else { nil } },
-            standing: try container.decodeIfPresent([LoadDeskStanding].self, forKey: .standing) ?? [])
+            standing: try container.decodeIfPresent([LoadDeskStanding].self, forKey: .standing) ?? [],
+            reorders: try container.decodeIfPresent(Bool.self, forKey: .reorders) ?? false)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -83,6 +87,7 @@ extension LoadDeskState {
         try container.encode(holders, forKey: .holders)
         try container.encode(waiting, forKey: .waiting)
         if !standing.isEmpty { try container.encode(standing, forKey: .standing) }
+        if reorders { try container.encode(true, forKey: .reorders) }
         var rows = container.nestedUnkeyedContainer(forKey: .outside)
         for place in outside { try rows.encode(place) }
         for run in sessionRuns { try rows.encode(run) }
@@ -205,6 +210,10 @@ struct LoadDeskWaiter: Codable, Equatable, Sendable {
     var `class`: LoadClass? = nil
     /// The routine whose run it is.
     var routine: LoadRoutine? = nil
+    /// It may not go now, though a place be free: those that may stand ahead
+    /// of it, and the owner's order does not cross that line (task 526). Nil
+    /// on the wire else.
+    var passedBy: Bool? = nil
 }
 
 /// A place whose file is locked by a run the desk does not count: a perl

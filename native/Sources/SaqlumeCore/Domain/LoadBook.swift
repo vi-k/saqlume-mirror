@@ -199,6 +199,19 @@ enum LoadEntryState: Equatable, Sendable {
     case holding(place: Int, since: Date)
 }
 
+/// Where a request stands in the order of its class: by the time first, by the
+/// number among equal times. The one it comes with is its `since` and arrival;
+/// the owner's hand deals the turns of the waiting among them
+/// (`LoadBook.order`), and `since` stays what it was.
+struct LoadTurn: Codable, Comparable, Hashable, Sendable {
+    let at: Date
+    let seq: Int
+
+    static func < (a: LoadTurn, b: LoadTurn) -> Bool {
+        a.at != b.at ? a.at < b.at : a.seq < b.seq
+    }
+}
+
 /// One request at the desk, from its arrival until its connection goes.
 struct LoadEntry: Equatable, Sendable {
     /// The request's name for its whole life: what `granted` hands out, what
@@ -210,8 +223,10 @@ struct LoadEntry: Equatable, Sendable {
     /// When the request first stood in the queue: kept across reconnections,
     /// so a waiter that comes back to a new helper keeps its place (R12).
     let since: Date
-    /// Arrival order among requests of one `since`.
+    /// Arrival order here.
     let seq: Int
+    /// Its place in the order.
+    var turn: LoadTurn
     var state: LoadEntryState
     /// How many times the owner asked to stop the run: the first is TERM, any
     /// later one KILL.
@@ -286,13 +301,12 @@ struct LoadEntry: Equatable, Sendable {
         reasons = []
     }
 
-    /// Queue order: by class, then by first arrival, then by arrival here.
+    /// Queue order: by class, then by turn.
     static func precedes(_ a: LoadEntry, _ b: LoadEntry) -> Bool {
         if a.ask.loadClass.rank != b.ask.loadClass.rank {
             return a.ask.loadClass.rank < b.ask.loadClass.rank
         }
-        if a.since != b.since { return a.since < b.since }
-        return a.seq < b.seq
+        return a.turn < b.turn
     }
 }
 
@@ -397,10 +411,18 @@ struct LoadBook: Equatable, Sendable {
     /// Those of them that have had a place.
     private var begun: Set<RunKey> = []
     private var nextSeq = 0
+    /// The turns by the wrapper's process, since the owner first dealt them:
+    /// a run that comes back, to this helper or the next, has a new token and
+    /// only the process it had. The desk keeps them in its file.
+    private(set) var turns: [ProcessIdentity: LoadTurn]
 
-    init(places: Int = LoadBook.defaultPlaces, held: Bool = false) {
+    init(
+        places: Int = LoadBook.defaultPlaces, held: Bool = false, turns: [ProcessIdentity: LoadTurn] = [:]
+    ) {
         self.places = max(1, places)
         self.held = held
+        self.turns = turns
+        self.nextSeq = (turns.values.map(\.seq).max() ?? -1) + 1
     }
 
     /// The waiters in the order they are served: those that may go, then
@@ -492,10 +514,67 @@ struct LoadBook: Equatable, Sendable {
         token newToken: () -> String
     ) -> String {
         let token = fresh(newToken)
-        entries[token] = LoadEntry(
-            token: token, connection: connection, ask: ask, since: min(since ?? now, now),
-            seq: takeSeq(), state: .waiting)
+        entries[token] = newEntry(token, ask, connection, since: min(since ?? now, now), state: .waiting)
         return token
+    }
+
+    /// A request new to the book, at the turn its process had here before, or
+    /// at the one it comes with.
+    private mutating func newEntry(
+        _ token: String, _ ask: LoadAsk, _ connection: LoadConnection, since: Date, state: LoadEntryState
+    ) -> LoadEntry {
+        let seq = takeSeq()
+        return LoadEntry(
+            token: token, connection: connection, ask: ask, since: since, seq: seq,
+            turn: ask.keeper.flatMap { turns[$0] } ?? LoadTurn(at: since, seq: seq), state: state)
+    }
+
+    // MARK: - The owner's order
+
+    /// The owner puts the waiting in the order of [tokens]; false when they
+    /// stand so already. They change turns among themselves only: whoever
+    /// comes later is behind them, one not named stays where it is, and
+    /// nobody passes from one group of the queue into another — a class, or
+    /// those that may go into those passed by. A run on pause, one with a
+    /// place and a token nobody has are passed over.
+    @discardableResult
+    mutating func order(_ tokens: [String]) -> Bool {
+        var named: Set<String> = []
+        let moving = tokens.compactMap { token -> LoadEntry? in
+            guard named.insert(token).inserted, let entry = entries[token], entry.isWaiting,
+                  entry.stoodAt == nil, entry.keptAt == nil
+            else { return nil }
+            return entry
+        }
+        var changed = false
+        for mayGo in [true, false] {
+            for loadClass in LoadClass.allCases {
+                let group = moving.filter { $0.ask.loadClass == loadClass && isAdmitted($0) == mayGo }
+                for (entry, turn) in zip(group, group.map(\.turn).sorted()) where entry.turn != turn {
+                    entries[entry.token]?.turn = turn
+                    changed = true
+                }
+            }
+        }
+        // Everybody's, not only those moved: a wrapper remembers its `since`
+        // a little otherwise than the book does, and beside the turns kept
+        // here it would come back to another place.
+        if changed {
+            for entry in entries.values {
+                if let keeper = entry.ask.keeper { turns[keeper] = entry.turn }
+            }
+        }
+        return changed
+    }
+
+    /// Forgets the turns of the processes neither [running] nor of a request
+    /// here; whether there were any.
+    mutating func forgetTurns(butOf running: Set<ProcessIdentity>) -> Bool {
+        guard !turns.isEmpty else { return false }
+        let kept = running.union(entries.values.compactMap(\.ask.keeper))
+        let before = turns.count
+        turns = turns.filter { kept.contains($0.key) }
+        return turns.count != before
     }
 
     /// Registers a run that already holds the lock of file `place` and whose
@@ -538,9 +617,9 @@ struct LoadBook: Equatable, Sendable {
             if case .granted = entry.state { entries[other]?.state = .waiting }
         }
         let stoodSince = min(since ?? now, now)
-        var entry = LoadEntry(
-            token: token, connection: connection, ask: ask, since: stoodSince,
-            seq: takeSeq(), state: .holding(place: place, since: max(stoodSince, min(told ?? now, now))))
+        var entry = newEntry(
+            token, ask, connection, since: stoodSince,
+            state: .holding(place: place, since: max(stoodSince, min(told ?? now, now))))
         entry.cameBack = true
         entries[token] = entry
         if let run = entry.run { begun.insert(run) }
@@ -568,9 +647,7 @@ struct LoadBook: Equatable, Sendable {
             return shown
         }
         let token = LoadToken.isWellFormed(shown) ? shown : fresh(newToken)
-        var entry = LoadEntry(
-            token: token, connection: connection, ask: ask, since: min(since ?? now, now),
-            seq: takeSeq(), state: .waiting)
+        var entry = newEntry(token, ask, connection, since: min(since ?? now, now), state: .waiting)
         entry.stands = true
         entry.stoodAt = min(stoodAt, now)
         entry.frozen = true
@@ -727,9 +804,10 @@ struct LoadBook: Equatable, Sendable {
     /// The request of `token` could not lock the file it was granted: a run
     /// outside the desk took it in the gap. The grant is taken back and the
     /// request waits again at its old place in the order, which is first:
-    /// it was served before everyone who waits now, and a waiter who came
-    /// back to the queue meanwhile with an older `since` came during the
-    /// grace, when nobody was served.
+    /// it was served before everyone who waits now, whose turns the owner's
+    /// hand deals among themselves, and a waiter who came back to the queue
+    /// meanwhile with an older `since` came during the grace, when nobody was
+    /// served.
     @discardableResult
     mutating func missed(_ token: String, by connection: LoadConnection) -> Bool {
         guard var entry = entries[token], entry.connection == connection,

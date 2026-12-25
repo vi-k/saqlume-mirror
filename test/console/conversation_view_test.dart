@@ -4453,6 +4453,159 @@ void main() {
     });
 
     // «нажимать старые подсказки через Cmd-click» (the owner, 2026-12-01).
+    // «при нажатии на команду, блокировать все остальные подсказки. если
+    // промпт не пустой, блокировать команды» (the owner's task 495).
+    testWidgets('a way blocked by what is written is quiet and takes no '
+        'click, with Command neither', (tester) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
+      String? written;
+      chosenWays.offer(session.id, take, written: () => written);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, 'да, собери\n/clear', 1),
+      ];
+      await show(tester, said: said);
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final page = conversationPage(said, time: (_) => '');
+      final lines = view.linesBetween(page.frames[1].start, null)!;
+      Offset way(int line) => Offset(
+        grid.left + 4 * cell.width,
+        grid.top + lines.top + (line + 0.5) * cell.height,
+      );
+      // The ways drawn fainter than one chosen, by their place in the list:
+      // «сейчас они не отличаются от заблокированных» (the owner at the
+      // show).
+      List<int> off() {
+        final frame = tester
+            .widget<MdGridView>(find.byType(MdGridView))
+            .frames[1];
+        final starts = [frame.start, frame.start + 'да, собери'.length + 3];
+        return [
+          for (final (index, start) in starts.indexed)
+            if (frame.spans.any(
+              (span) => span.start == start && span.ink == MdInk.off,
+            ))
+              index,
+        ];
+      }
+
+      Future<List<(String, bool)>> pressed(int line) async {
+        taken.clear();
+        await tester.tapAt(way(line), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(way(line), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump(const Duration(milliseconds: 500));
+        return [...taken];
+      }
+
+      Future<void> write(String? text) async {
+        written = text;
+        chosenWays.writtenChanged();
+        await tester.pump();
+        await tester.pump();
+      }
+
+      expect(off(), isEmpty);
+      expect(await pressed(1), [('/clear', true), ('/clear\n', false)]);
+
+      await write('почини');
+      expect(off(), [1]);
+      expect(await pressed(1), isEmpty);
+      expect(await pressed(0), hasLength(2), reason: 'phrases still gather');
+
+      await write('/rename имя');
+      expect(off(), [0, 1]);
+      expect(await pressed(0), isEmpty);
+      expect(await pressed(1), isEmpty);
+
+      // The hand under a still pointer goes and comes with the block.
+      final lit = find.byKey(const ValueKey('conversation-way-lit'));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(way(0));
+      await tester.pump();
+      expect(lit, isNot(paints..rect()));
+      await write(null);
+      expect(off(), isEmpty);
+      expect(lit, paints..rect());
+      await write('/clear');
+      expect(lit, isNot(paints..rect()));
+      await write(null);
+      expect(await pressed(0), hasLength(2));
+    });
+
+    test('only the last list has its blocked ways fainter, spent too', () {
+      final said = [
+        entry(ConversationEntryKind.suggestions, 'да\n/clear', 0),
+        entry(ConversationEntryKind.answer, 'готово', 1),
+        entry(ConversationEntryKind.suggestions, 'да\n/clear', 2),
+      ];
+      List<int> inks(int index, {bool working = false}) => [
+        for (final span in conversationPage(
+          said,
+          time: (_) => '',
+          chosen: const {'да'},
+          blocked: const {'/clear'},
+          working: working,
+        ).frames[index].spans)
+          span.ink,
+      ];
+      expect(inks(0), isEmpty, reason: 'spent whole, as it was');
+      expect(inks(2), [MdInk.quiet, MdInk.off]);
+      expect(inks(2, working: true), [MdInk.off]);
+    });
+
+    test('a blocked way is fainter than a chosen one, in either look', () {
+      for (final brightness in Brightness.values) {
+        final glyphs = MdGlyphs(MdPaint(brightness), TextScaler.noScaling);
+        // As far from the ground as [timeQuieting] measures it.
+        double grey(Color c) => (c.r + c.g + c.b) / 3;
+        final ground = grey(consoleTheme(brightness).background);
+        double apart(int ink) =>
+            (grey(glyphs.styleOf(ink).color!) - ground).abs();
+        expect(apart(MdInk.off), lessThan(apart(MdInk.quiet) * 0.75));
+        expect(apart(MdInk.off), greaterThan(0.15));
+        expect(
+          glyphs.styleOf(MdInk.quiet | MdInk.off).color,
+          glyphs.styleOf(MdInk.off).color,
+        );
+      }
+    });
+
+    // «сначала /rename, потом „принимаю“»: two presses on one list.
+    test('a command spends the ways only once the agent says something', () {
+      final list = entry(ConversationEntryKind.suggestions, 'да', 1);
+      bool spent(List<ConversationEntry> after, {bool working = false}) =>
+          waysSpent([list, ...after], 0, working: working);
+      final command = entry(ConversationEntryKind.prompt, '/rename имя', 2);
+      expect(spent([command]), isFalse);
+      expect(spent([entry(ConversationEntryKind.prompt, '! ls', 2)]), isFalse);
+      expect(spent([command], working: true), isTrue);
+      expect(
+        spent([command, entry(ConversationEntryKind.now, 'шаг', 3)]),
+        isFalse,
+      );
+      expect(
+        spent([command, entry(ConversationEntryKind.answer, 'готово', 3)]),
+        isTrue,
+      );
+      expect(
+        spent([command, entry(ConversationEntryKind.prompt, 'да', 3)]),
+        isTrue,
+      );
+      expect(
+        spent([entry(ConversationEntryKind.prompt, '/Users/a/b глянь', 2)]),
+        isTrue,
+        reason: 'a path is words',
+      );
+    });
+
     testWidgets('a spent way takes a click with Command, into the prompt', (
       tester,
     ) async {
@@ -5495,6 +5648,17 @@ void main() {
         expect(last([...failed, cut])?.ways, ['продолжи', 'повтори']);
         expect(last([...failed, cut])?.at, cut.at);
 
+        // A command by itself leaves them (task 495), its answer does not.
+        final command = entry(ConversationEntryKind.prompt, '/rename имя', 2);
+        expect(last([...failed, command])?.at, failed[1].at);
+        expect(
+          last([
+            ...failed,
+            command,
+            entry(ConversationEntryKind.answer, 'готово', 3),
+          ]),
+          isNull,
+        );
         for (final (kind, text) in [
           (ConversationEntryKind.prompt, 'продолжи'),
           (ConversationEntryKind.suggestions, 'проверь'),

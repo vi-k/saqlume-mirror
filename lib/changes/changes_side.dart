@@ -687,7 +687,13 @@ class _ChangesSideState extends State<ChangesSide> {
     return [
       for (final line in [
         ?said.trouble,
-        if (!changes.code) words.changesNoCode,
+        if (!changes.code)
+          if (!changes.unnamed)
+            words.changesNoCode
+          else if (changes.closed)
+            words.changesNeverNamed
+          else
+            words.changesUnnamed,
         if (changes.reviewsOnly) words.changesReviewsOnly,
         if (said.isLost)
           words.changesStretchLost

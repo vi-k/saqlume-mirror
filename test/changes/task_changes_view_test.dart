@@ -103,6 +103,24 @@ void main() {
     );
   });
 
+  testWidgets('why a task of several repositories has no code', (tester) async {
+    final none = {...summaryJson(), 'code': false, 'copy': null};
+    helper.summary = none;
+    await show(tester);
+    expect(find.textContaining('has no git'), findsOneWidget);
+    helper.summary = {...none, 'unnamed': true};
+    helper.moved();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(Duration.zero);
+    expect(find.textContaining('has no git'), findsNothing);
+    expect(find.textContaining('is not named yet'), findsOneWidget);
+    helper.summary = {...none, 'unnamed': true, 'closed': true};
+    helper.moved();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(Duration.zero);
+    expect(find.textContaining('was never named'), findsOneWidget);
+  });
+
   testWidgets("the part after the owner's comments is named by them", (
     tester,
   ) async {

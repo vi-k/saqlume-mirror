@@ -84,6 +84,9 @@ extension LiveHelperDaemon {
         // open with a quote is always that: once back, a repeat is refused,
         // not taken for a letting go (the codex review of task 187).
         let named = try await namedCopy(copy.folder, project: place.index.project)
+        if [.working, .review].contains(status) {
+            try await checkOneRepository(number, named: named, project: place.index.project)
+        }
         if status == .review, copy.asked, Self.isWork(place.index.item(number), stage: nil, in: workflow) {
             try await checkCopyIsKnown(number, place: place)
         }
@@ -116,6 +119,11 @@ extension LiveHelperDaemon {
             payload["folder"] = .string(written.folder)
         }
         if status == .working, let root = written.copy { payload["working_copy"] = .string(root) }
+        if taking, named == nil,
+            let note = await copyNote(number, copy: written.copy, folder: place.folder, project: place.index.project)
+        {
+            payload["copy_note"] = .string(note)
+        }
         // Taken: how many of the owner's entries no session has read, to be
         // read with describe_tracker, which marks them read and new.
         let unread = status == .working ? Self.ownerUnread(written.doc) : 0
@@ -205,13 +213,17 @@ extension LiveHelperDaemon {
         let held = try await heldElsewhere(number, by: agent, place: place)
         let workflow = trackerWorkflow(project: place.index.project)
         let named = try await namedCopy(copy.folder, project: place.index.project)
+        try await checkOneRepository(number, named: named, project: place.index.project)
         if named == nil, copy.asked, Self.isWork(place.index.item(number), stage: stage, in: workflow) {
             try await checkCopyIsKnown(number, place: place)
         }
+        // Where the work starts from is asked of the task's own repository.
+        let tip = stage == TrackerDesk.buildStage
+            ? await mainTip(number, named: named, project: place.index.project) : .own
         let written = try await agentWrite(
             .agentStage(
                 number: number, by: agent, stage: stage, skip: skip, workflow: workflow, expecting: held,
-                rework: rework, outcome: outcome, files: files),
+                rework: rework, outcome: outcome, files: files, tip: tip),
             number: number, place: place, by: agent, copy: named
         )
         var payload: [String: JSONValue] = [
@@ -326,14 +338,16 @@ extension LiveHelperDaemon {
             back[vendor] = reviewBackAt(vendor, login: login)
         }
         let start = ReviewStart(
-            folder: folder, files: files, reason: reason, quote: quote, id: UUID().uuidString.lowercased(),
+            folder: folder, isNamed: await isNamedCopy(folder, of: number, project: place.index.project), files: files, reason: reason, quote: quote, id: UUID().uuidString.lowercased(),
             reviewer: ReviewBook.next(agents.reviewers(author: author), out: [], now: now) { back[$0] },
             judge: ReviewBook.next(agents.judges, out: [], now: now) { back[$0] })
+        let reviewed = await reviewedCopy(number, folder: folder, index: place.index)
+        try await checkOneRepository(number, named: reviewed, project: place.index.project)
         let written = try await agentWrite(
             .startReview(
                 number: number, by: agent, start: start, workflow: workflow, language: briefLanguage, expecting: held),
             number: number, place: place, by: agent,
-            copy: await reviewedCopy(number, folder: folder, index: place.index))
+            copy: reviewed)
         guard let run = written.doc.reviewRun else { throw TrackerRefusal.writeFailed("no review was begun") }
         // Its program starts now, not at the revision's echo.
         await noteReviewChange(project: place.index.project)

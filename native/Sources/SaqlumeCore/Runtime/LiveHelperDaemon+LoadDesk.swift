@@ -151,6 +151,8 @@ extension LiveHelperDaemon {
             return HelperRouteResponse(type: "load_place_paused", payload: ["counted": .bool(counted)])
         case let .setLoadHold(held):
             return try await setLoadHold(held, context: context)
+        case let .setLoadOrder(tokens):
+            return try await setLoadOrder(tokens, context: context)
         case let .pauseLoadRun(token, paused):
             return try await pauseLoadRun(token, paused, context: context)
         case let .routinePauseRun(project, _, run, paused):
@@ -399,6 +401,26 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: "load_hold", payload: [
             "held": .bool(held), "changed": .bool(was != held), "saved": .bool(saved),
         ])
+    }
+
+    /// The owner puts the waiting runs in the order of [tokens] (task 526);
+    /// only from the window. A run gone or given its place since the press is
+    /// passed over, and the snapshot shows the order that came of it.
+    private nonisolated func setLoadOrder(
+        _ tokens: [String], context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
+        guard let desk = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
+        var changed = true
+        var saved = true
+        do {
+            changed = try await desk.order(tokens)
+        } catch {
+            // The order stands all the same, until the helper restarts.
+            saved = false
+            Task { await self.logFailure(component: "load_desk", operation: "order", error: error) }
+        }
+        return HelperRouteResponse(type: "load_order", payload: ["changed": .bool(changed), "saved": .bool(saved)])
     }
 
     /// The owner stops the run of `token`: TERM, and KILL on every stop
@@ -860,8 +882,8 @@ extension HelperRouteRequest {
     /// The load desk's routes, which the daemon answers outside its actor.
     var isTheLoadDesks: Bool {
         switch self {
-        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .stopLoadRun,
-             .pauseLoadRun, .routinePauseRun, .routineReturnAnswer, .describeLoad, .checkHeavyRun: true
+        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .setLoadOrder,
+             .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer, .describeLoad, .checkHeavyRun: true
         default: false
         }
     }

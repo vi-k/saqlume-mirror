@@ -2449,7 +2449,7 @@ final class AppController extends ChangeNotifier {
 
   /// The processes the panel lists: the helper's, less those a stop was
   /// confirmed on, with the pins pressed and not yet shown ([setProcessPin])
-  /// worn and placed as the helper places them — pinned rows first, each part
+  /// worn and placed as the helper places them — group by group, each
   /// by load — and cut to a shorter length asked ([setProcessRows]) as the
   /// helper cuts: by rows ([TopConsumer.rowKey]), so many pinned rows and so
   /// many busy ones, and every orphan.
@@ -2521,8 +2521,8 @@ final class AppController extends ChangeNotifier {
       for (final (place, consumer) in worn.indexed) consumer: place,
     };
     return worn..sort(
-      (a, b) => a.pinned != b.pinned
-          ? (a.pinned ? -1 : 1)
+      (a, b) => a.group != b.group
+          ? a.group.index.compareTo(b.group.index)
           : a.cpuCores != b.cpuCores
           ? b.cpuCores.compareTo(a.cpuCores)
           : places[a]!.compareTo(places[b]!),
@@ -3771,6 +3771,23 @@ final class AppController extends ChangeNotifier {
   /// the desk until a snapshot shows it.
   final Map<String, ({bool paused, bool answered})> _loadPausesAsked = {};
 
+  /// What the answered order waits by in [_loadPressesAnswered]; no token is
+  /// so short.
+  static const _loadOrderKey = 'order';
+
+  /// The order of the waiting the owner pressed (task 526), whole, and the
+  /// run pressed last: laid over the desk until a snapshot shows it. No
+  /// snapshot takes it off before the helper answered it: one from before
+  /// the press may show the very order a second press went back to.
+  ({List<String> order, String token, bool answered})? _loadOrderAsked;
+
+  /// Whether an order is on its way: the next one pressed waits for its
+  /// answer, so that no order overtakes a later one.
+  var _loadOrderSending = false;
+
+  /// The run whose row says what the last order could not do.
+  String? _loadOrderProblem;
+
   /// By a periodic task's run ([_routineRunKey]), the pause pressed in its
   /// tab or the going on (task 152), and when: laid over its summary until a
   /// snapshot shows it.
@@ -3794,13 +3811,16 @@ final class AppController extends ChangeNotifier {
   void Function()? _stopLoadDeskBeat;
 
   /// The desk as the screen shows it: the snapshot's, with the owner's
-  /// presses laid over it — the hold he pressed, and the runs he stopped
-  /// shown stopping at once. Null when the helper keeps no desk.
+  /// presses laid over it — the hold pressed, the order given to the
+  /// waiting, and the runs stopped shown stopping at once. Null when the
+  /// helper keeps no desk.
   LoadDesk? get loadDesk {
     final desk = _snapshot?.loadDesk;
     if (desk == null) return null;
     final hold = _loadHoldAsked;
-    final shown = hold == null ? desk : desk.withHeld(hold.held);
+    final held = hold == null ? desk : desk.withHeld(hold.held);
+    final order = _loadOrderAsked?.order;
+    final shown = order == null ? held : held.ordered(order);
     return shown.stopping(_loadStopsAsked.keys.toSet()).pausing({
       for (final MapEntry(:key, :value) in _loadPausesAsked.entries)
         key: value.paused,
@@ -3978,6 +3998,79 @@ final class AppController extends ChangeNotifier {
     _notify();
   }
 
+  /// Moves the waiting run of [token] one up in the queue, or one down (task
+  /// 526): shown at once, then `set_load_order` with the whole order, one at
+  /// a time — of presses made while one is on its way the last alone is sent.
+  /// Nothing while there is nobody to change places with.
+  Future<void> moveLoadRun(String token, {required bool up}) async {
+    final desk = loadDesk;
+    final other = desk?.neighbour(token, up: up)?.token;
+    if (desk == null || other == null) return;
+    if (_loadOrderProblem case final said?) _loadProblems.remove(said);
+    _loadOrderProblem = null;
+    _loadProblems.remove(token);
+    _loadPressesAnswered.remove(_loadOrderKey)?.call();
+    _loadOrderAsked = (
+      order: [
+        for (final waiter in desk.queue)
+          switch (waiter.token) {
+            final each when each == token => other,
+            final each when each == other => token,
+            final each => each,
+          },
+      ],
+      token: token,
+      answered: false,
+    );
+    _notify();
+    if (_loadOrderSending) return;
+    _loadOrderSending = true;
+    try {
+      while (true) {
+        final asked = _loadOrderAsked;
+        if (asked == null || asked.answered) break;
+        final answer = await _client.request<Map<String, Object?>>(
+          type: 'set_load_order',
+          payload: {'order': asked.order},
+        );
+        if (!identical(_loadOrderAsked, asked)) continue;
+        if (answer['saved'] == false) {
+          _loadOrderRefused(
+            asked.token,
+            lookupAppLocalizations(resolvedLocale).failureLoadOrderNotSaved,
+          );
+        }
+        // Nothing changed there, and no snapshot will come to show it.
+        if (answer['changed'] == false ||
+            _orderShown(_snapshot?.loadDesk, asked.order)) {
+          _loadOrderAsked = null;
+        } else {
+          _loadOrderAsked = (
+            order: asked.order,
+            token: asked.token,
+            answered: true,
+          );
+          _waitForLoadSnapshot(_loadOrderKey);
+        }
+      }
+    } catch (error) {
+      _loadOrderRefused(_loadOrderAsked?.token ?? token, _describeLoad(error));
+      _loadOrderAsked = null;
+    } finally {
+      _loadOrderSending = false;
+    }
+    _notify();
+  }
+
+  void _loadOrderRefused(String token, String said) {
+    _loadProblems[token] = said;
+    _loadOrderProblem = token;
+  }
+
+  /// Whether [desk] stands in [order] already, of those that wait still.
+  static bool _orderShown(LoadDesk? desk, List<String> order) =>
+      desk == null || identical(desk.ordered(order), desk);
+
   /// Whether [desk] shows the run of [token] stopping, or has it no more.
   static bool _stopShown(LoadDesk? desk, String token) => desk == null
       ? true
@@ -4018,6 +4111,8 @@ final class AppController extends ChangeNotifier {
     _loadPressesAnswered.remove(key)?.call();
     if (key == loadHoldKey) {
       if (_loadHoldAsked?.answered ?? false) _loadHoldAsked = null;
+    } else if (key == _loadOrderKey) {
+      if (_loadOrderAsked?.answered ?? false) _loadOrderAsked = null;
     } else {
       if (_loadStopsAsked[key]?.answered ?? false) _loadStopsAsked.remove(key);
       if (_loadPausesAsked[key]?.answered ?? false) {
@@ -4056,6 +4151,11 @@ final class AppController extends ChangeNotifier {
         when desk == null || desk.held == held) {
       _loadHoldAsked = null;
       _loadPressesAnswered.remove(loadHoldKey)?.call();
+    }
+    if (_loadOrderAsked case (:final order, token: _, answered: true)
+        when _orderShown(desk, order)) {
+      _loadOrderAsked = null;
+      _loadPressesAnswered.remove(_loadOrderKey)?.call();
     }
     _loadStopsAsked.removeWhere((token, asked) {
       // A kill has nothing to show until the run is gone.

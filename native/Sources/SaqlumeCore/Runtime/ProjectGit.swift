@@ -98,6 +98,27 @@ enum ProjectGit {
         return name.isEmpty ? nil : (name, tip)
     }
 
+    /// Whether the repository of [folder] has the commit [commit].
+    static func has(_ commit: String, in folder: String) -> Bool {
+        TrackerHistory.runInFolder(["cat-file", "-e", commit + "^{commit}"], folder: folder, seconds: seconds)
+            .status == 0
+    }
+
+    /// The branches under [prefixes] by their whole names, each with its tip
+    /// and its upstream's whole name, empty without one.
+    static func refs(_ prefixes: [String], in folder: String) -> [String: (tip: String, upstream: String)] {
+        let run = TrackerHistory.runInFolder(
+            ["for-each-ref", "--format=%(refname) %(objectname) %(upstream)"] + prefixes, folder: folder,
+            seconds: seconds)
+        guard run.status == 0 else { return [:] }
+        var out: [String: (tip: String, upstream: String)] = [:]
+        for line in lines(run) {
+            let parts = line.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+            if parts.count == 3 { out[parts[0]] = (parts[1], parts[2]) }
+        }
+        return out
+    }
+
     /// The commit branch [branch] stood at by [date], along its first
     /// parents; nil when it has none so old or git fails.
     static func tip(of branch: String, before date: Date, in root: String) -> String? {

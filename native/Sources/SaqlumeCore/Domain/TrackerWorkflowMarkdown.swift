@@ -113,6 +113,7 @@ enum TrackerWorkflowMarkdown {
             sections += cycleSections(cycle, language: language, sharing: sharing)
         }
         if let sessions = workflow.sessions?.markdown(language) { sections.append(sessions) }
+        if let repositories = workflow.repositories?.markdown(language) { sections.append(repositories) }
         return sections.joined(separator: "\n\n") + "\n"
     }
 
@@ -433,6 +434,9 @@ enum TrackerWorkflowMarkdown {
                 "     Имена сессий:       # Сессии {name: имя, field: ключ-поля}",
                 pad + "краткое имя проекта вместо папки и поля",
                 pad + "задачи, по которым зовут её сессию.",
+                "     Другие репозитории: # Репозитории",
+                pad + "и под ним по строке на каждый:",
+                pad + "- ../папка {main: основная-ветка}",
             ] : []) + [
                 "     Ключ (id) — строчная латиница, цифры и дефис. -->",
             ]
@@ -457,6 +461,9 @@ enum TrackerWorkflowMarkdown {
                 "     Session names:      # Sessions {name: short, field: field-key}",
                 pad + "the project's short name for its folder's,",
                 pad + "and the task fields its session goes by.",
+                "     Other repositories: # Repositories",
+                pad + "and under it a line for each:",
+                pad + "- ../folder {main: main-branch}",
             ] : []) + [
                 "     An id is lowercase latin letters, digits and hyphens. -->",
             ]

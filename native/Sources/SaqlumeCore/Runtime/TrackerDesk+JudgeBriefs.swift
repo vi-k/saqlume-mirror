@@ -10,7 +10,8 @@ extension TrackerDesk {
     /// Built again and the same byte for byte as the last one on that brief,
     /// it is that one, as with `makeBrief`.
     func makeJudgeBrief(
-        _ place: BriefPlace, on: TrackerBriefIssue, report: String, language: AppLanguage.Resolved
+        _ place: BriefPlace, on: TrackerBriefIssue, report: String, in repositories: ProjectRepositories,
+        language: AppLanguage.Resolved
     ) throws -> BriefMade {
         let (item, _, _, doc, cycle, stage) = place
         let isDesign = stage.id == Self.designStage
@@ -28,6 +29,10 @@ extension TrackerDesk {
         var facts = TrackerJudgeBrief.Facts(
             task: item.number, title: doc.title ?? item.title, stage: isDesign ? "design" : "review", number: 0,
             on: on.number, hasHistory: on.commit != nil)
+        // The commit is all a brief keeps of the repository its work is in.
+        if repositories.hasOthers, let home = on.commit.flatMap(repositories.holder), !home.isOwn {
+            facts.trackerFolder = project
+        }
         if isDesign {
             // The design as the brief before gave it: what a fix brought in
             // shows against it, as the last round's commit does on review.

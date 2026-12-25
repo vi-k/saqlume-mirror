@@ -27,6 +27,7 @@ import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/picker_card.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
 import 'package:saqlume/console/prompt_rule.dart';
+import 'package:saqlume/console/ways_blocked.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/pending_picker.dart';
@@ -995,6 +996,139 @@ void main() {
       await show(tester, place: over, consoleKeys: keys);
       await tester.pump();
       expect(written(tester), 'почини');
+    });
+
+    // «при нажатии на команду, блокировать все остальные подсказки. если
+    // промпт не пустой, блокировать команды» (the owner's task 495).
+    testWidgets('a command and words are never gathered into one message', (
+      tester,
+    ) async {
+      await show(tester, place: over, consoleKeys: keys);
+      await tester.pump();
+      void press(String way, {bool send = false}) =>
+          chosenWays.press(session.id, send ? way : '$way\n', send: send);
+
+      press('/rename имя');
+      press('принимаю');
+      press('/clear');
+      press('принимаю', send: true);
+      expect(written(tester), '/rename имя');
+      expect(chosenWays.of(session.id), isNot(contains('принимаю')));
+
+      // Typed over with words, the commands are blocked, the words not.
+      await tester.enterText(field, '  \n');
+      press('принимаю');
+      expect(written(tester), 'принимаю');
+      press('/clear');
+      press('! ls', send: true);
+      press('и покажи');
+      expect(written(tester), 'принимаю\nи покажи');
+      await tester.enterText(field, '');
+
+      // Sent by a plain click, it is still the field's till it went: Esc
+      // would put it back beside what was pressed meanwhile.
+      press('/rename имя', send: true);
+      await tester.pump(const Duration(seconds: 1));
+      expect(written(tester), isEmpty);
+      press('принимаю');
+      expect(written(tester), isEmpty);
+      expect(heldSends.undoAll(session.id), isTrue);
+      await tester.pump();
+      expect(written(tester), '/rename имя');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(heldSendDelay);
+      expect(sent, ['/rename имя']);
+      press('принимаю', send: true);
+      await tester.pump(heldSendDelay);
+      expect(sent, ['/rename имя', 'принимаю']);
+    });
+
+    // «можно возвращать цвет ранее нажатым, если промпт очищается» (the
+    // owner at the show of task 495).
+    testWidgets('a way put into it and wiped unsent is chosen no more, one '
+        'sent stays', (tester) async {
+      await show(tester, place: over, consoleKeys: keys);
+      await tester.pump();
+      void press(String way, {bool send = false}) =>
+          chosenWays.press(session.id, send ? way : '$way\n', send: send);
+      Set<String> chosen() => {
+        for (final way in ['раз', 'два', 'три'])
+          if (chosenWays.of(session.id).contains(way)) way,
+      };
+      chosenWays.choose(session.id, 'три');
+      press('раз');
+      press('два');
+      expect(chosen(), {'раз', 'два', 'три'});
+      await tester.enterText(field, 'раз');
+      expect(chosen(), {'раз', 'два', 'три'}, reason: 'not empty yet');
+      await tester.enterText(field, '');
+      expect(chosen(), {'три'}, reason: 'chosen elsewhere, it stays');
+
+      // Taken back by Esc and wiped: again none; sent, for good, and put
+      // once more and wiped it is the one sent still.
+      press('раз', send: true);
+      await tester.pump(const Duration(seconds: 1));
+      expect(chosen(), {'раз', 'три'});
+      heldSends.undoAll(session.id);
+      await tester.pump();
+      expect(written(tester), 'раз');
+      expect(chosen(), {'раз', 'три'});
+      await tester.enterText(field, '');
+      expect(chosen(), {'три'});
+      press('раз', send: true);
+      await tester.pump(heldSendDelay);
+      expect(sent, ['раз']);
+      expect(chosen(), {'раз', 'три'});
+      press('раз');
+      await tester.enterText(field, '');
+      expect(chosen(), {'раз', 'три'});
+
+      // Refused by the console, it is back in the field, and wiped there.
+      press('два', send: true);
+      await tester.pump(heldSendDelay);
+      drops.last();
+      await tester.pump();
+      expect(written(tester), 'два');
+      await tester.enterText(field, '');
+      expect(chosen(), {'раз', 'три'});
+    });
+
+    testWidgets('the page hears when what is written blocks other ways, not '
+        'of each letter', (tester) async {
+      await show(tester, place: over, consoleKeys: keys);
+      await tester.pump();
+      var told = 0;
+      void hear() => told++;
+      chosenWays.addListener(hear);
+      addTearDown(() => chosenWays.removeListener(hear));
+      await tester.enterText(field, 'п');
+      await tester.enterText(field, 'по');
+      await tester.enterText(field, 'поч');
+      expect(told, 1);
+      expect(waysBlocked(session.id), WaysBlocked.commands);
+      await tester.enterText(field, '/clear');
+      expect(told, 2);
+      expect(waysBlocked(session.id), WaysBlocked.all);
+      await tester.enterText(field, '');
+      expect(told, 3);
+      expect(waysBlocked(session.id), WaysBlocked.none);
+    });
+
+    testWidgets('a draft the field opens with blocks from the start', (
+      tester,
+    ) async {
+      conversationPromptDrafts.put(
+        promptDraftKey(session),
+        PromptDraft.atEnd('/clear'),
+      );
+      var told = 0;
+      void hear() => told++;
+      chosenWays.addListener(hear);
+      addTearDown(() => chosenWays.removeListener(hear));
+      await show(tester, place: over, consoleKeys: keys);
+      await tester.pump();
+      expect(told, greaterThan(0));
+      expect(waysBlocked(session.id), WaysBlocked.all);
     });
 
     // «при нажатии на подсказку без Cmd должно сразу отправлять промпт»

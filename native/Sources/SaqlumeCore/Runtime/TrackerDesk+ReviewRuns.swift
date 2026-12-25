@@ -5,6 +5,8 @@ import Foundation
 struct ReviewStart: Equatable, Sendable {
     /// The working copy whose commit is reviewed.
     var folder: String
+    /// The task's session named that copy for its work.
+    var isNamed = false
     /// The design's files, on design.
     var files: [String]? = nil
     /// How the approach changed, for a second review of one design.
@@ -115,7 +117,9 @@ extension TrackerDesk {
             guard let files = start.files, !files.isEmpty else { throw TrackerRefusal.briefFiles(number) }
             subject = try gateFiles(files, of: before.item)
         }
-        let facts = try copyFacts(start.folder, task: number)
+        let repositories = ProjectRepositories(project: project, choice: workflow)
+        let facts = try copyFacts(
+            start.folder, task: number, in: repositories, isDesign: isDesign && !start.isNamed)
 
         func enter() throws -> BriefPlace {
             _ = try agentStage(
@@ -133,7 +137,8 @@ extension TrackerDesk {
             run = held
             put(start.judge, anew: true, id: start.id, into: &run, notes: &notes)
         } else {
-            let made = try makeBrief(place, facts: facts, subject: subject, language: language)
+            let made = try makeBrief(
+                place, facts: facts, subject: subject, in: repositories, language: language)
             if made.isNew {
                 let stage = isDesign ? "design" : "review"
                 changed.setBriefs(
@@ -335,7 +340,9 @@ extension TrackerDesk {
         }
         var notes: [TrackerNote] = []
         var changed = place.doc
-        let made = try makeJudgeBrief(place, on: on, report: report, language: language)
+        let made = try makeJudgeBrief(
+            place, on: on, report: report, in: ProjectRepositories(project: project, choice: workflow),
+            language: language)
         if made.isNew {
             changed.setJudgeBriefs(
                 changed.judgeBriefs + [TrackerJudgeBriefIssue(number: made.issued.number, on: on.number)])

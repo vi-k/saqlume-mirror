@@ -2810,11 +2810,11 @@
   "@blockTrackerWorking": {"description": "Name of the panel's block, over the tracker block in the To Do tab, that lists the tasks at work, waiting for the owner and returned, and the epics and releases waiting at a gate."},
   "trackerWorkingBlock": "In Progress · {count}",
   "@trackerWorkingBlock": {"description": "The heading of the In Progress block: how many tasks, epics and releases it holds, those waiting for the owner too.", "placeholders": {"count": {"type": "int"}}},
-  "trackerOpenFold": "Open · {count}",
-  "@trackerOpenFold": {"description": "The row in an epic's section of the tracker that folds its open tasks, those neither put off nor closed (open, waiting, under way), over them: how many. A press folds or shows them; they are shown at first.", "placeholders": {"count": {"type": "int"}}},
-  "trackerDeferredFold": "Deferred · {count}",
-  "@trackerDeferredFold": {"description": "The row in an epic's section of the tracker that folds its put off tasks, between its open and its closed ones: how many. A press folds or shows them; they are shown at first.", "placeholders": {"count": {"type": "int"}}},
-  "trackerClosedFold": "Closed · {count}",
+  "trackerWorkingFold": "In progress · {count}",
+  "@trackerWorkingFold": {"description": "The row in an epic's section of the tracker that folds its tasks under way (in progress, waiting for the owner, returned), over them: how many. A press shows or folds them; they are folded at first.", "placeholders": {"count": {"type": "int"}}},
+  "trackerPendingFold": "Pending · {count}",
+  "@trackerPendingFold": {"description": "The row in an epic's section of the tracker that folds its tasks not begun (open, waiting on another task, put off), between those under way and those done: how many. A press shows or folds them; they are folded at first.", "placeholders": {"count": {"type": "int"}}},
+  "trackerClosedFold": "Done · {count}",
   "@trackerClosedFold": {"description": "The row in an epic's section of the tracker that folds its closed tasks, done and dropped, archived or not yet, under its other tasks: how many. A press shows or folds them; they are folded at first.", "placeholders": {"count": {"type": "int"}}},
   "trackerWorkingWaiting": "· {count} waiting",
   "@trackerWorkingWaiting": {"description": "The end of the In Progress block's heading while some wait for the owner: how many. It follows the heading and is never cut.", "placeholders": {"count": {"type": "int"}}},
@@ -3964,6 +3964,22 @@
   "processOrphanedFactLinux": "its parent has ended and the system took it in: nothing waits for it",
   "@processOrphanedFactLinux": {
     "description": "Linux: processOrphanedFact without launchd: an orphan's parent is the system's first process (task 421)."
+  },
+  "processBuildDaemons": "Build daemons",
+  "@processBuildDaemons": {
+    "description": "The name on the line above the rows of build daemons in the Processes block: Gradle and Kotlin daemons a session started and let go, which other builds still use. Above the line 'Orphans'."
+  },
+  "processGradleDaemon": "Gradle daemon",
+  "@processGradleDaemon": {
+    "description": "The name of a Gradle daemon in the Processes block, its card and the question about stopping it, in place of 'java'."
+  },
+  "processKotlinDaemon": "Kotlin daemon",
+  "@processKotlinDaemon": {
+    "description": "The name of a Kotlin compile daemon, as processGradleDaemon."
+  },
+  "processBuildDaemonFact": "a shared build daemon: it works for other builds too, and ends by itself when idle",
+  "@processBuildDaemonFact": {
+    "description": "A line in the card of a Gradle or Kotlin daemon, where an orphan's card says that nothing waits for it."
   },
   "cardPinnedNotRunning": "Pinned, not running right now",
   "@cardPinnedNotRunning": {
@@ -12232,6 +12248,10 @@
   "@rowActionReleaseQueue": {
     "description": "Hint of the play button in the runs block's heading, while the owner holds the queue."
   },
+  "rowActionRunUp": "Up in the queue",
+  "@rowActionRunUp": {"description": "Hint of the button in the card of a waiting run that moves it one up in the queue of heavy runs (task 526)."},
+  "rowActionRunDown": "Down in the queue",
+  "@rowActionRunDown": {"description": "Hint of the button in the card of a waiting run that moves it one down in the queue of heavy runs (task 526)."},
   "rowActionStopRun": "Stop the run",
   "@rowActionStopRun": {
     "description": "Hint of the power button of a run that holds a place."
@@ -12613,6 +12633,10 @@
   "failureLoadHoldNotSaved": "Held, but not written down: it holds until the helper restarts",
   "@failureLoadHoldNotSaved": {
     "description": "Under the runs block's heading after «Hold»: the helper holds the queue but could not write it to its file. Not a refusal."
+  },
+  "failureLoadOrderNotSaved": "Reordered, but not written down: the order holds until the helper restarts",
+  "@failureLoadOrderNotSaved": {
+    "description": "Under the row of a waiting run after «Up in the queue» or «Down in the queue»: the helper changed the order but could not write it to its file. Not a refusal."
   },
   "failureLoadReleaseNotSaved": "Let go, but not written down: after the helper restarts the queue is held again",
   "@failureLoadReleaseNotSaved": {
@@ -13061,6 +13085,10 @@
   "@changesNotTaken": {"description": "In place of a task's changes, when it has none kept."},
   "changesNoCode": "The project has no git: there is no code here.",
   "@changesNoCode": {"description": "A line over the documents of a task in a project outside git."},
+  "changesUnnamed": "The task’s working copy is not named yet: the code will be here once its session names it.",
+  "@changesUnnamed": {"description": "A line over the documents of a task in a project of several repositories, while no session said where the task is done."},
+  "changesNeverNamed": "The task’s working copy was never named: there is no code here.",
+  "@changesNeverNamed": {"description": "The same line of a closed task."},
   "changesReading": "Reading…",
   "@changesReading": {"description": "In place of a task's changes or of a file while they are read."},
   "changesEmpty": "No edits here.",

@@ -58,7 +58,7 @@ final class ForeignTreeTests: XCTestCase {
 
     private func read(_ work: Work, claimed: Set<String> = []) throws -> (TaskOwnership, Trunks, ChangeGit) {
         let git = try repo.changes(in: work.copy)
-        let trunks = try Trunks.read(git: git, mainCopyBranch: work.copy == repo.project ? nil : "refs/heads/main")
+        let trunks = try Trunks.read(git: git, named: work.copy == repo.project ? [] : ["refs/heads/main"])
         let ownership = try TaskOwnership.read(
             journal: try RefJournal.read("HEAD", git: git), spans: work.spans, trunks: trunks, known: work.known,
             claimed: claimed, git: git)

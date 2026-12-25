@@ -287,7 +287,8 @@ enum TrackerChange: Equatable, Sendable {
     /// The owner brings an archived task or epic back into the open list
     /// from its snapshot, with its number: last in its epic when that is
     /// open, else last at the top. An epic comes back without its tasks.
-    case reopen(number: Int)
+    /// [tip] is where its new work starts from (`TrackerMainTip`).
+    case reopen(number: Int, tip: TrackerMainTip = .own)
     /// The owner forgets an archived row; the history keeps it, and the
     /// number is not given out again. An epic's tasks lose their epic, or
     /// go too when `withTasks`.
@@ -363,7 +364,7 @@ enum TrackerChange: Equatable, Sendable {
     case agentStage(
         number: Int, by: TrackerAgent, stage: String, skip: String?,
         workflow: TrackerWorkflowChoice, expecting: TrackerHeld? = nil, rework: Bool = false,
-        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil)
+        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, tip: TrackerMainTip = .own)
     /// `start_review` of a session (task 390): the app reviews the task's
     /// stage (`startReview`).
     case startReview(
@@ -746,13 +747,13 @@ extension TrackerChange {
         case let .remove(number, withTasks, _):
             withTasks ? "Remove #\(number) with its tasks" : "Remove #\(number)"
         // `historyMessage` says `epic` for an epic's row.
-        case let .reopen(number): "Reopen task \(number)"
+        case let .reopen(number, _): "Reopen task \(number)"
         case let .forget(number, _): "Forget task \(number)"
         case .rekeyHolder, .rekeyHolders: "Hand #… to another session"
         case let .post(number, _, _, _): "Session post on #\(number)"
         case let .ownerSaid(number, _, _, _, _, _, _): "Owner's words in #\(number)"
         case let .agentStatus(number, _, status, _, _, _, _, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
-        case let .agentStage(number, _, stage, _, _, _, _, _, _): "#\(number) on stage \(stage) by a session"
+        case let .agentStage(number, _, stage, _, _, _, _, _, _, _): "#\(number) on stage \(stage) by a session"
         case let .startReview(number, _, _, _, _, _): "Review of #\(number) begun"
         case let .reviewRun(number, _, change, _, _): "Review of #\(number): \(change.summary)"
         case let .acceptStage(number, stage, _, _, _, _): "Stage \(stage) of #\(number) accepted"
@@ -1108,12 +1109,20 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case noReviewHere(Int, String)
     /// A review of a design asked without the design's files.
     case briefFiles(Int)
-    /// The folder a review is asked of is no working copy of the project's
-    /// repository.
-    case briefFolder(String)
+    /// The folder a review is asked of is no working copy of a repository of
+    /// the project's; [among] are the rows of its list the copy may be of,
+    /// each with why it does not do (task 469).
+    case briefFolder(String, among: [String])
+    /// The copy is of a repository the project lists, folder [0], and the
+    /// row for it does not do: its line and why (task 469).
+    case repositoryBroken(String, line: Int, String)
     /// The work of task [0] begins and nothing says which working copy of
-    /// project [1] it is in (task 452). `tracker_copy_unnamed`.
-    case copyUnnamed(Int, String)
+    /// project [1] it is in (task 452), nor, with [among], of which of its
+    /// repositories (task 469). `tracker_copy_unnamed`.
+    case copyUnnamed(Int, String, among: [String] = [])
+    /// Task [0] is named a copy of repository [2] with work done in another
+    /// already (task 469): one task is done in one repository.
+    case otherRepository(Int, TaskChangeDesk.WorkDone, String)
     /// The working copy holds work not committed: the task, the paths and
     /// how many more.
     case uncommitted(Int, [String], more: Int)
@@ -1372,7 +1381,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .noReviewHere: "tracker_no_review_here"
         case .briefFiles: "tracker_brief_files"
         case .briefFolder: "tracker_brief_folder"
+        case .repositoryBroken: "tracker_repository_broken"
         case .copyUnnamed: "tracker_copy_unnamed"
+        case .otherRepository: "tracker_other_repository"
         case .uncommitted: "tracker_uncommitted"
         case .fileTooLarge: "tracker_file_too_large"
         case .notAFile, .noSuchFile: "tracker_not_a_file"
@@ -1842,10 +1853,26 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .briefFiles(number):
             return "Task #\(number) is on the design stage: files names the files of the task that make the design, "
                 + "the ones the reviewer reviews. Put them with put_file first."
-        case let .briefFolder(folder):
+        case let .briefFolder(folder, among):
             return "\(folder) is no working copy of this project's repository: name the folder of the copy the work "
-                + "is committed in, by its absolute path."
-        case let .copyUnnamed(number, project):
+                + "is committed in, by its absolute path. A project of several repositories lists the others in its "
+                + ".tracker/workflow.md, a line each under the heading # Repositories: - <path> {main: <branch>}. "
+                + "If the copy is of one it should list, ask the owner to add it."
+                + (among.isEmpty ? "" : " The copy may be of one that does not do now: " + among.joined(separator: "; "))
+        case let .repositoryBroken(folder, line, problem):
+            return "The copy is of \(folder), which the project lists in its .tracker/workflow.md, line \(line), and "
+                + "that line does not do: \(problem) Ask the owner to mend it, then make this call again."
+        case let .copyUnnamed(number, _, among) where !among.isEmpty:
+            return "The project has several repositories, \(among.joined(separator: ", ")), and Saqlume does not guess "
+                + "which one task #\(number) is done in, whatever folder your session stands in. Call take_task "
+                + "{task: \(number), folder} or set_stage with folder, the root of the working copy you do its work in, "
+                + "then make this call again. It is asked once for a task."
+        case let .otherRepository(number, done, other):
+            return "One task is done in one repository, and task #\(number) has work in \(done.repository) already: "
+                + done.found.joined(separator: "; ") + (done.more > 0 ? "; and \(done.more) more" : "")
+                + ". Work in \(other) is another task: offer it to the owner. If what is named here is not this "
+                + "task's, take it out of the copy, then make this call again."
+        case let .copyUnnamed(number, project, _):
             return "Saqlume keeps the changes of task #\(number) for the owner and does not know which working copy you "
                 + "do it in: your session stands in the main one, \(project), and the project has others. Call "
                 + "take_task {task: \(number), folder} with the root of the copy you work in, \(project) itself if "
@@ -3053,7 +3080,7 @@ actor TrackerDesk {
         switch change {
         case let .remove(number, _, _):
             if let item = current.item(number) { return "\(change.summary): \(item.title)" }
-        case let .reopen(number):
+        case let .reopen(number, _):
             if let row = current.archive?.row(number) { return "Reopen \(row.kind.rawValue) \(number)" }
         case let .forget(number, _):
             if let row = current.archive?.row(number) { return "Forget \(row.kind.rawValue) \(number)" }
@@ -3177,8 +3204,8 @@ actor TrackerDesk {
         case let .remove(number, withTasks, workflow):
             try remove(number: number, withTasks: withTasks, workflow: workflow)
             return true
-        case let .reopen(number):
-            try reopen(number: number)
+        case let .reopen(number, tip):
+            try reopen(number: number, tip: tip)
             return true
         case let .forget(number, withTasks):
             try forget(number: number, withTasks: withTasks)
@@ -3220,10 +3247,10 @@ actor TrackerDesk {
                 number: number, by: by, start, workflow: workflow, language: language, expecting: expecting)
         case let .reviewRun(number, run, change, workflow, language):
             return try changeReview(number: number, run: run, change, workflow: workflow, language: language)
-        case let .agentStage(number, by, stage, skip, workflow, expecting, rework, outcome, files):
+        case let .agentStage(number, by, stage, skip, workflow, expecting, rework, outcome, files, tip):
             return try agentStage(
                 number: number, by: by, stage: stage, skip: skip, workflow: workflow, expecting: expecting,
-                rework: rework, outcome: outcome, files: files)
+                rework: rework, outcome: outcome, files: files, tip: tip)
         case let .acceptStage(number, stage, since, composition, workflow, skip):
             return try acceptStage(
                 number: number, stage: stage, since: since, composition: composition, workflow: workflow, skip: skip)
@@ -6358,7 +6385,7 @@ actor TrackerDesk {
     func agentStage(
         number: Int, by caller: TrackerAgent, stage key: String, skip: String?,
         workflow: TrackerWorkflowChoice, expecting: TrackerHeld?, rework: Bool = false,
-        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil
+        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, tip: TrackerMainTip = .own
     ) throws -> Bool {
         let by = caller
         let item = try item(number)
@@ -6736,7 +6763,7 @@ actor TrackerDesk {
                 try acceptReleaseOnWords(item, file: file, text: text, doc: doc, gate: gate, by: by, words: entry)
                 return try agentStage(
                     number: number, by: caller, stage: key, skip: skip, workflow: workflow, expecting: expecting,
-                    rework: rework, outcome: outcome)
+                    rework: rework, outcome: outcome, tip: tip)
             }
         }
         // A stage the owner accepted before is passed over with a reason
@@ -6846,7 +6873,7 @@ actor TrackerDesk {
         // The session's advice was on the handing over this step ends, on the
         // same stage too: a withdrawal (codex review of task 267, round 2).
         changed.advice = nil
-        if isTask { writeStart(into: &changed, entering: key, before: before) }
+        if isTask { writeStart(into: &changed, entering: key, before: before, tip: tip) }
         // The review the app runs is of the stage left.
         if isTask, before.stage != key {
             // Up to its stage the owner's stop holds; past it the review is

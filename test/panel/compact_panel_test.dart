@@ -3755,7 +3755,7 @@ void main() {
       CompactBlockKind.todo,
       CompactBlockKind.trackerWorking,
     ]) {
-      for (final fold in ['epic', 'open', 'deferred', 'closed']) {
+      for (final fold in ['epic', 'working', 'pending', 'closed']) {
         testWidgets('unfolding the $fold fold of an epic in ${kind.name} '
             'under the pointer lets the side go at once (task 339)', (
           tester,
@@ -3798,9 +3798,9 @@ void main() {
                 item(
                   number,
                   status: switch (fold) {
-                    'deferred' => 'deferred',
+                    'pending' => 'open',
                     'closed' => 'done',
-                    _ => 'open',
+                    _ => 'working',
                   },
                 ),
             ],
@@ -3845,9 +3845,13 @@ void main() {
               }),
             );
             expect(press, findsOneWidget);
-            // Folded first, by a touch that stands on nothing: the epic and
-            // its open and put off ones are shown at first.
-            if (fold != 'closed') {
+            // Folded first, by a touch that stands on nothing: the epic, its
+            // group of tasks open, is shown at first.
+            if (fold == 'epic') {
+              await tester.tap(
+                find.byKey(const ValueKey('tracker-group-fold-working-1-epic')),
+              );
+              await tester.pumpAndSettle();
               await tester.tap(press);
               await tester.pumpAndSettle();
             }
@@ -16374,6 +16378,97 @@ void main() {
       );
     });
 
+    /// A Gradle daemon a session let go works for other builds too: it stands
+    /// under a line of its own above the orphans, by its own name, and its
+    /// card does not say that nothing waits for it. The owner's word of
+    /// 2026-12-26, «но 9280 отмечен сиротой» (task 524).
+    testWidgets('a build daemon stands under its own line by its name', (
+      tester,
+    ) async {
+      const at = '2026-08-24T05:00:00.000Z';
+      Map<String, Object?> stray(int pid, String program, {String? daemon}) =>
+          topConsumerJson(
+            programName: program,
+            cpuCores: 0,
+            pid: pid,
+            startedAt: at,
+            parentName: 'launchd',
+            sessionId: 'session-b',
+            sessionName: 'hb#77',
+            orphaned: true,
+            buildDaemon: daemon,
+          );
+      await open(
+        tester,
+        withCentre: true,
+        snapshot: snapshotJson(
+          topConsumers: [
+            topConsumerJson(
+              programName: 'grep',
+              cpuCores: 0.9,
+              pid: 500,
+              startedAt: at,
+            ),
+            stray(9280, 'java', daemon: 'gradle'),
+            stray(9300, 'java', daemon: 'kotlin'),
+            stray(9400, 'java'),
+          ],
+        ),
+      );
+
+      Finder line(String label) => find.descendant(
+        of: find.byType(ConsumersBlock),
+        matching: find.byKey(ValueKey('group-line-$label')),
+      );
+      final gradle = _row('hb#77: Gradle daemon');
+      final tops = [
+        for (final part in [
+          _row('grep'),
+          line('Build daemons'),
+          gradle,
+          _row('hb#77: Kotlin daemon'),
+          line('Orphans'),
+          _row('hb#77: java'),
+        ])
+          tester.getRect(part).top,
+      ];
+      expect(tops, [...tops]..sort());
+      expect(tops.toSet(), hasLength(6));
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(gradle));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      Finder inCard(String text) => find.descendant(
+        of: find.byType(ConsumerHoverCard),
+        matching: find.textContaining(text),
+      );
+      expect(inCard('Gradle daemon'), findsOneWidget);
+      expect(
+        inCard(
+          'a shared build daemon: it works for other builds too, and ends by '
+          'itself when idle',
+        ),
+        findsOneWidget,
+      );
+      expect(inCard('nothing waits'), findsNothing);
+
+      helper.reply('prepare_process_stop', {
+        'id': 'challenge-1',
+        'state': 'ready',
+        'reason': null,
+        'channel': 'local',
+        'operation': 'graceful',
+        'summary': {'process_count': 1, 'resident_bytes': 50724864},
+        'expires_at': '2026-08-24T09:01:00.000Z',
+      });
+      await tester.tap(find.byKey(const Key('row-kill-9280')));
+      await tester.pumpAndSettle();
+      expect(find.text('Stop Gradle daemon?'), findsOneWidget);
+    });
+
     /// Orphans and nothing else still stand under their line, at the top of
     /// the block: with no word on the rows, the line is what says it.
     testWidgets('orphans alone stand under their line at the top', (
@@ -22940,14 +23035,28 @@ void main() {
     Map<String, Object?> desk({
       bool held = false,
       List<Map<String, Object?>> holders = const [],
+      List<String> waiting = const [],
+      List<Map<String, Object?>> standing = const [],
     }) => {
       'held': held,
       'places': 2,
       'share': {'cpus': 7, 'memory_mb': 16384},
       'files': true,
       'holders': holders,
-      'waiting': <Object?>[],
+      'waiting': [
+        for (final (at, token) in waiting.indexed)
+          {
+            'token': token,
+            'position': at + 1,
+            'cwd': '/nowhere/saqlume',
+            'label': 'run $token',
+            'command': ['swift', 'test'],
+            'since': '2026-08-20T00:00:00Z',
+          },
+      ],
+      'standing': standing,
       'outside': <Object?>[],
+      'reorders': true,
     };
 
     Finder loadBlock() => find.ancestor(
@@ -23058,6 +23167,172 @@ void main() {
       // Closed, not standing empty with its edge of buttons.
       expect(find.byType(LoadRunHoverCard), findsNothing);
       expect(find.byType(HoverCardButtons), findsNothing);
+    });
+
+    /// The owner's words (task 526): «карточка при смене позиции не должна
+    /// перемещаться, чтобы кнопки не скакали под указателем».
+    group('the order of the waiting', () {
+      final card = find.byType(LoadRunHoverCard);
+      Finder row(String token) => find.byKey(ValueKey('run:$token'));
+      Finder up(String token) => find.byKey(Key('load-up-$token'));
+
+      List<String> order(WidgetTester tester, List<String> tokens) =>
+          [...tokens.where((token) => row(token).evaluate().isNotEmpty)]..sort(
+            (a, b) => tester
+                .getTopLeft(row(a))
+                .dy
+                .compareTo(tester.getTopLeft(row(b)).dy),
+          );
+
+      /// Opens the card of [token] and brings the mouse onto its «Up».
+      Future<TestGesture> ontoUp(WidgetTester tester, String token) async {
+        await tester.ensureVisible(row(token));
+        await tester.pumpAndSettle();
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(tester.getCenter(row(token)));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(card, findsOneWidget);
+        await mouse.moveTo(tester.getCenter(up(token)));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(card, findsOneWidget);
+        return mouse;
+      }
+
+      testWidgets('presses one after another by a mouse that stands still '
+          'take the run to the top, and its card stays', (tester) async {
+        helper.reply('set_load_order', {'changed': true, 'saved': true});
+        final tokens = ['a', 'b', 'c', 'd', 'e'];
+        await open(
+          tester,
+          withCentre: true,
+          snapshot: snapshotJson(loadDesk: desk(waiting: tokens)),
+        );
+        final mouse = await ontoUp(tester, 'e');
+        final button = tester.getCenter(up('e'));
+        final stood = tester.getRect(card);
+        final rowStood = tester.getTopLeft(row('e')).dy;
+        for (var press = 0; press < 4; press += 1) {
+          await mouse.down(button);
+          await tester.pump();
+          await mouse.up();
+          await tester.pump();
+          await tester.pump();
+          expect(tester.getCenter(up('e')), button, reason: 'press $press');
+        }
+        expect(order(tester, tokens), ['e', 'a', 'b', 'c', 'd']);
+        expect(asked('set_load_order').last, {
+          'order': ['e', 'a', 'b', 'c', 'd'],
+        });
+        expect(tester.getTopLeft(row('e')).dy, lessThan(rowStood));
+        expect(tester.getRect(card).topLeft, stood.topLeft);
+
+        // Nowhere further: the button rests where it was, and a press on it
+        // asks for nothing.
+        final sent = asked('set_load_order').length;
+        await mouse.down(button);
+        await mouse.up();
+        helper.publish(
+          snapshotJson(loadDesk: desk(waiting: ['e', 'a', 'b', 'c', 'd'])),
+        );
+        await tester.pumpAndSettle();
+        expect(asked('set_load_order'), hasLength(sent));
+        expect(tester.getCenter(up('e')), button);
+
+        // Off the card and the side, the card goes as any other.
+        await mouse.moveTo(const Offset(1000, 600));
+        await tester.pump(Duration.zero);
+        await tester.pumpAndSettle();
+        expect(card, findsNothing);
+      });
+
+      testWidgets('a run gone past the edge of the list keeps its card while '
+          'the pointer is on it', (tester) async {
+        final others = [
+          for (var at = 0; at < 60; at += 1)
+            {
+              ...holder(),
+              'token': 'r$at',
+              'stood_at': '2026-08-20T00:02:00Z',
+              'by': ['owner'],
+            },
+        ];
+        await open(
+          tester,
+          withCentre: true,
+          snapshot: snapshotJson(
+            loadDesk: desk(standing: others, waiting: ['a', 'x']),
+          ),
+        );
+        final mouse = await ontoUp(tester, 'x');
+        final button = tester.getCenter(up('x'));
+        final list = find.ancestor(
+          of: row('x'),
+          matching: find.byType(Scrollable),
+        );
+        final seenFrom = tester.getTopLeft(list.first).dy;
+        helper.publish(
+          snapshotJson(
+            loadDesk: desk(
+              holders: [
+                {...holder(), 'token': 'x'},
+              ],
+              standing: others,
+              waiting: ['a'],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getBottomLeft(row('x')).dy, lessThan(seenFrom));
+        expect(card, findsOneWidget);
+        expect(tester.getCenter(up('x')), button);
+
+        await mouse.moveTo(const Offset(1000, 600));
+        await tester.pump(Duration.zero);
+        await tester.pumpAndSettle();
+        expect(card, findsNothing);
+      });
+
+      testWidgets('the queue that moves by itself, and the place the run is '
+          'given, leave the card and its buttons where they are', (
+        tester,
+      ) async {
+        await open(
+          tester,
+          withCentre: true,
+          snapshot: snapshotJson(
+            loadDesk: desk(holders: [holder()], waiting: ['a', 'b', 'c']),
+          ),
+        );
+        await ontoUp(tester, 'c');
+        final button = tester.getCenter(up('c'));
+        final rowStood = tester.getTopLeft(row('c')).dy;
+        helper.publish(snapshotJson(loadDesk: desk(waiting: ['c'])));
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(row('c')).dy, isNot(rowStood));
+        expect(tester.getCenter(up('c')), button);
+
+        helper.publish(
+          snapshotJson(
+            loadDesk: desk(
+              holders: [
+                {...holder(), 'token': 'c'},
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(card, findsOneWidget);
+        expect(tester.getCenter(up('c')), button);
+        expect(
+          tester.getTopLeft(find.byKey(const Key('load-card-stop-c'))).dy,
+          greaterThan(button.dy),
+          reason: 'the stop does not come under the pointer',
+        );
+      });
     });
 
     testWidgets('the stop asks first: «Cancel» sends nothing, «Stop the run» '

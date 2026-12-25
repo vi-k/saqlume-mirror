@@ -72,6 +72,16 @@ final class LoadDeskRouteTests: XCTestCase {
         XCTAssertTrue(HelperRouteKind.stopLoadRun.leavesTheLine)
         XCTAssertThrowsError(try HelperRouteRequest.decode(
             kind: .stopLoadRun, payload: ["token": .string("t"), "kill": .bool(true)]))
+        guard case .setLoadOrder(tokens: ["b", "a"]) = try HelperRouteRequest.decode(
+            kind: .setLoadOrder, payload: ["order": .array([.string("b"), .string("a")])])
+        else { return XCTFail("the order is not read") }
+        for bad: [String: JSONValue] in [
+            [:], ["order": .string("a")], ["order": .array([.string("")])], ["order": .array([.number(1)])],
+            ["order": .array([.string("a"), .string("a")])], ["order": .array([]), "token": .string("a")],
+            ["order": .array((0...1_000).map { .string("t\($0)") })],
+        ] {
+            XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .setLoadOrder, payload: bad), "\(bad)")
+        }
     }
 
     // MARK: - Whose run
@@ -204,7 +214,7 @@ final class LoadDeskRouteTests: XCTestCase {
             context: caller(Self.wrapper, running))
         func watch(_ sessions: [TrackedAgentSession], _ rows: [AgentSession]) async -> [String?] {
             await running.daemon.watchLoadRuns(
-                sessions: sessions, rows: rows, processes: Self.table, shape: ProcessTreeShape(), at: Self.now)
+                sessions: sessions, rows: rows, processes: Self.table, shape: ProcessTreeShape(), buildDaemons: [:], at: Self.now)
             return await desk.state().holders.map(\.session)
         }
 
@@ -243,7 +253,7 @@ final class LoadDeskRouteTests: XCTestCase {
             shape: ProcessTreeShape(
                 detached: [server.identity], threadServers: [server.identity],
                 rootByThread: [thread: Self.agent.identity]),
-            at: Self.now)
+            buildDaemons: [:], at: Self.now)
 
         let named = await desk.state().holders.map(\.session)
         XCTAssertEqual(rows.count, 1)
@@ -275,7 +285,7 @@ final class LoadDeskRouteTests: XCTestCase {
         func shown(on shape: ProcessTreeShape) async -> String? {
             await running.daemon.watchLoadRuns(
                 sessions: tracked + [second], rows: rows, processes: Self.table + [server, run, other],
-                shape: shape, at: Self.now)
+                shape: shape, buildDaemons: [:], at: Self.now)
             return await desk.state().holders.first?.session
         }
         func shape(
@@ -382,16 +392,22 @@ final class LoadDeskRouteTests: XCTestCase {
 
         var refused: [String?] = []
         for context in [caller(Self.wrapper, running), caller(Self.stranger, running), .unknown] {
-            for route: HelperRouteRequest in [.setLoadHold(held: true), .stopLoadRun(token: token)] {
+            for route: HelperRouteRequest in [
+                .setLoadHold(held: true), .setLoadOrder(tokens: [token]), .stopLoadRun(token: token),
+            ] {
                 refused.append(await Self.failureCode { try await running.daemon.handle(route, context: context) })
             }
         }
         let held = try await running.daemon.handle(.setLoadHold(held: true), context: caller(Self.window, running))
+        let order = try await running.daemon.handle(
+            .setLoadOrder(tokens: [token, "nobody"]), context: caller(Self.window, running))
+        XCTAssertEqual(order.type, "load_order")
+        XCTAssertEqual(order.payload, ["changed": .bool(false), "saved": .bool(true)], "a run with a place does not move")
         let unknown = await Self.failureCode {
             try await running.daemon.handle(.stopLoadRun(token: "nobody"), context: self.caller(Self.window, running))
         }
 
-        XCTAssertEqual(refused, Array(repeating: "owner_only", count: 6))
+        XCTAssertEqual(refused, Array(repeating: "owner_only", count: 9))
         XCTAssertEqual(fixture.stopSignals.attempts(), [])
         XCTAssertEqual(held.payload, ["held": .bool(true), "changed": .bool(true), "saved": .bool(true)])
         let state = await running.daemon.loadDeskWiring.desk?.state()

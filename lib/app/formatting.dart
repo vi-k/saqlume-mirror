@@ -7,6 +7,7 @@ import '../core/model/hook_state.dart';
 import '../core/model/host_sample.dart';
 import '../core/model/incident.dart';
 import '../core/model/protocol_values.dart';
+import '../core/model/snapshot.dart';
 import '../core/model/stop.dart';
 import '../l10n/app_localizations.dart';
 
@@ -33,6 +34,16 @@ String formatDecimal(num value, {int digits = 1, bool keepNoughts = false}) {
   final pattern = digits == 0 ? '0' : '0.$places';
   return NumberFormat(pattern, 'en').format(value);
 }
+
+/// What a process is called wherever the owner reads its name: a build daemon
+/// by what it is, since the program of every one of them is `java`, and any
+/// other process by its program.
+String processNameOf(AppLocalizations words, TopConsumer process) =>
+    switch (process.buildDaemon) {
+      BuildDaemon.gradle => words.processGradleDaemon,
+      BuildDaemon.kotlin => words.processKotlinDaemon,
+      null => process.programName,
+    };
 
 /// Processor use as a share of the whole machine, which is the base the helper
 /// normalises against: 100% means every core is busy at once.

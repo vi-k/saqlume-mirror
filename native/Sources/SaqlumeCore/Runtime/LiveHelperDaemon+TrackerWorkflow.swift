@@ -151,8 +151,14 @@ extension LiveHelperDaemon {
         // The owner's file changed: every list the window reads carries the
         // workflow again, without waiting for a sampling cycle.
         await noticeTrackerWorkflowChange()
-        var payload = Self.workflowFilesAnswer(
-            source.choose(project: main.map { URL(fileURLWithPath: $0) }, language: language))
+        let choice = source.choose(project: main.map { URL(fileURLWithPath: $0) }, language: language)
+        // What the disk has of the repositories the project lists is git's to
+        // say, and is asked for the owner's look alone (task 469).
+        var missing: [TrackerWorkflowIssue] = []
+        if let main, choice.repositories != nil {
+            missing = await Task.detached { ProjectRepositories(project: main, choice: choice).problems() }.value
+        }
+        var payload = Self.workflowFilesAnswer(choice, repositories: missing)
         if let path { payload["path"] = .string(path) }
         // The type a new type or a new look of one is of (task 424).
         if let key { payload["key"] = .string(key.rawValue) }
@@ -415,7 +421,10 @@ extension LiveHelperDaemon {
     /// beside it, as `types/post.md` (task 424): what the build says of
     /// them — a sign not of the set, an icon that does not pass — reaches
     /// the window as a workflow file's does. A workflow file has no `name`.
-    static func workflowFilesAnswer(_ choice: TrackerWorkflowChoice) -> [String: JSONValue] {
+    /// With what is wrong with the [repositories] the project's file lists.
+    static func workflowFilesAnswer(
+        _ choice: TrackerWorkflowChoice, repositories: [TrackerWorkflowIssue] = []
+    ) -> [String: JSONValue] {
         func issue(_ issue: TrackerWorkflowIssue) -> JSONValue {
             .object(["line": .number(Double(issue.line)), "message": .string(issue.message)])
         }
@@ -426,7 +435,8 @@ extension LiveHelperDaemon {
                 "exists": .bool(file.exists),
                 "version": file.version.map { .number(Double($0)) } ?? .null,
                 "problem": file.problem.map(issue) ?? .null,
-                "warnings": .array(file.warnings.map(issue)),
+                "warnings": .array(
+                    (file.warnings + (file.origin == .project && name == nil ? repositories : [])).map(issue)),
                 "extends": .bool(file.extends),
             ]
             if let name { fields["name"] = .string(name) }

@@ -125,6 +125,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerJudgeBrief.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerLineComments.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerNote.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerQuestions.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerRepositories.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerSlug.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageJourney.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageLimits.swift
@@ -364,6 +365,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadPlaceFiles.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ObservedTelegramCredentialStore.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProjectGit.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProjectRepositories.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ReviewCommands.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ReviewDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineCommandRunner.swift

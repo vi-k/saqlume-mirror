@@ -1718,7 +1718,7 @@ extension TrackerDesk {
     /// and takes the unpacked snapshot away. A task leaves its release when
     /// it is still open, releases on or off, and an acceptance of it is
     /// withdrawn; a closed one keeps its number (the model's Reopen).
-    func reopen(number: Int) throws {
+    func reopen(number: Int, tip: TrackerMainTip = .own) throws {
         let archive = try writableArchive()
         guard let row = archive.row(number) else { throw TrackerRefusal.noSuchItem(number) }
         // A closed release is not changed: it is what it shipped.
@@ -1746,7 +1746,7 @@ extension TrackerDesk {
         if row.kind == .epic { try dropTaskFolders(in: folder) }
         dropAtomicWriteFiles(in: folder)
         let place = try placement(in: siblings(epic: epic?.number), after: nil, atEnd: true)
-        let left = try reopenHeader(of: row, in: folder, order: place.order)
+        let left = try reopenHeader(of: row, in: folder, order: place.order, tip: tip)
         try renumber(place.renumber)
         // What the reopen itself laid out, to tell it from anything written
         // into the folder once it is back.
@@ -1821,7 +1821,7 @@ extension TrackerDesk {
     /// releases are its row's in the index, which a move in the archive
     /// edits and the snapshot does not know: the open ones go (answered, the
     /// releases it left), and the closed ones stay (task 420).
-    private func reopenHeader(of row: TrackerArchiveRow, in folder: String, order: Int) throws -> [Int] {
+    private func reopenHeader(of row: TrackerArchiveRow, in folder: String, order: Int, tip: TrackerMainTip) throws -> [Int] {
         let file = folder + "/"
             + (row.kind == .epic ? "epic.md" : row.kind == .routine ? RoutineFormat.file(in: absolute(folder)) : "task.md")
         let text = try read(file)
@@ -1879,7 +1879,7 @@ extension TrackerDesk {
             doc.setReleases(row.releases.filter { openRelease($0) == nil })
         }
         doc.set("order", String(order))
-        if row.kind == .task { reopenStart(of: row, in: &doc) }
+        if row.kind == .task { reopenStart(of: row, in: &doc, tip: tip) }
         let out = TrackerFormat.appending(
             entry(note: .reopened),
             to: TrackerFormat.replacingHeader(in: text, with: doc))

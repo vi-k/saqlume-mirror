@@ -34,6 +34,7 @@ struct SessionMoment: Sendable {
     /// The session had messages before this one, and no changes kept.
     var isLate = false
     var named: NamedCopy?
+    var home: SessionHome?
 }
 
 /// What the tab shows of a session besides the files.
@@ -70,6 +71,7 @@ struct SessionChangeSummary: Sendable {
     var objects = ""
     var alternates = ""
     var root = ""
+    var home: SessionHome?
 }
 
 /// Keeps the changes of one project's sessions and answers of them (task
@@ -82,6 +84,17 @@ struct SessionChangeDesk: Sendable {
     let project: String
 
     private var tasks: TaskChangeDesk { TaskChangeDesk(base: base, project: project) }
+
+    /// The changes of the tasks the session of [record] may have held, and
+    /// the repository its work is in as their project knows it.
+    private func work(_ record: SessionChangeRecord) -> (tasks: TaskChangeDesk, repository: WorkRepository) {
+        guard let home = record.home else { return (tasks, tasks.repositories.own) }
+        let repositories = ProjectRepositories(project: home.tracker)
+        return (
+            TaskChangeDesk(base: base, project: repositories.own.folder, repositories: repositories),
+            WorkRepository(folder: project, main: home.main, shared: ProjectGit.commonDir(project), line: 0)
+        )
+    }
 
     func store(_ session: String) -> TaskChangeStore {
         TaskChangeStore(base: base, project: project, owner: .session(session))
@@ -138,6 +151,7 @@ struct SessionChangeDesk: Sendable {
         }
         Self.settleShared(&record)
         record.named = moment.named
+        record.home = moment.home
         if case let .message(said, of, packet) = moment.move {
             // The same packet sent again, its answer lost.
             if let packet, record.boundaries.contains(where: { $0.packet == packet }) { return }
@@ -357,8 +371,11 @@ struct SessionChangeDesk: Sendable {
     /// session held, and its other sessions.
     private func claimed(besides record: SessionChangeRecord) throws -> Set<String> {
         let git = try git(record.session, root: project)
-        let trunks = try tasks.trunks(git, root: project)
-        var out = tasks.claimed(besides: record.allTasks, trunks: trunks)
+        let work = work(record)
+        let trunks = try work.tasks.trunks(git, root: project, of: work.repository)
+        var out = work.tasks.claimed(besides: record.allTasks, trunks: trunks, in: work.repository)
+        // The repository may have a tracker of its own, with other numbers.
+        if record.home != nil { out.formUnion(tasks.claimed(besides: [], trunks: trunks, in: tasks.repositories.own)) }
         let folder = TaskChangeStore.folder(base: base, project: project)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
         where name != record.session && ChangeOwner.isSession(name) {
@@ -480,7 +497,8 @@ struct SessionChangeDesk: Sendable {
         from old: String?, to head: String, by entries: [RefJournal.Entry], of turn: SessionTurn,
         in record: SessionChangeRecord, git: ChangeGit
     ) throws -> (old: ForeignTree.Result, new: ForeignTree.Result, hasOwn: Bool) {
-        let trunks = try tasks.trunks(git, root: turn.root)
+        let work = work(record)
+        let trunks = try work.tasks.trunks(git, root: turn.root, of: work.repository)
         let claimed = try turn.end != nil ? Set(turn.claimed) : claimed(besides: record)
         let ownership = try TaskOwnership.read(
             journal: RefJournal(entries: entries),
@@ -619,7 +637,7 @@ struct SessionChangeDesk: Sendable {
     }
 
     private func told(_ record: inout SessionChangeRecord) throws -> SessionChangeSummary {
-        var made = SessionChangeSummary(id: record.id, isLate: record.isLate)
+        var made = SessionChangeSummary(id: record.id, isLate: record.isLate, home: record.home)
         guard let last = record.snaps.last else {
             made.root = project
             made.isMissed = !record.boundaries.isEmpty

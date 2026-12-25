@@ -443,7 +443,7 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
     }
     final places = {for (final (place, row) in drawn.indexed) row: place};
     return drawn..sort((a, b) {
-      final group = _group(a.lead).compareTo(_group(b.lead));
+      final group = a.lead.group.index.compareTo(b.lead.group.index);
       if (group != 0) return group;
       final load = b.cpuCores.compareTo(a.cpuCores);
       return load != 0 ? load : places[a]!.compareTo(places[b]!);
@@ -559,14 +559,13 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
     return worst;
   }
 
-  /// Which of the list's groups [consumer] stands in, in the helper's order:
-  /// the pins, the busy rows, the orphans. A pinned orphan stays with the
-  /// pins, where the owner asked to see it.
-  static int _group(TopConsumer consumer) => consumer.pinned
-      ? 0
-      : consumer.orphaned
-      ? 2
-      : 1;
+  /// The words on the line over [group], for the groups whose line has any.
+  static String? _lineOver(AppLocalizations words, ConsumerGroup group) =>
+      switch (group) {
+        ConsumerGroup.pinned || ConsumerGroup.busy => null,
+        ConsumerGroup.buildDaemons => words.processBuildDaemons,
+        ConsumerGroup.orphans => words.processOrphans,
+      };
 
   /// The program the session [consumer] is of runs in, when it is on the
   /// panel and has a mark to wear.
@@ -662,7 +661,7 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
                 ),
                 _ => ValueKey(ConsumersBlock.rowKey(row.lead)),
               },
-              label: row.lead.programName,
+              label: processNameOf(words, row.lead),
               // How many processes the row stands for, as an incident counts
               // them, set low and small beside the name: `node ×3`.
               count: row.members.length > 1 ? '×${row.members.length}' : null,
@@ -704,11 +703,13 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
               // of the block as well: the rows no longer say it. The owner's
               // word of 2026-11-09, «также
               // перенести название на разделитель у процесс-сирот, а слово
-              // "сирота" из процесса убрать».
+              // "сирота" из процесса убрать». The build daemons a session let
+              // go stand above them under a line of their own: other builds
+              // still come to those (task 524).
               startsGroup: place == 0
-                  ? _group(row.lead) == 2
-                  : _group(rows[place - 1].lead) != _group(row.lead),
-              groupLabel: _group(row.lead) == 2 ? words.processOrphans : null,
+                  ? _lineOver(words, row.lead.group) != null
+                  : rows[place - 1].lead.group != row.lead.group,
+              groupLabel: _lineOver(words, row.lead.group),
               // The light of an incident, in a column every row keeps while
               // any row has one, so the names line up. The light is the one
               // the bot and the incidents block use, so the process and the

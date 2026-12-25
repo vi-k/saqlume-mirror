@@ -501,6 +501,13 @@ final class MdGlyphs {
     if (ink & MdInk.judge != 0) {
       style = style.copyWith(color: paint.judge);
     }
+    // As far again from the quiet towards the ground as a time is from its
+    // words.
+    if (ink & MdInk.off != 0) {
+      style = style.copyWith(
+        color: timeColour(paint.brightness, paint.marker.color!),
+      );
+    }
     // A log's colours and the rest of its ANSI escape codes' look.
     final ansi = MdInk.ansiOf(ink);
     final ansiFlags = mdAnsiLook(ansi).flags;

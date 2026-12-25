@@ -414,7 +414,7 @@ final class ProtocolCodecTests: XCTestCase {
             waiting: [LoadDeskWaiter(
                 token: "00112233445566778899aabbccddeeff", position: 1, session: nil,
                 cwd: "/Users/me/development/my/denary", label: "tlc Queue", command: ["tlc", "Queue"],
-                since: Date(timeIntervalSince1970: 1_787_183_880)
+                since: Date(timeIntervalSince1970: 1_787_183_880), passedBy: true
             )],
             outside: [LoadTakenPlace(place: 3, label: "hisbible check.sh"), LoadTakenPlace(place: 4, label: nil)],
             cpus: 14,
@@ -434,7 +434,8 @@ final class ProtocolCodecTests: XCTestCase {
                     sessionName: "TT-2356 team_logger", cwd: "/Users/me/development/my/denary",
                     command: ["make", "-j8"], since: Date(timeIntervalSince1970: 1_787_183_300),
                     noticedAt: Date(timeIntervalSince1970: 1_787_183_420), cores: 5.5, why: .notQueued, told: true),
-            ]
+            ],
+            reorders: true
         ))
         // Written back, the places stand first without a kind and the runs
         // after them with theirs; the row of the unknown kind is gone.
@@ -529,6 +530,9 @@ final class ProtocolCodecTests: XCTestCase {
         XCTAssertEqual(decodedSnapshot.topConsumers[1].orphaned, true)
         XCTAssertNil(decodedSnapshot.topConsumers.first?.orphaned)
         XCTAssertNil(decodedSnapshot.topConsumers.last?.orphaned)
+        // One the session let go may be a build daemon, and says which.
+        XCTAssertEqual(decodedSnapshot.topConsumers[2].buildDaemon, "gradle")
+        XCTAssertNil(decodedSnapshot.topConsumers[1].buildDaemon)
         // The model and where the word came from, one of each in the fixture: the
         // owner's session names none and falls to the vendor's setting, and the
         // one a program started named its own on the command line. The program

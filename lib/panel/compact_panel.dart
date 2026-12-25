@@ -777,6 +777,7 @@ class _CompactPanelState extends State<CompactPanel>
   /// moved, a row came in over it, its list ran back to a new end — and the
   /// card goes as far with it; the row went out of the sight of the lists it
   /// stands in, and the card closes, as the card of a row that went does.
+  /// The card of a heavy run with the pointer on it does neither.
   void _followRow() {
     if (!mounted || !_showingCard) return;
     final boxes = _cardBoxes;
@@ -838,7 +839,10 @@ class _CompactPanelState extends State<CompactPanel>
         seen = seen.intersect(up.localToGlobal(Offset.zero) & up.size);
       }
     }
-    if (seen.height <= 0 || seen.width <= 0) {
+    // The card of a run stands still under the pointer: its buttons move the
+    // row, and the next press has to find them where they were (task 526).
+    final held = _onCard && LoadDeskBlock.ownsKey(_hoveredSection);
+    if (!held && (seen.height <= 0 || seen.width <= 0)) {
       _closeCard();
       return;
     }
@@ -847,7 +851,7 @@ class _CompactPanelState extends State<CompactPanel>
     if (row != _cardRow) {
       setState(() {
         _cardRow = row;
-        if (_cardTop case final top?) _cardTop = top + moved;
+        if (_cardTop case final top? when !held) _cardTop = top + moved;
       });
     }
     _watchCard();
@@ -1599,6 +1603,10 @@ class _CompactPanelState extends State<CompactPanel>
   /// lost by either, so neither asks.
   void _pauseLoadRun(String token, {required bool paused}) =>
       unawaited(widget.controller.pauseLoadRun(token, paused: paused));
+
+  /// Moves a waiting run of the load desk one up or down (task 526).
+  void _moveLoadRun(String token, {required bool up}) =>
+      unawaited(widget.controller.moveLoadRun(token, up: up));
 
   /// Stops a run of the load desk, or kills one stopping already, once the
   /// owner says so: the card goes first, as a process's does, so the
@@ -2406,6 +2414,7 @@ class _CompactPanelState extends State<CompactPanel>
         onHold: (held) => unawaited(widget.controller.setLoadHold(held)),
         onStop: _stopLoadRun,
         onPause: _pauseLoadRun,
+        onMove: _moveLoadRun,
         tasks: widget.controller.routineTasks,
         awayReturn: widget.controller.settings.awayReturn,
         onOpenTask: (project, number) =>

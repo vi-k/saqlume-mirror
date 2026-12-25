@@ -231,8 +231,10 @@ void main() {
         sessionId: 'session-1',
         sessionName: 'panel',
         orphaned: true,
+        buildDaemon: 'gradle',
       ),
       TopConsumer.fromJson,
+      alternatives: {'build_daemon': 'kotlin'},
     );
   });
 

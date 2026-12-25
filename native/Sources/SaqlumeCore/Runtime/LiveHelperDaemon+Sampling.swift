@@ -620,7 +620,8 @@ extension LiveHelperDaemon {
         count: Int = topConsumerCount,
         invocations: any EphemeralArgumentReading,
         membership: DescendantMembership = DescendantMembership(),
-        sessionRoots: [ProcessIdentity: (id: String, name: String)] = [:]
+        sessionRoots: [ProcessIdentity: (id: String, name: String)] = [:],
+        buildDaemons: [ProcessIdentity: BuildDaemonKind] = [:]
     ) -> ConsumerList {
         consumerComposition(
             processes: processes,
@@ -632,7 +633,8 @@ extension LiveHelperDaemon {
             count: count,
             invocations: invocations,
             membership: membership,
-            sessionRoots: sessionRoots
+            sessionRoots: sessionRoots,
+            buildDaemons: buildDaemons
         ).cut(to: count)
     }
 
@@ -654,7 +656,8 @@ extension LiveHelperDaemon {
         invocations: any EphemeralArgumentReading,
         membership: DescendantMembership = DescendantMembership(),
         sessionRoots: [ProcessIdentity: (id: String, name: String)] = [:],
-        adopters: ProcessAdopters? = nil
+        adopters: ProcessAdopters? = nil,
+        buildDaemons: [ProcessIdentity: BuildDaemonKind] = [:]
     ) -> ConsumerComposition {
         // Our own processes are measured as a share of the machine and the
         // machine's own in cores; the list speaks cores, so the conversion happens
@@ -729,6 +732,9 @@ extension LiveHelperDaemon {
             return sessionRoots[process.identity] == nil
                 && membership.sessionID(of: process.identity) != nil
         }
+        func buildDaemon(_ candidate: ConsumerCandidate) -> BuildDaemonKind? {
+            candidate.process.flatMap { buildDaemons[$0.identity] }
+        }
         func row(_ candidate: ConsumerCandidate, named name: String, pinned: Bool) -> TopConsumer {
             // Only our own processes can have been claimed: another user's tree is
             // not ours to walk, and nothing in it descends from an agent of ours.
@@ -755,7 +761,8 @@ extension LiveHelperDaemon {
                 pinned: pinned,
                 sessionID: session?.id,
                 sessionName: session?.name,
-                orphaned: isOrphan(candidate)
+                orphaned: isOrphan(candidate),
+                buildDaemon: buildDaemon(candidate)
             )
         }
         let byLoad: (ConsumerCandidate, ConsumerCandidate) -> Bool = {
@@ -773,9 +780,10 @@ extension LiveHelperDaemon {
         // The processes of one program in one session are one row, `node ×3`,
         // gathered by what the panel gathers them by — `ConsumersBlock.rowKey`
         // in `lib/panel/blocks/consumers_block.dart`: the session, whether it is
-        // an orphan, and the name. A process no session claimed is a row of its
-        // own, and is named only once it has a place: two `node` of nobody's may
-        // be two programs, and the name costs a read.
+        // an orphan, which build daemon it is, and the name. A process no
+        // session claimed is a row of its own, and is named only once it has a
+        // place: two `node` of nobody's may be two programs, and the name costs
+        // a read.
         //
         // The rows stand by what their processes hold together and are cut by
         // rows, so a list of seven is seven rows however many processes they
@@ -795,8 +803,10 @@ extension LiveHelperDaemon {
                     continue
                 }
                 let name = known[candidate.pid] ?? name(of: candidate)
-                let key = [session, isOrphan(candidate) ? "orphan" : "", name]
-                    .joined(separator: "\u{0}")
+                let key = [
+                    session, isOrphan(candidate) ? "orphan" : "",
+                    buildDaemon(candidate)?.wireName ?? "", name,
+                ].joined(separator: "\u{0}")
                 if let place = places[key] {
                     rows[place].append((candidate, name))
                 } else {
@@ -822,8 +832,14 @@ extension LiveHelperDaemon {
         // Orphans are their own group under the busy rows, idle ones too: an
         // orphan holding nothing is the one the busy list never showed, and it
         // is still nobody's. Out of the busy rows, so that one is not two rows.
-        // All of them, whatever the length: «сирот надо показать всех».
+        // All of them, whatever the length: «сирот надо показать всех». The
+        // build daemons among them come first, under a line of their own in
+        // the window: other builds still come to those (`buildDaemon`).
         let orphans = candidates.filter(isOrphan)
+        func strayRows(_ strays: [ConsumerCandidate], named names: [Int32: String] = [:]) -> [[TopConsumer]] {
+            rows(gathered(strays.filter { buildDaemon($0) != nil }, named: names), pinned: false)
+                + rows(gathered(strays.filter { buildDaemon($0) == nil }, named: names), pinned: false)
+        }
         let busy = candidates.filter { $0.cpuCores.cores > 0 && !isOrphan($0) }
         let pinnedNames = Set(pinnedPrograms)
         guard !pinnedNames.isEmpty else {
@@ -834,7 +850,7 @@ extension LiveHelperDaemon {
             return ConsumerComposition(
                 pinnedRows: [],
                 plainRows: rows(gathered(busy).prefix(count), pinned: false),
-                orphanRows: rows(gathered(orphans), pinned: false),
+                orphanRows: strayRows(orphans),
                 notRunning: [],
                 pinnedTotal: 0
             )
@@ -858,11 +874,10 @@ extension LiveHelperDaemon {
         // and says there that it is one.
         let pinnedByLoad = gathered(candidates.filter(isPinned), named: names)
         let rest = gathered(busy.filter { !isPinned($0) }, named: names)
-        let strays = gathered(orphans.filter { !isPinned($0) }, named: names)
         return ConsumerComposition(
             pinnedRows: rows(pinnedByLoad.prefix(count), pinned: true),
             plainRows: rows(rest.prefix(count), pinned: false),
-            orphanRows: rows(strays, pinned: false),
+            orphanRows: strayRows(orphans.filter { !isPinned($0) }, named: names),
             notRunning: pinnedPrograms.filter { pinned in
                 !names.values.contains(pinned)
             },
@@ -887,9 +902,10 @@ extension LiveHelperDaemon {
     /// them: a list of five is up to five pinned rows and up to five busy ones,
     /// so cutting them together would drop a pinned row the owner asked to keep
     /// in sight. The orphans are all there whatever the length: the group is
-    /// there to show them. How many pinned rows there are at all is carried as
-    /// a number rather than derived from the rows, because a pin can be running
-    /// and still be too quiet to have become a row.
+    /// there to show them, the build daemons among them first. How many pinned
+    /// rows there are at all is carried as a number rather than derived from
+    /// the rows, because a pin can be running and still be too quiet to have
+    /// become a row.
     struct ConsumerComposition {
         let pinnedRows: [[TopConsumer]]
         let plainRows: [[TopConsumer]]
@@ -1341,6 +1357,9 @@ extension LiveHelperDaemon {
             delta.sessions.map { ($0.rootIdentity, (id: $0.id, name: $0.rowName)) },
             uniquingKeysWith: { first, _ in first }
         )
+        let commandLines = dependencies.commandLines
+        let buildDaemons = buildDaemonReadings.daemons(
+            among: processes, commandLine: { commandLines.commandLine(of: $0) })
         // Composed with rows in hand beyond the ones published: the owner's press
         // of the length control is then a cut of this rather than a wait for the
         // cycle after it. See `readyConsumerCount`. And the measurement is kept
@@ -1351,6 +1370,7 @@ extension LiveHelperDaemon {
                 systemProcesses,
                 descendantMembership,
                 sessionRoots,
+                buildDaemons,
                 processorCount = processProvider.processorCount,
                 invocations = dependencies.processInvocations
             ] (settings: Settings) in
@@ -1364,7 +1384,8 @@ extension LiveHelperDaemon {
                 count: max(settings.compactProcessRows, Self.readyConsumerCount),
                 invocations: invocations,
                 membership: descendantMembership,
-                sessionRoots: sessionRoots
+                sessionRoots: sessionRoots,
+                buildDaemons: buildDaemons
             )
         }
         let composition = composeConsumers(shared.settings())
@@ -1558,7 +1579,7 @@ extension LiveHelperDaemon {
         // turn kept until published (`takeLeaseTurn()`).
         await watchLoadRuns(
             sessions: delta.sessions, rows: agentRows, processes: processes, shape: delta.treeShape,
-            at: host.capturedAt)
+            buildDaemons: buildDaemons, at: host.capturedAt)
         let (leaseBook, leaseJournal) = await takeLeaseTurn()
         defer { releaseLeaseTurn() }
         // The contexts as the book holds them now: a status line heard while

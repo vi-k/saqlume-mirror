@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -33,6 +34,7 @@ import 'pasted_paths.dart';
 import 'prompt_drafts.dart';
 import 'prompt_pictures.dart';
 import 'prompt_rule.dart';
+import 'ways_blocked.dart';
 
 /// What was written in History's own prompt and not sent, with where its
 /// cursor stood, by [promptDraftKey], for as long as the window lives;
@@ -446,7 +448,8 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     super.initState();
     _text.addListener(_keep);
     conversationPromptDrafts.listen(_listened = _draftKey, _heard);
-    if (!widget.holds) chosenWays.offer(widget.session.id, _take);
+    if (!widget.holds) _offer();
+    _tellWrittenSoon();
     widget.chosen?.addListener(_letChoiceGo);
     _refused = _refusalAway();
     _tellRestored();
@@ -496,6 +499,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final draft = conversationPromptDrafts[_draftKey];
     setState(() => _images = draft?.images ?? const []);
     _restore(_valueOf(draft));
+    _tellWritten();
     if (_refusalAway() case final refusal?) {
       setState(() => _refused = refusal);
     }
@@ -537,12 +541,14 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final id = widget.session.id;
     if (old.session.id != id || old.holds != widget.holds) {
       chosenWays.withdraw(old.session.id, _take);
-      if (!widget.holds) chosenWays.offer(id, _take);
+      if (!widget.holds) _offer();
+      _tellWrittenSoon();
     }
     // The key listened to: a window of codex's changes with its terminal's
     // thread too ([codexResumedOnTty]), its row the same.
     final was = _listened;
     if (was != _draftKey) {
+      _tellWrittenSoon();
       conversationPromptDrafts
         ..unlisten(was, _heard)
         ..listen(_listened = _draftKey, _heard);
@@ -614,6 +620,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
         ? conversationPromptDrafts.keyNow(_draftKey)
         : _draftKey;
     conversationPromptDrafts.put(key, _held, by: this);
+    _tellWritten();
     final empty = text.isEmpty && _images.isEmpty;
     if (_refused case final refused? when refused.words != text || empty) {
       setState(() => _refused = null);
@@ -624,13 +631,55 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     _chose = chose;
   }
 
+  void _offer() =>
+      chosenWays.offer(widget.session.id, _take, written: () => _written);
+
+  /// What the field holds, as the ways to go on are blocked by it
+  /// ([ChosenWays.writtenIn]): blank words are none.
+  String? get _written {
+    final text = _text.text.trim();
+    return text.isEmpty && _images.isEmpty ? null : text;
+  }
+
+  /// What [_written] blocked as the page over the field was last told.
+  WaysBlocked? _toldBlocked;
+
+  /// Tells the page over the field, when what is written blocks other ways
+  /// than it did ([waysBlocked]): with the first letter, not each. After
+  /// the frame while the tree is being built.
+  void _tellWritten() {
+    if (WaysBlocked.by([?_written]) == _toldBlocked) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      return _tellWrittenSoon();
+    }
+    _toldBlocked = WaysBlocked.by([?_written]);
+    if (_written == null) chosenWays.wiped(widget.session.id);
+    chosenWays.writtenChanged();
+  }
+
+  /// [_tellWritten] after the frame, whatever was told before: the field is
+  /// built, or shows another session.
+  void _tellWrittenSoon() {
+    _toldBlocked = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _tellWritten();
+    }, debugLabel: 'ConversationPrompt.written');
+  }
+
   /// A way to go on pressed on History's page: into the field after what
   /// is written, and, [send], sent with it. Chosen of its [list], the
-  /// session's latest with none, as a console marks one it takes.
+  /// session's latest with none, as a console marks one it takes. Not one
+  /// blocked by what is written or on its way ([waysBlocked]).
   void _take(String text, {required bool send, Object? list}) {
     final session = widget.session;
     final way = text.trim();
-    if (way.isEmpty) return;
+    if (way.isEmpty || waysBlocked(session.id).blocks(way)) return;
+    // Chosen already, it was sent before: wiped now, it stays chosen.
+    final of = list ?? session.summary?.suggestionsAt;
+    if (!chosenWays.of(session.id, list: of).contains(way)) {
+      chosenWays.put(session.id, [(list: of, way: way)]);
+    }
     wayPressed(
       session,
       way,
@@ -900,6 +949,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final asks = chosenWays.bindAsks(id);
     final key = _draftKey;
     final was = _held;
+    final ways = chosenWays.sent(id);
     setState(() {
       _images = const [];
       _forgetRefusals();
@@ -913,9 +963,13 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
         text: text,
         images: images,
         busy: chosenWays.bindBusy(id),
+        untyped: chosenWays.bindUntyped(id),
         go: () {
-          void refused() =>
-              _back(key, was, refused: true, asks: asks?.call() ?? false);
+          void refused() {
+            chosenWays.put(id, ways);
+            _back(key, was, refused: true, asks: asks?.call() ?? false);
+          }
+
           if (deliver(text, images: images, onDropped: refused)) {
             // Kept a day from now: codex reads the file as it sends its
             // turn.
@@ -924,7 +978,10 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
             refused();
           }
         },
-        back: () => _back(key, was),
+        back: () {
+          chosenWays.put(id, ways);
+          _back(key, was);
+        },
       ),
     );
   }

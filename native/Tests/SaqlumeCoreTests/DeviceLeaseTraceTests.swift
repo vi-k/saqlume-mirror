@@ -22,7 +22,9 @@ import XCTest
 /// Time in the model is a count of steps of a minute; the code's durations
 /// must be whole steps of it, and the header of the file says which of the
 /// model's constants stand for which of the code's. The file tells an end as
-/// the step it comes at, counted from the start of the trace.
+/// the step it comes at, counted from the start of the trace. The times of a
+/// queue a restart took up are compared by what they decide
+/// (`LeaseTraceTimes`).
 final class DeviceLeaseTraceTests: XCTestCase {
     /// What the traces must reach, or the replay holds for want of a case.
     private static let reached = [
@@ -33,7 +35,9 @@ final class DeviceLeaseTraceTests: XCTestCase {
         "rekey: moved", "rekey: nothing moved", "rekey: a countdown carried",
         "ask", "land", "land: handed on", "take: as its other id", "drop: as its other id",
         "drop", "owner take", "owner drop", "seize", "timer", "notice", "tick", "die", "clear",
-        "restart", "restart: SQLite behind",
+        "restart", "restart: SQLite behind", "restart: a queue", "restart: a queue SQLite is behind on",
+        "notice: a waiter found", "settle: a waiter never found",
+        "settle: a phone waits for its first waiter",
     ]
 
     func testTheModelsTracesReplayOnTheBook() throws {
@@ -116,40 +120,73 @@ struct LeaseTraceModel {
     /// The phones whose last write failed, by the model.
     var lagging: Set<String> { Set((expected["lag"] as? [String: Any] ?? [:]).keys) }
 
-    /// What the model's SQLite holds, by phone: the book's lease, unless the
-    /// phone's write failed; nil for none.
-    private var stored: [String: [Any]] {
-        var rows = expected["lease"] as? [String: [Any]] ?? [:]
-        for (phone, row) in expected["lag"] as? [String: Any] ?? [:] {
-            rows[phone] = row as? [Any]
+    /// What the model's SQLite holds, by phone: the book's lease and queue,
+    /// unless the phone's write failed.
+    private var stored: [String: (lease: [Any]?, queue: [[Any]])] {
+        var rows: [String: (lease: [Any]?, queue: [[Any]])] = [:]
+        for (phone, lease) in expected["lease"] as? [String: [Any]] ?? [:] {
+            rows[phone, default: (nil, [])].lease = lease
         }
-        return rows
+        for (phone, queue) in expected["queue"] as? [String: [[Any]]] ?? [:] {
+            rows[phone, default: (nil, [])].queue = queue
+        }
+        for (phone, row) in expected["lag"] as? [String: [String: Any]] ?? [:] {
+            rows[phone] = (row["lease"] as? [Any], row["queue"] as? [[Any]] ?? [])
+        }
+        return rows.filter { $0.value.lease != nil || !$0.value.queue.isEmpty }
     }
 
-    /// The model's SQLite as leases, for a replay that starts again from it.
-    func storedLeases(start: Date, step: TimeInterval) -> [DeviceLease] {
-        stored.map { phone, row in
-            var lease = DeviceLease(
-                device: phone, platform: .android,
-                holder: LeaseTraceText.holder(row[0] as? String ?? ""),
-                until: start.addingTimeInterval(Double(row[1] as? Int ?? 0) * step),
-                apps: [], takenAt: start)
-            lease.claim = row[2] as? Bool == true
-            return lease
+    /// The model's SQLite as records, for a replay that starts again from it.
+    func storedRecords(start: Date, step: TimeInterval) -> [DeviceLeaseRecord] {
+        let end: (Any) -> Date = { start.addingTimeInterval(Double($0 as? Int ?? 0) * step) }
+        return stored.map { phone, row in
+            var record = DeviceLeaseRecord(device: phone)
+            if let held = row.lease {
+                var lease = DeviceLease(
+                    device: phone, platform: .android,
+                    holder: LeaseTraceText.holder(held[0] as? String ?? ""), until: end(held[1]),
+                    apps: [], takenAt: start)
+                lease.claim = held[2] as? Bool == true
+                record.lease = lease
+            }
+            record.queue = row.queue.map {
+                LeaseWaiter(
+                    holder: LeaseTraceText.holder($0[0] as? String ?? ""), until: end($0[1]), since: start)
+            }
+            record.queuePlatform = row.queue.isEmpty ? nil : .android
+            return record
         }
     }
 
-    /// The model's SQLite as one line, with its time left in steps.
+    /// The phones SQLite has a queue for, by the model.
+    var storedQueues: Set<String> { Set(stored.filter { !$0.value.queue.isEmpty }.keys) }
+
+    /// The phones whose queue SQLite is behind on, not their lease alone.
+    var queuesBehind: Set<String> {
+        let queues = expected["queue"] as? [String: [[Any]]] ?? [:]
+        return lagging.filter { phone in
+            (stored[phone]?.queue ?? []) as NSArray != (queues[phone] ?? []) as NSArray
+        }
+    }
+
+    /// The model's SQLite as one line, as `LeaseTraceText.store` tells the
+    /// code's.
     var store: String {
         stored.keys.sorted().map { phone in
             let row = stored[phone]!
-            let claim = row[2] as? Bool == true ? " claim" : ""
-            return "\(phone) \(row[0]) \(max(0, (row[1] as? Int ?? 0) - ticks))\(claim)"
+            var told = phone
+            if let lease = row.lease {
+                let claim = lease[2] as? Bool == true ? " claim" : ""
+                told += " \(lease[0]) \(max(0, (lease[1] as? Int ?? 0) - ticks))\(claim)"
+            }
+            if !row.queue.isEmpty { told += " queue " + row.queue.map { "\($0[0])" }.joined(separator: ", ") }
+            return told
         }.joined(separator: "; ")
     }
 
-    /// The model's book as one line, with its time left in steps.
-    var book: String {
+    /// The model's book as one line, with its time left in steps; a place of
+    /// a phone in `loose` as `~`.
+    func book(loose: Set<String> = []) -> String {
         let left: (Any) -> Int = { max(0, ($0 as? Int ?? 0) - ticks) }
         var parts: [String] = []
         let leases = expected["lease"] as? [String: [Any]] ?? [:]
@@ -160,7 +197,7 @@ struct LeaseTraceModel {
         }
         let queues = expected["queue"] as? [String: [[Any]]] ?? [:]
         for phone in queues.keys.sorted() {
-            let places = queues[phone]!.map { "\($0[0]) \(left($0[1]))" }
+            let places = queues[phone]!.map { "\($0[0]) \(loose.contains(phone) ? "~" : "\(left($0[1]))")" }
             parts.append("queue \(phone) \(places.joined(separator: ", "))")
         }
         let handovers = expected["handover"] as? [String: [Any]] ?? [:]
@@ -176,13 +213,53 @@ struct LeaseTraceModel {
     }
 }
 
+/// Whether the code's book is the model's, and at which phones the times of
+/// the queue are told by what they decide alone.
+///
+/// A free phone that waits for a waiter not found since a restart has no lease
+/// to hold its queue on by, and nobody's patience runs out there. The model
+/// stops the places' time; the code lets it run and gives a place past its end
+/// `claim` more (`DeviceLeaseBook.waiting`), and a place read past its due
+/// time it may give a little more than the model. So from a restart or such a
+/// wait on, a place's time is asked only what it decides: that it outlasts the
+/// lease ahead and the claim after it (`holdPlaces`), as the model's does by
+/// its invariant `PlaceOutlastsTheLease`. Who waits, and in what order, is
+/// compared always. Once the two tell the same times of a leased phone again
+/// they are compared again.
+struct LeaseTraceTimes {
+    private var loose: Set<String> = []
+
+    /// Nil when `book` is the model's after a step; else both, told.
+    mutating func differ(
+        _ model: LeaseTraceModel, _ book: DeviceLeaseBook, now: Date, step: TimeInterval, restarted: Bool
+    ) -> (model: String, code: String)? {
+        if restarted { loose.formUnion(book.queues.keys) }
+        loose.formUnion(book.queues.keys.filter { book.leases[$0] == nil })
+        loose.formIntersection(book.queues.keys)
+        for phone in loose.sorted() where book.leases[phone] != nil {
+            let others = loose.subtracting([phone])
+            if model.book(loose: others)
+                == LeaseTraceText.book(book, now: now, live: model.live, step: step, loose: others)
+            {
+                loose.remove(phone)
+            }
+        }
+        let told = (
+            model: model.book(loose: loose),
+            code: LeaseTraceText.book(book, now: now, live: model.live, step: step, loose: loose)
+        )
+        return told.model == told.code ? nil : told
+    }
+}
+
 /// The code's book told as the model tells its own, and the names both use.
 enum LeaseTraceText {
     /// The code's book as the model would have it: time left in steps,
     /// never below zero, and a late phone's queue waiting from when the phone
-    /// came due.
+    /// came due. A place of a phone in `loose` is told as `~`, unless it does
+    /// not outlast the lease ahead and the claim after it.
     static func book(
-        _ book: DeviceLeaseBook, now: Date, live: Set<String>, step: TimeInterval
+        _ book: DeviceLeaseBook, now: Date, live: Set<String>, step: TimeInterval, loose: Set<String> = []
     ) -> String {
         let isLive: (LeaseHolder) -> Bool = { live.contains(name($0)) }
         let steps: (Date, Date) -> String = { end, date in
@@ -200,8 +277,10 @@ enum LeaseTraceText {
         for phone in book.queues.keys.sorted() {
             let from = book.leases[phone].map { dueAt($0, in: book, isLive: isLive) }
                 .map { min($0, now) }
+            let held = book.leases[phone]?.until.addingTimeInterval(DeviceLeaseBook.claim) ?? .distantPast
             let places = book.queues[phone]!.map {
-                "\(name($0.holder)) \(steps($0.until, from ?? now))"
+                let time = loose.contains(phone) && $0.until >= held ? "~" : steps($0.until, from ?? now)
+                return "\(name($0.holder)) \(time)"
             }
             parts.append("queue \(phone) \(places.joined(separator: ", "))")
         }
@@ -238,13 +317,21 @@ enum LeaseTraceText {
         }
     }
 
-    /// Leases as SQLite holds them, told as `LeaseTraceModel.store` tells the
-    /// model's.
-    static func store(_ leases: [DeviceLease], now: Date, step: TimeInterval) -> String {
-        leases.sorted { $0.device < $1.device }.map { lease in
-            let left = lease.until.timeIntervalSince(now) / step
-            let steps = left == left.rounded() ? "\(max(0, Int(left)))" : "\(left)?"
-            return "\(lease.device) \(name(lease.holder)) \(steps)\(lease.claim ? " claim" : "")"
+    /// What SQLite holds, told as `LeaseTraceModel.store` tells the model's:
+    /// a queue by who waits, in order. The times of its places are asked of
+    /// the desk's own book, whose record the row must be.
+    static func store(_ records: [DeviceLeaseRecord], now: Date, step: TimeInterval) -> String {
+        records.sorted { $0.device < $1.device }.map { record in
+            var told = record.device
+            if let lease = record.lease {
+                let left = lease.until.timeIntervalSince(now) / step
+                let steps = left == left.rounded() ? "\(max(0, Int(left)))" : "\(left)?"
+                told += " \(name(lease.holder)) \(steps)\(lease.claim ? " claim" : "")"
+            }
+            if !record.queue.isEmpty {
+                told += " queue " + record.queue.map { name($0.holder) }.joined(separator: ", ")
+            }
+            return told
         }.joined(separator: "; ")
     }
 
@@ -282,7 +369,11 @@ private struct TraceReplay {
     var book = DeviceLeaseBook()
     var now = start
     var model = LeaseTraceModel()
+    var times = LeaseTraceTimes()
     var trail: [String] = []
+    /// When a waiter a restart took up is waited for no more; the first start
+    /// has nobody to find.
+    var unfoundUntil = Date.distantPast
 
     init(step: TimeInterval) { self.step = step }
 
@@ -296,13 +387,11 @@ private struct TraceReplay {
                 trail.append("\(index): \(LeaseTraceText.describe(label))\(note)")
             }
             model.enter(state)
-            let expected = model.book
-            let code = LeaseTraceText.book(book, now: now, live: model.live, step: step)
-            if expected != code {
+            if let told = times.differ(model, book, now: now, step: step, restarted: act == "restart") {
                 return """
                     step \(index), \(LeaseTraceText.describe(label)):
-                    model: \(expected)
-                    code:  \(code)
+                    model: \(told.model)
+                    code:  \(told.code)
                     \(trail.suffix(12).joined(separator: "\n"))
                     """
             }
@@ -367,6 +456,9 @@ private struct TraceReplay {
         case "timer":
             break
         case "notice":
+            let unfound = book.unfound.count
+            book.look(isLive: isLive)
+            if book.unfound.count < unfound { counts["notice: a waiter found", default: 0] += 1 }
             book.notice(now: now, isLive: isLive)
         case "tick":
             now = now.addingTimeInterval(step)
@@ -384,16 +476,30 @@ private struct TraceReplay {
             guard moved else { return " nothing moved" }
         case "restart":
             // The book starts again from what SQLite holds, a failed write
-            // and all.
+            // and all, as the desk's `load` takes it up.
             if !model.lagging.isEmpty { counts["restart: SQLite behind", default: 0] += 1 }
-            book = DeviceLeaseBook(leases: model.storedLeases(start: Self.start, step: step))
+            if !model.storedQueues.isEmpty { counts["restart: a queue", default: 0] += 1 }
+            if !model.storedQueues.isDisjoint(with: model.queuesBehind) {
+                counts["restart: a queue SQLite is behind on", default: 0] += 1
+            }
+            book = DeviceLeaseBook()
+            unfoundUntil = now.addingTimeInterval(DeviceLeaseBook.goneGrace)
+            for record in model.storedRecords(start: Self.start, step: step) {
+                book.adopt(record, now: now, unfoundUntil: unfoundUntil)
+            }
         default:
             return " unknown step"
         }
         if !["take", "hand over", "rekey"].contains(act) { counts[act, default: 0] += 1 }
         if ["tick", "die", "clear", "ask"].contains(act) { return note.isEmpty ? "" : " \(note)" }
         countSettle(isLive: isLive, counts: &counts)
+        if now >= unfoundUntil, book.unfound.contains(where: { !isLive($0.holder) }) {
+            counts["settle: a waiter never found", default: 0] += 1
+        }
         let granted = book.settle(now: now, isLive: isLive)
+        if book.queues.keys.contains(where: { book.leases[$0] == nil }) {
+            counts["settle: a phone waits for its first waiter", default: 0] += 1
+        }
         for lease in granted {
             let what = lease.holder == .owner ? "the owner's after a handover" : "a claim"
             counts["settle: \(what)", default: 0] += 1

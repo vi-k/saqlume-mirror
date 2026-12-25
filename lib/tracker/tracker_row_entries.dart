@@ -33,10 +33,14 @@ final class TrackerEpicEntry extends TrackerRowEntry {
 
 /// A live task of the live [epic].
 final class TrackerEpicTaskEntry extends TrackerRowEntry {
-  const TrackerEpicTaskEntry(this.item, this.epic);
+  const TrackerEpicTaskEntry(this.item, this.epic, {this.under});
 
   final TrackerItem item;
   final TrackerItem epic;
+
+  /// The group whose row ([TrackerGroupFoldEntry]) stands over the task;
+  /// none under a folded epic and in the Archive, which have no such rows.
+  final TrackerEpicGroup? under;
 }
 
 /// An archived epic's heading, its archived tasks after it.
@@ -53,18 +57,21 @@ final class TrackerArchivedEpicEntry extends TrackerRowEntry {
 /// An archived task, in the section of its epic ([TrackerArchiveRow.epic]),
 /// live or archived, or among the tasks in no epic.
 final class TrackerArchivedTaskEntry extends TrackerRowEntry {
-  const TrackerArchivedTaskEntry(this.row, {this.inEpic = false});
+  const TrackerArchivedTaskEntry(this.row, {this.inEpic = false, this.under});
 
   final TrackerArchiveRow row;
 
   /// Whether it stands in its epic's section, not among the tasks in no
   /// epic: the sections stand among those by number (task 125).
   final bool inEpic;
+
+  /// As [TrackerEpicTaskEntry.under].
+  final TrackerEpicGroup? under;
 }
 
 /// The row in a live [epic]'s section that folds the tasks of its [group]
-/// (tasks 168 and 245): «Open · [count]», «Put off · [count]» or «Closed ·
-/// [count]» over them, the tasks after it only while [open]. The closed
+/// (tasks 168, 245 and 525): «In progress · [count]», «Pending · [count]» or
+/// «Done · [count]» over them, the tasks after it only while [open]. The closed
 /// ones are folded unless the owner unfolded them: «архивные можно сделать
 /// дополнительной свёрткой внутри эпика. так, чтобы видеть работающие
 /// задачи. по умолчанию архивные свёрнуты» (the owner, 2026-12-07); the
@@ -89,36 +96,56 @@ final class TrackerGroupFoldEntry extends TrackerRowEntry {
 
 /// What a block of the tracker folds (tasks 168 and 245): the live
 /// [epics] folded to their heading, and in each epic's section its groups
-/// ([TrackerEpicGroup]): the closed tasks folded unless [closedShown]
-/// holds the epic's number, the open and put off ones shown unless
-/// [openFolded] or [deferredFolded] does.
+/// ([TrackerEpicGroup]) unless [workingShown], [pendingShown] or
+/// [closedShown] holds the epic's number.
 final class TrackerEpicFolds {
   const TrackerEpicFolds({
     this.epics = const {},
     this.closedShown = const {},
-    this.openFolded = const {},
-    this.deferredFolded = const {},
-  });
+    this.workingShown = const {},
+    this.pendingShown = const {},
+  }) : _none = false;
+
+  /// Nothing folded, the groups neither.
+  const TrackerEpicFolds.none()
+    : epics = const {},
+      closedShown = const {},
+      workingShown = const {},
+      pendingShown = const {},
+      _none = true;
 
   final Set<int> epics;
   final Set<int> closedShown;
-  final Set<int> openFolded;
-  final Set<int> deferredFolded;
+  final Set<int> workingShown;
+  final Set<int> pendingShown;
+  final bool _none;
 
   /// Whether [group] of the epic [epic]'s section is folded.
-  bool folded(TrackerEpicGroup group, int epic) => switch (group) {
-    TrackerEpicGroup.open => openFolded.contains(epic),
-    TrackerEpicGroup.deferred => deferredFolded.contains(epic),
-    TrackerEpicGroup.closed => !closedShown.contains(epic),
-  };
+  bool folded(TrackerEpicGroup group, int epic) =>
+      !_none &&
+      switch (group) {
+        TrackerEpicGroup.working => !workingShown.contains(epic),
+        TrackerEpicGroup.pending => !pendingShown.contains(epic),
+        TrackerEpicGroup.closed => !closedShown.contains(epic),
+      };
 }
+
+/// The group of [task] in its epic's section ([TrackerEpicGroup]). One not
+/// begun that waits for the owner, for their answer ([trackerAsksOwner]) or
+/// for them to go on with it ([trackerMayGoOn]), stands with those under
+/// way, as the block In progress holds them all.
+TrackerEpicGroup trackerEpicGroupOf(TrackerItem task) => trackerTaskClosed(task)
+    ? TrackerEpicGroup.closed
+    : trackerUnderWay(task) || trackerAsksOwner(task) || trackerMayGoOn(task)
+    ? TrackerEpicGroup.working
+    : TrackerEpicGroup.pending;
 
 /// The rows under a live [epic]'s heading in a block other than the
 /// archive (task 245), one layout for the Backlog and In progress: its
-/// tasks [items] and [archived] by group ([TrackerEpicGroup]), open, put
-/// off, closed, in a group by number; over each group not empty the row
-/// that folds it ([TrackerGroupFoldEntry]), under it its tasks while it is
-/// shown. A folded group, and the epic folded in [folds], keep the tasks
+/// tasks [items] and [archived] by group ([TrackerEpicGroup]), under way,
+/// pending, closed, in a group by number, those put off after the others;
+/// over each group not empty the row that folds it
+/// ([TrackerGroupFoldEntry]), under it its tasks while it is shown. A folded group, and the epic folded in [folds], keep the tasks
 /// of [here] alone, the ones whose tab is on screen: «можно показывать
 /// не все задачи свёрнутого списка, а только этот открытый» (the owner);
 /// a folded epic has no rows of the groups. Each group stands by [byDay]
@@ -134,12 +161,18 @@ List<TrackerRowEntry> _epicInside({
   final groups = {
     for (final group in TrackerEpicGroup.values) group: <_Placed>[],
   };
+  final epicFolded = folds.epics.contains(epic.number);
+  final putOff = <String>{};
   for (final item in items) {
-    groups[trackerEpicGroupOf(item)]!.add((
+    final group = trackerEpicGroupOf(item);
+    if (item.status == TrackerStatus.deferred) putOff.add(item.folder);
+    groups[group]!.add((
       number: item.number,
       key: item.folder,
       day: byDay?.ofItem(item),
-      rows: [TrackerEpicTaskEntry(item, epic)],
+      rows: [
+        TrackerEpicTaskEntry(item, epic, under: epicFolded ? null : group),
+      ],
     ));
   }
   for (final row in archived) {
@@ -147,11 +180,21 @@ List<TrackerRowEntry> _epicInside({
       number: row.number,
       key: row.path,
       day: byDay?.ofRow(row),
-      rows: [TrackerArchivedTaskEntry(row, inEpic: true)],
+      rows: [
+        TrackerArchivedTaskEntry(
+          row,
+          inEpic: true,
+          under: epicFolded ? null : TrackerEpicGroup.closed,
+        ),
+      ],
     ));
   }
-  final order = byDay?.placed ?? _byNumber;
-  final epicFolded = folds.epics.contains(epic.number);
+  final placedBy = byDay?.placed ?? _byNumber;
+  int order(_Placed a, _Placed b) {
+    final (x, y) = (putOff.contains(a.key), putOff.contains(b.key));
+    return x == y ? placedBy(a, b) : (x ? 1 : -1);
+  }
+
   return [
     for (final MapEntry(key: group, value: placed) in groups.entries)
       if (placed.isNotEmpty) ...[

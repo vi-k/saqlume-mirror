@@ -75,26 +75,27 @@ bool trackerTaskClosed(TrackerItem task) =>
     task.status == TrackerStatus.done || task.status == TrackerStatus.dropped;
 
 /// The groups the tasks of an epic's section stand in, in this order, each
-/// folding under a row of its own (task 245): «сделать возможность
-/// сворачивать открытые и отложенные задачи как сейчас закрытые. но по
-/// умолчанию они раскрыты» (the owner).
+/// folding under a row of its own (task 245), folded at first: «сделать
+/// отдельные разделы для В работе и для Открытых. итого три раздела: В
+/// работе, В ожидании (или Ждут), Выполненные» and «внутри эпика по
+/// умолчанию все разделы сделай свернутыми» (the owner, task 525).
 enum TrackerEpicGroup {
-  /// Neither put off nor closed: open, waiting, under way.
-  open,
+  /// Under way ([trackerUnderWay]): at work, on review or returned; and one
+  /// not begun that waits for the owner, as the block In progress holds it.
+  working(TrackerStatus.working),
 
-  /// Put off.
-  deferred,
+  /// Not begun: open, waiting for another, put off.
+  pending(TrackerStatus.open),
 
-  /// Done or dropped, live or archived.
-  closed,
+  /// Done or dropped, live or archived: «Done».
+  closed(TrackerStatus.done);
+
+  const TrackerEpicGroup(this.says);
+
+  /// The status the group's row says of a task under it, whose pill would
+  /// only repeat it (task 525); any other keeps its pill.
+  final TrackerStatus says;
 }
-
-/// The group of [task] in its epic's section ([TrackerEpicGroup]).
-TrackerEpicGroup trackerEpicGroupOf(TrackerItem task) => trackerTaskClosed(task)
-    ? TrackerEpicGroup.closed
-    : task.status == TrackerStatus.deferred
-    ? TrackerEpicGroup.deferred
-    : TrackerEpicGroup.open;
 
 /// Where the blocks of the tracker's tab stand the things of a list (task
 /// 168): an epic by its own state ([trackerEpicShelf]), every task of a

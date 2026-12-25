@@ -106,7 +106,7 @@ extension LiveHelperDaemon {
             if after.item(number).map(isTask) == true, !steps.contains(where: { $0.number == number }) {
                 steps.append(.init(number: number, move: .boundary(.start)))
             }
-        case let .agentStage(number, _, stage, _, _, _, rework, _, _):
+        case let .agentStage(number, _, stage, _, _, _, rework, _, _, _):
             guard after.item(number).map(isTask) == true else { break }
             let isAsked = rework && before.item(number)?.status == .review && after.item(number)?.status == .working
             steps.append(
@@ -154,8 +154,18 @@ extension LiveHelperDaemon {
 
     /// The desk of the changes of [project]'s tasks. Asks git for the main
     /// copy's own name: call it off the daemon's turn.
-    nonisolated static func changeDesk(base: String, project: String) -> TaskChangeDesk {
-        TaskChangeDesk(base: base, project: ProjectGit.root(of: project) ?? project)
+    /// [repositories] are those its tasks may be done in, its own alone
+    /// where the question is not of a copy.
+    nonisolated static func changeDesk(
+        base: String, project: String, repositories: ProjectRepositories? = nil
+    ) -> TaskChangeDesk {
+        let repositories = repositories ?? ProjectRepositories(project: project)
+        return TaskChangeDesk(base: base, project: repositories.own.folder, repositories: repositories)
+    }
+
+    /// The repositories of [project], by its workflow as it is now.
+    func repositories(of project: String) -> ProjectRepositories {
+        ProjectRepositories(project: project, choice: trackerWorkflow(project: project))
     }
 
     /// Where the live sessions stand.
@@ -192,6 +202,7 @@ extension LiveHelperDaemon {
         let scanned = Task { await self.sessionPlaces() }
         let at = Int(dependencies.clock().timeIntervalSince1970)
         let base = baseDirectory.path
+        let repositories = repositories(of: project)
         var copies: [Int: String] = [:]
         var last: Task<Void, Never>?
         for step in steps {
@@ -203,29 +214,31 @@ extension LiveHelperDaemon {
                 isCallers || named != nil || key == nil
                 ? (isCallers ? caller?.folder : nil)
                 : await scanned.value.folder(of: key)
-            let hasTwo = Self.hasTwo(holder, besides: step.number, in: after)
+            let others = Self.others(of: holder, besides: step.number, in: after)
             let view = await changedTask(step.number, desk: desk, index: after)
             if let named { trackerState.changes.named[project, default: [:]][step.number] = named }
-            let kept = trackerState.changes.named[project]?[step.number]
+            let said = trackerState.changes.named[project] ?? [:]
+            let kept = said[step.number]
             let past = Self.past(of: view, item: item, index: after, root: desk.root, zone: desk.zone)
 
-            let (moment, root, old) = await Task.detached { () -> (ChangeMoment, String, OldTask?) in
-                let changes = Self.changeDesk(base: base, project: project)
+            let (moment, root, old) = await Task.detached { () -> (ChangeMoment, String?, OldTask?) in
+                let changes = Self.changeDesk(base: base, project: project, repositories: repositories)
                 let copy = changes.copy(
                     step.number, named: named, kept: kept, cwd: stands, isStart: step.move == .boundary(.start))
                 let texts = view.map { TaskDocuments.texts(in: $0.folder, files: $0.files, entries: $0.entries) } ?? [:]
                 let taken = changes.capture(step.number, root: copy.root, documents: texts)
-                let old = changes.store(step.number).load() == nil ? past() : nil
+                let old = changes.needsPast(step.number, copy: copy) ? past() : nil
                 return (
                     ChangeMoment(
                         move: step.move, stage: step.stage, round: step.round, returned: step.returned,
-                        brief: step.brief, packet: step.packet, at: at, root: copy.root, isNamed: copy.isNamed, isShared: hasTwo,
+                        brief: step.brief, packet: step.packet, at: at, root: copy.root, isNamed: copy.isNamed,
+                        isShared: changes.isShared(copy.root, with: others, named: said),
                         capture: taken.capture, failed: taken.failed), copy.root, old
                 )
             }.value
             copies[step.number] = root
             let turn = inChangesTurn(of: project) {
-                let changes = Self.changeDesk(base: base, project: project)
+                let changes = Self.changeDesk(base: base, project: project, repositories: repositories)
                 let others = await scanned.value.folders(besides: key)
                 var moment = moment
                 moment.isShared = moment.isShared || changes.isShared(root, by: others)
@@ -248,14 +261,14 @@ extension LiveHelperDaemon {
         return copies
     }
 
-    /// Whether the session [holder] is at work on a task besides [number]:
-    /// what it does in one copy is of both.
-    private nonisolated static func hasTwo(_ holder: String?, besides number: Int, in index: TrackerIndex) -> Bool {
-        guard let key = holder.map(TrackerDesk.holderKey) else { return false }
-        return index.items.contains {
+    /// The tasks the session [holder] is at work on besides [number]: what
+    /// it does in one copy is of them all.
+    private nonisolated static func others(of holder: String?, besides number: Int, in index: TrackerIndex) -> [Int] {
+        guard let key = holder.map(TrackerDesk.holderKey) else { return [] }
+        return index.items.filter {
             !$0.isEpic && !$0.isRelease && $0.number != number && $0.status == .working
                 && $0.session.map(TrackerDesk.holderKey) == key
-        }
+        }.map(\.number)
     }
 
     /// How long the end of a task waits for its last stretch to be worked
@@ -329,6 +342,9 @@ extension LiveHelperDaemon {
         guard let root = try? await namedCopy(folder, project: index.project) else { return nil }
         guard index.item(number)?.stage == TrackerDesk.designStage else { return root }
         let project = index.project
+        // Nor does any copy where there are several repositories: a task may
+        // turn out to be of another.
+        if repositories(of: project).hasOthers { return nil }
         let main = await Task.detached { ProjectGit.root(of: project) ?? project }.value
         return root == main ? nil : root
     }
@@ -336,14 +352,79 @@ extension LiveHelperDaemon {
     /// The root of the project's copy [folder] is in, as a session named it.
     func namedCopy(_ folder: String?, project: String) async throws -> String? {
         guard let folder else { return nil }
+        let repositories = repositories(of: project)
+        return try await Task.detached { try repositories.find(folder).root }.value
+    }
+
+    /// Refuses the copy [named] for task [number] when it is of another
+    /// repository than the one its work is in already (task 469).
+    func checkOneRepository(_ number: Int, named: String?, project: String) async throws {
+        guard let named else { return }
         let base = baseDirectory.path
-        let root = await Task.detached { () -> String? in
-            // Outside git there is one copy, whatever is named.
-            guard ProjectGit.root(of: project) != nil else { return project }
-            return folder.hasPrefix("/") ? Self.changeDesk(base: base, project: project).isOurs(folder) : nil
+        let repositories = repositories(of: project)
+        let kept = trackerState.changes.named[project]?[number]
+        let next = await Task.detached { () -> String? in
+            let changes = Self.changeDesk(base: base, project: project, repositories: repositories)
+            let record = changes.store(number).load()
+            guard let next = repositories.copy(of: named)?.repository.folder,
+                let now = kept.flatMap({ repositories.copy(of: $0)?.repository.folder })
+                    ?? record.flatMap({ $0.isNamed ? changes.repository($0).folder : nil }), now != next
+            else { return nil }
+            return next
         }.value
-        guard let root else { throw TrackerRefusal.briefFolder(folder) }
-        return root
+        guard let next else { return }
+        let places = await sessionPlaces()
+        let holder = await trackerState.desks[project]?.index().item(number)?.session.flatMap(Self.trackerHolder)
+        let others = places.folders(besides: holder)
+        // In its turn: what the task did a moment ago is in its record then.
+        let done = try await inChangesTurn(of: project) {
+            try Self.changeDesk(base: base, project: project, repositories: repositories)
+                .workDone(number, others: others)
+        }.value.get()
+        if let done { throw TrackerRefusal.otherRepository(number, done, next) }
+    }
+
+    /// Whether [folder] is in the copy named for task [number].
+    func isNamedCopy(_ folder: String, of number: Int, project: String) async -> Bool {
+        let kept = trackerState.changes.named[project]?[number]
+        let base = baseDirectory.path
+        return await Task.detached {
+            let record = Self.changeDesk(base: base, project: project).store(number).load()
+            guard let named = kept ?? record.flatMap({ $0.isNamed ? $0.root : nil }) else { return false }
+            return ProjectGit.root(of: folder) == named
+        }.value
+    }
+
+    /// Where the main branch stands in the repository task [number] is done
+    /// in, by the copy [named] now or before.
+    func mainTip(_ number: Int, named: String?, project: String) async -> TrackerMainTip {
+        let repositories = repositories(of: project)
+        let kept = named ?? trackerState.changes.named[project]?[number]
+        let base = baseDirectory.path
+        return await Task.detached { () -> TrackerMainTip in
+            let changes = Self.changeDesk(base: base, project: project, repositories: repositories)
+            let home = kept.flatMap { repositories.copy(of: $0)?.repository }
+                ?? changes.store(number).load().map(changes.repository)
+            guard let home, !home.isOwn else { return .own }
+            return .of(repositories.trunk(of: home)?.tip)
+        }.value
+    }
+
+    /// What `take_task` says to a session that stands in another copy of the
+    /// task's repository than the task's: one it took after another session,
+    /// whose own work the owner would not be shown (task 469). In a copy of
+    /// another repository it stands only to have the tracker. Nil where the
+    /// copy follows the session by itself.
+    func copyNote(_ number: Int, copy: String?, folder: String?, project: String) async -> String? {
+        let repositories = repositories(of: project)
+        guard repositories.hasOthers, let copy, let folder else { return nil }
+        let (stands, home) = await Task.detached {
+            (repositories.copy(of: folder), repositories.copy(of: copy)?.repository)
+        }.value
+        guard let stands, stands.root != copy, stands.root != stands.repository.folder, stands.repository == home
+        else { return nil }
+        return "The copy of task #\(number) is \(copy), as it was named before; you stand in \(stands.root). If you do "
+            + "its work there, name it with folder now: Saqlume shows the owner the changes of the copy named."
     }
 
     /// Refuses a step into the work of task [number] while nothing but the
@@ -356,12 +437,15 @@ extension LiveHelperDaemon {
         let kept = trackerState.changes.named[project]?[number]
         let base = baseDirectory.path
         let folder = place.folder
-        let isUnknown = await Task.detached { () -> Bool in
-            let changes = Self.changeDesk(base: base, project: project)
-            return changes.copy(number, named: nil, kept: kept, cwd: folder, isStart: false).isGuess
-                && changes.hasOtherCopies
+        let repositories = repositories(of: project)
+        let (isUnknown, among) = await Task.detached { () -> (Bool, [String]) in
+            let changes = Self.changeDesk(base: base, project: project, repositories: repositories)
+            guard changes.copy(number, named: nil, kept: kept, cwd: folder, isStart: false).isGuess else {
+                return (false, [])
+            }
+            return repositories.hasOthers ? (true, repositories.all.map(\.folder)) : (changes.hasOtherCopies, [])
         }.value
-        if isUnknown { throw TrackerRefusal.copyUnnamed(number, project) }
+        if isUnknown { throw TrackerRefusal.copyUnnamed(number, project, among: among) }
     }
 
     /// Whether a step onto stage [key], or a handing over with no stages,
@@ -395,7 +479,10 @@ extension LiveHelperDaemon {
         if isKept {
             let base = baseDirectory.path
             let home = index.project
-            let summary = try await Task.detached { try Self.changeDesk(base: base, project: home).kept(number) }.value
+            let repositories = repositories(of: home)
+            let summary = try await Task.detached {
+                try Self.changeDesk(base: base, project: home, repositories: repositories).kept(number)
+            }.value
             guard let summary else {
                 return HelperRouteResponse(type: "task_changes", payload: ["kept": .bool(false)])
             }
@@ -407,28 +494,32 @@ extension LiveHelperDaemon {
         let view = await changedTask(number, desk: desk, index: index)
         let item = index.item(number)
         let past = Self.past(of: view, item: item, index: index, root: desk.root, zone: desk.zone)
+        let repositories = repositories(of: index.project)
         let isAtWork = item.map { [.working, .review, .returned, .waiting].contains($0.status) } ?? false
         let holder = item?.session.flatMap(Self.trackerHolder)
         let places = isAtWork ? await sessionPlaces() : []
         let stands = places.folder(of: holder)
         let others = places.folders(besides: holder)
-        let hasTwo = isAtWork && Self.hasTwo(item?.session, besides: number, in: index)
-        let kept = trackerState.changes.named[index.project]?[number]
+        let besides = isAtWork ? Self.others(of: item?.session, besides: number, in: index) : []
+        let said = trackerState.changes.named[index.project] ?? [:]
+        let kept = said[number]
         let at = Int(dependencies.clock().timeIntervalSince1970)
         let base = baseDirectory.path
         let home = index.project
         let (summary, renamed) = try await inChangesTurn(of: home) {
             () -> (TaskChangeSummary, [TaskChangeDesk.Rename]?) in
-            let changes = Self.changeDesk(base: base, project: home)
-            let old = changes.store(number).load() == nil ? past() : nil
+            let changes = Self.changeDesk(base: base, project: home, repositories: repositories)
+            let copy = changes.copy(number, named: nil, kept: kept, cwd: stands, isStart: false)
+            let isNew = isAtWork ? changes.needsPast(number, copy: copy) : changes.store(number).load() == nil
+            let old = isNew ? past() : nil
             var live: ChangeMoment?
             if isAtWork {
-                let copy = changes.copy(number, named: nil, kept: kept, cwd: stands, isStart: false)
                 let texts = view.map { TaskDocuments.texts(in: $0.folder, files: $0.files, entries: $0.entries) } ?? [:]
                 let taken = changes.capture(number, root: copy.root, documents: texts, seconds: 30)
                 live = ChangeMoment(
                     move: .copy, at: at, root: copy.root, isNamed: copy.isNamed,
-                    isShared: hasTwo || changes.isShared(copy.root, by: others), capture: taken.capture, failed: taken.failed)
+                    isShared: changes.isShared(copy.root, with: besides, named: said)
+                        || changes.isShared(copy.root, by: others), capture: taken.capture, failed: taken.failed)
             }
             let summary = try changes.summary(number, live: live, old: old)
             return (summary, renames ? try changes.renames(number) : nil)
@@ -436,6 +527,10 @@ extension LiveHelperDaemon {
         var payload = Self.changesPayload(summary, project: home, number: number)
         // The owner may comment on the lines (task 382).
         payload["line_comments"] = .bool(true)
+        // Nobody is to name the copy any more.
+        if summary.isUnnamed, item.map({ [.done, .dropped].contains($0.status) }) ?? true {
+            payload["closed"] = .bool(true)
+        }
         if let renamed { payload["renames"] = Self.renamesPayload(renamed) }
         return HelperRouteResponse(type: "task_changes", payload: payload)
     }
@@ -502,7 +597,7 @@ extension LiveHelperDaemon {
         }
         var uncommitted = summary.uncommitted.map(count)
         if summary.isUncommittedShared { uncommitted?["shared"] = .bool(true) }
-        return [
+        var payload: [String: JSONValue] = [
             "project": .string(project), "number": .number(Double(number)),
             "stretches": .array(summary.stretches.map(stretch)),
             "total": summary.total.map(stretch) ?? .null,
@@ -513,6 +608,8 @@ extension LiveHelperDaemon {
             "alternates": .string(summary.alternates),
             "copy": summary.root.map(JSONValue.string) ?? .null,
         ]
+        if summary.isUnnamed { payload["unnamed"] = .bool(true) }
+        return payload
     }
 
     /// The most files one answer names, and the most bytes of their paths:

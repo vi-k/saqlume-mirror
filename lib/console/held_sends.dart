@@ -50,6 +50,7 @@ final class HeldSend {
     this.said = '',
     this.offer,
     this.busy,
+    this.untyped,
   });
 
   final HeldKind kind;
@@ -93,6 +94,10 @@ final class HeldSend {
   /// under one Return (codex's composer): prompts out of a compaction go
   /// one by one ([HeldSends.compacting]). None: never busy.
   final bool Function()? busy;
+
+  /// Whether whom it was given to may still give it back: it types it, or
+  /// keeps it for a question ([HeldSends.onTheWay]). None: never.
+  final bool Function()? untyped;
 }
 
 /// A prompt [HeldSends] gave at its time: when, by the window's clock.
@@ -202,7 +207,8 @@ final class HeldSends extends ChangeNotifier {
       } else {
         again!.removeAt(0);
         _given(session, next);
-        next.go();
+        _go(session, next);
+        notifyListeners();
       }
     }
   }
@@ -291,10 +297,60 @@ final class HeldSends extends ChangeNotifier {
         _forgetPickers();
         (_pickers[session] ??= []).add(send);
       }
-      send.go();
+      _go(session, send);
     } finally {
       notifyListeners();
     }
+  }
+
+  /// The prompts given and not typed yet ([HeldSend.untyped]), by session,
+  /// and the wakes that ask of them again.
+  final _untyped = <String, List<HeldSend>>{};
+  final _asking = <String, Timer>{};
+
+  /// Gives [send], and keeps it among [_untyped] while it is.
+  void _go(String session, HeldSend send) {
+    send.go();
+    if (send.kind != HeldKind.prompt) return;
+    if (!(send.untyped?.call() ?? false)) return;
+    (_untyped[session] ??= []).add(send);
+    _askAgain(session);
+  }
+
+  /// Asks of [session]'s [_untyped] every [pace] while it has any.
+  void _askAgain(String session) {
+    _asking[session]?.cancel();
+    _asking[session] = Timer(pace, () {
+      _asking.remove(session);
+      final left = _untyped[session];
+      if (left == null) return;
+      final before = left.length;
+      left.removeWhere((send) => !(send.untyped?.call() ?? false));
+      final changed = left.length != before;
+      if (left.isEmpty) {
+        _untyped.remove(session);
+      } else {
+        _askAgain(session);
+      }
+      if (changed) notifyListeners();
+    });
+  }
+
+  /// The prompts sent from [session]'s Conversation that its agent has not
+  /// got yet, and that may come back into the field: counting down, waiting
+  /// for a compaction, or given to the console and not typed (task 495).
+  Iterable<HeldSend> onTheWay(String session) => [
+    ...?_held[session]?.where((send) => send.kind == HeldKind.prompt),
+    ...?_again[session],
+    ...?_untyped[session],
+  ];
+
+  void _forgetUntyped() {
+    for (final wake in _asking.values) {
+      wake.cancel();
+    }
+    _asking.clear();
+    _untyped.clear();
   }
 
   /// Takes [entry] out of [session]'s; false where it is not there.
@@ -327,6 +383,11 @@ final class HeldSends extends ChangeNotifier {
   /// of it, and Esc there takes them back (task 384).
   void rename(String from, String to) {
     if (from == to) return;
+    if (_untyped.remove(from) case final untyped?) {
+      _asking.remove(from)?.cancel();
+      (_untyped[to] ??= []).addAll(untyped);
+      _askAgain(to);
+    }
     final held = _held.remove(from);
     if (held == null) return;
     (_held[to] ??= []).addAll(held);
@@ -356,6 +417,7 @@ final class HeldSends extends ChangeNotifier {
   /// window quits, and nothing goes after the owner asked it to (task 258,
   /// requirement 10). Prompts back into one field go in the order sent.
   void returnAll() {
+    _forgetUntyped();
     // What a compaction dropped goes no more either.
     _again.clear();
     _lastOut.clear();
@@ -450,6 +512,7 @@ final class HeldSends extends ChangeNotifier {
       timer.cancel();
     }
     _timers.clear();
+    _forgetUntyped();
     _held.clear();
     _pickers.clear();
     _waiting.clear();

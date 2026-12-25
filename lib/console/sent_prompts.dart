@@ -66,10 +66,16 @@ final class SentPrompt {
   /// after it was sent, the agent at work or not: Claude Code runs its own
   /// at once, mid-turn too, and the page would keep one hanging for as long
   /// as the turn goes on (the owner's task 190, 2026-12-07).
-  bool get command => _isCommand(text);
+  bool get command => isCommand(text);
 }
 
-bool _isCommand(String text) => text.startsWith('/') || text.startsWith('!');
+/// Whether [text], a prompt, is a command to its agent: `!…`, or a slash
+/// and a name, with words after it or none (`/clear`, `/rename a name`,
+/// `/plugin:skill`). A path is none (`/Users/…`, the owner's task 495): its
+/// agent takes it as words.
+bool isCommand(String text) => _command.hasMatch(text);
+
+final _command = RegExp(r'^\s*(?:!|/[\p{L}\p{N}_:-]+(?:\s|$))', unicode: true);
 
 /// See [sentPrompts].
 final class SentPrompts extends ChangeNotifier {
@@ -275,7 +281,7 @@ final class SentPrompts extends ChangeNotifier {
       entry,
       (each) => _brings(entry.text, each.text, pictures: each.images > 0),
     );
-    if (index < 0 && !_isCommand(entry.text)) {
+    if (index < 0 && !isCommand(entry.text)) {
       index = _nearest(
         left,
         entry,
@@ -381,7 +387,7 @@ final class SentPrompts extends ChangeNotifier {
       }
     }
     for (final entry in unmatched) {
-      if (_isCommand(entry.text)) continue;
+      if (isCommand(entry.text)) continue;
       final index = _nearest(
         left,
         entry,

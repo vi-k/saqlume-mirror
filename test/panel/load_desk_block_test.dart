@@ -67,6 +67,7 @@ void main() {
     String? sessionName = 'denary',
     String label = 'tlc Queue',
     bool idle = false,
+    bool passedBy = false,
     LoadRunRoutine? routine,
   }) => LoadWaiter(
     token: token,
@@ -79,6 +80,7 @@ void main() {
     since: DateTime.utc(2026, 8, 20, 0, 7),
     idle: idle,
     routine: routine,
+    passedBy: passedBy,
   );
 
   const night = LoadRunRoutine(
@@ -155,6 +157,7 @@ void main() {
     List<LoadOutsideRow> outside = const [],
     List<LoadStanding> standing = const [],
     int? cpus,
+    bool reorders = true,
   }) => LoadDesk(
     held: held,
     places: 2,
@@ -165,6 +168,7 @@ void main() {
     outside: outside,
     standing: standing,
     cpus: cpus,
+    reorders: reorders,
   );
 
   final session = AgentSession.fromJson(
@@ -220,6 +224,8 @@ void main() {
                         pressed.add('stop ${holder.token} kill $kill'),
                     onPause: (token, {required paused}) =>
                         pressed.add('pause $token $paused'),
+                    onMove: (token, {required up}) =>
+                        pressed.add('move $token ${up ? 'up' : 'down'}'),
                     tasks: tasks,
                     awayReturn: awayReturn,
                     onOpenTask: (project, number) =>
@@ -259,6 +265,121 @@ void main() {
   }
 
   Finder row(String key) => find.byKey(ValueKey(key));
+
+  group('the order of the waiting (task 526)', () {
+    /// The buttons of the open card, top to bottom, those at rest in
+    /// brackets.
+    List<String> buttons(WidgetTester tester) => [
+      for (final button in tester.widgetList<RowAction>(
+        find.descendant(
+          of: find.byType(CardActions),
+          matching: find.byType(RowAction),
+        ),
+      ))
+        switch ((button.key! as ValueKey<String>).value) {
+          final key when button.onPressed == null => '[$key]',
+          final key => key,
+        },
+    ];
+
+    testWidgets('a waiting run is moved from its card, by the way there is', (
+      tester,
+    ) async {
+      final shown = desk(
+        waiting: [
+          waiter(token: 'a'),
+          waiter(token: 'b', position: 2),
+          waiter(token: 'i', position: 3, idle: true),
+          waiter(token: 'p', position: 4, idle: true, passedBy: true),
+        ],
+      );
+      await pump(tester, shown);
+      final mouse = await mouseOn(tester, row('run:a'));
+      expect(buttons(tester), ['[load-up-a]', 'load-down-a']);
+      final down = find.byKey(const Key('load-down-a'));
+      expect(tooltipOf(tester, down), 'Ниже в очереди');
+      await tester.tap(down);
+      expect(pressed, ['move a down']);
+
+      for (final (token, says) in [
+        ('b', ['load-up-b', '[load-down-b]']),
+        // Neither a run of another class nor one passed by is a neighbour.
+        ('i', ['[load-up-i]', '[load-down-i]']),
+        ('p', ['[load-up-p]', '[load-down-p]']),
+      ]) {
+        await mouse.moveTo(tester.getCenter(row('run:$token')));
+        await tester.pump();
+        expect(buttons(tester), says);
+      }
+    });
+
+    testWidgets('one given its place, or put on pause, under its open card '
+        'keeps the two at rest over its other buttons', (tester) async {
+      await pump(
+        tester,
+        desk(
+          waiting: [
+            waiter(),
+            waiter(token: 'b'),
+          ],
+        ),
+      );
+      await mouseOn(tester, row('run:w1'));
+      await pump(tester, desk(holders: [holder(token: 'w1', pausable: true)]));
+      await tester.pump();
+      expect(buttons(tester), [
+        '[load-up-w1]',
+        '[load-down-w1]',
+        'load-card-pause-w1',
+        'load-card-stop-w1',
+      ]);
+      await pump(tester, desk(standing: [standing(token: 'w1')]));
+      await tester.pump();
+      expect(buttons(tester), [
+        '[load-up-w1]',
+        '[load-down-w1]',
+        'load-card-go-on-w1',
+        'load-card-stop-w1',
+      ]);
+      await pump(
+        tester,
+        desk(
+          waiting: [
+            waiter(),
+            waiter(token: 'b'),
+          ],
+        ),
+      );
+      await tester.pump();
+      expect(buttons(tester).last, 'load-down-w1');
+    });
+
+    testWidgets('a card opened on a run with a place has them not', (
+      tester,
+    ) async {
+      await pump(tester, desk(holders: [holder(pausable: true)]));
+      await mouseOn(tester, row('run:t1'));
+      expect(buttons(tester), ['load-card-pause-t1', 'load-card-stop-t1']);
+    });
+
+    testWidgets('a helper that takes no order has no buttons for it', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        desk(
+          waiting: [
+            waiter(),
+            waiter(token: 'b'),
+          ],
+          reorders: false,
+        ),
+      );
+      await mouseOn(tester, row('run:w1'));
+      expect(find.byType(LoadRunHoverCard), findsOneWidget);
+      expect(buttons(tester), isEmpty);
+    });
+  });
 
   group('a run that stands (task 152)', () {
     testWidgets('is under a line of its own between the holders and the '

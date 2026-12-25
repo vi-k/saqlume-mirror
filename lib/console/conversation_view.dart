@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart'
-    show listEquals, mapEquals, visibleForTesting;
+    show listEquals, mapEquals, setEquals, visibleForTesting;
 import 'package:flutter/gestures.dart'
     show
         Drag,
@@ -60,6 +60,7 @@ import 'picker_card.dart';
 import 'picker_drafts.dart';
 import 'sent_prompts.dart';
 import 'session_words.dart' show HeldTasks, recommendedSign;
+import 'ways_blocked.dart';
 
 /// A session's own conversation, the page of the «История» tab beside its
 /// console: the owner's prompts and the agent's answers one after another,
@@ -700,6 +701,7 @@ class _ConversationViewState extends State<ConversationView> {
   /// The ways to go on the page was made with: chosen, and whether the
   /// agent was at work ([conversationPage]).
   Set<String>? _pageChosen;
+  Set<String> _pageBlocked = const {};
   bool? _pageWorking;
   List<String>? _pageRecommended;
   List<String>? _pageDrafts;
@@ -824,7 +826,30 @@ class _ConversationViewState extends State<ConversationView> {
 
   void _chose() {
     if (!mounted) return;
-    if (_chosenNow() != _pageChosen) setState(() {});
+    if (_chosenNow() != _pageChosen ||
+        !setEquals(_blockedNow(), _pageBlocked)) {
+      setState(() {});
+    }
+    // Under a still pointer a spent way, drawn alike blocked or not, may
+    // take a press no longer, or again.
+    _readUnderAgain();
+  }
+
+  /// The ways of the last list, spent or not, that take no press now, with
+  /// Command neither ([waysBlocked]): drawn fainter than the chosen ones
+  /// ([MdInk.off]). The lists before it stay as they are: the page is not
+  /// redrawn all over as the owner writes.
+  Set<String> _blockedNow() {
+    final blocked = waysBlocked(widget.session.id);
+    if (blocked == WaysBlocked.none) return const {};
+    for (final entry in _all.reversed) {
+      if (entry.kind != ConversationEntryKind.suggestions) continue;
+      return {
+        for (final way in entry.text.split('\n'))
+          if (blocked.blocks(way)) way.trim(),
+      };
+    }
+    return const {};
   }
 
   /// The list [ways], an entry of ways to go on, is of, as [chosenWays]
@@ -864,7 +889,7 @@ class _ConversationViewState extends State<ConversationView> {
     final window = _given.windowWays;
     for (var index = all.length - 1; index >= 0; index--) {
       final each = all[index];
-      if (each.kind == ConversationEntryKind.prompt) return false;
+      if (_spendsWays(each)) return false;
       if (each.kind != ConversationEntryKind.suggestions ||
           window.containsKey(each)) {
         continue;
@@ -888,11 +913,12 @@ class _ConversationViewState extends State<ConversationView> {
   Object? _shownList() {
     final all = _all;
     for (var index = all.length - 1; index >= 0; index--) {
-      final kind = all[index].kind;
       // Past the owner's prompt every list is spent: whose chosen ways
       // the page is given does not matter.
-      if (kind == ConversationEntryKind.prompt) break;
-      if (kind == ConversationEntryKind.suggestions) return _listOf(all[index]);
+      if (_spendsWays(all[index])) break;
+      if (all[index].kind == ConversationEntryKind.suggestions) {
+        return _listOf(all[index]);
+      }
     }
     return widget.session.summary?.suggestionsAt;
   }
@@ -1479,9 +1505,14 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// The way a press at [global] takes, as the keys held now say: a spent
   /// one too with Command held. Over a link or a path in its words too:
-  /// they are no links there ([MdFrame.links]).
-  ({String way, int entry, int from, int to})? _wayUnder(Offset global) =>
-      _wayAt(global, spent: _metaHeld);
+  /// they are no links there ([MdFrame.links]). Null for a way blocked by
+  /// what is written or on its way, with Command too ([waysBlocked]).
+  ({String way, int entry, int from, int to})? _wayUnder(Offset global) {
+    final under = _wayAt(global, spent: _metaHeld);
+    return under == null || waysBlocked(widget.session.id).blocks(under.way)
+        ? null
+        : under;
+  }
 
   void _overWayAt(Offset global, Offset local) {
     _hovered = (global: global, local: local);
@@ -2178,6 +2209,7 @@ class _ConversationViewState extends State<ConversationView> {
     );
     final shown = _filtered();
     final chosen = _chosenNow();
+    final blocked = _blockedNow();
     final working = agentAtWork(widget.session);
     final inTurn = _inTurn(widget.session);
     final recommended = widget.session.summary?.recommended ?? const [];
@@ -2208,6 +2240,7 @@ class _ConversationViewState extends State<ConversationView> {
             _pageDay == day &&
             _pageLocale == locale &&
             identical(_pageChosen, chosen) &&
+            setEquals(_pageBlocked, blocked) &&
             _pageWorking == working &&
             identical(_pageRecommended, recommended) &&
             identical(_pageDrafts, drafts) &&
@@ -2231,6 +2264,7 @@ class _ConversationViewState extends State<ConversationView> {
             unanswered: words.conversationPickerUnanswered,
             ways: widget.filter == HistoryFilter.all,
             chosen: chosen,
+            blocked: blocked,
             working: working,
             recommended: recommended,
             drafts: drafts,
@@ -2263,6 +2297,7 @@ class _ConversationViewState extends State<ConversationView> {
     _pageDay = day;
     _pageLocale = locale;
     _pageChosen = chosen;
+    _pageBlocked = blocked;
     _pageWorking = working;
     _pageRecommended = recommended;
     _pageDrafts = drafts;
@@ -3492,6 +3527,7 @@ class ConversationToEnd extends StatelessWidget {
   String lostAside = '',
   String unanswered = '—',
   Set<String> chosen = const {},
+  Set<String> blocked = const {},
   bool working = false,
   List<String> recommended = const [],
   List<String> drafts = const [],
@@ -3506,6 +3542,11 @@ class ConversationToEnd extends StatelessWidget {
   String Function(int count)? packet,
 }) {
   bool answers(int index) => _answersAt(entries, index);
+  final lastWays = blocked.isEmpty
+      ? -1
+      : entries.lastIndexWhere(
+          (entry) => entry.kind == ConversationEntryKind.suggestions,
+        );
   final text = StringBuffer();
   final frames = <MdFrame>[];
   for (final (index, entry) in entries.indexed) {
@@ -3882,6 +3923,7 @@ class ConversationToEnd extends StatelessWidget {
         );
         final quiet = <MdRange>[];
         final lit = <MdRange>[];
+        final off = <MdRange>[];
         var at = start;
         // With one of them signed, the rest two cells further in, under
         // its words: «у подсказок - если есть хоть один со значком,
@@ -3905,11 +3947,11 @@ class ConversationToEnd extends StatelessWidget {
             signed: signed,
           );
           text.write(written);
-          if (!spent) {
-            (chosen.contains(way.trim()) ? quiet : lit).add((
-              start: at,
-              end: at + written.length,
-            ));
+          final range = (start: at, end: at + written.length);
+          if (index == lastWays && blocked.contains(way.trim())) {
+            off.add(range);
+          } else if (!spent) {
+            (chosen.contains(way.trim()) ? quiet : lit).add(range);
           }
           at += written.length;
         }
@@ -3930,6 +3972,8 @@ class ConversationToEnd extends StatelessWidget {
             spans: [
               for (final range in quiet)
                 (start: range.start, end: range.end, ink: MdInk.quiet),
+              for (final range in off)
+                (start: range.start, end: range.end, ink: MdInk.off),
               for (final range in lit)
                 (
                   start: range.start,
@@ -4517,9 +4561,14 @@ WindowWays? windowWaysLast(
           ConversationEntryKind.now ||
           ConversationEntryKind.decision:
         continue;
+      // A command by itself takes them no more than it spends them.
+      case ConversationEntryKind.prompt when !_spendsWays(entry):
+        continue;
       default:
         final own = given.windowWays[entry];
-        if (own == null || _sentAfter(entry.at, sent).isNotEmpty) return null;
+        if (own == null || _sentAfter(entry.at, sent).any(_spendsWays)) {
+          return null;
+        }
         return (
           at: entry.at,
           ways: ways,
@@ -4614,10 +4663,18 @@ Object _sessionWaysList(DateTime at) => (sessionWaysAt: at);
   return (prompt: null);
 }
 
+/// Whether [entry] is a prompt of the owner's that spends the ways to go on
+/// before it ([waysSpent]): a command does not by itself, «сначала
+/// `/rename`, потом „принимаю“» are two presses on one list (task 495).
+bool _spendsWays(ConversationEntry entry) =>
+    entry.kind == ConversationEntryKind.prompt && !isCommand(entry.text);
+
 /// Whether the ways to go on of [entries] at [index] are spent: the agent
 /// [working], or the owner's prompt or the session's next ways come after
-/// them. Spent, they are quiet and take only a press with Command, which
-/// puts one into the prompt.
+/// them. A command the owner sent spends them only once anything of the
+/// agent's comes after it: most go by with no turn of the agent's. Spent,
+/// they are quiet and take only a press with Command, which puts one into
+/// the prompt.
 ///
 /// Given the session's [latest] list, the field's under the console, an
 /// answer after them spends them too unless they say [latest]: a turn the
@@ -4635,9 +4692,18 @@ bool waysSpent(
     for (final line in lines)
       if (line.trim().isNotEmpty) line.trim(),
   ];
+  var commanded = false;
   for (var after = index + 1; after < entries.length; after++) {
     switch (entries[after].kind) {
+      case ConversationEntryKind.prompt when !_spendsWays(entries[after]):
+        commanded = true;
       case ConversationEntryKind.prompt || ConversationEntryKind.suggestions:
+        return true;
+      case ConversationEntryKind.task ||
+          ConversationEntryKind.now ||
+          ConversationEntryKind.decision:
+        continue;
+      case _ when commanded:
         return true;
       case ConversationEntryKind.answer
           when latest != null &&

@@ -12,6 +12,14 @@ enum BuildDaemonKind: String, Sendable, CaseIterable {
     static func of(_ words: [String]) -> BuildDaemonKind? {
         allCases.first { words.contains($0.rawValue) }
     }
+
+    /// What the snapshot calls it.
+    var wireName: String {
+        switch self {
+        case .gradle: "gradle"
+        case .kotlin: "kotlin"
+        }
+    }
 }
 
 /// Which processes are build daemons, remembered from cycle to cycle: the

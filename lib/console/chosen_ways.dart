@@ -53,7 +53,8 @@ typedef TakePrompt = bool Function(
 typedef BindPrompt = TakePrompt Function();
 
 /// Whether the console bound as it is asked still types a prompt, another
-/// given now refused or joined to it ([HeldSend.busy]).
+/// given now refused or joined to it ([HeldSend.busy]); or whether it has
+/// not typed one given it yet, kept for a question too ([HeldSend.untyped]).
 typedef BindBusy = bool Function() Function();
 
 /// Whether the console bound as it is asked shows a question of its agent's
@@ -74,6 +75,10 @@ typedef SpentWaysList = ({Object? spentWays});
 /// The key of a list of the window's own ways under an error
 /// (`windowWaysList`).
 typedef WindowWaysList = ({DateTime windowWaysAfter});
+
+/// A way in History's prompt, chosen of [list] by being put there
+/// ([ChosenWays.put]).
+typedef PutWay = ({Object? list, String way});
 
 /// Where the owner pressed a way to go on: on the strip over the bottom
 /// terminal, under the console, or in the Conversation.
@@ -126,15 +131,34 @@ final class ChosenWays extends ChangeNotifier {
   final _of = <String, Map<Object?, Set<String>>>{};
   final _ofSpent = <String, Map<Object?, Set<String>>>{};
   final _takes = <String, TakeWay>{};
+  final _written = <String, String? Function()>{};
   final _prompts = <String, BindPrompt>{};
 
-  /// Says History's prompt of [session] takes its ways by [take].
-  void offer(String session, TakeWay take) => _takes[session] = take;
+  /// Says History's prompt of [session] takes its ways by [take], and by
+  /// [written] what it holds now ([writtenIn]).
+  void offer(String session, TakeWay take, {String? Function()? written}) {
+    _takes[session] = take;
+    if (written == null) {
+      _written.remove(session);
+    } else {
+      _written[session] = written;
+    }
+  }
 
   /// Lets go of [take] for [session], unless another offered since.
   void withdraw(String session, TakeWay take) {
-    if (_takes[session] == take) _takes.remove(session);
+    if (_takes[session] != take) return;
+    _takes.remove(session);
+    _written.remove(session);
   }
+
+  /// The words History's prompt of [session] holds: empty with pictures
+  /// alone, null with neither, or with no prompt to take the ways.
+  String? writtenIn(String session) => _written[session]?.call();
+
+  /// Says what [writtenIn] gives changed so that other ways are blocked
+  /// (`waysBlocked`).
+  void writtenChanged() => notifyListeners();
 
   /// Whether History's prompt takes [session]'s ways.
   bool takes(String session) => _takes.containsKey(session);
@@ -152,14 +176,22 @@ final class ChosenWays extends ChangeNotifier {
   /// Says the console of [session] sends the prompts written in History's
   /// own field by what [bind] gives.
   /// [busy] says whether it still types one ([bindBusy]), [asks] whether a
-  /// question stands where its input line was ([bindAsks]).
+  /// question stands where its input line was ([bindAsks]), [untyped]
+  /// whether it keeps a prompt given it, typing it or not ([bindUntyped]);
+  /// [busy] with none.
   void offerPrompt(
     String session,
     BindPrompt bind, {
     BindBusy? busy,
     BindAsks? asks,
+    BindBusy? untyped,
   }) {
     _prompts[session] = bind;
+    if (untyped ?? busy case final untyped?) {
+      _untyped[session] = untyped;
+    } else {
+      _untyped.remove(session);
+    }
     if (asks == null) {
       _asks.remove(session);
     } else {
@@ -178,11 +210,13 @@ final class ChosenWays extends ChangeNotifier {
     _prompts.remove(session);
     _busy.remove(session);
     _asks.remove(session);
+    _untyped.remove(session);
   }
 
   /// What [offerPrompt] was told, by session.
   final _busy = <String, BindBusy>{};
   final _asks = <String, BindAsks>{};
+  final _untyped = <String, BindBusy>{};
 
   /// Whether the console of [session] shown now asks something where its
   /// input line was, bound to that console as [bindPrompt] is. None where
@@ -192,6 +226,11 @@ final class ChosenWays extends ChangeNotifier {
   /// Whether the console of [session] shown now still types a prompt,
   /// bound to that console as [bindPrompt] is. None where it did not say.
   bool Function()? bindBusy(String session) => _busy[session]?.call();
+
+  /// Whether the console of [session] shown now keeps a prompt it was
+  /// given and has not typed, bound to that console as [bindPrompt] is.
+  /// None where it did not say.
+  bool Function()? bindUntyped(String session) => _untyped[session]?.call();
 
   /// How the console of [session] shown now takes a prompt, bound to that
   /// console: it takes it there later too, its view gone. None with no
@@ -247,6 +286,38 @@ final class ChosenWays extends ChangeNotifier {
         : {...chosen, way.trim()};
     while (lists.length > _listsKept) {
       lists.remove(lists.keys.first);
+    }
+    notifyListeners();
+  }
+
+  /// The ways chosen by being put into History's prompt of a session and
+  /// not sent since, by session, each with the key of its list ([of]).
+  final _put = <String, List<PutWay>>{};
+
+  /// Says [ways] of [session]'s stand in History's prompt, chosen by that,
+  /// or are back in it unsent.
+  void put(String session, List<PutWay> ways) {
+    if (ways.isNotEmpty) (_put[session] ??= []).addAll(ways);
+  }
+
+  /// The ways [put] into History's prompt of [session], which is sent with
+  /// them: they stay chosen.
+  List<PutWay> sent(String session) => _put.remove(session) ?? const [];
+
+  /// Says History's prompt of [session] was wiped with the ways [put] into
+  /// it: they are chosen no more, «можно возвращать цвет ранее нажатым, если
+  /// промпт очищается» (the owner's task 495, 2026-12-26).
+  void wiped(String session) {
+    final ways = _put.remove(session);
+    if (ways == null) return;
+    for (final (:list, :way) in ways) {
+      final lists = _keptOf(list)[session];
+      final chosen = lists?[list];
+      if (chosen == null) continue;
+      lists![list] = {
+        for (final each in chosen)
+          if (each != way) each,
+      };
     }
     notifyListeners();
   }

@@ -214,12 +214,6 @@ final class WindowController extends ChangeNotifier {
   void setTrackerEpicView(String project, int epic, HeldView view) =>
       _change(_layout.withTrackerEpicView(project, epic, view));
 
-  /// The closed tasks of the epic [epic] of the block kept by [block]
-  /// ([TrackerShelf.keyOf]) shown under its row or folded
-  /// ([WindowLayout.trackerClosedShown], task 168).
-  void setTrackerClosedShown(String block, int epic, {required bool shown}) =>
-      _change(_layout.withTrackerClosedShown(block, epic, shown: shown));
-
   /// The [group] of the epic [epic]'s tasks in the block kept by [block]
   /// ([TrackerShelf.keyOf]) folded under its row or shown
   /// ([WindowLayout.withTrackerGroupFolded], task 245).

@@ -65,6 +65,10 @@ struct TakenCopy: Sendable {
     var folder: String?
     var named: NamedCopy?
     var place: Place?
+    /// The copy it stands in, and the project whose tasks it does when the
+    /// one it named is of another repository of that project.
+    var stands: Place?
+    var home: SessionHome?
     var capture: ChangeCapture?
     var failed: String?
     /// The copy it was in before, when that is another, as it is now.
@@ -268,6 +272,12 @@ extension LiveHelperDaemon {
             let began = Int(clock().timeIntervalSince1970)
             var made = Self.take(
                 key, after: was, folder: folder, named: named, isMessage: isMessage, quiet: quiet, base: base, clock: clock)
+            if let stands = made.stands, let place = made.place, stands.project != place.project {
+                let repository = await self?.repositories(of: stands.tracker).copy(of: place.root)?.repository
+                if let repository, !repository.isOwn {
+                    made.home = SessionHome(tracker: stands.tracker, main: repository.main)
+                }
+            }
             made.began = began
             made.at = Int(clock().timeIntervalSince1970)
             return made
@@ -298,10 +308,14 @@ extension LiveHelperDaemon {
             let stands = place(of: folder)
             var said = named.map { NamedCopy(folder: folder, root: $0) } ?? was.named
             if said == nil, was.place == nil, let stands {
-                said = SessionChangeDesk(base: base, project: stands.project).load(key)?.named
+                // Kept with the work, which may be in another repository.
+                said = SessionChangeDesk.kept(base: base, session: key).lazy
+                    .compactMap { desk in desk.load(key).map { (desk.project, $0.named) } }
+                    .first { $0.0 == stands.project || $0.1?.folder == folder }?.1
             }
             // Gone elsewhere, it is where it stands.
             if said?.folder == folder, let root = said?.root, files.fileExists(atPath: root) { made.named = said }
+            made.stands = stands
             made.place = made.named.flatMap { place(of: $0.root) } ?? stands
         }
         // The first of it may be taken and not written yet.
@@ -387,10 +401,12 @@ extension LiveHelperDaemon {
         }
 
         let held: [Int]
-        if let tasks { held = tasks } else if let place = taken.place { held = await heldTasks(work.holder, tracker: place.tracker) } else { held = [] }
+        if let tasks { held = tasks } else if let place = taken.place {
+            held = await heldTasks(work.holder, tracker: taken.home?.tracker ?? place.tracker)
+        } else { held = [] }
         var moment = SessionMoment(
             move: .look, at: taken.at, began: taken.began, root: root ?? "", capture: taken.capture, failed: taken.failed,
-            left: taken.left, tasks: held, isShared: isShared, named: taken.named)
+            left: taken.left, tasks: held, isShared: isShared, named: taken.named, home: taken.home)
         if number?.isFirst == false {
             moment.isLate = await Task.detached { SessionChangeDesk.kept(base: base, session: key).isEmpty }.value
         }
@@ -415,6 +431,7 @@ extension LiveHelperDaemon {
                 guard var record = desk.load(key), record.isOpen else { return nil }
                 var end = end
                 end.tasks = record.tasks
+                end.home = record.home
                 try desk.keep(end, of: key)
                 record = desk.load(key) ?? record
                 return record
@@ -641,7 +658,9 @@ extension LiveHelperDaemon {
             return .object(fields)
         }
         return [
-            "session": .string(session), "record": .string(summary.id), "project": .string(project),
+            "session": .string(session), "record": .string(summary.id),
+            // Whose tasks the numbers are.
+            "project": .string(summary.home?.tracker ?? project),
             "stretches": .array(summary.stretches.map { stretch($0, hasWords: true) }),
             "totals": .array(summary.totals.map { stretch($0, hasWords: false) }),
             "uncommitted": summary.uncommitted.map { .object(count($0)) } ?? .null,

@@ -15,13 +15,14 @@ struct Trunks: Sendable {
 
     var tips: [String] { trunks.map(\.tip) }
 
-    /// The trunks of the project whose main copy stands on [branch], a
-    /// whole name or nil. They are the remote's main branch and the local
+    /// The trunks of a repository, [named] by their whole names among them:
+    /// the branch its main copy stands on, or the one the project lists for
+    /// it (task 469). They are the remote's main branch and the local
     /// one of its name, or the local `main` and `master` where there is no
     /// remote, each with its upstream. The branch of the main copy is one
     /// too when the work goes on in a copy of its own: a project with one
     /// copy has the work itself on it.
-    static func read(git: ChangeGit, mainCopyBranch branch: String?) throws -> Trunks {
+    static func read(git: ChangeGit, named: [String]) throws -> Trunks {
         var names: [String] = []
         for remote in try git.lines(["for-each-ref", "--format=%(symref)", "refs/remotes/*/HEAD"]) {
             names.append(remote)
@@ -29,7 +30,7 @@ struct Trunks: Sendable {
             if parts.count == 4 { names.append("refs/heads/" + parts[3]) }
         }
         if names.isEmpty { names = ["refs/heads/main", "refs/heads/master"] }
-        if let branch { names.append(branch) }
+        names += named
         var tips: [String: (tip: String, upstream: String)] = [:]
         for line in try git.lines(["for-each-ref", "--format=%(refname) %(objectname) %(upstream)", "refs/heads", "refs/remotes"]) {
             let parts = line.split(separator: " ", omittingEmptySubsequences: false).map(String.init)

@@ -334,4 +334,69 @@ void main() {
     expect(stopping.holders.single.token, 't1');
     expect(stopping.waiting, one.waiting);
   });
+
+  group('the order of the waiting (task 526)', () {
+    /// A letter a run: small may go and are of the default class, capital
+    /// are idle, and after «|» stand those passed by.
+    LoadDesk line(String order, {bool reorders = true}) {
+      final (free, passed) = switch (order.split('|')) {
+        [final free, final passed] => (free, passed),
+        _ => (order, ''),
+      };
+      return read({
+        ...desk(
+          waiting: [
+            for (final (at, token) in (free + passed).split('').indexed)
+              {
+                ...waiter(token: token, position: at + 1),
+                if (token != token.toLowerCase()) 'class': 'idle',
+                if (at >= free.length) 'passed_by': true,
+              },
+          ],
+        ),
+        'reorders': reorders,
+      })!;
+    }
+
+    String tokens(LoadDesk desk) => desk.queue.map((w) => w.token).join();
+
+    test('those named deal their places among themselves', () {
+      final one = line('abcd');
+      expect(tokens(one.ordered(['c', 'gone', 'a'])), 'cbad');
+      expect(one.ordered(['c', 'a']).holders, one.holders);
+      expect(one.ordered(['c', 'a']).reorders, isTrue);
+      expect(one.ordered(['a', 'b', 'd']), same(one));
+      expect(one.ordered(const []), same(one));
+    });
+
+    test('nobody passes from one group into another', () {
+      expect(
+        tokens(line('abIJ|cK').ordered(['K', 'c', 'J', 'I', 'b', 'a'])),
+        'baJIcK',
+      );
+    });
+
+    test('a neighbour is the next of the same group', () {
+      final one = line('abI|c');
+      expect(one.neighbour('b', up: true)!.token, 'a');
+      expect(one.neighbour('a', up: false)!.token, 'b');
+      expect(one.neighbour('a', up: true), isNull);
+      expect(one.neighbour('b', up: false), isNull);
+      expect(one.neighbour('I', up: true), isNull);
+      expect(one.neighbour('c', up: true), isNull);
+      expect(one.neighbour('t1', up: true), isNull);
+      expect(
+        line('ab', reorders: false).neighbour('b', up: true),
+        isNull,
+        reason: 'a helper before the task takes no order',
+      );
+    });
+
+    test('desks that differ in it are not equal', () {
+      expect(line('ab'), isNot(line('ab', reorders: false)));
+      expect(line('ab'), isNot(line('a|b')));
+      expect(line('a|b'), line('a|b'));
+      expect(line('a|b').hashCode, line('a|b').hashCode);
+    });
+  });
 }

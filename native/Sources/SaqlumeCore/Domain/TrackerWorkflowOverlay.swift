@@ -16,6 +16,9 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
     /// How it names the project's sessions (`# Sessions`, task 496); its
     /// base's is not its own.
     let sessions: TrackerSessionNaming?
+    /// The project's other repositories it lists (`# Repositories`, task
+    /// 469), as [sessions].
+    let repositories: TrackerRepositories?
 
     fileprivate let firstThing: String
     fileprivate let releases: TrackerReleases?
@@ -128,6 +131,7 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         var offered: [TrackerTypeKey]?
         var taskLook: TrackerTypeHeader?
         var sessions: TrackerSessionNaming?
+        var repositories: TrackerRepositories?
         var current: (kind: TrackerCycleKind, cycle: Cycle)?
         var skipping = false
 
@@ -142,6 +146,15 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                         sessions = TrackerSessionNaming.read(heading, warn: warn)
                     } else {
                         warn(heading.line, TrackerSessionNaming.describedTwice)
+                    }
+                    continue
+                }
+                if TrackerRepositories.isHeading(heading) {
+                    skipping = true
+                    if repositories == nil {
+                        repositories = TrackerRepositories.read(heading, warn: warn)
+                    } else {
+                        warn(heading.line, TrackerRepositories.describedTwice)
                     }
                     continue
                 }
@@ -237,7 +250,7 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         return .success(
             TrackerWorkflowOverlay(
                 warnings: warnings, offered: offered, taskLook: taskLook, sessions: sessions,
-                firstThing: TrackerWorkflowScan.joined(scan.preamble),
+                repositories: repositories, firstThing: TrackerWorkflowScan.joined(scan.preamble),
                 releases: releases, cycles: cycles))
     }
 
@@ -247,7 +260,8 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
     func warning(_ more: [TrackerWorkflowIssue]) -> TrackerWorkflowOverlay {
         TrackerWorkflowOverlay(
             warnings: TrackerWorkflowIssue.byLine(warnings + more), offered: offered, taskLook: taskLook,
-            sessions: sessions, firstThing: firstThing, releases: releases, cycles: cycles)
+            sessions: sessions, repositories: repositories, firstThing: firstThing, releases: releases,
+            cycles: cycles)
     }
 
     // MARK: - Composing
@@ -281,7 +295,7 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                 firstThing: Self.append(base.firstThing, firstThing),
                 cycles: composed, releases: mode, warnings: warnings,
                 offered: offered ?? base.offered, taskLook: taskLook.map { $0.over(base.taskLook) } ?? base.taskLook,
-                sessions: sessions))
+                sessions: sessions, repositories: repositories))
     }
 
     /// The task cycle of this addition laid over [base], with the

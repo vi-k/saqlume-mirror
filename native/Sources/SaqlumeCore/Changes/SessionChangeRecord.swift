@@ -87,6 +87,16 @@ struct NamedCopy: Codable, Equatable, Sendable {
     let root: String
 }
 
+/// The project whose tasks a session does in the copy of another of its
+/// repositories (task 469).
+struct SessionHome: Codable, Equatable, Sendable {
+    /// The project as the trackers name it.
+    let tracker: String
+    /// The branch everybody's work comes to in the copy's repository, as the
+    /// project lists it.
+    let main: String?
+}
+
 /// What parts the work of a session.
 enum SessionBoundaryKind: String, Codable, Sendable {
     /// The owner said something, or sent comments on the changes.
@@ -144,6 +154,8 @@ struct SessionChangeRecord: Codable, Equatable, Sendable {
     var kept: [String] = []
     /// The copy the session said its work is in.
     var named: NamedCopy?
+    /// Nil while the session stands in the repository its work is in.
+    var home: SessionHome?
 
     init(project: String, session: String, id: String = SessionChangeRecord.name()) {
         self.project = project

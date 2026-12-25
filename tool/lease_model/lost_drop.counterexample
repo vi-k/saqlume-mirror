@@ -7,9 +7,11 @@ State 1: <Initial predicate>
 /\ store = (d1 :> None)
 /\ restarted = FALSE
 /\ gone = (a1 :> None @@ a2 :> None @@ b1 :> None)
+/\ places = (d1 :> <<>>)
 /\ renamed = {}
 /\ lease = (d1 :> None)
 /\ queue = (d1 :> <<>>)
+/\ unfound = (a1 :> None @@ a2 :> None @@ b1 :> None)
 /\ idx = (A :> 1 @@ B :> 1)
 /\ watch = {}
 /\ quit = None
@@ -22,9 +24,11 @@ State 2: <Working>
 /\ store = (d1 :> [holder |-> a1, left |-> 1, claim |-> FALSE])
 /\ restarted = FALSE
 /\ gone = (a1 :> None @@ a2 :> None @@ b1 :> None)
+/\ places = (d1 :> <<>>)
 /\ renamed = {}
 /\ lease = (d1 :> [holder |-> a1, left |-> 1, claim |-> FALSE])
 /\ queue = (d1 :> <<>>)
+/\ unfound = (a1 :> None @@ a2 :> None @@ b1 :> None)
 /\ idx = (A :> 1 @@ B :> 1)
 /\ watch = {}
 /\ quit = None
@@ -37,9 +41,11 @@ State 3: <Working>
 /\ store = (d1 :> [holder |-> a1, left |-> 1, claim |-> FALSE])
 /\ restarted = FALSE
 /\ gone = (a1 :> None @@ a2 :> None @@ b1 :> None)
+/\ places = (d1 :> <<>>)
 /\ renamed = {}
 /\ lease = (d1 :> None)
 /\ queue = (d1 :> <<>>)
+/\ unfound = (a1 :> None @@ a2 :> None @@ b1 :> None)
 /\ idx = (A :> 1 @@ B :> 1)
 /\ watch = {}
 /\ quit = None
@@ -52,9 +58,11 @@ State 4: <Restarting>
 /\ store = (d1 :> [holder |-> a1, left |-> 1, claim |-> FALSE])
 /\ restarted = TRUE
 /\ gone = (a1 :> None @@ a2 :> None @@ b1 :> None)
+/\ places = (d1 :> <<>>)
 /\ renamed = {}
 /\ lease = (d1 :> [holder |-> a1, left |-> 1, claim |-> FALSE])
 /\ queue = (d1 :> <<>>)
+/\ unfound = (a1 :> None @@ a2 :> None @@ b1 :> None)
 /\ idx = (A :> 1 @@ B :> 1)
 /\ watch = {}
 /\ quit = None

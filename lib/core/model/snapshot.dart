@@ -36,6 +36,7 @@ class TopConsumer {
     this.sessionId,
     this.sessionName,
     this.orphaned = false,
+    this.buildDaemon,
   });
 
   final String programName;
@@ -85,6 +86,23 @@ class TopConsumer {
   /// is how they went unseen. False from a helper too old to say.
   final bool orphaned;
 
+  /// Which build daemon this process is, and nothing for every other one and
+  /// from a helper too old to say. [programName] stays `java`, which a pin
+  /// and an incident go by. An [orphaned] daemon is no orphan to the owner:
+  /// Gradle lets its daemon go on purpose, and other builds come to it (task
+  /// 524).
+  final BuildDaemon? buildDaemon;
+
+  /// Which of the list's groups this process stands in. A pinned orphan or
+  /// daemon stays with the pins, where the owner asked to see it.
+  ConsumerGroup get group => pinned
+      ? ConsumerGroup.pinned
+      : !orphaned
+      ? ConsumerGroup.busy
+      : buildDaemon != null
+      ? ConsumerGroup.buildDaemons
+      : ConsumerGroup.orphans;
+
   /// What this row is, when the wire says enough to tell. The panel keys its
   /// rows by this and holds a card to it; two processes of one program have one
   /// name and two identities.
@@ -102,6 +120,7 @@ class TopConsumer {
     sessionId: sessionId,
     sessionName: sessionName,
     orphaned: orphaned,
+    buildDaemon: buildDaemon,
   );
 
   String? get identity => pid == null || startedAt == null
@@ -112,7 +131,8 @@ class TopConsumer {
   /// of one program are two rows and one name, unless they are of one
   /// session — those are one row, `node ×3`, keyed by the session and the
   /// program. The orphans of a session stand in a group of their own under the
-  /// busy rows, so they are a row of their own too. The helper gathers and
+  /// busy rows, so they are a row of their own too, and so is each kind of
+  /// build daemon, whose name is `java` too. The helper gathers and
   /// cuts the list by the same rows (`consumerComposition` in
   /// `native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Sampling.swift`).
   String get rowKey => switch ((sessionId, identity)) {
@@ -120,6 +140,7 @@ class TopConsumer {
       'session',
       session,
       if (orphaned) 'orphan',
+      ?buildDaemon?.name,
       programName,
     ].join(':'),
     (_, final identity?) => identity,
@@ -152,6 +173,8 @@ class TopConsumer {
     sessionId: optionalString(json, 'session_id'),
     sessionName: optionalString(json, 'session_name'),
     orphaned: json['orphaned'] == true,
+    // A kind this build has no case for is a process like any other.
+    buildDaemon: enumFromWireName(json['build_daemon'], BuildDaemon.values),
   );
 
   @override
@@ -168,7 +191,8 @@ class TopConsumer {
       other.pinned == pinned &&
       other.sessionId == sessionId &&
       other.sessionName == sessionName &&
-      other.orphaned == orphaned;
+      other.orphaned == orphaned &&
+      other.buildDaemon == buildDaemon;
 
   @override
   int get hashCode => Object.hash(
@@ -184,8 +208,17 @@ class TopConsumer {
     sessionId,
     sessionName,
     orphaned,
+    buildDaemon,
   );
 }
+
+/// A build daemon the helper knows by its command line (`BuildDaemonKind` in
+/// `native/Sources/SaqlumeCore/Domain/BuildDaemons.swift`), by its name on
+/// the wire.
+enum BuildDaemon { gradle, kotlin }
+
+/// The groups of the list of processes, in the order they stand in.
+enum ConsumerGroup { pinned, busy, buildDaemons, orphans }
 
 /// A sleeping holder of tracker items with notes in its box that are to
 /// wake it, as the helper names one in a snapshot (`tracker_owed`): an

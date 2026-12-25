@@ -61,15 +61,16 @@ extension TrackerWorkflow {
         cycles[.task] = cycle
         return TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases, warnings: warnings,
-            offered: offered, taskLook: taskLook, sessions: sessions)
+            offered: offered, taskLook: taskLook, sessions: sessions, repositories: repositories)
     }
 
-    /// This workflow with [sessions] for the names of the project's sessions.
-    func withSessions(_ sessions: TrackerSessionNaming?) -> TrackerWorkflow {
-        guard self.sessions != sessions else { return self }
+    /// This workflow with [sessions] for the names of the project's sessions
+    /// and [repositories] for its other repositories.
+    func withProjects(sessions: TrackerSessionNaming?, repositories: TrackerRepositories?) -> TrackerWorkflow {
+        guard self.sessions != sessions || self.repositories != repositories else { return self }
         return TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases, warnings: warnings,
-            offered: offered, taskLook: taskLook, sessions: sessions)
+            offered: offered, taskLook: taskLook, sessions: sessions, repositories: repositories)
     }
 }
 
@@ -131,6 +132,10 @@ struct TrackerWorkflowChoice: Equatable, Sendable {
     /// How the project names its sessions (task 496), nil for one that does
     /// not say.
     var sessions: TrackerSessionNaming? { workflow.sessions }
+
+    /// The project's other repositories (task 469), nil for one that names
+    /// none.
+    var repositories: TrackerRepositories? { workflow.repositories }
 
     /// The type of [key] as the project has it, nil for one it has not.
     func type(_ key: TrackerTypeKey) -> TrackerTypeChoice? {
@@ -353,6 +358,13 @@ final class TrackerWorkflowSource: @unchecked Sendable {
                 line: line, message: "The names of the sessions are read in a project's own workflow alone; ignored.")
             files = files.map { $0.origin == .user ? $0.warning([ignored]) : $0 }
         }
+        // Its other repositories: by its own file alone too, for their
+        // folders lie by the project's (task 469).
+        if let line = userApplies?.repositories?.line {
+            let ignored = TrackerWorkflowIssue(
+                line: line, message: "The repositories are read in a project's own workflow alone; ignored.")
+            files = files.map { $0.origin == .user ? $0.warning([ignored]) : $0 }
+        }
         var naming: TrackerSessionNaming?
         if let own = projectPlace?.workflow?.sessions {
             var said: [TrackerWorkflowIssue] = []
@@ -371,7 +383,9 @@ final class TrackerWorkflowSource: @unchecked Sendable {
             base: TrackerWorkflowOrigin? = nil
         ) -> TrackerWorkflowChoice {
             TrackerWorkflowChoice(
-                workflow: workflow.withTaskCycle(built.feature).withSessions(origin == .project ? naming : nil),
+                workflow: workflow.withTaskCycle(built.feature).withProjects(
+                    sessions: origin == .project ? naming : nil,
+                    repositories: origin == .project ? workflow.repositories : nil),
                 origin: origin, files: files,
                 standardIsNewer: outdated != nil, base: base, outdated: outdated, types: built.types,
                 offered: built.offered, typeFiles: built.typeFiles, language: language)

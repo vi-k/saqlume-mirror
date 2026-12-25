@@ -68,6 +68,14 @@ struct TopConsumer: Codable, Equatable, Sendable {
     /// says nothing, the way a process that is no orphan does.
     let orphaned: Bool?
 
+    /// Which build daemon this process is, `gradle` or `kotlin`
+    /// (`BuildDaemonKind.wireName`), and nothing for every other process. The
+    /// name stays `java`, which a pin and an incident go by; the window says
+    /// the daemon's. An `orphaned` one is no orphan to the owner: Gradle lets
+    /// its daemon go on purpose, and builds of other sessions come to it. The
+    /// owner's word of 2026-12-26, «но 9280 отмечен сиротой» (task 524).
+    let buildDaemon: String?
+
     init(
         programName: String,
         cpuCores: CoreEquivalents,
@@ -80,7 +88,8 @@ struct TopConsumer: Codable, Equatable, Sendable {
         pinned: Bool = false,
         sessionID: String? = nil,
         sessionName: String? = nil,
-        orphaned: Bool = false
+        orphaned: Bool = false,
+        buildDaemon: BuildDaemonKind? = nil
     ) {
         self.programName = programName
         self.cpuCores = cpuCores
@@ -94,6 +103,7 @@ struct TopConsumer: Codable, Equatable, Sendable {
         self.sessionID = sessionID
         self.sessionName = sessionName
         self.orphaned = orphaned ? true : nil
+        self.buildDaemon = buildDaemon?.wireName
     }
 
     /// `sessionID` here and `session_id` on the wire: the snake-case strategies
@@ -113,6 +123,7 @@ struct TopConsumer: Codable, Equatable, Sendable {
         case sessionID = "sessionId"
         case sessionName
         case orphaned
+        case buildDaemon
     }
 }
 

@@ -680,7 +680,7 @@ class _GracefulProcessStopDialog extends StatelessWidget {
     final children = challenge?.summary.childCount ?? 0;
     final ended = check?.pids.isEmpty ?? false;
     return AppDialog(
-      title: words.stopProcessTitle(process.programName),
+      title: words.stopProcessTitle(processNameOf(words, process)),
       actions: _stopActions(
         context,
         challenge,
@@ -753,7 +753,7 @@ class _GracefulRowStopDialog extends StatelessWidget {
     if (check != null && check.pids.isEmpty) {
       return AppDialog(
         title: words.stopRowTitle(
-          processes.first.programName,
+          processNameOf(words, processes.first),
           '${summary?.processCount ?? processes.length}',
         ),
         actions: _stopActions(
@@ -766,7 +766,10 @@ class _GracefulRowStopDialog extends StatelessWidget {
       );
     }
     return AppDialog(
-      title: words.stopRowTitle(processes.first.programName, '$count'),
+      title: words.stopRowTitle(
+        processNameOf(words, processes.first),
+        '$count',
+      ),
       actions: _stopActions(context, challenge, words.stopProcessConfirm),
       children: [
         Text(words.stopRowBody),

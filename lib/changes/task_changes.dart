@@ -276,6 +276,8 @@ final class TaskChanges {
     this.reviewsOnly = false,
     this.lost = false,
     this.code = true,
+    this.unnamed = false,
+    this.closed = false,
     this.repository = '',
     this.objects = '',
     this.alternates = '',
@@ -328,6 +330,8 @@ final class TaskChanges {
       reviewsOnly: json['reviews_only'] == true,
       lost: json['lost'] == true,
       code: json['code'] != false,
+      unnamed: json['unnamed'] == true,
+      closed: json['closed'] == true,
       repository: text('repository'),
       objects: text('objects'),
       alternates: text('alternates'),
@@ -382,6 +386,10 @@ final class TaskChanges {
 
   /// Whether there is code at all: the project has a repository.
   final bool code;
+
+  /// The project has several repositories, and no session said which copy of
+  /// which the task is done in; with [closed] none will any more.
+  final bool unnamed, closed;
 
   /// The folder git runs in, and the folders of objects the texts are in.
   final String repository, objects, alternates;

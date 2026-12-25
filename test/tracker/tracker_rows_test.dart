@@ -57,7 +57,6 @@ import 'package:saqlume/tracker/tracker_row_parts.dart'
 import 'package:saqlume/tracker/tracker_rows.dart';
 import 'package:saqlume/tracker/tracker_sessions.dart';
 import 'package:saqlume/window/window_controller.dart';
-import 'package:saqlume/window/window_layout.dart' show WindowLayout;
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
@@ -308,6 +307,23 @@ void expectPlainRow(WidgetTester tester, Finder row) {
   }
 }
 
+/// The colour of the title in [row], beside a pill or with none.
+Color? titleIn(WidgetTester tester, Finder row) => switch (tester.widget(
+  find
+      .descendant(
+        of: row,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is TrackerFirstLineBeside || widget is TrackerLeadTitle,
+        ),
+      )
+      .first,
+)) {
+  TrackerFirstLineBeside(:final style) ||
+  TrackerLeadTitle(:final style) => style?.color,
+  _ => null,
+};
+
 void main() {
   late FakeHelper helper;
   late WindowController window;
@@ -362,7 +378,29 @@ void main() {
     List<TrackerRowsView> above = const [],
     Brightness? brightness,
     Map<CompactBlockKind, DrawerColour>? colours,
+    bool foldedAtFirst = false,
   }) async {
+    // The groups of an epic are folded at first (task 525): those not closed
+    // unfolded here in every block, unless a case says otherwise, for the
+    // cases that are about their tasks.
+    if (!foldedAtFirst) {
+      for (final item in items) {
+        if (item['is_epic'] != true) continue;
+        for (final shelf in [TrackerShelf.backlog, TrackerShelf.working]) {
+          for (final group in [
+            TrackerEpicGroup.working,
+            TrackerEpicGroup.pending,
+          ]) {
+            window.setTrackerGroupFolded(
+              shelf.keyOf(_project),
+              group,
+              item['number']! as int,
+              folded: false,
+            );
+          }
+        }
+      }
+    }
     helper.reply(
       'tracker_list',
       _list(items, archive: archive, workflow: workflow),
@@ -841,18 +879,6 @@ void main() {
       byOwner: true,
     ).nested.colour(brightness);
 
-    /// The colour of the title in [row]: the first line's.
-    Color? titleIn(WidgetTester tester, Finder row) => tester
-        .widget<TrackerFirstLineBeside>(
-          find
-              .descendant(
-                of: row,
-                matching: find.byType(TrackerFirstLineBeside),
-              )
-              .first,
-        )
-        .style
-        ?.color;
     Color? textOf(WidgetTester tester, String key) =>
         tester.widget<Text>(_key(key)).style?.color;
 
@@ -1044,18 +1070,6 @@ void main() {
       expect(section.borderRadius, BorderRadius.circular(6));
     }
 
-    Color? titleOf(WidgetTester tester, Finder row) => tester
-        .widget<TrackerFirstLineBeside>(
-          find
-              .descendant(
-                of: row,
-                matching: find.byType(TrackerFirstLineBeside),
-              )
-              .first,
-        )
-        .style
-        ?.color;
-
     for (final brightness in Brightness.values) {
       testWidgets('In progress, ${brightness.name}', (tester) async {
         rowsView = TrackerRowsView.working;
@@ -1082,7 +1096,7 @@ void main() {
           expectPlainRow(tester, _key('tracker-row-$task'));
         }
         expect(
-          titleOf(tester, _key('tracker-row-1-epic/2-task')),
+          titleIn(tester, _key('tracker-row-1-epic/2-task')),
           loudIn(theme, theme.textTheme.bodySmall, inside)?.color,
         );
       });
@@ -1139,7 +1153,7 @@ void main() {
         expectEpic(boxOf(tester, 'tracker-archived-epic-3'), theme, inside);
         expectPlainRow(tester, _key('tracker-archived-row-6'));
         expect(
-          titleOf(tester, _key('tracker-archived-row-6')),
+          titleIn(tester, _key('tracker-archived-row-6')),
           loudIn(theme, theme.textTheme.bodySmall, inside)?.color,
         );
       });
@@ -1512,7 +1526,7 @@ void main() {
         tester,
         head: 'tracker-epic-head-1-epic',
         tasks: [
-          'tracker-group-fold-open-1-epic',
+          'tracker-group-fold-working-1-epic',
           'tracker-row-1-epic/2-task',
           'tracker-row-1-epic/3-task',
         ],
@@ -1535,7 +1549,7 @@ void main() {
           tester,
           head: 'tracker-epic-head-1-epic',
           tasks: [
-            'tracker-group-fold-open-1-epic',
+            'tracker-group-fold-pending-1-epic',
             'tracker-row-1-epic/2-task',
             'tracker-row-1-epic/3-task',
           ],
@@ -1637,7 +1651,7 @@ void main() {
     });
   });
 
-  testWidgets('an epic\'s heading: pill, no lead, count by the bar', (
+  testWidgets('an epic\'s heading: no lead, count by the bar, small', (
     tester,
   ) async {
     // Led, it stands in In progress (task 168).
@@ -1661,13 +1675,6 @@ void main() {
       ),
     );
 
-    expect(
-      find.descendant(
-        of: _key('tracker-epic-pill-1'),
-        matching: find.text('IN PROGRESS'),
-      ),
-      findsOneWidget,
-    );
     // Its lead is in its card alone; «on its own» under the title (task
     // 245).
     expect(_key('tracker-holder-1'), findsNothing);
@@ -1693,10 +1700,6 @@ void main() {
       tester.getTopLeft(bar).dy,
       greaterThan(tester.getBottomLeft(find.text('Storage')).dy),
       reason: 'not on the first line',
-    );
-    expect(
-      tester.widget<Text>(count).style?.fontSize,
-      tester.widget<Text>(find.text('IN PROGRESS')).style?.fontSize,
     );
     expect(tester.widget<Text>(count).style?.fontSize, 9);
   });
@@ -1728,36 +1731,34 @@ void main() {
     expect(_key('tracker-holder-3'), findsNothing);
   });
 
-  testWidgets('an epic with no lead is open, a closed one closed', (
-    tester,
-  ) async {
-    // The closed one stands in the Archive (task 125), over the Backlog here.
-    await pumpRows(
-      above: [TrackerRowsView.archive],
-      tester,
-      [
-        _item(1, isEpic: true, title: 'Storage'),
-        _item(3, isEpic: true, title: 'Done one', closed: '2026-11-19 09:00'),
-      ],
-    );
+  testWidgets(
+    'an open epic of the Backlog wears no pill, a closed one CLOSED',
+    (tester) async {
+      // The closed one stands in the Archive (task 125), over the Backlog here.
+      await pumpRows(
+        above: [TrackerRowsView.archive],
+        tester,
+        [
+          _item(1, isEpic: true, title: 'Storage'),
+          _item(3, isEpic: true, title: 'Done one', closed: '2026-11-19 09:00'),
+        ],
+      );
 
-    expect(
-      find.descendant(
-        of: _key('tracker-epic-pill-1'),
-        matching: find.text('OPEN'),
-      ),
-      findsOneWidget,
-    );
-    expect(_key('tracker-holder-1'), findsNothing);
-    expect(
-      find.descendant(
-        of: _key('tracker-epic-pill-3'),
-        matching: find.text('CLOSED'),
-      ),
-      findsOneWidget,
-    );
-    expect(tester.widget<TrackerPill>(_key('tracker-epic-pill-3')).dim, isTrue);
-  });
+      expect(_key('tracker-epic-pill-1'), findsNothing);
+      expect(_key('tracker-holder-1'), findsNothing);
+      expect(
+        find.descendant(
+          of: _key('tracker-epic-pill-3'),
+          matching: find.text('CLOSED'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<TrackerPill>(_key('tracker-epic-pill-3')).dim,
+        isTrue,
+      );
+    },
+  );
 
   testWidgets('an epic folds by its mark on the right and keeps only its '
       'heading and bar', (tester) async {
@@ -1846,73 +1847,170 @@ void main() {
     expect(find.text('Storage'), findsNothing, reason: 'its epic is open');
   });
 
-  // «сделать возможность сворачивать открытые и отложенные задачи как сейчас
-  // закрытые. но по умолчанию они раскрыты» (the owner, task 245).
-  testWidgets('the rows of an epic\'s open and put off tasks fold them, '
-      'shown at first, the fold kept by the window', (tester) async {
-    await pumpRows(tester, [
+  // «итого три раздела: В работе, В ожидании (или Ждут), Выполненные» and
+  // «внутри эпика по умолчанию все разделы сделай свернутыми» (the owner,
+  // task 525).
+  testWidgets('the rows of an epic\'s groups show them, folded at first, '
+      'what is shown kept by the window', (tester) async {
+    await pumpRows(tester, foldedAtFirst: true, [
       _item(1, isEpic: true, title: 'Storage'),
       _item(2, epic: 1),
       _item(3, epic: 1, status: 'deferred'),
       _item(4, epic: 1, status: 'done', closed: '2026-11-19 11:00'),
+      _item(5, epic: 1, status: 'working'),
     ]);
 
-    final open = _key('tracker-group-fold-open-1-epic');
-    final deferred = _key('tracker-group-fold-deferred-1-epic');
-    expect(
-      find.descendant(of: open, matching: find.text(words.trackerOpenFold(1))),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: deferred,
-        matching: find.text(words.trackerDeferredFold(1)),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Task 2'), findsOneWidget);
-    expect(find.text('Task 3'), findsOneWidget);
-    expect(find.text('Task 4'), findsNothing, reason: 'the closed folded');
+    final working = _key('tracker-group-fold-working-1-epic');
+    final pending = _key('tracker-group-fold-pending-1-epic');
+    final closed = _key('tracker-closed-fold-1-epic');
+    for (final (row, said) in [
+      (working, words.trackerWorkingFold(1)),
+      (pending, words.trackerPendingFold(2)),
+      (closed, words.trackerClosedFold(1)),
+    ]) {
+      expect(
+        find.descendant(of: row, matching: find.text(said)),
+        findsOneWidget,
+      );
+    }
     final top = [
-      for (final key in [open, deferred, _key('tracker-closed-fold-1-epic')])
-        tester.getTopLeft(key).dy,
+      for (final key in [working, pending, closed]) tester.getTopLeft(key).dy,
     ];
-    expect(
-      top,
-      orderedEquals([...top]..sort()),
-      reason: 'open, put off, closed',
-    );
-    expect(
-      tester.getTopLeft(find.text('Task 2')).dy,
-      allOf(greaterThan(top[0]), lessThan(top[1])),
-    );
+    expect(top, orderedEquals([...top]..sort()));
+    for (final number in [2, 3, 4, 5]) {
+      expect(find.text('Task $number'), findsNothing, reason: '$number folded');
+    }
 
-    await tester.tap(open);
+    await tester.tap(pending);
     await tester.pumpAndSettle();
-    expect(find.text('Task 2'), findsNothing);
-    expect(find.text('Task 3'), findsOneWidget, reason: 'its own group alone');
-    expect(window.layout.trackerGroupsFolded, {
-      WindowLayout.trackerGroupKey(_project, TrackerEpicGroup.open): {1},
+    expect(find.text('Task 2'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Task 3')).dy,
+      greaterThan(tester.getTopLeft(find.text('Task 2')).dy),
+      reason: 'put off, after those that may be begun',
+    );
+    expect(find.text('Task 4'), findsNothing, reason: 'its own group alone');
+    expect(find.text('Task 5'), findsNothing);
+    await tester.tap(working);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('Task 5')).dy,
+      allOf(
+        greaterThan(tester.getTopLeft(working).dy),
+        lessThan(tester.getTopLeft(pending).dy),
+      ),
+    );
+    expect(window.layout.trackerGroupsShown, {
+      '$_project|pending': {1},
+      '$_project|working': {1},
     });
 
-    await tester.tap(deferred);
-    await tester.pumpAndSettle();
-    expect(find.text('Task 3'), findsNothing);
-
-    // Built anew from another block, the folds stay.
+    // Built anew from another block, what is shown stays.
     shownView.value = TrackerRowsView.archive;
     await tester.pumpAndSettle();
     shownView.value = TrackerRowsView.backlog;
     await tester.pumpAndSettle();
-    expect(find.text('Task 2'), findsNothing);
-    expect(find.text('Task 3'), findsNothing);
-    expect(open, findsOneWidget);
-
-    await tester.tap(open);
-    await tester.pumpAndSettle();
     expect(find.text('Task 2'), findsOneWidget);
-    expect(window.layout.trackerGroupsFolded, {
-      WindowLayout.trackerGroupKey(_project, TrackerEpicGroup.deferred): {1},
+    expect(find.text('Task 5'), findsOneWidget);
+
+    await tester.tap(pending);
+    await tester.pumpAndSettle();
+    await tester.tap(working);
+    await tester.pumpAndSettle();
+    expect(find.text('Task 2'), findsNothing);
+    expect(find.text('Task 5'), findsNothing);
+    expect(window.layout.trackerGroupsShown, isEmpty);
+  });
+
+  // «если задача находится в отложенных, то нет смысла ставить ей плашку
+  // "Отложена". тоже самое с бэклогом, и в работе» and «у эпиков тоже
+  // убрать» (the owner, task 525): a pill says what the nearest heading, the
+  // block's or the group's of the epic, does not.
+  group('a pill does not repeat the heading over it', () {
+    /// The words of the pills of the rows drawn, by the row's number.
+    Map<int, String> pills(WidgetTester tester) => {
+      for (final pill in tester.widgetList<TrackerPill>(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is TrackerPill && '${widget.key}'.contains('pill-'),
+        ),
+      ))
+        int.parse((pill.key! as ValueKey<String>).value.split('-').last):
+            pill.words,
+    };
+    String said(String status) => words.trackerStatusPill(status);
+
+    final items = [
+      _item(1),
+      _item(2, status: 'waiting', waits: const [1]),
+      _item(3, status: 'deferred'),
+      _item(4, status: 'working'),
+      _item(5, status: 'review'),
+      _item(6, status: 'returned'),
+      _item(10, isEpic: true),
+      _item(11, epic: 10),
+      _item(12, epic: 10, status: 'waiting', waits: const [1]),
+      _item(13, epic: 10, status: 'deferred'),
+      _item(14, epic: 10, status: 'done', closed: '2026-11-19 11:00'),
+      _item(15, epic: 10, status: 'dropped', closed: '2026-11-19 11:00'),
+      _item(20, isEpic: true, session: 'claude abc'),
+      _item(21, epic: 20, status: 'working'),
+      _item(22, epic: 20, status: 'returned'),
+      _item(23, epic: 20),
+    ];
+
+    testWidgets('the Backlog', (tester) async {
+      window.setTrackerGroupFolded(
+        _project,
+        TrackerEpicGroup.closed,
+        10,
+        folded: false,
+      );
+      await pumpRows(tester, items);
+      for (final number in [1, 11, 13, 14]) {
+        expect(find.text('Task $number'), findsOneWidget);
+      }
+      expect(pills(tester), {
+        2: words.trackerWaitsPill('#1'),
+        12: words.trackerWaitsPill('#1'),
+        13: said('deferred'),
+        15: said('dropped'),
+      });
+    });
+
+    testWidgets('In progress', (tester) async {
+      rowsView = TrackerRowsView.working;
+      await pumpRows(tester, items);
+      for (final number in [4, 21, 23]) {
+        expect(find.text('Task $number'), findsOneWidget);
+      }
+      expect(pills(tester), {
+        5: said('review'),
+        6: said('returned'),
+        22: said('returned'),
+      });
+    });
+
+    testWidgets('the Deferred', (tester) async {
+      rowsView = TrackerRowsView.deferred;
+      await pumpRows(tester, items);
+      expect(find.text('Task 3'), findsOneWidget);
+      expect(pills(tester), isEmpty);
+    });
+
+    // Under a folded epic no row of a group stands over the task whose tab
+    // is shown, and the block's heading does not say its state.
+    testWidgets('a task alone under its folded epic keeps its pill', (
+      tester,
+    ) async {
+      window.setTrackerFolded(_project, 10, folded: true);
+      await pumpRows(tester, items);
+      final tab = trackerTabPath(_project, TrackerNumber(11));
+      window
+        ..showTrackerHere({tab})
+        ..showTrackerShown(tab);
+      await tester.pumpAndSettle();
+      expect(pills(tester)[11], said('open'));
     });
   });
 
@@ -1923,37 +2021,39 @@ void main() {
   testWidgets("each block keeps its own folds of an epic's groups", (
     tester,
   ) async {
-    window
-      ..setTrackerGroupFolded(_project, TrackerEpicGroup.open, 1, folded: true)
-      ..setTrackerGroupFolded(
-        _project,
-        TrackerEpicGroup.closed,
-        1,
-        folded: false,
-      );
+    for (final group in TrackerEpicGroup.values) {
+      window.setTrackerGroupFolded(_project, group, 1, folded: false);
+    }
     rowsView = TrackerRowsView.working;
-    await pumpRows(tester, [
+    await pumpRows(tester, foldedAtFirst: true, [
       _item(1, isEpic: true, title: 'Storage', session: 'claude b'),
       _item(2, epic: 1),
+      _item(3, epic: 1, status: 'working'),
       _item(4, epic: 1, status: 'done', closed: '2026-11-19 11:00'),
     ]);
-    expect(find.text('Task 2'), findsOneWidget, reason: 'open, as at first');
-    expect(find.text('Task 4'), findsNothing, reason: 'closed, as at first');
+    for (final number in [2, 3, 4]) {
+      expect(find.text('Task $number'), findsNothing, reason: 'as at first');
+    }
 
-    await tester.tap(_key('tracker-group-fold-open-1-epic'));
-    await tester.pumpAndSettle();
-    expect(find.text('Task 2'), findsNothing);
-    await tester.tap(_key('tracker-closed-fold-1-epic'));
-    await tester.pumpAndSettle();
-    expect(find.text('Task 4'), findsOneWidget);
+    for (final row in [
+      'tracker-group-fold-pending-1-epic',
+      'tracker-closed-fold-1-epic',
+      'tracker-group-fold-working-1-epic',
+    ]) {
+      await tester.tap(_key(row));
+      await tester.pumpAndSettle();
+    }
+    for (final number in [2, 3, 4]) {
+      expect(find.text('Task $number'), findsOneWidget);
+    }
     const working = '$_project@working';
-    expect(window.layout.trackerGroupsFolded, {
-      WindowLayout.trackerGroupKey(_project, TrackerEpicGroup.open): {1},
-      WindowLayout.trackerGroupKey(working, TrackerEpicGroup.open): {1},
-    });
-    expect(window.layout.trackerClosedShown, {
+    expect(window.layout.trackerGroupsShown, {
       _project: {1},
+      '$_project|pending': {1},
+      '$_project|working': {1},
       working: {1},
+      '$working|pending': {1},
+      '$working|working': {1},
     });
   });
 
@@ -1965,7 +2065,7 @@ void main() {
         'framed, while it is, ${view.name}', (tester) async {
       rowsView = view;
       final working = view == TrackerRowsView.working;
-      await pumpRows(tester, [
+      await pumpRows(tester, foldedAtFirst: true, [
         _item(
           1,
           isEpic: true,
@@ -1976,13 +2076,6 @@ void main() {
         _item(3, epic: 1),
         _item(4, epic: 1, status: 'done', closed: '2026-11-19 11:00'),
       ]);
-      window.setTrackerGroupFolded(
-        working ? '$_project@working' : _project,
-        TrackerEpicGroup.open,
-        1,
-        folded: true,
-      );
-      await tester.pumpAndSettle();
       expect(find.text('Task 2'), findsNothing);
 
       final two = trackerTabPath(_project, TrackerNumber(2));
@@ -2003,7 +2096,7 @@ void main() {
         reason: 'shown, in the frame',
       );
       expect(find.text('Task 3'), findsNothing, reason: 'the rest folded');
-      final open = _key('tracker-group-fold-open-1-epic');
+      final open = _key('tracker-group-fold-pending-1-epic');
       expect(
         tester.getTopLeft(find.text('Task 2')).dy,
         greaterThan(tester.getTopLeft(open).dy),
@@ -2031,14 +2124,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Task 4'), findsNothing);
       expect(window.layout.trackerFolded[_project], {1});
-      expect(window.layout.trackerGroupsFolded, {
-        WindowLayout.trackerGroupKey(
-          working ? '$_project@working' : _project,
-          TrackerEpicGroup.open,
-        ): {
-          1,
-        },
-      }, reason: 'the folds as they were');
+      expect(
+        window.layout.trackerGroupsShown,
+        isEmpty,
+        reason: 'the folds as they were',
+      );
     });
   }
 
@@ -2288,8 +2378,8 @@ void main() {
   // any other, only its pill dimmed. In no epic it stands in the Archive
   // (task 82); in an epic it stands under it, after its fold of the closed
   // ones (task 168).
-  testWidgets('a closed task stands with its epic or the archive, its pill '
-      'dimmed', (tester) async {
+  testWidgets('a closed task stands with its epic, with no pill, or in the '
+      'archive, its pill dimmed', (tester) async {
     await pumpRows(tester, [
       _item(1, isEpic: true),
       _item(2, epic: 1),
@@ -2301,7 +2391,6 @@ void main() {
     expect(find.text('Task 3'), findsNothing, reason: 'folded');
     expect(find.text('Task 5'), findsNothing, reason: 'the Archive\'s');
     final open = tester.widget<Text>(find.text('Task 4')).style!;
-    expect(tester.widget<TrackerPill>(_key('tracker-pill-4')).dim, isFalse);
 
     await tester.tap(_key('tracker-closed-fold-1-epic'));
     await tester.pumpAndSettle();
@@ -2317,7 +2406,7 @@ void main() {
     final shown = tester.widget<Text>(find.text('Task 3')).style!;
     expect(shown.color, open.color, reason: 'the title is not dimmed');
     expect(shown.decoration, open.decoration);
-    expect(tester.widget<TrackerPill>(_key('tracker-pill-3')).dim, isTrue);
+    expect(_key('tracker-pill-3'), findsNothing, reason: 'under «Done»');
 
     shownView.value = TrackerRowsView.archive;
     await tester.pumpAndSettle();
@@ -2335,7 +2424,7 @@ void main() {
   // A tint of the state's colour sank into the section it stood on, while
   // the task's tab drew the same pill solid (the owner's task 499).
   for (final brightness in Brightness.values) {
-    testWidgets('every state of a row is solid, as in the tab of its task, '
+    testWidgets('every pill of a row is solid, as in the tab of its task, '
         'in the ${brightness.name} theme', (tester) async {
       final seen = <String>{};
       void solid() {
@@ -2401,8 +2490,8 @@ void main() {
       expect(
         seen,
         containsAll([
-          for (final n in [2, 3, 4, 5, 6, 7, 9, 10]) 'tracker-pill-$n',
-          for (final n in [1, 8, 12]) 'tracker-epic-pill-$n',
+          for (final n in [3, 5, 6, 7, 9, 10]) 'tracker-pill-$n',
+          'tracker-epic-pill-12',
           'tracker-release-pill-20',
         ]),
       );
@@ -2866,11 +2955,11 @@ void main() {
     });
   });
 
-  // The Deferred holds the deferred tasks in no epic (task 125); a deferred
-  // task of an epic stands with its epic, wearing DEFERRED there (task
-  // 168).
-  testWidgets('a deferred row wears DEFERRED in the Deferred, and in its '
-      'epic\'s section', (tester) async {
+  // The Deferred holds the deferred tasks in no epic (task 125), and its
+  // heading says DEFERRED for them (task 525); a deferred task of an epic
+  // stands with its epic, wearing DEFERRED there (task 168).
+  testWidgets('a deferred row wears DEFERRED in its epic\'s section, not in '
+      'the Deferred', (tester) async {
     rowsView = TrackerRowsView.deferred;
     await pumpRows(tester, [
       _item(3, title: 'Put off', status: 'deferred'),
@@ -2883,10 +2972,8 @@ void main() {
     expect(find.text('Epic open'), findsNothing);
     expect(find.text('Storage'), findsNothing);
     expect(find.text('Epic put off'), findsNothing, reason: 'with its epic');
-    expect(
-      tester.widget<TrackerPill>(_key('tracker-pill-3')).words,
-      words.trackerStatusPill('deferred'),
-    );
+    expect(find.text('Put off'), findsOneWidget);
+    expect(_key('tracker-pill-3'), findsNothing);
 
     shownView.value = TrackerRowsView.backlog;
     await tester.pumpAndSettle();
@@ -2970,10 +3057,7 @@ void main() {
       reason: 'an ordinary row',
     );
     expect(tester.widget<TrackerPill>(_key('tracker-epic-pill-1')).dim, isTrue);
-    expect(
-      tester.widget<TrackerPill>(_key('tracker-epic-pill-3')).dim,
-      isFalse,
-    );
+    expect(_key('tracker-epic-pill-3'), findsNothing);
 
     await mouseOver(tester, _key('tracker-epic-head-3-epic'));
     await tester.tap(button(words.todoTrackerCloseEpic));
@@ -3148,7 +3232,8 @@ void main() {
         'heading scrolled away', (tester) async {
       final shown = await pumpRows(tester, [
         _item(1, isEpic: true, title: 'Storage'),
-        for (var number = 2; number <= 200; number++) _item(number, epic: 1),
+        for (var number = 2; number <= 200; number++)
+          _item(number, epic: 1, status: 'working'),
         _item(201, epic: 1, status: 'deferred'),
       ], side: 400);
       final scroll = rowsScroll(tester);
@@ -3159,7 +3244,7 @@ void main() {
         isEmpty,
         reason: 'the heading scrolled away',
       );
-      final fold = _key('tracker-group-fold-deferred-1-epic');
+      final fold = _key('tracker-group-fold-pending-1-epic');
       await mouseOver(tester, fold);
       expect(_card(), findsOneWidget);
       expect(shown.panel.id, contains('1-epic'));
@@ -3313,8 +3398,8 @@ void main() {
       expect(shown.book.justAdded(_project), isNull, reason: 'brought');
     });
 
-    // A new task stands in the open or the put off group of its epic: one
-    // folded unfolds as a folded epic does (task 245).
+    // A new task stands among the pending ones of its epic, folded at first:
+    // the group unfolds as a folded epic does (tasks 245 and 525).
     for (final view in [TrackerRowsView.backlog, TrackerRowsView.working]) {
       testWidgets('a new task in a folded group unfolds it, ${view.name}', (
         tester,
@@ -3327,22 +3412,20 @@ void main() {
           _item(201, isEpic: true, session: working ? 'claude abc' : null),
           _item(202, epic: 201),
         ];
-        // In progress keeps its groups' folds by a key of its own.
-        window.setTrackerGroupFolded(
-          working ? '$_project@working' : _project,
-          TrackerEpicGroup.open,
-          201,
-          folded: true,
+        final shown = await pumpRows(
+          tester,
+          items,
+          side: 400,
+          foldedAtFirst: true,
         );
-        final shown = await pumpRows(tester, items, side: 400);
         expect(find.text('Task 202'), findsNothing);
 
         await addTask(tester, shown.book, items, _item(203, epic: 201));
 
-        expect(
-          window.layout.trackerGroupsFolded.values.expand((each) => each),
-          isNot(contains(201)),
-        );
+        // In progress keeps its groups' folds by a key of its own.
+        expect(window.layout.trackerGroupsShown, {
+          '$_project${working ? '@working' : ''}|pending': {201},
+        });
         expect(find.text('Task 203').hitTestable(), findsOneWidget);
         expect(shown.book.justAdded(_project), isNull, reason: 'brought');
       });
@@ -3360,13 +3443,12 @@ void main() {
           _item(201, isEpic: true, session: working ? 'claude abc' : null),
           _item(202, epic: 201),
         ];
-        window.setTrackerGroupFolded(
-          working ? '$_project@working' : _project,
-          TrackerEpicGroup.open,
-          201,
-          folded: true,
+        final shown = await pumpRows(
+          tester,
+          items,
+          side: 400,
+          foldedAtFirst: true,
         );
-        final shown = await pumpRows(tester, items, side: 400);
         expect(find.text('Task 202'), findsNothing);
 
         final tab = trackerTabPath(_project, TrackerNumber(203));
@@ -3375,10 +3457,10 @@ void main() {
           ..showTrackerShown(tab);
         await addTask(tester, shown.book, items, _item(203, epic: 201));
 
-        expect(
-          window.layout.trackerGroupsFolded.values.expand((each) => each),
-          isNot(contains(201)),
-        );
+        // In progress keeps its groups' folds by a key of its own.
+        expect(window.layout.trackerGroupsShown, {
+          '$_project${working ? '@working' : ''}|pending': {201},
+        });
         expect(find.text('Task 202'), findsOneWidget, reason: 'unfolded');
         expect(find.text('Task 203'), findsOneWidget);
         expect(shown.book.justAdded(_project), isNull, reason: 'brought');
@@ -4395,8 +4477,8 @@ void main() {
   // The session that holds a task is named in its card alone, the row's
   // line under the title its stages (task 245: «и у эпиков, и у задач
   // убрать сессию (в карточке остаётся)»).
-  testWidgets('a task says its status on a pill, its holder in its card '
-      'and not in its row', (tester) async {
+  testWidgets('a task under way says its holder in its card and not in its '
+      'row', (tester) async {
     // A task under way stands in In progress (task 125).
     rowsView = TrackerRowsView.working;
     await pumpRows(
@@ -4408,14 +4490,6 @@ void main() {
       ),
     );
 
-    expect(
-      find.descendant(
-        of: _key('tracker-pill-1'),
-        matching: find.text(words.trackerStatusPill('working')),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('IN PROGRESS'), findsOneWidget);
     expect(_key('tracker-holder-1'), findsNothing);
     expect(find.text('saqlume-x'), findsNothing, reason: 'not in the row');
 

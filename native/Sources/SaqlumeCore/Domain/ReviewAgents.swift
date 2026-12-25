@@ -176,7 +176,8 @@ extension TrackerWorkflow {
         cycles[.task] = owned.cycle
         return TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases,
-            warnings: warnings + owned.warnings, offered: offered, taskLook: taskLook, sessions: sessions)
+            warnings: warnings + owned.warnings, offered: offered, taskLook: taskLook, sessions: sessions,
+            repositories: repositories)
     }
 }
 

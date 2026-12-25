@@ -25,39 +25,132 @@ import XCTest
 /// SQLite the model's SQLite.
 ///
 /// The model counts gone holders from the start (its header says it allows
-/// more than the code), the desk only `goneGrace` after it began: so each desk
-/// here begins `goneGrace` before the trace's clock.
+/// more than the code), the desk only `goneGrace` after it began. So a trace's
+/// first desk begins `goneGrace` before the trace's clock, and after a restart
+/// the traces have no cycle that would count one so early (`CountsNobodyYet`
+/// in `Trace.tla`): a desk begun again begins now, and waits for the waiters
+/// it took up as long as the model does.
 final class DeviceLeaseDeskTraceTests: XCTestCase {
     /// What the traces must reach on the desk, or the replay holds for want
     /// of a case.
     private static let reached = [
         "land: handed on", "timer: woke", "notice", "restart", "rekey: moved",
         "not saved", "restart: SQLite behind", "take: as its other id", "drop: as its other id",
+        "restart: a queue", "restart: a queue SQLite is behind on", "notice: a waiter found",
+        "a phone waits for its first waiter",
     ]
 
     func testTheModelsTracesReplayOnTheDesk() async throws {
         let file = try LeaseTraceFile.read()
         var counts: [String: Int] = [:]
         for (number, states) in file.traces.enumerated() {
-            let root = FileManager.default.temporaryDirectory
-                .appendingPathComponent("saqlume-lease-trace-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: root) }
-            let connection = try SQLiteConnection(at: root.appendingPathComponent("saqlume.sqlite3"))
-            try await SchemaMigrator(connection: connection).migrate()
-
-            let replay = DeskTraceReplay(
-                step: file.step,
-                store: FailingLeaseStore(SQLiteDeviceLeaseStore(connection: connection)))
-            let failure = try await replay.run(states, counts: &counts)
-            await connection.close()
-            if let failure {
+            if let failure = try await Self.replay(states, step: file.step, counts: &counts) {
                 return XCTFail("trace \(number) (line \(number + 2)): \(failure)")
             }
         }
         let missing = Self.reached.filter { (counts[$0] ?? 0) == 0 }
         XCTAssertEqual(
             missing, [], "never reached; reached: \(counts.sorted { $0.key < $1.key })")
+    }
+
+    /// A waiter a restart took up queues for another phone before the cycle
+    /// finds it: one waiter at two phones, waited for at both. The walks
+    /// below are the model's, too rare for `traces.jsonl` to have them.
+    func testAWaiterTakenUpQueuesAnewBeforeTheCycleFindsIt() async throws {
+        try await replay(
+            Self.waits + [
+                #"{"step": {"act": "restart"}}"#,
+                #"{"step": {"act": "take", "queue": true, "term": 10, "d": "d2", "as": "b1", "who": "b1", "mates": []}, "queue": {"d1": [["b1", 40]], "d2": [["b1", 40]]}}"#,
+                #"{"step": {"act": "drop", "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false]}}"#,
+                #"{"step": {"act": "notice"}, "lease": {"d1": ["a1", 30, false], "d2": ["b1", 10, true]}, "queue": {"d1": [["b1", 40]]}}"#,
+            ])
+    }
+
+    /// The same waiter, its process gone before the first cycle, after a
+    /// `/clear` and a call that came late under the id before it.
+    func testAWaiterTakenUpEndsBeforeTheCycleFindsIt() async throws {
+        try await replay(
+            Self.waits + [
+                #"{"step": {"act": "restart"}}"#,
+                #"{"step": {"act": "ask", "who": "b1", "d": "d2"}}"#,
+                #"{"step": {"act": "clear", "who": "b1"}, "live": ["Owner", "a1", "b1", "b2", "c1"]}"#,
+                #"{"step": {"act": "rekey", "old": "b1", "new": "b2"}, "live": ["Owner", "a1", "b2", "c1"], "queue": {"d1": [["b2", 40]]}}"#,
+                #"{"step": {"act": "land", "queue": true, "term": 10, "d": "d2", "as": "b1", "resolved": "b2", "who": "b2", "mates": []}, "queue": {"d1": [["b2", 40]], "d2": [["b2", 40]]}}"#,
+                #"{"step": {"act": "drop", "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false]}}"#,
+                #"{"step": {"act": "die", "who": "b2"}, "live": ["Owner", "a1", "c1"]}"#,
+                #"{"step": {"act": "notice"}}"#,
+            ] + Array(repeating: #"{"step": {"act": "tick"}}"#, count: 5) + [
+                #"{"step": {"act": "timer"}, "queue": {}}"#
+            ])
+    }
+
+    /// The process ended before the restart, and its rekey comes after it.
+    func testAWaiterTakenUpHadEndedBeforeItsRekey() async throws {
+        try await replay(
+            Self.waits + [
+                #"{"step": {"act": "clear", "who": "b1"}, "live": ["Owner", "a1", "b1", "b2", "c1"]}"#,
+                #"{"step": {"act": "die", "who": "b2"}, "live": ["Owner", "a1", "c1"]}"#,
+                #"{"step": {"act": "restart"}}"#,
+                #"{"step": {"act": "rekey", "old": "b1", "new": "b2"}, "queue": {"d1": [["b2", 40]]}}"#,
+                #"{"step": {"act": "notice"}}"#,
+            ] + Array(repeating: #"{"step": {"act": "tick"}}"#, count: 5) + [
+                #"{"step": {"act": "timer"}, "queue": {}}"#
+            ])
+    }
+
+    /// A lease extended without its write, and the time of both gone: the
+    /// model sees no lag any more, and no row was written. The cycle clears
+    /// it.
+    func testAnUnwrittenLeaseRunsOut() async throws {
+        try await replay([
+            Self.first,
+            #"{"step": {"act": "take", "queue": false, "term": 2, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 2, false]}}"#,
+            #"{"step": {"act": "tick"}}"#,
+            #"{"step": {"act": "take", "queue": false, "term": 2, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 3, false]}, "lag": {"d1": {"lease": ["a1", 2, false], "queue": []}}}"#,
+            #"{"step": {"act": "tick"}}"#,
+            #"{"step": {"act": "tick"}, "lag": {}}"#,
+            #"{"step": {"act": "notice"}, "lease": {}}"#,
+        ])
+    }
+
+    private static let first =
+        #"{"step": {"act": "init"}, "live": ["Owner", "a1", "b1", "c1"], "lease": {}, "queue": {}, "handover": {}, "gone": {}, "lag": {}}"#
+
+    /// `b1` waits for `d1`, and both phones are held.
+    private static let waits = [
+        first,
+        #"{"step": {"act": "take", "queue": false, "term": 30, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 30, false]}}"#,
+        #"{"step": {"act": "take", "queue": false, "term": 30, "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false], "d2": ["c1", 30, false]}}"#,
+        #"{"step": {"act": "take", "queue": true, "term": 10, "d": "d1", "as": "b1", "who": "b1", "mates": []}, "queue": {"d1": [["b1", 40]]}}"#,
+    ]
+
+    /// Replays a walk written as `traces.jsonl` writes one, a state a line.
+    private func replay(_ lines: [String], file: StaticString = #filePath, line: UInt = #line) async throws {
+        let states = try lines.map {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any], $0)
+        }
+        var counts: [String: Int] = [:]
+        if let failure = try await Self.replay(states, step: 60, counts: &counts) {
+            XCTFail(failure, file: file, line: line)
+        }
+    }
+
+    /// Replays one walk on a desk with a SQLite of its own; nil if it held.
+    private static func replay(
+        _ states: [[String: Any]], step: TimeInterval, counts: inout [String: Int]
+    ) async throws -> String? {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("saqlume-lease-trace-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let connection = try SQLiteConnection(at: root.appendingPathComponent("saqlume.sqlite3"))
+        try await SchemaMigrator(connection: connection).migrate()
+
+        let replay = DeskTraceReplay(
+            step: step, store: FailingLeaseStore(SQLiteDeviceLeaseStore(connection: connection)))
+        let failure = try await replay.run(states, counts: &counts)
+        await connection.close()
+        return failure
     }
 }
 
@@ -75,21 +168,31 @@ private final class DeskTraceReplay {
     /// The timer's turns this desk took, all of them let by the replay.
     var turns = 0
     var model = LeaseTraceModel()
+    var times = LeaseTraceTimes()
+    /// The phones a write was refused for and no row was seen written since.
+    /// The model's `lagging` forgets one whose leases, the book's and
+    /// SQLite's, both ran out: with no time left they are the same to it.
+    var behind: Set<String> = []
+    /// The processes, by their letter, that ended before the last restart or
+    /// end before the first cycle after it (`knowFromHere`).
+    var doomed: Set<Character> = []
     var trail: [String] = []
 
     init(step: TimeInterval, store: FailingLeaseStore) {
         self.step = step
         self.store = store
-        desk = Self.desk(store: store, clock: clock, live: live, mates: mates, sleeper: sleeper)
+        desk = Self.desk(
+            store: store, clock: clock, live: live, mates: mates, sleeper: sleeper,
+            ago: DeviceLeaseBook.goneGrace)
     }
 
-    /// A desk that began `goneGrace` before the clock's now.
+    /// A desk that began `ago` before the clock's now.
     private static func desk(
         store: FailingLeaseStore, clock: TraceClock, live: TraceLive, mates: TraceMates,
-        sleeper: TraceSleeper
+        sleeper: TraceSleeper, ago: TimeInterval
     ) -> DeviceLeaseDesk {
         let now = clock.now
-        clock.set(now.addingTimeInterval(-DeviceLeaseBook.goneGrace))
+        clock.set(now.addingTimeInterval(-ago))
         defer { clock.set(now) }
         return DeviceLeaseDesk(
             store: store, clock: { clock.now }, isLive: { live.isLive($0) },
@@ -104,6 +207,7 @@ private final class DeskTraceReplay {
         for (index, state) in states.enumerated() {
             let label = state["step"] as? [String: Any] ?? [:]
             let act = label["act"] as? String ?? "?"
+            if act == "restart" { knowFromHere(states[index...]) }
             if index > 0 {
                 let ownTurns = await desk.timerTurns
                 if ownTurns != turns {
@@ -121,16 +225,30 @@ private final class DeskTraceReplay {
             }
             model.enter(state)
             let book = await desk.book
-            let expected = model.book
-            let code = LeaseTraceText.book(book, now: clock.now, live: model.live, step: step)
-            if expected != code {
-                return failure(index, label, "model: \(expected)\ndesk:  \(code)")
+            if let told = times.differ(model, book, now: clock.now, step: step, restarted: act == "restart") {
+                return failure(index, label, "model: \(told.model)\ndesk:  \(told.code)")
             }
-            let stored = LeaseTraceText.store(
-                try await store.all(), now: clock.now, step: step)
+            if book.queues.keys.contains(where: { book.leases[$0] == nil }) {
+                counts["a phone waits for its first waiter", default: 0] += 1
+            }
+            let records = try await store.records()
+            let stored = LeaseTraceText.store(records, now: clock.now, step: step)
             if stored != model.store {
                 return failure(
                     index, label, "model SQLite: \(model.store)\nSQLite:       \(stored)")
+            }
+            // A row that was written is the book's, the times of its places
+            // included. The cycle writes what no call did.
+            behind.formUnion(model.lagging)
+            for phone in Set(records.map(\.device)).union(book.records.keys).subtracting(model.lagging) {
+                let row = FailingLeaseStore.told(
+                    records.first { $0.device == phone } ?? DeviceLeaseRecord(device: phone), known: [])
+                let kept = FailingLeaseStore.told(book.record(of: phone), known: [])
+                if row == kept {
+                    behind.remove(phone)
+                } else if !behind.contains(phone) || act == "notice" {
+                    return failure(index, label, "SQLite: \(row)\ndesk:   \(kept)")
+                }
             }
         }
         return nil
@@ -181,23 +299,23 @@ private final class DeskTraceReplay {
         var note = ""
         switch act {
         case "take", "land":
-            let named = LeaseTraceText.holder(label["as"] as? String ?? "")
+            let named = caller(label)
             if let wrong = await calledAs(named, act, label, phone: phone.key, counts: &counts) {
                 return wrong
             }
             let term = label["term"] as? Int ?? 0
             note = LeaseTraceText.kind(
                 try await desk.take(
-                    phone, by: named, process: Self.process(of: named), for: Double(term) * step, apps: nil,
+                    phone, by: named, process: process(of: named), for: Double(term) * step, apps: nil,
                     queue: label["queue"] as? Bool ?? false))
         case "ask", "die", "clear":
             break
         case "drop":
-            let named = LeaseTraceText.holder(label["as"] as? String ?? "")
+            let named = caller(label)
             if let wrong = await calledAs(named, act, label, phone: phone.key, counts: &counts) {
                 return wrong
             }
-            _ = try await desk.drop(device: phone.key, by: named, process: Self.process(of: named))
+            _ = try await desk.drop(device: phone.key, by: named, process: process(of: named))
         case "owner take":
             _ = try await desk.take(
                 phone, by: .owner, for: DeviceLeaseBook.defaultTerm, apps: nil, queue: false)
@@ -219,6 +337,10 @@ private final class DeskTraceReplay {
             counts["timer: woke", default: 0] += 1
             return "woke"
         case "notice":
+            // Told before the turn: a turn whose write fails throws.
+            if await desk.book.unfound.contains(where: { live.isLive($0.holder) }) {
+                counts["notice: a waiter found", default: 0] += 1
+            }
             try await desk.tick()
         case "tick":
             clock.set(clock.now.addingTimeInterval(step))
@@ -227,13 +349,18 @@ private final class DeskTraceReplay {
             let old = LeaseTraceText.holder(label["old"] as? String ?? "")
             let moved = try await desk.rekey(
                 from: old, to: LeaseTraceText.holder(label["new"] as? String ?? ""),
-                process: Self.process(of: old))
+                process: process(of: old))
             note = moved ? "moved" : "nothing moved"
             if moved { counts["rekey: moved", default: 0] += 1 }
         case "restart":
             if !model.lagging.isEmpty { counts["restart: SQLite behind", default: 0] += 1 }
+            if !model.storedQueues.isEmpty { counts["restart: a queue", default: 0] += 1 }
+            if !model.storedQueues.isDisjoint(with: model.queuesBehind) {
+                counts["restart: a queue SQLite is behind on", default: 0] += 1
+            }
             sleeper = TraceSleeper()
-            desk = Self.desk(store: store, clock: clock, live: live, mates: mates, sleeper: sleeper)
+            desk = Self.desk(
+                store: store, clock: clock, live: live, mates: mates, sleeper: sleeper, ago: 0)
             turns = 0
             try await desk.load()
         default:
@@ -251,14 +378,14 @@ private final class DeskTraceReplay {
     ) async -> String? {
         var base = named
         if act == "land" {
-            base = await desk.current(named, process: Self.process(of: named))
+            base = await desk.current(named, process: process(of: named))
             if LeaseTraceText.name(base) != label["resolved"] as? String {
                 return "!the desk holds a call named \(label["as"]!) for "
                     + "\(LeaseTraceText.name(base)), the model for \(label["resolved"]!)"
             }
             if base != named { counts["land: handed on", default: 0] += 1 }
         }
-        let taken = await desk.caller(named, at: phone, process: Self.process(of: named))
+        let taken = await desk.caller(named, at: phone, process: process(of: named))
         if LeaseTraceText.name(taken) != label["who"] as? String {
             return "!the desk takes a call named \(label["as"]!) under "
                 + "\(LeaseTraceText.name(taken)), the model under \(label["who"]!)"
@@ -267,18 +394,57 @@ private final class DeskTraceReplay {
         return nil
     }
 
+    /// Whose process a desk begun again with `states` is told of, by its
+    /// store and by the calls after.
+    ///
+    /// The model knows no processes, and by one the code knows more than the
+    /// model does. The first cycle's table tells it at once that a waiter has
+    /// ended, where the model waits for the id; and a lease brought back under
+    /// the id before a `/clear`, the rekey's write lost, is still the same
+    /// process's to use, where the model takes it for a stranger's (its
+    /// `lost_rekey`). So a holder or a waiter whose id is not live comes back
+    /// by its id alone: no call names that id again. One whose process ended,
+    /// or ends before the first cycle, does too, and its calls and its rekey
+    /// name no process either: with one, the same waiter would stand at two
+    /// phones as two. Everyone else keeps the process.
+    private func knowFromHere(_ states: ArraySlice<[String: Any]>) {
+        doomed = Set("abc").subtracting(model.live.compactMap(\.first))
+        for state in states {
+            let label = state["step"] as? [String: Any] ?? [:]
+            if label["act"] as? String == "notice" { break }
+            if label["act"] as? String == "die", let letter = (label["who"] as? String)?.first {
+                doomed.insert(letter)
+            }
+        }
+        store.know(model.live.filter { name in !doomed.contains { name.first == $0 } })
+    }
+
+    /// The id a call is named by. The desk tells whom an id was handed on to
+    /// by the process, so a call of one of the `doomed` is named by the id
+    /// the model resolved it to.
+    private func caller(_ label: [String: Any]) -> LeaseHolder {
+        let named = label["as"] as? String ?? ""
+        guard let letter = named.first, doomed.contains(letter) else { return LeaseTraceText.holder(named) }
+        return LeaseTraceText.holder(label["resolved"] as? String ?? named)
+    }
+
     /// The process of a session of the model: one for each letter its ids
-    /// start with; none for the owner.
-    static func process(of holder: LeaseHolder) -> ProcessIdentity? {
-        guard case let .session(_, id) = holder, let letter = id.unicodeScalars.first else { return nil }
+    /// start with; none for the owner and for the `doomed`.
+    private func process(of holder: LeaseHolder) -> ProcessIdentity? {
+        guard case let .session(_, id) = holder, let letter = id.unicodeScalars.first,
+            !doomed.contains(Character(letter))
+        else { return nil }
         return ProcessIdentity(pid: Int32(letter.value), startTime: 1, uid: 501)
     }
 
     /// Lets the desk's timer sleep end and waits for its turn: the sleep may
-    /// not have begun yet, since the timer is a task of its own.
+    /// not have begun yet, since the timer is a task of its own. Bounded by
+    /// time, not by turns of the loop: on a busy Mac a hundred thousand of
+    /// them went by before the timer's one.
     private func wakeTimer() async -> String? {
         var slept = false
-        for _ in 0..<100_000 {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while ContinuousClock.now < deadline {
             // Once: after its turn the desk sleeps anew, and that sleep is
             // not this one.
             if !slept, sleeper.release() { slept = true }
@@ -307,6 +473,7 @@ private final class FailingLeaseStore: DeviceLeaseStore, @unchecked Sendable {
     private let inner: SQLiteDeviceLeaseStore
     private let lock = NSLock()
     private var failing: Set<String> = []
+    private var known: Set<String> = []
 
     init(_ inner: SQLiteDeviceLeaseStore) { self.inner = inner }
 
@@ -314,15 +481,28 @@ private final class FailingLeaseStore: DeviceLeaseStore, @unchecked Sendable {
 
     private func refuses(_ device: String) -> Bool { lock.withLock { failing.contains(device) } }
 
-    /// The leases alone: the traces were walked by a model whose restart lost
-    /// the queues, as the helper's did before task 467, and a desk begun on
-    /// such a store goes on as they do. The model has the queues stored since,
-    /// and its traces are to be walked anew once its runs are let again;
-    /// then the queues are read here too.
+    /// The names whose process the rows tell (`DeskTraceReplay.knowFromHere`).
+    func know(_ names: Set<String>) { lock.withLock { known = names } }
+
     func records() async throws -> [DeviceLeaseRecord] {
-        try await inner.records().compactMap { record in
-            record.lease.map { DeviceLeaseRecord(device: record.device, lease: $0) }
+        let known = lock.withLock { self.known }
+        return try await inner.records().map { Self.told($0, known: known) }
+    }
+
+    /// `record` with the processes of the `known` alone; the others hold and
+    /// wait by their id.
+    static func told(_ record: DeviceLeaseRecord, known: Set<String>) -> DeviceLeaseRecord {
+        var record = record
+        if let lease = record.lease, !known.contains(LeaseTraceText.name(lease.holder)) {
+            record.lease = DeviceLease(
+                device: lease.device, platform: lease.platform, holder: lease.holder, until: lease.until,
+                apps: lease.apps, takenAt: lease.takenAt, claim: lease.claim)
         }
+        for index in record.queue.indices
+        where !known.contains(LeaseTraceText.name(record.queue[index].holder)) {
+            record.queue[index].process = nil
+        }
+        return record
     }
 
     func write(_ record: DeviceLeaseRecord) async throws {

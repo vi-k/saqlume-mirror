@@ -22,6 +22,7 @@ final class LoadDesk {
     this.outside = const [],
     this.standing = const [],
     this.cpus,
+    this.reorders = false,
   });
 
   /// Whether the owner holds the queue: no new run gets a place.
@@ -54,6 +55,10 @@ final class LoadDesk {
   /// The cores of this Mac, for «of 14 cores»; null from a helper that
   /// measures none (task 150).
   final int? cpus;
+
+  /// Whether the helper takes the owner's order of the waiting
+  /// (`set_load_order`, task 526); an older one does not say.
+  final bool reorders;
 
   /// How many sessions' runs go past the queue.
   int get bypassing => outside.whereType<LoadSessionRun>().length;
@@ -98,6 +103,7 @@ final class LoadDesk {
           final int cpus when cpus > 0 => cpus,
           _ => null,
         },
+        reorders: map['reorders'] == true,
       );
     } on FormatException {
       return null;
@@ -123,7 +129,61 @@ final class LoadDesk {
           outside: outside,
           standing: standing,
           cpus: cpus,
+          reorders: reorders,
         );
+
+  /// The waiting, in the order the helper serves them.
+  List<LoadWaiter> get queue =>
+      [...waiting]..sort((a, b) => a.position.compareTo(b.position));
+
+  /// The waiter the run of [token] changes places with as the owner moves it
+  /// one up or down (task 526): the next one of its group, for nobody passes
+  /// from one into another (`LoadBook.order`). Null at the group's edge, for
+  /// a run that does not wait and from a helper that takes no order.
+  LoadWaiter? neighbour(String token, {required bool up}) {
+    if (!reorders) return null;
+    final group = [...queue];
+    final mine = group.where((waiter) => waiter.token == token).firstOrNull;
+    if (mine == null) return null;
+    group.removeWhere((waiter) => !waiter.sharesGroupWith(mine));
+    final at = group.indexOf(mine) + (up ? -1 : 1);
+    return at < 0 || at >= group.length ? null : group[at];
+  }
+
+  /// The same desk with the waiting in the order of [tokens], as the helper
+  /// would put them (`LoadBook.order`): those named deal their places among
+  /// themselves, each group its own, and nobody else moves.
+  LoadDesk ordered(List<String> tokens) {
+    final byToken = {for (final waiter in waiting) waiter.token: waiter};
+    final moving = [for (final token in tokens) ?byToken[token]];
+    final places = <String, int>{};
+    for (final first in moving) {
+      if (places.containsKey(first.token)) continue;
+      final group = moving.where(first.sharesGroupWith).toList();
+      final free = [for (final waiter in group) waiter.position]..sort();
+      for (final (at, waiter) in group.indexed) {
+        places[waiter.token] = free[at];
+      }
+    }
+    if (waiting.every((w) => (places[w.token] ?? w.position) == w.position)) {
+      return this;
+    }
+    return LoadDesk(
+      held: held,
+      places: this.places,
+      share: share,
+      files: files,
+      holders: holders,
+      waiting: List.unmodifiable([
+        for (final waiter in waiting)
+          waiter.at(places[waiter.token] ?? waiter.position),
+      ]),
+      outside: outside,
+      standing: standing,
+      cpus: cpus,
+      reorders: reorders,
+    );
+  }
 
   /// The same desk with the runs of [tokens] stopping, as the owner asked:
   /// those that hold a place and those that stand.
@@ -165,12 +225,14 @@ final class LoadDesk {
     outside: outside,
     standing: List.unmodifiable(standing.map(standingOf)),
     cpus: cpus,
+    reorders: reorders,
   );
 
   @override
   bool operator ==(Object other) =>
       other is LoadDesk &&
       other.cpus == cpus &&
+      other.reorders == reorders &&
       other.held == held &&
       other.places == places &&
       other.share == share &&
@@ -191,6 +253,7 @@ final class LoadDesk {
     Object.hashAll(outside),
     Object.hashAll(standing),
     cpus,
+    reorders,
   );
 }
 
@@ -507,6 +570,7 @@ final class LoadWaiter extends LoadRun {
     required this.since,
     this.idle = false,
     this.routine,
+    this.passedBy = false,
   });
 
   @override
@@ -514,6 +578,10 @@ final class LoadWaiter extends LoadRun {
 
   /// From 1.
   final int position;
+
+  /// It may not go now though a place be free: those that may stand ahead of
+  /// it (task 526).
+  final bool passedBy;
   @override
   final bool idle;
   @override
@@ -543,6 +611,26 @@ final class LoadWaiter extends LoadRun {
     since: requiredDateTime(json, 'since'),
     idle: _idle(json),
     routine: LoadRunRoutine.tryFromJson(json['routine']),
+    passedBy: json['passed_by'] == true,
+  );
+
+  /// Whether the owner may change the places of this run and [other].
+  bool sharesGroupWith(LoadWaiter other) =>
+      other.idle == idle && other.passedBy == passedBy;
+
+  /// The same waiter at [position].
+  LoadWaiter at(int position) => LoadWaiter(
+    token: token,
+    position: position,
+    session: session,
+    sessionName: sessionName,
+    cwd: cwd,
+    label: label,
+    command: command,
+    since: since,
+    idle: idle,
+    routine: routine,
+    passedBy: passedBy,
   );
 
   static LoadWaiter? tryFromJson(Object? json) {
@@ -565,7 +653,8 @@ final class LoadWaiter extends LoadRun {
       listEquals(other.command, command) &&
       other.since == since &&
       other.idle == idle &&
-      other.routine == routine;
+      other.routine == routine &&
+      other.passedBy == passedBy;
 
   @override
   int get hashCode => Object.hash(
@@ -579,6 +668,7 @@ final class LoadWaiter extends LoadRun {
     since,
     idle,
     routine,
+    passedBy,
   );
 }
 

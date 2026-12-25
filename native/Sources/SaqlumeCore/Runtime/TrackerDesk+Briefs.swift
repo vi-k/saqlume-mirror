@@ -1,5 +1,22 @@
 import Foundation
 
+/// Where the main branch stands in the repository a task's work is in, for
+/// the commit its work starts from.
+enum TrackerMainTip: Equatable, Sendable {
+    /// The tracker's own repository: the desk asks git itself.
+    case own
+    /// Another the project lists (task 469), looked at by the helper; nil
+    /// when its main branch did not answer.
+    case of(String?)
+
+    func commit(of project: String) -> String? {
+        switch self {
+        case .own: ProjectGit.main(of: project)?.tip
+        case let .of(commit): commit
+        }
+    }
+}
+
 /// A reviewer's brief from the tracker (task 388): what the desk records
 /// for it as the task goes.
 extension TrackerDesk {
@@ -13,19 +30,21 @@ extension TrackerDesk {
     /// round 3, finding 1). A task that entered the stage before this build
     /// gets none, and its brief says what that costs. A project outside git
     /// has no start.
-    func writeStart(into doc: inout TrackerDocument, entering key: String, before: TrackerStageState) {
+    func writeStart(
+        into doc: inout TrackerDocument, entering key: String, before: TrackerStageState, tip: TrackerMainTip = .own
+    ) {
         guard key == Self.buildStage, doc.start == nil, !before.entered.contains(Self.buildStage) else { return }
-        if let tip = ProjectGit.main(of: project)?.tip { doc.set("start", tip) }
+        if let tip = tip.commit(of: project) { doc.set("start", tip) }
     }
 
     /// A task back from the closed: one done is new work on what is merged
     /// already, and starts from the main branch's tip now; one dropped is
     /// the same unfinished work, its start kept (design, round 4,
     /// finding 2).
-    func reopenStart(of row: TrackerArchiveRow, in doc: inout TrackerDocument) {
+    func reopenStart(of row: TrackerArchiveRow, in doc: inout TrackerDocument, tip: TrackerMainTip = .own) {
         guard row.status != .dropped else { return }
         doc.header.removeAll { $0.key == "start" }
-        if let tip = ProjectGit.main(of: project)?.tip { doc.set("start", tip) }
+        if let tip = tip.commit(of: project) { doc.set("start", tip) }
     }
 
     /// The most documents a gate names.
@@ -112,7 +131,8 @@ extension TrackerDesk {
     /// for byte, it is that one: a review started again goes on it. The
     /// caller writes its number into the header.
     func makeBrief(
-        _ place: BriefPlace, facts given: TrackerBrief.Facts, subject: [String], language: AppLanguage.Resolved
+        _ place: BriefPlace, facts given: TrackerBrief.Facts, subject: [String], in repositories: ProjectRepositories,
+        language: AppLanguage.Resolved
     ) throws -> BriefMade {
         let (item, _, _, doc, cycle, stage) = place
         let isDesign = stage.id == Self.designStage
@@ -122,7 +142,7 @@ extension TrackerDesk {
         facts.files = subject.map { "subject/" + $0 }
         if !isDesign {
             facts.round = Self.roundToHand(doc, stage: stage.id)
-            try reviewFacts(&facts, doc: doc, stage: stage.id, cycle: cycle)
+            try reviewFacts(&facts, doc: doc, stage: stage.id, cycle: cycle, in: repositories)
         }
 
         let about = briefAbout(of: item, doc: doc, cycle: cycle, language: language)
@@ -290,21 +310,32 @@ extension TrackerDesk {
     }
 
     /// What the working copy [folder] says: its root, branch and commit,
-    /// refused when it is no copy of the project's repository or holds
+    /// refused when it is no copy of a repository of the project or holds
     /// work not committed. A project outside git is looked at in place.
-    func copyFacts(_ folder: String, task number: Int) throws -> TrackerBrief.Facts {
+    ///
+    /// For a design, [isDesign], the main clone of another repository stands
+    /// on whatever somebody left it on: the code a design is read against is
+    /// its main branch, and what is not committed there is nobody's here
+    /// (task 469).
+    func copyFacts(
+        _ folder: String, task number: Int, in repositories: ProjectRepositories, isDesign: Bool = false
+    ) throws -> TrackerBrief.Facts {
         var facts = TrackerBrief.Facts(
             task: number, title: "", stage: "", number: 0, round: nil, repository: project, branch: nil,
             commit: nil, base: nil, about: TrackerBriefPackage.about)
-        guard let projectRoot = ProjectGit.root(of: project) else { return facts }
-        var isFolder: ObjCBool = false
-        guard folder.hasPrefix("/"), FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder),
-            isFolder.boolValue, let root = ProjectGit.root(of: folder),
-            let shared = ProjectGit.commonDir(root), shared == ProjectGit.commonDir(projectRoot)
-        else { throw TrackerRefusal.briefFolder(folder) }
+        let copy = try repositories.find(folder)
+        let root = copy.root, home = copy.repository
+        guard home.shared != nil else { return facts }
+        if !home.isOwn { facts.trackerFolder = project }
+        if isDesign, !home.isOwn, root == home.folder, let trunk = repositories.trunk(of: home) {
+            facts.repository = root
+            facts.branch = trunk.ref.replacingOccurrences(of: #"^refs/(heads|remotes)/"#, with: "", options: .regularExpression)
+            facts.commit = trunk.tip
+            return facts
+        }
         let left = try ProjectGit.uncommitted(root)
         guard left.paths.isEmpty else { throw TrackerRefusal.uncommitted(number, left.paths, more: left.more) }
-        guard let commit = ProjectGit.head(root) else { throw TrackerRefusal.briefFolder(folder) }
+        guard let commit = ProjectGit.head(root) else { throw TrackerRefusal.briefFolder(folder, among: []) }
         facts.repository = root
         facts.branch = ProjectGit.branch(root)
         facts.commit = commit
@@ -315,11 +346,18 @@ extension TrackerDesk {
     /// or from the main branch's tip without one, and the commits of the
     /// range the main branch has since.
     private func reviewFacts(
-        _ facts: inout TrackerBrief.Facts, doc: TrackerDocument, stage: String, cycle: TrackerCycle
+        _ facts: inout TrackerBrief.Facts, doc: TrackerDocument, stage: String, cycle: TrackerCycle,
+        in repositories: ProjectRepositories
     ) throws {
-        guard let commit = facts.commit, let main = ProjectGit.main(of: project) else { return }
+        guard let commit = facts.commit,
+            let main = repositories.copy(of: facts.repository).flatMap({ repositories.trunk(of: $0.repository) })
+        else { return }
+        // A commit of another repository, where the task was thought to be
+        // before, says nothing here.
+        let isHere = { [facts] (one: String) in !repositories.hasOthers || ProjectGit.has(one, in: facts.repository) }
+        let recorded = doc.start.flatMap { isHere($0) ? $0 : nil }
         // The delta from the commit of the brief the last round named.
-        if let previous = Self.previousCommit(doc, stage: stage, cycle: cycle) {
+        if let previous = Self.previousCommit(doc, stage: stage, cycle: cycle), isHere(previous) {
             facts.previousCommit = previous
             facts.previousIsAncestor = ProjectGit.isAncestor(previous, of: commit, in: facts.repository)
         }
@@ -327,14 +365,15 @@ extension TrackerDesk {
         // main branch's tip when it first did, by the feed's note, stands
         // in; a show merged the work into the tip now, and the range from
         // it would be empty (trial of task 388).
-        let byTime = doc.start == nil
+        let byTime = recorded == nil
             ? Self.firstEntered(Self.buildStage, in: doc).flatMap {
-                ProjectGit.tip(of: main.branch, before: $0, in: facts.repository)
+                ProjectGit.tip(of: main.ref, before: $0, in: facts.repository)
             }
             : nil
-        var start = doc.start ?? byTime ?? main.tip
-        if doc.start == nil {
+        var start = recorded ?? byTime ?? main.tip
+        if recorded == nil {
             facts.noStart = true
+            facts.startIsNotHere = repositories.hasOthers
             facts.startByTime = byTime != nil
         }
         if !ProjectGit.isAncestor(start, of: main.tip, in: facts.repository) { start = main.tip }

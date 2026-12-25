@@ -184,6 +184,7 @@ class LoadDeskBlock extends StatefulWidget {
     this.onHold,
     this.onStop,
     this.onPause,
+    this.onMove,
     this.tasks = const [],
     this.awayReturn = AwayReturn.lower,
     this.onOpenTask,
@@ -228,6 +229,10 @@ class LoadDeskBlock extends StatefulWidget {
 
   /// Pauses a run by its token, or lets one that stands go on (task 152).
   final void Function(String token, {required bool paused})? onPause;
+
+  /// Moves a waiting run by its token one up in the queue, or one down (task
+  /// 526).
+  final void Function(String token, {required bool up})? onMove;
 
   /// The periodic tasks as the helper sums them up: whether the run of one
   /// goes lowered, and what it does once the owner is back.
@@ -288,6 +293,12 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   /// Whether a look at the open card's row waits for the end of the frame.
   bool _cardLookPending = false;
 
+  /// The key of the open card if its run waited as the card opened: its
+  /// buttons of the order keep their places till the card closes, whatever
+  /// became of the run, so that no other button comes under a pointer that
+  /// has just pressed one of them (task 526).
+  String? _cardOfWaiter;
+
   /// The project and the checkout of each folder runs were started in, as
   /// git leaves them: read once per folder.
   final Map<String, ({String project, String? copy})> _where = {};
@@ -295,6 +306,10 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   @override
   void didUpdateWidget(LoadDeskBlock old) {
     super.didUpdateWidget(old);
+    if (old.cardFor != widget.cardFor) {
+      final key = widget.cardFor;
+      _cardOfWaiter = key != null && _rowOf(key) is LoadWaiter ? key : null;
+    }
     // The card reads the desk as it builds: drawn again when what it reads
     // moved, and only then — a card drawn again draws nothing new otherwise.
     if (widget.cardOpen &&
@@ -1108,7 +1123,9 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   /// run, wherever it stands now, and none once it is gone.
   RowCardActions _actions(String key) => RowCardActions((context) {
     return switch (_rowOf(key)) {
+      final LoadWaiter waiter => _moveButtons(context, waiter),
       final LoadRun run && (LoadHolder() || LoadStanding()) => [
+        if (_cardOfWaiter == key) ..._moveButtons(context, run),
         ?_pauseButton(
           context,
           AppLocalizations.of(context)!,
@@ -1117,7 +1134,29 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
         ),
         ?_stopButton(context, AppLocalizations.of(context)!, run, inCard: true),
       ],
-      LoadRun() || LoadOutsideRow() || null => const [],
+      LoadOutsideRow() || null => const [],
     };
   });
+
+  /// The two buttons that move [run] in the queue: always both, each at its
+  /// place, the one with nobody to change places with at rest. None from a
+  /// helper that takes no order.
+  List<Widget> _moveButtons(BuildContext context, LoadRun run) {
+    final desk = widget.desk;
+    final move = widget.onMove;
+    if (desk == null || !desk.reorders || move == null) return const [];
+    final words = AppLocalizations.of(context)!;
+    return [
+      for (final up in [true, false])
+        RowAction.sign(
+          key: Key('load-${up ? 'up' : 'down'}-${run.token}'),
+          sign: AgentMark(up ? AgentSign.up : AgentSign.down),
+          tooltip: up ? words.rowActionRunUp : words.rowActionRunDown,
+          act: Act(OwnerAction.loadPress, what: up ? ActOf.up : ActOf.down),
+          onPressed: desk.neighbour(run.token, up: up) == null
+              ? null
+              : () => move(run.token, up: up),
+        ),
+    ];
+  }
 }

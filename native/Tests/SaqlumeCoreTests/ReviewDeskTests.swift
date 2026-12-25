@@ -15,7 +15,9 @@ final class ReviewDeskTests: XCTestCase {
     private let a = TrackerAgent(holder: "claude A", author: "session a")
     private let clocks = Clocks()
 
-    private let workflow: TrackerWorkflowChoice = {
+    private var workflow = ReviewDeskTests.workflow()
+
+    private static func workflow(_ more: String = "") -> TrackerWorkflowChoice {
         let text = """
             # Task
 
@@ -27,10 +29,11 @@ final class ReviewDeskTests: XCTestCase {
 
             ## Acceptance {id: acceptance, gate}
             Hand it over.
-            """
+
+            """ + more
         guard case let .success(parsed) = TrackerWorkflow.parse(text) else { fatalError("no workflow") }
         return TrackerWorkflowChoice(workflow: parsed, origin: .project, files: [], standardIsNewer: false)
-    }()
+    }
 
     private static let codex = ReviewAgent(vendor: .codex, model: "gpt-6.3", effort: "high")
     private static let claude = ReviewAgent(vendor: .claude, model: "opus", effort: "high")
@@ -281,11 +284,45 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertEqual(next.started.count, 0)
     }
 
+    // MARK: Another repository of the project (task 469)
+
+    /// The clone is of the repository the commit is in; with the commit in
+    /// none any more, the review says so and waits, and starts nothing.
+    func testTheCloneIsOfTheRepositoryWithTheCommit() async throws {
+        try XCTSkipIf(TrackerHistory.git() == nil, "no git on this machine")
+        let app = try ChangeRepo(), api = try ChangeRepo()
+        defer {
+            app.remove()
+            api.remove()
+        }
+        app.write(".tracker/\n", ".gitignore")
+        app.commit("the app")
+        api.write("api\n", "s")
+        api.commit("the api")
+        let copy = api.worktree("w")
+        api.write("price\n", "p", in: copy)
+        let head = api.commit("the price", in: copy)
+        project = app.project
+        workflow = Self.workflow("\n# Repositories\n\n- \(api.project) {main: main}\n")
+
+        let (_, _, commands, _) = try await begun(of: copy)
+        let command = try XCTUnwrap(commands.started.first?.command)
+        XCTAssertTrue(command.contains("--no-checkout \(api.project) "), command)
+        XCTAssertTrue(command.contains(head), command)
+
+        workflow = Self.workflow()
+        let after = Commands(root: runs)
+        let desk = makeDesk(commands: after, said: Said())
+        await desk.refresh(project: project)
+        XCTAssertEqual(after.started.count, 0)
+        XCTAssertTrue(header("review_run")?.contains("wait") ?? false, header("review_run") ?? "none")
+    }
+
     // MARK: Helpers
 
     /// Task 1 on review with its round open, the review begun by the
     /// session and its first program started by the desk.
-    private func begun(backAt: [AgentVendor: Date] = [:], refusing: Int = 0) async throws
+    private func begun(backAt: [AgentVendor: Date] = [:], refusing: Int = 0, of folder: String? = nil) async throws
         -> (ReviewFlow, ReviewDesk, Commands, Said)
     {
         let clock = clocks
@@ -297,7 +334,7 @@ final class ReviewDeskTests: XCTestCase {
             + "stage: review\nentered: build, review\nrounds: review 1\nreviewed: review 0\n---\nBody.\n"
         try text.write(toFile: project + "/.tracker/1-zadacha/task.md", atomically: false, encoding: .utf8)
         await tracker.rescan()
-        let flow = ReviewFlow(desk: tracker, by: a, folder: project, workflow: workflow)
+        let flow = ReviewFlow(desk: tracker, by: a, folder: folder ?? project, workflow: workflow)
         let reviewer: ReviewStep = ReviewBook.next(
             [Self.codex, Self.claude], out: [], now: clocks.wall, backAt: { backAt[$0] })
         _ = try await tracker.apply(flow.start(reviewer: reviewer))

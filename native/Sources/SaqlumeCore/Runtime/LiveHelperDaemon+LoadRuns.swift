@@ -19,7 +19,6 @@ struct LoadRunWatchState: Sendable {
     var environments = RunEnvironmentReadings()
     var commands: [ProcessIdentity: (program: String?, words: [String])] = [:]
     var holdsPlace: [ProcessIdentity: Bool] = [:]
-    var buildDaemons = BuildDaemonReadings()
 }
 
 extension LoadDeskState {
@@ -51,16 +50,18 @@ extension LiveHelperDaemon {
     ///
     /// [sessions] are the tracker's, [rows] as the snapshot draws them,
     /// `own` said; [shape] the tracker's, which names a command of codex's
-    /// shared server and read what it passed.
+    /// shared server and read what it passed. [daemons] are the build daemons
+    /// of the cycle, as the list of processes names them.
     func watchLoadRuns(
         sessions: [TrackedAgentSession], rows: [AgentSession], processes: [ProcessSnapshot],
-        shape: ProcessTreeShape, at now: Date
+        shape: ProcessTreeShape, buildDaemons daemons: [ProcessIdentity: BuildDaemonKind], at now: Date
     ) async {
         guard let desk = loadDeskWiring.desk else {
             clearLoadRuns()
             return
         }
         await nameRuns(on: desk, sessions: sessions, rows: rows, processes: processes, shape: shape)
+        await desk.forgetTurns(butOf: Set(processes.map(\.identity)))
         let roots = await desk.roots()
         let placeFiles = await desk.placeFileIDs()
         let holderTokens = await desk.state().holders.map(\.token)
@@ -104,7 +105,6 @@ extension LiveHelperDaemon {
             guard let root = roots[token] else { continue }
             trees[token] = (root, kernel.aggregate(root: root)?.identities ?? [])
         }
-        let daemons = state.buildDaemons.daemons(among: processes, commandLine: { lines.commandLine(of: $0) })
         let excluded = sessionRoots.union(roots.values)
         let (runs, holders, times) = await Task.detached {
             [reader = dependencies.runTimes, sockets = dependencies.localConnections, trees] in

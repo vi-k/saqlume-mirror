@@ -10,8 +10,8 @@ import XCTest
 /// first; so does a step here. The world is wider than the desk's view: a
 /// perl holder takes a free file whenever it likes, the gap between a grant
 /// and the wrapper's lock included, and a helper restart is a new book with
-/// the old one's hold flag and nothing else, after which the wrappers come
-/// back one by one: those holding a file (or locked but not yet confirmed)
+/// the old one's hold flag and turns and nothing else, after which the
+/// wrappers come back one by one: those holding a file (or locked but not yet confirmed)
 /// with `reclaim` and their token, the rest with their `since`. A red run
 /// names its seed and the steps that led to it.
 ///
@@ -33,6 +33,7 @@ final class LoadBookChainTests: XCTestCase {
         "idle granted", "yield: term", "yield: kill",
         "stands by hand", "stands for another", "parked", "goes on", "passed by", "stop a standing run",
         "parked again after a restart", "another idle run stands", "a lock kept past the patience",
+        "ordered", "ordered, then a restart",
     ]
 
     func testRandomChainsKeepTheBooksPromises() {
@@ -108,6 +109,7 @@ private enum LoadChainStep: CustomStringConvertible {
     case pause(Int)
     case resume(Int)
     case park(Int)
+    case order([Int])
 
     var isTrouble: Bool {
         switch self {
@@ -136,6 +138,7 @@ private enum LoadChainStep: CustomStringConvertible {
         case .pause(let c): "pause client \(c)"
         case .resume(let c): "client \(c) may go on"
         case .park(let c): "client \(c) lets its lock go"
+        case .order(let ids): "order \(ids)"
         }
     }
 }
@@ -201,6 +204,9 @@ private struct LoadWorld {
     /// Shared by every book of the chain, as the random source is: tokens
     /// of two helpers never meet.
     let tokens = ChainTokens()
+    /// The clients in the order the owner means them to stand, whatever
+    /// helper there is: as they came, and as they were dealt after.
+    var line: [Int] = []
     /// What a step found broken on the way, before the invariants.
     var broken: String?
 
@@ -223,7 +229,7 @@ private struct LoadWorld {
             ids.filter { filter(clients[$0]!) }.randomElement(using: &rng)
         }
         func stands(_ client: LoadClient) -> Bool { book.entries[client.token]?.stands == true }
-        switch Int.random(in: 0..<118, using: &rng) {
+        switch Int.random(in: 0..<126, using: &rng) {
         case 0..<14: return clients.count < 6 ? .arrive : .poll
         case 14..<26:
             return pick { if case .granted = $0.phase, $0.connection != nil { true } else { false } }
@@ -263,6 +269,8 @@ private struct LoadWorld {
         case 110..<118:
             return pick { $0.connection != nil && $0.told && $0.phase.lockedPlace != nil }
                 .map(LoadChainStep.park) ?? .poll
+        case 118..<126:
+            return .order(ids.filter { clients[$0]!.phase == .waiting }.shuffled(using: &rng))
         default:
             return pick { $0.connection == nil }.map(LoadChainStep.reconnect) ?? .poll
         }
@@ -273,10 +281,14 @@ private struct LoadWorld {
         case .arrive:
             let id = nextClient
             nextClient += 1
+            // No two come in one moment: of such a new helper takes whoever is
+            // back first, and the line would not say who that was.
+            now = now.addingTimeInterval(0.001)
             let connection = takeConnection()
             let token = book.arrive(ask(id), connection: connection, now: now, token: tokens.next)
             clients[id] = LoadClient(
                 id: id, connection: connection, token: token, since: now, phase: .waiting)
+            line.append(id)
             counts["arrive", default: 0] += 1
             return settle(counts: &counts)
 
@@ -344,6 +356,7 @@ private struct LoadWorld {
 
         case .cycle:
             book.cycled(now: now)
+            _ = book.forgetTurns(butOf: Set(clients.keys.map(Self.keeper)))
             if firstCycle == nil { firstCycle = now }
             return settle(counts: &counts)
 
@@ -386,7 +399,8 @@ private struct LoadWorld {
             }
 
         case .restart:
-            book = LoadBook(places: Self.places, held: held)
+            book = LoadBook(places: Self.places, held: held, turns: book.turns)
+            if !book.turns.isEmpty { counts["ordered, then a restart", default: 0] += 1 }
             firstCycle = nil
             for id in clients.keys {
                 clients[id]?.connection = nil
@@ -416,6 +430,23 @@ private struct LoadWorld {
             client.told = false
             clients[id] = client
             counts["parked", default: 0] += 1
+            return settle(counts: &counts)
+
+        case .order(let ids):
+            // The groups by the book's own word of who may go; the order in
+            // each is the world's to keep.
+            let mayGo = Set(book.admitted.map(\.token))
+            let moving = ids.compactMap { clients[$0] }.filter {
+                $0.connection != nil && book.entries[$0.token].map { $0.stoodAt == nil && $0.keptAt == nil } == true
+            }
+            let ordered = book.order(ids.compactMap { clients[$0]?.token })
+            for group in Dictionary(
+                grouping: moving, by: { "\(mayGo.contains($0.token)) \(ask($0.id).loadClass)" }).values {
+                let spots = group.map { line.firstIndex(of: $0.id)! }.sorted()
+                for (spot, client) in zip(spots, group) { line[spot] = client.id }
+            }
+            guard ordered else { return "as it was" }
+            counts["ordered", default: 0] += 1
             return settle(counts: &counts)
 
         case .reconnect(let id):
@@ -460,7 +491,31 @@ private struct LoadWorld {
     private func ask(_ id: Int) -> LoadAsk {
         LoadAsk(
             label: "client \(id)", command: ["check"], cwd: "/w/\(id)", session: "s\(id)",
-            loadClass: id % (calm ? 2 : 3) == 0 ? .idle : .default, pauses: id % 2 == 0)
+            loadClass: id % (calm ? 2 : 3) == 0 ? .idle : .default, pauses: id % 2 == 0, keeper: Self.keeper(id))
+    }
+
+    private static func keeper(_ id: Int) -> ProcessIdentity {
+        ProcessIdentity(pid: Int32(id), startTime: 1, uid: 501)
+    }
+
+    /// The waiting of one group stand as the owner means them to.
+    private func lineBroken() -> String? {
+        let ids = Dictionary(clients.values.map { ($0.token, $0.id) }, uniquingKeysWith: { first, _ in first })
+        let mayGo = Set(book.admitted.map(\.token))
+        for loadClass in LoadClass.allCases {
+            for free in [true, false] {
+                let group = book.queue.filter {
+                    $0.ask.loadClass == loadClass && mayGo.contains($0.token) == free && ids[$0.token] != nil
+                }
+                for (ahead, behind) in zip(group, group.dropFirst()) {
+                    let (a, b) = (ids[ahead.token]!, ids[behind.token]!)
+                    if line.firstIndex(of: a)! > line.firstIndex(of: b)! {
+                        return "client \(a) stands ahead of \(b), the owner's line is \(line)"
+                    }
+                }
+            }
+        }
+        return nil
     }
 
     /// A wrapper ends: its lock goes with its process, its connection closes.
@@ -469,6 +524,7 @@ private struct LoadWorld {
             locks[place] = nil
         }
         clients[client.id] = nil
+        line.removeAll { $0 == client.id }
         if let connection = client.connection {
             _ = book.leave(connection)
             if book.entries.values.contains(where: { $0.connection == connection }) {
@@ -628,6 +684,7 @@ private struct LoadWorld {
                 return "client \(client.id) thinks it holds \(place)"
             }
         }
+        if let broken = lineBroken() { return broken }
         // A file is locked by one at a time: two clients in the world on one
         // file would mean a grant the kernel let through twice.
         let holding = clients.values.compactMap(\.phase.lockedPlace)

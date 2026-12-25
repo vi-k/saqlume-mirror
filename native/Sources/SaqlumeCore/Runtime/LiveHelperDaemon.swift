@@ -762,6 +762,10 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var loadRunsShown: LoadRunsShown?
     /// The watch of heavy runs past the queue between cycles.
     var loadRunWatch = LoadRunWatchState()
+
+    /// Which processes are build daemons, for the watch of heavy runs and for
+    /// the list of processes, read once a cycle.
+    var buildDaemonReadings = BuildDaemonReadings()
     /// The sessions' last Bash calls, for a run noticed heavy to be found
     /// among them (task 463).
     var heavyRunCalls = HeavyRunCalls()

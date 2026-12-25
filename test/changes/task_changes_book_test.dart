@@ -49,6 +49,17 @@ void main() {
   });
 
   bookCase(
+    'with no copy at work a file is of the main copy of its repository',
+    (async, book) {
+      expect(book.shown!.document!.path, '/project/design.md');
+      book.open(book.files![1]);
+      async.flushMicrotasks();
+      expect(book.shown!.document!.path, '/repository/lib/a.dart');
+    },
+    before: (helper) => helper.summary = {...summaryJson(), 'copy': null},
+  );
+
+  bookCase(
     'what the helper knew is shown while it works out the answer, '
     'which takes its place',
     (async, book) {

@@ -65,7 +65,9 @@ void main() {
     List<Map<String, Object?>> holders = const [],
     List<Map<String, Object?>> waiting = const [],
     List<Map<String, Object?>> standing = const [],
+    bool reorders = true,
   }) => {
+    'reorders': reorders,
     'held': held,
     'places': 2,
     'share': {'cpus': 7, 'memory_mb': 16384},
@@ -282,6 +284,170 @@ void main() {
       await publish(shown(run: 'mail-4'));
       expect(controller.routineTasks.single.paused, isNull);
       expect(beats.live(_limit), 0);
+    });
+  });
+
+  group('moving a waiting run (task 526)', () {
+    List<Map<String, Object?>> line(String order, {String idle = ''}) => [
+      for (final (at, token) in order.split('').indexed)
+        {
+          'token': token,
+          'position': at + 1,
+          'cwd': '/w',
+          'label': token,
+          'command': <Object?>[],
+          'since': '2026-08-20T00:00:00Z',
+          if (idle.contains(token)) 'class': 'idle',
+        },
+    ];
+
+    String shown(AppController controller) =>
+        controller.loadDesk!.queue.map((waiter) => waiter.token).join();
+
+    List<Object?> sent() => [
+      for (final request in helper.requests)
+        if (request.type == 'set_load_order')
+          (request.payload['order']! as List<Object?>).join(),
+    ];
+
+    test('is shown at once, and the snapshot confirms it', () async {
+      helper
+        ..reply('set_load_order', {'changed': true, 'saved': true})
+        ..hold('set_load_order');
+      final controller = await connected(desk(waiting: line('abc')));
+
+      final pressed = controller.moveLoadRun('c', up: true);
+      expect(shown(controller), 'acb');
+      expect(controller.loadDesk!.queue.map((w) => w.position), [1, 2, 3]);
+      expect(sent(), ['acb']);
+      // The button stands where it is: the next press comes the same way.
+      expect(controller.loadPressUnderWay('c'), isFalse);
+
+      helper.letGo('set_load_order');
+      await pressed;
+      expect(shown(controller), 'acb');
+      expect(beats.live(_limit), 1);
+      await show(desk(waiting: line('acb')));
+      expect(beats.live(_limit), 0);
+      // The snapshot speaks for itself now, one that came since and all.
+      await show(desk(waiting: line('abcd')));
+      expect(shown(controller), 'abcd');
+      expect(controller.loadDeskProblems, isEmpty);
+    });
+
+    test('of presses made while one is on its way the last is sent', () async {
+      helper
+        ..reply('set_load_order', {'changed': true, 'saved': true})
+        ..hold('set_load_order');
+      final controller = await connected(desk(waiting: line('abcde')));
+
+      final pressed = controller.moveLoadRun('e', up: true);
+      for (var press = 0; press < 5; press += 1) {
+        await controller.moveLoadRun('e', up: true);
+      }
+      expect(shown(controller), 'eabcd');
+      expect(sent(), ['abced']);
+      helper.letGo('set_load_order');
+      await pressed;
+      expect(sent(), ['abced', 'eabcd']);
+      expect(shown(controller), 'eabcd');
+    });
+
+    test('up and back at once: a snapshot from before does not swallow the '
+        'second press', () async {
+      helper
+        ..reply('set_load_order', {'changed': true, 'saved': true})
+        ..hold('set_load_order');
+      final controller = await connected(desk(waiting: line('ab')));
+
+      final pressed = controller.moveLoadRun('b', up: true);
+      await controller.moveLoadRun('b', up: false);
+      expect(shown(controller), 'ab');
+      await show(desk(waiting: line('ab')));
+      helper.letGo('set_load_order');
+      await pressed;
+      expect(sent(), ['ba', 'ab']);
+    });
+
+    test('the queue moves on under the order', () async {
+      helper
+        ..reply('set_load_order', {'changed': true, 'saved': true})
+        ..hold('set_load_order');
+      final controller = await connected(desk(waiting: line('abc')));
+
+      final pressed = controller.moveLoadRun('c', up: true);
+      // «a» was given its place, «d» came.
+      await show(desk(waiting: line('bcd')));
+      expect(shown(controller), 'cbd');
+      helper.letGo('set_load_order');
+      await pressed;
+      await show(desk(waiting: line('cbd')));
+      expect(beats.live(_limit), 0);
+    });
+
+    test('a refusal puts the order back and says so under the run', () async {
+      helper.refuse(
+        'set_load_order',
+        code: 'owner_only',
+        message: 'only the owner',
+      );
+      final controller = await connected(desk(waiting: line('abc')));
+
+      await controller.moveLoadRun('c', up: true);
+      expect(shown(controller), 'abc');
+      expect(controller.loadDeskProblems.keys, ['c']);
+
+      // The next press takes the sentence away, whosever it is.
+      helper
+        ..stopRefusing('set_load_order')
+        ..reply('set_load_order', {'changed': true, 'saved': true});
+      await controller.moveLoadRun('a', up: false);
+      expect(controller.loadDeskProblems, isEmpty);
+      expect(sent(), ['acb', 'bac']);
+    });
+
+    test('an order not written down stands, and says so', () async {
+      helper.reply('set_load_order', {'changed': true, 'saved': false});
+      final controller = await connected(desk(waiting: line('ab')));
+      await controller.moveLoadRun('a', up: false);
+      expect(shown(controller), 'ba');
+      expect(controller.loadDeskProblems['a'], startsWith('Reordered, but'));
+    });
+
+    test('an order that changed nothing there is let go at once', () async {
+      // The run was put on pause, or given its place, before it came.
+      helper.reply('set_load_order', {'changed': false, 'saved': true});
+      final controller = await connected(desk(waiting: line('ab')));
+      await controller.moveLoadRun('a', up: false);
+      expect(shown(controller), 'ab');
+      expect(controller.loadDeskProblems, isEmpty);
+      expect(beats.live(_limit), 0);
+    });
+
+    test('an answer whose snapshot never comes lets the order go in five '
+        'seconds', () async {
+      helper.reply('set_load_order', {'changed': true, 'saved': true});
+      final controller = await connected(desk(waiting: line('ab')));
+      await controller.moveLoadRun('a', up: false);
+      expect(shown(controller), 'ba');
+      beats.fire(_limit);
+      expect(shown(controller), 'ab');
+    });
+
+    test('nothing is sent where there is nobody to change with', () async {
+      final controller = await connected(
+        desk(
+          waiting: line('abi', idle: 'i'),
+          holders: [holder()],
+        ),
+      );
+      await controller.moveLoadRun('a', up: true);
+      await controller.moveLoadRun('b', up: false);
+      await controller.moveLoadRun('i', up: true);
+      await controller.moveLoadRun('t1', up: true);
+      await show(desk(waiting: line('ab'), reorders: false));
+      await controller.moveLoadRun('b', up: true);
+      expect(sent(), isEmpty);
     });
   });
 

@@ -29,6 +29,11 @@ and this project uses
   folder's, `tez#12`, and names a task's session by its ticket, `TT-3386`,
   once the field is filled. ▶, a new session in the project's folder, the
   sessions of its routines and the `/rename` a session suggests all go by it.
+- **A project of several repositories.** `# Repositories` in the project's
+  `.tracker/workflow.md` lists the others its tasks change, a line each:
+  `- ../api {main: develop}`. A task done in one of them is reviewed by the app
+  and shown in **Changes** as any other: its session names the working copy
+  once, and the commits compared with are of that repository.
 - **Comments on the lines a task changed.** Press **+** by a line in a task's
   **Changes**, or C, and write to the session about it; **Send** sends all you
   wrote together, or returns the task with them. The session answers each one,
@@ -161,6 +166,10 @@ and this project uses
   went past the queue stands there under **outside the queue** with its reason,
   and the session is told once. It is judged by the cores it asks for, so one
   that a busy Mac leaves a core or two is noticed too.
+- **Change the order of heavy runs.** The card of a waiting run in the **Runs**
+  block has **Up in the queue** and **Down in the queue**. The card stays put
+  while its row moves, so one press can follow another. The order survives a
+  restart.
 - **Sessions go through the queue by themselves.** A command of saqlume's own
   session, in Claude Code or Codex, that would start a heavy run past the queue
   is not started, and the session is told how to run it through the queue.
@@ -652,6 +661,15 @@ and this project uses
 
 ### Changed
 
+- **An epic's tasks in three sections.** Under an epic in the panel stand **In
+  progress**, **Pending** and **Done** in place of open, deferred and closed.
+  All three are folded at first, and saqlume remembers what you unfold. A task
+  that waits for you stands in **In progress**, one put off is the last in
+  **Pending**.
+- **No state said twice.** A task or an epic in the panel no longer wears the
+  state the heading over it says already: **OPEN** in the Backlog, **IN
+  PROGRESS** in In Progress, **DEFERRED** in Deferred. A state the heading does
+  not say, such as **WAITS** or **RETURNED**, stays.
 - **A task's state is plain to see in the panel.** The states of tasks, epics
   and releases, **IN PROGRESS** and the rest, are filled with their colour in
   the panel's rows and on their cards, as in the task's tab. So are a routine's
@@ -1105,6 +1123,11 @@ and this project uses
 
 ### Fixed
 
+- **A build daemon is not an orphan.** Gradle leaves its daemon running for the
+  next builds, of other sessions too, and the Processes block listed it under
+  **Orphans** as `java` and said that nothing waits for it. Gradle and Kotlin
+  daemons now stand under a line of their own, **Build daemons**, by their own
+  names, idle ones too, and the card says what they are.
 - **Emoji & Symbols is back in the Edit menu.** On a Mac whose language is not
   English, macOS did not know saqlume's **Edit** menu for one and left out the
   items it adds to every app's: **Emoji & Symbols**, **Start Dictation…** and

@@ -180,9 +180,21 @@ actor ReviewDesk {
         starting.insert(key)
         defer { starting.remove(key) }
         let folder = commands.folder(project: project, owner: String(work.number)) + "/" + Self.folderPrefix + run.id
-        let source: ReviewSource = work.commit.flatMap { commit in
-            ProjectGit.root(of: project).map { ReviewSource.clone(repository: $0, commit: commit) }
-        } ?? .folder(project)
+        // The clone is of the repository that has the commit: the task may be
+        // done in another the project lists (task 469).
+        var source = ReviewSource.folder(project)
+        if let commit = work.commit {
+            let choice = await port.workflow(project)
+            let repositories = choice.map { ProjectRepositories(project: project, choice: $0) }
+                ?? ProjectRepositories(project: project)
+            guard let home = repositories.holder(of: commit) else {
+                await fail(
+                    project: project, number: work.number, run: run, holder: work.holder,
+                    said: "no repository of the project has the commit \(commit)")
+                return
+            }
+            source = .clone(repository: home.folder, commit: commit)
+        }
         let candidates = await port.candidates(project, work.number)
         var order = ReviewCommandOrder(
             agent: agent, folder: folder, source: source, brief: "", writes: candidates.writes)

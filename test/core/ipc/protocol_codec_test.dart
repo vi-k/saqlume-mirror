@@ -47,7 +47,7 @@ void main() {
         .whereType<File>()
         .where((file) => file.path.endsWith('.jsonl'))
         .toList();
-    expect(files.length, 146);
+    expect(files.length, 147);
 
     // A route whose payload has several shapes (`tracker_change`) has a line
     // for each.
@@ -204,6 +204,11 @@ void main() {
     expect(snapshot.topConsumers[1].orphaned, isTrue);
     expect(snapshot.topConsumers.first.orphaned, isFalse);
     expect(snapshot.topConsumers.last.orphaned, isFalse);
+    // One the session let go may be a build daemon, which is its own group.
+    expect(snapshot.topConsumers[2].buildDaemon, BuildDaemon.gradle);
+    expect(snapshot.topConsumers[2].group, ConsumerGroup.buildDaemons);
+    expect(snapshot.topConsumers[1].buildDaemon, isNull);
+    expect(snapshot.topConsumers[1].group, ConsumerGroup.orphans);
     expect(snapshot.systemProcessesVisible, isTrue);
     expect(snapshot.agents.first.vendor, AgentVendor.codex);
     expect(snapshot.agents.first.state, AgentSessionState.working);
@@ -455,8 +460,10 @@ void main() {
         label: 'tlc Queue',
         command: const ['tlc', 'Queue'],
         since: DateTime.utc(2026, 8, 19, 23, 58),
+        passedBy: true,
       ),
     ]);
+    expect(desk.reorders, isTrue);
     expect(desk.outside, [
       const LoadTakenPlace(place: 3, label: 'hisbible check.sh'),
       const LoadTakenPlace(place: 4),

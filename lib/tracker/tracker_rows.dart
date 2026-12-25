@@ -89,6 +89,16 @@ enum TrackerRowsView {
     releases => CompactBlockKind.trackerReleases,
   };
 
+  /// The status the block's heading says of what stands under it, whose
+  /// pill would only repeat it (task 525); none where it says several, as
+  /// the Archive of the done and the dropped.
+  TrackerStatus? get says => switch (this) {
+    backlog => TrackerStatus.open,
+    deferred => TrackerStatus.deferred,
+    working => TrackerStatus.working,
+    archive || releases => null,
+  };
+
   /// The view of [shelf]'s block.
   static TrackerRowsView of(TrackerShelf shelf) => switch (shelf) {
     TrackerShelf.backlog => backlog,
@@ -1976,40 +1986,25 @@ class _TrackerRowsState extends State<TrackerRows>
   ValueListenable<Map<String, Set<int>>> _watchFolds() =>
       widget.window.watch((layout) => layout.trackerFolded);
 
-  /// The epics whose closed tasks the owner unfolded (task 168), which the
-  /// rows follow too.
-  late ValueListenable<Map<String, Set<int>>> _closedShown =
-      _watchClosedShown();
-
-  ValueListenable<Map<String, Set<int>>> _watchClosedShown() =>
-      widget.window.watch((layout) => layout.trackerClosedShown);
-
-  /// The epics whose open or put off tasks the owner folded (task 245),
+  /// The epics whose groups of tasks the owner unfolded (tasks 168 and 525),
   /// which the rows follow too.
-  late ValueListenable<Map<String, Set<int>>> _groupsFolded =
-      _watchGroupsFolded();
+  late ValueListenable<Map<String, Set<int>>> _groupsShown =
+      _watchGroupsShown();
 
-  ValueListenable<Map<String, Set<int>>> _watchGroupsFolded() =>
-      widget.window.watch((layout) => layout.trackerGroupsFolded);
+  ValueListenable<Map<String, Set<int>>> _watchGroupsShown() =>
+      widget.window.watch((layout) => layout.trackerGroupsShown);
 
   /// What the block of [project] folds: its epics and their groups.
   TrackerEpicFolds _epicFolds(String project) {
-    final groups = _groupBlock(project);
+    final block = _groupBlock(project);
+    Set<int> shown(TrackerEpicGroup group) =>
+        _groupsShown.value[WindowLayout.trackerGroupKey(block, group)] ??
+        const {};
     return TrackerEpicFolds(
       epics: _folds.value[_block(project)] ?? const {},
-      closedShown: _closedShown.value[groups] ?? const {},
-      openFolded:
-          _groupsFolded.value[WindowLayout.trackerGroupKey(
-            groups,
-            TrackerEpicGroup.open,
-          )] ??
-          const {},
-      deferredFolded:
-          _groupsFolded.value[WindowLayout.trackerGroupKey(
-            groups,
-            TrackerEpicGroup.deferred,
-          )] ??
-          const {},
+      workingShown: shown(TrackerEpicGroup.working),
+      pendingShown: shown(TrackerEpicGroup.pending),
+      closedShown: shown(TrackerEpicGroup.closed),
     );
   }
 
@@ -2072,8 +2067,7 @@ class _TrackerRowsState extends State<TrackerRows>
     }
     if (!identical(oldWidget.window, widget.window)) {
       _folds = _watchFolds();
-      _closedShown = _watchClosedShown();
-      _groupsFolded = _watchGroupsFolded();
+      _groupsShown = _watchGroupsShown();
       _hiddenTypes = _watchHiddenTypes();
       _hiddenPeriods = _watchHiddenPeriods();
       _waitingOnly = _watchWaitingOnly();
@@ -2409,8 +2403,7 @@ class _TrackerRowsState extends State<TrackerRows>
       widget.window.trackerHere,
       widget.window.trackerShown,
       _folds,
-      _closedShown,
-      _groupsFolded,
+      _groupsShown,
       _hiddenTypes,
       _hiddenPeriods,
       _waitingOnly,
@@ -2577,11 +2570,18 @@ class _TrackerRowsState extends State<TrackerRows>
           place.item.isEpic ||
           (!place.item.isRelease && place.item.type != null),
     );
-    _seekWorking(list, shown, () => places(const TrackerEpicFolds()));
+    _seekWorking(list, shown, () => places(const TrackerEpicFolds.none()));
     final added = widget.book.justAdded(widget.project);
     final ground = _groundTint(context);
     Widget task(TrackerItem item, Color tint) {
-      final row = _task(context, words, list, item, tint: tint);
+      final row = _task(
+        context,
+        words,
+        list,
+        item,
+        tint: tint,
+        said: widget.view.says,
+      );
       return item.number == added
           ? KeyedSubtree(key: _addedRow, child: row)
           : row;
@@ -2746,7 +2746,8 @@ class _TrackerRowsState extends State<TrackerRows>
           today: clock.now(),
         );
     final entries = entriesFor(_epicFolds(list.project));
-    List<TrackerRowEntry> unfolded() => entriesFor(const TrackerEpicFolds());
+    List<TrackerRowEntry> unfolded() =>
+        entriesFor(const TrackerEpicFolds.none());
     _typed = entries.any(
       (entry) => switch (entry) {
         TrackerLooseTaskEntry(:final item) ||
@@ -2841,22 +2842,26 @@ class _TrackerRowsState extends State<TrackerRows>
         list,
         item,
         tint: tint,
+        said: widget.view.says,
       ),
-      TrackerEpicTaskEntry(:final item) => _task(
+      TrackerEpicTaskEntry(:final item, :final under) => _task(
         context,
         words,
         list,
         item,
         tint: tint,
+        said: under?.says,
         inEpic: true,
       ),
-      TrackerArchivedTaskEntry(:final row, :final inEpic) => _archivedTask(
-        context,
-        words,
-        row,
-        tint: tint,
-        inEpic: inEpic,
-      ),
+      TrackerArchivedTaskEntry(:final row, :final inEpic, :final under) =>
+        _archivedTask(
+          context,
+          words,
+          row,
+          tint: tint,
+          said: under?.says,
+          inEpic: inEpic,
+        ),
       // A heading alone, a row of no section (task 136), wears the frame
       // «here» itself; in a section the section's ground does.
       TrackerEpicEntry(:final epic, :final folded, :final alone) =>
@@ -2949,8 +2954,8 @@ class _TrackerRowsState extends State<TrackerRows>
   );
 
   /// The row of [epic]'s section that folds the [count] tasks of its
-  /// [group] ([TrackerGroupFoldEntry], tasks 168 and 245): «Open · N»,
-  /// «Put off · N» or «Closed · N» and the fold mark at the right, as the
+  /// [group] ([TrackerGroupFoldEntry], tasks 168, 245 and 525): «In progress
+  /// · N», «Pending · N» or «Done · N» and the fold mark at the right, as the
   /// epic's heading has it; a press anywhere on it folds or unfolds them,
   /// for the Backlog and In progress alike. Under the pointer it hands its
   /// epic's card, as the heading does: the row stands between the heading
@@ -3012,8 +3017,10 @@ class _TrackerRowsState extends State<TrackerRows>
                   ),
                   child: Text(
                     switch (group) {
-                      TrackerEpicGroup.open => words.trackerOpenFold(count),
-                      TrackerEpicGroup.deferred => words.trackerDeferredFold(
+                      TrackerEpicGroup.working => words.trackerWorkingFold(
+                        count,
+                      ),
+                      TrackerEpicGroup.pending => words.trackerPendingFold(
                         count,
                       ),
                       TrackerEpicGroup.closed => words.trackerClosedFold(count),
@@ -3340,6 +3347,14 @@ class _TrackerRowsState extends State<TrackerRows>
   }) {
     final theme = Theme.of(context);
     final says = trackerEpicPillText(words, epic);
+    // The block's heading said it already, as of a task ([_taskBody]).
+    final said =
+        !trackerEpicWaits(epic) &&
+        switch (trackerEpicState(epic)) {
+          TrackerEpicState.open => widget.view.says == TrackerStatus.open,
+          TrackerEpicState.working => widget.view.says == TrackerStatus.working,
+          TrackerEpicState.closed => false,
+        };
     // A closed epic says no stage, as a closed task.
     final stage = epic.closed != null
         ? null
@@ -3357,21 +3372,24 @@ class _TrackerRowsState extends State<TrackerRows>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Builder(
-          builder: (context) => TrackerFirstLineBeside(
-            text: epic.title,
-            style: title,
-            besideWidth: trackerPillWidth(context, says),
-            beside: TrackerPill.epic(
-              theme,
-              words,
-              epic,
-              onPlate: true,
-              tint: tint,
-              key: ValueKey('tracker-epic-pill-${epic.number}'),
+        if (said)
+          TrackerLeadTitle(text: epic.title, style: title)
+        else
+          Builder(
+            builder: (context) => TrackerFirstLineBeside(
+              text: epic.title,
+              style: title,
+              besideWidth: trackerPillWidth(context, says),
+              beside: TrackerPill.epic(
+                theme,
+                words,
+                epic,
+                onPlate: true,
+                tint: tint,
+                key: ValueKey('tracker-epic-pill-${epic.number}'),
+              ),
             ),
           ),
-        ),
         ?lead,
         // Its own open offers wait for the owner, as a task's do: the epic
         // does not close until each is decided (task 167).
@@ -3653,6 +3671,7 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerList list,
     TrackerItem item, {
     required Color tint,
+    required TrackerStatus? said,
     bool inEpic = false,
   }) {
     _drawn.add(item.folder);
@@ -3680,7 +3699,14 @@ class _TrackerRowsState extends State<TrackerRows>
               type: item.type,
               workflow: _book.list(_project)?.workflow,
               tint: tint,
-              child: _taskBody(context, words, item, title, tint: tint),
+              child: _taskBody(
+                context,
+                words,
+                item,
+                title,
+                tint: tint,
+                said: said,
+              ),
             ),
           ),
         ),
@@ -3720,12 +3746,19 @@ class _TrackerRowsState extends State<TrackerRows>
   /// then «on its own» for one outside an epic in auto mode ([_autoMark]),
   /// and what is wrong with its folder. A closed task is not struck out: its
   /// number, title and pill are dimmed (owner, 2026-11-30).
+  ///
+  /// With the status [said] by the heading over it, the block's or its
+  /// group's, it has no pill: «если задача находится в отложенных, то нет
+  /// смысла ставить ей плашку "Отложена". тоже самое с бэклогом, и в работе»
+  /// (the owner, task 525). An open task that may go on ([trackerMayGoOn])
+  /// says more than its status, and keeps it.
   Widget _taskBody(
     BuildContext context,
     AppLocalizations words,
     TrackerItem item,
     TextStyle? title, {
     required Color tint,
+    required TrackerStatus? said,
   }) {
     final theme = Theme.of(context);
     final status = item.shownStatus;
@@ -3754,7 +3787,7 @@ class _TrackerRowsState extends State<TrackerRows>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (status == null)
+        if (status == null || status == said && !trackerMayGoOn(item))
           TrackerLeadTitle(text: item.title, style: title)
         else
           Builder(
@@ -4256,12 +4289,13 @@ class _TrackerRowsState extends State<TrackerRows>
   /// and its title with its pill dimmed, as a closed task's row, and its
   /// releases and its tags. It hands no card: lit under the pointer, a press opens its tab,
   /// where it is put back in the plan or deleted from the archive.
-  /// [inEpic] as a task's ([_task]).
+  /// [inEpic] and [said] as a task's ([_task]).
   Widget _archivedTask(
     BuildContext context,
     AppLocalizations words,
     TrackerArchiveRow row, {
     required Color tint,
+    required TrackerStatus? said,
     bool inEpic = false,
   }) {
     final theme = Theme.of(context);
@@ -4288,7 +4322,7 @@ class _TrackerRowsState extends State<TrackerRows>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (status == null)
+              if (status == null || status == said)
                 TrackerLeadTitle(text: row.title, style: title)
               else
                 Builder(

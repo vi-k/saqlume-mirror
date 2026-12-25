@@ -149,6 +149,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case loadPlaceLocked = "load_place_locked"
     case loadPlaceMissed = "load_place_missed"
     case setLoadHold = "set_load_hold"
+    case setLoadOrder = "set_load_order"
     case stopLoadRun = "stop_load_run"
     case pauseLoadRun = "pause_load_run"
     case routinePauseRun = "routine_pause_run"
@@ -979,6 +980,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     case loadPlaceMissed(token: String)
     /// The owner holds the queue (no new places) or lets it go.
     case setLoadHold(held: Bool)
+    /// The owner puts the waiting runs in the order of these tokens (task
+    /// 526).
+    case setLoadOrder(tokens: [String])
     /// The owner stops the run holding the place of `token`.
     case stopLoadRun(token: String)
     /// The owner pauses the run of `token` or lets it go on (task 152).
@@ -1132,6 +1136,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .loadPlaceLocked: .loadPlaceLocked
         case .loadPlaceMissed: .loadPlaceMissed
         case .setLoadHold: .setLoadHold
+        case .setLoadOrder: .setLoadOrder
         case .stopLoadRun: .stopLoadRun
         case .pauseLoadRun: .pauseLoadRun
         case .routinePauseRun: .routinePauseRun

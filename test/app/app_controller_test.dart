@@ -6090,6 +6090,48 @@ void main() {
         await cutting;
       });
 
+      /// A pin pressed places the list anew before the helper does: a daemon
+      /// at work and a busy orphan stay in their groups under the busy rows,
+      /// where the helper has them (task 524).
+      test('a pin pressed keeps the daemons and the orphans below', () async {
+        final controller = await connected();
+        const at = '2026-12-26T00:00:00Z';
+        Map<String, Object?> row(
+          String program,
+          int pid,
+          double cores, {
+          bool orphaned = false,
+          String? buildDaemon,
+        }) => topConsumerJson(
+          programName: program,
+          cpuCores: cores,
+          pid: pid,
+          startedAt: at,
+          sessionId: orphaned ? 'session-a' : null,
+          orphaned: orphaned,
+          buildDaemon: buildDaemon,
+        );
+        helper.publish(
+          snapshotJson(
+            topConsumers: [
+              row('grep', 1, 0.3),
+              row('zsh', 2, 0.1),
+              row('java', 3, 6, orphaned: true, buildDaemon: 'gradle'),
+              row('flutter_tester', 4, 8, orphaned: true),
+            ],
+          ),
+        );
+        await pumpEventQueue();
+        helper.reply('set_process_pin', {});
+        helper.hold('set_process_pin');
+
+        final pinning = controller.setProcessPin('zsh', pinned: true);
+
+        expect(names(controller), ['zsh', 'grep', 'java', 'flutter_tester']);
+        helper.letGo('set_process_pin');
+        await pinning;
+      });
+
       test(
         'a longer list says so at the press and waits for its rows',
         () async {

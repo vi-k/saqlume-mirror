@@ -654,7 +654,10 @@ class TaskChangesBook extends ChangeNotifier {
       ChangesOfTask(:final project) => project,
       ChangesOfSession() => where.repository,
     };
-    final folder = file.document ? project : where.copy ?? project;
+    // With no copy at work the code is the main one's of its repository,
+    // which may not be the project's own.
+    final main = where.repository.isEmpty ? project : where.repository;
+    final folder = file.document ? project : where.copy ?? main;
     return ShownChange(
       file,
       base: old.text,

@@ -226,6 +226,156 @@ final class LoadBookTests: XCTestCase {
         XCTAssertEqual(book.entries[a]?.place, 2)
     }
 
+    // MARK: - The owner's order (task 526)
+
+    /// [names] in the queue of [book], each a second after the last, by name.
+    private func line(
+        _ names: [String], in book: inout LoadBook, from now: Date, tokens: Tokens, idle: Set<String> = []
+    ) -> [String: String] {
+        var found: [String: String] = [:]
+        for (index, name) in names.enumerated() {
+            var asked = ask(name)
+            asked.keeper = keeper(name)
+            if idle.contains(name) { asked.loadClass = .idle }
+            found[name] = book.arrive(
+                asked, connection: LoadConnection(UInt64(100 + index)),
+                now: now.addingTimeInterval(TimeInterval(index)), token: tokens.next)
+        }
+        return found
+    }
+
+    private func keeper(_ name: String) -> ProcessIdentity {
+        ProcessIdentity(pid: Int32(name.unicodeScalars.first!.value), startTime: 7, uid: 501)
+    }
+
+    private func names(_ book: LoadBook) -> [String] { book.queue.map(\.ask.label) }
+
+    func testTheOwnerPutsTheWaitingInHisOrderAndTheFirstGetsThePlace() {
+        var (book, now) = readyBook()
+        let tokens = Tokens()
+        let t = line(["a", "b", "c"], in: &book, from: now, tokens: tokens)
+        XCTAssertTrue(book.order([t["c"]!, t["a"]!, t["b"]!]))
+        XCTAssertEqual(names(book), ["c", "a", "b"])
+        XCTAssertEqual(book.entries[t["c"]!]?.since, now.addingTimeInterval(2), "how long it waits is as it was")
+        XCTAssertFalse(book.order([t["c"]!, t["a"]!, t["b"]!]), "it stands so already")
+        XCTAssertEqual(book.settle(now: now.addingTimeInterval(9), freePlaces: [1]).map(\.token), [t["c"]!])
+    }
+
+    func testOnlyTheNamedChangeTurnsAndWhoeverComesLaterIsLast() {
+        var (book, now) = readyBook()
+        let tokens = Tokens()
+        let t = line(["a", "b", "c", "d"], in: &book, from: now, tokens: tokens)
+        XCTAssertTrue(book.order([t["d"]!, "nobody", t["b"]!, t["d"]!]))
+        XCTAssertEqual(names(book), ["a", "d", "c", "b"])
+        _ = book.arrive(ask("e"), connection: one, now: now.addingTimeInterval(5), token: tokens.next)
+        XCTAssertEqual(names(book), ["a", "d", "c", "b", "e"])
+    }
+
+    func testTheOwnersOrderKeepsTheClassesApart() {
+        var (book, now) = readyBook()
+        let t = line(["a", "b", "i", "j"], in: &book, from: now, tokens: Tokens(), idle: ["i", "j"])
+        XCTAssertTrue(book.order([t["j"]!, t["i"]!, t["b"]!, t["a"]!]))
+        XCTAssertEqual(names(book), ["b", "a", "j", "i"])
+    }
+
+    func testTheOwnersOrderKeepsThosePassedByBehind() {
+        var (book, now) = readyBook()
+        let tokens = Tokens()
+        let away = LoadRoutine(project: "/p", key: .of("models"), title: "K", run: "k-1", away: true)
+        var t = line(["i"], in: &book, from: now, tokens: tokens, idle: ["i"])
+        for (index, name) in ["p", "q"].enumerated() {
+            var asked = ask(name)
+            asked.loadClass = .idle
+            asked.routine = away
+            t[name] = book.arrive(
+                asked, connection: LoadConnection(UInt64(200 + index)), now: now.addingTimeInterval(1),
+                token: tokens.next)
+        }
+        book.setRun(RunKey(project: "/p", run: "k-1"), LoadRunWord(ownerHere: true))
+        XCTAssertEqual(book.admitted.map(\.ask.label), ["i"])
+        XCTAssertTrue(book.order([t["q"]!, t["p"]!, t["i"]!]))
+        XCTAssertEqual(names(book), ["i", "q", "p"])
+        book.setRun(RunKey(project: "/p", run: "k-1"), LoadRunWord())
+        XCTAssertEqual(names(book), ["i", "q", "p"], "let go, it did not jump ahead")
+    }
+
+    func testARunOnPauseOrWithAPlaceIsNotMovedAndKeepsItsTurn() {
+        var (book, now) = readyBook()
+        let tokens = Tokens()
+        var paused = ask("i")
+        paused.loadClass = .idle
+        paused.pauses = true
+        let i = book.arrive(paused, connection: one, now: now, token: tokens.next)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), [i])
+        XCTAssertTrue(book.locked(i, by: one, now: now))
+        let t = line(["j", "k"], in: &book, from: now, tokens: tokens, idle: ["j", "k"])
+        book.pause(i, true)
+        XCTAssertEqual(book.stand(now: now), [i])
+        XCTAssertFalse(book.order([t["k"]!, i]), "one waiter has nobody to change with")
+        XCTAssertTrue(book.order([t["k"]!, i, t["j"]!]))
+        XCTAssertTrue(book.parked(i, by: one))
+        book.pause(i, false)
+        XCTAssertEqual(names(book), ["i", "k", "j"])
+    }
+
+    func testARunThatMissedItsPlaceIsFirstWhateverTheOrder() {
+        var (book, now) = readyBook()
+        let t = line(["a", "b", "c"], in: &book, from: now, tokens: Tokens())
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), [t["a"]!])
+        XCTAssertTrue(book.order([t["c"]!, t["b"]!, t["a"]!]))
+        XCTAssertTrue(book.missed(t["a"]!, by: LoadConnection(100)))
+        XCTAssertEqual(names(book), ["a", "c", "b"])
+    }
+
+    func testTheOwnersOrderOutlivesTheHelper() {
+        var (book, now) = readyBook()
+        let t = line(["a", "b", "c"], in: &book, from: now, tokens: Tokens())
+        XCTAssertEqual(book.turns, [:], "nobody moved: nothing to remember")
+        XCTAssertTrue(book.order([t["c"]!, t["b"]!, t["a"]!]))
+        var next = LoadBook(turns: book.turns)
+        let tokens = Tokens()
+        // Each says the time it first asked at, before the book took it.
+        for (index, name) in ["a", "b", "c"].enumerated() {
+            var asked = ask(name)
+            asked.keeper = keeper(name)
+            _ = next.arrive(
+                asked, connection: LoadConnection(UInt64(index)), since: now.addingTimeInterval(-30), now: now,
+                token: tokens.next)
+        }
+        _ = next.arrive(ask("d"), connection: one, since: now.addingTimeInterval(2), now: now.addingTimeInterval(9), token: tokens.next)
+        XCTAssertEqual(names(next), ["c", "b", "a", "d"], "one of the last one's second is behind it")
+    }
+
+    func testARunBackOnPauseOrAtItsPlaceKeepsTheTurnItWasDealt() {
+        let now = start
+        var asked = ask("i")
+        asked.keeper = keeper("i")
+        let turn = LoadTurn(at: now.addingTimeInterval(-60), seq: 4)
+        var book = LoadBook(turns: [keeper("i"): turn])
+        let tokens = Tokens()
+        let parked = book.park(
+            token: Tokens.name(90), ask: asked, connection: one, by: .owner, since: now, stoodAt: now, now: now,
+            token: tokens.next)
+        XCTAssertEqual(book.entries[parked]?.turn, turn)
+        book = LoadBook(turns: [keeper("i"): turn])
+        let back = book.reclaim(
+            place: 1, token: Tokens.name(91), ask: asked, connection: one, since: now, now: now, token: tokens.next)
+        XCTAssertEqual(book.entries[back]?.turn, turn)
+        XCTAssertEqual(book.entries[back]?.seq, 5, "numbers go on past those remembered")
+    }
+
+    func testTheTurnsOfDeadProcessesAreForgotten() {
+        var (book, now) = readyBook()
+        let t = line(["a", "b", "c"], in: &book, from: now, tokens: Tokens())
+        XCTAssertFalse(book.forgetTurns(butOf: []))
+        XCTAssertTrue(book.order([t["b"]!, t["a"]!]))
+        XCTAssertFalse(book.forgetTurns(butOf: []), "a request here has a process, whatever an older table says")
+        _ = book.leave(LoadConnection(100))
+        _ = book.leave(LoadConnection(101))
+        XCTAssertTrue(book.forgetTurns(butOf: [keeper("a")]))
+        XCTAssertEqual(Set(book.turns.keys), [keeper("a"), keeper("c")])
+    }
+
     // MARK: - Leave
 
     func testLeaveTakesEverythingOfTheConnectionAndNothingElse() {

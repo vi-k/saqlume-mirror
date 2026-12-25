@@ -389,6 +389,110 @@ final class LoadDeskTests: XCTestCase {
         XCTAssertFalse(held)
     }
 
+    private func keeper(_ pid: Int32) -> ProcessIdentity { ProcessIdentity(pid: pid, startTime: 7, uid: 501) }
+
+    /// The wrapper of [pid], asking for the first time or back with its [since].
+    private func back(_ label: String, _ pid: Int32, since: Date? = nil) -> LoadTake {
+        var asked = ask(label)
+        asked.keeper = keeper(pid)
+        return LoadTake(ask: asked, since: since)
+    }
+
+    /// Requests a, b and c waiting behind two runs outside the desk; the
+    /// streams of the three.
+    private func threeWait(_ desk: LoadDesk) async -> [AsyncStream<LoadEvent>] {
+        var streams: [AsyncStream<LoadEvent>] = []
+        for (index, name) in ["a", "b", "c"].enumerated() {
+            streams.append(await desk.take(
+                back(name, Int32(10 + index)), connection: LoadConnection(UInt64(1 + index))).events)
+            clock.advance(1)
+        }
+        return streams
+    }
+
+    private func takenFiles() -> HandPlaceFiles {
+        let files = HandPlaceFiles()
+        files.take(1, label: nil)
+        files.take(2, label: nil)
+        return files
+    }
+
+    func testTheOwnersOrderIsToldToEveryWaiterAndShown() async throws {
+        let files = takenFiles()
+        let desk = await readyDesk(files: files)
+        let streams = await threeWait(desk)
+        let names = (1...3).map(HandTokens.name)
+        let moved = try await desk.order([names[2], names[0], names[1]])
+        XCTAssertTrue(moved)
+        let again = try await desk.order([names[2], names[0], names[1]])
+        XCTAssertFalse(again)
+        let state = await desk.state()
+        XCTAssertEqual(state.waiting.map(\.label), ["c", "a", "b"])
+        XCTAssertEqual(state.waiting.map(\.position), [1, 2, 3])
+        XCTAssertEqual(state.waiting.map(\.passedBy), [nil, nil, nil])
+        XCTAssertTrue(state.reorders)
+        files.free(2)
+        await desk.poll()
+        let seen = await told(desk, three, streams[2])
+        guard seen.count == 2, case .queued(let line) = seen[0], case .granted(let given) = seen[1]
+        else { return XCTFail("\(seen)") }
+        XCTAssertEqual(line.position, 1)
+        XCTAssertEqual(line.ahead, [])
+        XCTAssertEqual(given.place, 2)
+    }
+
+    func testTheOwnersOrderAndTheHoldOutliveTheDeskTogether() async throws {
+        let before = await readyDesk(files: takenFiles())
+        _ = await threeWait(before)
+        try await before.order([HandTokens.name(3), HandTokens.name(2), HandTokens.name(1)])
+        try await before.setHeld(true)
+
+        let after = makeDesk(files: takenFiles())
+        for (index, name) in ["a", "b", "c"].enumerated() {
+            _ = await after.take(
+                back(name, Int32(10 + index), since: start), connection: LoadConnection(UInt64(1 + index)))
+        }
+        var state = await after.state()
+        XCTAssertTrue(state.held, "the order did not write the hold away")
+        XCTAssertEqual(state.waiting.map(\.label), ["c", "b", "a"])
+
+        // Those that ended leave the file; those here stay, whatever the
+        // table of the cycle says.
+        await after.leave(two)
+        await after.forgetTurns(butOf: [])
+        try await after.setHeld(false)
+        let third = makeDesk(files: takenFiles())
+        let turns = await third.book.turns
+        XCTAssertEqual(Set(turns.keys), [keeper(10), keeper(12)])
+        state = await third.state()
+        XCTAssertFalse(state.held)
+    }
+
+    func testAFileWithNoTurnsOrBrokenOnesStillHolds() async throws {
+        let state = folder.appendingPathComponent("helper")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        for text in [#"{"held":true}"#, #"{"held":true,"turns":[{"keeper":3}]}"#] {
+            try Data(text.utf8).write(to: state.appendingPathComponent(LoadDesk.stateFileName))
+            let desk = makeDesk(files: HandPlaceFiles())
+            let book = await desk.book
+            XCTAssertTrue(book.held, text)
+            XCTAssertEqual(book.turns, [:], text)
+        }
+    }
+
+    func testAnOrderThatWasNotWrittenStandsTillTheRestart() async throws {
+        let file = folder.appendingPathComponent("not-a-folder")
+        try Data().write(to: file)
+        let desk = makeDesk(files: takenFiles(), state: file)
+        _ = await threeWait(desk)
+        do {
+            try await desk.order([HandTokens.name(2), HandTokens.name(1)])
+            XCTFail("written into a file for a folder")
+        } catch {}
+        let state = await desk.state()
+        XCTAssertEqual(state.waiting.map(\.label), ["b", "a", "c"])
+    }
+
     func testStopTellsTheHolderTermThenKill() async {
         let desk = await readyDesk()
         let (_, events) = await desk.take(LoadTake(ask: ask("a")), connection: one)

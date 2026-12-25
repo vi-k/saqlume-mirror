@@ -417,6 +417,36 @@ final class LoadRunDaemonTests: XCTestCase {
         }
     }
 
+    /// The cycle itself reads which `java` is a build daemon and the list of
+    /// processes says it, when Gradle has let its daemon go (task 524): three
+    /// cycles, for a list composed anew from the remembered reading too.
+    func testTheListOfProcessesNamesADetachedBuildDaemon() async throws {
+        func java(_ pid: Int32, parent: Int32) -> ProcessSnapshot {
+            Self.process(pid: pid, parent: parent, ago: 10, path: Self.javaPath, basename: "java")
+        }
+        let fixture = try DaemonFixture(
+            clock: FixtureClock(Self.now),
+            settings: Settings(sleepMode: .off, monitoringEnabled: true, language: .en),
+            processes: [
+                [Self.agent, java(7_000, parent: 4_242), java(7_100, parent: 4_242)],
+                [Self.agent, java(7_000, parent: 1), java(7_100, parent: 1)],
+            ],
+            signalsRetireProcesses: false)
+        defer { fixture.remove() }
+        fixture.commandLines = [7_000: Self.gradleLine, 7_100: [Self.javaPath, "-jar", "tests.jar"]]
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        for _ in 0..<3 {
+            fixture.clock.advance(by: 5)
+            await running.daemon.runSamplingCycle()
+            let snapshot = await running.daemon.shared.snapshot()
+            let strays = try XCTUnwrap(snapshot).topConsumers.filter { $0.orphaned == true }
+            XCTAssertEqual(strays.map(\.pid), [7_000, 7_100])
+            XCTAssertEqual(strays.map(\.buildDaemon), ["gradle", nil])
+        }
+        await running.runtime.shutdown()
+    }
+
     // MARK: - Helpers
 
     private static let javaPath = "/opt/homebrew/opt/openjdk/bin/java"

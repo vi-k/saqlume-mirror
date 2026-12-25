@@ -227,11 +227,15 @@ struct TrackerWorkflow: Equatable, Sendable {
     /// nil without the heading. Only a project's own file is heeded
     /// (`TrackerWorkflowSource`).
     let sessions: TrackerSessionNaming?
+    /// The project's other repositories (`# Repositories`, task 469), nil
+    /// without the heading; heeded as [sessions] are.
+    let repositories: TrackerRepositories?
 
     init(
         version: Int?, firstThing: String, cycles: [TrackerCycleKind: TrackerCycle],
         releases: TrackerReleases, warnings: [TrackerWorkflowIssue], offered: [TrackerTypeKey]? = nil,
-        taskLook: TrackerTypeHeader? = nil, sessions: TrackerSessionNaming? = nil
+        taskLook: TrackerTypeHeader? = nil, sessions: TrackerSessionNaming? = nil,
+        repositories: TrackerRepositories? = nil
     ) {
         self.version = version
         self.firstThing = firstThing
@@ -241,6 +245,7 @@ struct TrackerWorkflow: Equatable, Sendable {
         self.offered = offered
         self.taskLook = taskLook
         self.sessions = sessions
+        self.repositories = repositories
     }
 
     static let maximumBytes = 65_536
@@ -293,7 +298,7 @@ extension TrackerWorkflow {
         TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases,
             warnings: TrackerWorkflowIssue.byLine(warnings + more), offered: offered, taskLook: taskLook,
-            sessions: sessions)
+            sessions: sessions, repositories: repositories)
     }
 }
 
@@ -1312,6 +1317,7 @@ private struct Parser {
         var offered: [TrackerTypeKey]?
         var taskLook: TrackerTypeHeader?
         var sessions: TrackerSessionNaming?
+        var repositories: TrackerRepositories?
         var draft: Draft?
         var skipping = false
 
@@ -1355,6 +1361,15 @@ private struct Parser {
                         sessions = TrackerSessionNaming.read(heading, warn: { warn($0, $1) })
                     } else {
                         warn(heading.line, TrackerSessionNaming.describedTwice)
+                    }
+                    continue
+                }
+                if TrackerRepositories.isHeading(heading) {
+                    skipping = true
+                    if repositories == nil {
+                        repositories = TrackerRepositories.read(heading, warn: { warn($0, $1) })
+                    } else {
+                        warn(heading.line, TrackerRepositories.describedTwice)
                     }
                     continue
                 }
@@ -1446,6 +1461,7 @@ private struct Parser {
             TrackerWorkflow(
                 version: version, firstThing: firstThing, cycles: cycles,
                 releases: cycles[.release] == nil ? .none : (releases ?? .accumulate),
-                warnings: warnings, offered: offered, taskLook: taskLook, sessions: sessions))
+                warnings: warnings, offered: offered, taskLook: taskLook, sessions: sessions,
+                repositories: repositories))
     }
 }

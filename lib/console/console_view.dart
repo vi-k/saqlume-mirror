@@ -439,7 +439,13 @@ final class _ConsoleViewState extends State<ConsoleView> {
     }
     _offeredFor = id;
     if (id != null) {
-      chosenWays.offerPrompt(id, _bind, busy: _bindBusy, asks: _bindAsks);
+      chosenWays.offerPrompt(
+        id,
+        _bind,
+        busy: _bindBusy,
+        asks: _bindAsks,
+        untyped: _bindUntyped,
+      );
     }
   }
 
@@ -456,6 +462,13 @@ final class _ConsoleViewState extends State<ConsoleView> {
   bool Function() _bindBusy() {
     final console = widget.console;
     return () => console.typingWaits;
+  }
+
+  /// Whether the console shown as it is asked has not typed a prompt given
+  /// it yet, one it keeps for a question too ([ChosenWays.bindUntyped]).
+  bool Function() _bindUntyped() {
+    final console = widget.console;
+    return () => console.typingWaits || console.holdsForQuestion;
   }
 
   /// Whether the console shown as it is asked has a question where its

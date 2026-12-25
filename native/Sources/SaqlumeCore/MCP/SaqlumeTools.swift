@@ -939,7 +939,8 @@ enum SaqlumeTools {
             + "carries their answer. Each carries recommend and reason when they were named, and a finding "
             + "verdict, what its judge found, when it has one. working_copy is where Saqlume takes the work "
             + "of the task to be, to show the owner its changes: when you do it in another copy, name that one "
-            + "in folder, here or later, as soon as it is made. offer_rename, when there, is a name for this "
+            + "in folder, here or later, as soon as it is made; copy_note, when there, says that it is not the "
+            + "one you stand in. offer_rename, when there, is a name for this "
             + "session to offer the owner: do as it says.",
         properties: [
             "task": taskNumber, "epic": epicNumber, "slug": slugField, "routine": routineKeyField,
@@ -1097,7 +1098,9 @@ enum SaqlumeTools {
         "maxLength": .number(4_096),
         "description": .string(
             "The absolute path of the root of the working copy (git worktree) you do the task's work in, when it "
-                + "is not the folder your session stands in. Once is enough (tracker_copy_unnamed asks for it)."),
+                + "is not the folder your session stands in, or not the working_copy an answer named. It may be of "
+                + "another repository the project lists; one task is done in one (tracker_other_repository). Once is "
+                + "enough (tracker_copy_unnamed asks for it)."),
     ])
 
     private static let setStageTool = tool(
@@ -2162,7 +2165,9 @@ enum SaqlumeTools {
                         + "click sends it to you as it is, a Command-click puts it into your prompt "
                         + "for the owner to finish, followed by a new line, so several gathered come "
                         + "to you as one message, a line each: write each so it still reads right beside "
-                        + "the others. A command the owner is to run themselves goes as a suggestion "
+                        + "the others. A command (/… or !…) is gathered with nothing: the window takes no "
+                        + "press on one while the owner's prompt holds anything, nor on the others while it "
+                        + "holds one. A command the owner is to run themselves goes as a suggestion "
                         + "of its own, \"! <command>\": a click runs it in this console as if they "
                         + "typed it. Say in your answer what it does. Write it on one line of at "
                         + "most \(SessionSummary.longestLine) characters with absolute paths and no "

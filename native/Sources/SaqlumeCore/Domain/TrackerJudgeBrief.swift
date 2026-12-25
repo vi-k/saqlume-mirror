@@ -26,6 +26,9 @@ enum TrackerJudgeBrief {
         /// The reviewer's brief names a commit; false in a project without
         /// a history of versions, where both look at the folder in place.
         var hasHistory = true
+        /// As `TrackerBrief.Facts.trackerFolder`: the project's bar lies
+        /// there more often than in the clone.
+        var trackerFolder: String?
     }
 
     /// The files of the package besides `TrackerBriefPackage`'s own.
@@ -136,6 +139,7 @@ enum TrackerJudgeBrief {
                         ? "- The repository, the branch and the commit are named there, in “What to review”. Your working folder is a clone at that commit, your own and not the reviewer's: check `git rev-parse HEAD` and read the code yourself. Make no other clone, and change nothing in the repository's folder."
                         : "- A project without a history of versions: look at its folder in place, it is named there, in “What to review”, and read the code yourself. Change nothing in it.",
                 ]
+            if let folder = facts.trackerFolder { lines.append(TrackerBrief.otherRepository(folder, ru: ru)) }
             if facts.stage == "design" {
                 lines.append(
                     ru
@@ -176,9 +180,12 @@ enum TrackerJudgeBrief {
             let proof =
                 facts.stage == "design"
                 ? (ru ? "по решению и коду" : "by the design and the code") : (ru ? "по коду" : "by the code")
+            let there = facts.trackerFolder.map {
+                ru ? ", а нет её там — в правилах папки `\($0)`" : " and, with none there, in the rules of the folder `\($0)`"
+            }
             let rules =
                 facts.hasHistory
-                ? (ru ? "в правилах проекта в клоне" : "in the project's rules in the clone")
+                ? (ru ? "в правилах проекта в клоне" : "in the project's rules in the clone") + (there ?? "")
                 : (ru ? "в правилах проекта в его папке" : "in the project's rules in its folder")
             return ru
                 ? """

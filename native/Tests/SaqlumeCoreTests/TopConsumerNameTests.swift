@@ -430,6 +430,71 @@ final class TopConsumerNameTests: XCTestCase {
         XCTAssertEqual(rows.allSatisfy { $0.orphaned == true }, true)
     }
 
+    // MARK: - Build daemons
+
+    /// A Gradle daemon lets go of the session that started it and works for the
+    /// next builds, of other sessions too: it says which daemon it is, and
+    /// stands above the orphans, idle or not. The owner's word of 2026-12-26,
+    /// «но 9280 отмечен сиротой» (task 524).
+    func testABuildDaemonSaysSoAndStandsAboveTheOrphans() {
+        let busy = process(pid: 400, basename: "grep", path: "/usr/bin/grep", cpu: 0.1)
+        let gradle = process(pid: 9280, basename: "java", path: "/jdk/bin/java", cpu: 0)
+        let kotlin = process(pid: 9300, basename: "java", path: "/jdk/bin/java", cpu: 0)
+        let orphan = process(pid: 32236, basename: "flutter_tester", path: "/bin/flutter_tester", cpu: 0.9)
+        var membership = DescendantMembership()
+        membership.remember(
+            sessionID: "session-a", label: "hb#77",
+            descendants: [gradle.identity, kotlin.identity, orphan.identity])
+
+        let rows = LiveHelperDaemon.topConsumers(
+            processes: [orphan, kotlin, gradle, busy],
+            measuredSystemProcesses: [],
+            systemProcesses: [],
+            processorCount: 10,
+            home: "/Users/owner",
+            invocations: RecordingArgumentReader(invocations: [:]),
+            membership: membership,
+            buildDaemons: [gradle.identity: .gradle, kotlin.identity: .kotlin]
+        ).rows
+
+        XCTAssertEqual(rows.first?.pid, 400)
+        XCTAssertEqual(Set(rows.dropFirst().prefix(2).map(\.pid)), [9280, 9300])
+        XCTAssertEqual(rows.last?.pid, 32236, "the busy orphan is under the idle daemons")
+        XCTAssertEqual(rows.first { $0.pid == 9280 }?.buildDaemon, "gradle")
+        XCTAssertEqual(rows.first { $0.pid == 9300 }?.buildDaemon, "kotlin")
+        XCTAssertNil(rows.first?.buildDaemon)
+        XCTAssertNil(rows.last?.buildDaemon)
+        XCTAssertEqual(
+            rows.first { $0.pid == 9280 }?.programName, "java", "a pin and an incident go by the program")
+    }
+
+    /// One `java` of a session is not another: its orphaned test JVM, its
+    /// Gradle daemon and its Kotlin one are three rows.
+    func testTheDaemonsOfASessionAreRowsApartFromItsOtherJava() {
+        let gradle = process(pid: 9280, basename: "java", path: "/jdk/bin/java", cpu: 0)
+        let kotlin = process(pid: 9300, basename: "java", path: "/jdk/bin/java", cpu: 0)
+        let tests = process(pid: 9400, basename: "java", path: "/jdk/bin/java", cpu: 0)
+        var membership = DescendantMembership()
+        membership.remember(
+            sessionID: "session-a", label: "hb#77",
+            descendants: [gradle.identity, kotlin.identity, tests.identity])
+
+        let composition = LiveHelperDaemon.consumerComposition(
+            processes: [tests, kotlin, gradle],
+            measuredSystemProcesses: [],
+            systemProcesses: [],
+            processorCount: 10,
+            home: "/Users/owner",
+            count: 5,
+            invocations: RecordingArgumentReader(invocations: [:]),
+            membership: membership,
+            buildDaemons: [gradle.identity: .gradle, kotlin.identity: .kotlin]
+        )
+
+        XCTAssertEqual(composition.orphanRows.count, 3)
+        XCTAssertEqual(composition.orphanRows.last?.map(\.pid), [9400])
+    }
+
     // MARK: - Rows of one program in one session
 
     /// The processes of one program in one session are one row, `node ×3`, and

@@ -136,9 +136,9 @@ enum LoadPausing: Equatable, Sendable {
 /// The one place where heavy runs of this Mac are given places, in order.
 ///
 /// The rules live in `LoadBook`; the desk owns a book beside the place files,
-/// a stream of events for every connection and the owner's hold flag on
-/// disk. Every call changes the book synchronously and settles it at once,
-/// so two requests at once meet one after the other. The places are the file
+/// a stream of events for every connection and the owner's hold flag and
+/// order on disk. Every call changes the book synchronously and settles it at
+/// once, so two requests at once meet one after the other. The places are the file
 /// queue's files, locked by the runs themselves: before every settle the
 /// desk looks at the files it does not count (`LoadPlaceFiles.probe`), and
 /// while anyone waits it looks again once a second, since a run outside the
@@ -185,10 +185,10 @@ actor LoadDesk {
     /// (`treesStopped`): a wrapper among them may come back later.
     private var stopped: Set<ProcessIdentity> = []
 
-    /// `stateDirectory` holds `load-desk.json`, the owner's hold flag, read
-    /// here and written at every change of it. The machine (`ncpu`,
-    /// `memsize`) is read from the system by default: the share is this
-    /// Mac's, not a constant.
+    /// `stateDirectory` holds `load-desk.json`, the owner's hold flag and the
+    /// order given to the waiting, read here and written at every change of
+    /// them. The machine (`ncpu`, `memsize`) is read from the system by
+    /// default: the share is this Mac's, not a constant.
     init(
         files: any LoadPlaceFiles = DirectoryLoadPlaceFiles(),
         stateDirectory: URL,
@@ -205,7 +205,12 @@ actor LoadDesk {
         self.sleeper = sleeper
         self.makeToken = makeToken
         self.share = LoadShare.of(ncpu: ncpu, memsize: memsize, places: places)
-        self.book = LoadBook(places: places, held: Self.readHeld(from: stateFile))
+        let stored = Self.readState(from: stateFile)
+        self.book = LoadBook(
+            places: places, held: stored?.held ?? false,
+            turns: Dictionary(
+                (stored?.turns ?? []).map { ($0.keeper, LoadTurn(at: $0.at, seq: $0.seq)) },
+                uniquingKeysWith: { first, _ in first }))
     }
 
     deinit {
@@ -354,8 +359,28 @@ actor LoadDesk {
         let changed = held ? book.hold() : book.release()
         refresh(now: clock())
         published(from: before)
-        if changed { try Self.writeHeld(held, to: stateFile) }
+        if changed { try writeState() }
         return changed
+    }
+
+    /// The owner puts the waiting in the order of [tokens] (`LoadBook.order`,
+    /// task 526). Whether anything moved; every waiter whose line reads
+    /// otherwise is told, and a write that failed is thrown after, the order
+    /// lasting until the helper restarts.
+    @discardableResult
+    func order(_ tokens: [String]) throws -> Bool {
+        let before = state()
+        guard book.order(tokens) else { return false }
+        refresh(now: clock())
+        published(from: before)
+        try writeState()
+        return true
+    }
+
+    /// A sampling cycle read the processes: the turns of those that ended are
+    /// kept no more. A file not written now is written with the next change.
+    func forgetTurns(butOf running: Set<ProcessIdentity>) {
+        if book.forgetTurns(butOf: running) { try? writeState() }
     }
 
     /// The owner stops the run of `token`: its connection is told first
@@ -606,14 +631,15 @@ actor LoadDesk {
                 cwd: entry.ask.cwd, label: entry.ask.label, command: entry.ask.command,
                 since: entry.since, sessionName: entry.ask.sessionName,
                 class: entry.ask.loadClass == .default ? nil : entry.ask.loadClass,
-                routine: entry.ask.routine)
+                routine: entry.ask.routine, passedBy: admitted.contains(entry.token) ? nil : true)
         }
         let counted = book.counted
         return LoadDeskState(
             held: book.held, places: book.places, share: share, files: lastProbe.available,
             holders: holders, waiting: waiting,
             outside: lastProbe.taken.filter { !counted.contains($0.place) },
-            standing: standing.sorted { ($0.stoodAt, $0.token) < ($1.stoodAt, $1.token) })
+            standing: standing.sorted { ($0.stoodAt, $0.token) < ($1.stoodAt, $1.token) },
+            reorders: true)
     }
 
     /// The root of the process tree of every run the desk counts, holders
@@ -750,21 +776,41 @@ actor LoadDesk {
         book.entries.values.contains { $0.yieldingSince != nil && !$0.yieldKilled }
     }
 
+    /// The file: the hold, and the turns the owner dealt with the process of
+    /// the run each is of. A file of a helper before task 526 has none, and
+    /// turns that do not read are none: the hold is read all the same.
     private struct StoredState: Codable {
+        struct Turn: Codable {
+            let keeper: ProcessIdentity
+            let at: Date
+            let seq: Int
+        }
+
         let held: Bool
+        let turns: [Turn]
+
+        init(held: Bool, turns: [Turn]) {
+            self.held = held
+            self.turns = turns
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            held = try container.decode(Bool.self, forKey: .held)
+            turns = (try? container.decode([Turn].self, forKey: .turns)) ?? []
+        }
     }
 
-    /// The flag in `file`; false when there is none or it does not read.
-    private static func readHeld(from file: URL) -> Bool {
-        guard let data = try? Data(contentsOf: file),
-              let stored = try? JSONDecoder().decode(StoredState.self, from: data)
-        else { return false }
-        return stored.held
+    /// What `file` holds; nil when there is none or it does not read.
+    private static func readState(from file: URL) -> StoredState? {
+        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(StoredState.self, from: $0) }
     }
 
-    private static func writeHeld(_ held: Bool, to file: URL) throws {
+    private func writeState() throws {
         try FileManager.default.createDirectory(
-            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(StoredState(held: held)).write(to: file, options: .atomic)
+            at: stateFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let turns = book.turns.map { StoredState.Turn(keeper: $0.key, at: $0.value.at, seq: $0.value.seq) }
+            .sorted { $0.seq < $1.seq }
+        try JSONEncoder().encode(StoredState(held: book.held, turns: turns)).write(to: stateFile, options: .atomic)
     }
 }

@@ -1921,6 +1921,10 @@ extension LiveHelperDaemon {
                 number: number, packet: packet, returning: returning,
                 starts: await changeStarts(of: number, project: deskProject), workflow: workflow, to: to)
         }
+        // Its new work starts from the main branch of its own repository.
+        if case let .reopen(number, _) = change {
+            change = .reopen(number: number, tip: await mainTip(number, named: nil, project: deskProject))
+        }
         var madeElsewhere: (task: Int, project: String)?
         if case let .decideOffer(number, offer, .task, nil, nil, _) = change {
             let found = try await desk.openOffer(number: number, offer: offer)
@@ -2826,7 +2830,7 @@ extension LiveHelperDaemon {
             let .editEntry(number, _, _, _, _, _, _, _, _),
             let .setStatus(number, _, _, _), let .setMode(number, _, _), let .setWaits(number, _),
             let .decideOffer(number, _, _, _, _, _), let .answerQuestion(number, _, _, _),
-            let .deleteEntry(number, _, _, _), let .remove(number, _, _), let .reopen(number),
+            let .deleteEntry(number, _, _, _), let .remove(number, _, _), let .reopen(number, _),
             let .lineComments(number, _, _, _, _, _):
             number
         case let .letGo(epic):
@@ -3098,7 +3102,7 @@ extension LiveHelperDaemon {
                     : "epic \(number) \"\(item.title)\"; its tasks stay, out of the epic: "
                         + "stop working on the epic."
             return (holder.holder, "Saqlume: the owner deleted " + what, holder.process)
-        case let .reopen(number):
+        case let .reopen(number, _):
             // Back from the archive with no holder of its own: a task is its
             // open epic's lead's to hear of.
             guard let item = after.item(number), let holder = recipient(number, in: after)

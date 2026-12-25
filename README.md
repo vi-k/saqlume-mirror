@@ -695,6 +695,29 @@ number while all are empty. Of several values separated by commas the first is
 taken. Either tag may stand alone. An epic goes by its number. The names change
 for new sessions alone; the window still calls the project by its folder.
 
+**Other repositories of a project.** A project may be done in several
+repositories: the tracker lies in the app, and some of its tasks change the
+server. List the others in the project's `.tracker/workflow.md`, a line each,
+with the branch the work comes to there:
+
+```markdown
+# Repositories
+
+- ../shop-api {main: develop}
+- ~/dev/shop-admin {main: main}
+```
+
+A path goes from the project's folder, from `~/` or is whole, ten lines at the
+most. A task is done in one repository. As the work begins its session names
+the working copy, the main one or a worktree: in such a project saqlume does
+not guess it, and while it is not named the task's **Changes** says so. From
+then on the review, the commits it compares with and **Changes** are of that
+copy's repository. The reviewer and the judge are told where the tracker lies,
+so they find a bar that lies beside it. Once there is work in the copy, the
+task cannot go to another repository. Only a list in the project's own file
+counts, not one in your workflow file. **Project workflow…** says what is wrong
+with the list, with the number of the line.
+
 The list of a project's types is the `types` tag on the task heading of its
 `workflow.md`, as in `# Task {types: post feature}`. Its order is the order of
 the type menu, the filter and the press on the sign, and its first type is a
@@ -1312,17 +1335,22 @@ for you to finish. In the Conversation they stand under the agent's answer: a
 click sends one at once, after what you have written in the Conversation's
 prompt, and a Command-click puts it into that prompt. A draft the session left
 for you to finish (marked ✎ in the Conversation) a click only puts in. A
-session may suggest a command for you to run, written `! command`: a click runs
-it in the agent's console as if you had typed it there, and one that cannot be
-undone the session leaves as a draft. The earlier ones go grey there and take
-only a Command-click, and one you chose goes grey in both places. When a turn
-ended on an error and the agent left no suggestions after it, the window offers
-its own, **★ continue** and **try again**, under the error in the Conversation
-and on the **Terminal** strip, and they work the same way. A turn Claude Code
-cut itself, on a refused permission or for a reason of its own, leaves the same
-red entry where it broke off, which says why in the window's language. An
-address or a path in a suggestion opens nothing: the click is the suggestion's.
-A session that keeps working is reminded to update its step.
+command (`/…` or `!…`) goes to the agent alone: while one is in the
+Conversation's prompt or on its way, the other suggestions there take no click,
+and while the prompt holds anything else, the commands take none. A session may
+suggest a command for you to run, written `! command`: a click runs it in the
+agent's console as if you had typed it there, and one that cannot be undone the
+session leaves as a draft. The earlier ones go grey there and take only a
+Command-click, and one you chose goes grey in both places; wipe it from the
+Conversation's prompt unsent and its colour comes back. The ones that take no
+click now are fainter still. When a turn ended on an error and the agent left
+no suggestions after it, the window offers its own, **★ continue** and **try
+again**, under the error in the Conversation and on the **Terminal** strip, and
+they work the same way. A turn Claude Code cut itself, on a refused permission
+or for a reason of its own, leaves the same red entry where it broke off, which
+says why in the window's language. An address or a path in a suggestion opens
+nothing: the click is the suggestion's. A session that keeps working is
+reminded to update its step.
 
 To start a new Claude Code session, press **+** in the heading of the
 **Agents** block on the left, or ⌘N (**File → New Session…**), and pick a
@@ -2064,6 +2092,14 @@ Beside a run that holds a place, the block shows the cores its whole tree uses.
 A Gradle build often runs in a daemon left from the build before. While the
 daemon works for a command, its cores, and those of the Kotlin daemon it calls,
 count as the command's.
+
+**Changing the order.** Runs wait in the order they came. To let one go sooner
+or later, point at its row under "waiting" in the Runs block and press **Up in
+the queue** or **Down in the queue** on its card. The card stays where it is
+while the row moves, so you can press again without looking for the button. A
+run changes places only with runs of its own kind: an idle run never passes an
+ordinary one. The order survives a restart of saqlume, and whoever comes later
+stands behind it.
 
 **While you are away.** A heavy run that can wait, such as the full check of
 models at night, should neither take the Mac from under you nor keep your own

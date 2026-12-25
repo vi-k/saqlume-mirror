@@ -308,6 +308,11 @@ void main() {
     ]);
     final section = key('tracker-epic-8');
     expect(section, findsOneWidget);
+    for (final (group, row) in [('working', 11), ('pending', 13)]) {
+      expect(key('tracker-row-8/$row'), findsNothing, reason: '$group, folded');
+      await tester.tap(key('tracker-group-fold-$group-8'));
+      await tester.pumpAndSettle();
+    }
     for (final row in [
       'tracker-epic-head-8',
       'tracker-row-8/11',
@@ -331,8 +336,8 @@ void main() {
     );
     // Kept by In progress's own key: each block keeps its own folds of an
     // epic's groups (the requirements of task 245).
-    expect(window.layout.trackerClosedShown['$project@working'], {8});
-    expect(window.layout.trackerClosedShown[project], isNull);
+    expect(window.layout.trackerGroupsShown['$project@working'], {8});
+    expect(window.layout.trackerGroupsShown[project], isNull);
 
     expect(key('tracker-epic-9'), findsNothing, reason: 'the Backlog\'s');
     expect(key('tracker-row-9/17'), findsNothing);

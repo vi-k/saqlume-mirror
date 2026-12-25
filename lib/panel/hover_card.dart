@@ -1231,7 +1231,7 @@ class ConsumerHoverCard extends StatelessWidget {
           Text.rich(
             TextSpan(
               children: [
-                TextSpan(text: _lead.programName),
+                TextSpan(text: processNameOf(words, _lead)),
                 WidgetSpan(
                   alignment: PlaceholderAlignment.baseline,
                   baseline: TextBaseline.alphabetic,
@@ -1251,7 +1251,7 @@ class ConsumerHoverCard extends StatelessWidget {
             style: theme.textTheme.titleSmall,
           )
         else
-          Text(_lead.programName, style: theme.textTheme.titleSmall),
+          Text(processNameOf(words, _lead), style: theme.textTheme.titleSmall),
         // The path answers what the name cannot: which `node` this is. A row
         // without one is a process whose executable could not be resolved, and
         // an empty line would say that worse than no line at all. Right under
@@ -1281,11 +1281,14 @@ class ConsumerHoverCard extends StatelessWidget {
           style: theme.textTheme.bodySmall,
         ),
         // What the row's quiet word means, said whole: the word is all the row
-        // has room for, and the card is where the owner asks what it is.
-        if (_lead.orphaned) ...[
+        // has room for, and the card is where the owner asks what it is. A
+        // build daemon is waited for by the next build, whoever its parent is.
+        if (_lead.buildDaemon != null || _lead.orphaned) ...[
           const SizedBox(height: _factGap),
           Text(
-            keysAreLinux
+            _lead.buildDaemon != null
+                ? words.processBuildDaemonFact
+                : keysAreLinux
                 ? words.processOrphanedFactLinux
                 : words.processOrphanedFact,
             style: quiet,

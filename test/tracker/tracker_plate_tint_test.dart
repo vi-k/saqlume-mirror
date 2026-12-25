@@ -33,6 +33,7 @@ import 'package:saqlume/panel/hover_card.dart'
     show HoverCardButtons, SessionName, cardTheme;
 import 'package:saqlume/tracker/tracker_bar.dart' show TrackerModeToggle;
 import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
@@ -288,6 +289,23 @@ typedef _Env = ({
   String scratch,
 });
 
+/// A window that shows the tasks of the epic 207, its groups folded at first
+/// (task 525), so that their colours are looked at too.
+WindowController _unfolded() {
+  final window = WindowController(memory: ListMemory());
+  for (final shelf in [TrackerShelf.backlog, TrackerShelf.working]) {
+    for (final group in [TrackerEpicGroup.working, TrackerEpicGroup.pending]) {
+      window.setTrackerGroupFolded(
+        shelf.keyOf(_project),
+        group,
+        207,
+        folded: false,
+      );
+    }
+  }
+  return window;
+}
+
 Future<_Env> _setup(WidgetTester tester) async {
   const scratch = '/tmp/tracker-plate-tint';
   final helper = FakeHelper();
@@ -363,7 +381,7 @@ Future<_Env> _setup(WidgetTester tester) async {
   return (
     controller: controller,
     book: book,
-    window: WindowController(memory: ListMemory()),
+    window: _unfolded(),
     scratch: scratch,
   );
 }
@@ -1103,7 +1121,7 @@ void main() {
       final theme = _theme(b);
       final grey = defaultSectionPaint.colour(b);
       final pill = tester.widget<TrackerPill>(
-        find.byKey(const ValueKey('tracker-pill-270')),
+        find.byKey(const ValueKey('tracker-pill-271')),
       );
       expect(pill.colour, trackerQuietState(theme, grey), reason: b.name);
       expect(

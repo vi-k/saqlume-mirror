@@ -25,7 +25,8 @@ CONSTANTS A, B, C, a1, a2, a3, b1, b2, c1, d1, d2,
           TickWeight,   \* доля шага времени
           FailOdds      \* сбой записи — один шаг стола из стольких
 
-VARIABLES step, live
+VARIABLES step, live,
+          up            \* сколько минут helper работает, не больше GoneGrace
 
 TraceProcs   == {A, B, C}
 TraceDevices == {d1, d2}
@@ -37,6 +38,14 @@ TraceInit ==
     /\ Init
     /\ step = [act |-> "init"]
     /\ live = LiveSet
+    /\ up = GoneGrace
+
+\* Первые GoneGrace минут после перезапуска стол пропавших не считает
+\* (DeviceLeaseDesk.startedAt), а модель считает с первого шага: она
+\* позволяет больше, чем код. Трассу проигрывает и стол, поэтому цикл в эти
+\* минуты проходит, только когда считать некого: ждущих он ищет, а отсчётов
+\* не начинает. До первого перезапуска helper работает давно.
+CountsNobodyYet == up < GoneGrace => Noticed(Book, gone) = gone
 
 \* TLC в симуляции берёт следующее состояние поровну из всех, и у take
 \* с его параметрами их больше всего: время почти не шло бы. Поэтому
@@ -109,7 +118,7 @@ Acts ==
     \/ Rare(2) /\ \E d \in Pick(Devices), t \in Pick({"owner", "queue"}) :
               OwnerHandOver(d, t) /\ step' = [act |-> "hand over", k |-> 1, d |-> d, to |-> t]
     \/ \E k \in 1..3 : Timer /\ step' = [act |-> "timer", k |-> k]
-    \/ \E k \in 1..4 : Notice /\ step' = [act |-> "notice", k |-> k]
+    \/ \E k \in 1..4 : CountsNobodyYet /\ Notice /\ step' = [act |-> "notice", k |-> k]
     \/ \E k \in 1..TickWeight : Tick /\ step' = [act |-> "tick", k |-> k]
     \/ \E p \in Pick(Procs) : Die(p) /\ step' = [act |-> "die", k |-> 1, who |-> Cur(p)]
     \* Смерть между /clear и переносом: только так отсчёт пропавшего,
@@ -123,6 +132,10 @@ Acts ==
           /\ step' = [act |-> "rekey", k |-> k,
                       old |-> IdsOf[m[1]][m[2]], new |-> IdsOf[m[1]][m[2] + 1]]
     \/ Rare(3) /\ Restart /\ step' = [act |-> "restart", k |-> 1]
+    \* Перезапуск при очереди в SQLite: сама она бывает редко, и без этого
+    \* её почти никогда не поднимали бы.
+    \/ /\ \E d \in Devices : places[d] # << >>
+       /\ Restart /\ step' = [act |-> "restart", k |-> 2]
 
 \* Шаги стола, которые пишут в SQLite: вызовы, таймер, цикл, перенос
 \* и перезапуск.
@@ -136,9 +149,15 @@ Writing == {"take", "land", "drop", "owner take", "owner drop", "seize",
 WrittenOrRare ==
     step'.act \in Writing /\ (store' # lease' \/ places' # queue') => Rare(FailOdds)
 
-TraceNext == Acts /\ WrittenOrRare /\ live' = LiveSet'
+TraceNext ==
+    /\ Acts
+    /\ WrittenOrRare
+    /\ live' = LiveSet'
+    /\ up' = CASE step'.act = "restart" -> 0
+              [] step'.act = "tick" -> Min(up + 1, GoneGrace)
+              [] OTHER -> up
 
-TraceSpec == TraceInit /\ [][TraceNext]_<<vars, step, live>>
+TraceSpec == TraceInit /\ [][TraceNext]_<<vars, step, live, up>>
 
 \* live держится за IsLive: тест верит ему, а не пересказу живости.
 LiveIsLiveSet == live = LiveSet
