@@ -660,8 +660,11 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// to type it into its console: by an id of the helper's, set aside where
     /// the hook bridge does not see it, until `grantNoticeDone` or
     /// `grantNoticeReturn` names it, or two minutes pass and it goes back by
-    /// itself (task 468). Refused to any caller but the window.
-    case grantNoticeTake(device: String, holder: LeaseHolder, process: ProcessIdentity? = nil)
+    /// itself (task 468). With `again`, the session was unloaded since it had
+    /// the note: while the phone is still its to take, one gone from the box
+    /// is written anew (task 480). Refused to any caller but the window.
+    case grantNoticeTake(
+        device: String, holder: LeaseHolder, process: ProcessIdentity? = nil, again: Bool = false)
     /// The window typed the note [id]: it goes for good. Refused to any
     /// caller but the window.
     case grantNoticeDone(id: String)

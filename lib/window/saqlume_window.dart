@@ -2053,12 +2053,21 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       // the row's tracker tabs gone to their places first (task 342).
       if (widget.controller.holdsCodexWindow(terminal.shell.tty)) continue;
       final shell = terminal.shell;
-      final ended = shell.commandSince == null ? shell.lastCommand : null;
+      final last = shell.commandSince == null ? shell.lastCommand : null;
+      // The end of an attempt before this one, which has not begun yet.
+      final ended = last?.endedAt == terminal.failedResume?.endedAt
+          ? null
+          : last;
       final listed = showsCodexAgentList(shell.terminal);
       if (ended == null && !listed) continue;
-      if (!listed && ended?.status != 0) {
+      if (!listed && ended != null && ended.status != 0) {
+        final thread = terminal.resuming ?? terminal.resumed;
         terminal
+          ..failedResume = thread == null
+              ? null
+              : (thread: thread, endedAt: ended.endedAt)
           ..forCodex = false
+          ..resuming = null
           ..resumed = null
           ..threadSeen = null;
         continue;

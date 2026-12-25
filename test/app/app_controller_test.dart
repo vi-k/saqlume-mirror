@@ -809,10 +809,10 @@ void main() {
       lent: true,
     ));
     helper.reply('grant_notice_take', {'device': 'sim-1'});
-    expect(await asked('sim-1', vendor: 'codex', sessionId: 'thread-c'), (
-      note: null,
-      lent: false,
-    ));
+    expect(
+      await asked('sim-1', vendor: 'codex', sessionId: 'thread-c', again: true),
+      (note: null, lent: false),
+    );
     await controller.grantNoticeDone('n1');
     await controller.grantNoticeReturn('n2');
 
@@ -828,6 +828,8 @@ void main() {
       'grant_notice_done',
       'grant_notice_return',
     ]);
+    expect(sent[1].$2.containsKey('again'), isFalse);
+    expect(sent[2].$2['again'], isTrue);
     expect(sent.first.$2, {
       'device': 'sim-1',
       'vendor': 'claude',

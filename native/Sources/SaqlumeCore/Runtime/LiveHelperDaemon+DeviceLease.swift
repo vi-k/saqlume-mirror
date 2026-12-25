@@ -354,14 +354,20 @@ extension LiveHelperDaemon {
     /// became of it: the window asks again later. Neither when there is no
     /// note: the session's own call took it, or the phone is its claim no
     /// more.
+    ///
+    /// With [again] the session was unloaded since it had the note and may
+    /// have dropped the turn it began on it: a note gone is written anew,
+    /// unless the owner has asked for the phone (task 480).
     func grantNoticeTake(
-        _ device: String, of named: LeaseHolder, process given: ProcessIdentity? = nil, context: RequestContext
+        _ device: String, of named: LeaseHolder, process given: ProcessIdentity? = nil, again: Bool = false,
+        context: RequestContext
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
         let desk = try requireDeviceLeaseDesk()
         let (key, holder, process) = try await noticeAddressee(device, of: named, process: given, at: desk)
         var payload: [String: JSONValue] = ["device": .string(key)]
-        let lease = await desk.snapshot().leases.first { $0.device == key }
+        let (leases, _, handovers) = await desk.snapshot()
+        let lease = leases.first { $0.device == key }
         let registry = sessionRegistry
         let theirs = lease?.process.flatMap { held in
             process.map { held != $0 && registry.running(held) }
@@ -369,16 +375,26 @@ extension LiveHelperDaemon {
         if case let .session(vendor, sessionID) = holder, let box = grantNoticeBox,
            let lease, lease.claim, Self.same(lease.holder, holder), !theirs {
             let picks = { AgentNotices.isGrant($0, of: key) }
-            if let note = box.lendNewest(
-                vendor: vendor, sessionID: sessionID, process: process,
-                at: Self.nanoseconds(dependencies.clock()), by: trackerState.lender,
-                running: { registry.running($0) }, where: picks) {
-                payload["notice"] = .object(["id": .string(note.id), "text": .string(note.text)])
-            } else if box.isLent(
-                vendor: vendor, sessionID: sessionID, process: process, running: { registry.running($0) },
-                where: picks) {
-                payload["lent"] = .bool(true)
+            func lend() -> (id: String, text: String)? {
+                box.lendNewest(
+                    vendor: vendor, sessionID: sessionID, process: process,
+                    at: Self.nanoseconds(dependencies.clock()), by: trackerState.lender,
+                    running: { registry.running($0) }, where: picks)
             }
+            var note = lend()
+            if note == nil {
+                if box.isLent(
+                    vendor: vendor, sessionID: sessionID, process: process, running: { registry.running($0) },
+                    where: picks) {
+                    payload["lent"] = .bool(true)
+                } else if again, handovers[key] == nil {
+                    Self.tell(
+                        holder, Self.grantNotice(lease, in: resolvedLanguage()), in: box,
+                        process: process ?? lease.process)
+                    note = lend()
+                }
+            }
+            if let note { payload["notice"] = .object(["id": .string(note.id), "text": .string(note.text)]) }
         }
         return HelperRouteResponse(type: "grant_notice_take", payload: payload)
     }

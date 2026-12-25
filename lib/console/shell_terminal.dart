@@ -100,6 +100,11 @@ final class ShellTerminal {
   /// marked; gone once the helper shows the window on another.
   String? resumed;
 
+  /// The codex conversation whose `codex resume` ended here with an error,
+  /// and when: the next wake of it runs in this terminal, while nothing else
+  /// has (`ConsoleConductor.wakeTerminal`).
+  ({String thread, DateTime endedAt})? failedResume;
+
   /// The conversation the helper last named for the codex window in this
   /// terminal, while codex is in it ([forCodex]): it stands while the
   /// helper has lost the window's row for a while, as it reconnects, so the

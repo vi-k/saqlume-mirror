@@ -1144,7 +1144,8 @@ extension LiveHelperDaemon {
         // the registry till then, as a row's own move keeps it.
         let unloadedMoves = claudeRowConversations.moves(
             ofUnloaded: unloaded.map { .init(job: $0.job.id, conversation: $0.job.sessionID) }, now: host.capturedAt)
-        let ownKeys = OwnSessionRule.keys(in: shared.settings().ownSessions)
+        readOwnByOrigin()
+        let ownKeys = ownSessionKeys()
         sessionRegistry.settle(
             goingOn: Dictionary(unloadedMoves.map { ($0.from, $0.to) }, uniquingKeysWith: { first, _ in first }),
             // Asleep from now on, before the snapshot names their grey rows:

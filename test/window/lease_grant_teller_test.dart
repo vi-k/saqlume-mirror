@@ -46,6 +46,10 @@ final class _FakeBox {
   final done = <String>[];
   final back = <String>[];
 
+  /// The words the helper writes anew when asked for them again.
+  static const anew =
+      'Saqlume: the phone sim-1 you waited for is yours until 12:27.';
+
   /// Thrown in place of an answer.
   Object? refuses;
 
@@ -59,15 +63,16 @@ final class _FakeBox {
     required String vendor,
     required String sessionId,
     TrackerProcess? process,
+    bool again = false,
   }) async {
-    asked.add('$device $vendor $sessionId');
+    asked.add('$device $vendor $sessionId${again ? ' again' : ''}');
     processes.add(process?.pid);
     if (refuses case final error?) throw error;
     meanwhile();
     if (lent.values.any((each) => each.$1 == sessionId)) {
       return (note: null, lent: true);
     }
-    final text = notes.remove(sessionId);
+    final text = notes.remove(sessionId) ?? (again ? anew : null);
     if (text == null) return (note: null, lent: false);
     final id = 'n${++_serial}';
     lent[id] = (sessionId, text);
@@ -89,7 +94,7 @@ final class _FakeBox {
 /// The words that a phone waited for is the session's (tasks 45 and 468).
 void main() {
   final until = DateTime(2026, 12, 1, 12, 27);
-  const note = 'Saqlume: the phone sim-1 you waited for is yours until 12:27.';
+  const note = _FakeBox.anew;
 
   /// The snapshot's lease of `sim-1`, given from the queue to the row [id].
   Map<String, DeviceLease> given(
@@ -625,6 +630,40 @@ void main() {
         expect(roused, isEmpty);
       });
     });
+
+    for (final (how, read) in [
+      ('typed', () => box.done),
+      ('that it read itself', () => <String>[]),
+    ]) {
+      test('$how and unloaded before it took the phone: it is brought back '
+          'and told anew, once', () {
+        fakeAsync((async) {
+          if (how != 'typed') box.notes.clear();
+          snapshot(async);
+          expect(box.done, read());
+          final before = input.sent.length;
+          input.sent.clear();
+          box.asked.clear();
+
+          final console = inputs.remove('claude conv-b')!;
+          snapshot(async, given('grey-b'), [grey]);
+          expect(roused, ['claude conv-b 7a1b2c3d']);
+          inputs['claude conv-b'] = console;
+          async.elapse(teller.pause);
+          expect(box.asked, ['sim-1 claude conv-b again']);
+          expect(input.sent, [note]);
+
+          // The grey row stands a snapshot longer, then the new one.
+          async.elapse(teller.wakeAgain);
+          snapshot(async, given('grey-b'), [grey]);
+          snapshot(async);
+          snapshot(async);
+          expect(roused, hasLength(1));
+          expect(input.sent, [note]);
+          expect(before, how == 'typed' ? 1 : 0);
+        });
+      });
+    }
 
     test('stop waiting for it as the window goes', () {
       fakeAsync((async) {

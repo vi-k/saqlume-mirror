@@ -81,6 +81,11 @@ final class DeviceLeaseRouteTests: XCTestCase {
             ], .grantNoticeTake(
                 device: Self.phone, holder: .session(vendor: .claude, sessionID: Self.sessionA),
                 process: ProcessIdentity(pid: 77, startTime: 5, uid: getuid()))),
+            (.grantNoticeTake, [
+                "device": .string(Self.phone), "vendor": .string("claude"), "session_id": .string(Self.sessionA),
+                "again": .bool(true),
+            ], .grantNoticeTake(
+                device: Self.phone, holder: .session(vendor: .claude, sessionID: Self.sessionA), again: true)),
             (.grantNoticeDone, ["id": .string("claude-ab.notice-1")], .grantNoticeDone(id: "claude-ab.notice-1")),
             (.grantNoticeReturn, ["id": .string("claude-ab.notice-1")], .grantNoticeReturn(id: "claude-ab.notice-1")),
             // Task 480: the window ended the session for good.
@@ -185,6 +190,10 @@ final class DeviceLeaseRouteTests: XCTestCase {
             (.grantNoticeTake, [
                 "device": .string(Self.phone), "vendor": .string("claude"), "session_id": .string(Self.sessionA),
                 "extra": .bool(true),
+            ]),
+            (.grantNoticeTake, [
+                "device": .string(Self.phone), "vendor": .string("claude"), "session_id": .string(Self.sessionA),
+                "again": .number(1),
             ]),
             (.leaveDeviceQueues, ["vendor": .string("claude")]),
             (.leaveDeviceQueues, ["vendor": .string("owner"), "session_id": .string(Self.sessionA)]),

@@ -18,12 +18,14 @@ typedef GrantNotice = ({TrackerNote? note, bool lent});
 
 /// Borrows the helper's note that the phone [device] was given to the
 /// session [sessionId] of [vendor], running in [process] when known. See
-/// `AppController.grantNoticeTake`.
+/// `AppController.grantNoticeTake`. With [again], a note gone is written
+/// anew: the session was unloaded since it had it.
 typedef GrantNoticeTaker = Future<GrantNotice> Function(
   String device, {
   required String vendor,
   required String sessionId,
   TrackerProcess? process,
+  bool again,
 });
 
 /// Types into a session's console that a phone it queued for is its now.
@@ -42,7 +44,8 @@ typedef GrantNoticeTaker = Future<GrantNotice> Function(
 /// A session of Saqlume's unloaded since it queued stands in the line still
 /// and is given the phone too: it is brought back unseen ([rouse]), tried
 /// again every [wakeAgain] while the phone is its, and told once its prompt
-/// takes words (task 480).
+/// takes words (task 480). So is one unloaded after it was told and before
+/// it took the phone: it is told anew.
 ///
 /// The note is borrowed last, when the prompt takes words ([take]): until
 /// then the session's own call may take it. The helper hears that it went
@@ -105,6 +108,13 @@ final class LeaseGrantTeller {
   /// the row names other holders, and the note is asked for again.
   final _taken = <_Grant, List<String>>{};
 
+  /// The grants whose session was seen running last.
+  final _running = <_Grant>{};
+
+  /// The grants whose session was seen asleep: what it was told, it may have
+  /// lost.
+  final _slept = <_Grant>{};
+
   /// When a console was last brought up for each grant.
   final _woken = <_Grant, DateTime>{};
 
@@ -134,6 +144,23 @@ final class LeaseGrantTeller {
     _told.removeWhere((grant) => !grants.containsKey(grant));
     _taken.removeWhere((grant, _) => !grants.containsKey(grant));
     _woken.removeWhere((grant, _) => !grants.containsKey(grant));
+    _running.removeWhere((grant) => !grants.containsKey(grant));
+    _slept.removeWhere((grant) => !grants.containsKey(grant));
+    for (final MapEntry(key: grant, value: rowId) in grants.entries) {
+      final row = rows.where((row) => row.id == rowId).firstOrNull;
+      if (row == null) continue;
+      if (row.unloaded == null) {
+        _running.add(grant);
+        continue;
+      }
+      _slept.add(grant);
+      // Not on every grey row: the one it was just brought back from stands
+      // a snapshot longer.
+      if (_running.remove(grant)) {
+        _told.remove(grant);
+        _taken.remove(grant);
+      }
+    }
     // No attempt throws.
     await Future.wait([
       for (final MapEntry(key: grant, value: rowId) in grants.entries)
@@ -251,6 +278,7 @@ final class LeaseGrantTeller {
           vendor: named.vendor,
           sessionId: named.id,
           process: process,
+          again: _slept.contains(grant),
         );
       } on Object {
         // A refusal or a silence says nothing of the note: a later snapshot

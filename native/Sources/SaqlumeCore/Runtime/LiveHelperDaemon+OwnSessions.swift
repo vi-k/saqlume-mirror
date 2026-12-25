@@ -101,22 +101,31 @@ extension LiveHelperDaemon {
             .union(OwnSessionRule.keys(in: ownByOrigin ?? []))
     }
 
+    /// Reads the threads kept by origin, once a run of the helper: before
+    /// the first cycle asks whose the sleeping sessions are. On macOS there
+    /// is no such file.
+    func readOwnByOrigin() {
+        guard ownByOrigin == nil else { return }
+        ownByOrigin = OwnSessionOriginFile.read(ownByOriginURL)
+    }
+
+    private var ownByOriginURL: URL { places.data.appendingPathComponent(OwnSessionOriginFile.name) }
+
     /// Linux alone: the rows of this cycle whose process the window started
     /// are his, and their threads are kept for when the process is gone.
     /// A failed write keeps the list in memory and tries again next change.
     private func keepOwnByOrigin(_ rows: [AgentSession], fromWindow: Set<String>, at moment: Date) {
         guard Self.isLinux else { return }
         ownFromWindow = fromWindow
-        let url = places.data.appendingPathComponent(OwnSessionOriginFile.name)
-        let entries = ownByOrigin ?? OwnSessionOriginFile.read(url)
-        ownByOrigin = entries
+        readOwnByOrigin()
+        let entries = ownByOrigin ?? []
         // A child of his is his by its parent already, and keyed it would
         // push out the threads the window itself started.
         let started = rows.filter { fromWindow.contains($0.id) && $0.parentSessionId == nil }
         guard let next = OwnSessionOrigin.upkeep(entries, started: started, seen: rows, now: moment) else { return }
         ownByOrigin = next
         do {
-            try OwnSessionOriginFile.write(next, to: url)
+            try OwnSessionOriginFile.write(next, to: ownByOriginURL)
         } catch {
             logFailure(component: "own_sessions", operation: "origin_upkeep", error: error)
         }

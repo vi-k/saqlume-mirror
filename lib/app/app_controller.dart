@@ -3512,12 +3512,15 @@ final class AppController extends ChangeNotifier {
   /// helper keeps it aside till [grantNoticeDone] or [grantNoticeReturn]
   /// names it, answering `lent` meanwhile, and puts it back into the box
   /// itself after two minutes. [process] is the session's, of its row (task
-  /// 179). Refusals reach the caller as [HelperProtocolException].
+  /// 179). With [again], the session was unloaded since it had the note: one
+  /// gone is written anew while the phone is still its to take (task 480).
+  /// Refusals reach the caller as [HelperProtocolException].
   Future<({TrackerNote? note, bool lent})> grantNoticeTake(
     String device, {
     required String vendor,
     required String sessionId,
     TrackerProcess? process,
+    bool again = false,
   }) async {
     final answer = await _client.request<Map<String, Object?>>(
       type: 'grant_notice_take',
@@ -3526,6 +3529,7 @@ final class AppController extends ChangeNotifier {
         'vendor': vendor,
         'session_id': sessionId,
         'process': ?process?.toJson(),
+        if (again) 'again': true,
       },
     );
     return (

@@ -627,6 +627,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
             process: lease.process)
         guard turn(of: waiter, now: now, isLive: isLive, running: running, sleepers: sleepers) == .skip
         else { return }
+        forgiveLateness(of: lease, now: now, isLive: isLive, running: running)
         leases[device] = nil
         queues[device] = [waiter] + (queues[device] ?? [])
         platforms[device] = lease.platform
@@ -663,14 +664,15 @@ struct DeviceLeaseBook: Equatable, Sendable {
 
     /// When a lease's phone comes due for its queue: at the end of its term,
     /// or `goneGrace` after its holder was found gone, if that is sooner and
-    /// the holder is gone still.
+    /// the holder is gone still. One given to a holder gone already, a
+    /// session asleep, has the whole of `goneGrace` from then.
     private func dueAt(
         _ lease: DeviceLease, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool
     ) -> Date {
         guard lease.holder != .owner, let since = gone[LeaseParty(lease)],
             !Self.live(lease.holder, lease.process, isLive, running)
         else { return lease.until }
-        return min(lease.until, since.addingTimeInterval(Self.goneGrace))
+        return min(lease.until, max(since, lease.takenAt).addingTimeInterval(Self.goneGrace))
     }
 
     /// The queue of a lease that came due before `now` waits on from where it

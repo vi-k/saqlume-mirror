@@ -103,6 +103,42 @@ final class DeviceLeaseSleepingWaiterTests: XCTestCase {
         await world.close()
     }
 
+    /// Told of the phone and unloaded before it took it: its new process is
+    /// told anew when the window asks so, for as long as the phone is its to
+    /// take, and not against the owner's wish.
+    func testASessionUnloadedAfterItsNoteIsToldAnew() async throws {
+        let world = try await LeaseSleepWorld()
+        try await world.openWindow()
+        try await world.queueUp()
+        try await world.drop(LeaseSleepWorld.holderRoot)
+        await world.cycle()
+        func borrow(_ root: ProcessSnapshot, again: Bool) async throws -> JSONValue? {
+            let note = try await world.borrowNote(process: root.identity, again: again)
+            if case let .object(fields)? = note, case let .string(id)? = fields["id"] {
+                _ = try await world.running.daemon.handle(
+                    .grantNoticeDone(id: id), context: LeaseSleepWorld.windowCall)
+            }
+            return note
+        }
+        let first = try await borrow(LeaseSleepWorld.waiterRoot, again: false)
+        XCTAssertNotNil(first)
+
+        try await world.unload()
+        for _ in 0..<3 { await world.cycle() }
+        world.wake()
+        await world.cycle()
+        let plain = try await borrow(LeaseSleepWorld.wokenRoot, again: false)
+        XCTAssertNil(plain)
+        let anew = try await borrow(LeaseSleepWorld.wokenRoot, again: true)
+        XCTAssertNotNil(anew)
+
+        _ = try await world.running.daemon.handle(
+            .handOverDeviceLease(device: LeaseSleepWorld.phone, to: .owner), context: LeaseSleepWorld.windowCall)
+        let against = try await borrow(LeaseSleepWorld.wokenRoot, again: true)
+        XCTAssertNil(against)
+        await world.close()
+    }
+
     /// Nobody brought it back: five minutes later the phone is the next one's
     /// and the place is gone, but the note stays for the session to read.
     func testAPhoneNotTakenInFiveMinutesGoesToTheNext() async throws {
@@ -270,6 +306,24 @@ final class DeviceLeaseSleepingWaiterTests: XCTestCase {
         await world.close()
     }
 
+    /// A conversation of Codex's that is Saqlume's by the window it was
+    /// started from alone, in no list of the owner's, keeps its place too,
+    /// from the first cycle of a helper on.
+    func testAConversationOfCodexByOriginKeepsItsPlaceAsleep() async throws {
+        let world = try await LeaseSleepWorld(threadByOrigin: true)
+        try await world.queueUp()
+        world.endNext()
+        for _ in 0..<2 { await world.cycle() }
+        let asleep = await world.waiting()
+        XCTAssertEqual(asleep, [LeaseSleepWorld.waiter, LeaseSleepWorld.next])
+
+        try await world.restart()
+        for _ in 0..<3 { await world.cycle() }
+        let waiting = await world.waiting()
+        XCTAssertEqual(waiting, [LeaseSleepWorld.waiter, LeaseSleepWorld.next])
+        await world.close()
+    }
+
     /// A conversation of Codex's that its server let go waits as well, and
     /// loses its place once codex has it no more.
     func testAConversationOfCodexKeepsItsPlaceAsleep() async throws {
@@ -330,8 +384,9 @@ final class LeaseSleepWorld: @unchecked Sendable {
     private var window: FixtureWindow?
 
     /// [own] false: the job is not Saqlume's. [ownThread]: the next one's
-    /// conversation of Codex's is.
-    init(own: Bool = true, ownThread: Bool = false) async throws {
+    /// conversation of Codex's is. [threadByOrigin]: it is so by the window
+    /// it was started from alone (`OwnSessionOrigin`).
+    init(own: Bool = true, ownThread: Bool = false, threadByOrigin: Bool = false) async throws {
         let mine = (own ? [OwnSessionEntry(key: "job:\(Self.jobID)", seenAt: Self.now)] : [])
             + (ownThread ? [OwnSessionEntry(key: "thread:\(Self.nextID)", seenAt: Self.now)] : [])
         fixture = try DaemonFixture(
@@ -348,7 +403,12 @@ final class LeaseSleepWorld: @unchecked Sendable {
             Self.wokenRoot.identity.pid: Self.says("sleeper", Self.conversation, job: Self.jobID),
         ]
         // The panel has shown the next one's conversation as a row before.
-        if ownThread {
+        if threadByOrigin {
+            try OwnSessionOriginFile.write(
+                [OwnSessionEntry(key: "thread:\(Self.nextID)", seenAt: Self.now)],
+                to: fixture.root.appendingPathComponent(OwnSessionOriginFile.name))
+        }
+        if ownThread || threadByOrigin {
             try CodexThreadMemory(threads: [.init(id: Self.nextID, seenAt: Self.now)])
                 .save(to: LiveHelperDaemon.codexThreadsURL(in: fixture.root))
         }
@@ -438,9 +498,9 @@ final class LeaseSleepWorld: @unchecked Sendable {
     }
 
     /// The words of the note of the grant, borrowed for the waiter.
-    func borrowNote(process: ProcessIdentity?) async throws -> JSONValue? {
+    func borrowNote(process: ProcessIdentity?, again: Bool = false) async throws -> JSONValue? {
         try await running.daemon.handle(
-            .grantNoticeTake(device: Self.phone, holder: Self.waiter, process: process),
+            .grantNoticeTake(device: Self.phone, holder: Self.waiter, process: process, again: again),
             context: Self.windowCall
         ).payload["notice"]
     }

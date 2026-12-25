@@ -166,6 +166,39 @@ final class DeviceLeaseSleepersTests: XCTestCase {
         XCTAssertEqual(book.leases[phone]?.holder, bob)
     }
 
+    /// The window closed over a phone given to one asleep, and the Mac slept
+    /// past every wait: the one awake that was waiting has the phone, as
+    /// after any term the desk was late for.
+    func testAPhoneGivenGoesBackLateToTheOneThatWaited() {
+        sleep(bob, 2)
+        drop(alice, in: 1, now: 1)
+        XCTAssertEqual(settle(now: 1).map(\.holder), [bob])
+        window = .closed
+        XCTAssertEqual(settle(now: 16_000).map(\.holder), [carol])
+        XCTAssertEqual(waiting, [bob])
+    }
+
+    /// A session asleep has the whole of `goneGrace` for a phone given to
+    /// it, though it was found gone before, holding another.
+    func testAPhoneGivenIsWaitedForFromWhenItWasGiven() {
+        _ = book.take(
+            "tablet", platform: .android, by: bob, process: process(2), for: nil, apps: nil, queue: false, now: at(0),
+            isLive: { _ in false }, running: { [live] in live.contains($0) }, sleepers: sleepers)
+        sleep(bob, 2)
+        func notice(now: TimeInterval) {
+            book.notice(now: at(now), isLive: { _ in false }, running: { [live] in live.contains($0) })
+        }
+        notice(now: 1)
+        drop(alice, in: 1, now: 290)
+        XCTAssertEqual(settle(now: 290).map(\.holder), [bob])
+        notice(now: 305)
+        settle(now: 305)
+        XCTAssertNil(book.leases["tablet"])
+        XCTAssertEqual(book.leases[phone]?.holder, bob)
+        notice(now: 591)
+        XCTAssertEqual(settle(now: 591).map(\.holder), [carol])
+    }
+
     /// A session over for good leaves every queue and lets go of a phone
     /// given to it and not taken, not of one it took.
     func testASessionOverLeavesItsPlaces() {

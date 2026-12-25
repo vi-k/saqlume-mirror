@@ -519,7 +519,10 @@ final class ConsoleConductor extends ChangeNotifier {
   /// opens one (`WindowPanelHost.resumeThread`), its shell started at the
   /// centre's grid with nothing shown and the keys left where they are,
   /// and `codex resume <thread>` run at its first prompt. The terminal
-  /// already resuming [thread] is taken as it is. Null for a folder or a
+  /// already resuming [thread] is taken as it is, and the one where that
+  /// failed and nothing ran since runs it again: a wake tried every minute
+  /// leaves one terminal, not one a minute. A line typed there is the
+  /// owner's, and such a terminal is left alone. Null for a folder or a
   /// thread of another shape.
   ShellTerminal? wakeTerminal(String folder, String thread) {
     final resuming = _terminals
@@ -533,11 +536,25 @@ final class ConsoleConductor extends ChangeNotifier {
     final path = absoluteFolder(folder, home: _runtime.home);
     final command = resumeThreadCommand(thread);
     if (path == null || command == null) return null;
-    final terminal = openTerminal(path)
+    final failed = _terminals
+        .where(
+          (terminal) =>
+              terminal.failedResume?.thread == thread &&
+              (terminal.shell.input?.isEmpty ?? false) &&
+              terminal.shell.lastCommand?.endedAt ==
+                  terminal.failedResume?.endedAt,
+        )
+        .firstOrNull;
+    final terminal = (failed ?? openTerminal(path))
       ..resuming = thread
       ..resumed = thread
       ..forCodex = true;
     terminal.shell.runAtPrompt(command);
+    if (failed != null) {
+      _runtime.note('terminal ${terminal.id}: resumes again');
+      notifyListeners();
+      return terminal;
+    }
     _runtime.note('terminal ${terminal.id}: woken unseen');
     _startUnseen(terminal);
     return terminal;

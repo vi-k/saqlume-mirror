@@ -761,14 +761,16 @@ extension HelperRouteRequest {
                 back: try payload["back"].map { try string($0, maximum: LeaseNoticeBox.maximumBytes) }
             )
         case .grantNoticeTake:
-            try requireKeys(payload, kind: kind, required: ["device", "vendor", "session_id"], optional: ["process"])
+            try requireKeys(
+                payload, kind: kind, required: ["device", "vendor", "session_id"], optional: ["process", "again"])
             guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
                 throw HelperRouteValidationError.invalidPayload
             }
             return .grantNoticeTake(
                 device: try phoneName(payload["device"]),
                 holder: .session(vendor: vendor, sessionID: try identifierValue(payload["session_id"])),
-                process: try trackerProcess(payload["process"]))
+                process: try trackerProcess(payload["process"]),
+                again: try payload["again"].map(flag) ?? false)
         case .grantNoticeDone:
             try requireKeys(payload, kind: kind, required: ["id"])
             return .grantNoticeDone(id: try noteID(payload["id"]))

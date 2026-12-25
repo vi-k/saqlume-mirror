@@ -9785,6 +9785,97 @@ void main() {
     await terminals.releaseAll();
   });
 
+  /// `codex resume` that failed is over: waking the conversation again runs
+  /// it again, in the same terminal, and a press on its row in one of its
+  /// own (task 480).
+  testWidgets('a codex resume that ended with an error is tried again', (
+    tester,
+  ) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(
+      tester,
+      helper,
+      snapshot: snapshotJson(),
+      world: world,
+    );
+    final terminals = opened.consoles.conductor;
+    const thread = '01a163dc-9f7e-7c63-b187-b82275ddc239';
+    const run = '\x05\x15codex resume $thread\r';
+    final folder = Directory.systemTemp.resolveSymbolicLinksSync();
+    final terminal = terminals.wakeTerminal(folder, thread)!;
+    for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    final pty = world.ptys.last..say('\x1b]133;A\x07% \x1b]133;B\x07');
+    await tester.pump(const Duration(seconds: 1));
+    int runs() => pty.written.where((each) => each == run).length;
+    void fail() => pty.say(
+      '\r\n\x1b]133;C\x07Error: no server\r\n'
+      '\x1b]133;D;1\x07\x1b]133;A\x07% \x1b]133;B\x07',
+    );
+    expect(runs(), 1);
+
+    for (final attempt in [2, 3]) {
+      fail();
+      await tester.pump(const Duration(seconds: 1));
+      expect(terminal.forCodex, isFalse);
+      expect(terminals.wakeTerminal(folder, thread), same(terminal));
+      await tester.pump(const Duration(seconds: 1));
+      expect(runs(), attempt);
+      expect(terminal.forCodex, isTrue, reason: 'the end was the last one');
+      expect(terminals.shellTerminals, [terminal]);
+    }
+
+    fail();
+    await tester.pump(const Duration(seconds: 1));
+    tester
+        .widget<CompactPanel>(find.byType(CompactPanel).first)
+        .host
+        .resumeThread(folder, thread);
+    await tester.pumpAndSettle();
+    expect(terminals.shellTerminals, hasLength(2));
+    await terminals.releaseAll();
+  });
+
+  /// The owner opens the terminal where a wake failed and types in it: the
+  /// next wake clears no line of theirs (task 480, the second review,
+  /// finding 3).
+  testWidgets('a codex resume is not tried again over a line being typed', (
+    tester,
+  ) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(
+      tester,
+      helper,
+      snapshot: snapshotJson(),
+      world: world,
+    );
+    final terminals = opened.consoles.conductor;
+    const thread = '01a163dc-9f7e-7c63-b187-b82275ddc239';
+    final folder = Directory.systemTemp.resolveSymbolicLinksSync();
+    final terminal = terminals.wakeTerminal(folder, thread)!;
+    for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    final pty = world.ptys.last..say('\x1b]133;A\x07% \x1b]133;B\x07');
+    await tester.pump(const Duration(seconds: 1));
+    pty.say(
+      '\r\n\x1b]133;C\x07Error: no server\r\n'
+      '\x1b]133;D;1\x07\x1b]133;A\x07% \x1b]133;B\x07git st',
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(terminal.shell.input, 'git st');
+    final written = pty.written.length;
+
+    expect(terminals.wakeTerminal(folder, thread), isNot(same(terminal)));
+    await tester.pump(const Duration(seconds: 1));
+    expect(pty.written, hasLength(written));
+    expect(terminals.shellTerminals, hasLength(2));
+    await terminals.releaseAll();
+  });
+
   /// A terminal opened from a conversation's row, and `/new` in it while the
   /// conversation works: codex goes on with it at its server, the helper
   /// gives it a row of its own, and the panel shows that row. A press on it

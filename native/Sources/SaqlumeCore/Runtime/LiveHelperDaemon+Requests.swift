@@ -500,8 +500,8 @@ extension LiveHelperDaemon {
             return try await handOverDeviceLease(device, to: target, context: context)
         case let .takeLeaseNotice(device, holder, process, back):
             return try await takeLeaseNotice(device, of: holder, process: process, back: back, context: context)
-        case let .grantNoticeTake(device, holder, process):
-            return try await grantNoticeTake(device, of: holder, process: process, context: context)
+        case let .grantNoticeTake(device, holder, process, again):
+            return try await grantNoticeTake(device, of: holder, process: process, again: again, context: context)
         case let .grantNoticeDone(id):
             return try await grantNoticeDone(id, context: context)
         case let .grantNoticeReturn(id):
