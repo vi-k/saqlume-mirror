@@ -71,19 +71,16 @@ final class TrackerArchivedTaskEntry extends TrackerRowEntry {
 
 /// The row in a live [epic]'s section that folds the tasks of its [group]
 /// (tasks 168, 245 and 525): «In progress · [count]», «Pending · [count]» or
-/// «Done · [count]» over them, the tasks after it only while [open]. The closed
-/// ones are folded unless the owner unfolded them: «архивные можно сделать
-/// дополнительной свёрткой внутри эпика. так, чтобы видеть работающие
-/// задачи. по умолчанию архивные свёрнуты» (the owner, 2026-12-07); the
-/// others shown unless folded: «сделать возможность сворачивать открытые
-/// и отложенные задачи как сейчас закрытые. но по умолчанию они раскрыты»
-/// (the owner, task 245).
+/// «Done · [count]» over them, the tasks after it only while [open]. Each is
+/// folded unless the owner unfolded it: «внутри эпика по умолчанию все
+/// разделы сделай свернутыми» (the owner, task 525).
 final class TrackerGroupFoldEntry extends TrackerRowEntry {
   const TrackerGroupFoldEntry(
     this.epic,
     this.group, {
     required this.count,
     required this.open,
+    this.found = false,
   });
 
   final TrackerItem epic;
@@ -92,6 +89,11 @@ final class TrackerGroupFoldEntry extends TrackerRowEntry {
   /// How many tasks the row folds.
   final int count;
   final bool open;
+
+  /// Whether its tasks are shown because the block looks for them
+  /// ([TrackerFilter.finds], «waiting for me»), folded or not: the row folds
+  /// nothing then, and the fold the window keeps stays as it was.
+  final bool found;
 }
 
 /// What a block of the tracker folds (tasks 168 and 245): the live
@@ -145,10 +147,12 @@ TrackerEpicGroup trackerEpicGroupOf(TrackerItem task) => trackerTaskClosed(task)
 /// tasks [items] and [archived] by group ([TrackerEpicGroup]), under way,
 /// pending, closed, in a group by number, those put off after the others;
 /// over each group not empty the row that folds it
-/// ([TrackerGroupFoldEntry]), under it its tasks while it is shown. A folded group, and the epic folded in [folds], keep the tasks
-/// of [here] alone, the ones whose tab is on screen: «можно показывать
-/// не все задачи свёрнутого списка, а только этот открытый» (the owner);
-/// a folded epic has no rows of the groups. Each group stands by [byDay]
+/// ([TrackerGroupFoldEntry]), under it its tasks while it is shown. A folded
+/// group, and the epic folded in [folds], keep the tasks of [here] alone,
+/// the ones whose tab is on screen: «можно показывать не все задачи
+/// свёрнутого списка, а только этот открытый» (the owner); a folded epic has
+/// no rows of the groups. [found], the tasks are those the block looks for,
+/// and no group folds them away; the epic folded does. Each group stands by [byDay]
 /// when given (task 425), else by number.
 List<TrackerRowEntry> _epicInside({
   required TrackerItem epic,
@@ -156,8 +160,11 @@ List<TrackerRowEntry> _epicInside({
   required List<TrackerArchiveRow> archived,
   required TrackerEpicFolds folds,
   required Set<int> here,
+  required bool found,
   required _ByDay? byDay,
 }) {
+  bool open(TrackerEpicGroup group) =>
+      found || !folds.folded(group, epic.number);
   final groups = {
     for (final group in TrackerEpicGroup.values) group: <_Placed>[],
   };
@@ -203,11 +210,11 @@ List<TrackerRowEntry> _epicInside({
             epic,
             group,
             count: placed.length,
-            open: !folds.folded(group, epic.number),
+            open: open(group),
+            found: found,
           ),
         for (final each in placed..sort(order))
-          if (!epicFolded && !folds.folded(group, epic.number) ||
-              here.contains(each.number))
+          if (!epicFolded && open(group) || here.contains(each.number))
             ...each.rows,
       ],
   ];
@@ -460,6 +467,7 @@ List<TrackerRowEntry> trackerRowEntries({
                 archived: rows,
                 folds: folds,
                 here: here,
+                found: filter.finds,
                 byDay: byDay,
               ),
             ],
@@ -888,6 +896,7 @@ List<TrackerWorkingPlace> trackerWorkingPlaces(
           archived: closed,
           folds: folds,
           here: here,
+          found: waitingOnly || filter.finds,
           byDay: byDay,
         ),
       ),

@@ -2894,6 +2894,7 @@ class _TrackerRowsState extends State<TrackerRows>
         :final group,
         :final count,
         :final open,
+        :final found,
       ) =>
         _groupFold(
           context,
@@ -2903,6 +2904,7 @@ class _TrackerRowsState extends State<TrackerRows>
           group,
           count: count,
           open: open,
+          found: found,
           tint: tint,
         ),
     };
@@ -2962,6 +2964,8 @@ class _TrackerRowsState extends State<TrackerRows>
   /// and the tasks, and a row handing none put a gap in the pointer's walk
   /// down the section, the card going and coming again (the second review
   /// of task 260). The closed ones' row keeps its key of before the groups.
+  /// [found], the tasks are shown whatever is folded, and the row has no mark
+  /// and takes no press.
   Widget _groupFold(
     BuildContext context,
     AppLocalizations words,
@@ -2970,6 +2974,7 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerEpicGroup group, {
     required int count,
     required bool open,
+    required bool found,
     required Color tint,
   }) {
     final theme = Theme.of(context);
@@ -2981,20 +2986,27 @@ class _TrackerRowsState extends State<TrackerRows>
             : 'tracker-group-fold-${group.name}-${epic.folder}',
       ),
       behavior: HitTestBehavior.opaque,
-      onTap: acted(
-        Act(OwnerAction.blockFold, what: group, item: epic.number, on: open),
-        () {
-          widget.window.setTrackerGroupFolded(
-            _groupBlock(list.project),
-            group,
-            epic.number,
-            folded: open,
-          );
-        },
-      ),
+      onTap: found
+          ? null
+          : acted(
+              Act(
+                OwnerAction.blockFold,
+                what: group,
+                item: epic.number,
+                on: open,
+              ),
+              () {
+                widget.window.setTrackerGroupFolded(
+                  _groupBlock(list.project),
+                  group,
+                  epic.number,
+                  folded: open,
+                );
+              },
+            ),
       child: Builder(
         builder: (hover) => MouseRegion(
-          cursor: SystemMouseCursors.click,
+          cursor: found ? MouseCursor.defer : SystemMouseCursors.click,
           onEnter: (_) => _handCard(
             hover,
             TrackerRows.epicId(epic.folder, widget.view),
@@ -3036,11 +3048,13 @@ class _TrackerRowsState extends State<TrackerRows>
                 width: todoMarkWidth,
                 height: rowActionHeight,
                 child: Center(
-                  child: BlockFoldMark(
-                    folded: !open,
-                    color: quiet,
-                    centred: true,
-                  ),
+                  child: found
+                      ? null
+                      : BlockFoldMark(
+                          folded: !open,
+                          color: quiet,
+                          centred: true,
+                        ),
                 ),
               ),
             ],

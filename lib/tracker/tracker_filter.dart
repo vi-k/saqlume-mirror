@@ -269,6 +269,11 @@ final class TrackerFilter {
       search.trim().isNotEmpty ||
       hiddenPeriods.values.any((periods) => periods.isNotEmpty);
 
+  /// Whether it looks for tasks, by words typed or a tag ticked: what it
+  /// finds shows in an epic's folded sections too (task 525). A kind or a
+  /// period hidden looks for none and opens no section.
+  bool get finds => tags.isNotEmpty || search.trim().isNotEmpty;
+
   /// Whether a live task [item] is shown.
   bool shows(TrackerItem item) =>
       _passes(item.number, item.title, item.type, item.tags) &&

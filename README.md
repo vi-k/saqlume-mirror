@@ -416,41 +416,43 @@ routines (**Routines**, below). **In Progress** lists the tasks at work,
 waiting for you or returned, the tasks you may go on with after a wait, the
 epics and releases waiting at a gate, and the epics with a question you have to
 answer, those waiting for you first; its heading counts them and how many wait,
-and the person in it keeps only those waiting.
-**Backlog** lists the open and the waiting tasks, **Deferred** the deferred
-ones and **Archive** the closed ones, each with the epics among the tasks by
-number, a task of an epic under its epic. In the Backlog and In Progress an
-epic's section stands its tasks in groups, **Open** (open, waiting and under
-way), **Deferred** and **Closed** (done and dropped, archived too), each under
-a row with its count that folds it; open and deferred ones are shown at first,
-the closed ones folded, and the window remembers each fold in each block. The
-Archive has no groups. While a task's tab or page is shown, a fold over it, its
-group's or its epic's, keeps that task in sight in its frame; the fold stays as
-it was. A row under the title shows the stages as small cells, as **Compact**
-does, the current one's name after them, and **on its own** after that; a
-release shows its count of tasks after its cells. The session holding a task or
-leading an epic is named in its card, not on its row. The + of the Backlog
-makes an open task, the + of the Deferred a deferred one; the Archive has none.
-The funnel in the heading of these three ticks which tasks it shows: by tag,
-each with its count, and by kind. The magnifier opens a line that finds a task
-by its number or the words of its title. While the filter hides tasks the
-heading says how many, and an × in the heading shows them all again. A tag
-pressed on a row, in a card or in a tab keeps only that tag's tasks. The tasks
-are not dragged: the **Epic** line in a task's card and tab moves it into
-another epic or out of any. A task you create scrolls into view; if the filter
-hides it, a line under the heading says so and **Show** brings the usual filter
-back. Every block wears the band and the ground of a section of the Agents
-panel in the same colour. An epic stands in its block as a section inside
-another there: in the block's colour a step on, its ground a step stronger, no
-line round it; its tasks are rows on that ground, one right under another, as
-sessions in a section. A release stands in the **Releases** block the same way.
-A line round anything in the tracker's blocks is the blue frame of where you
-are. The words of a row lean toward the colour of what it stands on, as a row's
-in a section of the Agents panel: its block's colour, its epic's, or, in a
-release's section, that of the **Releases** block. Nothing quiet on a coloured
-plate keeps the grey: the pills **OPEN**, **WAITS**, **DEFERRED** and
-**CANCELLED**, the cards and their buttons lean to the plate's colour too,
-here, in a task's tab and at the top of the Conversation.
+and the person in it keeps only those waiting. **Backlog** lists the open and
+the waiting tasks, **Deferred** the deferred ones and **Archive** the closed
+ones, each with the epics among the tasks by number, a task of an epic under
+its epic. In the Backlog and In Progress an epic's section stands its tasks in
+groups, **In progress** (under way or waiting for you), **Pending** (open and
+waiting, the deferred ones last) and **Done** (done and dropped, archived too),
+each under a row with its count that folds it. All three are folded at first,
+and the window remembers each fold in each block; a search, a tag ticked in the
+funnel or the person of In Progress shows the tasks it finds whatever is
+folded. A task or an epic wears its state only where the heading over it does
+not say it already. The Archive has no groups. While a task's tab or page is
+shown, a fold over it, its group's or its epic's, keeps that task in sight in
+its frame; the fold stays as it was. A row under the title shows the stages as
+small cells, as **Compact** does, the current one's name after them, and **on
+its own** after that; a release shows its count of tasks after its cells. The
+session holding a task or leading an epic is named in its card, not on its row.
+The + of the Backlog makes an open task, the + of the Deferred a deferred one;
+the Archive has none. The funnel in the heading of these three ticks which
+tasks it shows: by tag, each with its count, and by kind. The magnifier opens a
+line that finds a task by its number or the words of its title. While the
+filter hides tasks the heading says how many, and an × in the heading shows
+them all again. A tag pressed on a row, in a card or in a tab keeps only that
+tag's tasks. The tasks are not dragged: the **Epic** line in a task's card and
+tab moves it into another epic or out of any. A task you create scrolls into
+view; if the filter hides it, a line under the heading says so and **Show**
+brings the usual filter back. Every block wears the band and the ground of a
+section of the Agents panel in the same colour. An epic stands in its block as
+a section inside another there: in the block's colour a step on, its ground a
+step stronger, no line round it; its tasks are rows on that ground, one right
+under another, as sessions in a section. A release stands in the **Releases**
+block the same way. A line round anything in the tracker's blocks is the blue
+frame of where you are. The words of a row lean toward the colour of what it
+stands on, as a row's in a section of the Agents panel: its block's colour, its
+epic's, or, in a release's section, that of the **Releases** block. Nothing
+quiet on a coloured plate keeps the grey: the pills **OPEN**, **WAITS**,
+**DEFERRED** and **CANCELLED**, the cards and their buttons lean to the plate's
+colour too, here, in a task's tab and at the top of the Conversation.
 
 **A task's page.** A click on a task, an epic or a release in any block, or on
 its banner, opens it at its one place in the centre. One a session in

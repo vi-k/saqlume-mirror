@@ -686,7 +686,8 @@ and this project uses
   progress**, **Pending** and **Done** in place of open, deferred and closed.
   All three are folded at first, and saqlume remembers what you unfold. A task
   that waits for you stands in **In progress**, one put off is the last in
-  **Pending**.
+  **Pending**. A search, a tag or the person of In Progress shows the tasks it
+  finds in a folded section too.
 - **No state said twice.** A task or an epic in the panel no longer wears the
   state the heading over it says already: **OPEN** in the Backlog, **IN
   PROGRESS** in In Progress, **DEFERRED** in Deferred. A state the heading does

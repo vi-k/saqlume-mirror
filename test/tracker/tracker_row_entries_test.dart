@@ -87,8 +87,10 @@ List<String> _said(List<TrackerRowEntry> entries) => [
         :final group,
         :final count,
         :final open,
+        :final found,
       ) =>
-        '${group.name} $count of ${epic.number}${open ? '' : ' folded'}',
+        '${group.name} $count of ${epic.number}'
+            '${open ? '' : ' folded'}${found ? ' found' : ''}',
     },
 ];
 
@@ -319,7 +321,8 @@ void main() {
         archive: archive,
         filter: const TrackerFilter(search: '12'),
       ),
-      ['epic 10', 'closed 1 of 10 folded'],
+      ['epic 10', 'closed 1 of 10 found', 'archived 12 of 10'],
+      reason: 'what is looked for shows folded or not (task 525)',
     );
     expect(
       _entries(items, archive: archive, shelf: TrackerShelf.archive),
@@ -502,9 +505,60 @@ void main() {
         here: {12},
         filter: const TrackerFilter(search: '11'),
       ),
-      ['epic 10', 'pending 1 of 10 folded'],
+      ['epic 10', 'pending 1 of 10 found', 'task 11 of 10'],
       reason: 'the filter is stronger: a task it hides stays hidden',
     );
+  });
+
+  // Every section is folded at first (task 525), and a search answered with
+  // the epic's heading and a count, not with the task (its review).
+  test('what the block looks for shows under a folded group', () {
+    const tagged = {
+      'tags': ['ui'],
+    };
+    final items = [
+      _item(10, isEpic: true),
+      _item(11, epic: 10, status: 'working', more: tagged),
+      _item(12, epic: 10),
+      _item(13, epic: 10, status: 'done', more: tagged),
+    ];
+    List<String> entries(TrackerFilter filter, {Set<int> folded = const {}}) =>
+        _said(
+          trackerRowEntries(
+            list: _list(items),
+            archive: const [],
+            shelf: TrackerShelf.backlog,
+            filter: filter,
+            folds: TrackerEpicFolds(epics: folded),
+          ),
+        );
+    expect(entries(const TrackerFilter(search: '12')), [
+      'epic 10',
+      'pending 1 of 10 found',
+      'task 12 of 10',
+    ]);
+    expect(entries(const TrackerFilter(tags: {'ui'})), [
+      'epic 10',
+      'working 1 of 10 found',
+      'task 11 of 10',
+      'closed 1 of 10 found',
+      'task 13 of 10',
+    ]);
+    expect(entries(const TrackerFilter(search: '12'), folded: {10}), [
+      'epic 10 folded',
+    ], reason: 'the epic the owner folded stays folded');
+    expect(entries(const TrackerFilter(hiddenTypes: {TrackerTypeKey.bug})), [
+      'epic 10',
+      'working 1 of 10 folded',
+      'pending 1 of 10 folded',
+      'closed 1 of 10 folded',
+    ], reason: 'a kind hidden looks for nothing');
+    expect(entries(const TrackerFilter(search: '  ')), [
+      'epic 10',
+      'working 1 of 10 folded',
+      'pending 1 of 10 folded',
+      'closed 1 of 10 folded',
+    ]);
   });
 
   test('a closed epic of the archive keeps its task on screen once folded', () {
@@ -974,7 +1028,8 @@ void main() {
         places(
           trackerWorkingPlaces(_list(led), waitingOnly: true, archive: archive),
         ),
-        ['epic 30: working 1 of 30 folded'],
+        ['epic 30: working 1 of 30 found, task 31 of 30'],
+        reason: 'the task that waits, not only its count (task 525)',
       );
     });
 

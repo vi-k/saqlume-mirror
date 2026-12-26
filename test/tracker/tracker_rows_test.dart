@@ -29,6 +29,7 @@ import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart'
     show
         CardActions,
+        BlockFoldMark,
         HereRowGround,
         RowAction,
         RowCardActions,
@@ -2131,6 +2132,45 @@ void main() {
       );
     });
   }
+
+  // The review of task 525: a search of the Backlog left the epic's heading
+  // and «Pending · 1», the task found folded away.
+  testWidgets(
+    'a search shows what it finds in a folded section, the fold kept',
+    (tester) async {
+      final (:book, opened: _, added: _, panel: _, cards: _) = await pumpRows(
+        tester,
+        foldedAtFirst: true,
+        [
+          _item(1, isEpic: true, title: 'Storage'),
+          _item(2, epic: 1),
+          _item(3, epic: 1),
+        ],
+      );
+      final row = _key('tracker-group-fold-pending-1-epic');
+      final mark = find.descendant(
+        of: row,
+        matching: find.byType(BlockFoldMark),
+      );
+      expect(find.text('Task 2'), findsNothing);
+      expect(mark, findsOneWidget);
+
+      book.setSearch(_project, 'Task 2', shelf: TrackerShelf.backlog);
+      await tester.pumpAndSettle();
+      expect(find.text('Task 2'), findsOneWidget);
+      expect(find.text('Task 3'), findsNothing);
+      expect(mark, findsNothing, reason: 'the row folds nothing now');
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.text('Task 2'), findsOneWidget);
+      expect(window.layout.trackerGroupsShown, isEmpty);
+
+      book.setSearch(_project, '', shelf: TrackerShelf.backlog);
+      await tester.pumpAndSettle();
+      expect(find.text('Task 2'), findsNothing, reason: 'folded as before');
+      expect(mark, findsOneWidget);
+    },
+  );
 
   // «Панель» of `docs/records/2026-11-30-tracker-archive-design.md`: the
   // count of an epic is of its tasks live and archived.
