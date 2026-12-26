@@ -141,7 +141,7 @@ void main() {
 
   test('a console that says only when it types is asked by that', () {
     TakePrompt bind() =>
-        (text, {required images, required onDropped}) => true;
+        (text, {required images, required onDropped, onTakenBack}) => true;
     final ways = ChosenWays();
     ways.offerPrompt(
       's',

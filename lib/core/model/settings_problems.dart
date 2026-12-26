@@ -14,6 +14,13 @@ enum SettingsProblemKind {
   /// The key stands again below, and that line counts.
   repeated,
 
+  /// A setting the owner alone changes, in the Settings: the line does
+  /// nothing.
+  ownerOnly,
+
+  /// The setting waits for something it needs, `needs`.
+  needs,
+
   /// The file as a whole does not read.
   file;
 
@@ -22,6 +29,8 @@ enum SettingsProblemKind {
     'not_allowed' => notAllowed,
     'unknown' => unknown,
     'repeated' => repeated,
+    'owner_only' => ownerOnly,
+    'needs' => needs,
     'file' => file,
     _ => null,
   };
@@ -87,6 +96,9 @@ final class SettingsProblems {
   String title(AppLocalizations words) => switch (kind) {
     SettingsProblemKind.unknown => words.settingsProblemUnknownTitle,
     SettingsProblemKind.file => words.settingsProblemFileTitle,
+    SettingsProblemKind.ownerOnly => words.settingsProblemOwnerOnlyTitle,
+    // The bot's token is all a setting waits for so far.
+    SettingsProblemKind.needs => words.settingsProblemTelegramTitle,
     _ => words.settingsProblemTitle,
   };
 
@@ -110,6 +122,11 @@ final class SettingsProblems {
       ),
       SettingsProblemKind.unknown => words.settingsProblemUnknown(line, key),
       SettingsProblemKind.repeated => words.settingsProblemRepeated(line, key),
+      SettingsProblemKind.ownerOnly => words.settingsProblemOwnerOnly(
+        line,
+        key,
+      ),
+      SettingsProblemKind.needs => words.settingsProblemTelegram(line, key),
       SettingsProblemKind.file => words.settingsProblemFile,
     };
     return count > 1 ? '$said ${words.settingsProblemMore(count - 1)}' : said;

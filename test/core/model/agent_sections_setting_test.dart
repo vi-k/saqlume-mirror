@@ -71,21 +71,6 @@ void main() {
     expect(settings.agentSections, [regress]);
   });
 
-  test('a whole write leaves the sections to the helper', () {
-    final settings = Settings.fromJson(const {
-      'sleep_mode': 'off',
-      'agent_sections': [
-        {'id': 's1', 'folder': '~/d/tez', 'name': 'регресс'},
-      ],
-      'session_sections': {'a': 's1'},
-      'section_order': ['agents_section:s1'],
-    });
-
-    expect(settings.toJson().keys, isNot(contains('agent_sections')));
-    expect(settings.toJson().keys, isNot(contains('session_sections')));
-    expect(settings.toJson().keys, isNot(contains('section_order')));
-  });
-
   group('section colours', () {
     const owners = SectionColourEntry(name: 'agents_folder:85', colour: 'sea');
 
@@ -136,13 +121,6 @@ void main() {
       });
 
       expect(settings.sectionColours, [owners]);
-    });
-
-    test('a whole write leaves them to the helper', () {
-      final settings = const Settings(sleepMode: SleepMode.off)
-          .copyWith(sectionColours: const [owners]);
-
-      expect(settings.toJson().keys, isNot(contains('section_colours')));
     });
 
     test('ride copyWith and count as identity', () {

@@ -9,14 +9,13 @@ import 'package:saqlume/core/model/settings.dart';
 /// before the window hears of it, and the window asks for the rest beside the
 /// plaque, because the answers live there.
 void main() {
-  test('the way of a return is read softly and written back (task 152)', () {
+  test('the way of a return is read softly (task 152)', () {
     Settings read(Object? way) =>
         Settings.fromJson({'sleep_mode': 'off', 'away_return': ?way});
     expect(read(null).awayReturn, AwayReturn.lower);
     expect(read('a_later_build').awayReturn, AwayReturn.lower);
     final chosen = read('go_on');
     expect(chosen.awayReturn, AwayReturn.goOn);
-    expect(chosen.toJson()['away_return'], 'go_on');
     expect(chosen == chosen.copyWith(awayReturn: AwayReturn.ask), isFalse);
   });
 
@@ -101,41 +100,20 @@ void main() {
     }
   });
 
-  test(
-    'both travel back whole, without the old switch, and count as identity',
-    () {
-      const settings = Settings(
-        sleepMode: SleepMode.off,
-        agentCapturePolicy: AgentRunPolicy.deny,
-        agentRunPolicy: AgentRunPolicy.allow,
-      );
+  test('both count as identity', () {
+    const settings = Settings(
+      sleepMode: SleepMode.off,
+      agentCapturePolicy: AgentRunPolicy.deny,
+      agentRunPolicy: AgentRunPolicy.allow,
+    );
 
-      final written = settings.toJson();
-      expect(written['agent_capture_policy'], 'deny');
-      expect(written.containsKey('agent_captures_enabled'), isFalse);
-      expect(written['agent_run_policy'], 'allow');
-      expect(Settings.fromJson(written), settings);
-      expect(
-        settings == settings.copyWith(agentCapturePolicy: AgentRunPolicy.ask),
-        isFalse,
-      );
-      expect(
-        settings == settings.copyWith(agentRunPolicy: AgentRunPolicy.deny),
-        isFalse,
-      );
-    },
-  );
-
-  /// The list of the owner's sessions is the helper's to write: the window
-  /// neither reads it into its settings nor sends it back.
-  test('own sessions do not travel back', () {
-    final settings = Settings.fromJson(const {
-      'sleep_mode': 'off',
-      'own_sessions': [
-        {'key': 'job:0123abcd', 'seen_at': '2033-05-18T03:33:20.000Z'},
-      ],
-    });
-
-    expect(settings.toJson().containsKey('own_sessions'), isFalse);
+    expect(
+      settings == settings.copyWith(agentCapturePolicy: AgentRunPolicy.ask),
+      isFalse,
+    );
+    expect(
+      settings == settings.copyWith(agentRunPolicy: AgentRunPolicy.deny),
+      isFalse,
+    );
   });
 }

@@ -33,7 +33,7 @@ enum LiveHelperDaemonError: Error, Equatable, LocalizedError, Sendable {
     case telegramTransitionFailed
     /// A caller inside one of the owner's agent sessions tried to loosen a lock
     /// the owner keeps on agents: the run policy, captures, or monitoring
-    /// itself. See `refuseOwnerOnlyChange(from:to:context:)`.
+    /// itself; or sent a route of the window's alone (`requireWindow`).
     case ownerOnlySetting
 
     var errorDescription: String? {
@@ -72,7 +72,7 @@ extension LiveHelperDaemonError: HelperRouteFailure {
         case .settingsTooLarge:
             "saqlume's settings would no longer fit in their file."
         case .telegramTokenMissing:
-            "saqlume needs a Telegram bot token before it can send notifications."
+            "saqlume needs a Telegram bot token first. The owner saves it in saqlume's Settings, Telegram."
         case .telegramTransitionFailed:
             "saqlume could not change the Telegram channel."
         case .ownerOnlySetting:
@@ -878,6 +878,17 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var limitCallBook = LimitCallBook()
     /// What is wrong in the settings file, as the last look at it said.
     var settingsProblemsShown: SettingsProblems?
+    /// `settings.json` still holds the settings and the state: they could not
+    /// be moved yet (`moveSettings`).
+    var settingsStayBehind = false
+    /// Why they could not, once told to the journal.
+    var settingsMoveTrouble: String?
+    /// What follows a change of the settings, one after another
+    /// (`followUp`), and the keys that wait for it.
+    var followingUp: Task<Void, Never>?
+    var settingsToFollow: Set<String> = []
+    /// Telegram on its way to what `telegram.on` says (`settleTelegram`).
+    var telegramSettling: Task<Void, any Error>?
 
     /// Made on first use by `limitsProbe()`.
     var madeLimitsProbe: (any LimitsAsking)?
@@ -1268,7 +1279,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         return stopCoordinator
     }
 
-    func startPaths() throws {
+    func startPaths() async throws {
         pickerDesk.onChange { [weak self] key in
             Task { await self?.showPicker(key) }
         }
@@ -1282,17 +1293,22 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         let initializeHooks = dependencies.installsHooksOnFirstLaunch && isNewInstallation
         let paths = try ApplicationPaths(places: places)
         let logger = try DiagnosticsLogger(logsDirectory: paths.logsURL)
+        let settings = SettingsDesk(data: paths.baseDirectory, clock: dependencies.clock, trouble: { [weak self] error in
+            Task { await self?.logFailure(component: "settings", operation: "journal", error: error) }
+        })
         do {
-            try loadSettings(from: paths.baseDirectory.appendingPathComponent("settings.json"))
+            try await loadSettings(desk: settings, files: HelperStateFile(data: paths.baseDirectory), logger: logger)
         } catch {
             // Unreadable settings must not keep the helper out of service: launchd
             // restarts a failed start forever, and the log would stay empty because
             // nothing past this point runs. Fall back to the defaults and say so.
+            shared.set(settings: shared.settings().taking(await settings.values))
             try? logger.log(level: .error, event: "runtime.settings.unreadable", fields: [
                 "component": .string("runtime"),
                 "status": .string("defaulted"),
             ])
         }
+        await settings.onMove { [weak self] keys, values in await self?.settingsMoved(keys, values) }
         codexThreadMemory = CodexThreadMemory(
             threads: CodexThreadMemory.load(from: Self.codexThreadsURL(in: paths.baseDirectory))
         )
@@ -1323,9 +1339,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         foundation = RuntimeFoundation(
             paths: paths,
             logger: logger,
-            settings: SettingsDesk(data: paths.baseDirectory, clock: dependencies.clock, trouble: { [weak self] error in
-                Task { await self?.logFailure(component: "settings", operation: "journal", error: error) }
-            }),
+            settings: settings,
             hookManager: hookManager,
             releaseChecks: GitHubReleaseCheckService(
                 checker: GitHubReleaseChecker(),
@@ -1538,13 +1552,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
 
     /// A release that fails leaves the assertion in place and the Mac awake, and the
     /// only record of it used to be a field nobody read.
-    ///
-    /// - Parameter settings: the choices to decide by, for the one caller that
-    ///   has newer ones than the stored copy — `update_settings` acts on what the
-    ///   owner has just sent rather than on what it is about to replace.
-    func applySleep(settings: Settings? = nil, activeAgentCount: Int) {
+    func applySleep(activeAgentCount: Int) {
         guard let sleepController else { return }
-        let chosen = settings ?? shared.settings()
+        let chosen = shared.settings()
         let now = dependencies.clock()
         if dependencies.clamshellState.isClosed() ?? true {
             if lidClosedSince == nil { lidClosedSince = now }

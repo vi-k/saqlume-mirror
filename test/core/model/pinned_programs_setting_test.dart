@@ -4,8 +4,7 @@ import 'package:saqlume/core/model/settings.dart';
 /// The programs the owner watches whatever they are doing.
 ///
 /// Carried in the settings for the same reasons as the muted sessions beside
-/// them: both windows have to agree, the helper is the one that writes them, and
-/// this side carries them back whole rather than deciding what it understands.
+/// them: both windows have to agree, and the helper is the one that writes them.
 void main() {
   test('absent means nothing is pinned', () {
     expect(
@@ -16,7 +15,7 @@ void main() {
 
   /// A program is not an identifier: it is called what the machine calls it,
   /// spaces, brackets and all.
-  test('the names travel as written and come back whole', () {
+  test('the names are read as written', () {
     final settings = Settings.fromJson(const {
       'sleep_mode': 'off',
       'pinned_programs': ['cmux', 'Google Chrome Helper (Renderer)'],
@@ -26,10 +25,6 @@ void main() {
       'cmux',
       'Google Chrome Helper (Renderer)',
     ]);
-    expect(
-      Settings.fromJson(settings.toJson()).pinnedPrograms,
-      settings.pinnedPrograms,
-    );
   });
 
   test('anything that is not a name is dropped rather than guessed at', () {

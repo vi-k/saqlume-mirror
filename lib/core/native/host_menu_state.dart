@@ -12,7 +12,6 @@ class HostMenuState extends ChangeNotifier {
   String quit = '';
   ViewMenuLabels? view;
   MenuBarWords? bar;
-  bool world = false;
   bool changes = false;
   bool terminal = false;
   SignStyle signStyle = SignStyle.robots;
@@ -33,7 +32,6 @@ class HostMenuState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setWorld(bool available) => _set(() => world = available);
   void setChanges(bool available) => _set(() => changes = available);
   void setTerminal(bool available) => _set(() => terminal = available);
   void setSignStyle(SignStyle style) => _set(() => signStyle = style);

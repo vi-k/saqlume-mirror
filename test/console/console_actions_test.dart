@@ -58,6 +58,7 @@ void main() {
       String text, {
       required List<String> images,
       required void Function() onDropped,
+      void Function()? onTakenBack,
     }) => true;
     TakePrompt bind() => take;
     final bound = bind;

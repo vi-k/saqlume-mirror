@@ -268,7 +268,7 @@ enum SaqlumeTools {
     /// only the owner's words change one is said by the tool and kept by the
     /// helper.
     static let settingsInstructions =
-        ", describe_settings, set_setting (its settings, as how many runs go at once)"
+        ", describe_settings, set_setting (its settings: runs at once, sleep, alerts)"
 
     /// The Mac's words letter for letter; Linux's say KDE's dialog (task
     /// 112), where the owner picks every picture of the screen or of another
@@ -456,20 +456,23 @@ enum SaqlumeTools {
         tool(
             "describe_settings",
             "saqlume's own settings, all of them, for the owner's whole computer. Each has its key, what it does, the "
-                + "value in force, the default, whether the owner changed it, what is allowed, when a change applies "
-                + "and, where the number alone does not say it, its effect. Look here when the owner asks for saqlume "
-                + "to behave otherwise: find the setting by what it does; they need not know its key. problems are "
-                + "lines of the settings file that are wrong; other, keys this version does not know.",
+                + "value in force, the default, what is allowed and, where the number alone does not say it, its "
+                + "effect. changed: true stands by one that is not at its default, applies by one that does not apply "
+                + "at once, no_effect says why one does nothing now. owner_only: true is one that limits the agents: "
+                + "tell the owner where they change it. Look here when the owner asks for saqlume to behave "
+                + "otherwise: find the setting by what it does; they need not know its key. problems are lines of the "
+                + "settings file that are wrong; other, keys this version does not know.",
             properties: [
                 "keys": .object([
                     "type": .string("array"), "items": .object(["type": .string("string")]),
-                    "description": .string("Only these settings, each with its last ten changes."),
+                    "description": .string("Only these settings, each in full and with its last ten changes."),
                 ]),
                 "changes": .object([
                     "type": .string("boolean"),
                     "description": .string(
                         "true for the last twenty changes of all settings instead: when, by whom, on what words of "
-                            + "the owner's, was and now; null is the default, by file an edit by hand."),
+                            + "the owner's, was and now; null is the default. By window is the owner's press, file an "
+                            + "edit by hand, helper saqlume itself, moved a value brought from its earlier file."),
                 ]),
             ]
         ),
@@ -479,8 +482,9 @@ enum SaqlumeTools {
                 + "said to this session, or in the feed of what it holds, since the setting last changed. They need "
                 + "not name it. It is the way to change the settings file: do not edit that yourself. Then tell the "
                 + "owner what it was, what it is, what that does (effect_now) and, if in_effect is false, what it "
-                + "waits for. preview: true changes nothing, needs no quote and says the same, for when the owner "
-                + "may not expect the effect.",
+                + "waits for or why it does nothing (no_effect). One marked owner_only is refused: the owner changes "
+                + "it in the window. preview: true changes nothing, needs no quote and says the same, for when the "
+                + "owner may not expect the effect.",
             properties: [
                 "key": .object([
                     "type": .string("string"), "description": .string("As describe_settings names it: runs.at_once."),

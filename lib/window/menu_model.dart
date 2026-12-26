@@ -146,7 +146,6 @@ const _shiftF3 = MenuKey(
 const _sections = [
   MenuKey(PhysicalKeyboardKey.digit1, LogicalKeyboardKey.digit1),
   MenuKey(PhysicalKeyboardKey.digit2, LogicalKeyboardKey.digit2),
-  MenuKey(PhysicalKeyboardKey.digit3, LogicalKeyboardKey.digit3),
 ];
 
 /// A field's own keys, shown in «Edit».
@@ -157,8 +156,8 @@ MenuKey _field(
 }) => MenuKey(physical, logical, shift: shift);
 
 /// The right panel's tabs in the order of their buttons, each with its key
-/// on Linux: Control-Shift with F1 to F7, the tab's number. The Mac keeps
-/// ⌃⌘ with a letter (H, E, G, T, S, W, C). Control-Alt-Shift with the letter
+/// on Linux: Control-Shift with F1 to F5 and F7. The Mac keeps ⌃⌘ with a
+/// letter (H, E, G, T, S, C). Control-Alt-Shift with the letter
 /// went: with a layout switched by Alt+Shift (Fedora's for Russian) Plasma
 /// sees Control-Alt with it, and Control-Alt-T opened Konsole; bare F keys
 /// are mc's and htop's (the owner's word of 2026-12-18, task 111, questions
@@ -169,7 +168,6 @@ const panelTabs = [
   ('source', PhysicalKeyboardKey.f3, LogicalKeyboardKey.f3),
   ('todo', PhysicalKeyboardKey.f4, LogicalKeyboardKey.f4),
   ('routines', PhysicalKeyboardKey.f5, LogicalKeyboardKey.f5),
-  ('world', PhysicalKeyboardKey.f6, LogicalKeyboardKey.f6),
   ('changes', PhysicalKeyboardKey.f7, LogicalKeyboardKey.f7),
 ];
 
@@ -190,7 +188,6 @@ List<MenuNode> linuxMenus(HostMenuState state, {String? versionsScript}) {
     view.source,
     view.todo,
     view.routines,
-    view.worldTab,
     view.changesTab,
   ];
   return [
@@ -306,19 +303,16 @@ List<MenuNode> linuxMenus(HostMenuState state, {String? versionsScript}) {
           key: _sections[0],
         ),
         MenuNode(view.alerts, command: section('alerts'), key: _sections[1]),
-        if (view.worldShown)
-          MenuNode(view.world, command: section('world'), key: _sections[2]),
         MenuNode(
           view.panels,
           children: [
             for (final (index, (name, physical, logical)) in panelTabs.indexed)
-              if (name != 'world' || state.world)
-                MenuNode(
-                  tabWords[index],
-                  command: MenuCommand('toggleTab', {'tab': name}),
-                  key: MenuKey(physical, logical),
-                  enabled: name != 'changes' || state.changes,
-                ),
+              MenuNode(
+                tabWords[index],
+                command: MenuCommand('toggleTab', {'tab': name}),
+                key: MenuKey(physical, logical),
+                enabled: name != 'changes' || state.changes,
+              ),
           ],
         ),
         MenuNode(

@@ -47,6 +47,8 @@ struct SettingsProblems: Codable, Equatable, Sendable {
     /// The value that stays in force.
     var kept: String?
     var allowed: Allowed?
+    /// What the setting waits for (`SettingNeed`).
+    var needs: String?
     /// Whether a window has shown the banner.
     var announced = false
 
@@ -71,7 +73,8 @@ struct SettingsProblems: Codable, Equatable, Sendable {
                     kept = values.value(of: key).map { Self.short($0.literal) }
                     allowed = values.catalog[key].map { Allowed($0.kind(values.catalog.host)) }
                 case .malformed: kept = values.value(of: key).map { Self.short($0.literal) }
-                case .unknown, .repeated: break
+                case .needs(let need): needs = need.rawValue
+                case .unknown, .repeated, .ownerOnly: break
                 }
             }
         }

@@ -56,6 +56,18 @@ FakeConsolePty _started(
   return world.ptys.last;
 }
 
+/// [_started], and its session up: Claude Code's input line stood.
+FakeConsolePty _up(
+  FakeAsync async,
+  FakeConsoleWorld world,
+  ConsoleSession console,
+) {
+  final pty = _started(async, world, console)..say(claudePrompt);
+  async.flushMicrotasks();
+  expect(console.awaitsPrompt, isFalse);
+  return pty;
+}
+
 void main() {
   test('a console starts claude attach on its job and learns its terminal', () {
     fakeAsync((async) {
@@ -265,8 +277,7 @@ void main() {
         final world = FakeConsoleWorld()
           ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
         final console = _console(async, world);
-        final pty = _started(async, world, console);
-        pty.say(claudePrompt);
+        final pty = _up(async, world, console);
 
         console.type(
           'look at both',
@@ -509,14 +520,15 @@ void main() {
       });
     });
 
-    test('a viewer that never takes pastes is given nothing, even later', () {
+    test('a viewer up that takes no pastes any more is given nothing, even '
+        'later', () {
       fakeAsync((async) {
         final world = FakeConsoleWorld();
         final console = _console(async, world);
-        final pty = _started(async, world, console);
+        final pty = _up(async, world, console)..say('\x1b[?2004l plain text');
+        async.flushMicrotasks();
 
         console.type('/rename ooo');
-        pty.say('plain text');
         async.elapse(const Duration(seconds: 11));
         pty.say(claudePrompt);
         async.elapse(const Duration(seconds: 1));
@@ -533,7 +545,7 @@ void main() {
         final world = FakeConsoleWorld()
           ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
         final console = _console(async, world);
-        _started(async, world, console);
+        _up(async, world, console);
         final key = sentKeyOfJob('aaaaaaaa');
 
         console.type('first ', after: true);
@@ -550,13 +562,13 @@ void main() {
         final world = FakeConsoleWorld()
           ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
         final console = _console(async, world);
-        final pty = _started(async, world, console);
+        final pty = _up(async, world, console);
         final key = sentKeyOfJob('aaaaaaaa');
         var dropped = 0;
 
         console.type('hello', send: true, onDropped: () => dropped++);
         expect(world.sent!.of(key), hasLength(1));
-        pty.say('plain text');
+        pty.say('\x1b[?2004l plain text');
         async.elapse(const Duration(seconds: 11));
         expect(world.sent!.of(key), isEmpty);
         expect(dropped, 1);
@@ -616,7 +628,7 @@ void main() {
         final world = FakeConsoleWorld()
           ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
         final console = _console(async, world);
-        final pty = _started(async, world, console);
+        final pty = _up(async, world, console);
         final key = sentKeyOfJob('aaaaaaaa');
 
         console.type('one', send: true);
@@ -644,7 +656,7 @@ void main() {
         final world = FakeConsoleWorld()
           ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
         final console = _console(async, world);
-        final pty = _started(async, world, console);
+        final pty = _up(async, world, console);
         final key = sentKeyOfJob('aaaaaaaa');
         final dropped = <String>[];
 
@@ -676,7 +688,7 @@ void main() {
         final world = FakeConsoleWorld()
           ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
         final console = _console(async, world);
-        final pty = _started(async, world, console);
+        final pty = _up(async, world, console);
         final key = sentKeyOfJob('aaaaaaaa');
         List<String> book() => [
           for (final sent in world.sent!.of(key)) sent.text,
@@ -878,7 +890,7 @@ void main() {
         final world = FakeConsoleWorld()
           ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
         final console = _console(async, world);
-        _started(async, world, console);
+        _up(async, world, console);
         final (a, b) = (sentKeyOfJob('aaaaaaaa'), sentKeyOfJob('bbbbbbbb'));
         var dropped = 0;
 
@@ -899,11 +911,11 @@ void main() {
       fakeAsync((async) {
         final world = FakeConsoleWorld();
         final console = _console(async, world);
-        final pty = _started(async, world, console);
+        final pty = _up(async, world, console);
         var dropped = 0;
 
         console.type('/rename ooo', send: true, onDropped: () => dropped++);
-        pty.say('plain text');
+        pty.say('\x1b[?2004l plain text');
         async.elapse(const Duration(seconds: 9));
         expect(dropped, 0, reason: 'still waited for');
         async.elapse(const Duration(seconds: 2));
@@ -960,7 +972,7 @@ void main() {
       fakeAsync((async) {
         final world = FakeConsoleWorld();
         final console = _console(async, world);
-        final pty = _started(async, world, console);
+        final pty = _up(async, world, console);
         var dropped = 0;
 
         console.type('/rename first', send: true, onDropped: () => dropped++);
@@ -1087,7 +1099,7 @@ void main() {
           console.typeOnceAnswered('two', onDropped: () => dropped.add('two'));
           async.elapse(const Duration(seconds: 5));
           expect(pty.written, isEmpty);
-          expect(console.holdsForQuestion, isTrue);
+          expect(console.holdsWords, isTrue);
 
           pty.say(claudePrompt);
           // A moment after the question went (codex review of task 411,
@@ -1102,7 +1114,7 @@ void main() {
           pty.say(claudePrompt);
           async.elapse(const Duration(seconds: 5));
           expect(pty.written.join(), contains('two'));
-          expect(console.holdsForQuestion, isFalse);
+          expect(console.holdsWords, isFalse);
           expect(dropped, isEmpty);
 
           pty.say(claudeLimitMenu);
@@ -1111,10 +1123,10 @@ void main() {
             'three',
             onDropped: () => dropped.add('three'),
           );
-          expect(console.holdsForQuestion, isTrue);
+          expect(console.holdsWords, isTrue);
           console.dispose();
           expect(dropped, ['three']);
-          expect(console.holdsForQuestion, isFalse);
+          expect(console.holdsWords, isFalse);
         });
       });
 
@@ -1143,12 +1155,12 @@ void main() {
           compacting = true;
           async.elapse(const Duration(seconds: 30));
           expect(pty.written, isEmpty, reason: 'it compacts');
-          expect(console.holdsForQuestion, isTrue);
+          expect(console.holdsWords, isTrue);
 
           compacting = false;
           async.elapse(const Duration(seconds: 3));
           expect(pty.written.join(), contains('one'));
-          expect(console.holdsForQuestion, isFalse);
+          expect(console.holdsWords, isFalse);
           console.dispose();
         });
       });
@@ -1175,7 +1187,7 @@ void main() {
           pty.written.clear();
           async.elapse(const Duration(seconds: 20));
           expect(pty.written.join(), isNot(contains('one')));
-          expect(console.holdsForQuestion, isFalse);
+          expect(console.holdsWords, isFalse);
           expect(back, ['two', 'one'], reason: 'the last first');
           console.dispose();
         });
@@ -1196,7 +1208,7 @@ void main() {
           async.elapse(const Duration(seconds: 1));
           pty.written.clear();
           console.typeOnceAnswered('one', onDropped: () {});
-          expect(console.holdsForQuestion, isTrue);
+          expect(console.holdsWords, isTrue);
           async.elapse(const Duration(seconds: 3));
           expect(pty.written, isEmpty);
           async.elapse(const Duration(seconds: 5));
@@ -1288,7 +1300,7 @@ void main() {
         fakeAsync((async) {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
-          final pty = _started(async, world, console);
+          final pty = _up(async, world, console);
           pty.say(claudeLimitMenu);
           final asked = <bool>[];
           console.type(
@@ -1427,7 +1439,7 @@ void main() {
         fakeAsync((async) {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
-          final pty = _started(async, world, console);
+          final pty = _up(async, world, console);
           pty.say(claudeLimitMenu);
           console.type('A', send: true);
           async.elapse(const Duration(seconds: 5));
@@ -1435,6 +1447,291 @@ void main() {
           pty.say(claudePrompt);
           async.elapse(const Duration(seconds: 2));
           expect(pty.written, [pastedA, '\r']);
+          console.dispose();
+        });
+      });
+    });
+
+    // Task 572: a session unloaded comes up in seconds, or, the Mac busy,
+    // in minutes; what was sent it meanwhile came back after ten seconds.
+    group('a session still waking', () {
+      const pastedOne = '\x1b[200~one\x1b[201~';
+      const pastedTwo = '\x1b[200~two\x1b[201~';
+      const waking = "Session can't redraw right now";
+
+      test('keeps a prompt for minutes, and types it once its input line '
+          'first stands', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(waking);
+          final dropped = <String>[];
+          console.typeOnceAnswered('one', onDropped: () => dropped.add('one'));
+          async.elapse(const Duration(minutes: 5));
+          expect(dropped, isEmpty);
+          expect(pty.written, isEmpty);
+          expect(console.awaitsPrompt, isTrue);
+          expect(console.heldWords, ['one']);
+
+          pty.say(claudePrompt);
+          async.flushMicrotasks();
+          expect(console.awaitsPrompt, isFalse);
+          async.elapse(const Duration(seconds: 3));
+          expect(pty.written, [pastedOne, '\r']);
+          expect(dropped, isEmpty);
+          expect(console.holdsWords, isFalse);
+          console.dispose();
+          expect(dropped, isEmpty);
+        });
+      });
+
+      test('types all that was sent it in turn, whoever sent it, none in '
+          'the place of another, and what is only put in after them', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          final dropped = <String>[];
+          console.type('/rename ooo', onDropped: () => dropped.add('name'));
+          console.typeOnceAnswered('one', onDropped: () => dropped.add('one'));
+          // A task from To Do, and a way pressed on the strip.
+          console.type('two', send: true, onDropped: () => dropped.add('two'));
+          console.type('three', send: true, after: true);
+          async.elapse(const Duration(minutes: 1));
+          expect(pty.written, isEmpty);
+          expect(console.heldWords, ['/rename ooo', 'one', 'two', 'three']);
+
+          pty.say(claudePrompt);
+          for (var i = 0; i < 20; i++) {
+            async.elapse(const Duration(milliseconds: 500));
+            pty.say(claudePrompt);
+          }
+          expect(pty.written, [
+            pastedOne,
+            '\r',
+            pastedTwo,
+            '\r',
+            '\x1b[200~three\x1b[201~',
+            '\r',
+            '\x1b[200~/rename ooo\x1b[201~',
+          ]);
+          expect(dropped, isEmpty);
+          console.dispose();
+        });
+      });
+
+      test('one sent while another out of the wait is being typed goes '
+          'after it', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          final dropped = <String>[];
+          console.type('one', send: true, onDropped: () => dropped.add('one'));
+          pty.say(claudePrompt);
+          async.elapse(const Duration(milliseconds: 300));
+          expect(console.typingWaits, isTrue);
+          console.type('two', send: true, onDropped: () => dropped.add('two'));
+          for (var i = 0; i < 10; i++) {
+            async.elapse(const Duration(milliseconds: 500));
+            pty.say(claudePrompt);
+          }
+          expect(pty.written, [pastedOne, '\r', pastedTwo, '\r']);
+          expect(dropped, isEmpty);
+          console.dispose();
+        });
+      });
+
+      test('ways gathered go under the Enter of the one sent after them', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          console.type('first ', after: true);
+          console.type('second', send: true, after: true);
+          async.elapse(const Duration(seconds: 30));
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 3));
+          expect(pty.written, ['\x1b[200~first second\x1b[201~', '\r']);
+          console.dispose();
+        });
+      });
+
+      test('waits out the question it asks as it comes up, the owner\'s '
+          'answer to it, and the compaction chosen in it', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          var compacting = false;
+          final dropped = <String>[];
+          for (final text in ['one', 'two']) {
+            console.type(
+              text,
+              send: true,
+              onDropped: () => dropped.add(text),
+              holds: () => compacting,
+            );
+          }
+          async.elapse(const Duration(seconds: 30));
+          pty.say(claudeLimitMenu);
+          async.elapse(const Duration(minutes: 1));
+          expect(pty.written, isEmpty);
+          // The owner's own Enter answers it.
+          console.terminal.onOutput!('\r');
+          pty.written.clear();
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 2));
+          compacting = true;
+          async.elapse(const Duration(seconds: 40));
+          expect(pty.written, isEmpty);
+          compacting = false;
+          for (var i = 0; i < 10; i++) {
+            async.elapse(const Duration(milliseconds: 500));
+            pty.say(claudePrompt);
+          }
+          expect(pty.written, [pastedOne, '\r', pastedTwo, '\r']);
+          expect(dropped, isEmpty);
+          console.dispose();
+        });
+      });
+
+      for (final (how, end) in [
+        ('its viewer ended', (FakeConsolePty pty) => pty.leave(code: 1)),
+        (
+          'its viewer ended at its question',
+          (FakeConsolePty pty) {
+            pty.say(claudeLimitMenu);
+            pty.leave();
+          },
+        ),
+      ]) {
+        test('gives everything back once $how, the last first', () {
+          fakeAsync((async) {
+            final world = FakeConsoleWorld();
+            final console = _console(async, world);
+            final pty = _started(async, world, console);
+            final back = <String>[];
+            for (final text in ['one', 'two']) {
+              console.type(text, send: true, onDropped: () => back.add(text));
+            }
+            async.elapse(const Duration(seconds: 30));
+            expect(back, isEmpty);
+            end(pty);
+            async.elapse(const Duration(seconds: 1));
+            expect(back, ['two', 'one']);
+            expect(console.holdsWords, isFalse);
+            expect(console.awaitsPrompt, isFalse);
+            console.dispose();
+            expect(back, ['two', 'one']);
+          });
+        });
+      }
+
+      test('gives everything back when claude is not there to wake it', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld()..claude = null;
+          final console = _console(async, world);
+          final back = <String>[];
+          console.type('one', send: true, onDropped: () => back.add('one'));
+          unawaited(console.start(columns: 97, rows: 31));
+          async.flushMicrotasks();
+          expect(console.state, isA<ConsoleFailed>());
+          expect(back, ['one']);
+          console.dispose();
+        });
+      });
+
+      test('gives everything back once another conversation is shown, and '
+          'waits for that one\'s input line anew', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          final back = <String>[];
+          console.type('one', send: true, onDropped: () => back.add('one'));
+          console.follow('bbbbbbbb');
+          expect(back, ['one']);
+
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 2));
+          expect(console.awaitsPrompt, isFalse);
+          pty.say('\x1b[?2004l\x1b[2J$waking');
+          async.flushMicrotasks();
+          console.follow('cccccccc');
+          expect(console.awaitsPrompt, isTrue);
+          console.type('two', send: true, onDropped: () => back.add('two'));
+          async.elapse(const Duration(minutes: 1));
+          expect(back, ['one']);
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 3));
+          expect(pty.written, [pastedTwo, '\r']);
+          console.dispose();
+        });
+      });
+
+      // The helper names no session on the viewer's terminal till Claude
+      // Code writes its file, and the window took that for the list of
+      // conversations ten seconds after the console started.
+      test('is not taken for the list of conversations while the helper '
+          'names no session on its terminal', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          final back = <String>[];
+          console.type('one', send: true, onDropped: () => back.add('one'));
+          async.elapse(const Duration(seconds: 15));
+          console.follow(null);
+          expect(back, isEmpty);
+          expect(console.showing, 'aaaaaaaa');
+          console.follow('aaaaaaaa');
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 3));
+          expect(pty.written, [pastedOne, '\r']);
+          console.dispose();
+        });
+      });
+
+      test('gives what waits back when asked, the last first, telling it '
+          'was taken back and not dropped', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          final said = <String>[];
+          for (final text in ['one', 'two']) {
+            console.typeOnceAnswered(
+              text,
+              onDropped: () => said.add('$text dropped'),
+              onTakenBack: () => said.add('$text back'),
+            );
+          }
+          console.type('three', send: true, onDropped: () => said.add('three'));
+          expect(console.takeBack(), isTrue);
+          expect(said, ['three', 'two back', 'one back']);
+          expect(console.takeBack(), isFalse);
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 20));
+          expect(pty.written, isEmpty);
+          console.dispose();
+          expect(said, hasLength(3));
+        });
+      });
+
+      test('once up, waits the usual ten seconds again', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 2));
+          pty.say('\x1b[?2004l Allow?');
+          final back = <String>[];
+          console.type('one', send: true, onDropped: () => back.add('one'));
+          async.elapse(const Duration(seconds: 11));
+          expect(back, ['one']);
           console.dispose();
         });
       });
@@ -1471,8 +1768,7 @@ void main() {
         fakeAsync((async) {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
-          final pty = _started(async, world, console);
-          pty.say(claudePrompt);
+          final pty = _up(async, world, console);
           final before = world.journal.length;
           final (a, b, c) = (wordPrint('A'), wordPrint('B'), wordPrint('C'));
 
@@ -1513,8 +1809,7 @@ void main() {
             DateTime clock() => _start.add(async.elapsed);
             final book = world.sent = SentPrompts(clock: clock);
             final console = _console(async, world);
-            final pty = _started(async, world, console);
-            pty.say(claudePrompt);
+            final pty = _up(async, world, console);
             final key = sentKeyOfJob('aaaaaaaa');
             int enters() => pty.written.where((bytes) => bytes == '\r').length;
 
@@ -1560,8 +1855,7 @@ void main() {
             DateTime clock() => _start.add(async.elapsed);
             final book = world.sent = SentPrompts(clock: clock);
             final console = _console(async, world);
-            final pty = _started(async, world, console);
-            pty.say(claudePrompt);
+            final pty = _up(async, world, console);
             final key = sentKeyOfJob('aaaaaaaa');
             int enters() => pty.written.where((bytes) => bytes == '\r').length;
 
@@ -1948,8 +2242,7 @@ void main() {
           fakeAsync((async) {
             final world = FakeConsoleWorld();
             final console = _console(async, world);
-            final pty = _started(async, world, console);
-            pty.say(claudePrompt);
+            final pty = _up(async, world, console);
 
             final first = given(console);
             async.elapse(const Duration(milliseconds: 260));
@@ -2287,7 +2580,7 @@ void main() {
         fakeAsync((async) {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
-          final pty = _started(async, world, console);
+          final pty = _up(async, world, console);
           pty.say('\x1b[?2004l Allow?');
           async.flushMicrotasks();
 
@@ -2525,7 +2818,7 @@ void main() {
         fakeAsync((async) {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
-          final pty = _started(async, world, console);
+          final pty = _up(async, world, console);
           pty.say('\x1b[?2004l List of conversations');
           async.flushMicrotasks();
 
@@ -2595,7 +2888,7 @@ void main() {
       fakeAsync((async) {
         final world = FakeConsoleWorld();
         final console = _console(async, world);
-        final pty = _started(async, world, console);
+        final pty = _up(async, world, console);
 
         console.type('/rename first');
         console.type('/rename ooo');
@@ -3049,7 +3342,7 @@ void main() {
           'bbbbbbbb': '/Users/owner/work/banner',
         };
       final console = _console(async, world);
-      _started(async, world, console);
+      _up(async, world, console);
       expect(
         (console.showing, console.folder),
         ('aaaaaaaa', '/Users/owner/work/panel'),

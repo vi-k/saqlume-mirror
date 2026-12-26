@@ -347,6 +347,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+AgentDesk.swif
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+DeviceLease.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ending.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+HeavyRuns.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+HelperSettings.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ios.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Limits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadDesk.swift
@@ -429,6 +430,9 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerTypeBuild.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerTypeIcon.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerWatch.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerWorkflowSource.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperSettingSpecs.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperSettings.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperStateFile.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingCatalog.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingSpec.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsDesk.swift

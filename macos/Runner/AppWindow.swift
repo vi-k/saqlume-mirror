@@ -149,25 +149,18 @@ struct ViewMenuLabels: Equatable {
   var signs = "Signs"
   var robots = "Robots"
   var cups = "Cups"
-  /// «View»'s item that opens the world's page, after «Alerts», the same way.
-  var world = "World"
-  /// Whether that item stands at all, with its ⌘3: a release does not show
-  /// the World (the owner's word of 2026-11-16, «Мир не должен быть виден
-  /// в релизе»). A Dart of before it says nothing, and the item stands.
-  var worldShown = true
   /// «File»'s items on ⌘O and ⌥⌘R for the conversation in the console: its
   /// folder in a code editor and in the Finder.
   var openInEditor = "Open in Code Editor"
   var revealInFinder = "Show in Finder"
-  /// The right panel's other tabs, on ⌃⌘E, ⌃⌘G, ⌃⌘T and ⌃⌘W, in the
-  /// words of their buttons, the same way. The World's is there while a
-  /// world exists; the Explorer's stands first, as its button does.
+  /// The right panel's other tabs, on ⌃⌘E, ⌃⌘G and ⌃⌘T, in the words of
+  /// their buttons, the same way. The Explorer's stands first, as its button
+  /// does.
   var explorer = "Explorer"
   var source = "Source Control"
   var todo = "To Do"
   /// The tab of the project's routines, on ⌃⌘S (task 522).
   var routines = "Routines"
-  var worldTab = "World"
   /// The tab of the changes the centre shows, on ⌃⌘C: its item stays, and is
   /// unavailable while the centre shows none.
   var changesTab = "Changes"
@@ -400,9 +393,6 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   /// Whether the centre shows a console with a job, as the window last said:
   /// over a page or a launch ⌘J has nothing to open.
   private var terminalAvailable = false
-  /// Whether a world exists, and with it the World's tab: its item stands
-  /// in the menu only then.
-  private var worldAvailable = false
   /// Whether the centre shows the changes of a task or a session, as the
   /// window last said: their tab is there only then.
   private var changesAvailable = false
@@ -489,11 +479,10 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     self.agentVersionsScript = agentVersionsScript
     super.init()
     items = [
-      // The centre's pages on ⌘1, ⌘2 and ⌘3 in the menu's order, as Finder
-      // and Xcode number their views (the owner's word of 2026-10-28).
+      // The centre's pages on ⌘1 and ⌘2 in the menu's order, as Finder and
+      // Xcode number their views (the owner's word of 2026-10-28).
       item(ViewMenuLabels.english.overview, #selector(openOverview), key: "1"),
       item(ViewMenuLabels.english.alerts, #selector(openAlerts), key: "2"),
-      item(ViewMenuLabels.english.world, #selector(openWorld), key: "3"),
       NSMenuItem(title: ViewMenuLabels.english.panels, action: nil, keyEquivalent: ""),
       item(ViewMenuLabels.english.terminal, #selector(toggleTerminal), key: "j"),
       // History's tab and back: «беседу сделать отдельной вкладкой наравне
@@ -527,14 +516,12 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     items[Self.signsIndex].submenu = signsMenu
     // A sign beside the words of every item of ours, as macOS 26 gives the
     // nib's own: the owner's «добавь значки в системное меню к надписям» of
-    // 2026-10-29. «Signs» wears the one chosen. «World» the World's tab's
-    // globe: one sign for the World, the owner's word of 2026-11-02
-    // «значок в меню у Мир и Данные Мира должен быть один».
+    // 2026-10-29. «Signs» wears the one chosen.
     for (item, image) in zip(
       items.prefix(Self.signsIndex),
       [
         Self.symbol("square.grid.2x2"), Self.symbol("exclamationmark.triangle"),
-        Self.symbol(Self.worldSign), Self.symbol("rectangle.split.3x1"),
+        Self.symbol("rectangle.split.3x1"),
         Self.symbol("rectangle.bottomthird.inset.filled"),
         Self.symbol("clock.arrow.circlepath"), Self.symbol("sparkles"),
       ])
@@ -542,8 +529,6 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
       item.image = image
     }
     items[Self.signsIndex].image = Self.sign(.robot)
-    // Until the window says a world exists.
-    worldTabItem.isHidden = true
     for (item, name) in [
       (newSession, "plus.bubble"), (inFolder, "folder.badge.plus"),
       (newTerminal, "apple.terminal"), (openInEditor, "chevron.left.forwardslash.chevron.right"),
@@ -641,8 +626,7 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   /// The right panel's tabs, in the order of their buttons: the name the
   /// window knows each by, its letter under [tabMask] and its sign. A
   /// letter to remember each by — H for Health, E for Explorer, G for git,
-  /// T for To Do, S for the routines, «сценарии» (task 522), W for the
-  /// World — the owner's word of 2026-11-06 «клавиши надо поменять.
+  /// T for To Do, S for the routines, «сценарии» (task 522) — the owner's word of 2026-11-06 «клавиши надо поменять.
   /// думаю, сделать буквенные, чтобы было легко запомнить», and of
   /// 2026-11-07 «ставь клавиши как рекомендуешь»; C for the changes the
   /// centre shows (task 483). The signs are those of the buttons, as near as
@@ -653,7 +637,6 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     ("source", "g", "arrow.triangle.branch"),
     ("todo", "t", "checklist"),
     ("routines", "s", "play.circle"),
-    ("world", "w", worldSign),
     ("changes", "c", "plus.forwardslash.minus"),
   ]
 
@@ -662,15 +645,11 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   /// 2026-11-06). No other item of the bar holds these.
   static let tabMask: NSEvent.ModifierFlags = [.control, .command]
 
-  /// The World's sign, on its tab's item and its page's alike: the globe
-  /// with Europe and Africa the owner chose on 2026-11-02.
-  static let worldSign = "globe.europe.africa"
-
   /// The words of [tabs], in their order.
   private static func tabWords(_ labels: ViewMenuLabels) -> [String] {
     [
       labels.health, labels.explorer, labels.source, labels.todo, labels.routines,
-      labels.worldTab, labels.changesTab,
+      labels.changesTab,
     ]
   }
 
@@ -763,15 +742,13 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     for (item, title) in zip(
       items,
       [
-        labels.overview, labels.alerts, labels.world, labels.panels, labels.terminal,
+        labels.overview, labels.alerts, labels.panels, labels.terminal,
         labels.history,
         labels.animation, labels.signs,
       ])
     {
       item.title = title
     }
-    // A hidden item answers no key either: ⌘3 goes with it.
-    items[Self.worldIndex].isHidden = !labels.worldShown
     panelsMenu.title = labels.panels
     for (item, title) in zip(panelItems, Self.tabWords(labels)) {
       item.title = title
@@ -802,7 +779,6 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
 
   @objc private func openOverview() { onOpenSection("overview") }
   @objc private func openAlerts() { onOpenSection("alerts") }
-  @objc private func openWorld() { onOpenSection("world") }
   /// The app menu's «Settings…» on ⌘,: the one way to the settings from
   /// the menu bar, since the owner saw them in «View» as well, 2026-10-24.
   @objc private func openSettings() { onOpenSection("settings") }
@@ -832,24 +808,11 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     onChooseSigns(style)
   }
 
-  /// Where «World», «Panels», «Animation» and «Signs»
-  /// stand in [items].
-  private static let worldIndex = 2
-  static let panelsIndex = 3
-  private static let animationIndex = 6
-  static let signsIndex = 7
-  /// The World's of [panelItems].
-  private var worldTabItem: NSMenuItem {
-    panelItems[Self.tabs.firstIndex { $0.name == "world" }!]
-  }
+  /// Where «Panels», «Animation» and «Signs» stand in [items].
+  static let panelsIndex = 2
+  private static let animationIndex = 5
+  static let signsIndex = 6
   private var animation: NSMenuItem { items[Self.animationIndex] }
-
-  /// Whether a world exists, as the window last said: the item and its key
-  /// come and go with the World's tab.
-  func setWorld(available: Bool) {
-    worldAvailable = available
-    worldTabItem.isHidden = !available
-  }
 
   /// Whether the centre shows changes to list: the item is grey without them,
   /// as «Terminal» is without a console.
@@ -890,11 +853,9 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     // Every tab of blocks at every place, as its button.
     case #selector(toggleTab(_:)):
       switch menuItem.representedObject as? String {
-      case "world": worldAvailable
       case "changes": changesAvailable
       default: true
       }
-    case #selector(openWorld): !menuItem.isHidden
     default: true
     }
   }

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
@@ -88,12 +87,6 @@ import 'package:saqlume/window/status_bar.dart';
 import 'package:saqlume/window/stop_switcher.dart';
 import 'package:saqlume/window/tab_rail.dart';
 import 'package:saqlume/window/window_layout.dart';
-import 'package:saqlume/world/sim/preset.dart';
-import 'package:saqlume/world/sim/start_conditions.dart';
-import 'package:saqlume/world/sim/world.dart';
-import 'package:saqlume/world/view/chronicle_panel.dart';
-import 'package:saqlume/world/world_runner.dart';
-import 'package:saqlume/world/world_store.dart';
 import 'package:xterm2/xterm.dart' show TerminalStyle, TerminalView;
 
 import '../markdown/md_grid_helpers.dart';
@@ -102,8 +95,6 @@ import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_launch_store.dart';
 import '../support/fake_native_host.dart';
-import '../support/grow_here.dart';
-import '../support/prepare_preset_images.dart';
 import '../support/right_fold.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/todo_io.dart';
@@ -111,8 +102,6 @@ import '../support/window_app.dart';
 import '../support/window_consoles.dart';
 
 void main() {
-  // Isolate replies need real async time, outside testWidgets' fake clock.
-  setUpAll(preparePresetImages);
   late FakeHelper helper;
   late FakeNativeHost host;
   final words = lookupAppLocalizations(const Locale('en'));
@@ -251,7 +240,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('status-bar-incidents-press')));
     await tester.pumpAndSettle();
-    expect(opened.window.layout.memoryAt(world: true).tab, PanelTab.health);
+    expect(opened.window.layout.memoryHere.tab, PanelTab.health);
     expect(
       helper.requests
           .where((request) => request.type == 'set_panel_fold')
@@ -1712,55 +1701,17 @@ void main() {
     });
   });
 
-  /// The World's page is a place of its own, whose panel opens on the
-  /// World's tab: what the panel «Данные Мира» showed there.
-  testWidgets('the World page opens the World tab with the chronicle', (
-    tester,
-  ) async {
-    final store = MemoryWorldStore();
-    await store.write(
-      World.create(StartConditions.of(Preset.broadleaf), 1).toJson(),
-    );
-    final runner = WorldRunner(growWorld: growHere, store: store);
-    addTearDown(runner.dispose);
-    final opened = await openWindow(
-      tester,
-      helper,
-      snapshot: snapshotJson(),
-      worldRunner: runner,
-    );
-    expect(find.byKey(const Key('tab-world')), findsNothing);
-    await runner.load();
-    runner.speed = 0;
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('tab-world')), findsOneWidget);
-    expect(openTab(tester), PanelTab.health);
-    expect(find.byType(ChroniclePanel), findsNothing);
-
-    await hostSays(tester, 'openSection', {'section': 'world'});
-    expect(opened.window.layout.place, worldPlace);
-    expect(openTab(tester), PanelTab.world);
-    expect(inside('window-right', find.byType(ChroniclePanel)), findsOneWidget);
-    expect(blockOn('window-right', CompactBlockKind.charts), findsNothing);
-    expect(find.byKey(const Key('window-world')), findsNothing);
-
-    await hostSays(tester, 'openSection', {'section': 'overview'});
-    expect(openTab(tester), PanelTab.health);
-    expect(find.byType(ChroniclePanel), findsNothing);
-    await runner.close();
-  });
-
-  /// «Не отслеживать» on a console the owner opened over the World: the
+  /// «Не отслеживать» on a console the owner opened over a page: the
   /// centre shows the session's project, and the right panel follows that
-  /// project, not the World under it (task 299, review round 1).
-  testWidgets('a console not watched over the World leaves its project in '
+  /// project, not the page under it (task 299, review round 1).
+  testWidgets('a console not watched over a page leaves its project in '
       'both the centre and the panel', (tester) async {
     helper.reply('set_session_tracking', {});
     final opened = await openWindow(
       tester,
       helper,
       layout: WindowLayout.initial.showing(
-        DashboardSection.world,
+        DashboardSection.alerts,
         job: '975e0f1b',
       ),
       snapshot: snapshotJson(
@@ -1779,7 +1730,7 @@ void main() {
       world: FakeConsoleWorld()..leavesOnWrite = {'\x1a'},
     );
     expect(opened.consoles.conductor.shown?.tty, 'ttys010');
-    expect(opened.controller.section, DashboardSection.world);
+    expect(opened.controller.section, DashboardSection.alerts);
 
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
@@ -1801,119 +1752,6 @@ void main() {
     expect(opened.controller.centreProject, '~/work/panel');
     expect(find.byType(ConsoleView), findsNothing);
     expect(opened.window.layout.place, '/Users/owner/work/panel');
-  });
-
-  /// Review focus 2 of the plan: a tab that cannot be drawn is never the
-  /// panel's, so the panel is never left empty.
-  testWidgets('a World tab remembered after the world is gone opens '
-      'Health', (tester) async {
-    await openWindow(
-      tester,
-      helper,
-      layout: WindowLayout.initial.toggledTab(PanelTab.world, world: true),
-      snapshot: snapshotJson(),
-    );
-
-    expect(openTab(tester), PanelTab.health);
-    expect(blockOn('window-right', CompactBlockKind.charts), findsOneWidget);
-    expect(find.byType(ChroniclePanel), findsNothing);
-    expect(find.byKey(const Key('tab-world')), findsNothing);
-  });
-
-  /// The same, the world going while its tab is open.
-  testWidgets('the World tab open, a world discarded leaves Health open', (
-    tester,
-  ) async {
-    host.reply('setWorldMenu', null);
-    final runner = WorldRunner(
-      growWorld: growHere,
-      store: MemoryWorldStore(),
-      newSeed: () => 1,
-    );
-    addTearDown(runner.dispose);
-    await openWindow(
-      tester,
-      helper,
-      snapshot: snapshotJson(),
-      worldRunner: runner,
-    );
-    await runner.create(StartConditions.of(Preset.broadleaf));
-    runner.speed = 0;
-    await tester.pumpAndSettle();
-    expect(openTab(tester), PanelTab.world);
-
-    await runner.discard();
-    await tester.pumpAndSettle();
-    expect(openTab(tester), PanelTab.health);
-    expect(blockOn('window-right', CompactBlockKind.charts), findsOneWidget);
-    expect(find.byType(ChroniclePanel), findsNothing);
-    expect(find.byKey(const Key('tab-world')), findsNothing);
-    await runner.close();
-  });
-
-  /// The design of 2026-11-06 gave the panel a heading, its tab's name; the
-  /// owner's word of 2026-11-09 took it off the tabs of blocks: «не показывать
-  /// название панелей. достаточно названия блоков». The World's tab keeps it:
-  /// the chronicle is no block and has no other name.
-  testWidgets('only the World\'s panel names its tab', (tester) async {
-    final store = MemoryWorldStore();
-    await store.write(
-      World.create(StartConditions.of(Preset.broadleaf), 1).toJson(),
-    );
-    final runner = WorldRunner(growWorld: growHere, store: store);
-    addTearDown(runner.dispose);
-    await openWindow(
-      tester,
-      helper,
-      snapshot: snapshotJson(),
-      worldRunner: runner,
-    );
-    await runner.load();
-    runner.speed = 0;
-    await tester.pumpAndSettle();
-    String heading() => tester
-        .widget<Text>(
-          inside(
-            'window-right',
-            find.descendant(
-              of: find.byKey(const Key('tab-heading')),
-              matching: find.byType(Text),
-            ),
-          ),
-        )
-        .data!;
-
-    final named = inside('window-right', find.byKey(const Key('tab-heading')));
-    expect(named, findsNothing);
-    expect(inside('window-right', find.text(words.tabHealth)), findsNothing);
-    await tester.tap(find.byKey(const Key('tab-todo')));
-    await tester.pumpAndSettle();
-    expect(named, findsNothing);
-    await tester.tap(find.byKey(const Key('tab-world')));
-    await tester.pumpAndSettle();
-    expect(heading(), words.tabWorld);
-    expect(inside('window-right', find.byType(ChroniclePanel)), findsOneWidget);
-    // The tab's name is the chronicle's one heading, and the panel's ground
-    // is the chronicle's: it brings neither of its own.
-    expect(inside('window-right', find.text(words.tabWorld)), findsOneWidget);
-    expect(find.text('Chronicle'), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byType(ChroniclePanel),
-        matching: find.byType(Scaffold),
-      ),
-      findsNothing,
-    );
-    // Over the panel's content, at its top.
-    expect(
-      tester.getTopLeft(find.byKey(const Key('tab-heading'))).dy,
-      tester.getTopLeft(find.byKey(const Key('window-right'))).dy,
-    );
-    expect(
-      tester.getBottomLeft(find.byKey(const Key('tab-heading'))).dy,
-      lessThanOrEqualTo(tester.getTopLeft(find.byType(ChroniclePanel)).dy),
-    );
-    await runner.close();
   });
 
   /// The design of 2026-11-06, «Перенос блоков»: a block carried by its
@@ -2202,7 +2040,7 @@ void main() {
     expect(told('setMinimumWindowWidth', 'width').last, 998);
   });
 
-  /// ⌃⌘H, ⌃⌘G, ⌃⌘T and ⌃⌘W are items of the «View» menu, so they arrive from
+  /// ⌃⌘H, ⌃⌘G and ⌃⌘T are items of the «View» menu, so they arrive from
   /// the host, one message naming the tab: a tab not open opens, the panel
   /// unfolded; the open one's folds the panel, as its button does. The
   /// design of 2026-11-06, «Клавиши и меню «Вид»».
@@ -2222,141 +2060,12 @@ void main() {
     expect(openTab(tester), PanelTab.health);
     expect(WindowLayout.decode(opened.memory.writes.last)!.rightShut, isFalse);
 
-    // A word this build lacks, and the World's with no world, change
-    // nothing and write nothing.
+    // A word this build lacks changes nothing and writes nothing.
     final writes = opened.memory.writes.length;
     await hostSays(tester, 'toggleTab', {'tab': 'sideways'});
-    await hostSays(tester, 'toggleTab', {'tab': 'world'});
     await hostSays(tester, 'toggleTab', {});
     expect(openTab(tester), PanelTab.health);
     expect(opened.memory.writes.length, writes);
-  });
-
-  /// The owner's word of 2026-11-02, «"Данные мира" … без Мира отсутствует»,
-  /// with the plan of 2026-11-06: the World is a tab of the right panel, its
-  /// button there while a world exists, its tab drawing the chronicle.
-  testWidgets('the World\'s tab is there while a world exists and draws its '
-      'chronicle in the right panel', (tester) async {
-    host.reply('setWorldMenu', null);
-    final runner = WorldRunner(
-      growWorld: growHere,
-      store: MemoryWorldStore(),
-      newSeed: () => 1,
-    );
-    addTearDown(runner.dispose);
-    final opened = await openWindow(
-      tester,
-      helper,
-      snapshot: snapshotJson(),
-      worldRunner: runner,
-    );
-    expect(find.byKey(const Key('tab-world')), findsNothing);
-    expect(find.byType(ChroniclePanel), findsNothing);
-    expect(told('setWorldMenu', 'available'), [false]);
-
-    await runner.create(StartConditions.of(Preset.broadleaf));
-    runner.speed = 0;
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('tab-world')), findsOneWidget);
-    expect(openTab(tester), PanelTab.world);
-    expect(inside('window-right', find.byType(ChroniclePanel)), findsOneWidget);
-    expect(blockOn('window-right', CompactBlockKind.charts), findsNothing);
-    expect(find.byKey(const Key('window-world')), findsNothing);
-    expect(told('setWorldMenu', 'available'), [false, true]);
-    // The column of tab buttons at the window's right edge, the panel
-    // against it.
-    final rail = find.byType(TabRail);
-    expect(
-      tester.getTopRight(rail).dx,
-      tester.getTopRight(find.byType(SaqlumeWindow)).dx,
-    );
-    expect(
-      tester.getTopRight(find.byKey(const Key('window-right'))).dx,
-      tester.getTopLeft(rail).dx,
-    );
-    expect(find.byType(TabBar), findsNothing);
-
-    // Folded by ⌃⌘W and back, and written.
-    await hostSays(tester, 'toggleTab', {'tab': 'world'});
-    expect(find.byKey(const Key('window-right')), findsNothing);
-    expect(openTab(tester), isNull);
-    expect(rail, findsOneWidget);
-    expect(WindowLayout.decode(opened.memory.writes.last)!.rightShut, isTrue);
-    await hostSays(tester, 'toggleTab', {'tab': 'world'});
-    expect(openTab(tester), PanelTab.world);
-    expect(WindowLayout.decode(opened.memory.writes.last)!.rightShut, isFalse);
-
-    // The World's page keeps its own, the owner's word of 2026-11-02:
-    // «состояние панелей сохраняется независимо в Мире и во всех остальных
-    // случаях. по умолчанию в Мире открывается панель Мира».
-    await hostSays(tester, 'toggleTab', {'tab': 'world'});
-    await hostSays(tester, 'openSection', {'section': 'world'});
-    expect(openTab(tester), PanelTab.world);
-    await tester.tap(find.byKey(const Key('tab-health')));
-    await tester.pumpAndSettle();
-    expect(openTab(tester), PanelTab.health);
-    expect(blockOn('window-right', CompactBlockKind.charts), findsOneWidget);
-
-    // Off the page again, its fold comes back; and on it again, Health.
-    await hostSays(tester, 'openSection', {'section': 'overview'});
-    expect(openTab(tester), isNull);
-    expect(find.byKey(const Key('window-right')), findsNothing);
-    await hostSays(tester, 'openSection', {'section': 'world'});
-    expect(openTab(tester), PanelTab.health);
-
-    await runner.discard();
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('tab-world')), findsNothing);
-    expect(find.byType(ChroniclePanel), findsNothing);
-    expect(told('setWorldMenu', 'available').last, isFalse);
-    await runner.close();
-  });
-
-  testWidgets('a world created opens its tab, folded or not', (tester) async {
-    host.reply('setWorldMenu', null);
-    final runner = WorldRunner(
-      growWorld: growHere,
-      store: MemoryWorldStore(),
-      newSeed: () => 1,
-    );
-    addTearDown(runner.dispose);
-    await openWindow(
-      tester,
-      helper,
-      snapshot: snapshotJson(),
-      layout: WindowLayout.initial.toggledTab(PanelTab.health, world: false),
-      worldRunner: runner,
-    );
-    expect(openTab(tester), isNull);
-    await runner.create(StartConditions.of(Preset.broadleaf));
-    runner.speed = 0;
-    await tester.pumpAndSettle();
-    expect(openTab(tester), PanelTab.world);
-    expect(inside('window-right', find.byType(ChroniclePanel)), findsOneWidget);
-    await runner.close();
-  });
-
-  testWidgets('a saved world keeps the panel folded', (tester) async {
-    final store = MemoryWorldStore();
-    await store.write(
-      World.create(StartConditions.of(Preset.broadleaf), 1).toJson(),
-    );
-    final runner = WorldRunner(growWorld: growHere, store: store);
-    addTearDown(runner.dispose);
-    await openWindow(
-      tester,
-      helper,
-      snapshot: snapshotJson(),
-      layout: WindowLayout.initial.toggledTab(PanelTab.health, world: false),
-      worldRunner: runner,
-    );
-    await runner.load();
-    runner.speed = 0;
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('tab-world')), findsOneWidget);
-    expect(openTab(tester), isNull);
-    expect(find.byKey(const Key('window-right')), findsNothing);
-    await runner.close();
   });
 
   testWidgets('a divider moves its side within its limits and is written '
@@ -4304,7 +4013,7 @@ void main() {
   /// «при нажатии на "Спать" соответствующее меню» (the owner, 2026-11-11).
   testWidgets('a press on keep awake opens its menu', (tester) async {
     await openWindow(tester, helper, snapshot: snapshotJson());
-    helper.reply('set_sleep_choices', {});
+    helper.reply('change_setting', {});
     expect(find.byTooltip('Awake while agents work'), findsOneWidget);
 
     final press = find.byKey(const ValueKey('status-bar-sleep-press'));
@@ -4328,10 +4037,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       helper.requests
-          .where((request) => request.type == 'set_sleep_choices')
+          .where((request) => request.type == 'change_setting')
           .map((request) => request.payload)
           .last,
-      {'sleep_mode': 'always'},
+      {'key': 'sleep.prevent', 'value': 'always'},
     );
     expect(always, findsNothing, reason: 'a choice closes it');
   });
@@ -4359,7 +4068,7 @@ void main() {
     }
 
     Map<String, Object?>? lastChoice() => helper.requests
-        .where((request) => request.type == 'set_sleep_choices')
+        .where((request) => request.type == 'change_setting')
         .map((request) => request.payload)
         .lastOrNull;
 
@@ -4397,12 +4106,12 @@ void main() {
       tester,
     ) async {
       await openWindow(tester, helper, snapshot: snapshotJson());
-      helper.reply('set_sleep_choices', {});
+      helper.reply('change_setting', {});
       await openMenu(tester);
       await tester.tap(button('sleep-mode-off'));
       await tester.pumpAndSettle();
 
-      expect(lastChoice(), {'sleep_mode': 'off'});
+      expect(lastChoice(), {'key': 'sleep.prevent', 'value': 'off'});
       expect(
         helper.requests.where((request) => request.type == 'update_settings'),
         isEmpty,
@@ -4418,12 +4127,12 @@ void main() {
         helper,
         snapshot: snapshotJson(settings: settingsJson(lidHoldEnabled: false)),
       );
-      helper.reply('set_sleep_choices', {});
+      helper.reply('change_setting', {});
       await openMenu(tester);
       await tester.tap(button('sleep-lid-hold'));
       await tester.pumpAndSettle();
 
-      expect(lastChoice(), {'lid_hold_enabled': true});
+      expect(lastChoice(), {'key': 'sleep.with_lid_closed', 'value': true});
     });
 
     testWidgets('the lid item says how long the hold may stand', (
@@ -4544,7 +4253,7 @@ void main() {
       helper,
       snapshot: snapshotJson(settings: settingsJson(lidHoldEnabled: true)),
     );
-    helper.reply('set_sleep_choices', {});
+    helper.reply('change_setting', {});
     final sleep = find.byKey(const ValueKey('status-bar-sleep'));
     final lid = find.byKey(const ValueKey('status-bar-lid'));
     AgentMark robot() => tester.widget<AgentMark>(
@@ -4581,10 +4290,10 @@ void main() {
     await tester.pump();
     expect(
       helper.requests
-          .where((request) => request.type == 'set_sleep_choices')
+          .where((request) => request.type == 'change_setting')
           .map((request) => request.payload)
           .last,
-      {'lid_hold_enabled': false},
+      {'key': 'sleep.with_lid_closed', 'value': false},
     );
     // Let go, it stays, grey, to be held again.
     expect(robot().color, statusBarQuiet(Theme.of(tester.element(lid))));
@@ -4700,10 +4409,7 @@ void main() {
 
       await tester.tap(find.byKey(ValueKey('status-bar-$item-press')));
       await tester.pumpAndSettle();
-      expect(opened.window.layout.memoryAt(world: true), (
-        tab: tab!,
-        folded: false,
-      ));
+      expect(opened.window.layout.memoryHere, (tab: tab!, folded: false));
       expect(
         helper.requests
             .where((request) => request.type == 'set_panel_fold')
@@ -5923,7 +5629,6 @@ void main() {
     WidgetTester tester, {
     required List<Map<String, Object?>> agents,
     Map<String, String> folders = const {},
-    WorldRunner? worldRunner,
   }) async {
     final root = Directory.systemTemp.createTempSync('window_counts');
     addTearDown(() => root.deleteSync(recursive: true));
@@ -5967,7 +5672,6 @@ void main() {
         ..folders['aaaa0001'] = project
         ..leavesOnWrite = {'\x1a'},
       todo: book,
-      worldRunner: worldRunner,
       watchGit: () {
         final watch = fakeGitWatch(
           changes: {project: 2, worktree: 5},
@@ -6068,29 +5772,18 @@ void main() {
     await endCounted(tester);
   });
 
-  testWidgets('the World page shows no counts', (tester) async {
-    final store = MemoryWorldStore();
-    await store.write(
-      World.create(StartConditions.of(Preset.broadleaf), 1).toJson(),
-    );
-    final runner = WorldRunner(growWorld: growHere, store: store);
-    addTearDown(runner.dispose);
+  testWidgets('a page with no project shows no counts', (tester) async {
     final c = await openCounted(
       tester,
       agents: [agentSessionJson(vendor: 'claude', jobId: '975e0f1b', cwd: '@')],
-      worldRunner: runner,
     );
-    await runner.load();
-    runner.speed = 0;
-    await tester.pumpAndSettle();
     expect(badgeText(tester, 'source'), '2');
 
-    await hostSays(tester, 'openSection', {'section': 'world'});
+    await hostSays(tester, 'openSection', {'section': 'alerts'});
     await tester.pumpAndSettle();
-    expect(c.opened.window.layout.place, worldPlace);
+    expect(c.opened.window.layout.place, noProjectPlace);
     expect(badge('source'), findsNothing);
     expect(badge('todo'), findsNothing);
-    await runner.close();
     await endCounted(tester);
   });
 
@@ -6818,33 +6511,6 @@ void main() {
     await closeTodoBook(tester, book);
   });
 
-  /// The world is otherwise written every thirty seconds: without this a
-  /// quit loses up to half a minute of it.
-  testWidgets('Cmd-Q writes the world before the window answers', (
-    tester,
-  ) async {
-    final store = MemoryWorldStore();
-    final runner = WorldRunner(
-      growWorld: growHere,
-      store: store,
-      newSeed: () => 1,
-    );
-    addTearDown(runner.dispose);
-    await openWindow(tester, helper, worldRunner: runner);
-    await runner.create(StartConditions.of(Preset.broadleaf));
-    for (var i = 0; i < 50; i++) {
-      runner.world!.step();
-    }
-
-    expect(await hostAsks(tester, 'beforeQuit'), isNull);
-
-    final saved = await store.read();
-    final world = jsonDecode(saved!) as Map<String, Object?>;
-    expect(World.fromJson(world).tick, 50);
-    // Its timers may not outlive the case: stopped here, not at tear-down.
-    await runner.close();
-  });
-
   /// «промпт в Беседе не сохраняется после рестарта saqlume», «можно
   /// не сохранять на каждой правке, а только при выходе?» (the owner's task
   /// 119, 2026-12-05): History's prompts' drafts go to the disk at the quit,
@@ -6985,36 +6651,6 @@ void main() {
     );
     expect(await hostAsks(tester, 'beforeQuit'), isNull);
     expect(drafts.of('abc'), PromptDraft.atEnd('почини'));
-  });
-
-  /// Removing saqlume with its data: the data folder goes to the Trash and
-  /// the app quits. The quit may not write the world back into a folder
-  /// that is no longer there (the owner's word of 2026-11-01).
-  testWidgets('a quit after the data went writes no world', (tester) async {
-    host
-      ..reply('trashLocalData', null)
-      ..reply('quit', null);
-    final store = MemoryWorldStore();
-    final runner = WorldRunner(
-      growWorld: growHere,
-      store: store,
-      newSeed: () => 1,
-    );
-    addTearDown(runner.dispose);
-    final opened = await openWindow(tester, helper, worldRunner: runner);
-    await runner.create(StartConditions.of(Preset.broadleaf));
-    final before = await store.read();
-    for (var i = 0; i < 50; i++) {
-      runner.world!.step();
-    }
-
-    expect(await opened.controller.trashLocalDataAndQuit(), isTrue);
-    await tester.pumpAndSettle();
-    expect(await hostAsks(tester, 'beforeQuit'), isNull);
-
-    expect(host.calls.map((call) => call.method), contains('quit'));
-    expect(await store.read(), before);
-    await runner.close();
   });
 
   testWidgets("after the data went no action of the owner's is written", (

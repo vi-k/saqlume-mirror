@@ -427,7 +427,10 @@ void main() {
           AgentSign.alarm,
         );
         expect(_key('periodic-settings-once-date'), findsOneWidget);
-        expect(trackerItemBlock(book, path), CompactBlockKind.trackerRoutineOnce);
+        expect(
+          trackerItemBlock(book, path),
+          CompactBlockKind.trackerRoutineOnce,
+        );
         await press(tester, 'tracker-new-create');
         expect(lastChange()['settings'], {
           'rule': 'once 2027-01-05 09:00',
@@ -1138,6 +1141,55 @@ void main() {
       'kind': 'add_task',
       'title': 'Out today',
       'type': 'post',
+    });
+  });
+
+  // A draft of a type the owner then took away was refused by the helper.
+  testWidgets('a draft of a type taken away is of the default one '
+      '(task 534)', (tester) async {
+    Map<String, Object?> of(int revision, {required bool offered}) => _list(
+      revision: revision,
+      workflow: {
+        ..._workflow(),
+        'types': [
+          trackerTypeJson('feature', name: 'Feature'),
+          trackerTypeJson('post', name: 'Post', offered: offered),
+        ],
+        'default_type': 'feature',
+      },
+    );
+    final book = await bookOf(tester, list: of(1, offered: true));
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    await tester.pumpWidget(app(book, path, made: []));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('tracker-new-type'));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('tracker-new-type-to-post'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Out today');
+    await tester.pump();
+    expect(find.text(words.trackerTypeOfTask('Post')), findsOneWidget);
+
+    helper
+      ..reply('tracker_list', of(2, offered: false))
+      ..reply('tracker_change', of(3, offered: false)..['made'] = 15);
+    await tester.runAsync(() async {
+      helper.publish({
+        ...snapshotJson(),
+        'trackers': [
+          {'project': _project, 'revision': 2},
+        ],
+      });
+      await pumpEventQueue();
+    });
+    await tester.pumpAndSettle();
+    expect(find.text(words.trackerTypeOfTask('Feature')), findsOneWidget);
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pumpAndSettle();
+    expect(lastChange(), {
+      'kind': 'add_task',
+      'title': 'Out today',
+      'type': 'feature',
     });
   });
 

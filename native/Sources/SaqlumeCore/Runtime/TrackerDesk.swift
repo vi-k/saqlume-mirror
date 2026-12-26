@@ -142,6 +142,17 @@ struct TrackerFileRemoval: Equatable, Sendable {
     let was: Data
 }
 
+/// The tasks that go by a type (task 534): the open ones, how many closed
+/// ones have it, and whether every task there is could be asked.
+struct TrackerTypeUse: Sendable {
+    let live: [TrackerItem]
+    let closed: Int
+    let known: Bool
+
+    /// No task has the type: its file may go.
+    var unused: Bool { known && live.isEmpty && closed == 0 }
+}
+
 /// One change the owner's window or a session asks of a project's tracker.
 enum TrackerChange: Equatable, Sendable {
     /// The `.tracker/` folder with an empty `notes.md`.
@@ -609,6 +620,22 @@ enum TrackerChange: Equatable, Sendable {
     /// them: a file changed since is `workflowChanged`, a link in a place
     /// is refused, and what was written before a refusal is put back.
     case typeFiles(key: TrackerTypeKey, made: Bool, writes: [TrackerFileWrite], removals: [TrackerFileRemoval])
+    /// The owner's bin at the type [key] (task 534): every open task that
+    /// goes by it takes the type [to], [list] is written, and [erasing],
+    /// the type's own file and its icon, are deleted, in one commit or none
+    /// of them. The desk counts the tasks anew in [workflow], the choice
+    /// the change was made of: one there with no [to] is `typeInUse`, and
+    /// with any task of the type, open or closed, or an archive that cannot
+    /// say, [erasing] stays and the type only leaves the list.
+    case dropType(
+        key: TrackerTypeKey, to: TrackerTypeKey?, list: TrackerFileWrite, erasing: [TrackerFileRemoval],
+        workflow: TrackerWorkflowChoice)
+    /// The owner's «Return» of the type [key]: [list] written, as in
+    /// `typeFiles`.
+    case offerType(key: TrackerTypeKey, list: TrackerFileWrite)
+    /// The owner's «Make default» at the type [key]: [list] written, as in
+    /// `typeFiles`.
+    case defaultType(key: TrackerTypeKey, list: TrackerFileWrite)
     /// The owner's «New release…»: a release named `title`, its folder
     /// slugged from it, never the next one. Refused with releases off
     /// (`releasesOff`); `workflow` says whether they are, nil the standard.
@@ -812,6 +839,9 @@ extension TrackerChange {
         case let .noteStage(stage, task, .dismiss, _, _, _): "Let go the return of #\(task) to stage \(stage)"
         case let .typeFiles(key, true, _, _): "New type \(key)"
         case let .typeFiles(key, false, _, _): "Sign and colour of type \(key)"
+        case let .dropType(key, _, _, _, _): "Type \(key) taken away"
+        case let .offerType(key, _): "Type \(key) offered again"
+        case let .defaultType(key, _): "Type \(key) made the default"
         case let .newRelease(title, _, nil): "New release: \(title)"
         case let .newRelease(title, _, _?): "New release by a session: \(title)"
         case let .moveToRelease(number, .number(release), _, by, _, add):
@@ -1001,6 +1031,12 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// `docs/records/2026-12-21-types-in-own-files-plan.md`).
     /// `tracker_type_exists`.
     case typeExists(TrackerTypeKey)
+    /// The owner takes away the last type a new task could be given, [key]
+    /// (task 534). `tracker_last_type`.
+    case lastType(TrackerTypeKey)
+    /// Tasks of the type [key] the owner takes away were made since they
+    /// were asked what to do with none (task 534). `tracker_type_in_use`.
+    case typeInUse(TrackerTypeKey, tasks: Int)
     /// A new type's name does not do, or gives no key, [why].
     /// `tracker_bad_type_name`.
     case badTypeName(String)
@@ -1357,6 +1393,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .fieldOwnerOnly: "owner_only"
         case .noType: "tracker_no_type"
         case .typeExists: "tracker_type_exists"
+        case .lastType: "tracker_last_type"
+        case .typeInUse: "tracker_type_in_use"
         case .badTypeName: "tracker_bad_type_name"
         case .badIcon: "tracker_bad_icon"
         case .busy: "tracker_busy"
@@ -1669,6 +1707,12 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .typeExists(key):
             return "The project has a type \(key) already, and its key is made of the name. Give the new type "
                 + "another name, or open the type's file."
+        case let .lastType(key):
+            return "No other type of the project's list applies, so \(key) stays: a new task needs a type. Make "
+                + "another type first."
+        case let .typeInUse(key, tasks):
+            return "\(tasks) open \(tasks == 1 ? "task has" : "tasks have") the type \(key) by now. Nothing was "
+                + "written: choose the type they are to take."
         case let .badTypeName(why):
             return "\(Self.clause(why)). A type's key is made of its name: Latin letters, Cyrillic, digits and "
                 + "dashes, up to \(TrackerTypeKey.longest) characters, and not none."
@@ -2392,6 +2436,10 @@ actor TrackerDesk {
     /// limit is written, and the step that met it refused): its write is
     /// committed all the same, and its events stand.
     private var keptBeforeRefusal = false
+    /// What `dropType` wrote, to put back when git refuses its commit, and
+    /// how many tasks it gave another type.
+    private var fileUndo: [FileDone] = []
+    private var retyped = 0
     /// The stages' clocks (task 72): when the last tick was, and each task's
     /// seconds of work counted since its header's `worked` was last written,
     /// with the stage they belong to and when that was.
@@ -2653,6 +2701,8 @@ actor TrackerDesk {
         lastBrief = nil
         madeFolders = []
         madeTexts = [:]
+        fileUndo = []
+        retyped = 0
         decisionWritten = false
         changeCommitted = false
         rescan()
@@ -2663,10 +2713,13 @@ actor TrackerDesk {
         case .missing: throw TrackerRefusal.noGit
         case .inProjectGit: throw TrackerRefusal.inProjectGit
         }
-        let message = historyMessage(change)
+        var message = historyMessage(change)
         let wrote: Bool
         do {
             wrote = try perform(change)
+            if case let .dropType(_, to?, _, _, _) = change, retyped > 0 {
+                message += ", \(retyped == 1 ? "1 task" : "\(retyped) tasks") to \(to)"
+            }
             lastWrote = wrote
             // A task the change closed lets go of the tasks waiting on it,
             // in the same commit (task 135).
@@ -2708,6 +2761,14 @@ actor TrackerDesk {
             do {
                 try historyCommit(message)
             } catch {
+                // A type taken away goes back whole: half of it would be
+                // tasks of another type and no word of why (task 534).
+                if case .dropType = change {
+                    let whole = putBack(fileUndo)
+                    current = scanned()
+                    if !whole { unsaved = message }
+                    throw error
+                }
                 // New items git refused to keep are taken back, so that a
                 // retry makes them once (codex review 2026-12-01, finding
                 // 7); `.last-number` keeps their numbers, skipped, and is
@@ -3457,7 +3518,13 @@ actor TrackerDesk {
             try writing(into: "") { try writeWorkflowFile(file, was: was, text: text) }
             return true
         case let .typeFiles(_, _, writes, removals):
-            try writing(into: "") { try writeTypeFiles(writes, removals) }
+            try writing(into: "") { _ = try writeTypeFiles(writes, removals) }
+            return true
+        case let .dropType(key, to, list, erasing, workflow):
+            try dropType(key, to: to, list: list, erasing: erasing, workflow: workflow)
+            return true
+        case let .offerType(_, list), let .defaultType(_, list):
+            try writing(into: "") { _ = try writeTypeFiles([list], []) }
             return true
         case let .newRelease(title, workflow, by):
             try newRelease(title: title, workflow: workflow, by: by)
@@ -3513,7 +3580,8 @@ actor TrackerDesk {
     /// order, and on a refusal on the way the ones done put back as they
     /// were. A write over a file goes as a note's does: what an editor saved
     /// meanwhile is put back and refuses it (`replace(expecting:)`).
-    private func writeTypeFiles(_ writes: [TrackerFileWrite], _ removals: [TrackerFileRemoval]) throws {
+    /// Answers what it did, for `putBack`.
+    private func writeTypeFiles(_ writes: [TrackerFileWrite], _ removals: [TrackerFileRemoval]) throws -> [FileDone] {
         // The folder of types a link would lead the writes out of `.tracker/`.
         try TrackerWorkflowFiles.refuseALink(at: absolute(TrackerScan.typesFolder))
         for write in writes {
@@ -3531,7 +3599,7 @@ actor TrackerDesk {
             guard TrackerWorkflowFiles.holds(path, removal.was) else { throw TrackerRefusal.workflowChanged }
         }
         if let first = writes.first { hooks.beforeWorkflowNote?(self, absolute(first.file)) }
-        var done: [(path: String, was: Data?)] = []
+        var done: [FileDone] = []
         do {
             for write in writes {
                 let path = absolute(write.file)
@@ -3546,29 +3614,121 @@ actor TrackerDesk {
                         throw TrackerRefusal.workflowChanged
                     }
                 }
-                done.append((path, write.was))
+                done.append(FileDone(path: path, was: write.was, now: write.bytes))
             }
             for removal in removals {
                 let path = absolute(removal.file)
                 guard TrackerWorkflowFiles.holds(path, removal.was) else { throw TrackerRefusal.workflowChanged }
                 try TrackerWorkflowFiles.remove(at: path)
-                done.append((path, removal.was))
+                done.append(FileDone(path: path, was: removal.was, now: nil))
             }
         } catch {
-            for (path, was) in done.reversed() {
-                do {
-                    if let was {
-                        try TrackerWorkflowFiles.replace(was, at: path)
-                    } else {
-                        try TrackerWorkflowFiles.remove(at: path)
-                    }
-                } catch let undo {
-                    Self.log.error(
-                        "A type's file was not put back: \(String(describing: undo), privacy: .public)")
-                }
-            }
+            putBack(done)
             throw error
         }
+        return done
+    }
+
+    /// A file a change wrote or deleted: its bytes before and after, nil
+    /// where there is none.
+    struct FileDone {
+        let path: String
+        let was: Data?
+        let now: Data?
+    }
+
+    /// The files of [done] as they were, the last one first; one that is
+    /// not as the change left it was written by someone since, and stays.
+    /// True when every one is back.
+    @discardableResult
+    private func putBack(_ done: [FileDone]) -> Bool {
+        var whole = true
+        for file in done.reversed() {
+            do {
+                switch (file.was, file.now) {
+                case let (was?, now?): try TrackerWorkflowFiles.replace(was, at: file.path, expecting: now)
+                case let (was?, nil): try TrackerWorkflowFiles.create(was, at: file.path)
+                case let (nil, now?):
+                    guard TrackerWorkflowFiles.holds(file.path, now) else { throw TrackerRefusal.workflowChanged }
+                    try TrackerWorkflowFiles.remove(at: file.path)
+                case (nil, nil): break
+                }
+            } catch {
+                whole = false
+                Self.log.error("A type's file was not put back: \(String(describing: error), privacy: .public)")
+            }
+        }
+        return whole
+    }
+
+    /// `dropType`: the open tasks of [key] first, then the list, then what
+    /// is erased, so that a stop on the way leaves every task with a type
+    /// the project offers.
+    private func dropType(
+        _ key: TrackerTypeKey, to: TrackerTypeKey?, list: TrackerFileWrite, erasing: [TrackerFileRemoval],
+        workflow: TrackerWorkflowChoice
+    ) throws {
+        if let to {
+            guard to != key else {
+                throw TrackerRefusal.badType(nil, key: to, offered: Self.offeredTypes(workflow).filter { $0 != key })
+            }
+            try Self.requireOffered(to, number: nil, in: workflow)
+        }
+        let use = Self.typeUse(of: key, in: workflow, index: current)
+        if to == nil, !use.live.isEmpty { throw TrackerRefusal.typeInUse(key, tasks: use.live.count) }
+        var writes: [TrackerFileWrite] = []
+        for item in use.live {
+            guard let to else { break }
+            let file = fileOf(item)
+            guard let bytes = FileManager.default.contents(atPath: absolute(file)) else {
+                throw TrackerRefusal.writeFailed("could not read \(file)")
+            }
+            let text = String(decoding: bytes, as: UTF8.self)
+            var doc = TrackerFormat.parse(text)
+            guard !doc.headerBroken else { throw TrackerRefusal.headerBroken(item.number) }
+            doc.set("type", to.rawValue)
+            let after = Self.answeringByWord(TrackerFormat.replacingHeader(in: text, with: doc))
+            writes.append(TrackerFileWrite(file: file, was: bytes, bytes: Data(after.utf8)))
+        }
+        retyped = writes.count
+        fileUndo = try writing(into: "") { try writeTypeFiles(writes + [list], use.unused ? erasing : []) }
+    }
+
+    /// The tasks of the type [key] in [workflow] as the disk has them now.
+    func readTypeUse(of key: TrackerTypeKey, in workflow: TrackerWorkflowChoice) -> TrackerTypeUse {
+        rescan()
+        return Self.typeUse(of: key, in: workflow, index: current)
+    }
+
+    /// A task with no type is one of the type it goes by now
+    /// (`typeChoice(of:in:)`). A closed one is a row of the archive or a
+    /// folder that has not gone into it yet.
+    static func typeUse(
+        of key: TrackerTypeKey, in workflow: TrackerWorkflowChoice, index: TrackerIndex
+    ) -> TrackerTypeUse {
+        var live: [TrackerItem] = []
+        var closed: Set<Int> = []
+        var known = true
+        for item in index.items where item.kind == .task {
+            if item.headerBroken {
+                // Of no type anyone can read: it may be this one.
+                known = false
+            } else if item.isClosedTaskOrRoutine {
+                if item.type == key { closed.insert(item.number) }
+            } else if typeChoice(of: item.type, in: workflow)?.key == key {
+                live.append(item)
+            }
+        }
+        if let archive = index.archive {
+            for row in archive.rows where row.kind == .task {
+                if row.type == key { closed.insert(row.number) }
+                // A row of before task 82 the fill has not reached.
+                if row.type == nil, row.cycle == nil { known = false }
+            }
+        } else {
+            known = false
+        }
+        return TrackerTypeUse(live: live, closed: closed.count, known: known)
     }
 
     /// The folder with an empty `notes.md`, `.last-number` at zero and an

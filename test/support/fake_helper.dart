@@ -28,6 +28,8 @@ final class FakeHelper implements HelperTransport {
     // hook configuration. Nothing standing is the answer a case that does not
     // care about hooks should not have to give itself.
     'describe_hooks': {'hooks': <Object?>[]},
+    // A setting pressed is taken, whatever it is.
+    'change_setting': const {},
     // Asked by the To Do block for the project it stands in: no tracker
     // folder is the answer a case that does not care about it should not have
     // to give itself.

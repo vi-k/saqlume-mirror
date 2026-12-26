@@ -108,9 +108,13 @@ void main() {
     // On its Conversation (task 157).
     expect(conversations, ['job:$job']);
     expect(lead.ready, isFalse, reason: 'no prompt drawn yet');
+    // Words decided on meanwhile wait for its prompt, no note of them
+    // written (task 572); a lead at rest rests all the same.
+    expect(lead.asksInstead, isTrue);
     world.ptys.last.say(claudePrompt);
     await tester.pump();
     expect(lead.ready, isTrue);
+    expect(lead.asksInstead, isFalse);
     expect(lead.compacting, isFalse);
 
     // A question of Claude Code's where the prompt was is one from its

@@ -165,10 +165,19 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   /// (task 424).
   TrackerTypeKey? _type;
 
-  /// The kind the task is made of: the one chosen, else its project's
-  /// default.
-  TrackerTypeKey? get _kind =>
-      _type ?? trackerDefaultType(widget.book.list(_made.project));
+  /// The kind the task is made of: the one chosen while its project offers
+  /// it, else the project's default. A type taken away under the draft is
+  /// no choice any more: the helper would refuse the task (task 534). Till
+  /// the list is read the choice stands.
+  TrackerTypeKey? get _kind {
+    final list = widget.book.list(_made.project);
+    final chosen = _type;
+    if (chosen != null && (list?.workflow?.offered.contains(chosen) ?? true)) {
+      return chosen;
+    }
+    return trackerDefaultType(list);
+  }
+
   var _deferred = false;
 
   /// A task's epic, none outside epics, its tab's till another is chosen;

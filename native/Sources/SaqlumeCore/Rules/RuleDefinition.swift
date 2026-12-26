@@ -731,6 +731,10 @@ struct RuleDefinition: Sendable {
 
     let thresholds: RuleThresholdReporter
 
+    /// Whether the rule measures the same at every setting but off: it reports
+    /// an event, which there is no more or less of.
+    let gradesAlike: Bool
+
     /// Set by a rule whose observations name an `incidentGroup`; `nil` is one
     /// incident per target, which is every rule but one.
     let foldsIncidents: RuleIncidentFold?
@@ -746,6 +750,7 @@ struct RuleDefinition: Sendable {
         sensitivities: [RuleSensitivity] = RuleSensitivity.allCases,
         announces: RuleAnnouncement = .everyTransition,
         thresholds: @escaping RuleThresholdReporter = { _, _ in [] },
+        gradesAlike: Bool = false,
         foldsIncidents: RuleIncidentFold? = nil,
         evaluator: @escaping RuleEvaluator
     ) {
@@ -757,6 +762,7 @@ struct RuleDefinition: Sendable {
         self.sensitivities = RuleSensitivity.allCases.filter(sensitivities.contains)
         self.announces = announces
         self.thresholds = thresholds
+        self.gradesAlike = gradesAlike
         self.foldsIncidents = foldsIncidents
         self.evaluator = evaluator
     }

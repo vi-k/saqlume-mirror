@@ -28,6 +28,10 @@ enum SettingsFile {
             case unknown
             /// The key stands again below, and that line counts.
             case repeated
+            /// A setting under the owner's lock: no line of the file moves it.
+            case ownerOnly
+            /// The line is right, and what the setting needs is not there yet.
+            case needs(SettingNeed)
         }
 
         /// From 1, as an editor counts.
@@ -45,23 +49,27 @@ enum SettingsFile {
         /// what was in force before stays.
         var broken: Set<String> = []
         var problems: [Problem] = []
+        /// The line each value came from.
+        var lines: [String: Int] = [:]
     }
 
     static func parse(_ data: Data, catalog: SettingCatalog) -> Reading {
         var reading = Reading()
-        /// The line a key's value came from.
-        var set: [String: Int] = [:]
         for (index, bytes) in lines(of: data).enumerated() {
             let number = index + 1
             guard let line = Line(bytes) else { continue }
             guard let key = line.key else {
-                let named = line.named.flatMap { catalog[$0]?.key }
+                let named = line.named.flatMap { catalog[$0] }.flatMap { $0.lock == .none ? $0.key : nil }
                 reading.problems.append(Problem(line: number, key: named, found: nil, kind: .malformed))
                 if let named { reading.broken.insert(named) }
                 continue
             }
             guard let spec = catalog[key] else {
                 reading.problems.append(Problem(line: number, key: key, found: line.written, kind: .unknown))
+                continue
+            }
+            guard spec.lock == .none else {
+                reading.problems.append(Problem(line: number, key: key, found: line.written, kind: .ownerOnly))
                 continue
             }
             let kind = spec.kind(catalog.host)
@@ -71,12 +79,12 @@ enum SettingsFile {
                 reading.broken.insert(key)
                 continue
             }
-            if let earlier = set[key] {
+            if let earlier = reading.lines[key] {
                 reading.problems.append(
                     Problem(line: earlier, key: key, found: reading.values[key]?.literal, kind: .repeated))
             }
             reading.values[key] = taken
-            set[key] = number
+            reading.lines[key] = number
         }
         reading.broken.subtract(reading.values.keys)
         reading.problems.sort { $0.line < $1.line }

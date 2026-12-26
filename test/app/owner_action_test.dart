@@ -481,10 +481,8 @@ void main() {
     test('every button that writes nothing itself is known', () {
       final silent = {
         for (final MapEntry(:key, :value) in sources.entries)
-          // The World is in no release, and has no line of its own.
-          if (!key.startsWith('lib/world/'))
-            if (silentPresses(value) case final found when found.isNotEmpty)
-              key: found,
+          if (silentPresses(value) case final found when found.isNotEmpty)
+            key: found,
       };
       final known = {
         for (final MapEntry(:key, :value)

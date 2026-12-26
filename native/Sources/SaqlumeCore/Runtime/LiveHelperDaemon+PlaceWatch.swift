@@ -43,9 +43,12 @@ extension LiveHelperDaemon {
         }
         var toSay: [(token: String, holder: String, process: ProcessIdentity?, text: String)] = []
         for place in idle {
+            // A Claude Code session that a Codex one started inherits the name
+            // of its thread.
             guard let row = place.session, let session = tracked[row], judged[row] != nil,
                   let addressee = LoadRunNotices.addressee(
-                      of: LoadRunNaming(session: row, thread: place.thread), sessions: judged),
+                      of: LoadRunNaming(session: row, thread: session.vendor == .codex ? place.thread : nil),
+                      sessions: judged),
                   case let .session(vendor, id) = addressee.holder
             else { continue }
             let holder = "\(vendor.rawValue) \(id)"

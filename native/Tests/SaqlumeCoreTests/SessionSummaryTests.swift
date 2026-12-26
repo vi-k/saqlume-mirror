@@ -1355,7 +1355,7 @@ final class SessionSummaryTests: XCTestCase {
         let file = fixture.root.appendingPathComponent("conversations/codex-\(Self.sessionA.lowercased()).jsonl")
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
         let settings = await running.daemon.shared.settings()
-        _ = try await running.daemon.handle(.updateSettings(settings))
+        _ = try await running.daemon.handle(.updateSettings(settings), context: .inProcess)
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
 
         // The agent leaving keeps it: it may take the conversation up again

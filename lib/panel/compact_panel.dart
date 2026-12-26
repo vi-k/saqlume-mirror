@@ -19,6 +19,7 @@ import '../console/terminal_row.dart';
 import '../core/model/adb_facts.dart';
 import '../core/model/agent_session.dart';
 import '../core/model/device_lease.dart';
+import '../core/model/helper_setting.dart';
 import '../core/model/host_series.dart';
 import '../core/model/incident.dart';
 import '../core/model/ios_facts.dart';
@@ -2815,7 +2816,9 @@ class _CompactPanelState extends State<CompactPanel>
     CompactBlockKind.processes => processRowItems(
       context,
       rows: widget.controller.settings.compactProcessRows,
-      onRows: (rows) => unawaited(widget.controller.setProcessRows(rows)),
+      onRows: (rows) => unawaited(
+        widget.controller.changeSetting(HelperSetting.processRows, rows),
+      ),
     ),
     _ => const [],
   };

@@ -107,7 +107,6 @@ void main() {
       'sleep_mode': 'off',
       'keep_conversations': true,
     });
-    expect(read.toJson().containsKey('keep_conversations'), isFalse);
     expect(read, Settings.fromJson(const {'sleep_mode': 'off'}));
   });
 

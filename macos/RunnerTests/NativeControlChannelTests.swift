@@ -1199,7 +1199,7 @@ final class NativeControlChannelTests: XCTestCase {
       "setMenuWords",
       words.merging([
         "viewExplorer": "Проводник", "viewSource": "Исходники", "viewTodo": "Дела",
-        "viewRoutines": "Сценарии", "viewWorldTab": "Мир", "viewChangesTab": "Изменения",
+        "viewRoutines": "Сценарии", "viewChangesTab": "Изменения",
       ]) { $1 })
 
     XCTAssertEqual(world.viewLabels.map(\.explorer), ["Explorer", "Проводник"])
@@ -1207,7 +1207,6 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertEqual(world.viewLabels.map(\.source), ["Source Control", "Исходники"])
     XCTAssertEqual(world.viewLabels.map(\.todo), ["To Do", "Дела"])
     XCTAssertEqual(world.viewLabels.map(\.routines), ["Routines", "Сценарии"])
-    XCTAssertEqual(world.viewLabels.map(\.worldTab), ["World", "Мир"])
     XCTAssertEqual(world.viewLabels.map(\.changesTab), ["Changes", "Изменения"])
   }
 
@@ -1232,37 +1231,6 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertEqual(world.viewLabels.map(\.animation), ["Animation", "Анимация"])
     XCTAssertEqual(world.signMotionMenu, [false, true])
     XCTAssertEqual(missing.code, "bad_arguments")
-  }
-
-  /// «View → World»: its word with the others', English from a Dart of
-  /// before it, and the third item of «View» says it.
-  func testViewMenuTakesTheWorldWord() throws {
-    let world = World()
-    let words: [String: Any] = [
-      "quit": "q",
-      "viewOverview": "o", "viewAlerts": "a",
-      "viewHealth": "r", "viewPreferences": "p", "viewFile": "f", "viewNewSession": "n",
-      "viewNewSessionInFolder": "i", "viewTerminal": "t",
-    ]
-
-    _ = world.call("setMenuWords", words)
-    _ = world.call("setMenuWords", words.merging(["viewWorld": "Мир"]) { $1 })
-
-    XCTAssertEqual(world.viewLabels.map(\.world), ["World", "Мир"])
-    let main = NSMenu(title: "Main")
-    main.addItem(NSMenuItem(title: "saqlume", action: nil, keyEquivalent: ""))
-    let view = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
-    view.submenu = NSMenu(title: "View")
-    view.submenu?.addItem(
-      NSMenuItem(
-        title: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)),
-        keyEquivalent: "f"))
-    main.addItem(view)
-    let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { _ in })
-    menu.install(in: main)
-    XCTAssertEqual(view.submenu?.items[2].title, "World")
-    menu.apply(try XCTUnwrap(world.viewLabels.last))
-    XCTAssertEqual(view.submenu?.items[2].title, "Мир")
   }
 
   /// «File → Open in Code Editor» and «Show in Finder»: their words with the

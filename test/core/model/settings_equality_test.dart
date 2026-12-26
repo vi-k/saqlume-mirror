@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:saqlume/core/model/rule_catalogue.dart';
 import 'package:saqlume/core/model/settings.dart';
 
 void main() {
@@ -63,28 +62,5 @@ void main() {
       );
     }
     expect(base, const Settings(sleepMode: SleepMode.agentsOnly));
-  });
-
-  /// Every enumeration the settings carry has a name on the wire, and asking for
-  /// one must not depend on a hand-written table being complete. Sensitivity was
-  /// asked for through such a table with a `!` after it.
-  test('every enumeration the settings carry can name itself on the wire', () {
-    for (final value in RuleSensitivity.values) {
-      expect(sensitivityWireName(value), isNotEmpty);
-    }
-    for (final sleepMode in SleepMode.values) {
-      for (final language in AppLanguage.values) {
-        for (final theme in AppTheme.values) {
-          final written = Settings(
-            sleepMode: sleepMode,
-            language: language,
-            theme: theme,
-          ).toJson();
-          expect(written['sleep_mode'], isNotNull);
-          expect(written['language'], isNotNull);
-          expect(written['theme'], isNotNull);
-        }
-      }
-    }
   });
 }

@@ -393,9 +393,7 @@ enum AgentSign {
   smaller,
 
   /// A globe: its rim, one meridian and the equator: «Open on GitHub» in the
-  /// card of a commit of the Git block. Drawn first for the World's panel,
-  /// «Данные Мира», by the owner's word of 2026-11-02, «значок (и в меню
-  /// тоже) - глобус»; the World's tab wears a glyph of its own.
+  /// card of a commit of the Git block.
   globe,
 
   /// Three sliders, each with its knob: the settings. The same sheet, «5 б»,

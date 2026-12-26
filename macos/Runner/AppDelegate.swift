@@ -64,7 +64,7 @@ class AppDelegate: FlutterAppDelegate {
   /// See `SingleInstance`.
   private var instance: SingleInstance?
   /// Cmd-Q asks Dart what the bottom terminals run, the owner when something
-  /// does, and waits while Dart writes the world and lets the consoles'
+  /// does, and waits while Dart writes the drafts and lets the consoles'
   /// viewers go. See `ConsoleQuit`.
   /// Cmd-Q comes to the quit from inside the key's own handling. See
   /// `QuitOffTheKey`.
@@ -123,8 +123,8 @@ class AppDelegate: FlutterAppDelegate {
       self?.toWindow("openConsentSession", ["sessionId": session])
     })
   /// The window in and out of the owner's sight, told to Dart as it
-  /// changes: the «World» page draws its map only while the owner can see
-  /// it, and the app's own lifecycle says nothing of one window covered by
+  /// changes: what costs work is done only while the owner can see it, and
+  /// the app's own lifecycle says nothing of one window covered by
   /// another app while the panel is still in sight.
   private let windowSight = WindowSight()
   /// What the owner does to the window itself, for the journal of their
@@ -215,12 +215,12 @@ class AppDelegate: FlutterAppDelegate {
       windowStates.watch(window) { [weak self] in self?.toWindow("windowState", ["state": $0]) }
     }
     let viewMenu = ViewMenu(
-      // The window tells the menu's pages from a banner's: ⌘1 to ⌘3 over
+      // The window tells the menu's pages from a banner's: ⌘1 and ⌘2 over
       // their own page go back to the session they left.
       onOpenSection: { [weak self] section in
         self?.openSection(asked: ["section": section, "by": "viewMenu"])
       },
-      // ⌃⌘H, ⌃⌘G, ⌃⌘T and ⌃⌘W: the tab by name; what it opens or folds is the
+      // ⌃⌘H, ⌃⌘G and ⌃⌘T: the tab by name; what it opens or folds is the
       // window's.
       onToggleTab: { [weak self] tab in self?.toWindow("toggleTab", ["tab": tab]) },
       onToggleTerminal: { [weak self] in self?.toWindow("toggleBottomTerminal", [:]) },
@@ -334,7 +334,7 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   /// Cmd-Q and a logout alike. AppKit waits, three
-  /// seconds at most, while Dart writes the world and lets the consoles'
+  /// seconds at most, while Dart writes the drafts and lets the consoles'
   /// viewers go, so every conversation carries on in the background. See
   /// `ConsoleQuit`.
   ///
@@ -456,7 +456,7 @@ class AppDelegate: FlutterAppDelegate {
     toWindow("showConsole", ["tty": tty])
   }
 
-  /// Asks Dart to write the world and let every console's viewer go, and
+  /// Asks Dart to write the drafts and let every console's viewer go, and
   /// calls [done] once it has answered — at once when there is no engine to
   /// ask.
   private func beforeQuit(then done: @escaping () -> Void) {
@@ -813,7 +813,6 @@ class AppDelegate: FlutterAppDelegate {
       setFolderMenu: { [weak self] editor, finder in
         self?.viewMenu?.setFolderItems(editor: editor, finder: finder)
       },
-      setWorldMenu: { [weak self] available in self?.viewMenu?.setWorld(available: available) },
       setChangesMenu: { [weak self] available in
         self?.viewMenu?.setChanges(available: available)
       },

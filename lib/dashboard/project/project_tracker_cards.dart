@@ -17,10 +17,12 @@ import '../../tracker/tracker_start.dart';
 import '../../tracker/tracker_workflow_view.dart';
 import '../../window/window_controller.dart';
 import 'project_short_name.dart' show ProjectPageLine;
+import 'project_types_card.dart';
 
 /// The card of the tracker on the page of the project in [project] (task
 /// 533): a button for each thing to make in it and the project's order of
-/// work, or the button that starts a tracker. No card at all where no tracker
+/// work, or the button that starts a tracker; under it the card of its
+/// types of task (task 534). No card at all where no tracker
 /// may be kept.
 ///
 /// Give it a key of the project: the line of a refusal is the project's.
@@ -172,7 +174,23 @@ class _ProjectTrackerCardsState extends State<ProjectTrackerCards> {
     final list = tracker.list(widget.project);
     final why = _whyOff(AppLocalizations.of(context)!, list);
     final able = why == null && list != null;
-    return _tracker(context, list, able: able, why: why);
+    final card = _tracker(context, list, able: able, why: why);
+    // The types a helper of before task 424 does not say.
+    final workflow = list?.workflow;
+    if (workflow?.types == null) return card;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        card,
+        ProjectTypesCard(
+          project: widget.project,
+          tracker: tracker,
+          workflow: workflow!,
+          links: widget.links,
+          why: why,
+        ),
+      ],
+    );
   }
 
   /// Why the buttons are off, in words the panel says too; null while they

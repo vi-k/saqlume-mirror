@@ -37,8 +37,8 @@ dependencies:
     sdk: flutter
   intl: any
 
-  # @visibleForTesting in the world's sim, which is plain Dart without
-  # Flutter. The version is the one Flutter itself pins.
+  # @visibleForTesting in plain Dart, without Flutter. The version is the one
+  # Flutter itself pins.
   meta: any
 
   # The wall clock the moving signs step by, which a test's fake time moves

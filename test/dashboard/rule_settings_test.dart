@@ -362,7 +362,7 @@ void main() {
     );
   });
 
-  test('settings carry a level this build cannot name back unchanged', () {
+  test('settings keep a level this build cannot name', () {
     final settings = Settings.fromJson({
       'sleep_mode': 'off',
       'rule_sensitivities': {
@@ -370,13 +370,6 @@ void main() {
         'a_rule_from_a_later_build': 'paranoid',
       },
     });
-
-    // Round-tripped whole. A reader that kept only what it understood would
-    // silently undo a setting the owner made from a newer panel.
-    expect(
-      Settings.fromJson(settings.toJson()).ruleSensitivities,
-      settings.ruleSensitivities,
-    );
 
     final moved = settings.withRuleSensitivity(
       'process_burst',
@@ -419,7 +412,6 @@ void main() {
       ..reply('mainAppLoginStatus', 'not_registered')
       ..reply('setMenuWords', null);
     helper.reply('describe_rules', _catalogue());
-    helper.reply('update_settings', settingsJson());
     final controller = AppController(
       client: HelperClient(
         transport: helper,
@@ -445,11 +437,11 @@ void main() {
     await tester.tap(find.text('Off').last);
     await tester.pumpAndSettle();
 
-    final update = helper.requests.lastWhere((r) => r.type == 'update_settings');
-    expect(
-      (update.payload['rule_sensitivities'] as Map)['identical_descendants'],
-      'off',
-    );
+    final update = helper.requests.lastWhere((r) => r.type == 'change_setting');
+    expect(update.payload, {
+      'key': 'incidents.identical_descendants',
+      'value': 'off',
+    });
   });
 
   /// Opens Settings over a helper that describes [ids].
@@ -551,8 +543,7 @@ void main() {
       ..reply('mainAppLoginStatus', 'not_registered')
       ..reply('setMenuWords', null);
     helper.reply('describe_rules', _catalogue());
-    helper.reply('update_settings', settingsJson());
-    helper.hold('update_settings');
+    helper.hold('change_setting');
     final controller = AppController(
       client: HelperClient(
         transport: helper,
@@ -581,7 +572,7 @@ void main() {
           .value,
       RuleSensitivity.off,
     );
-    helper.letGo('update_settings');
+    helper.letGo('change_setting');
     await tester.pumpAndSettle();
   });
 }

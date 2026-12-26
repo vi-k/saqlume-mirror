@@ -268,15 +268,18 @@ struct LiveUninstallHands: UninstallHands {
         for vendor in AgentVendor.installationOrder {
             try manager.remove(vendor: vendor)
         }
-        let settingsURL = places.data.appendingPathComponent("settings.json")
-        var wasEnabled = false
-        if let data = try? Data(contentsOf: settingsURL),
-           let settings = try? JSONDecoder().decode(Settings.self, from: data) {
-            wasEnabled = settings.telegramEnabled
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            try encoder.encode(settings.withTelegramEnabled(false)).write(to: settingsURL, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settingsURL.path)
+        // In both files, the one from before the settings file too: whether
+        // the settings were moved is not to matter here.
+        let telegram = "telegram.on"
+        var wasEnabled = SettingsReading.effective(data: places.data).value(of: telegram) == .flag(true)
+        if wasEnabled {
+            try SettingsStore(data: places.data).change { SettingsFile.replacing(telegram, with: nil, in: $0) }
+        }
+        let files = HelperStateFile(data: places.data)
+        if var former = try? files.readFormer(), former.telegramEnabled {
+            wasEnabled = true
+            former.telegramEnabled = false
+            try files.writeFormer(former, atMost: HelperStateFile.maximumBytes)
         }
         return try Self.removeTelegram(from: credentials(places), wasEnabled: wasEnabled)
     }

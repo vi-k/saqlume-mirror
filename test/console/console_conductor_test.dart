@@ -20,6 +20,7 @@ import 'package:saqlume/console/shell_terminal.dart';
 import 'package:saqlume/console/terminal_screen.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 
+import '../support/claude_screens.dart';
 import '../support/codex_editor.dart';
 import '../support/fake_console_pty.dart';
 import '../support/linux_helper_elsewhere.dart';
@@ -185,6 +186,7 @@ void main() {
       final conductor = _conductor(async, world);
       final first = _open(async, conductor, 'aaaaaaaa');
       _open(async, conductor, 'bbbbbbbb');
+      world.ptys.first.say(claudePrompt);
       async.elapse(const Duration(seconds: 5));
 
       // The helper finds the viewer before what it shows: its list row.
@@ -213,6 +215,7 @@ void main() {
       final world = FakeConsoleWorld();
       final conductor = _conductor(async, world);
       _open(async, conductor, 'aaaaaaaa');
+      world.ptys.single.say(claudePrompt);
       async.elapse(const Duration(seconds: 10));
       conductor.follow([_listRow('ttys010')]);
       final again = _open(async, conductor, 'aaaaaaaa');
@@ -264,6 +267,8 @@ void main() {
       expect(world.spawns, hasLength(1));
 
       // Back, and the viewer went to its list.
+      world.ptys.single.say(claudePrompt);
+      async.flushMicrotasks();
       conductor.follow([_listRow('ttys010'), _jobRow('bbbbbbbb')]);
       async.flushMicrotasks();
       expect(
@@ -402,6 +407,35 @@ void main() {
         ]);
         expect(world.ptys[0].written, isEmpty);
         expect(world.ptys[1].written, ['\x1a']);
+      });
+    });
+
+    // Task 572: closed, it would lose what the owner sent it.
+    test('a console with words waiting for its session to come up is not '
+        'let go to make room, till they went', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world, limit: 2);
+        final first = _open(async, conductor, _job(0));
+        final back = <String>[];
+        first.type('one', send: true, onDropped: () => back.add('one'));
+        _open(async, conductor, _job(1));
+        _open(async, conductor, _job(2));
+        expect(conductor.consoles.map((console) => console.job), [
+          _job(0),
+          _job(1),
+          _job(2),
+        ], reason: 'over the limit rather than lose it');
+
+        world.ptys[0].say(claudePrompt);
+        async.elapse(const Duration(seconds: 3));
+        expect(first.holdsWaking, isFalse);
+        expect(back, isEmpty);
+        _open(async, conductor, _job(3));
+        expect(conductor.consoles.map((console) => console.job), [
+          _job(2),
+          _job(3),
+        ]);
       });
     });
 

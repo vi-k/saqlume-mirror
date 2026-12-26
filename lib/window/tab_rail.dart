@@ -6,7 +6,6 @@ import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart';
 import '../panel/block_carry.dart';
-import '../panel/compact_block.dart' show panelSidePadding, quieted;
 import '../shared/app_buttons.dart' show PlainPress;
 import 'panel_tab.dart';
 
@@ -28,7 +27,7 @@ import 'panel_tab.dart';
 /// there for [springDelay] it opens the tab ([onSpring]), so that it can be
 /// put down where it goes among the tab's blocks. The design of 2026-11-06,
 /// «Перенос блоков», and the owner's word of 23:48, «открывает, если
-/// подождать». The World's button takes no block: the World holds none.
+/// подождать». The changes' button takes none: their tab holds no blocks.
 class TabRail extends StatelessWidget {
   const TabRail({
     super.key,
@@ -51,7 +50,8 @@ class TabRail extends StatelessWidget {
   /// hand passing by does not turn the panel under itself.
   static const springDelay = Duration(milliseconds: 600);
 
-  /// The buttons, top to bottom: the World's only while a world exists.
+  /// The buttons, top to bottom: the changes' only while the centre shows
+  /// them.
   final List<PanelTab> tabs;
 
   /// The tab the panel shows; null while the panel is folded away.
@@ -125,8 +125,8 @@ class TabRail extends StatelessWidget {
       return button;
     }
     return _TabDrop(
-      // Keyed by its tab, so that a button come or gone above it — the
-      // World's — leaves it the carry it is under and the time it counts.
+      // Keyed by its tab, so that a button come or gone beside it leaves it
+      // the carry it is under and the time it counts.
       key: ValueKey(('tab-drop', tab)),
       tab: tab,
       takes: (kind) =>
@@ -223,50 +223,15 @@ class _TabDropState extends State<_TabDrop> {
   }
 }
 
-/// The right panel's title over the World's chronicle: the name of the [tab]
-/// it shows. The design of 2026-11-06 put it over every tab; the owner's word
-/// of 2026-11-09 left it to the chronicle alone, «достаточно названия
-/// блоков». In the quiet small type a block names itself in and the
-/// chronicle heads its lines with, at the panel's side padding, on the
-/// panel's ground.
-class TabHeading extends StatelessWidget {
-  const TabHeading({super.key, required this.tab});
-
-  final PanelTab tab;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ColoredBox(
-      color: theme.colorScheme.surface,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          panelSidePadding,
-          8,
-          panelSidePadding,
-          0,
-        ),
-        child: Text(
-          tabName(AppLocalizations.of(context)!, tab),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: quieted(theme, theme.textTheme.labelSmall),
-        ),
-      ),
-    );
-  }
-}
-
 /// The sign of [tab]'s button. VS Code's own column was the model: a heart
 /// for the machine's health, a fork for the checkouts and their history, a
-/// list of ticks for the tasks, the globe the World's panel wore.
+/// list of ticks for the tasks.
 IconData tabSign(PanelTab tab) => switch (tab) {
   PanelTab.explorer => Icons.folder_copy_outlined,
   PanelTab.health => Icons.monitor_heart_outlined,
   PanelTab.source => Icons.call_split,
   PanelTab.todo => Icons.checklist,
   PanelTab.routines => Icons.play_circle_outline,
-  PanelTab.world => Icons.public,
   PanelTab.changes => Icons.difference_outlined,
 };
 

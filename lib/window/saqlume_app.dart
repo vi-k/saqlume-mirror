@@ -14,7 +14,6 @@ import '../panel/blocks/agent_marks.dart';
 import '../project/git_watch.dart';
 import '../todo/todo_book.dart';
 import '../tracker/tracker_saving.dart';
-import '../world/world_runner.dart';
 import 'agent_versions.dart';
 import 'saqlume_window.dart';
 import 'window_controller.dart';
@@ -33,7 +32,6 @@ class SaqlumeApp extends StatelessWidget {
     this.watchGit,
     required this.launches,
     required this.chooseFolder,
-    required this.world,
     this.initialTheme,
     this.builtAt,
     this.showBuildMoments = true,
@@ -65,10 +63,6 @@ class SaqlumeApp extends StatelessWidget {
   /// ask for a folder.
   final LaunchController launches;
   final FolderChooser chooseFolder;
-
-  /// The world of the «World» page: the app's, running whether the page is
-  /// open or not.
-  final WorldRunner world;
 
   /// The saving of the centre's project's tracker to its repository, on the
   /// status bar (task 88); none in the tests and without git.
@@ -122,7 +116,6 @@ class SaqlumeApp extends StatelessWidget {
         watchGit: watchGit,
         launches: launches,
         chooseFolder: chooseFolder,
-        world: world,
         trackerSaving: trackerSaving,
         limits: limits,
         builtAt: builtAt,

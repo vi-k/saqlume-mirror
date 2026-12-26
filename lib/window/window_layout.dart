@@ -65,8 +65,8 @@ enum WindowSide { left, right }
 /// place of the centre, and what the centre showed last.
 ///
 /// The right panel's blocks stand in its tabs ([tabs]), the owner's word of
-/// 2026-11-06: one panel with tabs in place of the System's, the Project's
-/// beside the console and the World's. A layout written before them is read
+/// 2026-11-06: one panel with tabs in place of the System's and the
+/// Project's beside the console. A layout written before them is read
 /// into the tabs once, and its sides, their hidden blocks and their folds
 /// are written no more. See
 /// `docs/records/2026-11-06-right-panel-tabs-design.md`.
@@ -572,8 +572,8 @@ final class WindowLayout {
 
   /// The tab the right panel showed, and whether it was folded, at each
   /// place the centre has been: by the folder of the console's project,
-  /// [worldPlace] for the World's page, [noProjectPlace] for a centre with
-  /// no project. The owner's word of 2026-11-06: each project keeps its own.
+  /// [noProjectPlace] for a centre with no project. The owner's word of
+  /// 2026-11-06: each project keeps its own.
   final Map<String, TabMemory> tabMemory;
 
   /// The place the centre is at now, whose [tabMemory] the window draws and
@@ -604,29 +604,13 @@ final class WindowLayout {
   }
 
   /// What the right panel shows at [place]: Health, open, at a place never
-  /// seen, the World on the World's page. A World remembered while [world]
-  /// is false — no world exists — reads as Health, so the panel is never
-  /// left empty. Under changes ([changesAt]) it is what their tab keeps,
-  /// their list, open, before anything else was pressed there.
-  TabMemory memoryAt({required bool world}) {
-    final usual = changesAt != null ? PanelTab.changes : PanelTab.health;
-    final kept = switch (changesAt) {
-      (:final row, :final path) => fileTabs[row]?.panels[path],
-      null => tabMemory[place],
-    };
-    final now =
-        kept ??
-        (
-          tab: changesAt == null && place == worldPlace
-              ? PanelTab.world
-              : usual,
-          folded: false,
-        );
-    if (now.tab == PanelTab.world && !world) {
-      return (tab: usual, folded: now.folded);
-    }
-    return now;
-  }
+  /// seen. Under changes ([changesAt]) it is what their tab keeps, their
+  /// list, open, before anything else was pressed there.
+  TabMemory get memoryHere => switch (changesAt) {
+    (:final row, :final path) =>
+      fileTabs[row]?.panels[path] ?? (tab: PanelTab.changes, folded: false),
+    null => tabMemory[place] ?? (tab: PanelTab.health, folded: false),
+  };
 
   /// The same layout with the centre at [place], its blocks those of
   /// [blocks]: [place] itself for null.
@@ -642,7 +626,7 @@ final class WindowLayout {
 
   /// Whether the right panel is the list of the changes in the centre, seen
   /// or folded away: its width is [changesWidth] then.
-  bool get listsChanges => memoryAt(world: true).tab == PanelTab.changes;
+  bool get listsChanges => memoryHere.tab == PanelTab.changes;
 
   /// Whether that list is on the screen.
   bool get showsChangesList => listsChanges && !rightShut;
@@ -650,9 +634,9 @@ final class WindowLayout {
   /// [tab] pressed at [place]: the tab shown, pressed again, folds the
   /// panel; any other, or one under a folded panel, opens it. The changes'
   /// tab is there only under changes, and changes nothing elsewhere.
-  WindowLayout toggledTab(PanelTab tab, {required bool world}) {
+  WindowLayout toggledTab(PanelTab tab) {
     if (tab == PanelTab.changes && changesAt == null) return this;
-    final now = memoryAt(world: world);
+    final now = memoryHere;
     return _remembered((tab: tab, folded: now.tab == tab && !now.folded));
   }
 
@@ -662,7 +646,7 @@ final class WindowLayout {
   WindowLayout shownTab(PanelTab tab) {
     if (tab == PanelTab.changes && changesAt == null) return this;
     final shown = (tab: tab, folded: false);
-    return memoryAt(world: true) == shown ? this : _remembered(shown);
+    return memoryHere == shown ? this : _remembered(shown);
   }
 
   WindowLayout _remembered(TabMemory memory) {
@@ -809,8 +793,8 @@ final class WindowLayout {
   ];
 
   /// Whether the right panel is folded where the centre is now: the fold
-  /// of the tab remembered at [place] ([memoryAt]).
-  bool get rightShut => memoryAt(world: true).folded;
+  /// of the tab remembered at [place] ([memoryHere]).
+  bool get rightShut => memoryHere.folded;
 
   /// The widths [side] may have now: the list of the changes keeps its own
   /// ([changesWidth]).
@@ -2079,18 +2063,6 @@ final class WindowLayout {
   double consoleWidth(double windowWidth) =>
       atChanges(null).centreWidth(windowWidth);
 
-  /// How much narrower the centre of a window [windowWidth] wide grows as a
-  /// world is created: the World's tab opens where the centre is
-  /// ([shownTab]), and the panel with it if it was folded, the window
-  /// widened to its least if it must be. A new world takes the shape of the
-  /// page left it, not of the page its form was on (owner, 2026-11-04: his
-  /// world of 1.29 ran past the page).
-  double newWorldNarrows(double windowWidth) {
-    final after = shownTab(PanelTab.world);
-    final widened = math.max(windowWidth, after.minimumWindowWidth());
-    return centreWidth(windowWidth) - after.centreWidth(widened);
-  }
-
   /// The panel's old arrangement, taken over once: every block it had in
   /// its order, each in its home tab, the hidden ones last there as there is
   /// no hiding now; and its chart rows. The agents' own switch is not
@@ -2427,8 +2399,9 @@ final class WindowLayout {
   /// has its sides spread over them ([spreadOverTabs]), and its right
   /// side's fold read as the fold of the centre with no project. Those keys
   /// are read for that alone, and never written again; what a build before
-  /// kept of the World's panel, its folds and its width, and of the
-  /// console's panel, its width, is not read.
+  /// kept of the console's panel, its width, is not read. A page or a tab
+  /// this build has not — the World's, which left for an app of its own (task
+  /// 557) — reads as Overview and as Health.
   static WindowLayout? fromJson(Object? value) {
     if (value is! Map) return null;
     final placed = <CompactBlockKind>{};

@@ -114,7 +114,7 @@ final class ProjectStop extends CentreStop {
   String toString() => 'ProjectStop($folder$_onTab)';
 }
 
-/// The page of a section: Overview, Incidents, World or Settings.
+/// The page of a section: Overview, Incidents or Settings.
 final class SectionStop extends CentreStop {
   const SectionStop(this.section, {super.tab});
   final DashboardSection section;

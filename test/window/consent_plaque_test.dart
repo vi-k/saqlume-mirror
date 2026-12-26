@@ -35,13 +35,10 @@ import '../support/centre_app.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
 import '../support/hand_ticker.dart';
-import '../support/prepare_preset_images.dart';
 import '../support/run_book_disk.dart';
 import '../support/snapshot_fixtures.dart';
 
 void main() {
-  // Isolate replies need real async time, outside testWidgets' fake clock.
-  setUpAll(preparePresetImages);
   late FakeHelper helper;
   late FakeNativeHost native;
   late Directory root;
@@ -168,10 +165,10 @@ void main() {
   Finder plaque() => find.byType(ConsentPlaque);
 
   bool askedForSettings() =>
-      helper.requests.any((request) => request.type == 'update_settings');
+      helper.requests.any((request) => request.type == 'change_setting');
 
   Map<String, Object?> settingsPayload() => helper.requests
-      .lastWhere((request) => request.type == 'update_settings')
+      .lastWhere((request) => request.type == 'change_setting')
       .payload;
 
   testWidgets('the plaque names the session, its folder, the command and why', (
@@ -305,7 +302,10 @@ void main() {
       await settleDisk(tester);
 
       expect(plaque(), findsNothing);
-      expect(settingsPayload()['agent_run_policy'], policy);
+      expect(settingsPayload(), {
+        'key': 'agents.run_commands',
+        'value': policy,
+      });
       expect(
         runs.describe(run.runId)!.status,
         allowed ? isNot(RunStatus.awaitingOwner) : RunStatus.denied,

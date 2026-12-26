@@ -7,6 +7,8 @@ import '../app/dashboard_section.dart';
 import '../console/console_conductor.dart';
 import '../console/console_launch.dart';
 import '../console/console_link.dart';
+import '../console/console_session.dart' show ConsoleSession;
+import '../console/conversation_prompt.dart' show wayBackToPrompt;
 import '../console/job_login.dart';
 import '../console/job_removal.dart';
 import '../console/shell_terminal.dart';
@@ -447,11 +449,44 @@ final class WindowPanelHost implements PanelHost {
     if (console == null || job == null) return false;
     _controller.showConsole(job);
     _consoles.show(console);
-    if (typing != null) {
-      console.type(typing, send: send, onDropped: onDropped);
-    }
+    if (typing != null) _type(console, job, typing, send, onDropped);
     return true;
   }
+
+  /// [typing] into [console], showing [job]. What is only put into the input
+  /// line, the card's `/rename`, tells nobody where it went: given to a
+  /// session still coming up, it comes back into the Conversation's prompt
+  /// if it never goes, or is taken back (task 572). Of a session up it goes
+  /// or not as ever.
+  void _type(
+    ConsoleSession console,
+    String job,
+    String typing,
+    bool send,
+    void Function()? onDropped,
+  ) {
+    final row = !send && console.queues
+        ? _controller.agentRows.where((row) => row.jobId == job).firstOrNull
+        : null;
+    void back({required bool refused}) {
+      onDropped?.call();
+      if (row != null) wayBackToPrompt(row, typing, refused: refused);
+    }
+
+    console.type(
+      typing,
+      send: send,
+      onDropped: () => back(refused: true),
+      onTakenBack: () => back(refused: false),
+      holds: () => _compacts(job),
+    );
+  }
+
+  /// Whether the session of [job] is in the owner's compaction now: its
+  /// agent drops what is typed meanwhile.
+  bool _compacts(String job) => _controller.agentRows.any(
+    (row) => row.jobId == job && row.compactingSince != null,
+  );
 
   /// The console showing the job, or a new one on it, in the centre. A name
   /// of another shape opens nothing: it reaches a command line.
@@ -475,9 +510,7 @@ final class WindowPanelHost implements PanelHost {
     }
     _controller.showConsole(jobId);
     final console = _consoles.open(jobId);
-    if (typing != null) {
-      console.type(typing, send: send, onDropped: onDropped);
-    }
+    if (typing != null) _type(console, jobId, typing, send, onDropped);
     return true;
   }
 

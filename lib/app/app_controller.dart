@@ -23,6 +23,7 @@ import '../core/model/conversation.dart';
 import '../core/model/device_lease.dart';
 import '../core/model/device_row_kind.dart';
 import '../core/model/diagnostics.dart';
+import '../core/model/helper_setting.dart';
 import '../core/model/history_page.dart';
 import '../core/model/hook_state.dart';
 import '../core/model/host_sample.dart';
@@ -107,7 +108,6 @@ final class AppController extends ChangeNotifier {
     Ticker? silenceBeat,
     String? appVersion,
     DashboardSection section = DashboardSection.overview,
-    bool worldShown = true,
     String? centreJob,
     String? centreItem,
     String? centreProject,
@@ -129,10 +129,7 @@ final class AppController extends ChangeNotifier {
     ticker,
     silenceBeat,
     appVersion,
-    worldShown || section != DashboardSection.world
-        ? section
-        : DashboardSection.overview,
-    worldShown,
+    section,
     isJobName(centreJob) ? centreJob : null,
     !isJobName(centreJob) &&
             centreItem != null &&
@@ -167,7 +164,6 @@ final class AppController extends ChangeNotifier {
     this._silenceBeatTicker,
     this.appVersion,
     this._section,
-    this.worldShown,
     this._centreJob,
     this._centreItem,
     this._centreProject,
@@ -199,12 +195,6 @@ final class AppController extends ChangeNotifier {
       NativeServiceStatus.enabled || null => HelperAbsence.lost,
     };
   }
-
-  /// Whether this build shows the World: its page, its tab and their items
-  /// in «View». Not in a release: «Мир не должен быть виден в релизе» (the
-  /// owner, 2026-11-16). A build without it opens no World page whoever asks,
-  /// the menu, a remembered centre or a press, and its menu has no item for it.
-  final bool worldShown;
 
   /// Which release this application is, when it could read its own bundle.
   ///
@@ -916,7 +906,6 @@ final class AppController extends ChangeNotifier {
     String? session,
     String? incident,
   }) {
-    if (value == DashboardSection.world && !worldShown) return;
     _section = value;
     _incidentAsked = value == DashboardSection.alerts ? incident : null;
     // A page asked for is the page: the console it was under stays where
@@ -1081,17 +1070,17 @@ final class AppController extends ChangeNotifier {
   /// published them back, and its last word otherwise. A switch stands where
   /// the owner put it from the press on, and goes back only when the helper
   /// refuses: his word of 2026-10-30, «сразу делать то, что ожидаем. и только
-  /// потом подтверждать (или отвергать)». So do the silences asked of rows
-  /// ([setSessionTracking]), the folds of the panel ([setPanelFold]), the
-  /// sections and their order ([setSessionSection], [setSectionOrder]), the
-  /// length of the list of processes ([setProcessRows]) and the sleep
-  /// ([setSleepChoices]). Before the first snapshot there is nothing to know, so the defaults
-  /// stated in the design stand in for them.
+  /// потом подтверждать (или отвергать)» ([changeSetting]). So do the silences
+  /// asked of rows ([setSessionTracking]), the folds of the panel
+  /// ([setPanelFold]) and the sections and their order ([setSessionSection],
+  /// [setSectionOrder]). Before the first snapshot there is nothing to know,
+  /// so the defaults stated in the design stand in for them.
   Settings get settings {
-    final sent =
-        _sentSettings ??
-        _snapshot?.settings ??
-        const Settings(sleepMode: SleepMode.agentsOnly);
+    var sent =
+        _snapshot?.settings ?? const Settings(sleepMode: SleepMode.agentsOnly);
+    for (final asked in _settingsAsked.values) {
+      sent = asked.laid(sent);
+    }
     final folded = _foldsAsked.isEmpty
         ? sent
         : sent.copyWith(
@@ -1134,14 +1123,7 @@ final class AppController extends ChangeNotifier {
                 if (wanted && !pinned.pinnedFolders.contains(folder)) folder,
             ],
           );
-    final placed = _withPlacesAsked(kept);
-    final known = _rowsAsked == null && _modeAsked == null && _lidAsked == null
-        ? placed
-        : placed.copyWith(
-            compactProcessRows: _rowsAsked?.rows,
-            sleepMode: _modeAsked?.mode,
-            lidHoldEnabled: _lidAsked?.held,
-          );
+    final known = _withPlacesAsked(kept);
     if (_trackingAsked.isEmpty) return known;
     final since = Map.of(known.mutedSince);
     final mutedNow = [
@@ -2132,6 +2114,7 @@ final class AppController extends ChangeNotifier {
   /// sentences. An older helper cannot answer, and that is not an error worth
   /// showing — the section simply says it cannot be configured from here.
   Future<void> refreshRules() async {
+    final at = _rulesAskedAt = _ruleSettings;
     try {
       final payload = await _client.request<Map<String, Object?>>(
         type: 'describe_rules',
@@ -2141,6 +2124,7 @@ final class AppController extends ChangeNotifier {
         payload,
         'rules',
       ).map(RuleDescription.fromJson).toList();
+      _rulesAt = at;
       _helperKnowsRules = true;
       _notify();
     } on HelperProtocolException catch (error) {
@@ -2155,21 +2139,62 @@ final class AppController extends ChangeNotifier {
     }
   }
 
+  /// The settings the helper's description of the rules depends on: the
+  /// sensitivities, how often Telegram repeats an alert and how long a shut
+  /// lid is held. None before the first snapshot.
+  ({Map<String, String> grades, Duration repeat, Duration lid})?
+  get _ruleSettings => switch (_snapshot?.settings) {
+    final settings? => (
+      grades: settings.ruleSensitivities,
+      repeat: settings.telegramUpdateInterval,
+      lid: settings.lidHoldTimeLimit,
+    ),
+    null => null,
+  };
+
+  /// [_ruleSettings] as they were when the rules at hand were asked for, and
+  /// when they were last asked for at all.
+  ({Map<String, String> grades, Duration repeat, Duration lid})? _rulesAt;
+  ({Map<String, String> grades, Duration repeat, Duration lid})? _rulesAskedAt;
+
+  /// Asks for the rules again once the settings they go by are others,
+  /// whoever changed them: an incident would be explained by the old numbers.
+  void _followRuleSettings() {
+    final now = _ruleSettings;
+    if (now == null) return;
+    // Asked for before there was a snapshot to compare with.
+    _rulesAt ??= now;
+    final asked = _rulesAskedAt ??= now;
+    if (asked.repeat == now.repeat &&
+        asked.lid == now.lid &&
+        mapEquals(asked.grades, now.grades)) {
+      return;
+    }
+    if (_helperKnowsRules) unawaited(refreshRules());
+  }
+
   /// The rules as the helper last described them, each running at the
-  /// sensitivity the owner chose and the helper has not described yet
-  /// ([setRuleSensitivity]). Its thresholds stay the ones the helper gave:
-  /// the numbers are the helper's to say.
-  List<RuleDescription> get rules => List.unmodifiable(
-    _sensitivitiesAsked.isEmpty
-        ? _rules
-        : [
-            for (final rule in _rules)
-              switch (_sensitivitiesAsked[rule.id]) {
-                (:final value, ask: _) => rule.runningAt(value),
-                null => rule,
-              },
-          ],
-  );
+  /// sensitivity it has now, asked or in force, though the helper has not
+  /// described it so yet. Its thresholds stay the ones the helper gave: the
+  /// numbers are the helper's to say.
+  List<RuleDescription> get rules {
+    final described = _rulesAt?.grades ?? const {};
+    final grades = settings.ruleSensitivities;
+    return List.unmodifiable([
+      for (final rule in _rules)
+        if (grades[rule.id] == described[rule.id])
+          rule
+        else
+          switch (grades[rule.id]) {
+            // At its default the setting is not carried.
+            null => rule.runningAt(RuleSensitivity.medium),
+            final name => switch (sensitivityFromWire(name)) {
+              final value? => rule.runningAt(value),
+              null => rule,
+            },
+          },
+    ]);
+  }
 
   /// Where the chart turns orange and red: the load rule's own thresholds at
   /// the setting it runs at, or the rule's medium band until the helper has
@@ -2178,37 +2203,6 @@ final class AppController extends ChangeNotifier {
 
   /// Whether the helper can say what its rules are.
   bool get knowsRules => _helperKnowsRules;
-
-  /// Moves one rule and leaves every other setting as it was written.
-  ///
-  /// The rule runs at it from the press on ([rules]), until the helper
-  /// describes the rules after its answer; a refusal takes it back.
-  Future<void> setRuleSensitivity(String ruleId, RuleSensitivity value) async {
-    final asked = (value: value, ask: ++_sensitivityAsks);
-    _sensitivitiesAsked[ruleId] = asked;
-    _notify();
-    final written = await updateSettings(
-      (settings) => settings.withRuleSensitivity(ruleId, value),
-    );
-    if (!written) {
-      if (_sensitivitiesAsked[ruleId] == asked) {
-        _sensitivitiesAsked.remove(ruleId);
-        _notify();
-      }
-      return;
-    }
-    await refreshRules();
-    // Described after the answer: what the helper says now is its word.
-    if (_sensitivitiesAsked[ruleId] == asked) {
-      _sensitivitiesAsked.remove(ruleId);
-      _notify();
-    }
-  }
-
-  /// The sensitivities chosen the helper has not described yet, by rule:
-  /// which, and which ask it was.
-  final _sensitivitiesAsked = <String, ({RuleSensitivity value, int ask})>{};
-  var _sensitivityAsks = 0;
 
   /// Asks for [chartSpan] of host history thinned into buckets.
   ///
@@ -2287,50 +2281,55 @@ final class AppController extends ChangeNotifier {
     _notify();
   }
 
-  /// The settings as last sent, until the helper has published them back.
+  /// Changes one setting of the helper's.
   ///
-  /// The screen shows them over the helper's last word ([settings]), and a
-  /// write takes a round trip to become that word. A change made inside that
-  /// round trip has to be laid on what was sent, not on what was last
-  /// received — laid on the latter, the second of two switches carried the
-  /// first one's old value back with it.
-  Settings? _sentSettings;
-  var _settingsWrites = 0;
-  var _settingsAwaitingSnapshot = false;
-
-  /// Changes the settings by laying [change] on the last word sent to the
-  /// helper, which is the newest word there is.
-  ///
-  /// Whole settings travel to the helper on every write, so what the caller
-  /// hands over is not one field but all of them; taking the change as a
-  /// function rather than as a finished object is what keeps a caller from
-  /// building it out of a value that is already one round trip old.
-  Future<bool> updateSettings(Settings Function(Settings) change) async {
-    final generation = ++_settingsWrites;
-    final next = change(settings);
-    _sentSettings = next;
+  /// The windows show it from the press on ([settings]), laid over the
+  /// helper's last word, so that another setting changed meanwhile, by the
+  /// other window, a session or a hand in the file, shows too. A refusal takes
+  /// it back, unless the same setting was pressed again since. Answers whether
+  /// it is written.
+  Future<bool> changeSetting<T extends Object>(
+    HelperSetting<T> setting,
+    T value,
+  ) {
+    final asked = _SettingAsked(
+      laid: (settings) => setting.laid(settings, value),
+      after: _settingsAsked[setting.key],
+    );
+    _settingsAsked[setting.key] = asked;
     _notify();
-    final written = await _command(() async {
+    return _command(() async {
       try {
         await _client.request<Map<String, Object?>>(
-          type: 'update_settings',
-          payload: next.toJson(),
+          type: 'change_setting',
+          payload: {'key': setting.key, 'value': setting.wire(value)},
         );
+        asked.answered = true;
       } catch (_) {
-        // Refused: what the helper has is the truth, and the switch goes back
-        // to it rather than standing where the owner left it — before the
-        // refusal is put in words, so they are in the language back on screen.
-        // A newer write already in flight owns the answer instead.
-        if (generation == _settingsWrites) _sentSettings = null;
+        // Before the refusal is put in words, so they are in the language
+        // back on screen.
+        asked.answered = true;
+        if (_settingsAsked[setting.key] == asked) {
+          _settingsAsked.remove(setting.key);
+        }
         rethrow;
       }
     });
-    // A newer write is already in flight and owns the answer; this one has
-    // nothing left to say about what the screen should show.
-    if (generation != _settingsWrites || !written) return written;
-    _settingsAwaitingSnapshot = true;
-    return written;
   }
+
+  /// The settings asked of the helper and not shown yet, by key: the last ask
+  /// of each.
+  final _settingsAsked = <String, _SettingAsked>{};
+
+  /// Takes away what [settings], the helper's word now, answer: it has
+  /// written the setting and says what it has, or says the same already. An
+  /// earlier ask of the same setting still on its way says nothing of the
+  /// later one.
+  void _settleSettingsAsked(Settings settings) => _settingsAsked.removeWhere(
+    (_, asked) =>
+        asked.answered ||
+        (asked.after?.answered ?? true) && asked.laid(settings) == settings,
+  );
 
   /// One click to the window the work is going on in.
   ///
@@ -2504,12 +2503,12 @@ final class AppController extends ChangeNotifier {
   /// The processes the panel lists: the helper's, less those a stop was
   /// confirmed on, with the pins pressed and not yet shown ([setProcessPin])
   /// worn and placed as the helper places them — group by group, each
-  /// by load — and cut to a shorter length asked ([setProcessRows]) as the
+  /// by load — and cut to a shorter length asked ([changeSetting]) as the
   /// helper cuts: by rows ([TopConsumer.rowKey]), so many pinned rows and so
   /// many busy ones, and every orphan.
   List<TopConsumer> get topConsumers {
     final placed = _placedConsumers;
-    final rows = _rowsAsked?.rows;
+    final rows = processRowsAsked ? settings.compactProcessRows : null;
     if (rows == null) return placed;
     return _cutToRows(placed, rows).kept;
   }
@@ -2518,7 +2517,7 @@ final class AppController extends ChangeNotifier {
   /// count, and those a shorter length asked cuts away.
   int get pinnedHidden {
     final helpers = _snapshot?.pinnedHidden ?? 0;
-    final rows = _rowsAsked?.rows;
+    final rows = processRowsAsked ? settings.compactProcessRows : null;
     if (rows == null) return helpers;
     return helpers + _cutToRows(_placedConsumers, rows).pinnedCut;
   }
@@ -2873,8 +2872,8 @@ final class AppController extends ChangeNotifier {
           type: 'set_panel_fold',
           payload: {'name': name, 'folded': folded},
         );
-        // The helper republishes as soon as it has written, as for
-        // [updateSettings]: the first snapshot after the answer is its word.
+        // The helper republishes as soon as it has written: the first
+        // snapshot after the answer is its word.
         if (_foldsAsked[name] == asked) {
           _foldsAsked[name] = (folded: folded, ask: asked.ask, answered: true);
         }
@@ -3056,105 +3055,12 @@ final class AppController extends ChangeNotifier {
         );
       });
 
-  /// The owner makes the panel's list of processes longer or shorter.
-  ///
-  /// Its own route, like the four above, and for one reason more than theirs:
-  /// this is the only one of them that changes what the helper measures. A row
-  /// is a program named and naming reads another process's arguments, so the
-  /// list's length is the helper's business and the panel only asks. The rows
-  /// come back with the answer: every cycle composes the longest length the
-  /// panel offers, and a new length is a cut of what the helper has in hand.
-  ///
-  /// The panel shows the length from the press on ([settings]), and a shorter
-  /// list is cut at once ([topConsumers]); the rows of a longer one are the
-  /// helper's to send. A refusal takes it back. The first snapshot after the
-  /// answer is its word, as for [setPanelFold].
-  Future<void> setProcessRows(int rows) {
-    final asked = (rows: rows, ask: ++_rowAsks, answered: false);
-    _rowsAsked = asked;
-    _notify();
-    return _attempt(() async {
-      try {
-        await _client.request<Map<String, Object?>>(
-          type: 'set_process_rows',
-          payload: {'rows': rows},
-        );
-        if (_rowsAsked == asked) {
-          _rowsAsked = (rows: rows, ask: asked.ask, answered: true);
-        }
-      } catch (_) {
-        // Taken back before the refusal is put in words. A later press owns
-        // it instead.
-        if (_rowsAsked == asked) _rowsAsked = null;
-        rethrow;
-      }
-    });
-  }
-
-  /// The length of the list asked of the helper and not shown yet: which
-  /// length, which ask it was, and whether the helper has answered it.
-  ({int rows, int ask, bool answered})? _rowsAsked;
-  var _rowAsks = 0;
-
-  /// Whether the length the panel shows is still on its way: the list under
-  /// the pointer is not the one the owner asked for, so it is not held yet.
-  bool get processRowsAsked => _rowsAsked != null;
-
-  /// The owner switches the sleep mode, the closed-lid hold, or both, from the
-  /// compact panel.
-  ///
-  /// Its own route rather than the whole settings object, like muting and
-  /// pinning above: two windows sending settings whole would race each other for
-  /// every field in it, and the panel would hand back a theme the owner had just
-  /// changed in the other window.
-  ///
-  /// The panel shows them from the press on ([settings]), until a snapshot
-  /// says the same; a refusal takes them back. The first snapshot after the
-  /// answer is the helper's word, as for [setPanelFold].
-  Future<void> setSleepChoices({SleepMode? mode, bool? lidHoldEnabled}) {
-    final modeAsked = mode == null
-        ? null
-        : (mode: mode, ask: ++_sleepAsks, answered: false);
-    final lidAsked = lidHoldEnabled == null
-        ? null
-        : (held: lidHoldEnabled, ask: ++_sleepAsks, answered: false);
-    if (modeAsked != null) _modeAsked = modeAsked;
-    if (lidAsked != null) _lidAsked = lidAsked;
-    _notify();
-    return _attempt(() async {
-      try {
-        await _client.request<Map<String, Object?>>(
-          type: 'set_sleep_choices',
-          payload: {
-            if (mode != null) 'sleep_mode': sleepModeWireName(mode),
-            'lid_hold_enabled': ?lidHoldEnabled,
-          },
-        );
-        if (modeAsked != null && _modeAsked == modeAsked) {
-          _modeAsked = (
-            mode: modeAsked.mode,
-            ask: modeAsked.ask,
-            answered: true,
-          );
-        }
-        if (lidAsked != null && _lidAsked == lidAsked) {
-          _lidAsked = (held: lidAsked.held, ask: lidAsked.ask, answered: true);
-        }
-      } catch (_) {
-        // Taken back before the refusal is put in words. A later press owns
-        // them instead.
-        if (modeAsked != null && _modeAsked == modeAsked) _modeAsked = null;
-        if (lidAsked != null && _lidAsked == lidAsked) _lidAsked = null;
-        rethrow;
-      }
-    });
-  }
-
-  /// The sleep mode and the lid's hold asked of the helper and not shown
-  /// yet: which, which ask it was, and whether the helper has answered it.
-  ({SleepMode mode, int ask, bool answered})? _modeAsked;
-  ({bool held, int ask, bool answered})? _lidAsked;
-  var _sleepAsks = 0;
+  /// Whether the length of the list of processes the panel shows is still on
+  /// its way: the list under the pointer is not the one the owner asked for,
+  /// so it is not held yet. A shorter list is cut at once ([topConsumers]);
+  /// the rows of a longer one are the helper's to send.
+  bool get processRowsAsked =>
+      _settingsAsked.containsKey(HelperSetting.processRows.key);
 
   /// Writes the vendor's hook, and for Claude its MCP server too.
   ///
@@ -5199,7 +5105,7 @@ final class AppController extends ChangeNotifier {
   }
 
   /// The data directory to the Trash, and the app quits: the window first
-  /// lets go of its terminals and its world, which write there, and once the
+  /// lets go of its terminals and its journal, which write there, and once the
   /// data is gone nothing is left to come back to. False, with the app
   /// staying, when the host refused to move the data: before the window lets
   /// go when it can tell, a folder on another file system than the Trash
@@ -5430,12 +5336,7 @@ final class AppController extends ChangeNotifier {
 
   void _acceptSnapshot(Snapshot sent) {
     final snapshot = sent.onTerminals(_ttyLeaders);
-    if (_settingsAwaitingSnapshot) {
-      // The helper republishes as soon as it has written, so the first snapshot
-      // after the answer is its own word on the subject.
-      _settingsAwaitingSnapshot = false;
-      _sentSettings = null;
-    }
+    _settleSettingsAsked(snapshot.settings);
     final departed = _snapshot?.incidents
         .map((incident) => incident.id)
         .toSet()
@@ -5460,6 +5361,7 @@ final class AppController extends ChangeNotifier {
     final codexRowsBefore = _codexRowsShown;
     _snapshotSent = sent;
     _snapshot = snapshot;
+    _followRuleSettings();
     if (_codexRowsShown != codexRowsBefore) {
       if (_hooksAnswered) _announceHooks();
       // The rows held it, and the program was never looked for: the last of
@@ -5511,22 +5413,6 @@ final class AppController extends ChangeNotifier {
                 ) &&
                 (asked.pinned || !snapshot.pinnedNotRunning.contains(program))),
       );
-    }
-    if (_rowsAsked case (:final rows, ask: _, :final answered)
-        when answered || snapshot.settings.compactProcessRows == rows) {
-      // Answered: the helper says the same, or has written it and says what
-      // it has now — with the rows, which come with the answer.
-      _rowsAsked = null;
-    }
-    if (_modeAsked case (:final mode, ask: _, :final answered)
-        when answered || snapshot.settings.sleepMode == mode) {
-      // Answered: the helper says the same, or has written it and says what
-      // it has now.
-      _modeAsked = null;
-    }
-    if (_lidAsked case (:final held, ask: _, :final answered)
-        when answered || snapshot.settings.lidHoldEnabled == held) {
-      _lidAsked = null;
     }
     if (_agentSectionsAsked.isNotEmpty) {
       // Answered: the helper says the same, or has written it and says what
@@ -6669,8 +6555,6 @@ final class AppController extends ChangeNotifier {
             view: ViewMenuLabels(
               overview: words.sectionOverview,
               alerts: words.sectionAlerts,
-              world: words.sectionWorld,
-              worldShown: worldShown,
               health: words.tabHealth,
               preferences: words.menuSettings,
               file: words.menuFile,
@@ -6691,7 +6575,6 @@ final class AppController extends ChangeNotifier {
               source: words.tabSourceControl,
               todo: words.tabTodo,
               routines: words.tabRoutines,
-              worldTab: words.tabWorld,
               changesTab: words.tabChanges,
               panels: words.viewPanels,
               tools: words.menuTools,
@@ -6846,6 +6729,8 @@ final class AppController extends ChangeNotifier {
         'agent_session_unknown' => words.failureAgentSessionUnknown,
         'agent_sections_full' => words.failureAgentSectionsFull,
         'settings_too_large' => words.failureSettingsTooLarge,
+        'setting_not_written' => words.failureSettingNotWritten,
+        'setting_file_busy' => words.failureSettingFileBusy,
         // Linux: KWallet locked or missing; the token's routes say so rather
         // than the generic failure (task 109).
         'secret_store_locked' => words.failureSecretStoreLocked,
@@ -6927,4 +6812,18 @@ final class _ClaudeMcpFailed implements Exception {
 
   @override
   String toString() => 'claude mcp ${adding ? 'add-json' : 'remove'}: $outcome';
+}
+
+/// A setting asked of the helper ([AppController.changeSetting]).
+final class _SettingAsked {
+  _SettingAsked({required this.laid, required this.after});
+
+  /// The settings with what was asked laid on them.
+  final Settings Function(Settings settings) laid;
+
+  /// The ask of the same setting before this one.
+  final _SettingAsked? after;
+
+  /// Whether the helper has answered it, be it with a refusal.
+  bool answered = false;
 }

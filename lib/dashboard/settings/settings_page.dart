@@ -14,6 +14,7 @@ import '../../console/console_link.dart' show homeAsTilde;
 import '../../core/model/agent_session.dart';
 import '../../core/model/binding_challenge.dart';
 import '../../core/model/diagnostics.dart';
+import '../../core/model/helper_setting.dart';
 import '../../core/model/hook_state.dart';
 import '../../core/model/load_pause.dart';
 import '../../core/model/release_status.dart';
@@ -156,8 +157,9 @@ class SettingsPage extends StatelessWidget {
               selected: {settings.language},
               act: (v) =>
                   Act(OwnerAction.settingChange, what: ActOf.language, to: v),
-              onSelectionChanged: (selection) => _controller.updateSettings(
-                (settings) => settings.copyWith(language: selection.first),
+              onSelectionChanged: (selection) => _controller.changeSetting(
+                HelperSetting.language,
+                selection.first,
               ),
             ),
           ],
@@ -174,9 +176,8 @@ class SettingsPage extends StatelessWidget {
             value: settings.monitoringEnabled,
             act: (v) =>
                 Act(OwnerAction.settingChange, what: ActOf.monitoring, on: v),
-            onChanged: (enabled) => _controller.updateSettings(
-              (settings) => settings.copyWith(monitoringEnabled: enabled),
-            ),
+            onChanged: (enabled) =>
+                _controller.changeSetting(HelperSetting.monitoring, enabled),
           ),
         ),
         _AlertsCard(controller: _controller),
@@ -211,8 +212,9 @@ class SettingsPage extends StatelessWidget {
                 what: ActOf.mode,
                 to: v,
               ),
-              onSelectionChanged: (selection) => _controller.updateSettings(
-                (settings) => settings.copyWith(sleepMode: selection.first),
+              onSelectionChanged: (selection) => _controller.changeSetting(
+                HelperSetting.sleepMode,
+                selection.first,
               ),
             ),
             // Its own consent rather than a wider reading of the mode above.
@@ -240,9 +242,9 @@ class SettingsPage extends StatelessWidget {
                 ),
                 onChanged: settings.sleepMode == SleepMode.off
                     ? null
-                    : (enabled) => _controller.updateSettings(
-                        (settings) =>
-                            settings.copyWith(lidHoldEnabled: enabled),
+                    : (enabled) => _controller.changeSetting(
+                        HelperSetting.lidHold,
+                        enabled,
                       ),
               ),
             if (lidShown &&
@@ -271,9 +273,10 @@ class SettingsPage extends StatelessWidget {
                   what: ActOf.awayReturn,
                   to: v,
                 ),
-                (way) => _controller.updateSettings(
-                  (settings) => settings.copyWith(awayReturn: way),
-                ),
+                (way) {
+                  if (way == null) return;
+                  _controller.changeSetting(HelperSetting.awayReturn, way);
+                },
               )!,
               child: Column(
                 children: [
@@ -369,8 +372,9 @@ class SettingsPage extends StatelessWidget {
               selected: {settings.theme},
               act: (v) =>
                   Act(OwnerAction.settingChange, what: ActOf.theme, to: v),
-              onSelectionChanged: (selection) => _controller.updateSettings(
-                (settings) => settings.copyWith(theme: selection.first),
+              onSelectionChanged: (selection) => _controller.changeSetting(
+                HelperSetting.theme,
+                selection.first,
               ),
             ),
           ],
@@ -1109,8 +1113,9 @@ class _LidHoldLimitChoice extends StatelessWidget {
         what: ActOf.lidHoldLimit,
         count: v.inSeconds,
       ),
-      onSelectionChanged: (selection) => controller.updateSettings(
-        (settings) => settings.copyWith(lidHoldTimeLimit: selection.first),
+      onSelectionChanged: (selection) => controller.changeSetting(
+        HelperSetting.lidHoldTimeLimit,
+        selection.first,
       ),
     );
   }
@@ -1161,9 +1166,9 @@ class _RepeatChoice extends StatelessWidget {
         what: ActOf.telegramRepeat,
         count: v.inSeconds,
       ),
-      onSelectionChanged: (selection) => controller.updateSettings(
-        (settings) =>
-            settings.copyWith(telegramUpdateInterval: selection.first),
+      onSelectionChanged: (selection) => controller.changeSetting(
+        HelperSetting.telegramRepeat,
+        selection.first,
       ),
     );
   }
@@ -1221,7 +1226,10 @@ class _RuleRow extends StatelessWidget {
                 ),
                 (chosen) {
                   if (chosen == null) return;
-                  controller.setRuleSensitivity(rule.id, chosen);
+                  controller.changeSetting(
+                    HelperSetting.incident(rule.id),
+                    chosen,
+                  );
                 },
               ),
               items: [
@@ -1412,9 +1420,8 @@ class _TelegramCardState extends State<_TelegramCard> {
           title: Text(words.settingsTelegramSend),
           act: (v) =>
               Act(OwnerAction.settingChange, what: ActOf.telegram, on: v),
-          onChanged: (enabled) => _controller.updateSettings(
-            (settings) => settings.copyWith(telegramEnabled: enabled),
-          ),
+          onChanged: (enabled) =>
+              _controller.changeSetting(HelperSetting.telegram, enabled),
         ),
         const SizedBox(height: 8),
         Text(
@@ -1583,9 +1590,8 @@ class _UpdatesCardState extends State<_UpdatesCard> {
           title: Text(words.settingsCheckForUpdates),
           act: (v) =>
               Act(OwnerAction.settingChange, what: ActOf.updateChecks, on: v),
-          onChanged: (enabled) => _controller.updateSettings(
-            (settings) => settings.copyWith(updateChecksEnabled: enabled),
-          ),
+          onChanged: (enabled) =>
+              _controller.changeSetting(HelperSetting.updateChecks, enabled),
         ),
         Row(
           children: [

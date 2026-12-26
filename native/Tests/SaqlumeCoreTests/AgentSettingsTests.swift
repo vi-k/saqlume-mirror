@@ -175,10 +175,7 @@ final class AgentSettingsTests: XCTestCase {
         XCTAssertNil(response.error)
         let answered = try ProtocolCodec.decodeDomain(Settings.self, from: try XCTUnwrap(response.payload))
         let inMemory = await running.daemon.shared.settings()
-        let onDisk = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let onDisk = try Settings.kept(in: fixture.root)
         let snapshot = await running.daemon.shared.snapshot()
         let published = try XCTUnwrap(snapshot?.settings, "the change was not published")
         for (name, settings) in [

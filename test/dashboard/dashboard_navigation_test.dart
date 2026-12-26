@@ -6,13 +6,10 @@ import 'package:saqlume/app/dashboard_section.dart';
 
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
-import '../support/prepare_preset_images.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/window_app.dart';
 
 void main() {
-  // Isolate replies need real async time, outside testWidgets' fake clock.
-  setUpAll(preparePresetImages);
   late FakeHelper helper;
   late FakeNativeHost host;
 
@@ -239,40 +236,6 @@ void main() {
       await hostSays(tester, 'openSection', {'section': section.name});
       expect(find.byKey(section.key), findsOneWidget, reason: section.name);
     }
-  });
-
-  /// «View → World» opens the world the way «View → Alerts» opens the
-  /// alerts: by the section's name on the wire.
-  testWidgets('openSection world shows the world page', (tester) async {
-    await open(tester, snapshot: snapshotJson());
-
-    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .handlePlatformMessage(
-          'saqlume/window',
-          const StandardMethodCodec().encodeMethodCall(
-            const MethodCall('openSection', {'section': 'world'}),
-          ),
-          (_) {},
-        );
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(const Key('section-world')), findsOneWidget);
-    // No world yet: the page offers to create one.
-    expect(find.text('Create'), findsOneWidget);
-  });
-
-  /// The menu's item for the world says it in the owner's language, with
-  /// the rest of «View».
-  testWidgets('the view menu is told the word for the world', (tester) async {
-    await open(
-      tester,
-      snapshot: snapshotJson(settings: settingsJson(language: 'ru')),
-    );
-
-    final words =
-        host.calls.lastWhere((call) => call.method == 'setMenuWords').arguments
-            as Map<Object?, Object?>;
-    expect(words['viewWorld'], 'Мир');
   });
 
   testWidgets('marks the data stale when the helper stops answering', (

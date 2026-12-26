@@ -602,7 +602,11 @@ enum ActOf {
   trust,
   type,
   typeBase,
+  typeDefault,
+  typeDrop,
+  typeFile,
   typeLook,
+  typeReturn,
   typeSign,
   undo,
   uninstall,
@@ -622,8 +626,6 @@ enum ActOf {
   worktreeForgetFailed,
   worktreeRemove,
   worktreeRemoveDone,
-  worldBench,
-  worldDelete,
 }
 
 /// One action of the owner's, as [acted] and [act] write it down.

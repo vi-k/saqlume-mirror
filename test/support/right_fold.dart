@@ -7,7 +7,7 @@ extension RightFold on WindowLayout {
   /// centre is, the tab remembered there kept; this layout when it is so
   /// already.
   WindowLayout foldedRight({bool folded = true}) {
-    final now = memoryAt(world: true);
-    return now.folded == folded ? this : toggledTab(now.tab, world: true);
+    final now = memoryHere;
+    return now.folded == folded ? this : toggledTab(now.tab);
   }
 }

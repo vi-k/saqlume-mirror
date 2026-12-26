@@ -370,7 +370,6 @@ final class NativeControlChannel {
     setSignMotionMenu: @escaping (Bool) -> Void = { _ in },
     setSignStyleMenu: @escaping (SignStyle) -> Void = { _ in },
     setFolderMenu: @escaping (_ editor: Bool, _ finder: Bool) -> Void = { _, _ in },
-    setWorldMenu: @escaping (_ available: Bool) -> Void = { _ in },
     setChangesMenu: @escaping (_ available: Bool) -> Void = { _ in },
     setTrackerMenu: @escaping (_ title: String?) -> Void = { _ in },
     applyMenuBarWords: @escaping ([String: String]) -> Void = { _ in },
@@ -425,7 +424,6 @@ final class NativeControlChannel {
     self.setSignMotionMenu = setSignMotionMenu
     self.setSignStyleMenu = setSignStyleMenu
     self.setFolderMenu = setFolderMenu
-    self.setWorldMenu = setWorldMenu
     self.setChangesMenu = setChangesMenu
     self.setTrackerMenu = setTrackerMenu
     self.applyMenuBarWords = applyMenuBarWords
@@ -770,8 +768,6 @@ final class NativeControlChannel {
   /// conversation in the console has a folder (and, for the first, the Mac
   /// an editor).
   private let setFolderMenu: (_ editor: Bool, _ finder: Bool) -> Void
-  /// «View → Panels → World», in the menu while a world exists.
-  private let setWorldMenu: (_ available: Bool) -> Void
   /// «View → Panels → Changes», available while the centre shows changes.
   private let setChangesMenu: (_ available: Bool) -> Void
   /// «Tools → Delete Tracker…» under a title naming the project the window
@@ -1161,12 +1157,6 @@ final class NativeControlChannel {
       }
       setSignStyleMenu(style)
       result(nil)
-    case "setWorldMenu":
-      guard let available = call.arguments(named: "available") as Bool? else {
-        return result(Self.badArguments)
-      }
-      setWorldMenu(available)
-      result(nil)
     case "setChangesMenu":
       guard let available = call.arguments(named: "available") as Bool? else {
         return result(Self.badArguments)
@@ -1473,10 +1463,6 @@ final class NativeControlChannel {
         ?? ViewMenuLabels.english.robots,
       cups: call.arguments(named: "viewCups") as String?
         ?? ViewMenuLabels.english.cups,
-      world: call.arguments(named: "viewWorld") as String?
-        ?? ViewMenuLabels.english.world,
-      worldShown: call.arguments(named: "viewWorldShown") as Bool?
-        ?? ViewMenuLabels.english.worldShown,
       openInEditor: call.arguments(named: "viewOpenInEditor") as String?
         ?? ViewMenuLabels.english.openInEditor,
       revealInFinder: call.arguments(named: "viewRevealInFinder") as String?
@@ -1489,8 +1475,6 @@ final class NativeControlChannel {
         ?? ViewMenuLabels.english.todo,
       routines: call.arguments(named: "viewRoutines") as String?
         ?? ViewMenuLabels.english.routines,
-      worldTab: call.arguments(named: "viewWorldTab") as String?
-        ?? ViewMenuLabels.english.worldTab,
       changesTab: call.arguments(named: "viewChangesTab") as String?
         ?? ViewMenuLabels.english.changesTab,
       panels: call.arguments(named: "viewPanels") as String?

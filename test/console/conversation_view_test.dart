@@ -5339,6 +5339,7 @@ void main() {
           String text, {
           required List<String> images,
           required void Function() onDropped,
+          void Function()? onTakenBack,
         }) {
           typed.add(text);
           return true;

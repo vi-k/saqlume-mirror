@@ -167,6 +167,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case describeQueues = "describe_queues"
     case describeSettings = "describe_settings"
     case setSetting = "set_setting"
+    case changeSetting = "change_setting"
 
     /// The route a request of this kind is read as: itself, or the route
     /// of a name kept from before.
@@ -1075,6 +1076,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// words (task 558).
     case describeSettings(SettingsQuestion)
     case setSetting(SettingChangeRequest)
+    /// The owner's press in the window: one setting to one value, or back to
+    /// its default (task 559).
+    case changeSetting(SettingChangeRequest)
 
     var kind: HelperRouteKind {
         switch self {
@@ -1228,6 +1232,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .describeQueues: .describeQueues
         case .describeSettings: .describeSettings
         case .setSetting: .setSetting
+        case .changeSetting: .changeSetting
         }
     }
 }
@@ -1280,6 +1285,18 @@ enum TrackerWorkflowAction: Equatable, Sendable {
     /// addition when there is none; nil takes a tag away. [icon] as in
     /// `newType`.
     case typeLook(key: TrackerTypeKey, sign: String?, colour: String?, icon: String?)
+    /// What taking the type [key] away would do (task 534): the open and
+    /// the closed tasks that have it, the types they may take, and whether
+    /// its file goes. Writes nothing.
+    case typeUse(key: TrackerTypeKey)
+    /// The owner's bin at the type [key]: out of the project's list, its
+    /// open tasks given the type [to], nil when it has none; its file goes
+    /// too with [erase], as `typeUse` answered, while no task has it.
+    case dropType(key: TrackerTypeKey, to: TrackerTypeKey?, erase: Bool)
+    /// The type [key], outside the project's list, back in it.
+    case offerType(key: TrackerTypeKey)
+    /// The type [key] first in the project's list: a new task is given it.
+    case defaultType(key: TrackerTypeKey)
     /// The project's short name (task 533), nil to take it away: the `name`
     /// of `# Sessions` in the project's `.tracker/workflow.md`, the rest of
     /// it as it is.

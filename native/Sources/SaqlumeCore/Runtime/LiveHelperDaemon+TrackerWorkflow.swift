@@ -165,6 +165,20 @@ extension LiveHelperDaemon {
             (key, path) = try await setTrackerTypeLook(
                 try Self.named(main), key: type, sign: sign, colour: colour, icon: icon, source: source,
                 language: language)
+        case let .typeUse(type):
+            return HelperRouteResponse(
+                type: "tracker_workflow",
+                payload: try await trackerTypeUse(try Self.named(main), key: type, source: source, language: language))
+        case let .dropType(type, to, erase):
+            try await dropTrackerType(
+                try Self.named(main), key: type, to: to, erase: erase, source: source, language: language)
+            key = type
+        case let .offerType(type):
+            try await offerTrackerType(try Self.named(main), key: type, source: source, language: language)
+            key = type
+        case let .defaultType(type):
+            try await makeTrackerTypeDefault(try Self.named(main), key: type, source: source, language: language)
+            key = type
         }
         // The owner's file changed: every list the window reads carries the
         // workflow again, without waiting for a sampling cycle.

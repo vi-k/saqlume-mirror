@@ -12,9 +12,11 @@ and this project uses
 
 - **Ask a session to change a setting.** Tell one of saqlume's sessions what
   should be otherwise, and it finds the setting, changes it on your words and
-  tells you what that does, at once and with no restart. The first such setting
-  is how many heavy runs go at once: two until now, any number up to that of
-  the cores from now on. What you changed is in `settings.conf` in saqlume's
+  tells you what that does, at once and with no restart. It works for how many
+  heavy runs go at once (two until now, any number up to that of the cores from
+  now on), sleep, Telegram, the language, the theme, the check for updates and
+  how readily each incident calls. Whether agents may run commands and take
+  pictures, and monitoring, only you change, in the window. What you changed is in `settings.conf` in saqlume's
   folder, which you can edit by hand too; a wrong line keeps the value from
   before and calls you with a notification.
 
@@ -1184,6 +1186,14 @@ and this project uses
 
 ### Fixed
 
+- **What you send a session still coming up gets there.** A session Claude Code
+  unloaded takes seconds to come up, or minutes on a busy Mac, and a message
+  sent meanwhile came back after ten seconds. Now it waits as long as it takes,
+  through the question Claude Code may ask first, and goes by itself; the
+  Conversation shows it over the prompt, and Esc takes it back. Suggestions
+  and tasks from To Do wait with it and go in the order you sent them, your
+  answers on tasks after them. If the session never comes up, your words are
+  back in the prompt.
 - **What Claude Code writes before a command shows while the command runs.** The
   Conversation got the text only when the command ended, minutes after the
   console with a long one; now it comes within seconds of Claude Code saving it.

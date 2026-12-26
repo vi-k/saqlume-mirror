@@ -1,5 +1,5 @@
-/// The window's «New type…» of the tracker block's ⋯ and «Sign and colour…»
-/// of a task's «Type ▾» (task 424, step 12 of
+/// The window's «New type» of the project's page (task 534) and «Sign and
+/// colour…» of a type there and of a task's «Type ▾» (task 424, step 12 of
 /// `docs/records/2026-12-21-types-in-own-files-plan.md`; «Как заводится
 /// новый тип» and «Знак и цвет» of
 /// `docs/records/2026-12-19-types-in-own-files-design.md`): one dialog for

@@ -1729,6 +1729,9 @@ final class TrackerTypeInfo {
     this.inherited,
     this.ownTags,
     this.offered = false,
+    this.listed,
+    this.file,
+    this.fileProblem,
     this.problem,
     this.cycle,
     this.fields = const [],
@@ -1777,6 +1780,15 @@ final class TrackerTypeInfo {
         _ => null,
       },
       offered: json['offered'] == true,
+      listed: json['listed'] as bool?,
+      file: switch (json['file']) {
+        final String file when file.isNotEmpty => file,
+        _ => null,
+      },
+      fileProblem: switch (json['file_problem']) {
+        final String problem when problem.isNotEmpty => problem,
+        _ => null,
+      },
       problem: switch (json['problem']) {
         final String problem when problem.isNotEmpty => problem,
         _ => null,
@@ -1833,6 +1845,21 @@ final class TrackerTypeInfo {
   /// for a type that does not apply, and from a helper of before.
   final Set<String>? ownTags;
   final bool offered;
+
+  /// Whether the project's list names the type, applying or not (task 534);
+  /// null from a helper of before, which takes no type away either.
+  final bool? listed;
+
+  /// Whether the type is in the project's list, as far as the helper says:
+  /// one of before says only what applies and why the rest does not.
+  bool get inList => listed ?? (offered || problem != null);
+
+  /// The project's own file of the type, whole, to open: broken or not;
+  /// null for a type the project has none of.
+  final String? file;
+
+  /// What is wrong with [file] while a lower file applies in its place.
+  final String? fileProblem;
   final String? problem;
   final List<TrackerStageMark>? cycle;
 

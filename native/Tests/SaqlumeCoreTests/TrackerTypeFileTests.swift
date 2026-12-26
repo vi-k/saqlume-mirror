@@ -379,6 +379,59 @@ final class TrackerTypeFileTests: XCTestCase {
         XCTAssertNil(TrackerTypeFileText.addingType(key, to: "# Task <!-- x --> {types: bug}\n", list: list, language: .en))
     }
 
+    // A standard type back in the list stands before the ones that follow it
+    // in the standard order, so that the feature is the default again; the
+    // rest of the list keeps its order (task 534).
+    func testAStandardKeyGoesBackToItsPlaceInTheList() {
+        func adding(_ key: TrackerTypeKey, _ types: String) -> String? {
+            TrackerTypeFileText.addingType(
+                key, to: "# Task {types: \(types)}\n", list: TrackerTypeKey.standard, language: .en)
+        }
+        XCTAssertEqual(adding(.feature, "bug debt post"), "# Task {types: feature bug debt post}\n")
+        XCTAssertEqual(adding(.bug, "post feature Debt"), "# Task {types: post feature bug Debt}\n")
+        XCTAssertEqual(adding(.bug, "debt feature"), "# Task {types: bug debt feature}\n")
+        XCTAssertEqual(adding(.debt, "feature post"), "# Task {types: feature post debt}\n")
+        XCTAssertEqual(adding(.bug, ""), "# Task {types: bug}\n")
+    }
+
+    // A key leaves the list wherever it stands and however it is written;
+    // the other tags, the line ends and a byte order mark stay (task 534).
+    func testAKeyLeavesTheListOfTheTaskHeading() {
+        func removing(_ key: TrackerTypeKey, _ text: String, _ language: AppLanguage.Resolved = .en) -> String? {
+            TrackerTypeFileText.removingType(
+                key, from: text, list: TrackerTypeKey.standard + [post], language: language)
+        }
+        func types(_ key: TrackerTypeKey, _ types: String) -> String? {
+            removing(key, "# Task {sign: pin, types: \(types), colour: blue}\n")
+        }
+        XCTAssertEqual(types(.feature, "feature bug post"), "# Task {sign: pin, types: bug post, colour: blue}\n")
+        XCTAssertEqual(types(.bug, "feature bug post"), "# Task {sign: pin, types: feature post, colour: blue}\n")
+        XCTAssertEqual(types(post, "feature bug post"), "# Task {sign: pin, types: feature bug, colour: blue}\n")
+        XCTAssertEqual(types(.bug, "BUG feature bug"), "# Task {sign: pin, types: feature, colour: blue}\n")
+        XCTAssertEqual(
+            removing(.bug, "\u{FEFF}Intro.\r\n\r\n# Task\r\n## A {id: a, gate}\r\n"),
+            "\u{FEFF}Intro.\r\n\r\n# Task {types: feature debt post}\r\n## A {id: a, gate}\r\n")
+        let mark = TrackerWorkflowDocument.extendsMark
+        XCTAssertEqual(removing(.bug, mark + "\n", .ru), mark + "\n\n# Задача {types: feature debt post}\n")
+        XCTAssertNil(removing(.bug, "# Task <!-- x --> {types: bug feature}\n"))
+    }
+
+    // The default goes first; the rest keep their order.
+    func testAKeyGoesFirstInTheListOfTheTaskHeading() {
+        func first(_ key: TrackerTypeKey, _ text: String, _ language: AppLanguage.Resolved = .en) -> String? {
+            TrackerTypeFileText.puttingFirst(
+                key, in: text, list: TrackerTypeKey.standard + [post], language: language)
+        }
+        XCTAssertEqual(
+            first(post, "# Task {sign: pin, types: feature bug post, colour: blue}\n"),
+            "# Task {sign: pin, types: post feature bug, colour: blue}\n")
+        XCTAssertEqual(first(.bug, "# Task {types: feature BUG debt bug}\n"), "# Task {types: bug feature debt}\n")
+        XCTAssertEqual(first(.bug, "# Task {sign: pin}\r\n"), "# Task {sign: pin, types: bug feature debt post}\r\n")
+        let mark = TrackerWorkflowDocument.extendsMark
+        XCTAssertEqual(first(.debt, mark + "\n", .ru), mark + "\n\n# Задача {types: debt feature bug post}\n")
+        XCTAssertNil(first(.bug, "# Task <!-- x --> {types: feature bug}\n"))
+    }
+
     // MARK: - Fields (task 425)
 
     private func field(

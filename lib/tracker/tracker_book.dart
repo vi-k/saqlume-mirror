@@ -1274,6 +1274,19 @@ final class TrackerBook extends ChangeNotifier {
     ),
   );
 
+  /// What the helper says to [action] of `tracker_workflow` about a type
+  /// of [project], `type_use` or `drop_type`, with its [fields] (task 534).
+  /// Refusals are thrown as [HelperProtocolException].
+  Future<Map<String, Object?>> typeAnswer(
+    String project,
+    String action, {
+    required Map<String, Object?> fields,
+  }) => _controller.trackerWorkflow(
+    action,
+    project: _keyOf(project),
+    fields: fields,
+  );
+
   /// The panel a file is picked in, open on a folder: a type's own icon
   /// (task 424) as a periodic task's command; none in a book without a
   /// window.

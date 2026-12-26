@@ -222,7 +222,7 @@ struct TelegramChannelStateSnapshotTests {
         defer { fixture.remove() }
         let running = try await fixture.start(token: "100000:example")
 
-        _ = try await running.daemon.handle(.beginBinding)
+        _ = try await running.daemon.handle(.beginBinding, context: .inProcess)
         await running.daemon.runSamplingCycle()
         let snapshot = await running.daemon.shared.snapshot()
 
@@ -239,7 +239,7 @@ struct TelegramChannelStateSnapshotTests {
         defer { fixture.remove() }
         let running = try await fixture.start()
 
-        _ = try await running.daemon.handle(.setTelegramToken("100000:example"))
+        _ = try await running.daemon.handle(.setTelegramToken("100000:example"), context: .inProcess)
         await running.daemon.runSamplingCycle()
         let snapshot = await running.daemon.shared.snapshot()
 

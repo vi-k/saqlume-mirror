@@ -21,6 +21,8 @@ final class PlaceWatchDaemonTests: XCTestCase {
         pid: 4_242, parent: 1,
         path: "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/bin/codex",
         basename: "codex")
+    private static let claude = process(
+        pid: 4_242, parent: 1, path: "/private/home/.local/share/claude/versions/2.1.300", basename: "claude")
     private static let holder = process(pid: 5_151, parent: 4_242, path: "/bin/saqlume-run", basename: "saqlume-run")
     private static let waiter = process(pid: 5_252, parent: 4_242, path: "/bin/saqlume-run", basename: "saqlume-run")
     private static let inner = process(pid: 5_353, parent: 5_151, path: "/bin/saqlume-run", basename: "saqlume-run")
@@ -29,6 +31,9 @@ final class PlaceWatchDaemonTests: XCTestCase {
     private var fixture: DaemonFixture!
     private var running: RunningDaemon!
     private var turnGoes = false
+    private var vendor = AgentVendor.codex
+    /// What the wrapper read in `CODEX_THREAD_ID`.
+    private var thread: String?
 
     override func tearDown() async throws {
         await running?.runtime.shutdown()
@@ -212,6 +217,23 @@ final class PlaceWatchDaemonTests: XCTestCase {
         XCTAssertNil(note)
     }
 
+    /// A Claude Code session started by a Codex one inherits the name of its
+    /// thread: the run is its own all the same.
+    func testANestedClaudeCodeSessionIsToldAndNotTheThreadItInherits() async throws {
+        vendor = .claude
+        thread = "019b0000-0000-7000-8000-00000000c0de"
+        try await start()
+        try await hook("PreToolUse")
+        try await hold(Self.holder)
+        try await wait(Self.waiter)
+        try await minutes(31)
+
+        let own = try await noteInTheBox()
+        XCTAssertNotNil(own)
+        let inherited = try await box().read(vendor: .codex, sessionID: thread ?? "")
+        XCTAssertNil(inherited)
+    }
+
     /// A Codex window that goes on to another thread leaves the note with the
     /// thread whose run holds the place.
     func testTheNoteStaysWithTheCodexThread() async throws {
@@ -253,7 +275,9 @@ final class PlaceWatchDaemonTests: XCTestCase {
     private func start(queues: [String] = []) async throws {
         fixture = try DaemonFixture(
             clock: FixtureClock(Self.now), settings: Settings(sleepMode: .off, monitoringEnabled: true, language: .en),
-            processes: [[Self.agent, Self.holder, Self.waiter, Self.inner]],
+            processes: [[
+                vendor == .codex ? Self.agent : Self.claude, Self.holder, Self.waiter, Self.inner,
+            ]],
             signalsRetireProcesses: false)
         fixture.runTimes = IdleTimes()
         fixture.sessionMetadataByPID[Self.agent.identity.pid] = AgentSessionMetadata(
@@ -280,7 +304,7 @@ final class PlaceWatchDaemonTests: XCTestCase {
     private func hook(_ event: String) async throws {
         turnGoes = event == "PreToolUse"
         _ = try await running.daemon.handle(.hookEvent(HookEvent(
-            vendor: .codex, event: event, sessionID: Self.conversation, cwdBasename: "project",
+            vendor: vendor, event: event, sessionID: Self.conversation, cwdBasename: "project",
             timestamp: fixture.clock.now())), context: .inProcess)
     }
 
@@ -310,7 +334,8 @@ final class PlaceWatchDaemonTests: XCTestCase {
     ) async throws -> (HelperRouteResponse, RequestContext) {
         nextConnection += 1
         running.daemon.connectionOpened(nextConnection)
-        let context = RequestContext(callerIdentity: process.identity, connection: nextConnection)
+        let context = RequestContext(
+            callerIdentity: process.identity, thread: thread, connection: nextConnection)
         let request: HelperRouteRequest = queue.map {
             .takeQueuePlace(QueuePlaceRequest(
                 project: Self.project, queue: $0, label: "x", command: ["sleep", "1"], cwd: Self.project))
@@ -337,7 +362,7 @@ final class PlaceWatchDaemonTests: XCTestCase {
     }
 
     private func noteInTheBox() async throws -> String? {
-        try await box().read(vendor: .codex, sessionID: Self.conversation)
+        try await box().read(vendor: vendor, sessionID: Self.conversation)
     }
 
     private func readTheBox() async throws {

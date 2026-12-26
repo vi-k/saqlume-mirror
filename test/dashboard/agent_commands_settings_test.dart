@@ -128,13 +128,13 @@ void main() {
   }
 
   Map<String, Object?> sentSettings() => helper.requests
-      .lastWhere((request) => request.type == 'update_settings')
+      .lastWhere((request) => request.type == 'change_setting')
       .payload;
 
   testWidgets('the capture segments offer three choices and write one', (
     tester,
   ) async {
-    helper.reply('update_settings', settingsJson(agentCapturePolicy: 'deny'));
+    helper.reply('change_setting', settingsJson(agentCapturePolicy: 'deny'));
     await openSettings(tester);
     final captures = find.byKey(const Key('setting-agent-capture-policy'));
     await reveal(tester, captures);
@@ -162,7 +162,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(sentSettings()['agent_capture_policy'], 'deny');
+    expect(sentSettings(), {'key': 'agents.take_pictures', 'value': 'deny'});
     // The segments show what the next snapshot says, not what was pressed.
     helper.publish(
       snapshotJson(settings: settingsJson(agentCapturePolicy: 'deny')),
@@ -221,7 +221,7 @@ void main() {
   testWidgets('the policy segments show the setting and write the choice', (
     tester,
   ) async {
-    helper.reply('update_settings', settingsJson(agentRunPolicy: 'deny'));
+    helper.reply('change_setting', settingsJson(agentRunPolicy: 'deny'));
     await openSettings(tester);
     final policy = find.byKey(const Key('setting-agent-run-policy'));
     await reveal(tester, policy);
@@ -238,7 +238,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(sentSettings()['agent_run_policy'], 'deny');
+    expect(sentSettings(), {'key': 'agents.run_commands', 'value': 'deny'});
     helper.publish(
       snapshotJson(settings: settingsJson(agentRunPolicy: 'deny')),
     );
@@ -385,7 +385,7 @@ void main() {
   testWidgets('«Always deny» on the card denies a run still waiting', (
     tester,
   ) async {
-    helper.reply('update_settings', settingsJson(agentRunPolicy: 'deny'));
+    helper.reply('change_setting', settingsJson(agentRunPolicy: 'deny'));
     final controller = await openSettings(tester, records: const []);
     // The session that asks is alive, or the snapshot withdraws its run first.
     helper.publish(snapshotJson(agents: [agentSessionJson()]));
@@ -422,7 +422,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(sentSettings()['agent_run_policy'], 'deny');
+    expect(sentSettings(), {'key': 'agents.run_commands', 'value': 'deny'});
     helper.publish(
       snapshotJson(
         agents: [agentSessionJson()],

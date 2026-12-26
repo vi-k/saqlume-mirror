@@ -1271,7 +1271,8 @@ enum DefaultRules {
         duration: 0,
         cooldown: 900,
         announces: .openingOnly,
-        thresholds: { _, _ in [] }
+        thresholds: { _, _ in [] },
+        gradesAlike: true
     ) { input, dateOverride, _, _ in
         let observedAt = hostObservationDate(input, override: dateOverride)
         // A cycle with no sleep behind it — and a cycle that could not tell —
@@ -1349,7 +1350,8 @@ enum DefaultRules {
         duration: 0,
         cooldown: 300,
         announces: .openingOnly,
-        thresholds: { _, _ in [] }
+        thresholds: { _, _ in [] },
+        gradesAlike: true
     ) { input, dateOverride, _, _ in
         let observedAt = hostObservationDate(input, override: dateOverride)
         // A cycle that could not read the lid says nothing rather than calling an
@@ -1393,7 +1395,8 @@ enum DefaultRules {
         duration: 0,
         cooldown: 900,
         announces: .openingOnly,
-        thresholds: { _, _ in [] }
+        thresholds: { _, _ in [] },
+        gradesAlike: true
     ) { input, dateOverride, _, _ in
         let observedAt = hostObservationDate(input, override: dateOverride)
         guard let stall = input.helperStall else {
@@ -1538,7 +1541,8 @@ enum DefaultRules {
         duration: 0,
         cooldown: 900,
         announces: .openingOnly,
-        thresholds: { _, _ in [] }
+        thresholds: { _, _ in [] },
+        gradesAlike: true
     ) { input, dateOverride, _, _ in
         guard let on = input.lowPowerMode else { return [] }
         return [RuleObservation(

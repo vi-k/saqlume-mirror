@@ -49,6 +49,7 @@ extension LiveHelperDaemon {
         // whether or not the owner has the channel switched on — a token saved and
         // then forgotten about is exactly the state the panel used to hide.
         await credentials.publishChannelState()
+        await weighTelegramToken()
         guard shared.settings().telegramEnabled else { return }
         // The actor suspends inside `session.start()`, so without an explicit
         // in-progress flag a second caller passes the nil check and starts a
@@ -254,9 +255,7 @@ extension LiveHelperDaemon {
             await candidate.shutdown()
             telegramSession = nil
             guard await restoreTelegramOwnership(token: oldToken, persistence: persistence) else {
-                let disabled = Self.withTelegramEnabled(false, from: shared.settings())
-                try? persist(settings: disabled)
-                shared.set(settings: disabled)
+                await turnTelegramOff()
                 throw LiveHelperDaemonError.telegramTransitionFailed
             }
             throw transitionError
@@ -268,28 +267,59 @@ extension LiveHelperDaemon {
         return String(token[token.startIndex..<separator])
     }
 
-    func transitionTelegramToDisabled(_ settings: Settings) async throws {
-        let oldToken = try credentials.token()
-        do {
-            try await stopTelegramOwnership()
-            // The bot lets go over the network, and the panel's routes are
-            // served in that wait: the owner's sections are written as they
-            // are now, not as they were when this write began.
-            let settings = settings.keepingAgentSections(of: shared.settings())
-            try persist(settings: settings)
-            shared.set(settings: settings)
-        } catch {
-            let transitionError = error
-            guard let persistence = store?.persistence,
-                  await restoreTelegramOwnership(token: oldToken, persistence: persistence) else {
-                let disabled = Self.withTelegramEnabled(false, from: settings)
-                    .keepingAgentSections(of: shared.settings())
-                try? persist(settings: disabled)
-                shared.set(settings: disabled)
-                throw LiveHelperDaemonError.telegramTransitionFailed
-            }
-            throw transitionError
+    /// Whether a bot token is there for `telegram.on` to take effect. A store
+    /// that is locked may hold one: the channel starts once it opens.
+    func weighTelegramToken() async {
+        let channel = shared.telegramChannel()
+        await foundation?.settings.hold("telegram.on", channel.hasToken || channel.storeLocked ? nil : .telegramToken)
+    }
+
+    /// Brings the channel to what `telegram.on` says, after whatever is still
+    /// under way: a change made in the middle of another is not lost. The task
+    /// ends with what kept the channel from starting.
+    func settleTelegram() {
+        let earlier = telegramSettling
+        telegramSettling = Task {
+            _ = await earlier?.result
+            try await bringTelegram()
         }
+    }
+
+    private func bringTelegram() async throws {
+        guard shared.settings().telegramEnabled else {
+            // The choice stands whatever the bot says of being let go: what it
+            // had accepted waits in the store for the next start.
+            do {
+                try await stopTelegramOwnership()
+            } catch {
+                logFailure(component: "telegram", operation: "stop", error: error)
+            }
+            return
+        }
+        do {
+            try await startTelegram()
+        } catch KeychainStoreError.locked {
+            // The channel stays on: the cycle starts it once the wallet opens
+            // (task 109).
+            await publishIncidentSnapshot()
+            throw KeychainStoreError.locked
+        } catch {
+            // Turned off meanwhile: nothing failed to be as it is chosen.
+            guard shared.settings().telegramEnabled else { return }
+            await turnTelegramOff()
+            throw error
+        }
+    }
+
+    /// Saqlume turns the channel off itself: on, it would promise delivery
+    /// through a session there is not.
+    func turnTelegramOff() async {
+        do {
+            _ = try await foundation?.settings.change("telegram.on", to: nil, by: .helper)
+        } catch {
+            logFailure(component: "telegram", operation: "turn_off", error: error)
+        }
+        await followingUp?.value
     }
 
     /// Telegram taken out of an installation being removed (task 110,
@@ -301,11 +331,13 @@ extension LiveHelperDaemon {
     /// `unavailable` when there is no store at all and the channel was on.
     /// Nil when nothing is left.
     func removeTelegramForUninstall() async throws -> String? {
-        let wasEnabled = shared.settings().telegramEnabled
+        // With no store the setting is held off, and the owner's choice is what
+        // the file says.
+        let asked = await foundation?.settings.asked("telegram.on")
+        let wasEnabled = shared.settings().telegramEnabled || asked == .flag(true)
         try? await stopTelegramOwnership()
-        let disabled = Self.withTelegramEnabled(false, from: shared.settings())
-        try persist(settings: disabled)
-        shared.set(settings: disabled)
+        try await changeSetting("telegram.on", to: nil, by: .helper)
+        _ = await telegramSettling?.result
         var left: String?
         do {
             try credentials.checkWritable()
@@ -342,10 +374,6 @@ extension LiveHelperDaemon {
             telegramSession = nil
             return false
         }
-    }
-
-    static func withTelegramEnabled(_ enabled: Bool, from settings: Settings) -> Settings {
-        settings.withTelegramEnabled(enabled)
     }
 
     /// What language to write in right now.

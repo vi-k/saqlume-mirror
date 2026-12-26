@@ -88,8 +88,22 @@ enum SettingApplies: Equatable, Sendable {
 enum SettingLock: Equatable, Sendable {
     case none
     /// It limits the agents themselves: only the owner's press in the window
-    /// moves it, not a session and not a line of the file (task 560).
-    case owner
+    /// moves it, not a session and not a line of the file (task 560). In the
+    /// section `place` of its Settings page.
+    case owner(place: String)
+}
+
+/// What a setting waits for before its value can take effect.
+enum SettingNeed: String, Equatable, Sendable {
+    case telegramToken = "telegram_token"
+}
+
+/// What of the computer and of Saqlume decides whether a setting does
+/// anything.
+struct SettingSurroundings: Equatable, Sendable {
+    var linux = false
+    var hasLid = true
+    var chatLinked = true
 }
 
 /// The computer a setting's limits and default may depend on.
@@ -119,12 +133,18 @@ struct SettingSpec: Sendable {
     /// What a value means on this computer, where the number alone does not
     /// say it.
     let effect: (@Sendable (SettingValue, SettingHost) -> String)?
+    /// Values that do the same: a change from one to another moves nothing.
+    let alike: [SettingValue]
+    /// Why the setting does nothing as things stand; nil when it does.
+    let idle: (@Sendable (SettingValues, SettingSurroundings) -> String?)?
 
     init(
         key: String, what: String, unit: String?, applies: SettingApplies, lock: SettingLock = .none,
         kind: @escaping @Sendable (SettingHost) -> SettingKind,
         byDefault: @escaping @Sendable (SettingHost) -> SettingValue,
-        effect: (@Sendable (SettingValue, SettingHost) -> String)? = nil
+        effect: (@Sendable (SettingValue, SettingHost) -> String)? = nil,
+        alike: [SettingValue] = [],
+        idle: (@Sendable (SettingValues, SettingSurroundings) -> String?)? = nil
     ) {
         self.key = key
         self.what = what
@@ -134,6 +154,8 @@ struct SettingSpec: Sendable {
         self.kind = kind
         self.byDefault = byDefault
         self.effect = effect
+        self.alike = alike
+        self.idle = idle
     }
 
     /// Whether `key` has the form of a setting's: words of small letters,

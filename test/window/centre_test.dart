@@ -82,7 +82,6 @@ import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
-import '../support/prepare_preset_images.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/task_changes_fakes.dart';
 import '../support/todo_io.dart';
@@ -90,8 +89,6 @@ import '../support/tracker_sessions_fakes.dart';
 import '../support/window_consoles.dart';
 
 void main() {
-  // Isolate replies need real async time, outside testWidgets' fake clock.
-  setUpAll(preparePresetImages);
   late FakeHelper helper;
 
   setUp(() {
@@ -3241,14 +3238,13 @@ void main() {
       await tester.tap(find.text(words.trackerToCurrentSession));
       await tester.pump();
       final conductor = consoles.conductor;
-      expect(conductor.consoleShowing('975e0f1b')!.typingWaits, isTrue);
+      // The words wait for a prompt no fake console draws.
+      expect(conductor.consoleShowing('975e0f1b')!.holdsWords, isTrue);
       expect(
-        conductor.consoleShowing('aaaaaaaa')!.typingWaits,
+        conductor.consoleShowing('aaaaaaaa')!.holdsWords,
         isFalse,
         reason: 'the console left',
       );
-      // The words wait for a prompt no fake console draws, and are given up.
-      await tester.pump(const Duration(seconds: 11));
     });
 
     // The same with the console of another project left: ▶ of the task's

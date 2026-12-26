@@ -302,8 +302,6 @@ final class WaitingAttentionWireTests: XCTestCase {
             try ProtocolCodec.decodeDomain(Settings.self, from: payload).mutedSessions,
             ["kj", "a-later-build"]
         )
-
-        XCTAssertEqual(chosen.withTelegramEnabled(true).mutedSessions, ["kj", "a-later-build"])
     }
 
     /// Stopping to watch a session silences one thing. When that session is

@@ -1,12 +1,9 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/launch/limits_poller.dart';
-import 'package:saqlume/world/world_runner.dart';
-import 'package:saqlume/world/world_store.dart';
 
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
-import '../support/grow_here.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/window_app.dart' show openWindow;
 
@@ -66,40 +63,6 @@ void main() {
     expect(reported(), ['ttys041', null, null]);
   });
 
-  testWidgets('the World is shown only while the window is in sight', (
-    tester,
-  ) async {
-    // Covered as the window starts: the host says so when asked.
-    native.reply('windowInSight', false);
-    final runner = WorldRunner(
-      growWorld: growHere,
-      store: MemoryWorldStore(),
-      newSeed: () => 1,
-    );
-    addTearDown(runner.dispose);
-    await openWindow(
-      tester,
-      helper,
-      centreOnly: true,
-      snapshot: snapshotJson(),
-      worldRunner: runner,
-    );
-    await hostSays(
-      tester,
-      const MethodCall('openSection', {'section': 'world'}),
-    );
-    expect(runner.shown, isFalse);
-
-    await hostSays(tester, const MethodCall('windowInSight', {'shown': true}));
-    expect(runner.shown, isTrue);
-    await hostSays(tester, const MethodCall('windowInSight', {'shown': false}));
-    expect(runner.shown, isFalse);
-    // Not a shape this build reads: nothing changes.
-    await hostSays(tester, const MethodCall('windowInSight', {'shown': 'yes'}));
-    await hostSays(tester, const MethodCall('windowInSight', true));
-    expect(runner.shown, isFalse);
-  });
-
   /// Task 385: «Пока окно видно» (the owner, 2026-12-22).
   testWidgets('the limits are asked for only while the window is in sight', (
     tester,
@@ -127,6 +90,11 @@ void main() {
     targets = [codexLimits];
     limits.changed();
     await tester.pump();
+    expect(asked, 0);
+
+    // Not a shape this build reads: nothing changes.
+    await hostSays(tester, const MethodCall('windowInSight', {'shown': 'yes'}));
+    await hostSays(tester, const MethodCall('windowInSight', true));
     expect(asked, 0);
 
     await hostSays(tester, const MethodCall('windowInSight', {'shown': true}));

@@ -3411,6 +3411,10 @@ extension LiveHelperDaemon {
     /// «As the base's» gives; `own` the tags of these two that file names
     /// itself (`typeOwnTags`), for the window to keep one that says what
     /// `inherited` does.
+    /// `listed` says the project's list names it, applying or not, `file`
+    /// is the project's own `types/<key>.md` to open, null for none, and
+    /// `file_problem` what is wrong with that file while a lower one
+    /// applies in its place (task 534).
     /// `default_type` is the first type of the choice, null with none. The
     /// task cycle stays the feature's, null when the feature does not
     /// apply, for the window of before.
@@ -3446,6 +3450,9 @@ extension LiveHelperDaemon {
                 "inherited": typeInherited(type),
                 "own": typeOwnTags(type),
                 "offered": .bool(type.offered),
+                "listed": .bool(choice.offered.contains(type.key)),
+                "file": typeOwnFile(type, in: choice).map(JSONValue.string) ?? .null,
+                "file_problem": typeFileProblem(type, in: choice).map(JSONValue.string) ?? .null,
                 "problem": type.problem.map(JSONValue.string) ?? .null,
                 "cycle": type.cycle.map { marks($0, kind: .task, except: false) } ?? .null,
                 // Task 425: the fields as built, none for a type that does
@@ -3492,6 +3499,29 @@ extension LiveHelperDaemon {
             "owner": .bool(field.owner),
             "hint": .string(field.hint),
         ])
+    }
+
+    /// The project's own file of [type]: its `.tracker/types/<key>.md`,
+    /// broken or not, though not a link. Nil for a type of none, and for the
+    /// feature of the project's task heading: its `workflow.md` is the order
+    /// of the whole project, which the window opens on its own (the owner,
+    /// 2026-12-26).
+    private static func typeOwnFile(_ type: TrackerTypeChoice, in choice: TrackerWorkflowChoice) -> String? {
+        guard let own = projectTypeFile(type.key, in: choice) else { return nil }
+        var info = stat()
+        return lstat(own.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG ? own.path : nil
+    }
+
+    /// Why the project's own file of [type] is passed over while the type
+    /// applies by a lower one, worded as `problem` is.
+    private static func typeFileProblem(_ type: TrackerTypeChoice, in choice: TrackerWorkflowChoice) -> String? {
+        guard type.problem == nil, let own = projectTypeFile(type.key, in: choice), let issue = own.problem
+        else { return nil }
+        return "types/\(type.key).md, line \(issue.line): \(issue.message)"
+    }
+
+    private static func projectTypeFile(_ key: TrackerTypeKey, in choice: TrackerWorkflowChoice) -> TrackerWorkflowFile? {
+        choice.typeFiles.first { $0.origin == .project && ($0.path as NSString).lastPathComponent == "\(key).md" }
     }
 
     /// What the top file of [type] lies over (task 424, step 12 of

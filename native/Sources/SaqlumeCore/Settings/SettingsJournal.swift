@@ -7,6 +7,12 @@ struct SettingChange: Equatable, Sendable {
         case file
         /// A session, on these words of the owner's.
         case session(id: String, name: String?, words: String, wordsAt: Date)
+        /// The owner's press in the window.
+        case window
+        /// Saqlume itself, as Telegram that did not start is turned off.
+        case helper
+        /// Carried over from `settings.json`, where the settings lay before.
+        case moved
     }
 
     /// The longest a message of the owner's is kept; of a longer one, the part
@@ -28,7 +34,7 @@ struct SettingChange: Equatable, Sendable {
         self.was = was
         self.now = now
         switch by {
-        case .file: self.by = .file
+        case .file, .window, .helper, .moved: self.by = by
         case let .session(id, name, words, wordsAt):
             let cut = words.count > Self.longestWords ? words.prefix(Self.longestWords - 1) + "…" : words[...]
             self.by = .session(id: id, name: name, words: String(cut), wordsAt: Self.whole(wordsAt))
@@ -57,15 +63,17 @@ extension SettingChange: Codable {
             }
             return value
         }
-        let by: Author
-        if try fields.decode(String.self, forKey: .by) == "session" {
-            by = .session(
+        let by: Author = switch try fields.decode(String.self, forKey: .by) {
+        case "session":
+            .session(
                 id: try fields.decode(String.self, forKey: .session),
                 name: try fields.decodeIfPresent(String.self, forKey: .sessionName),
                 words: try fields.decode(String.self, forKey: .words),
                 wordsAt: try fields.decode(Date.self, forKey: .wordsAt))
-        } else {
-            by = .file
+        case "window": .window
+        case "helper": .helper
+        case "moved": .moved
+        default: .file
         }
         self.init(
             at: try fields.decode(Date.self, forKey: .at), key: try fields.decode(String.self, forKey: .key),
@@ -79,13 +87,25 @@ extension SettingChange: Codable {
         try fields.encode(was?.json ?? .null, forKey: .was)
         try fields.encode(now?.json ?? .null, forKey: .now)
         switch by {
-        case .file: try fields.encode("file", forKey: .by)
+        case .file, .window, .helper, .moved: try fields.encode(by.name, forKey: .by)
         case let .session(id, name, words, wordsAt):
-            try fields.encode("session", forKey: .by)
+            try fields.encode(by.name, forKey: .by)
             try fields.encode(id, forKey: .session)
             try fields.encodeIfPresent(name, forKey: .sessionName)
             try fields.encode(words, forKey: .words)
             try fields.encode(wordsAt, forKey: .wordsAt)
+        }
+    }
+}
+
+extension SettingChange.Author {
+    var name: String {
+        switch self {
+        case .file: "file"
+        case .session: "session"
+        case .window: "window"
+        case .helper: "helper"
+        case .moved: "moved"
         }
     }
 }
@@ -96,7 +116,7 @@ extension SettingChange: Codable {
 struct SettingsJournal: Sendable {
     static let name = "settings-changes.jsonl"
     /// Past so many lines the oldest go, down to `kept`; the last one of each
-    /// setting stays.
+    /// setting stays, and the last one somebody chose.
     static let longest = 1_000
     static let kept = 800
 
@@ -119,13 +139,19 @@ struct SettingsJournal: Sendable {
 
     func last(of key: String) -> SettingChange? { changes.last { $0.key == key } }
 
+    /// The last change of `key` somebody chose: what Saqlume had to do itself
+    /// takes no word of the owner's back.
+    func lastChosen(_ key: String) -> SettingChange? { changes.last { $0.key == key && $0.by != .helper } }
+
     /// What was in force when the journal was last written, by key: the
     /// settings changed from their defaults, to values they may still have.
+    /// Not those under the owner's lock: the file sets none of them.
     func inForce(_ catalog: SettingCatalog) -> [String: SettingValue] {
         var found: [String: SettingValue] = [:]
         for change in changes { found[change.key] = change.now }
         return found.reduce(into: [:]) { kept, one in
-            kept[one.key] = catalog[one.key]?.kind(catalog.host).taking(one.value)
+            guard let spec = catalog[one.key], spec.lock == .none else { return }
+            kept[one.key] = spec.kind(catalog.host).taking(one.value)
         }
     }
 
@@ -135,9 +161,15 @@ struct SettingsJournal: Sendable {
         changes.append(change)
         if changes.count > Self.longest {
             var last: [String: Int] = [:]
-            for (index, one) in changes.enumerated() { last[one.key] = index }
+            var chosen: [String: Int] = [:]
+            for (index, one) in changes.enumerated() {
+                last[one.key] = index
+                if one.by != .helper { chosen[one.key] = index }
+            }
             let from = changes.count - Self.kept
-            changes = changes.indices.filter { $0 >= from || last[changes[$0].key] == $0 }.map { changes[$0] }
+            changes = changes.indices.filter {
+                $0 >= from || last[changes[$0].key] == $0 || chosen[changes[$0].key] == $0
+            }.map { changes[$0] }
             behind = true
         }
         let whole = behind || !FileManager.default.fileExists(atPath: url.path)

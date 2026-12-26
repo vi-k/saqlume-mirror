@@ -230,7 +230,13 @@ final class ConsoleSession extends ChangeNotifier {
   /// conversation's folder for the links.
   void follow(String? job) {
     if (_disposed || job == _showing) return;
+    // The helper names no session on the viewer's terminal till Claude Code
+    // has woken it: that is no list, whose viewer names itself
+    // ([leftForList]), and what waits for the session stays (task 572).
+    if (job == null && awaitsPrompt) return;
     _showing = job;
+    if (job != null) _promptSeen = promptStands;
+    _followKept(job);
     // What waits to go is for the conversation shown when it was given
     // ([type]): another one shown, or the list, drops it and says so, its
     // Enter never sent there. A launch's text, given before its job was
@@ -257,7 +263,8 @@ final class ConsoleSession extends ChangeNotifier {
     _lately?.cancel();
     _lately = null;
     _askedAgain();
-    _dropAnswered();
+    // One given up on above under a question is kept again.
+    _followKept(job);
     notifyListeners();
     unawaited(_readFolder());
   }
@@ -291,21 +298,42 @@ final class ConsoleSession extends ChangeNotifier {
   Timer? _asksSettling;
   static const _asksSettle = Duration(seconds: 1);
 
-  /// The owner's prompts from History kept while Claude Code asks a
-  /// question where its input line was ([typeOnceAnswered]), the first
-  /// first.
-  final _afterQuestion =
-      <
-        ({
-          String text,
-          List<String> images,
-          void Function() onDropped,
-          bool Function()? holds,
-        })
-      >[];
+  /// Whether the session is still coming up: the console starts or its
+  /// viewer runs, and the input line of the conversation shown never stood
+  /// yet. A session unloaded comes up in seconds or, the Mac busy, in
+  /// minutes, and may ask a question first: what is given meanwhile waits
+  /// with no limit (task 572).
+  bool get awaitsPrompt =>
+      !_promptSeen &&
+      !_disposed &&
+      !_leaving &&
+      !_inList &&
+      (_state is ConsoleStarting || _state is ConsoleLive);
 
-  /// Asks every [_answeredPace] whether the first prompt [_afterQuestion]
-  /// keeps may go ([_answeredGo]), while it keeps any.
+  /// Whether the input line stood since the viewer shows this conversation.
+  var _promptSeen = false;
+
+  /// What is kept to be typed in turn: the owner's prompts from History
+  /// given while Claude Code asks a question where its input line was
+  /// ([typeOnceAnswered]), and all that is given while the session comes up
+  /// ([queues]). The first first.
+  final _kept = <_KeptWord>[];
+
+  /// The one of [_kept] being typed now, till it went or was dropped.
+  _KeptWord? _keptTyped;
+
+  /// Whether something given while the session came up has not gone yet.
+  bool get holdsWaking =>
+      _kept.any((word) => word.waking) || (_keptTyped?.waking ?? false);
+
+  /// Whether what is given now waits its turn behind what was given
+  /// before, none in the place of another: the session comes up, or what
+  /// was given meanwhile has not all gone yet (task 572). Once it is up and
+  /// the queue is empty, [type] is as it always was.
+  bool get queues => awaitsPrompt || holdsWaking;
+
+  /// Asks every [_answeredPace] whether the next of [_kept] may go
+  /// ([_answeredGo]), while there is any.
   Timer? _answering;
   static const _answeredPace = Duration(milliseconds: 250);
 
@@ -322,18 +350,14 @@ final class ConsoleSession extends ChangeNotifier {
   bool get askedLately => _lately != null;
   Timer? _lately;
 
-  /// Whether it keeps a prompt of the owner's till its question goes
-  /// ([typeOnceAnswered]): History says the prompt goes once the owner
-  /// answers the question in the console.
-  bool get holdsForQuestion => _afterQuestion.isNotEmpty;
+  /// Whether it keeps words of the owner's to type later ([_kept]):
+  /// History says when they go.
+  bool get holdsWords => _kept.isNotEmpty;
 
-  /// The words of the prompts it keeps till its question goes, the first
-  /// first: History shows them over its field, that they are not lost (the
-  /// owner at the show of task 411: «его не было видно ни в Беседе, ни в
-  /// строке промпта»).
-  List<String> get heldForQuestion => [
-    for (final each in _afterQuestion) each.text,
-  ];
+  /// The words it keeps, the first first: History shows them over its
+  /// field, that they are not lost (the owner at the show of task 411: «его
+  /// не было видно ни в Беседе, ни в строке промпта»).
+  List<String> get heldWords => [for (final each in _kept) each.text];
 
   /// [text], the owner's prompt from History, typed and sent as [type]
   /// types it, but kept while Claude Code asks a question where its input
@@ -346,105 +370,185 @@ final class ConsoleSession extends ChangeNotifier {
   /// [answeredSettle] more, and while [holds] says so: the session's row
   /// says the owner's compaction goes, whose agent drops what is typed
   /// meanwhile (codex review of task 411, round 1, finding 1).
+  ///
+  /// While the session comes up it waits as all that is given then does
+  /// ([queues]). [onTakenBack] is told in the place of [onDropped] where
+  /// the owner takes it back ([takeBack]).
   void typeOnceAnswered(
     String text, {
     List<String> images = const [],
     required void Function() onDropped,
+    void Function()? onTakenBack,
     bool Function()? holds,
   }) {
     if (_disposed || _leaving) return onDropped();
+    final word = _KeptWord(
+      text: text,
+      images: images,
+      send: true,
+      onDropped: onDropped,
+      onTakenBack: onTakenBack,
+      holds: holds,
+      boundTo: _showing ?? _job,
+      waking: queues,
+    );
     // Given a moment after the question went, or while the session
     // compacts, it waits as one kept through the question does (codex
     // review of task 411, round 3, finding 1).
-    if (asksInstead ||
+    if (word.waking ||
+        asksInstead ||
         askedLately ||
         (holds?.call() ?? false) ||
-        _afterQuestion.isNotEmpty) {
-      _note('word ${wordPrint(text)} kept for the question in its place');
-      _afterQuestion.add((
-        text: text,
-        images: images,
-        onDropped: onDropped,
-        holds: holds,
-      ));
-      _answering ??= Timer.periodic(_answeredPace, (_) => _answeredGo());
-      notifyListeners();
-      return;
+        _kept.isNotEmpty) {
+      _keep(word);
+    } else {
+      _typeWord(word);
     }
-    type(
-      text,
-      send: true,
-      images: images,
-      onDropped: () {
-        if (!_disposed && !_leaving && asksInstead) {
-          typeOnceAnswered(
-            text,
-            images: images,
-            onDropped: onDropped,
-            holds: holds,
-          );
-        } else {
-          onDropped();
-        }
-      },
-    );
   }
 
-  /// Types the first prompt [typeOnceAnswered] keeps once the question
-  /// went [answeredSettle] ago ([askedLately]), nothing holds it and
-  /// nothing else waits to be typed; gives them all back if the input line
-  /// holds words of the owner's then.
+  /// [word] last of [_kept], or [first]: the one that was being typed.
+  void _keep(_KeptWord word, {bool first = false}) {
+    _note(
+      'word ${wordPrint(word.text)} kept '
+      '${awaitsPrompt ? 'till the session is up' : 'for the question in its place'}',
+    );
+    _kept.insert(first ? 0 : _kept.length, word);
+    _answerLater();
+    notifyListeners();
+  }
+
+  /// Asks [_answeredGo] every [_answeredPace]; not while the session comes
+  /// up, maybe for minutes: its input line comes with a frame ([_drew]).
+  void _answerLater() {
+    if (awaitsPrompt) return;
+    _answering ??= Timer.periodic(_answeredPace, (_) => _answeredGo());
+  }
+
+  /// Types [word], kept again in its place if a question that came as it
+  /// was being typed dropped it.
+  void _typeWord(_KeptWord word) => _type(
+    word.text,
+    send: word.send,
+    images: word.images,
+    onDropped: () {
+      if (identical(_keptTyped, word)) _keptTyped = null;
+      if (_takingBack) {
+        (word.onTakenBack ?? word.onDropped)?.call();
+      } else if (!_disposed && !_leaving && asksInstead) {
+        _keep(word, first: true);
+      } else {
+        word.onDropped?.call();
+      }
+    },
+    onSent: () {
+      if (identical(_keptTyped, word)) _keptTyped = null;
+      word.onSent?.call();
+    },
+  );
+
+  /// Types the next of [_kept] once the session is up, its question went
+  /// [answeredSettle] ago ([askedLately]), nothing holds it and nothing else
+  /// waits to be typed; gives them all back if the input line holds words
+  /// of the owner's then. What goes with Enter goes first, in turn: one only
+  /// put in before it would go glued to it.
   void _answeredGo() {
-    if (_afterQuestion.isEmpty || _disposed || _leaving) {
+    if (_kept.isEmpty || _disposed || _leaving || awaitsPrompt) {
       _answering?.cancel();
       _answering = null;
       return;
     }
+    _answerLater();
     if (asksInstead || askedLately || typingWaits) return;
-    if (_afterQuestion.first.holds?.call() ?? false) return;
+    final next = _kept.where((word) => word.send).firstOrNull ?? _kept.first;
+    if (next.holds?.call() ?? false) return;
     // Not over the owner's own words in the input line either: glued to
     // them, they would go unfinished (codex review of task 411, round 2,
     // finding 3). Nor kept for them: the window cannot tell a line typed
     // and wiped out from one written, and would keep them for ever
     // (round 3, finding 2). They come back into History's field.
     if (hasDraft) {
-      _note('words kept for the question given back: the owner writes');
-      _dropAnswered();
+      _note('words kept given back: the line holds words');
+      _dropKept();
       notifyListeners();
       return;
     }
-    final next = _afterQuestion.removeAt(0);
-    notifyListeners();
-    _note('word ${wordPrint(next.text)} goes, the question gone');
+    _kept.remove(next);
+    _keptTyped = next;
+    _note('word ${wordPrint(next.text)} goes in its turn');
     // Typed as given: one more question meanwhile keeps it again.
-    final rest = List.of(_afterQuestion);
-    _afterQuestion.clear();
-    typeOnceAnswered(
-      next.text,
-      images: next.images,
-      onDropped: next.onDropped,
-      holds: next.holds,
-    );
-    _afterQuestion.addAll(rest);
-    if (_afterQuestion.isEmpty) {
+    _typeWord(next);
+    if (_kept.isEmpty) {
       _answering?.cancel();
       _answering = null;
     }
+    notifyListeners();
   }
 
-  /// Tells each prompt [typeOnceAnswered] keeps that it never goes, the
-  /// last first: each told puts its words before those put back already,
-  /// and History's field gets them in the order given (codex review of
-  /// task 411, round 1, finding 8).
-  void _dropAnswered() {
-    _answering?.cancel();
-    _answering = null;
-    if (_afterQuestion.isEmpty) return;
-    final dropped = List.of(_afterQuestion);
-    _afterQuestion.clear();
-    for (final each in dropped.reversed) {
-      each.onDropped();
+  /// Escape in the Conversation: all that was given while the session came
+  /// up and is not in its input line yet comes back, each told by its
+  /// `onTakenBack`, the last first; false with none (task 572). Not what a
+  /// session already up keeps for a question of its own.
+  bool takeBack() {
+    if (!holdsWaking || (_kept.isEmpty && _typing == null)) return false;
+    _takingBack = true;
+    try {
+      _dropKept();
+      if (_keptTyped != null && _typing != null) {
+        _ending('taken back', _giveUp);
+      }
+    } finally {
+      _takingBack = false;
     }
+    notifyListeners();
+    return true;
+  }
+
+  /// Whether what is dropped now is the owner's to take back ([takeBack]).
+  var _takingBack = false;
+
+  /// Drops of [_kept] what was given for a conversation other than [job],
+  /// now shown. What a launch was given before its job was known is for
+  /// the first one shown.
+  void _followKept(String? job) {
+    if (job != null) {
+      for (final word in _kept) {
+        word.boundTo ??= job;
+      }
+    }
+    _dropKept((word) => word.boundTo != job);
+  }
+
+  /// Tells each of [_kept], or those that are [which], that it never goes,
+  /// the last first: each told puts its words before those put back
+  /// already, and History's field gets them in the order given (codex
+  /// review of task 411, round 1, finding 8).
+  void _dropKept([bool Function(_KeptWord word)? which]) {
+    final dropped = [
+      for (final word in _kept)
+        if (which?.call(word) ?? true) word,
+    ];
+    _kept.removeWhere(dropped.contains);
+    if (_kept.isEmpty) {
+      _answering?.cancel();
+      _answering = null;
+    }
+    for (final word in dropped.reversed) {
+      _note(
+        'word ${wordPrint(word.text)} '
+        '${_takingBack ? 'taken back' : 'given back, never typed'}',
+      );
+      (_takingBack ? word.onTakenBack ?? word.onDropped : word.onDropped)
+          ?.call();
+    }
+  }
+
+  /// The program is over: all that waits comes back, what was being typed
+  /// last, as the first given.
+  void _nothingGoes(String why) {
+    _dropKept();
+    _ending(why, _giveUp);
+    // Given up on under a question, it was kept again.
+    _dropKept();
   }
 
   /// [asking] read again after a frame or a change of what the console
@@ -480,6 +584,9 @@ final class ConsoleSession extends ChangeNotifier {
   /// What waits to go, given before a launch knew its job, is for [job]:
   /// the one it learned or, for a text given before, the first shown.
   void _bindTo(String job) {
+    for (final word in _kept) {
+      word.boundTo ??= job;
+    }
     if (_boundTo != null || (_typing == null && !_entering)) return;
     _boundTo = job;
     for (final told in [_told, _toldPasted]) {
@@ -755,6 +862,7 @@ final class ConsoleSession extends ChangeNotifier {
     }
     _runtime.note('$name: ${_launchFailure(pty)}');
     _state = ConsoleLaunchFailed(code: pty.exitCode, signal: pty.exitSignal);
+    _nothingGoes('the launch failed');
     notifyListeners();
   }
 
@@ -784,6 +892,7 @@ final class ConsoleSession extends ChangeNotifier {
       _job = job;
     }
     _state = const ConsoleClosed();
+    _nothingGoes('the launch closed');
     notifyListeners();
   }
 
@@ -800,6 +909,7 @@ final class ConsoleSession extends ChangeNotifier {
     // left to tell.
     if (_disposed) return;
     _state = ConsoleFailed(why);
+    _nothingGoes('nothing started');
     notifyListeners();
   }
 
@@ -841,7 +951,6 @@ final class ConsoleSession extends ChangeNotifier {
     _stopWatching();
     if (_disposed || _leaving) return;
     // Nothing written now reaches the session: what waits never goes.
-    _ending('the viewer ended', _giveUp);
     final code = pty.exitCode;
     if (code != null && code != 0) {
       _runtime.note('console $name: failed code $code');
@@ -849,6 +958,7 @@ final class ConsoleSession extends ChangeNotifier {
     } else {
       _state = const ConsoleClosed();
     }
+    _nothingGoes('the viewer ended');
     notifyListeners();
   }
 
@@ -869,11 +979,11 @@ final class ConsoleSession extends ChangeNotifier {
     // A viewer let go of is pasted into never: a text still waiting says it
     // was dropped, where the owner's word of the tracker went unheard with
     // no word of it (tool/delivery_model, world console).
+    _dropKept();
     _ending('console let go', () {
       _giveUp();
       _pastedGone(sent: false);
     });
-    _dropAnswered();
     if (quitting) _quitting = true;
     final pty = _pty;
     // Still looking for claude or making the pty: start() lets the viewer go
@@ -1422,7 +1532,57 @@ final class ConsoleSession extends ChangeNotifier {
   /// told [ConsoleRuntime.sent] at once, and taken back if it is dropped:
   /// its conversation's page shows it before the hook brings it (the
   /// owner's task 99).
+  ///
+  /// While the session comes up none of [_typingPatience], and none in the
+  /// place of another: it waits its turn for the input line ([queues]), and
+  /// for [holds] to let it go, as [typeOnceAnswered]'s; ways gathered with
+  /// [after] still join each other. Told the book only as it is typed:
+  /// History shows what waits by [heldWords]. Not one given [alone], whose
+  /// sender keeps it itself.
   void type(
+    String text, {
+    bool send = false,
+    bool after = false,
+    bool alone = false,
+    List<String> images = const [],
+    void Function()? onDropped,
+    void Function()? onSent,
+    void Function()? onTakenBack,
+    bool Function()? holds,
+  }) {
+    if (alone || _disposed || _leaving || !queues) {
+      return _type(
+        text,
+        send: send,
+        after: after,
+        alone: alone,
+        images: images,
+        onDropped: onDropped,
+        onSent: onSent,
+      );
+    }
+    final word = _KeptWord(
+      text: text,
+      images: images,
+      send: send,
+      gathers: after && !send,
+      onDropped: onDropped,
+      onSent: onSent,
+      onTakenBack: onTakenBack,
+      holds: holds,
+      boundTo: _showing ?? _job,
+      waking: true,
+    );
+    final gathered = after
+        ? _kept.where((word) => word.gathers).lastOrNull
+        : null;
+    if (gathered == null) return _keep(word);
+    _kept.remove(gathered);
+    _keep(gathered.joinedBy(word));
+  }
+
+  /// [type] with no turn to wait for.
+  void _type(
     String text, {
     bool send = false,
     bool after = false,
@@ -1618,6 +1778,10 @@ final class ConsoleSession extends ChangeNotifier {
       _promptLost ??= _runtime.clock();
       if (_aloneWaits) _promptGone ??= Timer(_promptFlicker, _promptWent);
     }
+    if (!_promptSeen && promptStands) {
+      _promptSeen = true;
+      if (_kept.isNotEmpty) notifyListeners();
+    }
     _askedAgain();
     _answeredGo();
     _erasedAgain(drawn: true);
@@ -1796,11 +1960,11 @@ final class ConsoleSession extends ChangeNotifier {
     _erased?.cancel();
     _asksSettling?.cancel();
     _lately?.cancel();
+    _dropKept();
     _ending('console let go', () {
       _giveUp();
       _pastedGone(sent: false);
     });
-    _dropAnswered();
     unawaited(_output?.cancel());
     controller.dispose();
     terminal.dispose();
@@ -1811,6 +1975,65 @@ final class ConsoleSession extends ChangeNotifier {
 /// The last part of [path] with a name, or [path] itself: `/` stays `/`.
 String _lastPart(String path) =>
     path.split('/').where((part) => part.isNotEmpty).lastOrNull ?? path;
+
+/// A text a console keeps to type in its turn ([ConsoleSession._kept]).
+final class _KeptWord {
+  _KeptWord({
+    required this.text,
+    required this.images,
+    required this.send,
+    required this.boundTo,
+    required this.waking,
+    this.gathers = false,
+    this.onDropped,
+    this.onSent,
+    this.onTakenBack,
+    this.holds,
+  });
+
+  final String text;
+  final List<String> images;
+
+  /// Whether Enter follows it.
+  final bool send;
+
+  /// Whether a text given `after` joins it: a way put in with no Enter.
+  final bool gathers;
+
+  /// Given while the session came up, or behind what was
+  /// ([ConsoleSession.queues]).
+  final bool waking;
+
+  /// The conversation it was given for; null for a launch's, till its job
+  /// is known.
+  String? boundTo;
+
+  final void Function()? onDropped;
+  final void Function()? onSent;
+  final void Function()? onTakenBack;
+  final bool Function()? holds;
+
+  /// This one and [next] after it, as one text.
+  _KeptWord joinedBy(_KeptWord next) => _KeptWord(
+    text: '$text${next.text}',
+    images: [...images, ...next.images],
+    send: next.send,
+    gathers: next.gathers,
+    boundTo: boundTo,
+    waking: waking || next.waking,
+    // The last first, as they are told apart.
+    onDropped: ConsoleSession._both(next.onDropped, onDropped),
+    onSent: ConsoleSession._both(onSent, next.onSent),
+    onTakenBack: ConsoleSession._both(
+      next.onTakenBack ?? next.onDropped,
+      onTakenBack ?? onDropped,
+    ),
+    holds: switch ((holds, next.holds)) {
+      (final a?, final b?) => () => a() || b(),
+      (final a, final b) => a ?? b,
+    },
+  );
+}
 
 /// What a text to send was told [ConsoleRuntime.sent] as: taken back if
 /// it is dropped, moved if the console shows another job before it goes.

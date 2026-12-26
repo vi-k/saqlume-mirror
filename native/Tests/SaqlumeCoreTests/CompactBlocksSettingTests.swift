@@ -24,7 +24,6 @@ final class CompactBlocksSettingTests: XCTestCase {
         let wire = try ProtocolCodec.encodeDomain(settings)
         let decoded = try ProtocolCodec.decodeDomain(Settings.self, from: wire)
         XCTAssertEqual(decoded, settings)
-        XCTAssertEqual(settings.withTelegramEnabled(true).compactBlocks, choices)
     }
 
     /// Absent is the owner never having chosen, which is a different thing from
@@ -89,83 +88,6 @@ final class CompactBlocksSettingTests: XCTestCase {
 
         let decoded = try ProtocolCodec.decodeDomain(Settings.self, from: payload)
         XCTAssertEqual(decoded.compactBlocks, settings.compactBlocks)
-    }
-
-    /// Every `with…` helper rebuilds the whole struct by hand, and one that
-    /// forgot a field would write the owner's choice away behind his back. That
-    /// has already happened once here, to the rule sensitivities, on a failed
-    /// token change.
-    func testMovingTheTelegramFlagLeavesTheArrangementAlone() {
-        let chosen = [
-            CompactBlockChoice(id: "agents", shown: true),
-            CompactBlockChoice(id: "overview", shown: false),
-        ]
-        let settings = Settings(sleepMode: .off, compactBlocks: chosen)
-
-        XCTAssertEqual(settings.withTelegramEnabled(true).compactBlocks, chosen)
-    }
-
-    /// The field-by-field version of the case above kept being written one field
-    /// behind the struct: it named the rule sensitivities after they were lost,
-    /// then the compact blocks, while the pinned programs were being dropped the
-    /// whole time. Comparing the whole value instead means the next field to be
-    /// forgotten fails here on the day it is added rather than on the day the
-    /// owner notices his choice is gone.
-    func testMovingTheTelegramFlagChangesTheFlagAndNothingElse() {
-        let settings = Settings(
-            sleepMode: .always,
-            monitoringEnabled: false,
-            telegramEnabled: false,
-            updateChecksEnabled: true,
-            language: .ru,
-            theme: .dark,
-            telegramUpdateSeconds: 123,
-            compactBlocks: [CompactBlockChoice(id: "agents", shown: false)],
-            mutedSessions: ["muted-one"],
-            pinnedPrograms: ["Xcode"],
-            ruleSensitivities: ["stuck_process": .high],
-            compactFolded: ["agents_by_program"]
-        )
-
-        let moved = settings.withTelegramEnabled(true)
-
-        XCTAssertTrue(moved.telegramEnabled)
-        XCTAssertEqual(moved.withTelegramEnabled(false), settings)
-    }
-
-    /// The same guard for the helper's third settings write, the one the compact
-    /// panel asks for. Each argument is `nil` for «he did not touch this», and
-    /// what he did not touch has to come out the other side unchanged — the
-    /// whole reason the panel gets a narrow route instead of the object.
-    func testSleepChoicesMoveOnlyWhatIsNamed() {
-        let settings = Settings(
-            sleepMode: .off,
-            lidHoldEnabled: false,
-            lidHoldTimeLimitSeconds: 3_600,
-            monitoringEnabled: false,
-            telegramEnabled: true,
-            updateChecksEnabled: true,
-            language: .ru,
-            theme: .light,
-            telegramUpdateSeconds: 45,
-            compactBlocks: [CompactBlockChoice(id: "sleep", shown: true)],
-            mutedSessions: ["muted-one"],
-            pinnedPrograms: ["Xcode"],
-            ruleSensitivities: ["stuck_process": .low],
-            compactFolded: ["charts"]
-        )
-
-        let mode = settings.withSleepChoices(mode: .always, lidHoldEnabled: nil)
-        let lid = settings.withSleepChoices(mode: nil, lidHoldEnabled: true)
-        let neither = settings.withSleepChoices(mode: nil, lidHoldEnabled: nil)
-
-        XCTAssertEqual(mode.sleepMode, .always)
-        XCTAssertFalse(mode.lidHoldEnabled, "the lid was not touched")
-        XCTAssertEqual(mode.withSleepChoices(mode: .off, lidHoldEnabled: nil), settings)
-        XCTAssertTrue(lid.lidHoldEnabled)
-        XCTAssertEqual(lid.sleepMode, .off, "the mode was not touched")
-        XCTAssertEqual(lid.withSleepChoices(mode: nil, lidHoldEnabled: false), settings)
-        XCTAssertEqual(neither, settings)
     }
 
     /// The fourth of the narrow writes, and the same guard as the three above:

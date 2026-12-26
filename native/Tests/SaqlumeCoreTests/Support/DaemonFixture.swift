@@ -334,12 +334,9 @@ final class DaemonFixture: @unchecked Sendable {
         // spends a process scan and evaluates the rules at a moment no case chose.
         // Booting with it off makes the pass a no-op; `start()` puts the settings the
         // case asked for back once the loop is parked.
-        bootSettings = Settings(
-            sleepMode: settings.sleepMode,
-            monitoringEnabled: false,
-            telegramEnabled: settings.telegramEnabled,
-            updateChecksEnabled: settings.updateChecksEnabled
-        )
+        var bootSettings = settings
+        bootSettings.monitoringEnabled = false
+        self.bootSettings = bootSettings
         try JSONEncoder().encode(bootSettings).write(
             to: root.appendingPathComponent("settings.json"),
             options: [.atomic]
@@ -508,12 +505,15 @@ final class DaemonFixture: @unchecked Sendable {
         // Only when the daemon actually read the file this fixture wrote. A case that
         // makes the file unreadable is asserting on the defaults the helper falls back
         // to, and those are not ours to overwrite.
-        if await daemon.shared.settings() == bootSettings {
-            await daemon.shared.set(settings: settings)
-            try? JSONEncoder().encode(settings).write(
-                to: root.appendingPathComponent("settings.json"),
-                options: [.atomic]
-            )
+        var read = await daemon.shared.settings()
+        let telegramOn = read.telegramEnabled
+        // Off while there is no token for it.
+        read.telegramEnabled = bootSettings.telegramEnabled
+        if read == bootSettings {
+            read.telegramEnabled = telegramOn
+            read.monitoringEnabled = settings.monitoringEnabled
+            await daemon.shared.set(settings: read)
+            try await daemon.persist(settings: read)
         }
         // Applying the sleep mode is part of starting, and it lands in the same log
         // the ownership assertions read.
@@ -1819,4 +1819,16 @@ struct NoLocalConnections: LocalConnectionReading {
 /// No process has a file open.
 struct NoOpenFileIDs: OpenFileIDReading {
     func fileIDs(of identity: ProcessIdentity) -> Set<LoadFileID> { [] }
+}
+
+extension Settings {
+    /// What a helper would start with from the files in `data`: its state and
+    /// the settings file over it, or `settings.json` when nothing was moved.
+    static func kept(in data: URL) throws -> Settings {
+        let files = HelperStateFile(data: data)
+        guard let state = try files.read() else {
+            return try XCTUnwrap(try files.readFormer(), "nothing is kept in \(data.path)")
+        }
+        return state.taking(SettingsReading.effective(data: data))
+    }
 }

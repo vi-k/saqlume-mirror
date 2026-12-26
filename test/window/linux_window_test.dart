@@ -50,7 +50,6 @@ void main() {
   const view = ViewMenuLabels(
     overview: 'Overview',
     alerts: 'Alerts',
-    world: 'World',
     health: 'Health',
     preferences: 'Settings…',
     file: 'File',
@@ -69,7 +68,6 @@ void main() {
     source: 'Source Control',
     todo: 'To Do',
     routines: 'Routines',
-    worldTab: 'World',
     changesTab: 'Changes',
     panels: 'Panels',
     tools: 'Tools',
@@ -152,10 +150,6 @@ void main() {
             'the signs stand still on Linux too, and the Mac hides the '
             'item: the owner\'s word of 2026-11-21 «убери из меню»',
       );
-      expect(
-        item(menus, 'Panels').children.map((tab) => tab.label),
-        isNot(contains('World')),
-      );
       expect(item(menus, 'Changes').enabled, isFalse);
 
       state
@@ -164,8 +158,7 @@ void main() {
         ..setTerminal(true)
         ..setRecent([(path: '/home/a/p', title: 'p')])
         ..setTracker('Delete the Tracker of p')
-        ..setSignStyle(SignStyle.cups)
-        ..setWorld(true);
+        ..setSignStyle(SignStyle.cups);
       menus = linuxMenus(state, versionsScript: '/opt/s/data/v.sh');
       expect(item(menus, 'Open in Code Editor').enabled, isTrue);
       expect(item(menus, 'Show in File Manager').enabled, isFalse);
@@ -189,10 +182,10 @@ void main() {
       );
       expect(item(menus, 'Cups').checked, isTrue);
       expect(item(menus, 'Robots').checked, isFalse);
-      expect(
-        item(menus, 'Panels').children.map((tab) => tab.command),
-        contains(const MenuCommand('toggleTab', {'tab': 'world'})),
-      );
+      expect(item(menus, 'Panels').children.map((tab) => tab.command), [
+        for (final tab in PanelTab.values)
+          MenuCommand('toggleTab', {'tab': tab.name}),
+      ]);
     });
 
     /// A key event as the keyboard says it, the modifiers held around it.
@@ -262,7 +255,7 @@ void main() {
           LogicalKeyboardKey.f4,
         ),
         const MenuCommand('toggleTab', {'tab': 'todo'}),
-        reason: 'the panel\'s tabs are Control-Shift with F1 to F6',
+        reason: 'the panel\'s tabs are Control-Shift with an F key',
       );
       expect(
         await pressed(
@@ -279,14 +272,35 @@ void main() {
       );
       debugKeysSystem = PlacesSystem.linux;
       addTearDown(() => debugKeysSystem = null);
-      for (final (index, (name, _, _)) in panelTabs.indexed) {
+      for (final (index, (name, _, key)) in panelTabs.indexed) {
         final tab = PanelTab.values.byName(name);
         expect(
           tab.menuKey,
-          'Ctrl+Shift+F${index + 1}',
+          'Ctrl+Shift+${key.keyLabel}',
           reason: 'the tab\'s button names the key its item stands on',
         );
-        expect(tab.index, index, reason: 'F1 to F6 go in the buttons\' order');
+        expect(tab.index, index, reason: 'they go in the buttons\' order');
+      }
+      expect(
+        PanelTab.changes.menuKey,
+        'Ctrl+Shift+F7',
+        reason: 'the key it had before the tab above it left (task 557)',
+      );
+      // The guides said F1 to F6 when F6 was no tab's (task 557, review).
+      expect(
+        [for (final (_, _, key) in panelTabs) key.keyLabel],
+        ['F1', 'F2', 'F3', 'F4', 'F5', 'F7'],
+        reason: 'change the guides below with the keys',
+      );
+      for (final (guide, keys) in [
+        ('README.linux.md', 'Ctrl+Shift+F1 to F5 and F7'),
+        ('README.linux.ru.md', 'Ctrl+Shift+F1…F5 и F7'),
+        ('docs/architecture.md', 'Ctrl+Shift+F1…F5 и F7'),
+      ]) {
+        final words = File(guide)
+            .readAsStringSync()
+            .replaceAll(RegExp(r'\s+'), ' ');
+        expect(words, contains(keys), reason: guide);
       }
       expect(
         await pressed(

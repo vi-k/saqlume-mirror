@@ -28,7 +28,9 @@ struct SettingCatalog: Sendable {
 
     subscript(key: String) -> SettingSpec? { byKey[key] }
 
-    static let all: [SettingSpec] = [
+    static let all: [SettingSpec] = runs + sleep + general + incidents + ofTheOwner
+
+    private static let runs: [SettingSpec] = [
         SettingSpec(
             key: Setting.runsAtOnce.key,
             what: "How many heavy runs (full test suites, builds, model checks) go at once on this computer; the "

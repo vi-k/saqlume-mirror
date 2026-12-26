@@ -1117,6 +1117,14 @@
   "@agentsMakeSection": {
     "description": "Tooltip of a button in a session's card in the agents block: the folder of the session's project is kept as a section of its own, with the session in it."
   },
+  "projectPageTypes": "Task types",
+  "projectPageTypeDefault": "default type",
+  "projectPageTypeMakeDefault": "Make default",
+  "projectPageTypesOff": "Not offered",
+  "projectPageTypeReturn": "Return",
+  "projectPageTypeOpen": "Open type file",
+  "projectPageTypeDrop": "Delete the type",
+  "projectPageTypeLast": "The last type stays: a new task needs one",
   "projectPageAnalytics": "Analytics",
   "@projectPageAnalytics": {
     "description": "The tab of a project's page with how the work of its task tracker goes: charts of its stages and tasks. Beside the tabs Project and In Progress."
@@ -2355,7 +2363,7 @@
   },
   "viewPanels": "Panels",
   "@viewPanels": {
-    "description": "Item of the app's View menu whose submenu holds the right panel's tabs: Health, Source Control, To Do and World, each on its key."
+    "description": "Item of the app's View menu whose submenu holds the right panel's tabs, each on its key."
   },
   "todoConflict": "The file changed outside",
   "@todoConflict": {
@@ -4851,6 +4859,38 @@
   "@settingsProblemFile": {
     "description": "The whole file does not read."
   },
+  "settingsProblemOwnerOnlyTitle": "Only you change this setting",
+  "@settingsProblemOwnerOnlyTitle": {
+    "description": "Title of the banner about a line of the settings file with a setting under the owner's lock."
+  },
+  "settingsProblemOwnerOnly": "settings.conf, line {line}: {key}. The line changes nothing: this setting is changed in saqlume's Settings.",
+  "@settingsProblemOwnerOnly": {
+    "description": "A setting under the owner's lock in the settings file.",
+    "placeholders": {
+      "line": {
+        "type": "int"
+      },
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsProblemTelegramTitle": "Telegram is not on",
+  "@settingsProblemTelegramTitle": {
+    "description": "Title of the banner about a line that turns Telegram on with no bot token saved."
+  },
+  "settingsProblemTelegram": "settings.conf, line {line}: {key}. First save the bot's token in saqlume's Settings.",
+  "@settingsProblemTelegram": {
+    "description": "The settings file turns Telegram on with no bot token saved.",
+    "placeholders": {
+      "line": {
+        "type": "int"
+      },
+      "key": {
+        "type": "String"
+      }
+    }
+  },
   "settingsProblemMore": "More mistakes: {count}.",
   "@settingsProblemMore": {
     "description": "Added when the file has other wrong lines.",
@@ -5514,6 +5554,14 @@
   "failureSettingsTooLarge": "The settings would no longer fit in their file.",
   "@failureSettingsTooLarge": {
     "description": "When a change would make saqlume's settings file larger than the helper reads back at start. The change is not made, and nothing the owner chose before it is lost."
+  },
+  "failureSettingNotWritten": "The setting is as it was: the settings file could not be written.",
+  "@failureSettingNotWritten": {
+    "description": "The helper could not write settings.conf."
+  },
+  "failureSettingFileBusy": "The setting is as it was: another program is writing the settings file. Try again.",
+  "@failureSettingFileBusy": {
+    "description": "settings.conf kept changing while the helper was to write it."
   },
   "failureSecretStoreLocked": "The secret store is locked: open KWallet, and saqlume will use it.",
   "@failureSecretStoreLocked": {
@@ -7058,954 +7106,6 @@
   "@settingsConsoleBoldAuto": {
     "description": "Settings → Console font, the bold menu's default: bold text is drawn three weights heavier than the text, as bold is to regular."
   },
-  "sectionWorld": "World",
-  "worldCreate": "Create",
-  "worldChronicleEmpty": "Nothing has happened yet.",
-  "worldKnowledgeDangerous": "Dangerous",
-  "worldKnowledgeCanHunt": "Can hunt",
-  "worldKnowledgePoisonous": "Poisonous",
-  "worldKnowledgeEdible": "Edible",
-  "worldKnowledgeTools": "Tools",
-  "worldKnowledgeKnappedStone": "Knapped stone",
-  "worldKnowledgeVessels": "Stomach and bladder vessels",
-  "worldKnowledgeDwelling": "Dwelling",
-  "worldKnowledgeShelter": "Huts of poles or bone and hides",
-  "worldKnowledgeFence": "A fence of poles round a settlement",
-  "@worldKnowledgeFence": {
-    "description": "In the list of what the tribe knows, under the dwelling: the tribe fences its settlements with poles against predators."
-  },
-  "worldKnowledgeFire": "Making fire",
-  "@worldKnowledgeFire": {
-    "description": "In the list of what the tribe knows, under the tools: the tribe makes fire, by wood on wood or a spark of stone on stone."
-  },
-  "worldKnowledgeWell": "Digging wells",
-  "@worldKnowledgeWell": {
-    "description": "In the list of what the tribe knows, under the tools: the tribe digs wells where no water is near."
-  },
-  "worldKnowledgeRaft": "Tying rafts",
-  "@worldKnowledgeRaft": {
-    "description": "In the list of what the tribe knows, under the tools: the tribe ties rafts to cross a strait."
-  },
-  "worldKnowledgeQuarry": "Quarrying stone",
-  "@worldKnowledgeQuarry": {
-    "description": "In the list of what the tribe knows, under the dwelling: the tribe breaks stone from rock by its camp to build stone houses."
-  },
-  "worldDelete": "Delete world",
-  "worldDiscardQuestion": "Delete this world? It cannot be brought back.",
-  "worldDiscard": "Delete",
-  "worldGenesis": "Creation",
-  "worldAnimalCount": "Animals: {count}",
-  "worldHideForest": "Hide forest",
-  "worldShowForest": "Show forest",
-  "worldHideFood": "Hide food",
-  "worldShowFood": "Show food",
-  "worldBringPeople": "Bring people",
-  "@worldAnimalCount": {
-    "description": "Current total population above the world chronicle.",
-    "placeholders": { "count": { "type": "int" } }
-  },
-  "worldPeopleCount": "People: {count}",
-  "@worldPeopleCount": {
-    "description": "How many people of the tribe live, under the animals of the world's data panel; shown once people came.",
-    "placeholders": { "count": { "type": "int" } }
-  },
-  "worldTribeCount": "Tribe {name}: {count}",
-  "@worldTribeCount": {
-    "description": "How many people live in one tribe, a row for each tribe under the animals of the world's data panel.",
-    "placeholders": { "name": { "type": "String" }, "count": { "type": "int" } }
-  },
-  "worldKnowledgeKnownBy": "{known} of {all} know",
-  "@worldKnowledgeKnownBy": {
-    "description": "Beside the year of a thing known, when not every living tribe knows it: how many of them do.",
-    "placeholders": { "known": { "type": "int" }, "all": { "type": "int" } }
-  },
-  "worldYear": "Year {year}",
-  "@worldYear": {
-    "placeholders": {
-      "year": {
-        "type": "int"
-      }
-    }
-  },
-  "worldUnreadable": "The previous world could not be read; it was set aside as {file}.",
-  "@worldUnreadable": {
-    "placeholders": {
-      "file": {
-        "type": "String"
-      }
-    }
-  },
-  "worldStopped": "The world stopped: an error in the simulation. The last save is kept.",
-  "@worldStopped": {
-    "description": "Shown in place of the chronicle when a step of the world failed and its clock stopped."
-  },
-  "worldPresetTaiga": "Taiga",
-  "worldPresetJungle": "Jungle",
-  "worldPresetHighlands": "Highlands",
-  "worldPresetMidlands": "Uplands",
-  "worldPresetSteppe": "Steppe",
-  "worldPresetDesert": "Desert",
-  "worldPresetLakeland": "Lake district",
-  "worldPresetTundra": "Tundra",
-  "worldPresetBroadleaf": "Broadleaf forest",
-  "worldPresetSavanna": "Savanna",
-  "worldPresetMarsh": "Marshes",
-  "worldPresetArchipelago": "Archipelago",
-  "worldPresetDrySubtropics": "Dry subtropics",
-  "worldPresetDelta": "River delta",
-  "worldPresetVolcanicIsland": "Volcanic island",
-  "worldOreCopper": "Copper",
-  "worldOreTin": "Tin",
-  "worldOreIron": "Iron",
-  "worldOreSilver": "Silver",
-  "worldOreGold": "Gold",
-  "worldOreSalt": "Salt",
-  "worldOreMarble": "Marble",
-  "worldOreObsidian": "Obsidian",
-  "worldOreSulfur": "Sulfur",
-  "worldFire": "Fire",
-  "worldPreviewRetry": "Retry pictures",
-  "worldFireAlwaysOn": "Always enabled because of eruptions.",
-  "worldEventEmptyWater": "Wind blows over empty water.",
-  "worldEventLandRose": "Land rose from the water, and mountains stood up.",
-  "worldEventWaterCame": "{mode, select, islands{Water filled the islands' hollows.} lakes{Lakes filled the hollows.} rivers{Rivers ran down from the mountains.} riversToEdge{Rivers ran to the edge of the land.} riversToSea{Rivers ran to the sea.} streams{Streams ran down from the mountains.} streamsOverLand{Streams ran over the land.} springs{Springs broke out of the ground.} desert{One spring broke out in the dry land.} marsh{Marshes spread over the low ground.} delta{The river split into arms towards the sea.} other{Water came to the land.}}",
-  "@worldEventWaterCame": {
-    "placeholders": {
-      "mode": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLandGreened": "{trees, select, none{Grass came up; no tree grew.} other{The land turned green, and trees grew.}}",
-  "@worldEventLandGreened": {
-    "placeholders": {
-      "trees": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventAnimalsCame": "Animals appeared on the land.",
-  "worldEventSpeciesLongGone": "No {species} have been seen here for twenty years.",
-  "@worldEventSpeciesLongGone": {
-    "placeholders": {
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventSpeciesBack": "From beyond the edge, {species} came back.",
-  "@worldEventSpeciesBack": {
-    "placeholders": {
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventSpeciesNeverBack": "No way leads here from beyond the edge: {species} will not come back.",
-  "@worldEventSpeciesNeverBack": {
-    "placeholders": {
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventGroveLost": "{wet, select, yes{The grove by the water died, and no living tree can seed it again.} other{The grove died, and no living tree can seed it again.}}",
-  "@worldEventGroveLost": {
-    "placeholders": {
-      "wet": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventForestFire": "{cause, select, volcano{The volcano set the forest alight. Trees burnt: {trees}; animals killed by the fire: {animals}.} other{Lightning set the forest alight. Trees burnt: {trees}; animals killed by the fire: {animals}.}}",
-  "@worldEventForestFire": {
-    "placeholders": {
-      "cause": {
-        "type": "String"
-      },
-      "trees": {
-        "type": "String"
-      },
-      "animals": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventHearthFire": "The tribe's hearth set the forest alight. Trees burnt: {trees}; animals killed by the fire: {animals}.",
-  "@worldEventHearthFire": {
-    "description": "A chronicle line: a fire a tribe's burning hearth set alight went out. As worldEventForestFire for lightning.",
-    "placeholders": {
-      "trees": {
-        "type": "String"
-      },
-      "animals": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventHearthFireIn": "The hearth of the tribe {tribe} set the forest alight. Trees burnt: {trees}; animals killed by the fire: {animals}.",
-  "@worldEventHearthFireIn": {
-    "description": "As worldEventHearthFire, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      },
-      "trees": {
-        "type": "String"
-      },
-      "animals": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventSpeciesGone": "The last {species} left or died; none live here now.",
-  "@worldEventSpeciesGone": {
-    "placeholders": {
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventCrowded": "The land could not feed so many {species}: {count} died of sickness.",
-  "@worldEventCrowded": {
-    "placeholders": {
-      "species": {
-        "type": "String"
-      },
-      "count": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventStarved": "Prey ran short for the {species}; {count} starved.",
-  "@worldEventStarved": {
-    "placeholders": {
-      "species": {
-        "type": "String"
-      },
-      "count": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLeftForWater": "No water was left in reach of the {species}; {count} went off to look for it.",
-  "@worldEventLeftForWater": {
-    "placeholders": {
-      "species": {
-        "type": "String"
-      },
-      "count": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLeftForLand": "People took all the ground of the {species}; {count} went off.",
-  "@worldEventLeftForLand": {
-    "placeholders": {
-      "species": {
-        "type": "String"
-      },
-      "count": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventForestThick": "The forest grew too thick: {trees} trees sickened and dried.",
-  "@worldEventForestThick": {
-    "placeholders": {
-      "trees": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventCentury": "A hundred years went by: forest covers {forest}% of the land; animals: {animals}.",
-  "@worldEventCentury": {
-    "placeholders": {
-      "forest": {
-        "type": "String"
-      },
-      "animals": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventVolcanoSmoke": "The volcano is smoking.",
-  "worldEventVolcanoErupted": "The volcano awoke. Trees burnt by lava and fire: {trees}; animals killed: {animals}.",
-  "@worldEventVolcanoErupted": {
-    "placeholders": {
-      "trees": {
-        "type": "String"
-      },
-      "animals": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventVolcanoEruptedLand": "The volcano awoke. Trees burnt by lava and fire: {trees}; animals killed: {animals}. Cells of new land lava built at the sea: {land}.",
-  "@worldEventVolcanoEruptedLand": {
-    "placeholders": {
-      "trees": {
-        "type": "String"
-      },
-      "animals": {
-        "type": "String"
-      },
-      "land": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventAshFell": "Ash fell on the forest.",
-  "worldEventPeopleCame": "People came: {count}.",
-  "@worldEventPeopleCame": {
-    "placeholders": {
-      "count": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventNewPeopleCame": "New people came: {count}.",
-  "@worldEventNewPeopleCame": {
-    "placeholders": {
-      "count": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedPoison": "{name} learnt that {food} are poisonous.",
-  "@worldEventLearnedPoison": {
-    "description": "A chronicle line: the tribe learnt a sort of food is poison. {name} is the person who fell ill first; {she} is true for a woman; {food} is the sort of food with its name, as worldFoodSortBerries.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "she": {
-        "type": "String"
-      },
-      "food": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedDanger": "{name} was the first to learn that {species} are dangerous, and lived.",
-  "@worldEventLearnedDanger": {
-    "description": "A chronicle line: the tribe learnt a kind of animal is dangerous. {name} is the person who knew it first and lived; {she} is true for a woman; {species} is the kind, as worldSpeciesMany.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "she": {
-        "type": "String"
-      },
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventFirstHunt": "{name} and {others} more took {species} for the first time.",
-  "@worldEventFirstHunt": {
-    "description": "A chronicle line: the tribe took a kind of animal for the first time. {name} led the hunt; {others} is how many more hunted with them; {species} is the kind, as worldSpeciesMany.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "others": {
-        "type": "String"
-      },
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedStone": "The tribe learnt to knap stone.",
-  "@worldEventLearnedStone": {
-    "description": "A chronicle line: the tribe learnt to knap stone, living by rock or pebbles. No one is named: many learnt it."
-  },
-  "worldEventLearnedVessels": "The tribe learnt to make vessels of stomachs and bladders.",
-  "@worldEventLearnedVessels": {
-    "description": "A chronicle line: the tribe learnt to make vessels of the stomachs and bladders of big game, and carry water in them. No one is named: many learnt it."
-  },
-  "worldEventLearnedShelter": "The tribe learnt to build dwellings.",
-  "@worldEventLearnedShelter": {
-    "description": "A chronicle line: the tribe learnt to build dwellings, huts of poles or of bone under hides, against the cold. No one is named: many learnt it."
-  },
-  "worldEventLearnedFence": "The tribe learnt to fence its settlements after {species} killed one of its own by the camp.",
-  "@worldEventLearnedFence": {
-    "description": "A chronicle line: an animal killed one of the tribe near its camp, and the tribe learnt to fence its settlements with poles. {species} is the kind of animal, plural, from worldSpeciesMany. No one is named: many learnt it.",
-    "placeholders": {
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventSettled": "The tribe founded a settlement.",
-  "@worldEventSettled": {
-    "description": "A chronicle line: the tribe lived long at its camp in its dwellings, and the camp became a settlement."
-  },
-  "worldEventTribeMoved": "The tribe moved its camp to a new place.",
-  "@worldEventTribeMoved": {
-    "description": "A chronicle line: the tribe moved its camp, because it had to, to other water, or far along the same water."
-  },
-  "worldEventTribeDied": "The tribe died out.",
-  "@worldEventTribeDied": {
-    "description": "A chronicle line: the last person of the tribe died."
-  },
-  "worldEventTribeSplit": "The tribe {tribe} split: {count} left for new land and called themselves the tribe {newTribe}.",
-  "@worldEventTribeSplit": {
-    "description": "A chronicle line: a crowded tribe split. {tribe} is the tribe it was; {count} is how many left; {newTribe} is the name of the new tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      },
-      "count": {
-        "type": "String"
-      },
-      "newTribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedPoisonIn": "{name} of the tribe {tribe} learnt that {food} are poisonous.",
-  "@worldEventLearnedPoisonIn": {
-    "description": "As worldEventLearnedPoison, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "tribe": {
-        "type": "String"
-      },
-      "she": {
-        "type": "String"
-      },
-      "food": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedDangerIn": "{name} of the tribe {tribe} was the first to learn that {species} are dangerous, and lived.",
-  "@worldEventLearnedDangerIn": {
-    "description": "As worldEventLearnedDanger, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "tribe": {
-        "type": "String"
-      },
-      "she": {
-        "type": "String"
-      },
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventFirstHuntIn": "{name} of the tribe {tribe} and {others} more took {species} for the first time.",
-  "@worldEventFirstHuntIn": {
-    "description": "As worldEventFirstHunt, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "tribe": {
-        "type": "String"
-      },
-      "others": {
-        "type": "String"
-      },
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedStoneIn": "The tribe {tribe} learnt to knap stone.",
-  "@worldEventLearnedStoneIn": {
-    "description": "As worldEventLearnedStone, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedVesselsIn": "The tribe {tribe} learnt to make vessels of stomachs and bladders.",
-  "@worldEventLearnedVesselsIn": {
-    "description": "As worldEventLearnedVessels, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventSettlementEmptied": "The settlement of the tribe {tribe} was left empty.",
-  "@worldEventSettlementEmptied": {
-    "description": "A chronicle line: no one lived in the tribe's settlement for long, or the tribe died, and its land went back to nature. {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventSettledIn": "The tribe {tribe} founded a settlement.",
-  "@worldEventSettledIn": {
-    "description": "As worldEventSettled, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedFenceIn": "The tribe {tribe} learnt to fence its settlements after {species} killed one of its own by the camp.",
-  "@worldEventLearnedFenceIn": {
-    "description": "As worldEventLearnedFence, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      },
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedFire": "The tribe learnt to make fire.",
-  "@worldEventLearnedFire": {
-    "description": "A chronicle line: the tribe learnt to make fire. No one is named: many learnt it."
-  },
-  "worldEventLearnedFireIn": "The tribe {tribe} learnt to make fire.",
-  "@worldEventLearnedFireIn": {
-    "description": "As worldEventLearnedFire, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedFireBlaze": "The tribe learnt to make fire, taking it from a wildfire.",
-  "@worldEventLearnedFireBlaze": {
-    "description": "A chronicle line: the tribe learnt to make fire, after it saw a wildfire or glowing lava and took a brand from it. No one is named: many learnt it."
-  },
-  "worldEventLearnedFireBlazeIn": "The tribe {tribe} learnt to make fire, taking it from a wildfire.",
-  "@worldEventLearnedFireBlazeIn": {
-    "description": "As worldEventLearnedFireBlaze, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedWell": "The tribe learnt to dig wells.",
-  "@worldEventLearnedWell": {
-    "description": "A chronicle line: the tribe learnt to dig wells for water. No one is named: many learnt it."
-  },
-  "worldEventLearnedWellIn": "The tribe {tribe} learnt to dig wells.",
-  "@worldEventLearnedWellIn": {
-    "description": "As worldEventLearnedWell, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedRaft": "The tribe learnt to tie rafts.",
-  "@worldEventLearnedRaft": {
-    "description": "A chronicle line: the tribe learnt to tie rafts to cross a strait. No one is named: many learnt it."
-  },
-  "worldEventLearnedRaftIn": "The tribe {tribe} learnt to tie rafts.",
-  "@worldEventLearnedRaftIn": {
-    "description": "As worldEventLearnedRaft, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedQuarry": "The tribe learnt to quarry stone.",
-  "@worldEventLearnedQuarry": {
-    "description": "A chronicle line: the tribe learnt to break stone from rock by its camp, to build stone houses. No one is named: many learnt it."
-  },
-  "worldEventLearnedQuarryIn": "The tribe {tribe} learnt to quarry stone.",
-  "@worldEventLearnedQuarryIn": {
-    "description": "As worldEventLearnedQuarry, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventBuiltStoneHouse": "The tribe built a stone house.",
-  "@worldEventBuiltStoneHouse": {
-    "description": "A chronicle line: the tribe built its first house of stone, of stone it quarried."
-  },
-  "worldEventBuiltStoneHouseIn": "The tribe {tribe} built a stone house.",
-  "@worldEventBuiltStoneHouseIn": {
-    "description": "As worldEventBuiltStoneHouse, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventFoundOre": "The tribe found {ore, select, copper{copper} tin{tin} iron{iron} silver{silver} gold{gold} salt{salt} marble{marble} obsidian{obsidian} sulfur{sulfur} other{ore}} in its quarry.",
-  "@worldEventFoundOre": {
-    "description": "A chronicle line: breaking stone at its quarry, the tribe came on a vein of an ore. {ore} is the ore by its name in the code.",
-    "placeholders": {
-      "ore": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventFoundOreIn": "The tribe {tribe} found {ore, select, copper{copper} tin{tin} iron{iron} silver{silver} gold{gold} salt{salt} marble{marble} obsidian{obsidian} sulfur{sulfur} other{ore}} in its quarry.",
-  "@worldEventFoundOreIn": {
-    "description": "As worldEventFoundOre, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      },
-      "ore": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventDugWell": "The tribe dug a well and found water.",
-  "@worldEventDugWell": {
-    "description": "A chronicle line: the tribe dug a well to its depth and found water in it."
-  },
-  "worldEventDugWellIn": "The tribe {tribe} dug a well and found water.",
-  "@worldEventDugWellIn": {
-    "description": "As worldEventDugWell, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventDryPit": "The tribe dug for water and found none.",
-  "@worldEventDryPit": {
-    "description": "A chronicle line: the tribe dug a well to its depth and found no water; the pit stays dry."
-  },
-  "worldEventDryPitIn": "The tribe {tribe} dug for water and found none.",
-  "@worldEventDryPitIn": {
-    "description": "As worldEventDryPit, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventTiedRaft": "The tribe tied a raft across {water, select, river{the river} lake{the lake} other{the strait}}.",
-  "@worldEventTiedRaft": {
-    "description": "A chronicle line: the tribe finished a raft across a strait of water. {water} is the kind of water by its name in the code.",
-    "placeholders": {
-      "water": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventTiedRaftIn": "The tribe {tribe} tied a raft across {water, select, river{the river} lake{the lake} other{the strait}}.",
-  "@worldEventTiedRaftIn": {
-    "description": "As worldEventTiedRaft, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      },
-      "water": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventCrossedRaft": "The tribe crossed over on its raft to an island.",
-  "@worldEventCrossedRaft": {
-    "description": "A chronicle line: a branch tied a raft toward an empty island and, the raft ready, went over to live on that island."
-  },
-  "worldEventCrossedRaftIn": "The tribe {tribe} crossed over on its raft to an island.",
-  "@worldEventCrossedRaftIn": {
-    "description": "As worldEventCrossedRaft, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventLearnedShelterIn": "The tribe {tribe} learnt to build dwellings.",
-  "@worldEventLearnedShelterIn": {
-    "description": "As worldEventLearnedShelter, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventTribeMovedIn": "The tribe {tribe} moved its camp to a new place.",
-  "@worldEventTribeMovedIn": {
-    "description": "As worldEventTribeMoved, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldEventTribeDiedIn": "The tribe {tribe} died out.",
-  "@worldEventTribeDiedIn": {
-    "description": "As worldEventTribeDied, once there is more than one tribe: {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldFood": "{food, select, berries{berries} fruit{fruit} mushrooms{mushrooms} roots{roots} shellfish{shellfish} fish{fish} insects{insects} eggs{eggs} smallGame{small game} game{game} other{food}}",
-  "@worldFood": {
-    "description": "What people eat, by the name of the food.",
-    "placeholders": {
-      "food": {
-        "type": "String"
-      }
-    }
-  },
-  "worldFoodSortBerries": "{sort, select, red{red berries} black{black berries} blue{blue berries} white{white berries} other{berries}}",
-  "@worldFoodSortBerries": {
-    "description": "A sort of berries, by the name of the sort.",
-    "placeholders": {
-      "sort": {
-        "type": "String"
-      }
-    }
-  },
-  "worldFoodSortMushrooms": "{sort, select, redCap{red-capped mushrooms} white{white mushrooms} brown{brown mushrooms} yellow{yellow mushrooms} spotted{spotted mushrooms} other{mushrooms}}",
-  "@worldFoodSortMushrooms": {
-    "description": "A sort of mushrooms, by the name of the sort.",
-    "placeholders": {
-      "sort": {
-        "type": "String"
-      }
-    }
-  },
-  "worldSpeciesMany": "{species, select, redDeer{red deer} roeDeer{roe deer} boar{wild boar} bison{bison} aurochs{aurochs} moose{moose} reindeer{reindeer} muskOx{musk oxen} wildHorse{wild horses} saiga{saiga} camel{camels} gazelle{gazelles} wildAss{wild asses} ibex{ibex} mouflon{mouflon} brownHare{brown hares} mountainHare{mountain hares} tolaiHare{tolai hares} rabbit{rabbits} marmot{marmots} squirrel{squirrels} beaver{beavers} seal{seals} wolf{wolves} fox{foxes} corsac{corsac foxes} fennec{fennec foxes} jackal{jackals} arcticFox{arctic foxes} wolverine{wolverines} cheetah{cheetahs} hyena{hyenas} brownBear{brown bears} polarBear{polar bears} lynx{lynx} tiger{tigers} sambar{sambar} tapir{tapirs} monkey{monkeys} elephant{elephants} rhinoceros{rhinoceroses} argali{argali} yak{yaks} otter{otters} walrus{walruses} antelope{antelope} zebra{zebras} buffalo{buffalo} warthog{warthogs} giraffe{giraffes} capeHare{Cape hares} hippopotamus{hippos} fallowDeer{fallow deer} sable{sables} leopard{leopards} slothBear{sloth bears} crocodile{crocodiles} snowLeopard{snow leopards} lion{lions} monitorLizard{monitor lizards} other{animals}}",
-  "@worldSpeciesMany": {
-    "placeholders": {
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldCellGround": "{kind, select, sea{sea} lake{lake} river{river} stream{stream} spring{spring} marsh{marsh} hotSpring{hot spring} bed{dry bed} mountain{mountain} rock{stone} sand{sand} volcanicAsh{volcanic ash} silt{silt} forest{forest} meadow{meadow} other{land}}",
-  "@worldCellGround": {
-    "placeholders": {
-      "kind": {
-        "type": "String"
-      }
-    }
-  },
-  "worldCellCover": "{kind, select, lava{lava} lavaStone{cooled lava} fire{fire} ash{ash} ashfall{ash of the eruption} snow{snow} grass{grass} berries{berry bushes} field{people's field} fenced{fenced by people} fog{under the fog} other{}}",
-  "@worldCellCover": {
-    "placeholders": {
-      "kind": {
-        "type": "String"
-      }
-    }
-  },
-  "worldCellCold": "{level, select, mild{cool} cold{cold} bitter{bitter cold} other{}}",
-  "@worldCellCold": {
-    "description": "Part of the line under the pointer on the world map: how cold a land cell is.",
-    "placeholders": {
-      "level": {
-        "type": "String"
-      }
-    }
-  },
-  "worldCellHut": "{single, select, yes{hut} other{{count} huts}} of the {tribe} tribe",
-  "@worldCellHut": {
-    "description": "Part of the line under the pointer on the world map: the huts of poles a tribe lives in on a cell.",
-    "placeholders": {
-      "single": {
-        "type": "String"
-      },
-      "count": {
-        "type": "int"
-      },
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldCellBoneDwelling": "{single, select, yes{bone dwelling} other{{count} bone dwellings}} of the {tribe} tribe",
-  "@worldCellBoneDwelling": {
-    "description": "Part of the line under the pointer on the world map: the dwellings of bone a tribe lives in on a cell.",
-    "placeholders": {
-      "single": {
-        "type": "String"
-      },
-      "count": {
-        "type": "int"
-      },
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldCellSettlement": "settlement of the {tribe} tribe",
-  "@worldCellSettlement": {
-    "description": "Part of the line under the pointer on the world map: the cell is a settlement's, its tribe living in it. {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldCellHearth": "hearth of the {tribe} tribe",
-  "@worldCellHearth": {
-    "description": "In the line of a map cell: the hearth of the tribe camped there burns. {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldCellHearthCold": "cold hearth",
-  "@worldCellHearthCold": {
-    "description": "In the line of a map cell: a ring of hearth stones round ash with no fire, at a camp whose hearth is out, an empty settlement or dwellings left."
-  },
-  "worldCellQuarry": "quarry",
-  "@worldCellQuarry": {
-    "description": "In the line of a map cell: a quarry, rock or a mountain a tribe breaks stone from."
-  },
-  "worldCellWorked": "worked-out rock",
-  "@worldCellWorked": {
-    "description": "In the line of a map cell: rock a tribe quarried until no stone was left to break; no quarry is begun on it again."
-  },
-  "worldCellStoneHouse": "{single, select, yes{stone house} other{{count} stone houses}} of the {tribe} tribe",
-  "@worldCellStoneHouse": {
-    "description": "Part of the line under the pointer on the world map: the houses of stone a tribe lives in on a cell.",
-    "placeholders": {
-      "single": {
-        "type": "String"
-      },
-      "count": {
-        "type": "int"
-      },
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldCellStoneHouseLeft": "{single, select, yes{abandoned stone house} other{{count} abandoned stone houses}}",
-  "@worldCellStoneHouseLeft": {
-    "description": "Part of the line under the pointer on the world map: the houses of stone on a cell whose tribe left or died.",
-    "placeholders": {
-      "single": {
-        "type": "String"
-      },
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "worldCellWell": "well",
-  "@worldCellWell": {
-    "description": "In the line of a map cell: a well a tribe dug there, with water in it, where people drink."
-  },
-  "worldCellFord": "ford",
-  "@worldCellFord": {
-    "description": "In the line of a map cell: a shallow place of a river where people wade across."
-  },
-  "worldCellRaft": "raft of the {tribe}",
-  "@worldCellRaft": {
-    "description": "In the line of a map cell: the landing a tied raft crosses the water from. {tribe} is the name of the tribe that tied it, as in worldCellSettlement.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldCellRaftLeft": "raft",
-  "@worldCellRaftLeft": {
-    "description": "In the line of a map cell: the landing of a tied raft whose tribe is gone."
-  },
-  "worldCellRaftTying": "raft being tied",
-  "@worldCellRaftTying": {
-    "description": "In the line of a map cell: the landing where a raft is being tied, or was left half tied."
-  },
-  "worldCellPit": "pit being dug for a well",
-  "@worldCellPit": {
-    "description": "In the line of a map cell: a pit a tribe is digging, or left half dug, for a well; no water found yet."
-  },
-  "worldCellDryPit": "dry pit",
-  "@worldCellDryPit": {
-    "description": "In the line of a map cell: a pit a tribe dug for a well to its depth and found no water in."
-  },
-  "worldCellSettlementEmpty": "empty settlement of the {tribe} tribe",
-  "@worldCellSettlementEmpty": {
-    "description": "Part of the line under the pointer on the world map: the cell is a settlement's whose tribe lives at another camp now. {tribe} is the name of the tribe.",
-    "placeholders": {
-      "tribe": {
-        "type": "String"
-      }
-    }
-  },
-  "worldCellHutLeft": "{single, select, yes{abandoned hut} other{{count} abandoned huts}}",
-  "@worldCellHutLeft": {
-    "description": "Part of the line under the pointer on the world map: the huts on a cell whose tribe left or died.",
-    "placeholders": {
-      "single": {
-        "type": "String"
-      },
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "worldCellBoneDwellingLeft": "{single, select, yes{abandoned bone dwelling} other{{count} abandoned bone dwellings}}",
-  "@worldCellBoneDwellingLeft": {
-    "description": "Part of the line under the pointer on the world map: the dwellings of bone on a cell whose tribe left or died.",
-    "placeholders": {
-      "single": {
-        "type": "String"
-      },
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "worldCellFood": "food for people {percent}%",
-  "@worldCellFood": {
-    "description": "Part of the line under the pointer on the world map: the share of the people's food left on a cell they ate from, 0 to 99.",
-    "placeholders": {
-      "percent": {
-        "type": "int"
-      }
-    }
-  },
-  "worldCellDeadTree": "dead {tree}",
-  "@worldCellDeadTree": {
-    "placeholders": {
-      "tree": {
-        "type": "String"
-      }
-    }
-  },
-  "worldTree": "{tree, select, spruce{spruce} pine{pine} larch{larch} fir{fir} birch{birch} oak{oak} beech{beech} linden{linden} alder{alder} willow{willow} wildApple{wild apple} hazel{hazel} datePalm{date palm} coconutPalm{coconut palm} banana{banana} mango{mango} breadfruit{breadfruit} kapok{kapok} bamboo{bamboo} acacia{acacia} baobab{baobab} olive{olive} cypress{cypress} fig{fig} wildGrape{wild grape} reed{reed} dwarfBirch{dwarf birch} mangrove{mangrove} shrub{shrub} other{tree}}",
-  "@worldTree": {
-    "placeholders": {
-      "tree": {
-        "type": "String"
-      }
-    }
-  },
-  "worldSpeciesOne": "{species, select, redDeer{red deer} roeDeer{roe deer} boar{wild boar} bison{bison} aurochs{aurochs} moose{moose} reindeer{reindeer} muskOx{musk ox} wildHorse{wild horse} saiga{saiga} camel{camel} gazelle{gazelle} wildAss{wild ass} ibex{ibex} mouflon{mouflon} brownHare{brown hare} mountainHare{mountain hare} tolaiHare{tolai hare} rabbit{rabbit} marmot{marmot} squirrel{squirrel} beaver{beaver} seal{seal} wolf{wolf} fox{fox} corsac{corsac fox} fennec{fennec fox} jackal{jackal} arcticFox{arctic fox} wolverine{wolverine} cheetah{cheetah} hyena{hyena} brownBear{brown bear} polarBear{polar bear} lynx{lynx} tiger{tiger} sambar{sambar} tapir{tapir} monkey{monkey} elephant{elephant} rhinoceros{rhinoceros} argali{argali} yak{yak} otter{otter} walrus{walrus} antelope{antelope} zebra{zebra} buffalo{buffalo} warthog{warthog} giraffe{giraffe} capeHare{Cape hare} hippopotamus{hippo} fallowDeer{fallow deer} sable{sable} leopard{leopard} slothBear{sloth bear} crocodile{crocodile} snowLeopard{snow leopard} lion{lion} monitorLizard{monitor lizard} other{animal}}",
-  "@worldSpeciesOne": {
-    "placeholders": {
-      "species": {
-        "type": "String"
-      }
-    }
-  },
-  "worldWaterTitle": "Water",
-  "worldOresTitle": "Ores",
-  "worldForestTitle": "Forest",
-  "worldMountainsTitle": "Mountains",
-  "worldAmountLess": "Less",
-  "worldAmountUsual": "As it is",
-  "worldAmountMore": "More",
   "blockWorktrees": "Worktree",
   "@blockWorktrees": {
     "description": "The name of the panel's block of a project's worktrees."
@@ -8610,10 +7710,6 @@
   },
   "tabRoutines": "Routines",
   "@tabRoutines": {"description": "Name of the tab of the right panel with the project's routines and those closed (task 522)."},
-  "tabWorld": "World",
-  "@tabWorld": {
-    "description": "The tab of the right panel with the world's chronicle, there while a world exists."
-  },
   "tabChanges": "Changes",
   "@tabChanges": {
     "description": "The tab of the right panel with the parts of a task's or a session's work and their files, there while the centre shows its changes."
@@ -9142,6 +8238,10 @@
   "@conversationConsoleWaits": {
     "description": "Over History's own prompt, in place of conversationConsoleAsksHeld once the console's question went, while the window still keeps what the owner pressed or sent for it: a moment after the question, for a compaction chosen in it to show, and while the session compacts. Task 411."
   },
+  "conversationConsoleWakes": "The session is still coming up: what you sent goes by itself",
+  "@conversationConsoleWakes": {
+    "description": "Over History's own prompt, in place of conversationConsoleWaits while the session's console has not drawn its input line yet and something the owner sent waits for it: the words waiting stand under it. conversationHeldUnder adds Esc to it. Task 572."
+  },
   "conversationPromptAsks": "Not sent: the session is waiting for an answer in the terminal",
   "@conversationPromptAsks": {
     "description": "Over History's own prompt, in the console's red, in place of conversationPromptRefused when Claude Code shows a question or a menu where its input line was: the text comes back into the field, and the owner is to answer in the session's terminal first."
@@ -9395,6 +8495,74 @@
       }
     }
   },
+  "trackerTypeDropTitle": "Delete the type “{name}”?",
+  "@trackerTypeDropTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerTypeDropAsk": "Open tasks of this type: {count}. Which type should they get?",
+  "@trackerTypeDropAsk": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerTypeDropStages": "{count, plural, one{{count} task is on a stage} other{{count} tasks are on a stage}} the new type does not have: choose the stage again.",
+  "@trackerTypeDropStages": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerTypeDropFields": "{count, plural, one{{count} task has fields} other{{count} tasks have fields}} the new type does not have: they are hidden, their values stay.",
+  "@trackerTypeDropFields": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerTypeDropDefault": "New tasks will get “{name}” by default.",
+  "@trackerTypeDropDefault": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerTypeDropClosed": "Closed tasks ({count}) keep the type “{name}”.",
+  "@trackerTypeDropClosed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerTypeDropBack": "You can return the type with the button under “Not offered”.",
+  "trackerTypeDropBackAlone": "You can return the type with the button under “Not offered”, but {count, plural, one{this {count} task does} other{these {count} tasks do}} not get it back.",
+  "@trackerTypeDropBackAlone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerTypeDropErases": "No task and no other type uses this type, so its file {file} is erased. No button brings it back.",
+  "@trackerTypeDropErases": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
   "trackerTypeOfTaskShown": "Type: {name}",
   "@trackerTypeOfTaskShown": {
     "description": "A task's type in its tab where it cannot be changed: an archived task's, or while the tab takes nothing. As trackerTypeOfTask, without ▾.",
@@ -9403,10 +8571,6 @@
         "type": "String"
       }
     }
-  },
-  "trackerTypeNewMenu": "New type…",
-  "@trackerTypeNewMenu": {
-    "description": "Item of the tracker block's ⋯ (task 424): opens the dialog that makes a type of task of the project, its file in .tracker/types."
   },
   "trackerTypeLookMenu": "Sign and colour…",
   "@trackerTypeLookMenu": {
@@ -10298,7 +9462,7 @@
     "description": "The words of the dialog of open offers over their list: the owner decides each with its buttons, and the task or epic then closes, unless he chose “Fix it here” for one: then the task stays open for its holder to fix it.",
     "context": "tracker"
   },
-  "trackerRefused": "{code, select, tracker_missing{The project has no .tracker folder. Put it back or start the tracker anew.} tracker_exists{The project has a tracker already: its .tracker folder is there. No second one is needed.} tracker_no_such_item{The tracker has no such number any more: the task, epic or release may have been deleted. Look at the list again.} tracker_header_broken{The header of the task's file does not read, so saqlume leaves the file alone. Fix the lines between the --- marks at its top; comments go through as it is.} tracker_not_an_epic{This is not an epic. Choose an epic.} tracker_bad_status{That status does not go here. Put a deferred task back in the plan or close it, lift the wait of a waiting one, close an epic or open it again.} tracker_bad_type{A task keeps a type, one of the project's list.} tracker_type_unknown{The task's type goes by no stages here: the project has no such type, or its file does not apply. Change the type or bring the type's file back.} tracker_type_exists{The project has this type already: a type's key is made of its name. Give the new type another name.} tracker_bad_type_name{That name does not do for a type: its key is made of Latin letters, Cyrillic, digits and dashes, up to 40 characters, and not none. Change the name.} tracker_bad_icon{The icon file does not do, and nothing was copied: pick an SVG, or a PNG with transparency, of up to 256 KB.} tracker_no_type{No type of the project's applies, so no task can be added. Fix the list types in .tracker/workflow.md or the type's file in .tracker/types.} tracker_busy{saqlume is writing into this task's folder now. Try again in a few seconds.} tracker_duplicate{Two folders in .tracker carry the same number, and saqlume does not choose between them. Give one of them a free number by hand and try again.} tracker_not_an_image{Only png, jpg, jpeg, gif, heic and tiff pictures go into a comment.} tracker_image_too_large{The picture is larger than 20 MB. Make it smaller and paste it again.} tracker_write_failed{Nothing could be written to the disk. Check that the folder can be written to and that the disk has room, and try again.} tracker_no_git{git is not installed, and the tracker keeps its history in it. Install the Xcode Command Line Tools (xcode-select --install) or git from Homebrew.} tracker_entry_changed{The feed has changed meanwhile, and the entry is not where it was. Look at the feed again and repeat.} tracker_file_shown{This file is a picture of the request or of a comment. Take it out of there first.} tracker_not_a_file{The file is not there, or it is a folder or a link. A regular file goes into a task.} tracker_file_too_large{The file is too large: the limit is 20 MB, and 1 MB for a text.} tracker_bad_file_name{That file name does not do: up to 100 Latin letters, digits, dots, dashes and underscores, a letter or a digit first. The names task.md, epic.md, release.md, notes.md and img-… are taken. Rename the file and try again.} tracker_closed{The task, epic or release is closed already. Reopen a closed task or epic first, and choose another release in the place of a closed one.} tracker_bad_wait{The task cannot wait on that. Name tasks of this tracker that are not closed, other than the task itself.} tracker_wait_cycle{That task waits on this one already, directly or through others, and neither would ever open. Name another.} tracker_archived{The task is closed and kept in the archive. Reopen it, then change it.} tracker_epic_not_finished{The epic still has tasks that are not closed. Close or drop them first.} tracker_in_project_git{The .tracker folder is in the project's own git, so the tracker cannot keep its history. Take it out of the project's git (git rm -r --cached .tracker) and try again.} tracker_archive_broken{The tracker's archive, the file archive.jsonl, does not read, and its history has no whole copy. Until it is fixed no task can be closed, reopened or deleted.} tracker_number_unknown{The next free number is not known: the file .tracker/.last-number is missing or broken. Write the highest number in use into it and try again.} tracker_place_taken{The task's folder has nowhere to go back to: something is in its place in .tracker. Move that away and try again.} tracker_git_failed{git did not write the tracker's history. Try again; if it fails again, see to git in the .tracker folder.} tracker_snapshot_lost{The tracker's history no longer has a copy of this task: it can be neither read nor brought back.} tracker_answer_too_large{The archived task is too long for the window to show. Its files are still in the history of the .tracker folder.} tracker_stage_stale{Things have changed since, and the press did not go through. Look again and repeat it if you still need to.} tracker_no_such_stage{The workflow has no such stage any more. Look at the task again.} tracker_not_a_project{This is not a project's folder. Choose one, not the home folder or the root of the disk.} tracker_workflow_broken{The project's workflow file does not apply. Fix it first.} tracker_workflow_changed{The workflow file has changed. Look at it again and repeat.} tracker_stage_notes_full{The stage has as many rules as it can. Remove or merge old ones.} tracker_bad_note{A rule is one short line with no <!-- or -->.} tracker_releases_off{Releases are off in this workflow. Switch them on there first.} tracker_release_ambiguous{The task is in more than one release, and which one it leaves was not said. Look at the task again and choose the release in its menu.} tracker_release_unfinished{The release still has tasks that are not done. Finish them or move them to another release.} tracker_release_has_tasks{The release has tasks, and only an empty one can be deleted. Take them out or move them to another release first.} tracker_offer_decided{This finding is decided already: the decision is in the feed.} tracker_not_routine{This is not a routine.} tracker_deferred{The task is deferred. Put it back in the plan first.} tracker_line_comments_unread{The comments on these changes do not read: their file line-comments.json is broken or written by a later saqlume. Nothing was sent.} tracker_no_comment{This comment is no longer there. Look at the changes again.} tracker_too_many_comments{Too many comments to send at once. Send some of them first, then the rest.} tracker_packet_kept{This entry holds comments the session was sent: it is neither changed nor deleted.} owner_only{The helper did not know this window, and the change did not go through. Restart saqlume and try again.} invalid_response{The window could not read the helper's answer. Restart saqlume: the window and the helper may be of different versions.} other{The helper did not take this change. Look at the task again and repeat.}}",
+  "trackerRefused": "{code, select, tracker_missing{The project has no .tracker folder. Put it back or start the tracker anew.} tracker_exists{The project has a tracker already: its .tracker folder is there. No second one is needed.} tracker_no_such_item{The tracker has no such number any more: the task, epic or release may have been deleted. Look at the list again.} tracker_header_broken{The header of the task's file does not read, so saqlume leaves the file alone. Fix the lines between the --- marks at its top; comments go through as it is.} tracker_not_an_epic{This is not an epic. Choose an epic.} tracker_bad_status{That status does not go here. Put a deferred task back in the plan or close it, lift the wait of a waiting one, close an epic or open it again.} tracker_bad_type{A task keeps a type, one of the project's list.} tracker_type_unknown{The task's type goes by no stages here: the project has no such type, or its file does not apply. Change the type or bring the type's file back.} tracker_last_type{This is the last type a new task can get. Make another one first.} tracker_type_in_use{Tasks of this type appeared while the window was open. Choose which type they should get.} tracker_type_exists{The project has this type already: a type's key is made of its name. Give the new type another name.} tracker_bad_type_name{That name does not do for a type: its key is made of Latin letters, Cyrillic, digits and dashes, up to 40 characters, and not none. Change the name.} tracker_bad_icon{The icon file does not do, and nothing was copied: pick an SVG, or a PNG with transparency, of up to 256 KB.} tracker_no_type{No type of the project's applies, so no task can be added. Fix the list types in .tracker/workflow.md or the type's file in .tracker/types.} tracker_busy{saqlume is writing into this task's folder now. Try again in a few seconds.} tracker_duplicate{Two folders in .tracker carry the same number, and saqlume does not choose between them. Give one of them a free number by hand and try again.} tracker_not_an_image{Only png, jpg, jpeg, gif, heic and tiff pictures go into a comment.} tracker_image_too_large{The picture is larger than 20 MB. Make it smaller and paste it again.} tracker_write_failed{Nothing could be written to the disk. Check that the folder can be written to and that the disk has room, and try again.} tracker_no_git{git is not installed, and the tracker keeps its history in it. Install the Xcode Command Line Tools (xcode-select --install) or git from Homebrew.} tracker_entry_changed{The feed has changed meanwhile, and the entry is not where it was. Look at the feed again and repeat.} tracker_file_shown{This file is a picture of the request or of a comment. Take it out of there first.} tracker_not_a_file{The file is not there, or it is a folder or a link. A regular file goes into a task.} tracker_file_too_large{The file is too large: the limit is 20 MB, and 1 MB for a text.} tracker_bad_file_name{That file name does not do: up to 100 Latin letters, digits, dots, dashes and underscores, a letter or a digit first. The names task.md, epic.md, release.md, notes.md and img-… are taken. Rename the file and try again.} tracker_closed{The task, epic or release is closed already. Reopen a closed task or epic first, and choose another release in the place of a closed one.} tracker_bad_wait{The task cannot wait on that. Name tasks of this tracker that are not closed, other than the task itself.} tracker_wait_cycle{That task waits on this one already, directly or through others, and neither would ever open. Name another.} tracker_archived{The task is closed and kept in the archive. Reopen it, then change it.} tracker_epic_not_finished{The epic still has tasks that are not closed. Close or drop them first.} tracker_in_project_git{The .tracker folder is in the project's own git, so the tracker cannot keep its history. Take it out of the project's git (git rm -r --cached .tracker) and try again.} tracker_archive_broken{The tracker's archive, the file archive.jsonl, does not read, and its history has no whole copy. Until it is fixed no task can be closed, reopened or deleted.} tracker_number_unknown{The next free number is not known: the file .tracker/.last-number is missing or broken. Write the highest number in use into it and try again.} tracker_place_taken{The task's folder has nowhere to go back to: something is in its place in .tracker. Move that away and try again.} tracker_git_failed{git did not write the tracker's history. Try again; if it fails again, see to git in the .tracker folder.} tracker_snapshot_lost{The tracker's history no longer has a copy of this task: it can be neither read nor brought back.} tracker_answer_too_large{The archived task is too long for the window to show. Its files are still in the history of the .tracker folder.} tracker_stage_stale{Things have changed since, and the press did not go through. Look again and repeat it if you still need to.} tracker_no_such_stage{The workflow has no such stage any more. Look at the task again.} tracker_not_a_project{This is not a project's folder. Choose one, not the home folder or the root of the disk.} tracker_workflow_broken{The project's workflow file does not apply. Fix it first.} tracker_workflow_changed{The workflow file has changed. Look at it again and repeat.} tracker_stage_notes_full{The stage has as many rules as it can. Remove or merge old ones.} tracker_bad_note{A rule is one short line with no <!-- or -->.} tracker_releases_off{Releases are off in this workflow. Switch them on there first.} tracker_release_ambiguous{The task is in more than one release, and which one it leaves was not said. Look at the task again and choose the release in its menu.} tracker_release_unfinished{The release still has tasks that are not done. Finish them or move them to another release.} tracker_release_has_tasks{The release has tasks, and only an empty one can be deleted. Take them out or move them to another release first.} tracker_offer_decided{This finding is decided already: the decision is in the feed.} tracker_not_routine{This is not a routine.} tracker_deferred{The task is deferred. Put it back in the plan first.} tracker_line_comments_unread{The comments on these changes do not read: their file line-comments.json is broken or written by a later saqlume. Nothing was sent.} tracker_no_comment{This comment is no longer there. Look at the changes again.} tracker_too_many_comments{Too many comments to send at once. Send some of them first, then the rest.} tracker_packet_kept{This entry holds comments the session was sent: it is neither changed nor deleted.} owner_only{The helper did not know this window, and the change did not go through. Restart saqlume and try again.} invalid_response{The window could not read the helper's answer. Restart saqlume: the window and the helper may be of different versions.} other{The helper did not take this change. Look at the task again and repeat.}}",
   "@trackerRefused": {
     "description": "What the window says when the helper refused a change of the tracker the owner pressed: what did not come out and what to do (task 361). {code} is the refusal's code; those only a session gets are not here.",
     "placeholders": {
@@ -10334,6 +9498,13 @@
   "trackerRefusedByHand": "The disk {name} is on does not let saqlume write that file over safely. Edit it by hand.",
   "@trackerRefusedByHand": {
     "description": "Said when the volume of the workflow file {name} cannot swap two files at once (task 361).",
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "trackerRefusedComment": "The heading line in {name} holds a comment, and saqlume does not rewrite such a line. Move the comment to another line and try again, or edit the heading by hand.",
+  "@trackerRefusedComment": {
+    "description": "Said when a change of a type or of the project's short name would rewrite a heading's line with a comment in it, in the workflow file or a type's file {name} (task 534).",
     "placeholders": {
       "name": {"type": "String"}
     }

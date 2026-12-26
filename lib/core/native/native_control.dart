@@ -235,8 +235,6 @@ final class NativeControl {
       'quit': quit,
       'viewOverview': view.overview,
       'viewAlerts': view.alerts,
-      'viewWorld': view.world,
-      'viewWorldShown': view.worldShown,
       'viewHealth': view.health,
       'viewPreferences': view.preferences,
       'viewFile': view.file,
@@ -255,7 +253,6 @@ final class NativeControl {
       'viewSource': view.source,
       'viewTodo': view.todo,
       'viewRoutines': view.routines,
-      'viewWorldTab': view.worldTab,
       'viewChangesTab': view.changesTab,
       'viewPanels': view.panels,
       'viewTools': view.tools,
@@ -379,22 +376,6 @@ final class NativeControl {
     'startingAt': startingAt,
     'name': name,
   });
-
-  /// Whether «View → Panels → World» (⌃⌘W) stands in the menu: while a
-  /// world exists, as the World's tab does. Told on a change only, the
-  /// first time at start.
-  ///
-  /// A host older than the item has nothing to show.
-  Future<void> setWorldMenu({required bool available}) async {
-    if (linux case final host?) return host.menu.setWorld(available);
-    try {
-      await _channel.invokeMethod<void>('setWorldMenu', {
-        'available': available,
-      });
-    } on MissingPluginException {
-      // Dropped, as above.
-    }
-  }
 
   /// Whether «View → Panels → Changes» (⌃⌘C) is available: while the centre
   /// shows the changes of a task or a session, as the tab's button is there.
@@ -1254,8 +1235,6 @@ class ViewMenuLabels {
   const ViewMenuLabels({
     required this.overview,
     required this.alerts,
-    required this.world,
-    this.worldShown = true,
     required this.health,
     required this.preferences,
     required this.file,
@@ -1274,7 +1253,6 @@ class ViewMenuLabels {
     required this.source,
     required this.todo,
     required this.routines,
-    required this.worldTab,
     required this.changesTab,
     required this.panels,
     required this.tools,
@@ -1288,22 +1266,13 @@ class ViewMenuLabels {
   final String overview;
   final String alerts;
 
-  /// The «World» page, after the alerts.
-  final String world;
-
-  /// Whether «World» stands in the menu, with its ⌘3: not in a build that
-  /// does not show the World, a release.
-  final bool worldShown;
-
   /// The right panel's tabs under «Panels», in the order of their buttons
-  /// and in their words: ⌃⌘E, ⌃⌘H, ⌃⌘G, ⌃⌘T and ⌃⌘W. The World's is there
-  /// while a world exists.
+  /// and in their words: ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘T, ⌃⌘S and ⌃⌘C.
   final String explorer;
   final String health;
   final String source;
   final String todo;
   final String routines;
-  final String worldTab;
   final String changesTab;
 
   /// The app menu's «Settings…», the item ⌘, stands on.
@@ -1340,7 +1309,7 @@ class ViewMenuLabels {
   final String revealInFinder;
 
   /// The item whose submenu holds the right panel's tabs, [explorer],
-  /// [health], [source], [todo], [routines], [worldTab] and [changesTab].
+  /// [health], [source], [todo], [routines] and [changesTab].
   final String panels;
 
   /// The «Tools» menu the host puts after «View», and its item that runs

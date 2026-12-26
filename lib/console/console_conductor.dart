@@ -1046,7 +1046,7 @@ final class ConsoleConductor extends ChangeNotifier {
 
   /// Room for one more within [_limit] live consoles, made by letting go of
   /// the live console shown longest ago that is neither shown, nor held, nor
-  /// a launch with no job yet, nor brought up by [wake] and held by it
+  /// keeps words for a session coming up, nor a launch with no job yet, nor brought up by [wake] and held by it
   /// still. A
   /// closed or failed one is a placeholder that goes by itself once out of
   /// sight, and keeps no live console from staying. When there is none to let
@@ -1060,6 +1060,9 @@ final class ConsoleConductor extends ChangeNotifier {
         // foreign (task 278).
         if (console.isLaunching) continue;
         if (_waking.contains(console)) continue;
+        // What the owner sent it while its session comes up would go
+        // nowhere (task 572).
+        if (console.holdsWaking) continue;
         if (_holds?.call(console) ?? _heldByItsBottom(console)) continue;
         if (oldest == null ||
             (_lastShown[console] ?? 0) < (_lastShown[oldest] ?? 0)) {

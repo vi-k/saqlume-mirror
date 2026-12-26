@@ -421,10 +421,7 @@ final class AgentDeskRouteTests: XCTestCase {
 
         let kept = await running.daemon.shared.settings()
         XCTAssertEqual(kept.agentRunPolicy, .ask)
-        let written = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let written = try Settings.kept(in: fixture.root)
         XCTAssertEqual(written.agentRunPolicy, .ask)
         await running.runtime.shutdown()
     }
@@ -477,10 +474,7 @@ final class AgentDeskRouteTests: XCTestCase {
         let kept = await running.daemon.shared.settings()
         XCTAssertEqual(kept.sleepMode, .always)
         XCTAssertEqual(kept.ownSessions, [mine])
-        let written = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let written = try Settings.kept(in: fixture.root)
         XCTAssertEqual(written.ownSessions, [mine])
         await running.runtime.shutdown()
     }
@@ -515,9 +509,9 @@ final class AgentDeskRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    /// Only the locks are the owner's alone: a session that changes anything
-    /// else — here the sleep mode — is heard as before.
-    func testASessionMayChangeWhatIsNoLock() async throws {
+    /// A session changes a setting with `set_setting`, on the owner's words:
+    /// the window's route would lay the change on the owner.
+    func testASessionDoesNotChangeSettingsAsTheWindow() async throws {
         let fixture = try DaemonFixture(
             settings: Settings(sleepMode: .off, monitoringEnabled: true),
             processes: [[Self.agent, Self.script]]
@@ -526,14 +520,22 @@ final class AgentDeskRouteTests: XCTestCase {
         let running = try await fixture.start()
         await running.daemon.runSamplingCycle()
 
-        let answer = try await running.daemon.handle(.updateSettings(Settings(
-            sleepMode: .always,
-            monitoringEnabled: true
-        )), context: RequestContext(callerIdentity: Self.script.identity))
-
-        XCTAssertEqual(answer.type, "settings_updated")
+        for request: HelperRouteRequest in [
+            .updateSettings(Settings(sleepMode: .always, monitoringEnabled: true)),
+            .changeSetting(SettingChangeRequest(key: "sleep.prevent", value: .string("always"))),
+            .setSleepChoices(mode: .always, lidHoldEnabled: nil), .setProcessRows(rows: 9),
+            .setTelegramToken("100000:token"), .beginBinding,
+        ] {
+            do {
+                _ = try await running.daemon.handle(
+                    request, context: RequestContext(callerIdentity: Self.script.identity))
+                XCTFail("\(request) was heard")
+            } catch { XCTAssertEqual(error as? LiveHelperDaemonError, .ownerOnlySetting) }
+        }
         let kept = await running.daemon.shared.settings()
-        XCTAssertEqual(kept.sleepMode, .always)
+        XCTAssertEqual(kept.sleepMode, .off)
+        let changes = try await running.daemon.requireFoundation().settings.journal.changes
+        XCTAssertEqual(changes.map(\.by), [.moved])
         await running.runtime.shutdown()
     }
 
@@ -787,10 +789,7 @@ extension AgentDeskRouteTests {
         await running.daemon.runSamplingCycle()
         let next = await running.daemon.shared.snapshot()?.agents.first
         XCTAssertEqual(next?.own, true, "lost on the next cycle")
-        let written = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let written = try Settings.kept(in: fixture.root)
         XCTAssertEqual(written.ownSessions.map(\.key), ["session:\(id)"])
         await running.runtime.shutdown()
     }

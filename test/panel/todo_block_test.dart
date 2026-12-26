@@ -198,7 +198,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.binding.hasScheduledFrame, isFalse);
 
-    window.toggleTab(PanelTab.health, world: false);
+    window.toggleTab(PanelTab.health);
     window.resize(WindowSide.right, 420, windowWidth: 3000);
     expect(tester.binding.hasScheduledFrame, isFalse);
 
@@ -2069,87 +2069,30 @@ void main() {
   // Task 424: a project of no type has «New type…» too, and so makes
   // its first type; the helper writes it, and its file opens. A new type
   // of no base is a shape of the fixture of the helper's requests.
-  blockTest('«New type…» of a project with no type makes one and opens '
-      'its file', (tester) async {
-    final made = '$project/.tracker/types/post.md';
+  blockTest("the ⋯ of what is working has nothing of the project's page", (
+    tester,
+  ) async {
     Directory('$project/.git').createSync();
     Directory('$project/.tracker').createSync();
-    final (_, tracker, helper) = await trackerOf(
+    final (_, tracker, _) = await trackerOf(
       tester,
       project,
       items: [task(1, 'From the tracker')],
-      workflow: {
-        'origin': 'project',
-        'problems': <Object?>[],
-        'cycles': {'task': null, 'epic': <Object?>[]},
-        'types': <Object?>[],
-        'default_type': null,
-      },
     );
-    refuseWorkflowShapesTheHelperRefuses(helper);
-    helper.reply('tracker_workflow', {
-      'origin': 'project',
-      'files': <Object?>[],
-      'path': made,
-    });
-    final opener = NoLinkOpener();
     book.showProject(project);
     await pumpBlock(
       tester,
       withMenu: true,
-      links: ConsoleLinks(
-        opener: opener,
-        home: Directory.systemTemp.path,
-        hostNames: const {},
-        note: (_) {},
-        beep: () {},
-        exists: (_) => true,
-      ),
+      links: tabLinks([]),
       tracker: tracker,
       working: true,
     );
     await tester.pumpAndSettle();
-
     await tester.tap(find.byKey(const Key('block-menu-trackerWorking')));
     await tester.pumpAndSettle();
-    // The project's order of work is its page's (task 533).
+    // The project's order of work (task 533) and its types (task 534).
     expect(find.byKey(const Key('todo-tracker-workflow')), findsNothing);
-    await tester.tap(find.byKey(const Key('todo-tracker-new-type')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey('tracker-type-name')),
-      'Пост',
-    );
-    await tester.pump();
-    final key = find.byKey(const ValueKey('tracker-type-key'));
-    expect(tester.widget<Text>(key).data, contains('post'));
-    final sign = find.byKey(const ValueKey('tracker-type-sign-comment'));
-    await tester.ensureVisible(sign);
-    await tester.pumpAndSettle();
-    await tester.tap(sign);
-    final save = find.byKey(const ValueKey('tracker-type-save'));
-    await tester.ensureVisible(save);
-    await tester.pumpAndSettle();
-    await tester.tap(save);
-    await tester.pumpAndSettle();
-
-    expect(
-      [
-        for (final request in helper.requests)
-          if (request.type == 'tracker_workflow') request.payload,
-      ],
-      [
-        {
-          'project': project,
-          'action': 'new_type',
-          'name': 'Пост',
-          'sign': 'comment',
-          'colour': 'grey',
-        },
-      ],
-    );
-    expect(opener.asked, [Uri.file(made)]);
-    expect(find.byKey(const ValueKey('tracker-type-name')), findsNothing);
+    expect(find.textContaining('New type'), findsNothing);
   });
 
   // «Блок «Трекер»» of `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`:

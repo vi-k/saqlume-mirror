@@ -13,6 +13,7 @@ import '../console/console_conductor.dart';
 import '../console/session_heading.dart';
 import '../console/session_words.dart';
 import '../core/model/agent_session.dart' show AgentVendor;
+import '../core/model/helper_setting.dart';
 import '../core/model/host_sample.dart';
 import '../core/model/rate_limits.dart';
 import '../core/model/rule_catalogue.dart' show LoadBands;
@@ -346,14 +347,19 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
       onClose: () => HardwareKeyboard.instance.removeHandler(_escape),
       menuChildren: switch (_holds) {
         _Menu.parts => _menuItems(context, heading),
-        _Menu.sleep => SleepMenu.menuItems(
-          context,
-          controller.settings,
-          ({mode, lidHoldEnabled}) => controller.setSleepChoices(
-            mode: mode,
-            lidHoldEnabled: lidHoldEnabled,
-          ),
-        ),
+        _Menu.sleep => SleepMenu.menuItems(context, controller.settings, ({
+          mode,
+          lidHoldEnabled,
+        }) {
+          if (mode != null) {
+            unawaited(controller.changeSetting(HelperSetting.sleepMode, mode));
+          }
+          if (lidHoldEnabled != null) {
+            unawaited(
+              controller.changeSetting(HelperSetting.lidHold, lidHoldEnabled),
+            );
+          }
+        }),
       },
       child: Listener(
         // A press inside the anchor is not outside the menu: it is the bar's
@@ -829,7 +835,10 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
           ),
         );
         unawaited(
-          controller.setSleepChoices(lidHoldEnabled: !settings.lidHoldEnabled),
+          controller.changeSetting(
+            HelperSetting.lidHold,
+            !settings.lidHoldEnabled,
+          ),
         );
       },
     );

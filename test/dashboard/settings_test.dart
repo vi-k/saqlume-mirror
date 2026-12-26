@@ -224,39 +224,22 @@ void main() {
     );
   });
 
-  testWidgets('sends every setting when one of them changes', (tester) async {
-    helper.reply('update_settings', settingsJson());
+  testWidgets('sends the one setting that changes', (tester) async {
     await openSettings(tester);
 
     await tester.tap(find.byKey(const Key('setting-monitoring')));
     await tester.pumpAndSettle();
-
-    expect(payloadOf('update_settings'), {
-      'sleep_mode': 'agents_only',
-      'lid_hold_enabled': false,
-      'lid_hold_time_limit_seconds': 28800,
-      'monitoring_enabled': false,
-      'telegram_enabled': false,
-      'update_checks_enabled': false,
-      'language': 'system',
-      'theme': 'system',
-      'telegram_update_seconds': 900,
-      'muted_sessions': <String>[],
-      'pinned_programs': <String>[],
-      'rule_sensitivities': <String, String>{},
-      'compact_folded': <String>[],
-      'pinned_devices': <String>[],
-      'pinned_folders': <String>[],
-      'compact_process_rows': defaultCompactProcessRows,
-      'agent_capture_policy': 'ask',
-      'agent_run_policy': 'ask',
-      'away_return': 'lower',
+    expect(payloadOf('change_setting'), {
+      'key': 'agents.watch',
+      'value': false,
     });
 
     await tester.tap(find.text('Keep awake'));
     await tester.pumpAndSettle();
-
-    expect(payloadOf('update_settings')['sleep_mode'], 'always');
+    expect(payloadOf('change_setting'), {
+      'key': 'sleep.prevent',
+      'value': 'always',
+    });
   });
 
   /// Its own consent rather than a wider reading of the mode above: not sleeping
@@ -264,20 +247,21 @@ void main() {
   /// Mac warming up in a bag. A switch flipped under the first promise never
   /// agreed to the second.
   testWidgets('carries the closed-lid choice to the helper', (tester) async {
-    helper.reply('update_settings', settingsJson(lidHoldEnabled: true));
     await openSettings(tester);
     await reveal(tester, find.byKey(const Key('setting-lid-hold')));
 
     await tester.tap(find.byKey(const Key('setting-lid-hold')));
     await tester.pumpAndSettle();
 
-    expect(payloadOf('update_settings')['lid_hold_enabled'], true);
+    expect(payloadOf('change_setting'), {
+      'key': 'sleep.with_lid_closed',
+      'value': true,
+    });
   });
 
   /// What a run for while the owner is away does once they are back (task
   /// 152): the lowered run until they choose.
   testWidgets('carries the way of a return to the helper', (tester) async {
-    helper.reply('update_settings', settingsJson(awayReturn: 'pause'));
     await openSettings(tester);
     final group = find.byType(RadioGroup<AwayReturn>);
     await reveal(tester, group);
@@ -290,7 +274,10 @@ void main() {
     await tester.tap(find.byKey(const Key('setting-away-return-pause')));
     await tester.pumpAndSettle();
 
-    expect(payloadOf('update_settings')['away_return'], 'pause');
+    expect(payloadOf('change_setting'), {
+      'key': 'runs.when_owner_returns',
+      'value': 'pause',
+    });
   });
 
   /// The clock is the only guard that keeps working when the readings the other
@@ -298,10 +285,6 @@ void main() {
   testWidgets('carries the closed-lid time limit to the helper', (
     tester,
   ) async {
-    helper.reply(
-      'update_settings',
-      settingsJson(lidHoldEnabled: true, lidHoldTimeLimitSeconds: 3600),
-    );
     await openSettings(tester, settings: settingsJson(lidHoldEnabled: true));
     await reveal(tester, find.byKey(const Key('setting-lid-hold-limit')));
 
@@ -315,7 +298,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(payloadOf('update_settings')['lid_hold_time_limit_seconds'], 3600);
+    expect(payloadOf('change_setting'), {
+      'key': 'sleep.lid_limit',
+      'value': 60,
+    });
   });
 
   /// A limit under a hold nobody asked for would be a control for nothing.
@@ -382,14 +368,13 @@ void main() {
   /// The choice has to reach the helper, because the helper is what writes the
   /// sentence. Nothing in the panel changes yet, and the section says so.
   testWidgets('carries the chosen language to the helper', (tester) async {
-    helper.reply('update_settings', settingsJson(language: 'ru'));
     await openSettings(tester);
     await reveal(tester, find.text('Русский'));
 
     await tester.tap(find.text('Русский'));
     await tester.pumpAndSettle();
 
-    expect(payloadOf('update_settings')['language'], 'ru');
+    expect(payloadOf('change_setting'), {'key': 'app.language', 'value': 'ru'});
   });
 
   /// The owner's own settings still name Kazakh: it shipped from 2026-09-07
@@ -415,39 +400,42 @@ void main() {
   testWidgets('carries the chosen repeat interval to the helper', (
     tester,
   ) async {
-    helper.reply('update_settings', settingsJson(telegramUpdateSeconds: 300));
     await openSettings(tester);
     await reveal(tester, find.text('5 min'));
 
     await tester.tap(find.text('5 min'));
     await tester.pumpAndSettle();
 
-    expect(payloadOf('update_settings')['telegram_update_seconds'], 300);
+    expect(payloadOf('change_setting'), {
+      'key': 'telegram.repeat_every',
+      'value': 5,
+    });
   });
 
   testWidgets('offers turning repeats off entirely', (tester) async {
-    helper.reply('update_settings', settingsJson(telegramUpdateSeconds: 0));
     await openSettings(tester);
     await reveal(tester, find.text('never'));
 
     await tester.tap(find.text('never'));
     await tester.pumpAndSettle();
 
-    expect(payloadOf('update_settings')['telegram_update_seconds'], 0);
+    expect(payloadOf('change_setting'), {
+      'key': 'telegram.repeat_every',
+      'value': 0,
+    });
   });
 
   /// The owner said white hits the eyes and the rest of his windows are dark.
   /// Both windows are painted from this one setting, which is why it travels with
   /// the settings rather than living in the application's own defaults.
   testWidgets('carries the chosen theme to the helper', (tester) async {
-    helper.reply('update_settings', settingsJson(theme: 'dark'));
     await openSettings(tester);
     await reveal(tester, find.text('Dark'));
 
     await tester.tap(find.text('Dark'));
     await tester.pumpAndSettle();
 
-    expect(payloadOf('update_settings')['theme'], 'dark');
+    expect(payloadOf('change_setting'), {'key': 'app.theme', 'value': 'dark'});
   });
 
   testWidgets('sleep modes fit the narrow window with Russian labels', (
@@ -1902,7 +1890,7 @@ void main() {
     // passes over a field it does not read.
     helper.reply('remove_integrations', {'telegram_left': 'locked'});
     final controller = await openSettings(tester);
-    // The window's part: its terminals and its world let go of the data
+    // The window's part: its terminals and its journal let go of the data
     // before it goes (the owner's word of 2026-11-01).
     controller.beforeLocalDataGoes(() async {
       host.calls.add(const MethodCall('the window lets go'));

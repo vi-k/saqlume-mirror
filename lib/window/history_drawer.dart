@@ -7,7 +7,7 @@ import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
-import '../console/chosen_ways.dart' show agentAtWork;
+import '../console/chosen_ways.dart' show agentAtWork, chosenWays;
 import '../console/console_keys.dart' show FindInHistoryIntent;
 import '../console/console_link.dart';
 import '../console/console_palette.dart' show consoleTheme, panelGround;
@@ -757,7 +757,8 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
 
   /// Escape in the Conversation shown: all of its session's sends the
   /// window holds a few seconds ([heldSends]) taken back, put where it was
-  /// sent from. Not on the console's tab: the console has its own Esc, and
+  /// sent from, and all its console keeps while the session comes up
+  /// ([ChosenWays.takeBackPrompts]). Not on the console's tab: the console has its own Esc, and
   /// a send of a Conversation not shown goes at its time (task 258,
   /// requirements 4 and 7). Null where it takes none.
   KeyEventResult? _undoHeld(KeyEvent event) {
@@ -768,7 +769,11 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         !widget.place.full) {
       return null;
     }
-    if (!heldSends.undoAll(session.id)) return null;
+    // The console's own after them: sent before those, each goes back
+    // before the words put back already (task 572).
+    final held = heldSends.undoAll(session.id);
+    final kept = chosenWays.takeBackPrompts(session.id);
+    if (!held && !kept) return null;
     act(Act(OwnerAction.sendCancel, by: ActBy.key, session: session));
     return KeyEventResult.handled;
   }

@@ -243,13 +243,14 @@ final class TrackerWorkflowSource: @unchecked Sendable {
     /// `choose` as it would be with each of the project's files [texts]
     /// names by its path reading its text: the files a new type or a new
     /// look of one writes together (step 8 of
-    /// `docs/records/2026-12-21-types-in-own-files-plan.md`).
+    /// `docs/records/2026-12-21-types-in-own-files-plan.md`); and with the
+    /// files of types at [gone] not there (task 534).
     func choose(
-        project: URL, language: AppLanguage.Resolved, replacing texts: [String: String]
+        project: URL, language: AppLanguage.Resolved, replacing texts: [String: String], gone: Set<String> = []
     ) -> TrackerWorkflowChoice {
         lock.lock()
         defer { lock.unlock() }
-        return choosing(project: project, language: language, replacing: texts) { candidate in
+        return choosing(project: project, language: language, replacing: texts, gone: gone) { candidate in
             if let text = texts[candidate] {
                 let parsed = TrackerWorkflowDocument.read(text)
                 return (parsed.document, parsed.extends)
@@ -288,7 +289,7 @@ final class TrackerWorkflowSource: @unchecked Sendable {
     }
 
     private func choosing(
-        project: URL?, language: AppLanguage.Resolved, replacing: [String: String] = [:],
+        project: URL?, language: AppLanguage.Resolved, replacing: [String: String] = [:], gone: Set<String> = [],
         readProject: (String) -> (result: Document, extends: Bool)?
     ) -> TrackerWorkflowChoice {
         // The standard as it applies, its task cycle the feature's: what a
@@ -318,7 +319,8 @@ final class TrackerWorkflowSource: @unchecked Sendable {
             let tracker = project.appendingPathComponent(".tracker")
             let path = tracker.appendingPathComponent("workflow.md").path
             projectTypes = readTypes(
-                in: tracker.appendingPathComponent("types").path, origin: .project, replacing: replacing)
+                in: tracker.appendingPathComponent("types").path, origin: .project, replacing: replacing,
+                gone: gone)
             // The project's addition of the task cycle lies over the feature
             // as it would apply without the project's workflow.md: of every
             // file of types, the owner's `types/feature.md` and the project's
@@ -533,7 +535,7 @@ final class TrackerWorkflowSource: @unchecked Sendable {
     /// is not read, the folder's nor a file's, as a write refuses one
     /// (`refuseALink`): what it leads to may be any file of the owner's.
     private func readTypes(
-        in folder: String, origin: TrackerWorkflowOrigin, replacing: [String: String] = [:]
+        in folder: String, origin: TrackerWorkflowOrigin, replacing: [String: String] = [:], gone: Set<String> = []
     ) -> (types: [TrackerTypeSource], strays: [TrackerWorkflowFile]) {
         // The files put in by their texts: read as them, not from the
         // folder, which may not be there yet.
@@ -558,6 +560,7 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         var strays: [TrackerWorkflowFile] = []
         for name in Set(names).sorted() where name.hasSuffix(".md") && !name.hasPrefix(".") {
             let path = (folder as NSString).appendingPathComponent(name)
+            if gone.contains(path) { continue }
             guard let key = TrackerTypeKey(rawValue: String(name.dropLast(3))) else {
                 strays.append(
                     stray(
@@ -579,7 +582,7 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         }
         // A file gone since is no longer kept; one put in by its text keeps
         // the parse of the file there.
-        if !put.isEmpty { return (types, strays) }
+        if !put.isEmpty || !gone.isEmpty { return (types, strays) }
         let kept = Set(types.map(\.path))
         for path in typeParses.keys where (path as NSString).deletingLastPathComponent == folder && !kept.contains(path) {
             typeParses[path] = nil

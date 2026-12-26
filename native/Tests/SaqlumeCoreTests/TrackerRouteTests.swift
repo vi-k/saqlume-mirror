@@ -13466,6 +13466,13 @@ extension TrackerRouteTests {
             // The project's short name (task 533).
             .trackerWorkflow(project: app, action: .shortName("sq")),
             .trackerWorkflow(project: app, action: .shortName(nil)),
+            // A type taken away and back (task 534).
+            .trackerWorkflow(project: app, action: .typeUse(key: .bug)),
+            .trackerWorkflow(project: app, action: .dropType(key: .bug, to: .debt, erase: false)),
+            .trackerWorkflow(
+                project: app, action: .dropType(key: TrackerTypeKey(rawValue: "post")!, to: nil, erase: true)),
+            .trackerWorkflow(project: app, action: .offerType(key: .bug)),
+            .trackerWorkflow(project: app, action: .defaultType(key: .bug)),
         ])
         // A project as the answer's context is taken by every action.
         for name in ["edit_user", "reset_user"] {
@@ -13480,6 +13487,15 @@ extension TrackerRouteTests {
             ["action": .number(1)],
             ["action": .string("describe"), "colour": .string("red")],
             ["action": .string("describe"), "scope": .string("user")],
+            ["action": .string("type_use"), "key": .string("bug")],
+            ["action": .string("type_use"), "project": .string(app)],
+            ["action": .string("type_use"), "project": .string(app), "key": .string("bug"), "erase": .bool(true)],
+            ["action": .string("drop_type"), "project": .string(app), "key": .string("bug"), "to": .null],
+            [
+                "action": .string("drop_type"), "project": .string(app), "key": .string("bug"),
+                "to": .number(1), "erase": .bool(false),
+            ],
+            ["action": .string("offer_type"), "project": .string(app), "key": .string("bug"), "to": .string("debt")],
             ["action": .string("show_standard"), "project": .string("app")],
             ["action": .string("copy_to_project")],
             ["action": .string("forget_project")],
@@ -19972,5 +19988,517 @@ extension TrackerRouteTests {
         ] {
             XCTAssertEqual(refusal(payload), .invalidPayload, "\(payload)")
         }
+    }
+}
+
+// MARK: - A type taken away and back (task 534)
+
+extension TrackerRouteTests {
+    private static func types(
+        _ action: String, _ key: String, _ project: String, _ running: RunningDaemon, _ more: [String: JSONValue] = [:]
+    ) async throws -> HelperRouteResponse {
+        try await workflow(
+            running,
+            ["action": .string(action), "project": .string(project), "key": .string(key)].merging(more) { $1 })
+    }
+
+    private static func drop(
+        _ key: String, to: String? = nil, erase: Bool = false, _ project: String, _ running: RunningDaemon
+    ) async throws -> HelperRouteResponse {
+        try await types(
+            "drop_type", key, project, running,
+            ["to": to.map(JSONValue.string) ?? .null, "erase": .bool(erase)])
+    }
+
+    private static func put(_ text: String, _ path: String) throws {
+        try FileManager.default.createDirectory(
+            atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try text.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    private static func offered(_ project: String, _ running: RunningDaemon) async -> [String] {
+        await running.daemon.trackerWorkflow(project: project).types.filter(\.offered).map(\.key.rawValue)
+    }
+
+    /// The text of each task and epic there, by its path in the tracker.
+    private static func texts(_ project: String) -> [String: String] {
+        let root = project + "/.tracker"
+        var texts: [String: String] = [:]
+        for path in FileManager.default.enumerator(atPath: root)?.compactMap({ $0 as? String }) ?? []
+        where path.hasSuffix(".md") && !path.hasPrefix(".git/") {
+            texts[path] = read(root + "/" + path)
+        }
+        return texts
+    }
+
+    private static func header(_ texts: [String: String], _ number: Int, _ key: String) -> String? {
+        texts.first { ($0.key as NSString).deletingLastPathComponent.split(separator: "/").last?.hasPrefix("\(number)-") == true }
+            .flatMap { TrackerFormat.parse($0.value).value(key) }
+    }
+
+    /// A tracker with #1 a feature, #2 an open bug, #3 a deferred one, #4 an
+    /// epic with the bug #5, and #6 a bug that is done.
+    private static func trackerWithBugs(_ project: String, _ running: RunningDaemon) async throws {
+        try await trackerWithATask(project, running)
+        func add(_ title: String, _ more: [String: JSONValue] = [:]) async throws {
+            try await owner(
+                project, running,
+                ["kind": .string("add_task"), "title": .string(title), "type": .string("bug")].merging(more) { $1 })
+        }
+        try await add("Second")
+        try await add("Third", ["deferred": .bool(true)])
+        try await owner(project, running, ["kind": .string("add_epic"), "title": .string("Epic")], delivered: nil)
+        try await add("Fifth", ["epic": .number(4)])
+        try await add("Sixth")
+        try await owner(
+            project, running,
+            ["kind": .string("set_status"), "number": .number(6), "status": .string("done")])
+    }
+
+    /// The bug leaves the project's list, and every open task of it takes
+    /// the type chosen, in one commit; its stage and the rest of its file
+    /// stay, and so do the tasks of other types and the closed one.
+    func testATypeTakenAwayGivesItsOpenTasksAnotherInOneCommit() async throws {
+        guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithBugs(project, running)
+        let before = Self.texts(project)
+        let commits = Self.subjects(git: git, in: project + "/.tracker")
+
+        let use = try await Self.types("type_use", "bug", project, running)
+        XCTAssertEqual(use.payload["live"], .number(3))
+        XCTAssertEqual(use.payload["closed"], .number(1))
+        XCTAssertEqual(use.payload["erases"], .bool(false))
+        XCTAssertEqual(use.payload["next_default"], .null)
+        XCTAssertEqual(
+            use.payload["targets"],
+            .array(["feature", "debt"].map {
+                .object(["key": .string($0), "stages": .number(0), "fields": .number(0)])
+            }))
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker"), commits, "a look writes nothing")
+
+        let unanswered = await Self.failureCode { try await Self.drop("bug", project, running) }
+        XCTAssertEqual(unanswered, "tracker_type_in_use")
+        for to in ["bug", "post"] {
+            let refused = await Self.failureCode { try await Self.drop("bug", to: to, project, running) }
+            XCTAssertEqual(refused, "tracker_bad_type", to)
+        }
+        XCTAssertEqual(Self.texts(project), before)
+
+        _ = try await Self.drop("bug", to: "debt", project, running)
+        let after = Self.texts(project)
+        for number in [2, 3, 5] { XCTAssertEqual(Self.header(after, number, "type"), "debt", "\(number)") }
+        XCTAssertEqual(
+            after.filter { $0.key != "workflow.md" },
+            before.mapValues { $0.replacingOccurrences(of: "\ntype: bug\n", with: "\ntype: debt\n") })
+        XCTAssertEqual(
+            after["workflow.md"],
+            TrackerWorkflowDocument.extendsMark + "\n\n# Task {types: feature debt}\n")
+        XCTAssertEqual(
+            Self.subjects(git: git, in: project + "/.tracker"), ["Type bug taken away, 3 tasks to debt"] + commits)
+        let choice = await running.daemon.trackerWorkflow(project: project)
+        XCTAssertEqual(choice.types.filter(\.offered).map(\.key.rawValue), ["feature", "debt"])
+        XCTAssertNotNil(choice.type(.bug)?.cycle, "the closed bug still goes by its stages")
+
+        // And back, before the debt; the tasks keep the type they took.
+        _ = try await Self.types("offer_type", "bug", project, running)
+        let back = await Self.offered(project, running)
+        XCTAssertEqual(back, ["feature", "bug", "debt"])
+        XCTAssertEqual(Self.header(Self.texts(project), 2, "type"), "debt")
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "Type bug offered again")
+        let count = Self.subjects(git: git, in: project + "/.tracker").count
+        _ = try await Self.types("offer_type", "bug", project, running)
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").count, count, "in the list already")
+        let unknown = await Self.failureCode { try await Self.types("offer_type", "post", project, running) }
+        XCTAssertEqual(unknown, "tracker_bad_type")
+        await running.runtime.shutdown()
+    }
+
+    /// The type made the default is the first of the list and given to a new
+    /// task; the tasks there keep theirs. One off the list or broken is not.
+    func testATypeMadeTheDefaultIsGivenToANewTask() async throws {
+        guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.put(TrackerTypedProject.brokenPost, Self.typeFile(project, "post"))
+        try Self.put(TrackerTypedProject.list("post feature bug"), Self.projectWorkflow(project))
+        let before = Self.texts(project)
+
+        for key in ["debt", "post"] {
+            let refused = await Self.failureCode { try await Self.types("default_type", key, project, running) }
+            XCTAssertEqual(refused, "tracker_bad_type", key)
+        }
+        // The first that applies is the default already.
+        _ = try await Self.types("default_type", "feature", project, running)
+        XCTAssertEqual(Self.texts(project), before)
+
+        _ = try await Self.types("default_type", "bug", project, running)
+        let after = Self.texts(project)
+        XCTAssertEqual(after["workflow.md"], TrackerTypedProject.list("bug post feature"))
+        XCTAssertEqual(after.filter { $0.key != "workflow.md" }, before.filter { $0.key != "workflow.md" })
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "Type bug made the default")
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("New")])
+        XCTAssertEqual(Self.header(Self.texts(project), 2, "type"), "bug")
+        await running.runtime.shutdown()
+    }
+
+    /// The question says how many tasks stand on a stage the other type has
+    /// not and have a value of a field it does not show, and who is the
+    /// default next.
+    func testTheQuestionCountsTheStagesAndFieldsAnotherTypeHasNot() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.put(
+            "# Post\n\n### Day {field: day, date, row}\n\n## Draft {id: draft}\nWrite.\n\n## Out {id: out, gate}\nPublish.\n",
+            Self.typeFile(project, "post"))
+        try Self.put(TrackerTypedProject.list("post feature"), Self.projectWorkflow(project))
+        try await Self.owner(
+            project, running, ["kind": .string("add_task"), "title": .string("One"), "type": .string("post")])
+        try await Self.owner(
+            project, running, ["kind": .string("add_task"), "title": .string("Two"), "type": .string("post")])
+        let path = try XCTUnwrap(Self.texts(project).keys.first { $0.hasPrefix("2-") })
+        let text = try XCTUnwrap(Self.read(project + "/.tracker/" + path))
+        try Self.put(
+            text.replacingOccurrences(of: "\ntype: post\n", with: "\ntype: post\nstage: draft\nfield.day: 2026-12-26\n"),
+            project + "/.tracker/" + path)
+
+        let use = try await Self.types("type_use", "post", project, running)
+        XCTAssertEqual(use.payload["live"], .number(2))
+        XCTAssertEqual(use.payload["next_default"], .string("feature"))
+        XCTAssertEqual(use.payload["erases"], .bool(false), "its open tasks had it")
+        XCTAssertEqual(
+            use.payload["targets"],
+            .array([.object(["key": .string("feature"), "stages": .number(1), "fields": .number(1)])]))
+
+        // Its stage and its field stay written.
+        _ = try await Self.drop("post", to: "feature", erase: true, project, running)
+        let after = Self.texts(project)
+        XCTAssertEqual(Self.header(after, 2, "stage"), "draft")
+        XCTAssertEqual(Self.header(after, 2, "field.day"), "2026-12-26")
+        XCTAssertNotNil(after["types/post.md"], "a type with open tasks is not erased")
+        await running.runtime.shutdown()
+    }
+
+    /// A task with no type is one of the type it goes by: the feature while
+    /// it is offered, else the first of the list.
+    func testATaskWithoutATypeGoesWithTheTypeItGoesBy() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let path = try XCTUnwrap(Self.texts(project).keys.first { $0.hasPrefix("1-") })
+        let text = try XCTUnwrap(Self.read(project + "/.tracker/" + path))
+        try Self.put(text.replacingOccurrences(of: "\ntype: feature\n", with: "\n"), project + "/.tracker/" + path)
+
+        for (list, key, live) in [
+            ("bug feature debt", "bug", 0.0), ("bug feature debt", "feature", 1), ("bug debt", "bug", 1),
+            ("bug debt", "debt", 0),
+        ] {
+            try Self.put(TrackerTypedProject.list(list), Self.projectWorkflow(project))
+            let use = try await Self.types("type_use", key, project, running)
+            XCTAssertEqual(use.payload["live"], .number(live), "\(key) of \(list)")
+        }
+        _ = try await Self.drop("bug", to: "debt", project, running)
+        XCTAssertEqual(Self.header(Self.texts(project), 1, "type"), "debt")
+        await running.runtime.shutdown()
+    }
+
+    /// The last type a new task may be given stays, though a broken one is
+    /// in the list too; the broken one goes. A key off the list is refused.
+    func testTheLastTypeStaysAndABrokenOneGoes() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.put(TrackerTypedProject.brokenPost, Self.typeFile(project, "post"))
+        try Self.put(TrackerTypedProject.list("feature post"), Self.projectWorkflow(project))
+
+        for action in ["type_use", "drop_type"] {
+            let refused = await Self.failureCode {
+                try await Self.types(
+                    action, "feature", project, running,
+                    action == "drop_type" ? ["to": .string("bug"), "erase": .bool(false)] : [:])
+            }
+            XCTAssertEqual(refused, "tracker_last_type", action)
+        }
+        let off = await Self.failureCode { try await Self.types("type_use", "bug", project, running) }
+        XCTAssertEqual(off, "tracker_bad_type")
+
+        _ = try await Self.drop("post", project, running)
+        XCTAssertEqual(Self.read(Self.projectWorkflow(project)), TrackerTypedProject.list("feature"))
+        // Back it goes with why it does not apply.
+        _ = try await Self.types("offer_type", "post", project, running)
+        XCTAssertEqual(Self.read(Self.projectWorkflow(project)), TrackerTypedProject.list("feature post"))
+        await running.runtime.shutdown()
+    }
+
+    /// A type of the project's own that no task ever had goes with its file
+    /// and the icon nothing else names.
+    func testATypeNoTaskHasGoesWithItsFileAndIcon() async throws {
+        guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let png = try Self.picked(project, "post.png", TrackerTypedProject.png(colourType: 6))
+        _ = try await Self.newType(project, running, ["name": .string("Post"), "icon": .string(png)])
+        XCTAssertEqual(Self.typesEntries(project), ["post.md", "post.png"])
+
+        let use = try await Self.types("type_use", "post", project, running)
+        XCTAssertEqual(use.payload["erases"], .bool(true))
+        XCTAssertEqual(use.payload["live"], .number(0))
+        _ = try await Self.drop("post", erase: true, project, running)
+        XCTAssertEqual(Self.typesEntries(project), [])
+        XCTAssertEqual(
+            Self.headFiles(git: git, in: project + "/.tracker"),
+            ["D types/post.md", "D types/post.png", "M workflow.md"])
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "Type post taken away")
+        let choice = await running.daemon.trackerWorkflow(project: project)
+        XCTAssertNil(choice.type(TrackerTypedProject.post))
+        await running.runtime.shutdown()
+    }
+
+    /// Each thing that uses a type of the project's own keeps its file: a
+    /// task, open or closed, a closed folder outside the archive, a type
+    /// over it, an `except`, a file of the owner's of the same key; and so
+    /// does a file the window did not say would go.
+    func testATypeAnythingUsesKeepsItsFile() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let full = "\n## Draft {id: draft}\nWrite.\n\n## Out {id: out, gate}\nPublish.\n"
+        func add(_ project: String, _ running: RunningDaemon) async throws {
+            try await Self.owner(
+                project, running, ["kind": .string("add_task"), "title": .string("One"), "type": .string("post")])
+        }
+        func close(_ project: String, _ running: RunningDaemon) async throws {
+            try await Self.owner(
+                project, running, ["kind": .string("set_status"), "number": .number(2), "status": .string("done")])
+        }
+        let cases: [(name: String, erases: Bool, make: (String, DaemonFixture, RunningDaemon) async throws -> Void)] = [
+            ("nothing", true, { _, _, _ in }),
+            ("an open task", false, { project, _, running in try await add(project, running) }),
+            ("a closed task", false, { project, _, running in
+                try await add(project, running)
+                try await close(project, running)
+            }),
+            ("a closed folder", false, { project, _, running in
+                // A file git ignores holds the folder out of the archive.
+                try await add(project, running)
+                let folder = try XCTUnwrap(Self.texts(project).keys.first { $0.hasPrefix("2-") })
+                let path = project + "/.tracker/" + (folder as NSString).deletingLastPathComponent
+                try Self.put("*.held\n", project + "/.tracker/.gitignore")
+                try Self.put("x", path + "/a.held")
+                try await close(project, running)
+                XCTAssertTrue(FileManager.default.fileExists(atPath: path + "/task.md"), "the folder is still live")
+            }),
+            ("a type over it", false, { project, _, _ in
+                try Self.put(
+                    "<!-- saqlume-workflow: extends post -->\n# Digest\n", Self.typeFile(project, "digest"))
+            }),
+            ("an except", false, { project, _, _ in
+                try Self.put(
+                    "# Digest\n" + full.replacingOccurrences(of: "{id: draft}", with: "{id: draft, except: post}"),
+                    Self.typeFile(project, "digest"))
+            }),
+            ("a file of the owner's", false, { _, fixture, _ in
+                try Self.put("# Post\n" + full, fixture.root.path + "/types/post.md")
+            }),
+        ]
+        for one in cases {
+            let project = try Self.projectPath()
+            defer { Self.removeProject(project) }
+            let (fixture, running) = try await Self.start(agentCwd: project)
+            defer { fixture.remove() }
+            try await Self.trackerWithATask(project, running)
+            try Self.put("# Post\n" + full, Self.typeFile(project, "post"))
+            try Self.put(TrackerTypedProject.list("feature post"), Self.projectWorkflow(project))
+            try await one.make(project, fixture, running)
+
+            let use = try await Self.types("type_use", "post", project, running)
+            XCTAssertEqual(use.payload["erases"], .bool(one.erases), one.name)
+            let live = use.payload["live"] != .number(0)
+            // Asked to erase what may not go, the helper keeps it.
+            if one.erases { _ = try await Self.drop("post", project, running) }
+            else { _ = try await Self.drop("post", to: live ? "feature" : nil, erase: true, project, running) }
+            XCTAssertNotNil(Self.read(Self.typeFile(project, "post")), one.name)
+            let offered = await Self.offered(project, running)
+            XCTAssertEqual(offered, ["feature"], one.name)
+            await running.runtime.shutdown()
+        }
+    }
+
+    /// With no archive to ask, or a row in it that does not say its type,
+    /// nobody can tell that no closed task had the type: its file stays.
+    func testATypeIsNotErasedWhenTheClosedCannotSay() throws {
+        let row = TrackerArchiveRow(
+            number: 7, kind: .task, status: .done, title: "Old", path: "7-old", created: nil, closed: nil,
+            commit: String(repeating: "a", count: 40))
+        let choice = try TrackerTypedProject.choice(
+            in: testTemporaryRoot + "/tu-" + UUID().uuidString.prefix(8).lowercased(),
+            workflow: TrackerTypedProject.list("feature post"), types: ["post": TrackerTypedProject.postFile])
+        for (archive, known) in [(nil, false), (TrackerArchive(rows: []), true), (TrackerArchive(rows: [row]), false)] {
+            var index = TrackerIndex(
+                project: "/p", exists: true, items: [], aliases: [:], highestNumber: 7, lastNumber: 7, notes: nil)
+            index.archive = archive
+            let use = TrackerDesk.typeUse(of: TrackerTypedProject.post, in: choice, index: index)
+            XCTAssertEqual(use.unused, known)
+        }
+    }
+
+    /// Git refusing the commit, or a file changed on the way, puts every
+    /// file back as it was, and the press may be made again.
+    func testARefusedDropPutsEveryFileBack() async throws {
+        guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithBugs(project, running)
+        let before = Self.texts(project)
+        let commits = Self.subjects(git: git, in: project + "/.tracker")
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let lock = project + "/.tracker/.git/index.lock"
+
+        // Git: its index is locked between the writes and the commit.
+        await desk.setHooks(.init(beforeWorkflowNote: { _, _ in
+            FileManager.default.createFile(atPath: lock, contents: nil)
+        }))
+        let locked = await Self.failureCode { try await Self.drop("bug", to: "debt", project, running) }
+        XCTAssertNotNil(locked)
+        try FileManager.default.removeItem(atPath: lock)
+        XCTAssertEqual(Self.texts(project), before)
+
+        // The third swap finds the file of another task saved meanwhile.
+        let swaps = Swaps()
+        await desk.setHooks(.init(workflowSwap: { one, other in
+            if swaps.next() == 3 {
+                let text = (try? String(contentsOfFile: other, encoding: .utf8)) ?? ""
+                try? (text + "\nMeanwhile.\n").write(toFile: other, atomically: true, encoding: .utf8)
+            }
+            return TrackerWorkflowFiles.swapPlaces(one, other)
+        }))
+        let changed = await Self.failureCode { try await Self.drop("bug", to: "debt", project, running) }
+        XCTAssertEqual(changed, "tracker_workflow_changed")
+        let after = Self.texts(project)
+        XCTAssertNil(after["workflow.md"])
+        XCTAssertEqual(after.values.filter { $0.contains("\ntype: debt\n") }, [])
+        XCTAssertEqual(after.values.filter { $0.contains("Meanwhile.") }.count, 1, "the save stays")
+
+        await desk.setHooks(.init())
+        _ = try await Self.drop("bug", to: "debt", project, running)
+        let subjects = Self.subjects(git: git, in: project + "/.tracker")
+        XCTAssertEqual(subjects.first, "Type bug taken away, 3 tasks to debt")
+        XCTAssertEqual(subjects.filter { $0.hasPrefix("Type") }.count, 1)
+        XCTAssertEqual(subjects.count, commits.count + 2, "the save of the owner's, and the type")
+        await running.runtime.shutdown()
+    }
+
+    private final class Swaps: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func next() -> Int {
+            lock.withLock {
+                count += 1
+                return count
+            }
+        }
+    }
+
+    /// The summary says what the list names, the project's own file and
+    /// what is wrong with it while a lower file applies in its place.
+    func testTheSummaryNamesTheListAndTheProjectsFiles() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.put(TrackerTypedProject.postFile, Self.typeFile(project, "post"))
+        try Self.put(TrackerTypedProject.brokenPost, Self.typeFile(project, "bug"))
+        let target = project + "/debt-elsewhere.md"
+        try Self.put("# Debt\n", target)
+        try FileManager.default.createSymbolicLink(
+            atPath: Self.typeFile(project, "debt"), withDestinationPath: target)
+        try Self.put(TrackerTypedProject.list("feature bug debt"), Self.projectWorkflow(project))
+
+        let choice = await running.daemon.trackerWorkflow(project: project)
+        guard case let .object(summary) = LiveHelperDaemon.workflowSummary(choice),
+            case let .array(types)? = summary["types"]
+        else { return XCTFail("no types") }
+        var byKey: [String: [String: JSONValue]] = [:]
+        for case let .object(type) in types {
+            if case let .string(key)? = type["key"] { byKey[key] = type }
+        }
+        XCTAssertEqual(
+            byKey.mapValues { $0["listed"] },
+            ["feature": .bool(true), "bug": .bool(true), "debt": .bool(true), "post": .bool(false)])
+        XCTAssertEqual(byKey["feature"]?["file"], .null, "the heading only names the list")
+        XCTAssertEqual(byKey["post"]?["file"], .string(Self.typeFile(project, "post")))
+        XCTAssertEqual(byKey["bug"]?["file"], .string(Self.typeFile(project, "bug")))
+        XCTAssertEqual(byKey["debt"]?["file"], .null, "a link is not opened")
+        XCTAssertEqual(byKey["bug"]?["problem"], .null, "the standard bug applies")
+        guard case let .string(problem)? = byKey["bug"]?["file_problem"] else { return XCTFail("no problem") }
+        XCTAssertTrue(problem.hasPrefix("types/bug.md, line "), problem)
+        XCTAssertEqual(byKey["post"]?["file_problem"], .null)
+
+        // The feature of the project's own task heading has it for a file.
+        try Self.put(
+            TrackerTypedProject.list("feature") + "\n## Build {id: build}\nRun the linter.\n",
+            Self.projectWorkflow(project))
+        let own = await running.daemon.trackerWorkflow(project: project)
+        guard case let .object(after) = LiveHelperDaemon.workflowSummary(own), case let .array(all)? = after["types"],
+            case let .object(feature)? = all.first
+        else { return XCTFail("no types") }
+        XCTAssertEqual(feature["file"], .null, "the order of the whole project is no file of the type")
+        await running.runtime.shutdown()
+    }
+
+    func testTheTypeActionsOfTheBinTakeTheirOwnFields() {
+        let project = JSONValue.string("/Users/owner/dev/app")
+        func action(_ fields: [String: JSONValue]) -> TrackerWorkflowAction? {
+            guard
+                case let .trackerWorkflow(_, action)? = try? HelperRouteRequest.decode(
+                    kind: .trackerWorkflow, payload: ["project": project].merging(fields) { $1 })
+            else { return nil }
+            return action
+        }
+        let bug = JSONValue.string("bug")
+        let drop: [String: JSONValue] = ["action": .string("drop_type"), "key": bug]
+        XCTAssertEqual(action(["action": .string("type_use"), "key": bug]), .typeUse(key: .bug))
+        XCTAssertEqual(action(["action": .string("offer_type"), "key": bug]), .offerType(key: .bug))
+        XCTAssertEqual(action(["action": .string("default_type"), "key": bug]), .defaultType(key: .bug))
+        XCTAssertEqual(
+            action(drop.merging(["to": .string("debt"), "erase": .bool(false)]) { $1 }),
+            .dropType(key: .bug, to: .debt, erase: false))
+        XCTAssertEqual(
+            action(drop.merging(["to": .null, "erase": .bool(true)]) { $1 }), .dropType(key: .bug, to: nil, erase: true))
+        for fields: [String: JSONValue] in [
+            ["action": .string("type_use")], ["action": .string("type_use"), "key": .string("None")],
+            ["action": .string("type_use"), "key": bug, "to": bug],
+            ["action": .string("offer_type"), "key": bug, "erase": .bool(true)],
+            drop, drop.merging(["erase": .number(1)]) { $1 },
+            drop.merging(["erase": .bool(false), "to": .string("Bad Key")]) { $1 },
+            drop.merging(["erase": .bool(false), "sign": .string("pin")]) { $1 },
+            ["action": .string("describe"), "erase": .bool(false)],
+        ] {
+            XCTAssertNil(action(fields), "\(fields)")
+        }
+        XCTAssertThrowsError(
+            try HelperRouteRequest.decode(kind: .trackerWorkflow, payload: ["action": .string("type_use"), "key": bug]))
     }
 }

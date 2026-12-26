@@ -25,10 +25,54 @@ final class SettingCatalogTests: XCTestCase {
         }
     }
 
-    /// Until the window asks the owner for their press (task 560) a setting
-    /// under their lock would look like one a session may change.
-    func testNoSettingUnderTheOwnersLockIsListedYet() {
-        XCTAssertEqual(SettingCatalog.all.filter { $0.lock == .owner }.map(\.key), [])
+    func testWhatLimitsTheAgentsIsUnderTheOwnersLock() {
+        XCTAssertEqual(
+            SettingCatalog.all.filter { $0.lock != .none }.map(\.key),
+            ["agents.run_commands", "agents.take_pictures", "agents.watch"])
+        XCTAssertEqual(SettingCatalog.all.count, 33)
+    }
+
+    /// A rule without its words would be found by nobody, and words without
+    /// their rule are of one that is gone.
+    func testEveryRuleHasItsWords() {
+        XCTAssertEqual(Set(SettingCatalog.ruleWords.keys), Set(DefaultRules.all.map(\.id)))
+    }
+
+    /// The panel's own list of what a rule measures at each setting says
+    /// whether its settings differ.
+    func testTheRulesWhoseSettingsActAlikeSayTheSameOfEach() {
+        let settings = Settings(sleepMode: .off)
+        for rule in DefaultRules.all {
+            let said = rule.sensitivities.compactMap(\.active).map { rule.thresholds($0, settings) }
+            XCTAssertEqual(rule.gradesAlike, said.allSatisfy(\.isEmpty), rule.id)
+            if !rule.gradesAlike { XCTAssertNotEqual(said.first, said.last, rule.id) }
+        }
+    }
+
+    func testASettingSaysWhyItDoesNothing() throws {
+        let catalog = SettingCatalog(host: hosts[1])
+        func idle(
+            _ key: String, _ changed: [String: SettingValue] = [:], _ around: SettingSurroundings = .init()
+        ) -> String? {
+            catalog[key]?.idle?(SettingValues(catalog: catalog, changed: changed), around)
+        }
+        let desktop = SettingSurroundings(hasLid: false), linux = SettingSurroundings(linux: true)
+        XCTAssertEqual(idle("sleep.with_lid_closed", [:], desktop), "this computer has no lid")
+        XCTAssertNil(idle("sleep.with_lid_closed"))
+        XCTAssertEqual(idle("sleep.with_lid_closed", ["sleep.prevent": .text("off")]), "sleep.prevent is off")
+        XCTAssertEqual(idle("sleep.lid_limit"), "sleep.with_lid_closed is off")
+        XCTAssertNil(idle("sleep.lid_limit", ["sleep.with_lid_closed": .flag(true)]))
+        XCTAssertEqual(idle("telegram.repeat_every"), "telegram.on is off")
+        XCTAssertNil(idle("telegram.on", [:], SettingSurroundings(chatLinked: false)))
+        // By the card's name in the window: the owner is sent there.
+        XCTAssertEqual(
+            idle("telegram.on", ["telegram.on": .flag(true)], SettingSurroundings(chatLinked: false)),
+            "no chat is linked yet: the owner links one in Saqlume's Settings, Telegram")
+        XCTAssertNil(idle("incidents.lid_hold_ending"))
+        XCTAssertNotNil(idle("incidents.lid_hold_ending", [:], desktop))
+        XCTAssertNotNil(idle("incidents.lid_hold_at_risk", [:], linux))
+        XCTAssertNotNil(idle("incidents.low_power_mode", [:], linux))
+        XCTAssertNil(idle("incidents.low_power_mode"))
     }
 
     func testTheRunsAtOnceAreTwoUpToTheCores() throws {

@@ -130,7 +130,7 @@ void main() {
   ];
 
   bool askedForSettings() =>
-      helper.requests.any((request) => request.type == 'update_settings');
+      helper.requests.any((request) => request.type == 'change_setting');
 
   testWidgets('the host is told the plaque once, line by line, and nothing '
       'once it goes', (tester) async {
@@ -278,9 +278,9 @@ void main() {
       expect(runs.pending, isEmpty);
       expect(
         helper.requests
-            .lastWhere((request) => request.type == 'update_settings')
-            .payload['agent_run_policy'],
-        policy,
+            .lastWhere((request) => request.type == 'change_setting')
+            .payload,
+        {'key': 'agents.run_commands', 'value': policy},
       );
       expect(
         runs.describe(run.runId)!.status,
@@ -569,10 +569,9 @@ void main() {
       expect(first, [answer]);
       expect(second, [answer]);
       final written = helper.requests
-          .lastWhere((request) => request.type == 'update_settings')
+          .lastWhere((request) => request.type == 'change_setting')
           .payload;
-      expect(written['agent_capture_policy'], policy);
-      expect(written['agent_run_policy'], 'ask');
+      expect(written, {'key': 'agents.take_pictures', 'value': policy});
       expect(
         runs.pending,
         hasLength(1),

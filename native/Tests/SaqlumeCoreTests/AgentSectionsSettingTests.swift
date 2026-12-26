@@ -160,12 +160,9 @@ final class AgentSectionsSettingTests: XCTestCase {
             .withSectionOrder(["agents_section:s1"])
 
         for rebuilt in [
-            settings.withTelegramEnabled(true),
             settings.withSession("a", muted: true),
-            settings.withSleepChoices(mode: .always, lidHoldEnabled: true),
             settings.withProgram("Xcode", pinned: true),
             settings.withFold("charts", folded: true),
-            settings.withProcessRows(7),
             settings.withSectionColour("agents_folder:85", "rose"),
         ] {
             XCTAssertEqual(rebuilt.agentSections, settings.agentSections)
@@ -291,18 +288,6 @@ final class AgentSectionsSettingTests: XCTestCase {
         XCTAssertEqual(
             settings.sectionColours,
             [SectionColourEntry(name: "agents_folder:85", colour: "rose")]
-        )
-    }
-
-    /// Clamped at every door, the copy included: a number off the end means
-    /// the same thing whichever way it came in.
-    func testTheLengthOfTheProcessListIsClampedOnTheWayIn() {
-        let settings = Settings(sleepMode: .off)
-
-        XCTAssertEqual(settings.withProcessRows(0).compactProcessRows, 1)
-        XCTAssertEqual(
-            settings.withProcessRows(500).compactProcessRows,
-            Settings.maximumCompactProcessRows
         )
     }
 }

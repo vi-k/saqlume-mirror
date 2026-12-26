@@ -581,8 +581,9 @@ final _refusedWait = RegExp(
 final _refusedCircle = RegExp(r'^Task (\d+) cannot wait on (#\d+): ');
 
 /// What the helper could not write (`TrackerRefusal.writeFailed` and
-/// `workflowWriteFailed`), by its [message]: a name that is taken and an
-/// editor's save of the workflow file are no trouble of the disk's.
+/// `workflowWriteFailed`), by its [message]: a name that is taken, an
+/// editor's save of the workflow file and a heading with a comment are no
+/// trouble of the disk's.
 String _writeRefused(AppLocalizations words, String message) {
   if (_refusedExists.firstMatch(message) case final m?) {
     return words.trackerRefusedExists(m[1]!);
@@ -593,6 +594,9 @@ String _writeRefused(AppLocalizations words, String message) {
   if (_refusedByHand.firstMatch(message) case final m?) {
     return words.trackerRefusedByHand(m[1]!);
   }
+  if (_refusedComment.firstMatch(message) case final m?) {
+    return words.trackerRefusedComment(m[1]!);
+  }
   final said = words.trackerRefused('tracker_write_failed');
   final path = _refusedPath.firstMatch(message)?[1];
   return path == null ? said : words.trackerRefusedWith(said, path);
@@ -601,6 +605,7 @@ String _writeRefused(AppLocalizations words, String message) {
 final _refusedExists = RegExp(r': (\S+) already exists\.$');
 final _refusedKept = RegExp(r': the file saved \w+ is at (\S+): ');
 final _refusedByHand = RegExp(r'; edit (\S+) by hand\.$');
+final _refusedComment = RegExp(r' (\S+) holds a comment; .* by hand\.$');
 final _refusedPath = RegExp(
   r': could not (?:create|read|write|delete|remove|move|copy a file to) '
   r'(?!the )(\S+?)[:.]?(?: to \S+| aside| .*)?$',
@@ -661,6 +666,8 @@ const trackerRefusals = {
   'tracker_type_unknown',
   'tracker_no_type',
   'tracker_type_exists',
+  'tracker_last_type',
+  'tracker_type_in_use',
   'tracker_bad_type_name',
   'tracker_bad_icon',
   'tracker_not_routine',

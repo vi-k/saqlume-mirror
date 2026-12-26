@@ -101,7 +101,7 @@ Widget panelMenuDivider(ThemeData theme) =>
 /// with none — each with the words that send it there: the agents' panel,
 /// a null tab, and every tab that holds blocks, by name and in the order of
 /// the column, all but its own. The design of 2026-11-06, «Во вкладку
-/// To Do». The World holds no blocks and is never one.
+/// To Do». The changes hold no blocks and are never one.
 List<(PanelTab?, String)> otherPanels(PanelTab? from, AppLocalizations words) =>
     [
       if (from != null) (null, words.blockMenuToAgents),
@@ -131,6 +131,11 @@ List<Widget> processRowItems(
   final style = theme.textTheme.bodySmall;
   // The words stand where an item's words do, eight in from the ink.
   const inset = EdgeInsets.symmetric(horizontal: 8);
+  // A session or a line of the settings file may ask for another length.
+  final choices = [
+    ...processRowChoices,
+    if (!processRowChoices.contains(rows)) rows,
+  ]..sort();
   return [
     Padding(
       padding: inset.copyWith(top: 4, bottom: 2),
@@ -142,17 +147,17 @@ List<Widget> processRowItems(
         alignment: AlignmentDirectional.centerStart,
         child: ToggleButtons(
           key: const Key('process-rows-switch'),
-          isSelected: [for (final choice in processRowChoices) choice == rows],
+          isSelected: [for (final choice in choices) choice == rows],
           // The length asked for now asks for nothing.
           onPressed: actedOn(
             (index) => Act(
               OwnerAction.blockOption,
               what: ActOf.rowCount,
               place: CompactBlockKind.processes,
-              count: processRowChoices[index],
+              count: choices[index],
             ),
             (index) {
-              final choice = processRowChoices[index];
+              final choice = choices[index];
               if (choice != rows) onRows(choice);
             },
           ),
@@ -165,7 +170,7 @@ List<Widget> processRowItems(
           selectedBorderColor: theme.colorScheme.outline,
           textStyle: style,
           children: [
-            for (final choice in processRowChoices)
+            for (final choice in choices)
               Text('$choice', key: Key('process-rows-$choice')),
           ],
         ),

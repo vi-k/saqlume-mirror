@@ -21,6 +21,8 @@ actor SettingsDesk {
         case ownerOnly(String)
         /// No words of the owner's that allow it.
         case ownerWord(String)
+        /// It cannot be so until what it needs is there.
+        case needs(String, SettingNeed)
         case file(SettingsStore.Failure)
     }
 
@@ -30,6 +32,11 @@ actor SettingsDesk {
     private let trouble: @Sendable (any Error) -> Void
     private(set) var values: SettingValues
     private(set) var settled: SettingsReading.Settled
+    /// What the file says, before what is held.
+    private var read: SettingsReading.Settled
+    /// Settings whose value in the file waits for something: the default is in
+    /// force meanwhile.
+    private var held: [String: SettingNeed] = [:]
     private(set) var journal: SettingsJournal
     /// The mistakes in the file a window told the owner of, by their id: kept
     /// beside the file, so a restart of the helper does not call again.
@@ -41,6 +48,7 @@ actor SettingsDesk {
     /// since.
     private var stood: Date
     private var listeners: [String: [@Sendable (SettingValue) async -> Void]] = [:]
+    private var mover: (@Sendable ([String], SettingValues) async -> Void)?
     /// The last telling of listeners: each waits for the one before, so the
     /// latest value is the last one told.
     private var telling: Task<Void, Never>?
@@ -61,13 +69,9 @@ actor SettingsDesk {
         Self.note(settled, in: &journal, catalog: catalog, at: clock(), trouble: trouble)
         self.journal = journal
         self.settled = settled
+        read = settled
         values = SettingValues(catalog: catalog, changed: settled.changed)
         announced = try? String(contentsOf: Self.announcedURL(store), encoding: .utf8)
-        // Put right while the helper was down.
-        if announced != nil, SettingsProblems(settled, values: values, announced: nil) == nil {
-            try? FileManager.default.removeItem(at: Self.announcedURL(store))
-            announced = nil
-        }
     }
 
     /// Calls `body` with each new value of `setting`, one after another;
@@ -77,6 +81,10 @@ actor SettingsDesk {
             if let value = setting.read(value) { await body(value) }
         }
     }
+
+    /// Calls `body` with the keys that moved and all the values, before those
+    /// of `onChange`, in the same order and whoever found the change.
+    func onMove(_ body: @escaping @Sendable ([String], SettingValues) async -> Void) { mover = body }
 
     // MARK: - The file
 
@@ -115,20 +123,52 @@ actor SettingsDesk {
         let edited = known.map(\.modified).flatMap { $0 >= since && $0 <= now ? $0 : nil } ?? now
         let catalog = values.catalog
         let before = values
-        settled = SettingsReading.settle(store.read(), before: values.changed, catalog: catalog)
-        Self.note(settled, in: &journal, catalog: catalog, at: edited, trouble: trouble)
+        read = SettingsReading.settle(store.read(), before: read.changed, catalog: catalog)
+        Self.note(read, in: &journal, catalog: catalog, at: edited, trouble: trouble)
+        await settle(since: before)
+    }
+
+    /// Puts what was read in force, but for what is held.
+    private func settle(since before: SettingValues) async {
+        settled = read
+        for (key, need) in held {
+            // A line that says the default asks for nothing it lacks.
+            guard let value = settled.changed[key],
+                  value != values.catalog[key]?.byDefault(values.catalog.host) else { continue }
+            settled.changed[key] = nil
+            guard let line = settled.reading.lines[key] else { continue }
+            settled.reading.problems.append(SettingsFile.Problem(
+                line: line, key: key, found: value.literal, kind: .needs(need)))
+        }
+        settled.reading.problems.sort { $0.line < $1.line }
         values.changed = settled.changed
         // Put right: the same mistake made anew is told anew.
         if problems == nil { remember(nil) }
         await tell(since: before)
     }
 
+    /// Keeps `key` at its default while `need` is not there, and lets it go
+    /// with nil: then what the file says takes effect. The helper says it
+    /// once at its start, and only then is it known that a mistake the owner
+    /// was told of has been put right meanwhile.
+    func hold(_ key: String, _ need: SettingNeed?) async {
+        guard held[key] != need else {
+            if problems == nil { remember(nil) }
+            return
+        }
+        held[key] = need
+        await settle(since: values)
+    }
+
+    /// What the file says of `key`, held or not; nil when it says nothing.
+    func asked(_ key: String) -> SettingValue? { read.changed[key] }
+
     /// Writes into the journal what the file changed and the journal lacks.
     private static func note(
         _ settled: SettingsReading.Settled, in journal: inout SettingsJournal, catalog: SettingCatalog, at now: Date,
         trouble: (any Error) -> Void
     ) {
-        for spec in catalog.specs {
+        for spec in catalog.specs where spec.lock == .none {
             let was = journal.last(of: spec.key)?.now
             let value = settled.changed[spec.key]
             guard value != was else { continue }
@@ -166,7 +206,7 @@ actor SettingsDesk {
         store.url.deletingLastPathComponent().appendingPathComponent("settings-problems-announced")
     }
 
-    // MARK: - A session's change
+    // MARK: - A change
 
     /// Sets `key` to `value`, or back to its default when nil. The file is
     /// written first, then the journal, then the value takes effect.
@@ -174,8 +214,8 @@ actor SettingsDesk {
         try await change(key, to: value) { _ in author }
     }
 
-    /// The same by whom `author` says, given the last change of `key`: nil is
-    /// nobody allowed. Asked within the turn that writes, so no other change
+    /// The same by whom `author` says, given the last change of `key` somebody
+    /// chose: nil is nobody allowed. Asked within the turn that writes, so no other change
     /// comes in between; not asked when there is nothing to change.
     func change(
         _ key: String, to value: SettingValue?, by author: @Sendable (SettingChange?) -> SettingChange.Author?
@@ -193,21 +233,43 @@ actor SettingsDesk {
         if stands, was == now, value != nil || values.changed[key] == nil {
             return Outcome(was: was, now: now, changed: false)
         }
-        guard let author = author(journal.last(of: key)) else { throw Refusal.ownerWord(key) }
+        guard let author = author(journal.lastChosen(key)) else { throw Refusal.ownerWord(key) }
         do {
             try store.change { SettingsFile.replacing(key, with: wanted, in: $0) }
         } catch {
             throw Refusal.file(error)
         }
         // A spoiled line put right to what was in force is no change of it.
-        if before.changed[key] != wanted {
-            do {
-                try journal.add(SettingChange(
-                    at: clock(), key: key, was: before.changed[key], now: wanted, by: author))
-            } catch { trouble(error) }
-        }
+        if read.changed[key] != wanted { note(key, was: read.changed[key], now: wanted, by: author) }
         await take()
         return Outcome(was: was, now: values.value(of: key) ?? now, changed: true)
+    }
+
+    /// Writes into the journal a change made elsewhere: of a setting under the
+    /// owner's lock, which the helper keeps with its state.
+    func note(_ key: String, was: SettingValue?, now: SettingValue?, by author: SettingChange.Author) {
+        do {
+            try journal.add(SettingChange(at: clock(), key: key, was: was, now: now, by: author))
+        } catch { trouble(error) }
+    }
+
+    /// Puts into the file the settings of `former` it has no line of: they
+    /// come from `settings.json` (task 559). In one writing, so an interrupted
+    /// move is begun anew with nothing half done.
+    func adopt(_ former: [String: SettingValue]) async throws(SettingsStore.Failure) {
+        let catalog = values.catalog
+        var added: [String] = []
+        try store.change { data in
+            let standing = SettingsFile.parse(data, catalog: catalog)
+            added = catalog.specs.map(\.key).filter {
+                former[$0] != nil && standing.values[$0] == nil && !standing.broken.contains($0)
+            }
+            return added.reduce(data) { SettingsFile.replacing($1, with: former[$1], in: $0) }
+        }
+        for key in added where journal.last(of: key)?.now != former[key] {
+            note(key, was: nil, now: former[key], by: .moved)
+        }
+        await take()
     }
 
     /// What a change would make of `key`, with nothing changed.
@@ -227,15 +289,15 @@ actor SettingsDesk {
         let kind = spec.kind(catalog.host)
         guard let taken = kind.taking(value) else { throw Refusal.notAllowed(key, allowed: kind.allowed) }
         // The default is no change: a new one is to reach it.
-        return (spec, taken == spec.byDefault(catalog.host) ? nil : taken)
+        guard taken != spec.byDefault(catalog.host) else { return (spec, nil) }
+        if let need = held[key] { throw Refusal.needs(key, need) }
+        return (spec, taken)
     }
 
     // MARK: - Telling
 
     private func tell(since before: SettingValues) async {
-        let moved = values.catalog.specs.map(\.key).filter {
-            listeners[$0] != nil && before.value(of: $0) != values.value(of: $0)
-        }
+        let moved = values.catalog.specs.map(\.key).filter { before.value(of: $0) != values.value(of: $0) }
         guard !moved.isEmpty else {
             // What this call found in force may still be on its way.
             await telling?.value
@@ -244,6 +306,7 @@ actor SettingsDesk {
         let earlier = telling
         let task = Task {
             await earlier?.value
+            await mover?(moved, values)
             for key in moved {
                 guard let value = values.value(of: key) else { continue }
                 for listener in listeners[key] ?? [] { await listener(value) }

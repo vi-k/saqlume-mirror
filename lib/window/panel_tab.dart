@@ -5,7 +5,7 @@ import '../panel/block_arrangement.dart';
 
 /// The tabs of the window's right panel, top to bottom in the column of
 /// buttons at its edge: the owner's word of 2026-11-06 on one panel with
-/// tabs in place of the System's, the Project's and the World's. See
+/// tabs in place of one for each kind of page. See
 /// `docs/records/2026-11-06-right-panel-tabs-design.md`.
 enum PanelTab {
   /// The machine's charts, processes and devices, first: the owner's task
@@ -24,13 +24,9 @@ enum PanelTab {
   /// сценариев» (task 522).
   routines,
 
-  /// The world's chronicle, while a world exists: a tab of its own kind,
-  /// which holds no blocks.
-  world,
-
   /// The stretches, the files and the comments of the changes the centre
   /// shows, while it shows them (task 483): last, so that its button comes
-  /// under the others and moves none. It holds no blocks either.
+  /// under the others and moves none. It holds no blocks.
   changes;
 
   /// The key of the tab's item under «View → Panels», as the menu shows it:
@@ -42,24 +38,24 @@ enum PanelTab {
   ///
   /// On Linux Control-Shift with the F key of the tab's number, as
   /// `panelTabs` puts the items there: the owner's word of 2026-12-18,
-  /// task 111, question 9 («Ctrl+Shift+F1…F5»).
+  /// task 111, question 9 («Ctrl+Shift+F1…F5»). The changes keep F7, which
+  /// they had while a tab stood before them.
   String get menuKey => keysAreLinux
-      ? 'Ctrl+Shift+F${index + 1}'
+      ? 'Ctrl+Shift+F${this == changes ? 7 : index + 1}'
       : switch (this) {
           explorer => '⌃⌘E',
           health => '⌃⌘H',
           source => '⌃⌘G',
           todo => '⌃⌘T',
           routines => '⌃⌘S',
-          world => '⌃⌘W',
           // ⌃⌘D is the system's, for a word in the dictionary.
           changes => '⌃⌘C',
         };
 
-  /// Whether blocks stand in the tab and may be carried onto it. The World
-  /// and the changes hold none: a tab that goes with the world would have to
-  /// save its blocks somewhere as it went.
-  bool get holdsBlocks => this != world && this != changes;
+  /// Whether blocks stand in the tab and may be carried onto it. The changes
+  /// hold none: a tab that goes with them would have to save its blocks
+  /// somewhere as it went.
+  bool get holdsBlocks => this != changes;
 
   /// The tab a block stands in before the owner moves it, and where a
   /// layout written before the tabs puts it.
@@ -110,12 +106,9 @@ TabMemory? tabMemoryFromJson(Object? value) {
   return tab == null ? null : (tab: tab, folded: value['folded'] == true);
 }
 
-/// The place of the World's page, among the project folders that are the
-/// other places: no folder is named so, every one starts with `/`.
-const worldPlace = 'world';
-
-/// The place of a centre with no project: the overview, the incidents, the
-/// settings, a terminal with no agent. They share one memory.
+/// The place of a centre with no project, among the project folders that are
+/// the other places: the overview, the incidents, the settings, a terminal
+/// with no agent. They share one memory.
 const noProjectPlace = '';
 
 /// The name of [tab]: in its button's tooltip, the panel's title, the
@@ -126,6 +119,5 @@ String tabName(AppLocalizations words, PanelTab tab) => switch (tab) {
   PanelTab.source => words.tabSourceControl,
   PanelTab.todo => words.tabTodo,
   PanelTab.routines => words.tabRoutines,
-  PanelTab.world => words.tabWorld,
   PanelTab.changes => words.tabChanges,
 };

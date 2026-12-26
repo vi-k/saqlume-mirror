@@ -28,7 +28,8 @@ import 'console_metrics.dart';
 import 'console_palette.dart';
 import 'console_session.dart';
 import 'console_table_cells.dart';
-import 'conversation_prompt.dart' show conversationPromptDrafts;
+import 'conversation_prompt.dart'
+    show conversationPromptDrafts, wayBackToPrompt;
 import 'field_choice.dart';
 import 'held_sends.dart';
 import 'history_slot.dart';
@@ -422,10 +423,23 @@ final class _ConsoleViewState extends State<ConsoleView> {
     required bool send,
     void Function()? onDropped,
   }) {
-    widget.console.type(text, send: send, after: !send, onDropped: onDropped);
+    widget.console.type(
+      text,
+      send: send,
+      after: !send,
+      onDropped: onDropped,
+      holds: _compacts(),
+    );
     if (!send) _consoleFocus.requestFocus();
     return true;
   }
+
+  /// Whether the session shown now is in the owner's compaction, asked
+  /// later: Claude Code drops what is typed meanwhile.
+  bool Function()? _compacts() => switch (widget.session?.id) {
+    final session? => () => heldSends.compactingNow(session),
+    null => null,
+  };
 
   /// The session whose prompts History's own field hands this console
   /// ([chosenWays]).
@@ -445,6 +459,7 @@ final class _ConsoleViewState extends State<ConsoleView> {
         busy: _bindBusy,
         asks: _bindAsks,
         untyped: _bindUntyped,
+        takeBack: () => widget.console.takeBack(),
       );
     }
   }
@@ -468,7 +483,7 @@ final class _ConsoleViewState extends State<ConsoleView> {
   /// it yet, one it keeps for a question too ([ChosenWays.bindUntyped]).
   bool Function() _bindUntyped() {
     final console = widget.console;
-    return () => console.typingWaits || console.holdsForQuestion;
+    return () => console.typingWaits || console.holdsWords;
   }
 
   /// Whether the console shown as it is asked has a question where its
@@ -480,9 +495,10 @@ final class _ConsoleViewState extends State<ConsoleView> {
 
   TakePrompt _bind() {
     final console = widget.console;
-    final session = widget.session?.id;
-    return (text, {required images, required onDropped}) {
-      if (console.typingWaits) return false;
+    final holds = _compacts();
+    return (text, {required images, required onDropped, onTakenBack}) {
+      // One given while the session comes up waits its turn (task 572).
+      if (console.typingWaits && !console.queues) return false;
       // Kept while Claude Code asks a question in its input line's place,
       // and typed once it goes, and the compaction the owner chose in it
       // ended (task 411).
@@ -490,7 +506,8 @@ final class _ConsoleViewState extends State<ConsoleView> {
         text,
         images: images,
         onDropped: onDropped,
-        holds: session == null ? null : () => heldSends.compactingNow(session),
+        onTakenBack: onTakenBack,
+        holds: holds,
       );
       return true;
     };
@@ -510,8 +527,33 @@ final class _ConsoleViewState extends State<ConsoleView> {
       if (chosenWays.stripSending(session.id)) return;
       wayPressed(session, text, send: send, place: WayPlace.strip, list: list);
     }
-    final console = widget.console..type(text, send: send, after: true);
-    if (session != null && send) {
+    final console = widget.console;
+    // While the session comes up it waits its turn, the strip taking the
+    // next, and comes back into the Conversation's prompt if it never goes
+    // (task 572). Of a session up it goes or not as ever.
+    final waits = console.queues;
+    void back({required bool refused}) {
+      if (session == null) return;
+      chosenWays.put(session.id, [
+        (list: list ?? session.summary?.suggestionsAt, way: text.trim()),
+      ]);
+      wayBackToPrompt(
+        session,
+        text,
+        refused: refused,
+        asks: refused && console.asksInstead,
+      );
+    }
+
+    console.type(
+      text,
+      send: send,
+      after: true,
+      onDropped: waits ? () => back(refused: true) : null,
+      onTakenBack: waits ? () => back(refused: false) : null,
+      holds: _compacts(),
+    );
+    if (session != null && send && !waits) {
       chosenWays.stripSent(session.id, () => console.typingWaits);
     }
     _consoleFocus.requestFocus();

@@ -1,0 +1,173 @@
+/// The settings the helper kept in `settings.json` before the settings file
+/// (task 559): what each is, for a session that looks for one by its words.
+extension SettingCatalog {
+    static let sleep: [SettingSpec] = [
+        SettingSpec(
+            key: "sleep.prevent",
+            what: "When Saqlume keeps this computer from going to sleep: agents_only while an agent works, always, "
+                + "or off to let it sleep. It never wakes a sleeping computer.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in .choice(SleepMode.allCases.map(\.rawValue)) },
+            byDefault: { _ in .text(SleepMode.agentsOnly.rawValue) }),
+        SettingSpec(
+            key: "sleep.with_lid_closed",
+            what: "Whether the computer stays awake with its lid shut too, while sleep.prevent holds it awake. It "
+                + "warms up in a bag and drains the battery, so Saqlume lets go when it is hot, when the charge is "
+                + "low, or when sleep.lid_limit runs out.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in .flag }, byDefault: { _ in .flag(false) },
+            idle: { values, around in around.noLid ?? values.sleepAllowed }),
+        SettingSpec(
+            key: "sleep.lid_limit",
+            what: "How long the computer is held awake with its lid shut before it may sleep, with "
+                + "sleep.with_lid_closed on. 0 is no limit.",
+            unit: "minutes", applies: .atOnce,
+            kind: { _ in .integer(0...10_080) },
+            byDefault: { _ in .integer(Int(Settings.defaultLidHoldTimeLimitSeconds) / 60) },
+            idle: { values, around in
+                around.noLid ?? values.sleepAllowed
+                    ?? (values.value(of: "sleep.with_lid_closed") == .flag(false)
+                        ? "sleep.with_lid_closed is off" : nil)
+            }),
+    ]
+
+    static let general: [SettingSpec] = [
+        SettingSpec(
+            key: "runs.when_owner_returns",
+            what: "What a routine's run meant for the owner's absence does once they are back at the computer: go_on "
+                + "at full speed, lower runs slower and gives way to them, pause stops until they leave, ask shows a "
+                + "notification with buttons.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in .choice(AwayReturn.allCases.map(\.rawValue)) },
+            byDefault: { _ in .text(AwayReturn.lower.rawValue) }),
+        SettingSpec(
+            key: "telegram.on",
+            what: "Whether Saqlume sends its alerts to the owner's Telegram and answers its bot there. It needs a bot "
+                + "token and a linked chat, which only the owner gives, in Saqlume's Settings, Telegram.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in .flag }, byDefault: { _ in .flag(false) },
+            idle: { values, around in
+                values.value(of: "telegram.on") == .flag(true) && !around.chatLinked
+                    ? "no chat is linked yet: the owner links one in Saqlume's Settings, Telegram" : nil
+            }),
+        SettingSpec(
+            key: "telegram.repeat_every",
+            what: "How often Telegram repeats an alert while its trouble lasts. 0 never repeats it; a new alert and "
+                + "the end of one are always sent.",
+            unit: "minutes", applies: .atOnce,
+            kind: { _ in .integer(0...1_440) },
+            byDefault: { _ in .integer(Int(Settings.defaultTelegramUpdateSeconds) / 60) },
+            idle: { values, _ in
+                values.value(of: "telegram.on") == .flag(false) ? "telegram.on is off" : nil
+            }),
+        SettingSpec(
+            key: "updates.check",
+            what: "Whether Saqlume asks GitHub for a newer release of itself. It installs nothing on its own.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in .flag }, byDefault: { _ in .flag(false) }),
+        SettingSpec(
+            key: "app.language",
+            what: "The language of Saqlume's window, notifications and Telegram messages; system follows the "
+                + "computer's.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in .choice(AppLanguage.allCases.map(\.rawValue)) },
+            byDefault: { _ in .text(AppLanguage.system.rawValue) }),
+        SettingSpec(
+            key: "app.theme",
+            what: "The theme of Saqlume's window, light or dark; system follows the computer's.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in .choice(AppTheme.allCases.map(\.rawValue)) },
+            byDefault: { _ in .text(AppTheme.system.rawValue) }),
+        SettingSpec(
+            key: "processes.rows",
+            what: "How many programs the Processes block of Saqlume's window lists: those that load the computer "
+                + "most.",
+            unit: "programs", applies: .atOnce,
+            kind: { _ in .integer(1...Settings.maximumCompactProcessRows) },
+            byDefault: { _ in .integer(Settings.defaultCompactProcessRows) }),
+    ]
+
+    /// What limits the agents themselves. The helper keeps these with its
+    /// state: a line of the file, which any session can write, moves none.
+    static let ofTheOwner: [SettingSpec] = [
+        SettingSpec(
+            key: "agents.run_commands",
+            what: "Whether an agent may have Saqlume's window run a command as itself (run_in_app): ask the owner "
+                + "once for each session, allow or deny for all.",
+            unit: nil, applies: .atOnce, lock: .owner(place: "Agent requests"),
+            kind: { _ in .choice(AgentRunPolicy.allCases.map(\.rawValue)) },
+            byDefault: { _ in .text(AgentRunPolicy.ask.rawValue) }),
+        SettingSpec(
+            key: "agents.take_pictures",
+            what: "Whether an agent may take pictures of Saqlume's window and the screen (capture_screen): ask the "
+                + "owner once for each session, allow or deny for all.",
+            unit: nil, applies: .atOnce, lock: .owner(place: "Agent requests"),
+            kind: { _ in .choice(AgentRunPolicy.allCases.map(\.rawValue)) },
+            byDefault: { _ in .text(AgentRunPolicy.ask.rawValue) }),
+        SettingSpec(
+            key: "agents.watch",
+            what: "Whether Saqlume watches the agents and the computer at all. Off, it knows no session, and nothing "
+                + "that needs one works.",
+            unit: nil, applies: .atOnce, lock: .owner(place: "Monitoring"),
+            kind: { _ in .flag }, byDefault: { _ in .flag(true) }),
+    ]
+
+    /// A setting for each rule of the incidents.
+    static let incidents: [SettingSpec] = DefaultRules.all.filter(\.isEnabled).map { rule in
+        let grades = rule.sensitivities.map(\.rawValue)
+        let alike = rule.gradesAlike
+        return SettingSpec(
+            key: incidentKey(rule.id),
+            what: "How readily Saqlume raises an alert: " + (ruleWords[rule.id] ?? "") + (alike
+                ? " low, medium and high act alike; off turns it off."
+                : " off never does, and each grade up speaks sooner."),
+            unit: nil, applies: .atOnce,
+            kind: { _ in .choice(grades) },
+            byDefault: { _ in .text(RuleSensitivity.medium.rawValue) },
+            alike: alike ? RuleSensitivity.allCases.filter { $0 != .off }.map { .text($0.rawValue) } : [],
+            idle: { _, around in
+                switch rule.id {
+                case DefaultRules.lidHoldEnding.id, DefaultRules.lidHoldBroken.id: around.noLid
+                case DefaultRules.lidHoldAtRisk.id:
+                    around.noLid ?? (around.linux ? "it never happens on Linux" : nil)
+                case DefaultRules.lowPowerMode.id: around.linux ? "it never happens on Linux" : nil
+                default: nil
+                }
+            })
+    }
+
+    static func incidentKey(_ rule: String) -> String { "incidents.\(rule)" }
+
+    /// What each rule notices, after «an alert:».
+    static let ruleWords: [String: String] = [
+        "host_cpu_sustained": "the whole computer's processor stays busy for minutes, not a spike.",
+        "memory_pressure": "the system says it is short of memory.",
+        "swap_growth": "swap grows fast while memory is already short.",
+        "thermal_pressure": "the computer is hot and slows itself down.",
+        "process_burst": "new processes keep appearing without a stop.",
+        "identical_descendants": "one agent runs a crowd of copies of the same program.",
+        "suspected_agent_loop": "an agent burns processor and reports no progress, as in a loop.",
+        "forgotten_descendant": "a process an agent started goes on with nobody waiting for it.",
+        "stuck_process": "a process holds a share of a processor without a break.",
+        "low_disk_space": "the disk is filling up.",
+        "pty_pool_low": "the computer is running out of pseudo-terminals, and no new terminal would open.",
+        "lid_hold_ending": "the hold on a shut lid is about to end, by charge, heat or time, or has ended.",
+        "network_gone": "no address could be looked up while agents worked; said once the network is back.",
+        "lid_hold_broken": "the computer slept while its shut lid was held.",
+        "lid_hold_at_risk": "the charger went in with the lid shut, and the Mac will sleep in about a minute.",
+        "helper_stalled": "Saqlume's own helper stopped answering for a while.",
+        "battery_low": "the charge is low while the computer runs on its battery.",
+        "low_power_mode": "macOS went into Low Power Mode, which slows every agent.",
+        "limit_low": "a login's limit of Claude or Codex is nearly used up, is used up or has reset.",
+    ]
+}
+
+private extension SettingValues {
+    var sleepAllowed: String? {
+        value(of: "sleep.prevent") == .text(SleepMode.off.rawValue) ? "sleep.prevent is off" : nil
+    }
+}
+
+private extension SettingSurroundings {
+    var noLid: String? { hasLid ? nil : "this computer has no lid" }
+}

@@ -12,6 +12,7 @@ import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/dashboard/project/project_page.dart';
 import 'package:saqlume/dashboard/project/project_short_name.dart';
 import 'package:saqlume/dashboard/project/project_tracker_cards.dart';
+import 'package:saqlume/dashboard/project/project_types_card.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/compact_block.dart' show flaggedColour;
 import 'package:saqlume/todo/todo_book.dart';
@@ -74,6 +75,7 @@ void main() {
     String? name,
     List<String>? fields = const [],
     List<Map<String, Object?>>? types,
+    String? defaultType,
     bool workflow = true,
   }) => {
     'project': project,
@@ -86,6 +88,7 @@ void main() {
         'problems': <Object?>[],
         'cycles': {'task': <Object?>[], 'epic': <Object?>[]},
         'types': ?types,
+        'default_type': ?defaultType,
         if (fields != null) 'short_name': name,
         'session_fields': ?fields,
       },
@@ -433,6 +436,282 @@ void main() {
       expect(pressable(tester, _create), isFalse);
       expect(find.byType(TrackerWorkflowPanel), findsNothing);
       expect(find.text('The task tracker needs the helper'), findsOneWidget);
+    });
+  });
+
+  group('the types of task (task 534)', () {
+    Finder key(String key) => find.byKey(Key('project-page-$key'));
+    final post = '/tmp/types/post.md';
+    List<Map<String, Object?>> types({bool bug = true}) => [
+      trackerTypeJson('feature', name: 'Feature', listed: true),
+      trackerTypeJson('post', name: 'Post', listed: true, file: post),
+      trackerTypeJson(
+        'bug',
+        name: 'Bug',
+        origin: 'standard',
+        listed: bug,
+        offered: bug,
+      ),
+    ];
+
+    /// The `tracker_workflow` requests about types, past the page's own
+    /// reading of the files.
+    List<Map<String, Object?>> asked(FakeHelper helper) => [
+      for (final request in helper.requests)
+        if (request.type == 'tracker_workflow' &&
+            request.payload['action'] != 'status')
+          request.payload,
+    ];
+
+    cardTest('each stands with its file and its bin, the first given to a '
+        'new task', (tester) async {
+      final (_, _, opener, _) = await pumpCards(
+        tester,
+        answer: list(types: types(bug: false), defaultType: 'feature'),
+      );
+      expect(find.text('Task types'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: key('type-feature'),
+          matching: find.text('default type'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('default type'), findsOneWidget);
+      expect(key('type-drop-feature'), findsOneWidget);
+      expect(key('type-file-feature'), findsNothing);
+      expect(key('type-return-feature'), findsNothing);
+      // Out of the choice: under the heading, with the way back alone.
+      expect(key('type-drop-bug'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('Bug')).dy,
+        greaterThan(tester.getTopLeft(find.text('Not offered')).dy),
+      );
+      await tester.tap(key('type-file-post'));
+      await turns(tester);
+      expect(opener.asked, [Uri.file(post)]);
+    });
+
+    cardTest('a press on one opens its sign and colour', (tester) async {
+      await pumpCards(tester, answer: list(types: types()));
+      expect(find.text('Not offered'), findsNothing);
+      await tester.tap(find.text('Post'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign and colour: Post'), findsOneWidget);
+    });
+
+    cardTest('one taken away is returned, and a refusal is said', (
+      tester,
+    ) async {
+      final (helper, _, _, _) = await pumpCards(
+        tester,
+        answer: list(types: types(bug: false)),
+      );
+      helper.hold('tracker_workflow');
+      await tester.tap(key('type-return-bug'));
+      await tester.pump();
+      expect(pressable(tester, key('type-return-bug')), isFalse);
+      helper.letGo('tracker_workflow');
+      await turns(tester);
+      expect(asked(helper).last, {
+        'project': project,
+        'action': 'offer_type',
+        'key': 'bug',
+      });
+      expect(pressable(tester, key('type-return-bug')), isTrue);
+
+      helper.refuse(
+        'tracker_workflow',
+        code: 'tracker_workflow_changed',
+        message: 'changed',
+      );
+      await tester.tap(key('type-return-bug'));
+      await turns(tester);
+      final said = find.descendant(
+        of: find.byType(ProjectTypesCard),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is ProjectPageLine && widget.failed,
+        ),
+      );
+      expect(said, findsOneWidget);
+    });
+
+    cardTest('one that works is made the default by its star', (tester) async {
+      final broken = trackerTypeJson(
+        'debt',
+        name: 'Debt',
+        listed: true,
+        offered: false,
+        problem: 'types/debt.md, line 3: no stages',
+        stages: null,
+      );
+      final (helper, _, _, _) = await pumpCards(
+        tester,
+        answer: list(
+          types: [...types(bug: false), broken],
+          defaultType: 'feature',
+        ),
+      );
+      // Not on the default, one that does not work, or one out of the choice.
+      for (final type in ['feature', 'debt', 'bug']) {
+        expect(key('type-default-$type'), findsNothing, reason: type);
+      }
+      IconButton star() => tester.widget<IconButton>(key('type-default-post'));
+      expect(star().tooltip, 'Make default');
+      helper.hold('tracker_workflow');
+      await tester.tap(key('type-default-post'));
+      await tester.pump();
+      expect(star().onPressed, isNull);
+      helper.letGo('tracker_workflow');
+      await turns(tester);
+      expect(asked(helper).last, {
+        'project': project,
+        'action': 'default_type',
+        'key': 'post',
+      });
+      expect(star().onPressed, isNotNull);
+    });
+
+    cardTest('the bin asks what uses the type and takes it away', (
+      tester,
+    ) async {
+      final (helper, _, _, _) = await pumpCards(
+        tester,
+        answer: list(types: types()),
+      );
+      helper.reply('tracker_workflow', {
+        'key': 'bug',
+        'live': 0,
+        'closed': 0,
+        'erases': false,
+        'next_default': null,
+        'targets': <Object?>[],
+      });
+      await tester.tap(key('type-drop-bug'));
+      await turns(tester);
+      expect(asked(helper).last, {
+        'project': project,
+        'action': 'type_use',
+        'key': 'bug',
+      });
+      await tester.tap(find.byKey(const ValueKey('tracker-type-drop')));
+      await turns(tester);
+      expect(asked(helper).last, {
+        'project': project,
+        'action': 'drop_type',
+        'key': 'bug',
+        'to': null,
+        'erase': false,
+      });
+      expect(find.text('Delete the type “Bug”?'), findsNothing);
+    });
+
+    cardTest('the last one that works keeps its bin off, a broken one not', (
+      tester,
+    ) async {
+      await pumpCards(
+        tester,
+        answer: list(
+          types: [
+            trackerTypeJson('feature', name: 'Feature', listed: true),
+            trackerTypeJson(
+              'post',
+              name: 'Post',
+              listed: true,
+              offered: false,
+              file: post,
+              problem: 'types/post.md, line 3: no stages',
+              stages: null,
+            ),
+          ],
+        ),
+      );
+      IconButton bin(String type) =>
+          tester.widget<IconButton>(key('type-drop-$type'));
+      expect(bin('feature').onPressed, isNull);
+      expect(bin('feature').tooltip, contains('last type stays'));
+      expect(bin('post').onPressed, isNotNull);
+      expect(find.text('types/post.md, line 3: no stages'), findsOneWidget);
+      // Broken, it is mended in its file: no sign to choose.
+      await tester.tap(find.text('Post'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign and colour: Post'), findsNothing);
+    });
+
+    cardTest('of a helper of before have no bin, no file and no way back', (
+      tester,
+    ) async {
+      await pumpCards(
+        tester,
+        answer: list(
+          types: [
+            trackerTypeJson('feature', name: 'Feature'),
+            trackerTypeJson('bug', name: 'Bug', offered: false),
+          ],
+        ),
+      );
+      expect(find.byTooltip('Delete the type'), findsNothing);
+      expect(find.byTooltip('Make default'), findsNothing);
+      expect(find.text('Return'), findsNothing);
+      expect(find.text('Open type file'), findsNothing);
+      expect(find.text('Bug'), findsOneWidget);
+    });
+
+    cardTest('are read only where the tracker cannot work', (tester) async {
+      final (_, _, opener, _) = await pumpCards(
+        tester,
+        answer: list(git: 'in_project_git', types: types(bug: false)),
+      );
+      expect(pressable(tester, key('new-type')), isFalse);
+      expect(pressable(tester, key('type-return-bug')), isFalse);
+      expect(
+        tester.widget<IconButton>(key('type-drop-post')).onPressed,
+        isNull,
+      );
+      // A file opens without the helper.
+      await tester.tap(key('type-file-post'));
+      await turns(tester);
+      expect(opener.asked, [Uri.file(post)]);
+    });
+
+    cardTest('of a project with none has the first one made, and its file '
+        'opens', (tester) async {
+      final (helper, _, opener, _) = await pumpCards(
+        tester,
+        answer: list(types: []),
+      );
+      helper.reply('tracker_workflow', {
+        'origin': 'project',
+        'files': <Object?>[],
+        'path': post,
+      });
+      await tester.tap(key('new-type'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('tracker-type-name')),
+        'Пост',
+      );
+      await tester.pump();
+      final said = find.byKey(const ValueKey('tracker-type-key'));
+      expect(tester.widget<Text>(said).data, contains('post'));
+      final sign = find.byKey(const ValueKey('tracker-type-sign-comment'));
+      await tester.ensureVisible(sign);
+      await tester.pumpAndSettle();
+      await tester.tap(sign);
+      final save = find.byKey(const ValueKey('tracker-type-save'));
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await turns(tester);
+      expect(asked(helper).last, {
+        'project': project,
+        'action': 'new_type',
+        'name': 'Пост',
+        'sign': 'comment',
+        'colour': 'grey',
+      });
+      expect(opener.asked, [Uri.file(post)]);
+      expect(find.byKey(const ValueKey('tracker-type-name')), findsNothing);
     });
   });
 

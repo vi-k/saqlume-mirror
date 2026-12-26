@@ -87,72 +87,6 @@ WindowLayout layout({
 );
 
 void main() {
-  /// The panels' folds of the World's page and of everywhere else, the
-  /// owner's word of 2026-11-02, are the tab memory of the World's place
-  /// now: see `docs/records/2026-11-06-right-panel-tabs-design.md`.
-  group('the World\'s page is a place of its own', () {
-    test('its panel opens on the World\'s tab, and the others\' on '
-        'Health', () {
-      final first = WindowLayout.initial;
-      expect(first.memoryAt(world: true), (
-        tab: PanelTab.health,
-        folded: false,
-      ));
-      final page = first.atPlace(worldPlace);
-      expect(page.memoryAt(world: true), (tab: PanelTab.world, folded: false));
-      expect(page.rightShut, isFalse);
-      expect(page.fittedWidths(3000), (left: 300.0, right: 300.0));
-    });
-
-    test('a new world opens its tab, and narrows the centre only by a '
-        'panel that was folded, the window widened where it must be', () {
-      // The owner's world of 2026-11-04 was made for a page 1.29 wide its
-      // panel then took 304 points of.
-      final open = WindowLayout.initial.atPlace(worldPlace);
-      expect(open.newWorldNarrows(1600), 0);
-      final page = open.foldedRight();
-      expect(
-        page.newWorldNarrows(1600),
-        WindowLayout.defaultRightWidth + WindowLayout.dividerWidth,
-      );
-      expect(
-        page.centreWidth(1600) - page.newWorldNarrows(1600),
-        page.shownTab(PanelTab.world).centreWidth(1600),
-      );
-      // A window at its least with the panel folded grows to its least
-      // with the panel open, and the centre stays at its least.
-      final least = page.minimumWindowWidth();
-      expect(page.centreWidth(least), WindowLayout.centreMinimum);
-      expect(page.newWorldNarrows(least), 0);
-    });
-
-    test('a fold on the page stays on it, and one off it stays off', () {
-      final page = WindowLayout.initial.atPlace(worldPlace).foldedRight();
-      expect(page.rightShut, isTrue);
-      final away = page.atPlace(noProjectPlace);
-      expect(away.rightShut, isFalse);
-      final elsewhere = away.foldedRight();
-      final back = elsewhere.atPlace(worldPlace).foldedRight(folded: false);
-      expect(back.rightShut, isFalse);
-      expect(back.memoryAt(world: true).tab, PanelTab.world);
-      expect(back.atPlace(noProjectPlace).rightShut, isTrue);
-    });
-
-    test('both places\' folds survive a restart, and the place is not '
-        'written', () {
-      final chosen = WindowLayout.initial
-          .foldedRight()
-          .atPlace(worldPlace)
-          .toggledTab(PanelTab.health, world: true);
-      final restored = WindowLayout.decode(chosen.encode())!;
-      expect(restored.place, noProjectPlace);
-      expect(restored.tabMemory, {
-        noProjectPlace: (tab: PanelTab.health, folded: true),
-        worldPlace: (tab: PanelTab.health, folded: false),
-      });
-    });
-  });
-
   group('the first layout', () {
     test('puts every block in its home tab, the incidents first, and none '
         'under the agents', () {
@@ -423,20 +357,17 @@ void main() {
       for (final before in [
         WindowLayout.initial.atPlace('/p').shownTab(PanelTab.todo),
         WindowLayout.initial.atPlace('/p').foldedRight(),
-        WindowLayout.initial.atPlace(worldPlace),
+        WindowLayout.initial.atPlace('/q'),
       ]) {
-        final was = before.memoryAt(world: true);
+        final was = before.memoryHere;
         final now = over(before, path);
-        expect(now.memoryAt(world: true), listed);
+        expect(now.memoryHere, listed);
         expect(now.showsChangesList, isTrue);
         final pressed = now
-            .toggledTab(PanelTab.source, world: true)
-            .toggledTab(PanelTab.source, world: true);
-        expect(pressed.memoryAt(world: true), (
-          tab: PanelTab.source,
-          folded: true,
-        ));
-        expect(pressed.atChanges(null).memoryAt(world: true), was);
+            .toggledTab(PanelTab.source)
+            .toggledTab(PanelTab.source);
+        expect(pressed.memoryHere, (tab: PanelTab.source, folded: true));
+        expect(pressed.atChanges(null).memoryHere, was);
         expect(pressed.tabMemory, before.tabMemory);
       }
     });
@@ -446,24 +377,21 @@ void main() {
       final first = over(
         WindowLayout.initial,
         path,
-      ).toggledTab(PanelTab.changes, world: false);
-      expect(first.memoryAt(world: false), folded);
+      ).toggledTab(PanelTab.changes);
+      expect(first.memoryHere, folded);
       final second = over(first, other);
-      expect(second.memoryAt(world: false), listed);
+      expect(second.memoryHere, listed);
       final back = second.withFileShown(row, path).atChanges((
         row: row,
         path: path,
       ));
-      expect(back.memoryAt(world: false), folded);
-      expect(over(back, path).memoryAt(world: false), listed);
+      expect(back.memoryHere, folded);
+      expect(over(back, path).memoryHere, listed);
     });
 
     test('what they kept survives a restart, goes with the tab and follows '
         'its new name', () {
-      final kept = over(
-        WindowLayout.initial,
-        path,
-      ).toggledTab(PanelTab.todo, world: false);
+      final kept = over(WindowLayout.initial, path).toggledTab(PanelTab.todo);
       final read = WindowLayout.decode(kept.encode())!;
       expect(read.changesAt, isNull, reason: 'the window says it');
       expect(read.fileTabs[row]!.panels, {
@@ -503,20 +431,8 @@ void main() {
 
     test('elsewhere their tab does not open', () {
       final layout = WindowLayout.initial.atPlace('/p');
-      expect(
-        identical(layout.toggledTab(PanelTab.changes, world: true), layout),
-        isTrue,
-      );
+      expect(identical(layout.toggledTab(PanelTab.changes), layout), isTrue);
       expect(identical(layout.shownTab(PanelTab.changes), layout), isTrue);
-    });
-
-    test('the World gone while they show it leaves their list', () {
-      final layout = over(
-        WindowLayout.initial,
-        path,
-      ).toggledTab(PanelTab.world, world: true);
-      expect(layout.memoryAt(world: true).tab, PanelTab.world);
-      expect(layout.memoryAt(world: false), listed);
     });
 
     test('the list has a width of its own, 200 to 1200, and leaves the '
@@ -534,7 +450,7 @@ void main() {
       expect(wide.fittedWidths(2400), (left: 300.0, right: 700.0));
       expect(wide.atChanges(null).fittedWidths(2400).right, 300);
       // Over the changes with another tab open the panel is the usual one.
-      final todo = wide.toggledTab(PanelTab.todo, world: false);
+      final todo = wide.toggledTab(PanelTab.todo);
       expect(todo.fittedWidths(2400).right, 300);
       expect(
         todo.resized(WindowSide.right, 400, windowWidth: 2400).changesWidth,
@@ -556,7 +472,7 @@ void main() {
       expect(layout.consoleWidth(1600), width);
       layout = layout.resized(WindowSide.right, 700, windowWidth: 1600);
       expect(layout.consoleWidth(1600), width);
-      layout = layout.toggledTab(PanelTab.changes, world: false);
+      layout = layout.toggledTab(PanelTab.changes);
       expect(layout.consoleWidth(1600), width);
       final shut = over(before.foldedRight(), path);
       expect(shut.consoleWidth(1600), width + 300 + WindowLayout.dividerWidth);
@@ -662,7 +578,7 @@ void main() {
       for (final written in [
         read,
         WindowLayout.initial,
-        read.carriedToTab(charts, PanelTab.todo).atPlace(worldPlace),
+        read.carriedToTab(charts, PanelTab.todo).atPlace('/q'),
       ]) {
         final json = written.toJson();
         for (final old in [
@@ -3226,7 +3142,7 @@ void main() {
         trackerDeferred,
         trackerArchive,
       ]);
-      expect(read.blocksOf(PanelTab.world), isEmpty);
+      expect(read.blocksOf(PanelTab.changes), isEmpty);
     });
 
     /// Over the Git block, whose commits have no end: a block under them
@@ -3798,7 +3714,7 @@ void main() {
         chartRows: WindowLayout.initial.chartRows,
         left: [git, agents, git],
         tabs: {
-          PanelTab.world: [charts],
+          PanelTab.changes: [charts],
           PanelTab.todo: [todo, todo, git, alerts],
           PanelTab.health: [devices],
         },
@@ -3840,14 +3756,14 @@ void main() {
           .carriedToTab(todo, PanelTab.health, beside: charts, before: true)
           .carriedToTab(git, PanelTab.source, beside: worktrees, before: true)
           .atPlace('/p')
-          .toggledTab(PanelTab.source, world: true)
-          .toggledTab(PanelTab.source, world: true)
-          .atPlace(worldPlace)
-          .toggledTab(PanelTab.health, world: true)
-          .toggledTab(PanelTab.world, world: true);
+          .toggledTab(PanelTab.source)
+          .toggledTab(PanelTab.source)
+          .atPlace('/q')
+          .toggledTab(PanelTab.health)
+          .toggledTab(PanelTab.todo);
       expect(chosen.tabMemory, {
         '/p': (tab: PanelTab.source, folded: true),
-        'world': (tab: PanelTab.world, folded: false),
+        '/q': (tab: PanelTab.todo, folded: false),
       });
       final read = WindowLayout.decode(chosen.encode())!;
       expect(read.tabs, chosen.tabs);
@@ -3869,7 +3785,7 @@ void main() {
       expect(read.tabMemory, chosen.tabMemory);
       // The place is the window's to say: never written.
       expect(read.place, noProjectPlace);
-      expect(read.atPlace(worldPlace).encode(), chosen.encode());
+      expect(read.atPlace('/q').encode(), chosen.encode());
       expect(chosen.encode(), isNot(contains('"place"')));
     });
 
@@ -3877,7 +3793,7 @@ void main() {
       final chosen = WindowLayout.initial
           .carriedToTab(devices, PanelTab.todo)
           .atPlace('/p')
-          .toggledTab(PanelTab.todo, world: false);
+          .toggledTab(PanelTab.todo);
       for (final next in [
         chosen.showing(DashboardSection.alerts),
         chosen.withTerminals(const []),
@@ -3895,10 +3811,7 @@ void main() {
         'project', () {
       final folded = WindowLayout.fromJson({'right_folded': true})!;
       expect(folded.tabMemory, {'': (tab: PanelTab.health, folded: true)});
-      expect(folded.memoryAt(world: false), (
-        tab: PanelTab.health,
-        folded: true,
-      ));
+      expect(folded.memoryHere, (tab: PanelTab.health, folded: true));
       expect(WindowLayout.fromJson({'right_folded': false})!.tabMemory, {});
       // Once the memory is written, the old fold says nothing more.
       final read = WindowLayout.fromJson({
@@ -3923,65 +3836,64 @@ void main() {
       });
     });
 
-    test('a place never seen opens Health, the World page opens World', () {
+    /// The World left for an app of its own (task 557): what a build with it
+    /// wrote is read without it, and nothing beside it is lost.
+    test('a layout left on the World\'s page and tab opens Overview and '
+        'Health', () {
+      final written = WindowLayout.initial
+          .carriedToTab(devices, PanelTab.todo)
+          .atPlace('/a')
+          .toggledTab(PanelTab.source)
+          .toJson();
+      final read = WindowLayout.decode(
+        jsonEncode({
+          ...written,
+          'centre': 'world',
+          'tabs': [
+            ...written['tabs']! as List,
+            {'id': 'world', 'blocks': <String>[]},
+          ],
+          'tab_memory': {
+            ...written['tab_memory']! as Map,
+            'world': {'tab': 'world', 'folded': false},
+            '/b': {'tab': 'world', 'folded': false},
+          },
+        }),
+      )!;
+      expect(read.centre, DashboardSection.overview);
+      expect(read.tabMemory, {'/a': (tab: PanelTab.source, folded: false)});
+      expect(read.atPlace('/b').memoryHere.tab, PanelTab.health);
+      expect(read.blocksOf(PanelTab.todo), contains(devices));
+      expect(jsonDecode(read.encode()), written);
+    });
+
+    test('a place never seen opens Health', () {
       final layout = WindowLayout.initial;
       expect(layout.place, noProjectPlace);
-      expect(layout.memoryAt(world: false), (
+      expect(layout.memoryHere, (tab: PanelTab.health, folded: false));
+      expect(layout.atPlace('/never').memoryHere, (
         tab: PanelTab.health,
-        folded: false,
-      ));
-      expect(layout.atPlace('/never').memoryAt(world: true), (
-        tab: PanelTab.health,
-        folded: false,
-      ));
-      expect(layout.atPlace(worldPlace).memoryAt(world: true), (
-        tab: PanelTab.world,
         folded: false,
       ));
       expect(identical(layout.atPlace(noProjectPlace), layout), isTrue);
     });
 
-    test('a remembered World without a world reads as Health', () {
-      final remembered = WindowLayout.initial
-          .atPlace('/p')
-          .toggledTab(PanelTab.world, world: true)
-          .toggledTab(PanelTab.world, world: true);
-      expect(remembered.memoryAt(world: true), (
-        tab: PanelTab.world,
-        folded: true,
-      ));
-      expect(remembered.memoryAt(world: false), (
-        tab: PanelTab.health,
-        folded: true,
-      ));
-      expect(remembered.atPlace(worldPlace).memoryAt(world: false), (
-        tab: PanelTab.health,
-        folded: false,
-      ));
-    });
-
     test('the tab shown pressed again folds the panel, another opens it', () {
       final first = WindowLayout.initial.atPlace('/p');
-      final folded = first.toggledTab(PanelTab.health, world: false);
-      expect(folded.memoryAt(world: false), (
+      final folded = first.toggledTab(PanelTab.health);
+      expect(folded.memoryHere, (tab: PanelTab.health, folded: true));
+      expect(folded.toggledTab(PanelTab.health).memoryHere, (
         tab: PanelTab.health,
-        folded: true,
-      ));
-      expect(
-        folded.toggledTab(PanelTab.health, world: false).memoryAt(world: false),
-        (tab: PanelTab.health, folded: false),
-      );
-      final other = folded.toggledTab(PanelTab.source, world: false);
-      expect(other.memoryAt(world: false), (
-        tab: PanelTab.source,
         folded: false,
       ));
+      final other = folded.toggledTab(PanelTab.source);
+      expect(other.memoryHere, (tab: PanelTab.source, folded: false));
       // Each place keeps its own.
-      expect(other.atPlace('/q').memoryAt(world: false), (
+      expect(other.atPlace('/q').memoryHere, (
         tab: PanelTab.health,
         folded: false,
       ));
-      expect(other.atPlace('/q').atPlace('/p').memoryAt(world: false), (
+      expect(other.atPlace('/q').atPlace('/p').memoryHere, (
         tab: PanelTab.source,
         folded: false,
       ));
@@ -3990,15 +3902,12 @@ void main() {
     });
 
     test('a tab shown opens it and never folds the panel', () {
-      final folded = WindowLayout.initial.toggledTab(
-        PanelTab.health,
-        world: false,
-      );
-      expect(folded.shownTab(PanelTab.health).memoryAt(world: false), (
+      final folded = WindowLayout.initial.toggledTab(PanelTab.health);
+      expect(folded.shownTab(PanelTab.health).memoryHere, (
         tab: PanelTab.health,
         folded: false,
       ));
-      expect(folded.shownTab(PanelTab.todo).memoryAt(world: false), (
+      expect(folded.shownTab(PanelTab.todo).memoryHere, (
         tab: PanelTab.todo,
         folded: false,
       ));
@@ -4082,13 +3991,13 @@ void main() {
       ]);
     });
 
-    test('the World takes no blocks', () {
+    test('the changes take no blocks', () {
       final layout = WindowLayout.initial;
-      expect(PanelTab.world.holdsBlocks, isFalse);
-      expect(layout.tabs.containsKey(PanelTab.world), isFalse);
-      expect(layout.blocksOf(PanelTab.world), isEmpty);
+      expect(PanelTab.changes.holdsBlocks, isFalse);
+      expect(layout.tabs.containsKey(PanelTab.changes), isFalse);
+      expect(layout.blocksOf(PanelTab.changes), isEmpty);
       expect(
-        identical(layout.carriedToTab(charts, PanelTab.world), layout),
+        identical(layout.carriedToTab(charts, PanelTab.changes), layout),
         isTrue,
       );
     });
@@ -4118,7 +4027,6 @@ void main() {
         PanelTab.source,
         PanelTab.todo,
         PanelTab.routines,
-        PanelTab.world,
         PanelTab.changes,
       ]);
       expect(PanelTab.homeOf(charts), PanelTab.health);

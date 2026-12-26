@@ -328,6 +328,7 @@ void main() {
       String text, {
       required List<String> images,
       required void Function() onDropped,
+      void Function()? onTakenBack,
     }) {
       sent.add(text);
       sentImages.add(images);
@@ -516,6 +517,7 @@ void main() {
               String text, {
               required List<String> images,
               required void Function() onDropped,
+              void Function()? onTakenBack,
             }) => false;
             TakePrompt bindRefuse() => refuse;
             final TakePrompt Function() take = refusing ? bindRefuse : bound;
@@ -586,6 +588,52 @@ void main() {
         expect(written(tester), 'первый\nвторой\nтретий');
         await tester.pump(const Duration(seconds: 10));
         expect(sent, isEmpty);
+      });
+
+      // Task 572: the console keeps what was sent to a session coming up.
+      testWidgets('one Esc takes back what the console keeps too, before '
+          'what is held still, and says nothing of a refusal', (tester) async {
+        final kept = <void Function()>[];
+        bool keep(
+          String text, {
+          required List<String> images,
+          required void Function() onDropped,
+          void Function()? onTakenBack,
+        }) {
+          kept.add(onTakenBack!);
+          return true;
+        }
+
+        TakePrompt bindKeep() => keep;
+        final TakePrompt Function() take = bindKeep;
+        chosenWays.offerPrompt(
+          session.id,
+          take,
+          takeBack: () {
+            final back = [...kept.reversed];
+            kept.clear();
+            for (final each in back) {
+              each();
+            }
+            return back.isNotEmpty;
+          },
+        );
+        await show(tester, place: over, consoleKeys: keys);
+        await tester.pump();
+        for (final text in ['первый', 'второй']) {
+          await tester.enterText(field, text);
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pump(heldSendDelay);
+        }
+        expect(kept, hasLength(2));
+        await tester.enterText(field, 'третий');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(written(tester), 'первый\nвторой\nтретий');
+        expect(refused, findsNothing);
+        expect(kept, isEmpty);
       });
 
       testWidgets('each goes at its own time with no label over the field', (
@@ -669,6 +717,7 @@ void main() {
           String text, {
           required List<String> images,
           required void Function() onDropped,
+          void Function()? onTakenBack,
         }) => take;
         TakePrompt bindRefuse() => refuse;
         final refusing = bindRefuse;

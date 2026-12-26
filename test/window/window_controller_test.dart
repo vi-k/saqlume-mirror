@@ -27,7 +27,7 @@ void main() {
     void hear() => told++;
     files.addListener(hear);
 
-    controller.toggleTab(PanelTab.health, world: false);
+    controller.toggleTab(PanelTab.health);
     controller.resize(WindowSide.right, 420, windowWidth: 3000);
     controller.setTodoDoneOpen(!controller.layout.todoDoneOpen);
     expect(told, 0, reason: 'nothing of the files changed');
@@ -82,7 +82,7 @@ void main() {
     );
     window.carryBlockToLeft(CompactBlockKind.processes);
     window.carryBlockToTab(CompactBlockKind.charts, PanelTab.todo);
-    window.toggleTab(PanelTab.health, world: false);
+    window.toggleTab(PanelTab.health);
     window.showCentre(DashboardSection.settings);
     await pumpEventQueue();
 
@@ -217,7 +217,7 @@ void main() {
   test('a block sent into a tab of a folded panel unfolds it', () async {
     final memory = ListMemory();
     final window = WindowController(memory: memory);
-    window.toggleTab(PanelTab.health, world: false);
+    window.toggleTab(PanelTab.health);
 
     window.carryBlockToLeft(CompactBlockKind.devices);
     window.sendBlockToTab(CompactBlockKind.devices, PanelTab.health);
@@ -356,40 +356,31 @@ void main() {
     addTearDown(window.dispose);
 
     window.showPlace('/p');
-    window.toggleTab(PanelTab.source, world: false);
-    window.toggleTab(PanelTab.source, world: false);
+    window.toggleTab(PanelTab.source);
+    window.toggleTab(PanelTab.source);
     await pumpEventQueue();
 
-    expect(window.layout.memoryAt(world: false), (
-      tab: PanelTab.source,
-      folded: true,
-    ));
+    expect(window.layout.memoryHere, (tab: PanelTab.source, folded: true));
     expect(memory.writes, hasLength(2));
     expect(WindowLayout.decode(memory.writes.last)!.tabMemory, {
       '/p': (tab: PanelTab.source, folded: true),
     });
 
     window.showPlace(noProjectPlace);
-    expect(window.layout.memoryAt(world: false), (
-      tab: PanelTab.health,
-      folded: false,
-    ));
+    expect(window.layout.memoryHere, (tab: PanelTab.health, folded: false));
   });
 
   test('a tab opened opens the panel and never folds it', () async {
     final memory = ListMemory();
     final window = WindowController(memory: memory);
     addTearDown(window.dispose);
-    window.toggleTab(PanelTab.health, world: false);
+    window.toggleTab(PanelTab.health);
 
     window.openTab(PanelTab.todo);
     window.openTab(PanelTab.todo);
     await pumpEventQueue();
 
-    expect(window.layout.memoryAt(world: false), (
-      tab: PanelTab.todo,
-      folded: false,
-    ));
+    expect(window.layout.memoryHere, (tab: PanelTab.todo, folded: false));
     expect(memory.writes, hasLength(2), reason: 'the second changed nothing');
   });
 

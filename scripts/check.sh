@@ -239,9 +239,7 @@ native_coverage_report() {
 }
 
 # The Dart side is small enough that lcov needs no tooling: one pass over the file
-# gives the same least-covered-first list the native report prints. The World's
-# tests are off (testing/world, docs/development.md), so lib/world/ would fill
-# the list with what nothing runs.
+# gives the same least-covered-first list the native report prints.
 # The suite and the cases of folder events write a report each
 # (`flutter_events_tests`); a line is covered if either run hit it. Without
 # lcov: `--merge-coverage` merges with `lcov.base.info` through the lcov tool.
@@ -252,8 +250,7 @@ dart_coverage_report() {
   local reports=("${report}")
   [[ -f "${events}" ]] && reports+=("${events}")
   awk -F'[:,]' '
-    /^SF:/ { file = $2; if (file ~ /^lib\/world\//) file = "" }
-    file == "" { next }
+    /^SF:/ { file = $2 }
     /^DA:/ { key = file SUBSEP $2; lines[key] = 1; if ($3 > 0) hit[key] = 1 }
     END {
       for (key in lines) {

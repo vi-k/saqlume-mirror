@@ -20,6 +20,7 @@ import 'package:saqlume/core/mcp/claude_mcp_registration.dart';
 import 'package:saqlume/core/model/adb_facts.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/device_lease.dart';
+import 'package:saqlume/core/model/helper_setting.dart';
 import 'package:saqlume/core/model/hook_state.dart';
 import 'package:saqlume/core/model/host_sample.dart';
 import 'package:saqlume/core/model/ios_facts.dart';
@@ -2099,35 +2100,35 @@ void main() {
     expect(told, 1, reason: 'the notice is drawn when the grace runs out');
   });
 
-  /// The settings on screen are the helper's last word, and a write takes a
-  /// round trip to become that word. Two switches flicked inside one round trip
-  /// used to build both writes from the same stale settings, so the second
-  /// undid the first — and the owner saw a block he had just hidden come back
-  /// on its own.
+  /// Two switches flicked inside one round trip: each travels alone, so the
+  /// second cannot undo the first, nor what somebody else changed meanwhile
+  /// (task 559).
   test(
     'a second switch flicked before the first is answered keeps both',
     () async {
       final controller = await connected();
       helper.publish(snapshotJson());
       await pumpEventQueue();
-      helper.hold('update_settings');
+      helper.hold('change_setting');
 
-      final first = controller.updateSettings(
-        (settings) => settings.copyWith(telegramEnabled: true),
-      );
-      final second = controller.updateSettings(
-        (settings) => settings.copyWith(updateChecksEnabled: true),
-      );
-      helper.letGo('update_settings');
+      final first = controller.changeSetting(HelperSetting.telegram, true);
+      final second = controller.changeSetting(HelperSetting.updateChecks, true);
+      helper.letGo('change_setting');
       await first;
       await second;
 
-      final sent = helper.requests
-          .where((request) => request.type == 'update_settings')
-          .last
-          .payload;
-      expect(sent['telegram_enabled'], isTrue);
-      expect(sent['update_checks_enabled'], isTrue);
+      expect(
+        [
+          for (final request in helper.requests)
+            if (request.type == 'change_setting') request.payload,
+        ],
+        [
+          {'key': 'telegram.on', 'value': true},
+          {'key': 'updates.check', 'value': true},
+        ],
+      );
+      expect(controller.settings.telegramEnabled, isTrue);
+      expect(controller.settings.updateChecksEnabled, isTrue);
     },
   );
 
@@ -2143,11 +2144,9 @@ void main() {
       expect(controller.settings.telegramEnabled, isFalse);
       var told = 0;
       controller.addListener(() => told++);
-      helper.hold('update_settings');
+      helper.hold('change_setting');
 
-      final write = controller.updateSettings(
-        (settings) => settings.copyWith(telegramEnabled: true),
-      );
+      final write = controller.changeSetting(HelperSetting.telegram, true);
 
       // Not answered yet: the screen already shows it.
       expect(controller.settings.telegramEnabled, isTrue);
@@ -2158,7 +2157,7 @@ void main() {
       await pumpEventQueue();
       expect(controller.settings.telegramEnabled, isTrue);
 
-      helper.letGo('update_settings');
+      helper.letGo('change_setting');
       expect(await write, isTrue);
       expect(controller.settings.telegramEnabled, isTrue);
 
@@ -2170,19 +2169,78 @@ void main() {
     },
   );
 
+  test('another setting changed meanwhile shows under a press', () async {
+    final controller = await connected();
+    helper.publish(snapshotJson());
+    await pumpEventQueue();
+    helper.hold('change_setting');
+    unawaited(controller.changeSetting(HelperSetting.telegram, true));
+
+    // A hand in the file, or a session.
+    helper.publish(snapshotJson(settings: settingsJson(theme: 'dark')));
+    await pumpEventQueue();
+
+    expect(controller.settings.theme, AppTheme.dark);
+    expect(controller.settings.telegramEnabled, isTrue);
+    helper.letGo('change_setting');
+  });
+
+  /// Dark and back: the snapshot from before both says what the second press
+  /// asks for, and is not its answer.
+  test('an old snapshot between two presses of one setting', () async {
+    final controller = await connected();
+    helper.publish(snapshotJson());
+    await pumpEventQueue();
+    helper.hold('change_setting');
+    unawaited(controller.changeSetting(HelperSetting.theme, AppTheme.dark));
+    unawaited(controller.changeSetting(HelperSetting.theme, AppTheme.system));
+    helper.publish(snapshotJson());
+    await pumpEventQueue();
+
+    // The helper has written the first and not yet the second.
+    helper.publish(snapshotJson(settings: settingsJson(theme: 'dark')));
+    await pumpEventQueue();
+
+    expect(controller.settings.theme, AppTheme.system);
+    helper.letGo('change_setting');
+  });
+
+  test('a setting not written says why', () async {
+    final controller = await connected();
+    helper.publish(snapshotJson());
+    await pumpEventQueue();
+    for (final (code, said) in [
+      (
+        'setting_not_written',
+        'The setting is as it was: the settings file could not be written.',
+      ),
+      (
+        'setting_file_busy',
+        'The setting is as it was: another program is writing the settings '
+            'file. Try again.',
+      ),
+    ]) {
+      helper.refuse('change_setting', code: code, message: 'LITERAL');
+      expect(
+        await controller.changeSetting(HelperSetting.theme, AppTheme.dark),
+        isFalse,
+      );
+      expect(controller.operationError, said, reason: code);
+      expect(controller.settings.theme, AppTheme.system);
+    }
+  });
+
   test('a switch the helper refuses goes back to its word', () async {
     final controller = await connected();
     helper.publish(snapshotJson());
     await pumpEventQueue();
     helper.refuse(
-      'update_settings',
+      'change_setting',
       code: 'telegram_unavailable',
       message: 'Telegram did not accept the token.',
     );
 
-    final write = controller.updateSettings(
-      (settings) => settings.copyWith(telegramEnabled: true),
-    );
+    final write = controller.changeSetting(HelperSetting.telegram, true);
     expect(controller.settings.telegramEnabled, isTrue);
 
     expect(await write, isFalse);
@@ -2195,14 +2253,12 @@ void main() {
     helper.publish(snapshotJson());
     await pumpEventQueue();
     helper.refuse(
-      'update_settings',
+      'change_setting',
       code: 'telegram_unavailable',
       message: 'Telegram did not accept the token.',
     );
 
-    await controller.updateSettings(
-      (_) => const Settings(sleepMode: SleepMode.always, telegramEnabled: true),
-    );
+    await controller.changeSetting(HelperSetting.telegram, true);
 
     expect(controller.operationError, 'Telegram did not accept the token.');
     expect(controller.snapshot, isNotNull);
@@ -2218,14 +2274,12 @@ void main() {
       helper.publish(snapshotJson());
       await pumpEventQueue();
       helper.refuse(
-        'update_settings',
+        'change_setting',
         code: 'telegram_unavailable',
         message: 'Telegram did not accept the token.',
       );
 
-      await controller.updateSettings(
-        (_) => const Settings(sleepMode: SleepMode.always),
-      );
+      await controller.changeSetting(HelperSetting.sleepMode, SleepMode.always);
       expect(controller.operationError, 'Telegram did not accept the token.');
 
       await controller.refreshHistory();
@@ -2270,9 +2324,7 @@ void main() {
     await helper.breakConnection();
     await pumpEventQueue();
 
-    await controller.updateSettings(
-      (_) => const Settings(sleepMode: SleepMode.always),
-    );
+    await controller.changeSetting(HelperSetting.sleepMode, SleepMode.always);
     expect(controller.operationError, startsWith('Helper не ответил'));
     expect(controller.operationErrorHelperBack, isFalse);
 
@@ -2340,14 +2392,12 @@ void main() {
     helper.publish(snapshotJson(settings: settingsJson(language: 'ru')));
     await pumpEventQueue();
     helper.refuse(
-      'update_settings',
+      'change_setting',
       code: 'request_failed',
       message: 'The helper request could not be completed',
     );
 
-    await controller.updateSettings(
-      (_) => const Settings(sleepMode: SleepMode.always),
-    );
+    await controller.changeSetting(HelperSetting.sleepMode, SleepMode.always);
 
     expect(controller.operationError, 'Helper не смог выполнить запрос.');
   });
@@ -2362,14 +2412,12 @@ void main() {
       helper.publish(snapshotJson(settings: settingsJson(language: 'ru')));
       await pumpEventQueue();
       helper.refuse(
-        'update_settings',
+        'change_setting',
         code: 'something_a_later_helper_knows',
         message: 'Something specific the helper wanted to say.',
       );
 
-      await controller.updateSettings(
-        (_) => const Settings(sleepMode: SleepMode.always),
-      );
+      await controller.changeSetting(HelperSetting.sleepMode, SleepMode.always);
 
       expect(
         controller.operationError,
@@ -2413,48 +2461,6 @@ void main() {
       );
     },
   );
-
-  test('sends every settings flag, not only the changed one', () async {
-    final controller = await connected();
-    helper.reply('update_settings', settingsJson(sleepMode: 'always'));
-
-    await controller.updateSettings(
-      (_) => const Settings(
-        sleepMode: SleepMode.always,
-        monitoringEnabled: false,
-        telegramEnabled: true,
-        updateChecksEnabled: true,
-      ),
-    );
-
-    final request = helper.requests.lastWhere(
-      (request) => request.type == 'update_settings',
-    );
-    expect(request.payload, {
-      'sleep_mode': 'always',
-      'lid_hold_enabled': false,
-      'lid_hold_time_limit_seconds': 28800,
-      'monitoring_enabled': false,
-      'telegram_enabled': true,
-      'update_checks_enabled': true,
-      'language': 'system',
-      'theme': 'system',
-      'telegram_update_seconds': 900,
-      // Empty rather than absent, and that is the point of this case: the whole
-      // of settings travels, so a rule the owner has moved is not undone by a
-      // change to an unrelated flag.
-      'muted_sessions': <String>[],
-      'pinned_programs': <String>[],
-      'rule_sensitivities': <String, String>{},
-      'compact_folded': <String>[],
-      'pinned_devices': <String>[],
-      'pinned_folders': <String>[],
-      'compact_process_rows': defaultCompactProcessRows,
-      'agent_capture_policy': 'ask',
-      'agent_run_policy': 'ask',
-      'away_return': 'lower',
-    });
-  });
 
   test('asks for a history window one answer can actually hold', () async {
     final controller = await connected(
@@ -3732,7 +3738,6 @@ void main() {
     expect(lastWords()['viewHealth'], 'Здоровье');
     expect(lastWords()['viewSource'], 'Git');
     expect(lastWords()['viewTodo'], 'To Do');
-    expect(lastWords()['viewWorldTab'], 'Мир');
     expect(lastWords()['viewPreferences'], 'Настройки…');
     expect(lastWords()['viewFile'], 'Файл');
     expect(lastWords()['viewNewSession'], 'Новая сессия…');
@@ -3751,58 +3756,6 @@ void main() {
     );
     expect(lastWords()['menuBar'], containsPair('findNext', 'Найти далее'));
     expect(lastWords()['menuBar'], hasLength(23));
-  });
-
-  /// «Мир не должен быть виден в релизе» (the owner, 2026-11-16): a build
-  /// that does not show the World opens no World page, whoever asks, starts
-  /// on the overview where the window remembered the World, and tells the
-  /// menu to leave its item out.
-  test('a build without the World never opens its page', () async {
-    final controller = AppController(
-      client: HelperClient(
-        transport: helper,
-        delay: helper.waitBeforeReconnect,
-      ),
-      section: DashboardSection.world,
-      worldShown: false,
-    );
-    addTearDown(controller.dispose);
-    expect(controller.section, DashboardSection.overview);
-
-    controller.openSection(DashboardSection.alerts);
-    controller.openSection(DashboardSection.world);
-    expect(controller.section, DashboardSection.alerts);
-
-    await controller.start();
-    helper.publish(snapshotJson(settings: settingsJson(language: 'en')));
-    await pumpEventQueue();
-    final words =
-        host.calls.lastWhere((call) => call.method == 'setMenuWords').arguments
-            as Map<Object?, Object?>;
-    expect(words['viewWorldShown'], isFalse);
-  });
-
-  test('a build with the World opens it and keeps its item', () async {
-    final controller = AppController(
-      client: HelperClient(
-        transport: helper,
-        delay: helper.waitBeforeReconnect,
-      ),
-      section: DashboardSection.world,
-    );
-    addTearDown(controller.dispose);
-    expect(controller.section, DashboardSection.world);
-    controller.openSection(DashboardSection.alerts);
-    controller.openSection(DashboardSection.world);
-    expect(controller.section, DashboardSection.world);
-
-    await controller.start();
-    helper.publish(snapshotJson(settings: settingsJson(language: 'en')));
-    await pumpEventQueue();
-    final words =
-        host.calls.lastWhere((call) => call.method == 'setMenuWords').arguments
-            as Map<Object?, Object?>;
-    expect(words['viewWorldShown'], isTrue);
   });
 
   test('the machine\'s colour follows the snapshot\'s incidents', () async {
@@ -6232,10 +6185,13 @@ void main() {
           final controller = await connected();
           helper.publish(listed(7, pinned: 6));
           await pumpEventQueue();
-          helper.reply('set_process_rows', {});
-          helper.hold('set_process_rows');
+          helper.reply('change_setting', {});
+          helper.hold('change_setting');
 
-          final cutting = controller.setProcessRows(5);
+          final cutting = controller.changeSetting(
+            HelperSetting.processRows,
+            5,
+          );
 
           expect(controller.settings.compactProcessRows, 5);
           expect(controller.processRowsAsked, isTrue);
@@ -6251,7 +6207,7 @@ void main() {
           expect(controller.settings.compactProcessRows, 5);
           expect(names(controller), hasLength(10));
 
-          helper.letGo('set_process_rows');
+          helper.letGo('change_setting');
           await cutting;
           // The first snapshot after the answer is the helper's word.
           helper.publish(listed(10));
@@ -6301,16 +6257,16 @@ void main() {
           ),
         );
         await pumpEventQueue();
-        helper.reply('set_process_rows', {});
-        helper.hold('set_process_rows');
+        helper.reply('change_setting', {});
+        helper.hold('change_setting');
 
-        final cutting = controller.setProcessRows(5);
+        final cutting = controller.changeSetting(HelperSetting.processRows, 5);
 
         expect(names(controller), [
           'node', 'node', 'node', 'p6', 'p5', 'p4', 'p3', //
           'o1', 'o2', 'o3', 'o4', 'o5', 'o6',
         ]);
-        helper.letGo('set_process_rows');
+        helper.letGo('change_setting');
         await cutting;
       });
 
@@ -6362,17 +6318,20 @@ void main() {
           final controller = await connected();
           helper.publish(listed(5));
           await pumpEventQueue();
-          helper.reply('set_process_rows', {});
-          helper.hold('set_process_rows');
+          helper.reply('change_setting', {});
+          helper.hold('change_setting');
 
-          final growing = controller.setProcessRows(7);
+          final growing = controller.changeSetting(
+            HelperSetting.processRows,
+            7,
+          );
 
           expect(controller.settings.compactProcessRows, 7);
           expect(controller.processRowsAsked, isTrue);
           // Rows the helper has not sent cannot be shown.
           expect(names(controller), ['p5', 'p4', 'p3', 'p2', 'p1']);
 
-          helper.letGo('set_process_rows');
+          helper.letGo('change_setting');
           await growing;
           expect(controller.processRowsAsked, isTrue);
           helper.publish(listed(7));
@@ -6387,16 +6346,16 @@ void main() {
         helper.publish(listed(7));
         await pumpEventQueue();
         helper.refuse(
-          'set_process_rows',
+          'change_setting',
           code: 'invalid_request',
           message: 'No such length.',
         );
-        helper.hold('set_process_rows');
+        helper.hold('change_setting');
 
-        final cutting = controller.setProcessRows(5);
+        final cutting = controller.changeSetting(HelperSetting.processRows, 5);
         expect(names(controller), hasLength(5));
 
-        helper.letGo('set_process_rows');
+        helper.letGo('change_setting');
         await cutting;
         expect(controller.settings.compactProcessRows, 7);
         expect(controller.processRowsAsked, isFalse);
@@ -6416,13 +6375,16 @@ void main() {
         final controller = await connected();
         helper.publish(sleeping('agents_only'));
         await pumpEventQueue();
-        helper.reply('set_sleep_choices', {});
-        helper.hold('set_sleep_choices');
+        helper.reply('change_setting', {});
+        helper.hold('change_setting');
         var told = 0;
         controller.addListener(() => told++);
 
-        final choosing = controller.setSleepChoices(mode: SleepMode.always);
-        final holding = controller.setSleepChoices(lidHoldEnabled: true);
+        final choosing = controller.changeSetting(
+          HelperSetting.sleepMode,
+          SleepMode.always,
+        );
+        final holding = controller.changeSetting(HelperSetting.lidHold, true);
 
         expect(controller.settings.sleepMode, SleepMode.always);
         expect(controller.settings.lidHoldEnabled, isTrue);
@@ -6433,7 +6395,7 @@ void main() {
         expect(controller.settings.sleepMode, SleepMode.always);
         expect(controller.settings.lidHoldEnabled, isTrue);
 
-        helper.letGo('set_sleep_choices');
+        helper.letGo('change_setting');
         await choosing;
         await holding;
         // The first snapshot after the answer is the helper's word, even
@@ -6449,21 +6411,23 @@ void main() {
         helper.publish(sleeping('agents_only', lid: true));
         await pumpEventQueue();
         helper.refuse(
-          'set_sleep_choices',
+          'change_setting',
           code: 'invalid_request',
           message: 'No such mode.',
         );
-        helper.hold('set_sleep_choices');
+        helper.hold('change_setting');
 
-        final choosing = controller.setSleepChoices(
-          mode: SleepMode.off,
-          lidHoldEnabled: false,
+        final choosing = controller.changeSetting(
+          HelperSetting.sleepMode,
+          SleepMode.off,
         );
+        final holding = controller.changeSetting(HelperSetting.lidHold, false);
         expect(controller.settings.sleepMode, SleepMode.off);
         expect(controller.settings.lidHoldEnabled, isFalse);
 
-        helper.letGo('set_sleep_choices');
+        helper.letGo('change_setting');
         await choosing;
+        await holding;
         expect(controller.settings.sleepMode, SleepMode.agentsOnly);
         expect(controller.settings.lidHoldEnabled, isTrue);
         expect(controller.operationError, isNotNull);
@@ -6482,6 +6446,9 @@ void main() {
           },
         ],
       };
+      Map<String, Object?> graded(Map<String, String> grades) => snapshotJson(
+        settings: {...settingsJson(), 'rule_sensitivities': grades},
+      );
       RuleSensitivity? running(AppController controller) =>
           controller.rules.single.sensitivity;
 
@@ -6492,13 +6459,13 @@ void main() {
         helper.publish(snapshotJson());
         await pumpEventQueue();
         expect(running(controller), RuleSensitivity.medium);
-        helper.reply('update_settings', settingsJson());
-        helper.hold('update_settings');
+        helper.reply('change_setting', settingsJson());
+        helper.hold('change_setting');
         var told = 0;
         controller.addListener(() => told++);
 
-        final choosing = controller.setRuleSensitivity(
-          'identical_descendants',
+        final choosing = controller.changeSetting(
+          HelperSetting.incident('identical_descendants'),
           RuleSensitivity.off,
         );
 
@@ -6508,14 +6475,53 @@ void main() {
         await controller.refreshRules();
         expect(running(controller), RuleSensitivity.off);
 
-        helper.reply('describe_rules', described('off'));
-        helper.letGo('update_settings');
+        helper.letGo('change_setting');
         await choosing;
         expect(running(controller), RuleSensitivity.off);
-        // The description after the answer is the helper's word.
-        helper.reply('describe_rules', described('low'));
-        await controller.refreshRules();
-        expect(running(controller), RuleSensitivity.low);
+        // The helper's word, and a description still from before it.
+        helper.hold('describe_rules');
+        helper.reply('describe_rules', described('off'));
+        helper.publish(graded({'identical_descendants': 'off'}));
+        await pumpEventQueue();
+        expect(running(controller), RuleSensitivity.off);
+        helper.letGo('describe_rules');
+        await pumpEventQueue();
+        expect(running(controller), RuleSensitivity.off);
+      });
+
+      /// By a session or a hand in the file, too: the numbers an incident is
+      /// explained by are of the settings in force (task 559).
+      test('the rules are asked for again when what they go by '
+          'changes', () async {
+        helper.reply('describe_rules', described('medium'));
+        final controller = await connected();
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        int asked() => helper.requests
+            .where((request) => request.type == 'describe_rules')
+            .length;
+        final before = asked();
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        expect(asked(), before);
+
+        for (final (index, settings) in [
+          settingsJson(telegramUpdateSeconds: 300),
+          settingsJson(telegramUpdateSeconds: 300, lidHoldTimeLimitSeconds: 60),
+          settingsJson(theme: 'dark'),
+        ].indexed) {
+          for (var i = 0; i < 2; i++) {
+            helper.publish(snapshotJson(settings: settings));
+            await pumpEventQueue();
+          }
+          expect(asked(), before + index + 1);
+        }
+        helper.publish(graded({'identical_descendants': 'high'}));
+        await pumpEventQueue();
+        expect(asked(), before + 4);
+        // Described at medium still, and running at what is in force.
+        helper.publish(graded({}));
+        expect(controller.rules, hasLength(1));
       });
 
       test('a refused sensitivity goes back', () async {
@@ -6524,19 +6530,19 @@ void main() {
         helper.publish(snapshotJson());
         await pumpEventQueue();
         helper.refuse(
-          'update_settings',
+          'change_setting',
           code: 'invalid_request',
           message: 'No such level.',
         );
-        helper.hold('update_settings');
+        helper.hold('change_setting');
 
-        final choosing = controller.setRuleSensitivity(
-          'identical_descendants',
+        final choosing = controller.changeSetting(
+          HelperSetting.incident('identical_descendants'),
           RuleSensitivity.high,
         );
         expect(running(controller), RuleSensitivity.high);
 
-        helper.letGo('update_settings');
+        helper.letGo('change_setting');
         await choosing;
         expect(running(controller), RuleSensitivity.medium);
         expect(controller.operationError, isNotNull);

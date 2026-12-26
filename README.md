@@ -658,17 +658,18 @@ the new standard reaches it by itself.
 
 **Your own task types.** A project whose tasks are not features and bugs, such
 as a blog whose tasks are posts, gives them a type of its own, with its own
-stages, name, sign and colour. **New type…** in the ⋯ of In progress makes one.
-Type its name, and the key made of it, `post` for Post, shows under it before
-anything is written: the tasks and the archive keep the key, and it cannot be
-changed later. Then pick the base, **From scratch** or a type of the project to
-lie over, the sign and the colour: **Create** writes `.tracker/types/<key>.md`,
-adds the key to the project's list of types and opens the file in the code
-editor. A type's file reads as the task section of a workflow file. Its one `#`
-heading is the type's name with its sign and colour, the text before the first
-stage is what a session working on such a task gets after the opening text of
-the workflow, and its `##` sections are its stages and events, with the marks
-and limits of a task's stages and a gate last:
+stages, name, sign and colour. **New type** in the **Task types** card of the
+project's page makes one. Type its name, and the key made of it, `post` for
+Post, shows under it before anything is written: the tasks and the archive keep
+the key, and it cannot be changed later. Then pick the base, **From scratch**
+or a type of the project to lie over, the sign and the colour: **Create**
+writes `.tracker/types/<key>.md`, adds the key to the project's list of types
+and opens the file in the code editor. A type's file reads as the task section
+of a workflow file. Its one `#` heading is the type's name with its sign and
+colour, the text before the first stage is what a session working on such a
+task gets after the opening text of the workflow, and its `##` sections are its
+stages and events, with the marks and limits of a task's stages and a gate
+last:
 
 ```markdown
 # Post {sign: comment, colour: orange}
@@ -784,20 +785,20 @@ that it stands among the signs of the set in either theme. A PNG without
 transparency would be a solid square and is not used, and the background
 rectangle of an SVG comes out as a filled square. An icon is at most 256 KB;
 one that does not pass is drawn as the circle. An icon changed on disk is drawn
-anew while the window is open. **Sign and colour…** at the foot of the menu the
-kind's sign opens on a task's tab changes the sign and colour of the type in
-this project: it rewrites only the tags of the type's `#` heading, and for a
-type the project has no file of, the standard's or yours, it writes an addition
-of the heading alone. **As the base's** leaves the tag out, so that the base's
-applies. **Own icon…** picks an SVG or PNG file: the window copies it beside
-the type's file as `<key>.svg` or `<key>.png` and deletes the icon no file
-names any more; a file that does not pass is not copied, and the window says
-why. Two keys of a stage mean the same in any type. On the stage `design` the
-app reviews the task's design, as it reviews work on Review, and the session
-hands the stage over to you only reviewed. The first entry onto `build` marks
-where the main branch is, the start its review counts the task's work from. A
-stage without that meaning takes another key, as the post's Draft takes
-`draft`.
+anew while the window is open. A click on the type on the project's page, or
+**Sign and colour…** at the foot of the menu the kind's sign opens on a task's
+tab, changes the sign and colour of the type in this project: it rewrites only
+the tags of the type's `#` heading, and for a type the project has no file of,
+the standard's or yours, it writes an addition of the heading alone. **As the
+base's** leaves the tag out, so that the base's applies. **Own icon…** picks an
+SVG or PNG file: the window copies it beside the type's file as `<key>.svg` or
+`<key>.png` and deletes the icon no file names any more; a file that does not
+pass is not copied, and the window says why. Two keys of a stage mean the same
+in any type. On the stage `design` the app reviews the task's design, as it
+reviews work on Review, and the session hands the stage over to you only
+reviewed. The first entry onto `build` marks where the main branch is, the
+start its review counts the task's work from. A stage without that meaning
+takes another key, as the post's Draft takes `draft`.
 
 **A type's fields.** A type may give its tasks fields of their own, such as the
 day a post goes out and the channels it goes out in. Each field is a `###`
@@ -909,6 +910,19 @@ below has a button each for a new **Task**, **Epic** and **Scenario**, and says
 which workflow the project goes by, with the buttons that change it. While
 there is no tracker, a button in its place starts one and moves the open tasks
 of the project's task file into it.
+
+**The types of a project's tasks.** Under it the **Task types** card lists the
+types a task of the project can have, the first of them, marked **default
+type**, given to a new task unless another is chosen. The star, **Make
+default**, puts a type first. A click on a type changes its sign and colour,
+**Open type file** opens the file the project has for it, and **New type**
+makes another. The bin deletes a type: when open tasks have it, the window asks
+which type to give them, and says how many would lose their stage or have
+fields hidden. Closed tasks keep the type. A deleted type stands under **Not
+offered**, and **Return** offers it again, though the tasks given another type
+keep that one. A type of the project's own that no task and no other type uses
+is erased with its file, and no button brings it back; the window says so
+before you delete it. The last type a new task can get cannot be deleted.
 
 **The project's work in the centre.** The page of a project with a tracker has
 three tabs: **Project**, **In Progress** and **Analytics**. **In Progress**
@@ -1285,83 +1299,85 @@ Beside a session's **Console** stands its **Conversation**: your prompts and
 the agent's answers one after another, with the goal and the steps the session
 reports about itself (see the summary below). A text the agent writes before
 calling a tool stands there too, in quiet ink: the turn's last text is white,
-and so is the one right before it when that one is longer. It is a tab of its own over the centre, always there for an agent's session, with
-no close. The **Console** tab
-is indigo, the **Conversation** tab orange, and a task's tab wears the colour
-of the block its task stands in, In Progress, Backlog, Deferred, Releases or
-Archive, whether a session holds it or not, grey while the block has none. A
-task done or dropped wears the Archive's colour at once, even while its epic
-is open. A tab is filled while shown and its name alone in a muted colour
-otherwise; a line in the shown tab's colour runs under the tabs. The right button on the
-**Console** or the **Conversation** tab offers the palette, and the colour
-picked holds for every session of the window; a task's tab takes its colour
-from its block's. The Conversation's colour is worn by its filters and the line
-under them too, a task's by the line under its page's heading. A little room
-parts the Conversation from the tasks' tabs, and those from the files. A click
-on it, or ⌘Y (**View → Conversation**), shows the Conversation over the whole
-console; a click on **Console**, or ⌘Y again, brings the console back with the
-keyboard, and nothing else switches between the two. Over a file shown, ⌘Y
-shows the Conversation. The right button on the tab opens its menu. At the foot
-of the Conversation stands a prompt of its own: Return sends what you write
-there to the session, Shift-Return starts a new line. ⌘V there pastes a
-picture — a screenshot, or pictures copied in the Finder — and a picture
-dropped from the Finder goes in too: each waits over the words as a thumbnail
-with its ×, and goes to the agent as a picture before them. A message's
-pictures stand on the page over its words, as in a task's feed, whether you
-sent it from the window or from the agent's own console; a click opens one
-beside the console. What the session
-does not take comes back into the prompt with a note under it. A prompt you send from
-the window, by the prompt or a suggestion, stands at the end of the page at
-once, dimmed until the session's hook brings it; if the agent has been quiet
-for half a minute and it still has not come, its mark turns red and **not
-delivered** stands in place of its time. Under the pointer, the red mark says
-what the window knows: the prompt has not appeared in the conversation, why is
-not known, and you can send it again. A command (`/…` or `!…`) stands there
-too, but one that has not come goes quietly instead: Claude Code's own commands
-never reach the Conversation. While the session waits for your permission, the
-question stands last on the page: **Waiting for permission:** and the tool's
-name, and under it what the tool is about to do, a command or a file; a click
-on it shows the console. For Claude Code's own tools (commands, files, the web)
-the answers stand under it as in the terminal: **1. Yes**, **2. Yes, and don't
-ask again: …**, **3. No**, and a click on one answers; the one you chose is
-marked with ✓. When the terminal answers first, the answers go; a click that
-comes after it is told the question was answered in the terminal. A question it
-cannot show whole, with more than its line says among them (a command to run
-out of the sandbox), and one of Codex, of an MCP tool or of a subagent, you
-answer in the console. So is the edit of a file that gives the session new
-powers or runs code by itself, such as an agent's settings, hooks and skills,
-git's folder and config, a shell's profile, a launch agent or `.ssh`: the
-window shows only its path, and the console shows the diff. Questions the
-session asks with options come as a card under the page, several of them on
-tabs, as in Claude Code: ↑ and ↓ move the pointer, Return and Space choose, ←,
-→ and Tab go over the tabs, Return in your own answer goes on to the next
-question, and **Submit** on the last tab, or ⌘Return, answers. In a question
-of several choices your own answer goes beside the choices marked. Esc takes
-the question back from the session, as Esc in the terminal does: the turn stops
-and the session waits for your prompt. While the card stands, the prompt is
-hidden and keeps what you wrote, and the suggestions take no clicks. When the
-console asks a question of its own where its input line stood, as Claude Code
-does when it resumes a long conversation, or Codex with a numbered list, a line
-over the prompt says **The console is waiting for an answer to its question**,
-and a click on it shows the console. An answer or a decision on a task you
-press meanwhile waits for it, and so does a prompt you send to Claude Code, and
-the line says so, a prompt standing quiet under it till it goes: they are typed
-into the session once you answer the console and a compaction you chose there
-has ended.
-A prompt to Codex comes back into the field, refused. An answer or a decision
-goes as a note if the console closes first, and a prompt comes back into the
-field. **All**,
-**Goals** and **Prompts**, in a row of their own under the
-summary, choose what the page shows, and a narrow map on its right marks the
-goals, the steps and your prompts: a click on a mark brings that place into
-sight. ⌘F finds words in it, in the console too, showing the Conversation with
-all its entries; it finds in a markdown file opened in a tab as well: every
-match is marked, Return and ⌘G go to the next one, Shift-Return and ⇧⌘G to the
-one before, and Esc closes the search with the match selected. ⌘G and ⇧⌘G go on
-in the open Conversation from the console too, which keeps the keys. In the
-Conversation and in a task the search goes from the bottom up: the first match
-is the lowest one, and the next is above it. Conversations are kept on disk
-([Privacy](#privacy)).
+and so is the one right before it when that one is longer. It is a tab of its
+own over the centre, always there for an agent's session, with no close. The
+**Console** tab is indigo, the **Conversation** tab orange, and a task's tab
+wears the colour of the block its task stands in, In Progress, Backlog,
+Deferred, Releases or Archive, whether a session holds it or not, grey while
+the block has none. A task done or dropped wears the Archive's colour at once,
+even while its epic is open. A tab is filled while shown and its name alone in
+a muted colour otherwise; a line in the shown tab's colour runs under the tabs.
+The right button on the **Console** or the **Conversation** tab offers the
+palette, and the colour picked holds for every session of the window; a task's
+tab takes its colour from its block's. The Conversation's colour is worn by its
+filters and the line under them too, a task's by the line under its page's
+heading. A little room parts the Conversation from the tasks' tabs, and those
+from the files. A click on it, or ⌘Y (**View → Conversation**), shows the
+Conversation over the whole console; a click on **Console**, or ⌘Y again,
+brings the console back with the keyboard, and nothing else switches between
+the two. Over a file shown, ⌘Y shows the Conversation. The right button on the
+tab opens its menu. At the foot of the Conversation stands a prompt of its own:
+Return sends what you write there to the session, Shift-Return starts a new
+line. ⌘V there pastes a picture — a screenshot, or pictures copied in the
+Finder — and a picture dropped from the Finder goes in too: each waits over the
+words as a thumbnail with its ×, and goes to the agent as a picture before
+them. A message's pictures stand on the page over its words, as in a task's
+feed, whether you sent it from the window or from the agent's own console; a
+click opens one beside the console. What the session does not take comes back
+into the prompt with a note under it. A prompt you send from the window, by the
+prompt or a suggestion, stands at the end of the page at once, dimmed until the
+session's hook brings it; if the agent has been quiet for half a minute and it
+still has not come, its mark turns red and **not delivered** stands in place of
+its time. Under the pointer, the red mark says what the window knows: the
+prompt has not appeared in the conversation, why is not known, and you can send
+it again. A command (`/…` or `!…`) stands there too, but one that has not come
+goes quietly instead: Claude Code's own commands never reach the Conversation.
+While the session waits for your permission, the question stands last on the
+page: **Waiting for permission:** and the tool's name, and under it what the
+tool is about to do, a command or a file; a click on it shows the console. For
+Claude Code's own tools (commands, files, the web) the answers stand under it
+as in the terminal: **1. Yes**, **2. Yes, and don't ask again: …**, **3. No**,
+and a click on one answers; the one you chose is marked with ✓. When the
+terminal answers first, the answers go; a click that comes after it is told the
+question was answered in the terminal. A question it cannot show whole, with
+more than its line says among them (a command to run out of the sandbox), and
+one of Codex, of an MCP tool or of a subagent, you answer in the console. So is
+the edit of a file that gives the session new powers or runs code by itself,
+such as an agent's settings, hooks and skills, git's folder and config, a
+shell's profile, a launch agent or `.ssh`: the window shows only its path, and
+the console shows the diff. Questions the session asks with options come as a
+card under the page, several of them on tabs, as in Claude Code: ↑ and ↓ move
+the pointer, Return and Space choose, ←, → and Tab go over the tabs, Return in
+your own answer goes on to the next question, and **Submit** on the last tab,
+or ⌘Return, answers. In a question of several choices your own answer goes
+beside the choices marked. Esc takes the question back from the session, as Esc
+in the terminal does: the turn stops and the session waits for your prompt.
+While the card stands, the prompt is hidden and keeps what you wrote, and the
+suggestions take no clicks. When the console asks a question of its own where
+its input line stood, as Claude Code does when it resumes a long conversation,
+or Codex with a numbered list, a line over the prompt says **The console is
+waiting for an answer to its question**, and a click on it shows the console.
+An answer or a decision on a task you press meanwhile waits for it, and so does
+a prompt you send to Claude Code, and the line says so, a prompt standing quiet
+under it till it goes: they are typed into the session once you answer the
+console and a compaction you chose there has ended. A session Claude Code
+unloaded comes up in seconds, or in minutes on a busy Mac: what you send it
+meanwhile — prompts, suggestions, tasks from To Do — waits as long as it takes
+and goes by itself, one by one in your order. The line says **The session is
+still coming up**, the prompts waiting stand under it, and Esc takes them back
+into the field. A prompt to Codex comes back into the field, refused. An answer
+or a decision goes as a note if the console closes first, and a prompt comes
+back into the field. **All**, **Goals** and **Prompts**, in a row of their own
+under the summary, choose what the page shows, and a narrow map on its right
+marks the goals, the steps and your prompts: a click on a mark brings that
+place into sight. ⌘F finds words in it, in the console too, showing the
+Conversation with all its entries; it finds in a markdown file opened in a tab
+as well: every match is marked, Return and ⌘G go to the next one, Shift-Return
+and ⇧⌘G to the one before, and Esc closes the search with the match selected.
+⌘G and ⇧⌘G go on in the open Conversation from the console too, which keeps the
+keys. In the Conversation and in a task the search goes from the bottom up: the
+first match is the lowest one, and the next is above it. Conversations are kept
+on disk ([Privacy](#privacy)).
 
 At the top of the Conversation, over its page, the summary says what the
 session is doing: its goal, which the agent writes itself through saqlume's
@@ -2317,9 +2333,15 @@ here; the time it waits for a place in another queue does not count.
 You need not look for a setting: tell one of saqlume's sessions, in Claude Code
 or in Codex, what should be otherwise. It finds the setting by its description,
 changes it and tells you what it was, what it is now and what that does. The
-change applies at once. So far one setting works this way, `runs.at_once`, how
-many heavy runs go at once; everything else is still in **Settings** in the
-window.
+change applies at once. This works for how many heavy runs go at once, for what
+a routine's run does once you are back, for sleep, Telegram, the language, the
+theme, the check for updates, the length of the panel's list of
+processes and how readily each incident calls. All but the first you can change
+in the window too. The other settings of the window are only there so far.
+
+Three settings only you change, in the window: whether agents may run commands,
+whether they may take pictures, and monitoring. A session asked for one of them
+tells you where it is.
 
 A session changes a setting only on your words. It quotes them, and saqlume
 checks that you wrote them to this session, or in the feed of the task it
@@ -2337,7 +2359,8 @@ runs.at_once = 3
 You can edit the file yourself, and saqlume takes the change within seconds.
 Remove a line to go back to the default. When a line is wrong, a notification
 names it and says what the setting may be; the value from before stays in
-force, and the other lines work as usual.
+force, and the other lines work as usual. A line for one of the three settings
+above does nothing, and the notification says so.
 
 ## Agent requests
 
@@ -2404,7 +2427,7 @@ monitoring back on, or to make a session saqlume's; only you change them,
 here in the settings and on the rows. It knows the
 agent by the session the asking process runs in, so this guards against a
 careless agent, not a determined one: a program that left its session, or
-that edits saqlume's settings file directly, is not stopped. The **Run journal** under it lists the last 50
+that edits saqlume's own files directly, is not stopped. The **Run journal** under it lists the last 50
 commands: which session asked, what, when, and how it ended. Their output is kept with them, in
 `~/Library/Application Support/Saqlume/runs/`. A command runs in the folder
 the agent named, without a shell, with the `PATH` of your login shell. If
@@ -2633,13 +2656,3 @@ helper registered: **Unregister helper** takes it off again.
 It is recoverable on purpose: the data goes to the Trash rather than being
 deleted, so you can put it back until you empty it. Removing the app itself is
 dragging `saqlume.app` to the Trash — saqlume does not delete itself.
-
-## Motion credits
-
-Human motion data shipped with saqlume is adapted from **Open Motion
-Project**, [ACCAD / The Ohio State University](https://accad.osu.edu/research/motion-lab/mocap-system-and-data),
-licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
-The Male2 standing, walking, running, turning and transition recordings were
-resampled, scaled, converted to joint coordinates, trimmed and blended. Turns
-are retimed and mirrored where needed; foot contacts are corrected for the map.
-These adaptations are not endorsed by ACCAD.

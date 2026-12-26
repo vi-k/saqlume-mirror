@@ -66,6 +66,20 @@ final class PlaceWatchTests: XCTestCase {
         XCTAssertEqual(go(1, asking: 0), ["t"])
     }
 
+    /// The sleep takes no processor and must not thin what the run asked for,
+    /// wherever in the half minute between two points it falls.
+    func testAShortSleepDoesNotMakeABusyRunIdle() {
+        for sleep in [61.0, 65, 85, 120] {
+            watch = PlaceWatch()
+            now = Self.start
+            wanted = 0
+            XCTAssertEqual(go(40, asking: 0.51), [])
+            now += sleep
+            XCTAssertEqual(watch.look(at: [place(wanted: wanted)], now: now), [], "\(sleep)")
+            XCTAssertEqual(go(12, asking: 0.51), [], "\(sleep)")
+        }
+    }
+
     // MARK: - Queues of projects
 
     func testAQueuesPlaceIsNamedWhateverItAsks() {
@@ -106,6 +120,15 @@ final class PlaceWatchTests: XCTestCase {
         now += 25 * 3_600
         _ = watch.look(at: [], now: now)
         XCTAssertEqual(watch.saved, [:], "a place nobody showed for a day is kept")
+    }
+
+    /// A weekend asleep: the place is held still, and was told of.
+    func testAPlaceToldOfIsNotForgottenOverALongSleep() {
+        XCTAssertEqual(go(31, asking: 0, in: Self.landing), ["t"])
+        watch.set(.said, of: "t")
+        now += 60 * 3_600
+        _ = go(1, asking: 0, in: Self.landing)
+        XCTAssertEqual(watch.words(of: "t"), .said)
     }
 
     // MARK: - Places of the queues

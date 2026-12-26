@@ -7,6 +7,7 @@ import '../agents/desk/run_book.dart';
 import '../agents/desk/run_journal.dart';
 import '../app/action_log.dart';
 import '../app/app_controller.dart';
+import '../core/model/helper_setting.dart';
 import '../core/model/settings.dart';
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
@@ -252,11 +253,7 @@ void answerConsent(
     case ConsentKind.run:
       unawaited(controller.runs?.settle(request.run!.sessionId, allow: allow));
       if (!remember) return;
-      unawaited(
-        controller.updateSettings(
-          (settings) => settings.copyWith(agentRunPolicy: policy),
-        ),
-      );
+      unawaited(controller.changeSetting(HelperSetting.agentRuns, policy));
     case ConsentKind.capture when request.capture!.recordingMissing:
       // Nothing was asked: «Open Settings» leads to where the right is given.
       controller.captures?.settle(request.capture!.key, allow: false);
@@ -276,11 +273,7 @@ void answerConsent(
       // Every picture still waiting is decided by the word the owner just
       // gave for all of them, before the snapshot carrying it comes back.
       captures?.followPolicy(policy);
-      unawaited(
-        controller.updateSettings(
-          (settings) => settings.copyWith(agentCapturePolicy: policy),
-        ),
-      );
+      unawaited(controller.changeSetting(HelperSetting.agentPictures, policy));
   }
 }
 

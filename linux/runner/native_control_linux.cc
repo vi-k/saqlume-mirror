@@ -534,7 +534,7 @@ gboolean before_quit_late(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
-// Dart writes the world, the drafts and the journal; the window goes when it
+// Dart writes the drafts, the To Do files and the journal; the window goes when it
 // says so, or after three seconds.
 void ask_before_quit() {
   const guint step = ++control_state->quit_step;

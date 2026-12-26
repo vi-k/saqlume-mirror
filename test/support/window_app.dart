@@ -18,8 +18,6 @@ import 'package:saqlume/window/agent_versions.dart';
 import 'package:saqlume/window/saqlume_app.dart';
 import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
-import 'package:saqlume/world/world_runner.dart';
-import 'package:saqlume/world/world_store.dart';
 
 import 'fake_console_pty.dart';
 import 'fake_helper.dart';
@@ -56,9 +54,6 @@ typedef WindowCase = ({
 /// [signsFollowView] is the app's: a case that says yes has no snapshot whose
 /// signs would keep the window from settling.
 ///
-/// [worldRunner] is the world's clock: one with no world in a memory of its
-/// own, unless a case is about the world.
-///
 /// [staleGrace] is the controller's: the case's clock stands still, so a case
 /// about what the window says over stale data hands in none.
 ///
@@ -87,7 +82,6 @@ Future<WindowCase> openWindow(
   PrivacyPromptBook? privacyPrompts,
   bool signsFollowView = false,
   bool signsMayMove = true,
-  WorldRunner? worldRunner,
   LimitsPoller? limits,
   Duration staleGrace = AppController.defaultStaleGrace,
   TodoBook? todo,
@@ -122,7 +116,6 @@ Future<WindowCase> openWindow(
   addTearDown(controller.dispose);
   final consoles = windowConsoles(world: world);
   final launching = launches ?? caseLaunches();
-  final runner = worldRunner ?? _noWorld();
   final book = todo ?? TodoBook();
   if (todo == null) addTearDown(book.dispose);
   await tester.pumpWidget(
@@ -136,7 +129,6 @@ Future<WindowCase> openWindow(
       watchGit: watchGit ?? () => fakeGitWatch(),
       launches: launching,
       chooseFolder: chooseFolder ?? chooseNoFolder,
-      world: runner,
       limits: limits,
       initialTheme: initialTheme,
       builtAt: builtAt,
@@ -159,14 +151,6 @@ Future<WindowCase> openWindow(
     consoles: consoles,
     launches: launching,
   );
-}
-
-/// No world yet, and none on the owner's disk: the «World» page offers to
-/// create one.
-WorldRunner _noWorld() {
-  final runner = WorldRunner(store: MemoryWorldStore());
-  addTearDown(runner.dispose);
-  return runner;
 }
 
 /// The launches of a case: a store of its own, a home with nothing in it,

@@ -244,6 +244,57 @@ void main() {
     );
   });
 
+  // Task 572: words sent to a session unloaded came back after ten
+  // seconds, though it was only coming up.
+  testWidgets('says over the field that the session is still coming up while '
+      'words wait for it, how to take them back, and nothing with none', (
+    tester,
+  ) async {
+    final changed = ValueNotifier(0);
+    addTearDown(changed.dispose);
+    var (wakes, asks) = (true, false);
+    var held = <String>[];
+    final line = find.byKey(const ValueKey('conversation-console-asks'));
+    await pump(
+      tester,
+      question: ConsoleQuestion(
+        changed: changed,
+        asks: () => asks,
+        waits: () => held.isNotEmpty,
+        wakes: () => wakes,
+        takesBack: () => held.isNotEmpty,
+        held: () => held,
+      ),
+    );
+    expect(line, findsNothing);
+
+    held = ['почини'];
+    changed.value++;
+    await tester.pump();
+    expect(
+      tester.widget<Text>(line).data,
+      'The session is still coming up: what you sent goes by itself · Esc to '
+      'take back',
+    );
+    expect(find.text('❯ почини'), findsOneWidget);
+
+    asks = true;
+    changed.value++;
+    await tester.pump();
+    expect(
+      tester.widget<Text>(line).data,
+      allOf(contains('once you answer it'), endsWith('· Esc to take back')),
+    );
+
+    (wakes, asks) = (false, false);
+    changed.value++;
+    await tester.pump();
+    expect(
+      tester.widget<Text>(line).data,
+      startsWith('What you pressed here goes once the console takes'),
+    );
+  });
+
   // After `/new` in codex the row shows no conversation, then the new one:
   // what is written goes with it, as after Claude Code's `/clear` (task
   // 308). A guard: the field did so before, the row's words change.

@@ -361,30 +361,13 @@ extension LiveHelperDaemon {
         return processes.first { $0.identity == caller }?.resolvedExecutablePath == window
     }
 
-    /// Refuses, before anything is written, a settings change that would
-    /// loosen one of the owner's locks on agents when it comes from inside one
-    /// of his sessions: any change of `agent_run_policy` or
-    /// `agent_capture_policy`, monitoring turned back on.
-    ///
-    /// The run policy is the first lock on `run_in_app`, and the process it
-    /// gates could otherwise open it with one call: copy the settings from a
-    /// snapshot, send them back with «allow». The capture policy is his for the
-    /// same reason, and moved either way, as the run policy is. Monitoring is
-    /// his switch because monitoring off closes every run route; turning it
-    /// off is no loosening, and other keys pass. The list of his sessions is
-    /// not sent at all: the helper keeps its own (`keepingOwnSessions`).
-    ///
-    /// Only the window may (`passesOwnersLocks`): its own settings page keeps
-    /// working, and nothing else loosens a lock, whether in a session or not.
-    func refuseOwnerOnlyChange(
-        from previous: Settings,
-        to sent: Settings,
-        context: RequestContext
-    ) async throws {
-        let loosens = sent.agentRunPolicy != previous.agentRunPolicy
-            || sent.agentCapturePolicy != previous.agentCapturePolicy
-            || (!previous.monitoringEnabled && sent.monitoringEnabled)
-        guard loosens, try await !passesOwnersLocks(context) else { return }
-        throw LiveHelperDaemonError.ownerOnlySetting
+    /// Refuses a route that is the window's alone. The settings of the file a
+    /// session changes with `set_setting`, on the owner's words; those under
+    /// the owner's lock, Telegram's token and its chat only the owner does.
+    /// The policies are the first lock on `run_in_app` and `capture_screen`,
+    /// and a process they gate could otherwise open them with one call;
+    /// `agents.watch` off closes every run route.
+    func requireWindow(_ context: RequestContext) async throws {
+        guard try await passesOwnersLocks(context) else { throw LiveHelperDaemonError.ownerOnlySetting }
     }
 }

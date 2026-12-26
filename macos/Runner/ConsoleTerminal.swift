@@ -350,9 +350,9 @@ struct QuitOffTheKey {
 /// and end it first — his word of 2026-11-13, «дай возможность и окно
 /// оставить на экране, и перейти в сессию/терминал, чтобы завершить
 /// работу». Then Dart writes the
-/// world, which it otherwise writes every half minute, and lets every viewer
+/// drafts, the To Do files and the journal, and lets every viewer
 /// go — Ctrl+Z to all of them at once, SIGHUP a second later to whoever
-/// stayed. Without consoles there is no question, and the world is all Dart
+/// stayed. Without consoles there is no question, and the writing is all Dart
 /// has to see to. AppKit is answered exactly once: when Dart says it is done,
 /// or at [deadline] when it does not. Dart's word on what runs has a deadline
 /// of its own, counted from asking it; the owner's answer has none, and the
@@ -431,7 +431,7 @@ final class ConsoleQuit {
       let (done, late) =
         consoles
         ? ("consoles let go", "consoles not let go")
-        : ("world written", "world not written")
+        : ("drafts written", "drafts not written")
       self.ask { answer(done) }
       if answered { return }
       self.after(Self.deadline) { answer("\(late) in \(Int(Self.deadline)) s") }
@@ -512,7 +512,7 @@ final class ConsoleQuit {
 /// owner forced it; once more the letting go crashed in `CFRelease`. All the
 /// while the process held no lock and no console, and the next copy could
 /// not start: Launch Services still had this one. Nothing of the app's is
-/// written in the teardown: Dart writes the world and lets its consoles go
+/// written in the teardown: Dart writes the drafts and lets its consoles go
 /// before the yes, or its three seconds for that run out and the quit goes on
 /// as it always did, and the teardown stops Dart's main isolate before it
 /// waits on the others. So past [grace] the process ends where the teardown

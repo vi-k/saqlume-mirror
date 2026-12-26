@@ -40,11 +40,14 @@ typedef TakeWay = void Function(
 
 /// How a console takes a prompt written in History's own field: sent as
 /// the owner's, `images` before its words (task 282), true once it is on
-/// its way; `onDropped` is called once if it never gets there after all.
+/// its way; `onDropped` is called once if it never gets there after all,
+/// and `onTakenBack` in its place where the owner took it back
+/// ([ChosenWays.takeBackPrompts]).
 typedef TakePrompt = bool Function(
   String text, {
   required List<String> images,
   required void Function() onDropped,
+  void Function()? onTakenBack,
 });
 
 /// How a console gives History's own field a way to send it a prompt
@@ -180,15 +183,22 @@ final class ChosenWays extends ChangeNotifier {
   /// [busy] says whether it still types one ([bindBusy]), [asks] whether a
   /// question stands where its input line was ([bindAsks]), [untyped]
   /// whether it keeps a prompt given it, typing it or not ([bindUntyped]);
-  /// [busy] with none.
+  /// [busy] with none. [takeBack] gives back what it keeps while its
+  /// session comes up ([takeBackPrompts]).
   void offerPrompt(
     String session,
     BindPrompt bind, {
     BindBusy? busy,
     BindAsks? asks,
     BindBusy? untyped,
+    bool Function()? takeBack,
   }) {
     _prompts[session] = bind;
+    if (takeBack == null) {
+      _takeBacks.remove(session);
+    } else {
+      _takeBacks[session] = takeBack;
+    }
     if (untyped ?? busy case final untyped?) {
       _untyped[session] = untyped;
     } else {
@@ -213,7 +223,15 @@ final class ChosenWays extends ChangeNotifier {
     _busy.remove(session);
     _asks.remove(session);
     _untyped.remove(session);
+    _takeBacks.remove(session);
   }
+
+  /// Takes back what the console of [session] shown now keeps while its
+  /// session comes up, each put where it was sent from; false with none
+  /// (task 572).
+  bool takeBackPrompts(String session) => _takeBacks[session]?.call() ?? false;
+
+  final _takeBacks = <String, bool Function()>{};
 
   /// What [offerPrompt] was told, by session.
   final _busy = <String, BindBusy>{};

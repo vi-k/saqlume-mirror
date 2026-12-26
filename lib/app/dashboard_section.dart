@@ -18,10 +18,6 @@ import '../l10n/app_localizations.dart';
 enum DashboardSection {
   overview,
   alerts,
-
-  /// The world simulation: its map and chronicle, or the form that creates
-  /// one.
-  world,
   settings;
 
   Key get key => Key('section-$name');
@@ -29,7 +25,6 @@ enum DashboardSection {
   String label(AppLocalizations words) => switch (this) {
     DashboardSection.overview => words.sectionOverview,
     DashboardSection.alerts => words.sectionAlerts,
-    DashboardSection.world => words.sectionWorld,
     DashboardSection.settings => words.sectionSettings,
   };
 }

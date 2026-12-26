@@ -41,6 +41,19 @@ void main() {
 
   // A launch's row became the helper's row of it (task 384): its sends
   // go on held for the row, due at their time, and Esc there takes them.
+  // Task 572: a prompt given for the row of a session unloaded is typed
+  // once it is up, by then another row's.
+  test('a session renamed is asked of its compaction by either name', () {
+    final sends = HeldSends()
+      ..rename('unloaded', 'process')
+      ..compacting({'process'});
+    expect(sends.compactingNow('unloaded'), isTrue);
+    expect(sends.compactingNow('process'), isTrue);
+    sends.rename('process', 'unloaded');
+    expect(sends.compactingNow('process'), isFalse, reason: 'and back');
+    sends.dispose();
+  });
+
   test('rename holds the sends for the new key, due as they were', () {
     fakeAsync((time) {
       final book = HeldSends()..hold('launch:1', send('a'));

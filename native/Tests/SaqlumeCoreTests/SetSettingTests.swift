@@ -22,7 +22,7 @@ final class SetSettingTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: project, withIntermediateDirectories: true)
         let claude = "/private/home/.local/share/claude/versions/2.1.300"
         fixture = try DaemonFixture(
-            clock: FixtureClock(Self.now), settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            clock: FixtureClock(Self.now), settings: Settings(sleepMode: .agentsOnly, monitoringEnabled: true),
             processes: [[
                 Self.process(4_141, 1, claude, project), Self.process(4_142, 4_141, "/bin/python3", project),
                 Self.process(4_343, 1, claude, project), Self.process(4_344, 4_343, "/bin/python3", project),
@@ -164,6 +164,58 @@ final class SetSettingTests: XCTestCase {
         XCTAssertNil(try? Data(contentsOf: file))
         try await refused("setting_not_allowed") {
             try await self.ask(SettingChangeRequest(key: self.runs, value: .number(0), preview: true))
+        }
+    }
+
+    /// The owner's own hand is later than words said before it, and what
+    /// Saqlume did itself takes none of them back.
+    func testWordsServeByWhoChangedItLast() async throws {
+        let desk = await settings()
+        try await hear("пусть идут три")
+        try await running.daemon.changeSetting(runs, to: .integer(4), by: .window)
+        try await refused("setting_owner_word") { try await self.set(3, quote: "пусть идут три") }
+        fixture.clock.advance(by: 1)
+        try await hear("нет, три")
+        _ = try await set(3, quote: "нет, три")
+        _ = try await desk.change(runs, to: nil, by: .helper)
+        _ = try await set(3, quote: "нет, три")
+        try await refused("setting_owner_word") { try await self.set(4, quote: "пусть идут три") }
+    }
+
+    /// What limits the agents is shown and not theirs to change.
+    func testASettingUnderTheLockIsShownAndRefused() async throws {
+        try await hear("разреши команды")
+        try await running.daemon.changeSetting("agents.run_commands", to: .text("deny"), by: .window)
+        try await refused("setting_owner_only") {
+            try await self.ask(SettingChangeRequest(
+                key: "agents.run_commands", value: .string("allow"), quote: "разреши команды"))
+        }
+        let read = try await describe(SettingsQuestion(keys: ["agents.run_commands"]))
+        guard case let .array(rows)? = read.payload["settings"], case let .object(row)? = rows.first
+        else { return XCTFail("\(read.payload)") }
+        XCTAssertEqual(row["value"], .string("deny"))
+        XCTAssertEqual(row["changed"], .bool(true))
+        XCTAssertEqual(row["owner_only"], .bool(true))
+        XCTAssertEqual(row["where"], .string("Saqlume's Settings, Agent requests"))
+    }
+
+    func testAChangeThatDoesNothingSaysWhy() async throws {
+        try await hear("пусть будет так")
+        func ask(_ key: String, _ value: String) async throws -> [String: JSONValue] {
+            try await self.ask(SettingChangeRequest(key: key, value: .string(value), quote: "пусть будет так")).payload
+        }
+        let alike = try await ask("incidents.helper_stalled", "low")
+        XCTAssertEqual(alike["changed"], .bool(true))
+        XCTAssertEqual(alike["in_effect"], .bool(false))
+        XCTAssertEqual(alike["no_effect"], .string("it acts the same at both"))
+        let off = try await ask("incidents.helper_stalled", "off")
+        XCTAssertEqual(off["in_effect"], .bool(true))
+        XCTAssertNil(off["no_effect"])
+        let idle = try await self.ask(SettingChangeRequest(
+            key: "telegram.repeat_every", value: .number(30), quote: "пусть будет так")).payload
+        XCTAssertEqual(idle["no_effect"], .string("telegram.on is off"))
+        try await refused("telegram_token_missing") {
+            try await self.ask(SettingChangeRequest(key: "telegram.on", value: .bool(true), quote: "пусть будет так"))
         }
     }
 

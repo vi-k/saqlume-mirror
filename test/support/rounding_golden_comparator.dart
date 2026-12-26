@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// Curves and glyphs drawn on another macOS land a few pixels a step or so of
 /// colour apart: the runner's macOS 15 against the golden's macOS 26 gave 2 to
-/// 50 such pixels on the World's goldens, all but two of them at most 2 apart
+/// 50 such pixels on the goldens of then, all but two of them at most 2 apart
 /// and those two, one pixel inside the same letter, 11 apart. They failed
 /// every night from October 2026. A real change to a picture moves colours
 /// further or covers more than a sprinkle of pixels, so both bounds hold:

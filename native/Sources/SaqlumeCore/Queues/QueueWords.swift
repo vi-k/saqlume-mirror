@@ -23,9 +23,12 @@ enum QueueWords {
     private static func paragraph(
         _ queues: [QueueDescription], named: Int, explained: Int, in language: AppLanguage.Resolved
     ) -> String {
-        var list = queues.prefix(named).enumerated().map { index, queue in
+        var list = queues.prefix(named).enumerated().map { index, queue -> String in
             let places = "\(queue.places)"
-            return index < explained ? "\(queue.name) (\(places)): \(queue.purpose)" : "\(queue.name) (\(places))"
+            guard index < explained else { return "\(queue.name) (\(places))" }
+            // The sentence has a full stop of its own.
+            let purpose = queue.purpose.hasSuffix(".") ? String(queue.purpose.dropLast()) : queue.purpose
+            return "\(queue.name) (\(places)): \(purpose)"
         }
         let left = queues.count - named
         switch language {

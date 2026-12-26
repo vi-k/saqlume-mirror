@@ -127,7 +127,6 @@ struct PlaceWatch: Equatable, Sendable {
     mutating func look(at places: [WatchedPlace], now: Date) -> [WatchedPlace] {
         let gap = lastLook.map { max(0, now.timeIntervalSince($0)) } ?? 0
         lastLook = now
-        records = records.filter { now.timeIntervalSince($0.value.seen) < Self.keptFor }
         var idle: [WatchedPlace] = []
         for place in places {
             var record = records[place.token] ?? Record(heldSince: place.heldSince, seen: now)
@@ -139,6 +138,8 @@ struct PlaceWatch: Equatable, Sendable {
             if gap > Self.sleepGap || place.waitsInside {
                 record.excluded += min(gap, max(0, now.timeIntervalSince(record.heldSince)))
             }
+            // The time asleep would thin what the run asked for.
+            if gap > Self.sleepGap { record.points = [] }
             record.seen = now
             let asksLittle = Self.asksLittle(&record.points, place, now: now)
             records[place.token] = record
@@ -148,6 +149,8 @@ struct PlaceWatch: Equatable, Sendable {
             else { continue }
             idle.append(place)
         }
+        // After those held are seen: the machine may have slept for days.
+        records = records.filter { now.timeIntervalSince($0.value.seen) < Self.keptFor }
         return idle
     }
 
@@ -158,7 +161,7 @@ struct PlaceWatch: Equatable, Sendable {
             points = []
             return false
         }
-        // The machine slept, or the meter began anew.
+        // The run was out of sight for a while, or its meter began anew.
         if let last = points.last,
            now.timeIntervalSince(last.at) > pointEvery + sleepGap || wanted < last.wanted {
             points = []

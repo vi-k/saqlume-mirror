@@ -33,10 +33,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         XCTAssertEqual(response.type, "session_tracking_set")
         let inMemory = await running.daemon.shared.settings()
         XCTAssertEqual(inMemory.mutedSessions, ["kj"])
-        let onDisk = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let onDisk = try Settings.kept(in: fixture.root)
         XCTAssertEqual(onDisk.mutedSessions, ["kj"])
         // Nothing has been sampled in this fixture, so there is no snapshot to
         // republish; that the first cycle carries the settings is the sampler's
@@ -63,10 +60,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         XCTAssertEqual(response.type, "panel_fold_set")
         let inMemory = await running.daemon.shared.settings()
         XCTAssertEqual(inMemory.compactFolded, ["agents_by_program"])
-        let onDisk = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let onDisk = try Settings.kept(in: fixture.root)
         XCTAssertEqual(onDisk.compactFolded, ["agents_by_program"])
 
         _ = try await running.daemon.handle(
@@ -92,10 +86,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         XCTAssertEqual(response.type, "device_pin_set")
         let inMemory = await running.daemon.shared.settings()
         XCTAssertEqual(inMemory.pinnedDevices, ["Pixel_4"])
-        let onDisk = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let onDisk = try Settings.kept(in: fixture.root)
         XCTAssertEqual(onDisk.pinnedDevices, ["Pixel_4"])
 
         _ = try await running.daemon.handle(.setDevicePin(device: "Pixel_4", pinned: true))
@@ -123,10 +114,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         XCTAssertEqual(response.type, "folder_pin_set")
         let inMemory = await running.daemon.shared.settings()
         XCTAssertEqual(inMemory.pinnedFolders, [folder])
-        let onDisk = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let onDisk = try Settings.kept(in: fixture.root)
         XCTAssertEqual(onDisk.pinnedFolders, [folder])
 
         _ = try await running.daemon.handle(.setFolderPin(folder: folder, pinned: true))
@@ -151,14 +139,14 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         _ = try await running.daemon.handle(
             .setPanelFold(name: "agents_by_program", folded: true)
         )
-        let url = fixture.root.appendingPathComponent("settings.json")
+        let url = fixture.root.appendingPathComponent("state.json")
         let before = try Data(contentsOf: url)
 
         var large = await running.daemon.shared.settings()
         for index in 0..<Settings.maximumAgentSections {
             large = try large.withAgentSection(AgentSectionChoice(
                 id: "s\(index)",
-                folder: "~/" + String(repeating: "f", count: 1_000),
+                folder: "~/" + String(repeating: "f", count: 5_000),
                 name: "\(index)"
             ))
         }
@@ -398,15 +386,12 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         defer { fixture.remove() }
         let running = try await fixture.start()
 
-        let response = try await running.daemon.handle(.setProcessRows(rows: 10))
+        let response = try await running.daemon.handle(.setProcessRows(rows: 10), context: .inProcess)
 
         XCTAssertEqual(response.type, "process_rows_set")
         let inMemory = await running.daemon.shared.settings()
         XCTAssertEqual(inMemory.compactProcessRows, 10)
-        let onDisk = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let onDisk = try Settings.kept(in: fixture.root)
         XCTAssertEqual(onDisk.compactProcessRows, 10)
         await running.runtime.shutdown()
     }
@@ -421,7 +406,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         defer { fixture.remove() }
         let running = try await fixture.start()
 
-        _ = try await running.daemon.handle(.setProcessRows(rows: 5_000))
+        _ = try await running.daemon.handle(.setProcessRows(rows: 5_000), context: .inProcess)
 
         let stored = await running.daemon.shared.settings()
         XCTAssertEqual(stored.compactProcessRows, Settings.maximumCompactProcessRows)
@@ -447,7 +432,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         let before = await running.daemon.shared.snapshot()
         XCTAssertEqual(before?.topConsumers.count, Settings.defaultCompactProcessRows)
 
-        _ = try await running.daemon.handle(.setProcessRows(rows: 10))
+        _ = try await running.daemon.handle(.setProcessRows(rows: 10), context: .inProcess)
 
         let widened = await running.daemon.shared.snapshot()
         XCTAssertEqual(widened?.topConsumers.count, 10)
@@ -460,7 +445,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         XCTAssertEqual(widened?.capturedAt, before?.capturedAt)
         XCTAssertEqual(widened?.settings.compactProcessRows, 10)
 
-        _ = try await running.daemon.handle(.setProcessRows(rows: 5))
+        _ = try await running.daemon.handle(.setProcessRows(rows: 5), context: .inProcess)
 
         let narrowed = await running.daemon.shared.snapshot()
         XCTAssertEqual(narrowed?.topConsumers.count, 5)
@@ -630,10 +615,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         let afterItMoved = await running.daemon.shared.settings()
         XCTAssertEqual(
             afterItMoved.mutedSessions, [String](), "the wait it silenced is over")
-        let onDisk = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let onDisk = try Settings.kept(in: fixture.root)
         XCTAssertEqual(
             onDisk.mutedSessions, [String](), "a restarted helper would silence it again")
         await running.runtime.shutdown()
@@ -875,10 +857,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         let afterTwo = await running.daemon.shared.settings()
         XCTAssertEqual(afterTwo.mutedSessions, [String]())
 
-        let onDisk = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let onDisk = try Settings.kept(in: fixture.root)
         XCTAssertEqual(
             onDisk.mutedSessions, [String](), "a restarted helper would silence it again")
         await running.runtime.shutdown()
@@ -1484,7 +1463,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         defer { fixture.remove() }
         let running = try await fixture.start()
 
-        let response = try await running.daemon.handle(.setTelegramToken("111:abc"))
+        let response = try await running.daemon.handle(.setTelegramToken("111:abc"), context: .inProcess)
 
         XCTAssertEqual(response.type, "telegram_token_set")
         XCTAssertEqual(try fixture.credentials.token(), "111:abc")
@@ -1502,7 +1481,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         defer { fixture.remove() }
         let running = try await fixture.start()
 
-        let response = try await running.daemon.handle(.beginBinding)
+        let response = try await running.daemon.handle(.beginBinding, context: .inProcess)
 
         XCTAssertEqual(response.type, "binding_challenge")
         guard case let .string(displayCode)? = response.payload["display_code"] else {
@@ -1542,10 +1521,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
             XCTAssertEqual(error as? TelegramAPIError, .httpFailure)
         }
 
-        let stored = try JSONDecoder().decode(
-            Settings.self,
-            from: try Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let stored = try Settings.kept(in: fixture.root)
         XCTAssertFalse(stored.telegramEnabled)
         await running.runtime.shutdown()
     }
@@ -1931,10 +1907,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
 
 private extension DaemonFixture {
     func settingsOnDisk() throws -> Settings {
-        try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: root.appendingPathComponent("settings.json"))
-        )
+        try Settings.kept(in: root)
     }
 }
 

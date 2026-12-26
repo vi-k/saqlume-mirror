@@ -273,7 +273,7 @@ final class SettingsDeskTests: XCTestCase {
         let locked = SettingCatalog(
             specs: [SettingSpec(
                 key: "agents.allowed", what: "A lock of the owner's, for this case alone.", unit: nil,
-                applies: .atOnce, lock: .owner, kind: { _ in .flag }, byDefault: { _ in .flag(false) })],
+                applies: .atOnce, lock: .owner(place: "Agents"), kind: { _ in .flag }, byDefault: { _ in .flag(false) })],
             host: catalog.host)
         let desk = SettingsDesk(data: data, catalog: locked)
         do {

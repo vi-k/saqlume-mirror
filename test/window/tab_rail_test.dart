@@ -164,7 +164,7 @@ void main() {
     expect(tip(PanelTab.todo), 'To Do ⌃⌘T');
     expect(tip(PanelTab.health), 'Health ⌃⌘H');
     expect(tip(PanelTab.source), 'Source Control ⌃⌘G');
-    expect(tip(PanelTab.world), 'World ⌃⌘W');
+    expect(tip(PanelTab.changes), 'Changes ⌃⌘C');
   });
 
   group('a block carried over a button', () {
@@ -329,14 +329,14 @@ void main() {
       expect(told.dropped, isEmpty);
     });
 
-    /// The World holds no blocks: its button is no place to carry one to.
-    testWidgets('the World\'s button takes none and opens for none', (
+    /// The changes hold no blocks: their button is no place to carry one to.
+    testWidgets('the changes\' button takes none and opens for none', (
       tester,
     ) async {
       final told = await drawWithBlock(tester);
 
-      final mouse = await carryTo(tester, PanelTab.world);
-      expect(aimed(PanelTab.world), findsNothing);
+      final mouse = await carryTo(tester, PanelTab.changes);
+      expect(aimed(PanelTab.changes), findsNothing);
       await tester.pump(TabRail.springDelay * 2);
       await mouse.up();
       await tester.pump();
@@ -344,20 +344,5 @@ void main() {
       expect(told.sprung, isEmpty);
       expect(told.dropped, isEmpty);
     });
-  });
-
-  testWidgets('the World\'s button is there only while a world is', (
-    tester,
-  ) async {
-    await drawRail(tester);
-    expect(find.byKey(const Key('tab-world')), findsNothing);
-
-    await drawRail(tester, tabs: PanelTab.values);
-    expect(find.byKey(const Key('tab-world')), findsOneWidget);
-    // Last, under To Do.
-    expect(
-      tester.getTopLeft(find.byKey(const Key('tab-world'))).dy,
-      greaterThan(tester.getTopLeft(find.byKey(const Key('tab-todo'))).dy),
-    );
   });
 }

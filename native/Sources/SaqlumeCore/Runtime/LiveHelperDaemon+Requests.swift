@@ -359,64 +359,9 @@ extension LiveHelperDaemon {
             }
             return HelperRouteResponse(type: "hook_event_accepted", payload: [:])
         case let .updateSettings(sent):
-            try await refuseOwnerOnlyChange(from: shared.settings(), to: sent, context: context)
-            // Read after the check, which may await a scan of the processes: a
-            // silence, a section or a mark written meanwhile is kept, not undone.
-            // The verdict holds for what is read now: it awaits only for a
-            // change it judged a loosening, and then the caller either is the
-            // window, which may change anything, or is refused.
-            let previous = shared.settings()
-            // The owner's sections and silences are written only by their own
-            // routes and by the helper: the window sends the whole object back
-            // from what it last saw, and a move made in the panel since would be
-            // undone by it.
-            let settings = sent.keepingAgentSections(of: previous)
-                .keepingMutedSessions(of: previous)
-                .keepingOwnSessions(of: previous)
-            if previous.telegramEnabled, !settings.telegramEnabled {
-                try await transitionTelegramToDisabled(settings)
-            } else {
-                try persist(settings: settings)
-                shared.set(settings: settings)
-            }
-            let activeAgentCount = settings.monitoringEnabled
-                ? shared.snapshot()?.agents.count ?? 0
-                : 0
-            applySleep(settings: settings, activeAgentCount: activeAgentCount)
-            // The language the standard workflow speaks may have changed:
-            // the lists the window reads carry it again. The mark goes out
-            // with `publishIncidentSnapshot()` below, beside the new settings.
-            await noticeTrackerWorkflowChange(publishing: false)
-            if settings.telegramEnabled {
-                do {
-                    try await startTelegram()
-                } catch KeychainStoreError.locked {
-                    // The channel stays on: the cycle starts it once the
-                    // wallet opens, as the answer promises. A channel already
-                    // waiting so is no reason to refuse another setting
-                    // (task 109).
-                    await publishIncidentSnapshot()
-                    if !previous.telegramEnabled { throw KeychainStoreError.locked }
-                    return try response(type: "settings_updated", value: settings)
-                } catch {
-                    // The start awaited the network: the sections as they are now.
-                    let disabled = Self.withTelegramEnabled(false, from: settings)
-                        .keepingAgentSections(of: shared.settings())
-                        .keepingMutedSessions(of: shared.settings())
-                        .keepingOwnSessions(of: shared.settings())
-                    try? persist(settings: disabled)
-                    shared.set(settings: disabled)
-                    // The window sees the channel off, and the workflow mark
-                    // noticed above, now rather than on the next publish.
-                    await publishIncidentSnapshot()
-                    throw error
-                }
-            }
-            // The snapshot stream is the UI's source of truth for state. Answering a
-            // mutation without republishing leaves a window where the reply carries
-            // the new value and the last event still carries the old one.
-            await publishIncidentSnapshot()
-            return try response(type: "settings_updated", value: settings)
+            return try await updateSettings(sent, context: context)
+        case let .changeSetting(asked):
+            return try await changeSetting(asked, context: context)
         case let .queryHistory(query):
             let persistence = try requireStore().persistence
             let page = try await persistence.query(from: query.from, to: query.to)
@@ -565,6 +510,7 @@ extension LiveHelperDaemon {
             try await Self.offActor(foundation?.hookManager) { try $0.remove(vendor: vendor) }
             return HelperRouteResponse(type: "hook_removed", payload: ["vendor": .string(vendor.rawValue)])
         case let .setTelegramToken(token):
+            try await requireWindow(context)
             if shared.settings().telegramEnabled {
                 try await replaceTelegramToken(with: token)
             } else {
@@ -572,8 +518,13 @@ extension LiveHelperDaemon {
                 _ = try makeTelegramSession(token: token, persistence: persistence)
                 try credentials.setToken(token)
             }
+            // A line `telegram.on = true` may have waited for it.
+            let before = telegramSettling
+            await weighTelegramToken()
+            if telegramSettling != before { try await telegramSettling?.value }
             return HelperRouteResponse(type: "telegram_token_set", payload: [:])
         case .beginBinding:
+            try await requireWindow(context)
             // A chat bound is written to the store: a locked or missing one
             // is said now, not after the owner has typed the code (task 109).
             try credentials.checkWritable()
@@ -979,37 +930,18 @@ extension LiveHelperDaemon {
             await publishIncidentSnapshot()
             return HelperRouteResponse(type: "section_colour_set", payload: [:])
         case let .setProcessRows(rows):
-            // The fifth, and the only one of the family that changes how much the
-            // cycle composes rather than only what the panel draws. The rows come
-            // back with the answer rather than with the next cycle: every cycle
-            // composes the longest length the panel offers, so a new length is a
-            // cut of what is already in hand. See `republishConsumerRows()`.
-            let settings = shared.settings().withProcessRows(rows)
-            try persist(settings: settings)
-            shared.set(settings: settings)
-            await republishConsumerRows()
+            try await requireWindow(context)
+            // The rows come back with the answer rather than with the next
+            // cycle: see `republishConsumerRows()`.
+            try await changeSetting(
+                "processes.rows", to: .integer(min(max(rows, 1), Settings.maximumCompactProcessRows)), by: .window)
             return HelperRouteResponse(type: "process_rows_set", payload: [:])
         case let .setSleepChoices(mode, lidHoldEnabled):
-            // The third settings write the helper makes on the owner's behalf,
-            // and for the same reason as the two above: he switches sleep from
-            // the panel now, and a window sending the whole settings object back
-            // would race it.
-            let settings = shared.settings().withSleepChoices(
-                mode: mode,
-                lidHoldEnabled: lidHoldEnabled
-            )
-            try persist(settings: settings)
-            shared.set(settings: settings)
-            // At once rather than at the next sampling cycle: the owner pressed
-            // a button about sleep, and five seconds of the old answer is five
-            // seconds of a Mac doing what he has just told it not to.
-            applySleep(
-                settings: settings,
-                activeAgentCount: settings.monitoringEnabled
-                    ? shared.snapshot()?.agents.count ?? 0
-                    : 0
-            )
-            await publishIncidentSnapshot()
+            try await requireWindow(context)
+            if let mode { try await changeSetting("sleep.prevent", to: .text(mode.rawValue), by: .window) }
+            if let lidHoldEnabled {
+                try await changeSetting("sleep.with_lid_closed", to: .flag(lidHoldEnabled), by: .window)
+            }
             return HelperRouteResponse(type: "sleep_choices_set", payload: [:])
         case .prepareUninstall:
             return HelperRouteResponse(type: "uninstall_plan", payload: [
@@ -1216,36 +1148,12 @@ extension LiveHelperDaemon {
         HelperRouteResponse(type: type, payload: try ProtocolCodec.encodeDomain(value))
     }
 
-    /// The largest settings file the helper reads back. Anything larger is
-    /// not a settings file it wrote, so it is refused at load — and therefore
-    /// never written either: see `LiveHelperDaemonError.settingsTooLarge`.
-    static let maximumSettingsBytes = 16_384
-
+    /// Keeps what of `settings` is the helper's state. The settings in them
+    /// come from the settings desk and are not written here (`changeSetting`),
+    /// but where they still lie with the state in the former file.
     func persist(settings: Settings) throws {
-        let url = try requireFoundation().paths.baseDirectory
-            .appendingPathComponent("settings.json")
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(settings)
-        guard data.count <= Self.maximumSettingsBytes else {
-            throw LiveHelperDaemonError.settingsTooLarge
-        }
-        try data.write(to: url, options: [.atomic])
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    }
-
-    func loadSettings(from url: URL) throws {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        var status = stat()
-        guard lstat(url.path, &status) == 0,
-              status.st_mode & S_IFMT == S_IFREG else {
-            throw LiveHelperDaemonError.settingsUnreadable
-        }
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        guard (attributes[.size] as? NSNumber)?.intValue ?? Int.max <= Self.maximumSettingsBytes else {
-            throw LiveHelperDaemonError.settingsUnreadable
-        }
-        shared.set(settings: try JSONDecoder().decode(Settings.self, from: Data(contentsOf: url)))
+        let files = HelperStateFile(data: try requireFoundation().paths.baseDirectory)
+        if settingsStayBehind { try files.writeFormer(settings) } else { try files.write(settings) }
     }
 }
 

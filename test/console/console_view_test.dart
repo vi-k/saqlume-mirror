@@ -4075,8 +4075,10 @@ void main() {
         );
       await rig.pump(tester, size: centre);
       final pty = await rig.open(tester, 'aaaaaaaa');
-      // No prompt up: the agent asks in the console, say.
-      pty.say('> ');
+      // No prompt up any more: the agent asks in the console, say.
+      pty.say(claudePrompt);
+      await tester.pump();
+      pty.say('\x1b[?2004l\x1b[2J> ');
       await tester.pump();
       pty.written.clear();
       final id = rig.session!.id;
@@ -4094,6 +4096,108 @@ void main() {
       await tester.pump(const Duration(seconds: 11));
       expect(dropped, ['a']);
       expect(pty.written, isEmpty);
+    }, variant: _macOS);
+
+    // Task 572: three things sent a session still waking, each the way it
+    // is sent; the strip took no press and a second prompt was refused.
+    testWidgets('a session still waking takes prompts of its Conversation '
+        'and ways of the strip, and types them in turn', (tester) async {
+      final rig = _Rig()
+        ..history = true
+        ..session = AgentSession.fromJson({
+          ...agentSessionJson(
+            vendor: 'claude',
+            name: 'panel',
+            jobId: 'aaaaaaaa',
+            state: 'idleInferred',
+          ),
+          'summary': {
+            'now': 'жду',
+            'overall': 'Чиню панель',
+            'suggestions': ['собери и покажи', 'прогони проверку'],
+            'at': '2026-11-12T17:40:00.000Z',
+          },
+        });
+      await rig.pump(tester, size: centre);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      final id = rig.session!.id;
+      final dropped = <String>[];
+      expect(
+        chosenWays.sendPrompt(id, 'почини', onDropped: () => dropped.add('a')),
+        isTrue,
+      );
+      await tester.pump(const Duration(minutes: 1));
+      expect(pty.written.where((bytes) => bytes.contains('\x1b[200~')), []);
+
+      // The rest while the first is being typed.
+      pty.written.clear();
+      pty.say(claudePrompt);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(chosenWays.bindBusy(id)!(), isTrue);
+      Finder box(int index) => find.byKey(ValueKey('strip-suggestion-$index'));
+      await tester.tap(box(0));
+      await tester.pump();
+      expect(chosenWays.stripSending(id), isFalse, reason: 'takes the next');
+      await tester.tap(box(1));
+      expect(
+        chosenWays.sendPrompt(id, 'влей', onDropped: () => dropped.add('b')),
+        isTrue,
+      );
+      for (var turn = 0; turn < 24; turn++) {
+        pty.say(claudePrompt);
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(pty.written, [
+        for (final text in [
+          'почини',
+          'собери и покажи',
+          'прогони проверку',
+          'влей',
+        ]) ...['\x1b[200~$text\x1b[201~', '\r'],
+      ]);
+      expect(dropped, isEmpty);
+    }, variant: _macOS);
+
+    testWidgets('a way pressed for a session that never came up is back in '
+        "its Conversation's prompt, said not sent; one taken back, unsaid", (
+      tester,
+    ) async {
+      addTearDown(conversationPromptDrafts.clear);
+      final rig = _Rig()
+        ..history = true
+        ..session = AgentSession.fromJson({
+          ...agentSessionJson(
+            vendor: 'claude',
+            name: 'panel',
+            jobId: 'aaaaaaaa',
+            state: 'idleInferred',
+          ),
+          'summary': {
+            'now': 'жду',
+            'overall': 'Чиню панель',
+            'suggestions': ['собери и покажи', 'прогони проверку'],
+            'at': '2026-11-12T17:40:00.000Z',
+          },
+        });
+      await rig.pump(tester, size: centre);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      final session = rig.session!;
+      Finder box(int index) => find.byKey(ValueKey('strip-suggestion-$index'));
+      String? draft() =>
+          conversationPromptDrafts[promptDraftKey(session)]?.text;
+
+      await tester.tap(box(0));
+      await tester.pump(const Duration(seconds: 20));
+      expect(draft(), isNull);
+      expect(chosenWays.takeBackPrompts(session.id), isTrue);
+      expect(draft(), 'собери и покажи');
+      expect(chosenWays.takeBackPrompts(session.id), isFalse);
+
+      await tester.tap(box(1));
+      await tester.pump(const Duration(seconds: 20));
+      pty.leave(code: 1);
+      await tester.pump();
+      expect(draft(), 'прогони проверку\nсобери и покажи');
     }, variant: _macOS);
 
     /// «в подсказках при нажатии Cmd-click добавляй перевод строки, чтобы

@@ -24,7 +24,6 @@ void main() {
       expect(places.windowLog, '/Users/a/Library/Logs/Saqlume');
       expect(places.crashReports, '/Users/a/Library/Logs/DiagnosticReports');
       expect(places.actions, '$data/actions');
-      expect(places.world, '$data/world');
       expect(places.runs, '$data/runs');
       expect(places.captures, '$data/captures');
       expect(places.trackerPaste, '$data/tracker-paste');

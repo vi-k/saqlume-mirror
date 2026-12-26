@@ -165,7 +165,19 @@ final class HeldSends extends ChangeNotifier {
   /// Whether the window's last snapshot says [session] is in the owner's
   /// compaction ([compacting]): a prompt its console kept for a question
   /// waits for it to end too (codex review of task 411, round 1, finding 1).
-  bool compactingNow(String session) => _compacting.contains(session);
+  ///
+  /// [session] may be the row a session unloaded stood as when it was given
+  /// the prompt: asked of the row it goes on as ([rename]; task 572).
+  bool compactingNow(String session) {
+    var now = session;
+    while (_goesBy.containsKey(now)) {
+      now = _goesBy[now]!;
+    }
+    return _compacting.contains(now);
+  }
+
+  /// The row each one renamed goes on as ([rename]).
+  final _goesBy = <String, String>{};
 
   /// Gives [sends], which a compaction of [session] dropped, again, after
   /// what of [session] waits for it, one by one as [compacting] does.
@@ -383,6 +395,9 @@ final class HeldSends extends ChangeNotifier {
   /// of it, and Esc there takes them back (task 384).
   void rename(String from, String to) {
     if (from == to) return;
+    // Never round: a row that comes back is itself again.
+    _goesBy.remove(to);
+    _goesBy[from] = to;
     if (_untyped.remove(from) case final untyped?) {
       _asking.remove(from)?.cancel();
       (_untyped[to] ??= []).addAll(untyped);
@@ -523,6 +538,7 @@ final class HeldSends extends ChangeNotifier {
       wake.cancel();
     }
     _pacing.clear();
+    _goesBy.clear();
     _compacting = const {};
     notifyListeners();
   }

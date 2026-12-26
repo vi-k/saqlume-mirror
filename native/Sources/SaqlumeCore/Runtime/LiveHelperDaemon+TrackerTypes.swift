@@ -66,35 +66,11 @@ extension LiveHelperDaemon {
         var texts = [path: text]
         let workflow = tracker + "/" + TrackerDesk.workflowFile
         if !choice.offered.contains(key) {
-            let after: String
-            let was: Data?
-            if choice.files.first(where: { $0.origin == .project })?.exists == true {
-                guard choice.origin == .project else {
-                    let problem = choice.files.first { $0.origin == .project }?.problem
-                    throw TrackerRefusal.workflowBroken(
-                        problem.map { "line \($0.line): \($0.message)" } ?? "it does not apply")
-                }
-                try TrackerWorkflowFiles.refuseALink(at: workflow)
-                guard let bytes = FileManager.default.contents(atPath: workflow),
-                    let text = Self.text(bytes)
-                else { throw TrackerRefusal.workflowWriteFailed("could not read workflow.md") }
-                guard let added = TrackerTypeFileText.addingType(key, to: text, list: choice.offered, language: language)
-                else {
-                    throw TrackerRefusal.workflowWriteFailed(
-                        "the task heading of workflow.md holds a comment; add \(key) to its types by hand")
-                }
-                after = added
-                was = bytes
-            } else {
-                // None of its own: an addition with the whole list, or the
-                // types that apply now would leave the choice.
-                after = TrackerTypeFileText.addingType(
-                    key, to: TrackerWorkflowDocument.extendsMark + "\n", list: choice.offered, language: language)
-                    ?? ""
-                was = nil
+            let list = try Self.listChanged(of: choice, tracker: tracker, byHand: "add \(key) to its types by hand") {
+                TrackerTypeFileText.addingType(key, to: $0, list: choice.offered, language: language)
             }
-            writes.append(TrackerFileWrite(file: TrackerDesk.workflowFile, was: was, bytes: Data(after.utf8)))
-            texts[workflow] = after
+            writes.append(list.write)
+            texts[workflow] = list.text
         }
 
         let then = source.choose(project: project, language: language, replacing: texts)
@@ -106,6 +82,208 @@ extension LiveHelperDaemon {
         let written = try await changeProjectWorkflow(
             main, .typeFiles(key: key, made: true, writes: writes, removals: []), file: relative)
         return (key, written)
+    }
+
+    /// The write of the project's `workflow.md` with its list of types
+    /// changed by [change] of the file's text, and the new text: of its own
+    /// file, which has to apply, else of an addition with the whole list
+    /// that applies, or the types that apply now would leave the choice.
+    /// [byHand] says what the owner may do when [change] answers nil, for a
+    /// heading with a comment.
+    private static func listChanged(
+        of choice: TrackerWorkflowChoice, tracker: String, byHand: String, _ change: (String) -> String?
+    ) throws -> (write: TrackerFileWrite, text: String) {
+        let path = tracker + "/" + TrackerDesk.workflowFile
+        var was: Data?
+        var text = TrackerWorkflowDocument.extendsMark + "\n"
+        if choice.files.first(where: { $0.origin == .project })?.exists == true {
+            guard choice.origin == .project else {
+                let problem = choice.files.first { $0.origin == .project }?.problem
+                throw TrackerRefusal.workflowBroken(
+                    problem.map { "line \($0.line): \($0.message)" } ?? "it does not apply")
+            }
+            try TrackerWorkflowFiles.refuseALink(at: path)
+            guard let bytes = FileManager.default.contents(atPath: path), let read = Self.text(bytes)
+            else { throw TrackerRefusal.workflowWriteFailed("could not read workflow.md") }
+            was = bytes
+            text = read
+        }
+        guard let after = change(text) else {
+            throw TrackerRefusal.workflowWriteFailed("the task heading of workflow.md holds a comment; \(byHand)")
+        }
+        return (TrackerFileWrite(file: TrackerDesk.workflowFile, was: was, bytes: Data(after.utf8)), after)
+    }
+
+    // MARK: - Taking a type away and back (task 534)
+
+    /// What `drop_type` of a type writes besides its tasks: the list
+    /// without it, and the files that go with it when no task has it.
+    private struct TypeDrop {
+        let choice: TrackerWorkflowChoice
+        /// The types a task may be given after it, in their order.
+        let left: [TrackerTypeKey]
+        let list: TrackerFileWrite
+        let erasing: [TrackerFileRemoval]
+    }
+
+    /// `drop_type` of [key] made and checked, nothing written: a key off
+    /// the project's list is `badType`, the last one a task may be given
+    /// `lastType`, and a list after which another type would not apply, go
+    /// by other stages or leave the choice is refused as a new type's.
+    private static func typeDrop(
+        _ main: String, key: TrackerTypeKey, source: TrackerWorkflowSource, language: AppLanguage.Resolved
+    ) throws -> TypeDrop {
+        let project = URL(fileURLWithPath: main)
+        let choice = source.choose(project: project, language: language)
+        let offered = TrackerDesk.offeredTypes(choice)
+        guard choice.offered.contains(key) else { throw TrackerRefusal.badType(nil, key: key, offered: offered) }
+        let left = offered.filter { $0 != key }
+        if left.isEmpty, offered.contains(key) || choice.offered.allSatisfy({ $0 == key }) {
+            throw TrackerRefusal.lastType(key)
+        }
+        let tracker = trackerRoot(main)
+        let list = try listChanged(of: choice, tracker: tracker, byHand: "take \(key) out of its types by hand") {
+            TrackerTypeFileText.removingType(key, from: $0, list: choice.offered, language: language)
+        }
+        let texts = [tracker + "/" + TrackerDesk.workflowFile: list.text]
+        let then = source.choose(project: project, language: language, replacing: texts)
+        try keepsTheTypes(choice, then, workflow: true, leaving: key)
+        return TypeDrop(
+            choice: choice, left: left, list: list.write,
+            erasing: erased(key, choice: choice, then: then, tracker: tracker) {
+                source.choose(project: project, language: language, replacing: texts, gone: [$0])
+            })
+    }
+
+    /// The files that go with the type [key]: its own in the project and
+    /// the icon no other file names. None for a standard key or one the
+    /// owner's files give, whose type would stay, and none while a file
+    /// names it: without it ([without] its path) another type would change
+    /// or a file would warn where it does not in [then].
+    private static func erased(
+        _ key: TrackerTypeKey, choice: TrackerWorkflowChoice, then: TrackerWorkflowChoice, tracker: String,
+        without: (String) -> TrackerWorkflowChoice
+    ) -> [TrackerFileRemoval] {
+        let relative = typeFile(key)
+        let path = tracker + "/" + relative
+        let name = (relative as NSString).lastPathComponent
+        guard !TrackerTypeKey.standard.contains(key),
+            !choice.typeFiles.contains(where: { $0.origin == .user && ($0.path as NSString).lastPathComponent == name }),
+            isRegularFile(path), let bytes = FileManager.default.contents(atPath: path)
+        else { return [] }
+        let gone = without(path)
+        func warnings(_ choice: TrackerWorkflowChoice) -> [String: [TrackerWorkflowIssue]] {
+            var said: [String: [TrackerWorkflowIssue]] = [:]
+            for file in choice.files + choice.typeFiles where file.path != path {
+                said[file.path] = file.warnings + (file.problem.map { [$0] } ?? [])
+            }
+            return said
+        }
+        guard (try? keepsTheTypes(choice, gone, workflow: true, leaving: key, erased: true)) != nil,
+            warnings(gone) == warnings(then)
+        else { return [] }
+        let icon = text(bytes).flatMap { ownIcon(of: $0, key: key) }
+        return [TrackerFileRemoval(file: relative, was: bytes)] + leftIcon(icon, now: nil, tracker: tracker, besides: path)
+    }
+
+    private static func isRegularFile(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+    }
+
+    /// `type_use`: what the window asks the owner before `drop_type`. The
+    /// tasks as the desk counts them; for each type they may take, how many
+    /// stand on a stage it has not and how many have a value of a field it
+    /// does not show.
+    func trackerTypeUse(
+        _ main: String, key: TrackerTypeKey, source: TrackerWorkflowSource, language: AppLanguage.Resolved
+    ) async throws -> [String: JSONValue] {
+        let drop = try Self.typeDrop(main, key: key, source: source, language: language)
+        let desk = try await trackerDesk(for: main)
+        let use = await desk.readTypeUse(of: key, in: drop.choice)
+        let shown = Set((drop.choice.type(key)?.fields ?? []).map(\.key))
+        let targets: [JSONValue] = drop.left.compactMap { drop.choice.type($0) }.map { type in
+            let hidden = shown.subtracting(type.fields.map(\.key))
+            let stages = use.live.filter { item in item.stage.map { type.cycle?.stage($0) == nil } ?? false }
+            let fields = use.live.filter { item in
+                item.fields.contains { hidden.contains($0.key) && !$0.value.isEmpty }
+            }
+            return .object([
+                "key": .string(type.key.rawValue), "stages": .number(Double(stages.count)),
+                "fields": .number(Double(fields.count)),
+            ])
+        }
+        let first = drop.left.first
+        return [
+            "key": .string(key.rawValue),
+            "live": .number(Double(use.live.count)),
+            "closed": .number(Double(use.closed)),
+            "erases": .bool(use.unused && !drop.erasing.isEmpty),
+            "next_default": first == TrackerDesk.offeredTypes(drop.choice).first
+                ? .null : first.map { .string($0.rawValue) } ?? .null,
+            "targets": .array(targets),
+        ]
+    }
+
+    /// The owner's bin at the type [key]: it leaves the project's list, and
+    /// its open tasks take the type [to], in one commit
+    /// (`TrackerChange.dropType`). With [erase], as the window was told,
+    /// its file and icon go too while the desk still finds no task of it.
+    func dropTrackerType(
+        _ main: String, key: TrackerTypeKey, to: TrackerTypeKey?, erase: Bool,
+        source: TrackerWorkflowSource, language: AppLanguage.Resolved
+    ) async throws {
+        let drop = try Self.typeDrop(main, key: key, source: source, language: language)
+        _ = try await changeProjectWorkflow(
+            main,
+            .dropType(
+                key: key, to: to, list: drop.list, erasing: erase ? drop.erasing : [], workflow: drop.choice))
+    }
+
+    /// «Return» of the type [key]: back into the project's list at its
+    /// place (`TrackerTypeFileText.addingType`). One in it writes nothing;
+    /// one no file gives is `badType`; one whose file is broken goes in,
+    /// with why it does not apply.
+    func offerTrackerType(
+        _ main: String, key: TrackerTypeKey, source: TrackerWorkflowSource, language: AppLanguage.Resolved
+    ) async throws {
+        let project = URL(fileURLWithPath: main)
+        let choice = source.choose(project: project, language: language)
+        if choice.offered.contains(key) { return }
+        guard choice.type(key) != nil else {
+            throw TrackerRefusal.badType(nil, key: key, offered: TrackerDesk.offeredTypes(choice))
+        }
+        let tracker = Self.trackerRoot(main)
+        let list = try Self.listChanged(of: choice, tracker: tracker, byHand: "add \(key) to its types by hand") {
+            TrackerTypeFileText.addingType(key, to: $0, list: choice.offered, language: language)
+        }
+        let then = source.choose(
+            project: project, language: language, replacing: [tracker + "/" + TrackerDesk.workflowFile: list.text])
+        try Self.keepsTheTypes(choice, then, workflow: true)
+        _ = try await changeProjectWorkflow(main, .offerType(key: key, list: list.write))
+    }
+
+    /// «Make default» of the type [key]: first in the project's list, whose
+    /// first type that applies a new task is given. The default already
+    /// writes nothing; one a task may not be given is `badType`.
+    func makeTrackerTypeDefault(
+        _ main: String, key: TrackerTypeKey, source: TrackerWorkflowSource, language: AppLanguage.Resolved
+    ) async throws {
+        let project = URL(fileURLWithPath: main)
+        let choice = source.choose(project: project, language: language)
+        let offered = TrackerDesk.offeredTypes(choice)
+        guard offered.contains(key) else {
+            throw TrackerRefusal.badType(nil, key: key, offered: offered)
+        }
+        if offered.first == key { return }
+        let tracker = Self.trackerRoot(main)
+        let list = try Self.listChanged(of: choice, tracker: tracker, byHand: "put \(key) first in its types by hand") {
+            TrackerTypeFileText.puttingFirst(key, in: $0, list: choice.offered, language: language)
+        }
+        let then = source.choose(
+            project: project, language: language, replacing: [tracker + "/" + TrackerDesk.workflowFile: list.text])
+        try Self.keepsTheTypes(choice, then, workflow: true)
+        _ = try await changeProjectWorkflow(main, .defaultType(key: key, list: list.write))
     }
 
     /// «Sign and colour…» of the type [key]: the tags `sign` and `colour` of
@@ -382,9 +560,12 @@ extension LiveHelperDaemon {
     /// Refused (`workflowBroken`) when, with the files changed, a type that
     /// applied [before] would not apply [after], would go by other stages
     /// or leave the project's choice; and, when [workflow] is written, when
-    /// the project's `workflow.md` would not apply.
+    /// the project's `workflow.md` would not apply. The type [leaving] is
+    /// the one that leaves the choice, and with [erased] it need not be
+    /// there after (task 534).
     static func keepsTheTypes(
-        _ before: TrackerWorkflowChoice, _ after: TrackerWorkflowChoice, workflow: Bool
+        _ before: TrackerWorkflowChoice, _ after: TrackerWorkflowChoice, workflow: Bool,
+        leaving: TrackerTypeKey? = nil, erased: Bool = false
     ) throws {
         if workflow, after.origin != .project {
             let issue = after.files.first { $0.origin == .project }?.problem
@@ -392,7 +573,7 @@ extension LiveHelperDaemon {
                 "after the change, " + (issue.map { "line \($0.line): \($0.message)" } ?? "workflow.md does not apply"))
         }
         for one in before.types {
-            guard let cycle = one.cycle else { continue }
+            guard let cycle = one.cycle, !erased || one.key != leaving else { continue }
             guard let then = after.type(one.key), let thenCycle = then.cycle else {
                 throw TrackerRefusal.workflowBroken(
                     "after the change, " + (after.type(one.key)?.problem ?? TrackerTypeBuild.noFile(one.key)))
@@ -400,7 +581,7 @@ extension LiveHelperDaemon {
             if thenCycle.asItGoes != cycle.asItGoes {
                 throw TrackerRefusal.workflowBroken("after the change, the type \(one.key) would go by other stages")
             }
-            if one.offered, !then.offered {
+            if one.offered, !then.offered, one.key != leaving {
                 throw TrackerRefusal.workflowBroken(
                     "after the change, the type \(one.key) would leave the project's choice")
             }

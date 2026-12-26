@@ -368,9 +368,9 @@ final class ConsoleQuitTests: XCTestCase {
     XCTAssertEqual(world.approvals, 0)
   }
 
-  /// The world goes on with or without consoles, and its last half minute
-  /// is written only when the window is asked.
-  func testNoConsoleAsksNoQuestionAndWaitsForTheWorldToBeWritten() {
+  /// What was typed is there with or without consoles, and the last of it is
+  /// written only when the window is asked.
+  func testNoConsoleAsksNoQuestionAndWaitsForTheDraftsToBeWritten() {
     let world = World()
     world.consoles = false
 
@@ -383,7 +383,7 @@ final class ConsoleQuitTests: XCTestCase {
     world.dartsAnswer?()
 
     XCTAssertEqual(world.replies, [true])
-    XCTAssertEqual(world.journal, ["quit: world written"])
+    XCTAssertEqual(world.journal, ["quit: drafts written"])
   }
 
   func testNoConsoleIsNotWaitedForPastTheDeadline() {
@@ -395,7 +395,7 @@ final class ConsoleQuitTests: XCTestCase {
     world.dartsAnswer?()
 
     XCTAssertEqual(world.replies, [true])
-    XCTAssertEqual(world.journal, ["quit: world not written in 3 s"])
+    XCTAssertEqual(world.journal, ["quit: drafts not written in 3 s"])
   }
 
   func testNoConsoleAndAWindowThatCannotBeAskedQuitAtOnce() {

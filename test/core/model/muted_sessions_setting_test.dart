@@ -5,23 +5,19 @@ import 'package:saqlume/core/model/settings.dart';
 ///
 /// Carried in the settings because both windows have to agree on them, and
 /// written by the helper rather than by a window — see the design — so this side
-/// only has to read them and carry them back whole.
+/// only has to read them.
 void main() {
   test('absent means nobody is muted', () {
     expect(Settings.fromJson(const {'sleep_mode': 'off'}).mutedSessions, isEmpty);
   });
 
-  test('the identifiers travel as written and come back whole', () {
+  test('the identifiers are read as written', () {
     final settings = Settings.fromJson(const {
       'sleep_mode': 'off',
       'muted_sessions': ['kj', 'a-session-from-a-later-build'],
     });
 
     expect(settings.mutedSessions, ['kj', 'a-session-from-a-later-build']);
-    expect(
-      Settings.fromJson(settings.toJson()).mutedSessions,
-      settings.mutedSessions,
-    );
   });
 
   test('anything that is not an identifier is dropped rather than guessed at', () {

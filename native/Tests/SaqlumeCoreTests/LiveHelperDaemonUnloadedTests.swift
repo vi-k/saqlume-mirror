@@ -1143,10 +1143,7 @@ private struct LoginArgumentReader: EphemeralArgumentReading {
 
 private extension DaemonFixture {
     func savedSettings() throws -> Settings {
-        try JSONDecoder().decode(
-            Settings.self,
-            from: Data(contentsOf: root.appendingPathComponent("settings.json"))
-        )
+        try Settings.kept(in: root)
     }
 }
 

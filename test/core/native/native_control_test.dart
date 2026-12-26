@@ -403,9 +403,6 @@ void main() {
     expect(arguments['quit'], 'q');
     expect(arguments['viewOverview'], 'Overview');
     expect(arguments['viewAlerts'], 'Alerts');
-    expect(arguments['viewWorld'], 'World');
-    // A build that shows the World says so; a release says false.
-    expect(arguments['viewWorldShown'], isTrue);
     expect(arguments.containsKey('viewSettings'), isFalse);
     expect(arguments.containsKey('viewLeftPanel'), isFalse);
     // The right panel's tabs, in the words of their buttons.
@@ -413,9 +410,7 @@ void main() {
     expect(arguments['viewHealth'], 'Health');
     expect(arguments['viewSource'], 'Source Control');
     expect(arguments['viewTodo'], 'To Do');
-    expect(arguments['viewWorldTab'], 'World');
     expect(arguments.containsKey('viewRightPanel'), isFalse);
-    expect(arguments.containsKey('viewWorldPanel'), isFalse);
     expect(arguments['viewPanels'], 'Panels');
     expect(arguments['viewPreferences'], 'Settings…');
     expect(arguments['viewFile'], 'File');
@@ -580,23 +575,6 @@ void main() {
     ]);
   });
 
-  test('the World item is told whether a world exists', () async {
-    final host = FakeNativeHost()..reply('setWorldMenu', null);
-
-    await const NativeControl().setWorldMenu(available: true);
-    host.fail('setWorldMenu', MissingPluginException());
-    await const NativeControl().setWorldMenu(available: false);
-
-    expect(host.calls.map((call) => call.method), [
-      'setWorldMenu',
-      'setWorldMenu',
-    ]);
-    expect(host.calls.map((call) => call.arguments), [
-      {'available': true},
-      {'available': false},
-    ]);
-  });
-
   test('asks the host for a task file, starting where it is told', () async {
     final host = FakeNativeHost()..reply('chooseTodoFile', '/p/todo.md');
 
@@ -714,7 +692,6 @@ void main() {
 const _view = ViewMenuLabels(
   overview: 'Overview',
   alerts: 'Alerts',
-  world: 'World',
   health: 'Health',
   preferences: 'Settings…',
   file: 'File',
@@ -733,7 +710,6 @@ const _view = ViewMenuLabels(
   source: 'Source Control',
   todo: 'To Do',
   routines: 'Routines',
-  worldTab: 'World',
   changesTab: 'Changes',
   panels: 'Panels',
   tools: 'Tools',

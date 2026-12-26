@@ -79,6 +79,14 @@ final class SettingsFileTests: XCTestCase {
         XCTAssertEqual(parse("runs.at_once = 3.5").broken, ["runs.at_once"])
     }
 
+    func testALineOfASettingUnderTheLockSetsNothing() {
+        let read = parse("agents.watch = false\nagents.watch\n")
+        XCTAssertEqual(read.values, [:])
+        XCTAssertEqual(read.broken, [])
+        XCTAssertEqual(read.problems.map(\.kind), [.ownerOnly, .malformed])
+        XCTAssertEqual(read.problems.first?.key, "agents.watch")
+    }
+
     func testAnUnknownSettingDoesNothingAndIsNamed() {
         let reading = parse("runs.atonce = 3\n")
         XCTAssertEqual(reading.values, [:])

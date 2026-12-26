@@ -86,8 +86,6 @@ import '../tracker/tracker_stage_actions.dart'
     show trackerStageActions, trackerStageNameOf;
 import '../tracker/tracker_task_view.dart';
 import '../tracker/tracker_working_view.dart';
-import '../world/view/world_page.dart';
-import '../world/world_runner.dart';
 import 'consent_plaque.dart';
 import 'consent_request.dart';
 import 'console_width.dart';
@@ -140,7 +138,6 @@ class CentrePages extends StatefulWidget {
     required this.launches,
     required this.chooseFolder,
     required this.host,
-    required this.world,
     this.windowInSight,
     this.quitAsking,
     this.onQuitGo,
@@ -175,11 +172,7 @@ class CentrePages extends StatefulWidget {
   /// window's, as a press on the session's row.
   final PanelHost host;
 
-  /// The world the «World» page shows. The app owns it: it runs whether the
-  /// page is open or not.
-  final WorldRunner world;
-
-  /// Whether the window is in the owner's sight, for the «World» page; in
+  /// Whether the window is in the owner's sight, for the consent plaque; in
   /// sight when nothing says.
   final ValueListenable<bool>? windowInSight;
 
@@ -1116,7 +1109,7 @@ class _CentrePagesState extends State<CentrePages> {
       },
       waits: () =>
           (job != null &&
-              (conductor.consoleShowing(job)?.holdsForQuestion ?? false)) ||
+              (conductor.consoleShowing(job)?.holdsWords ?? false)) ||
           (tracker?.waitsAtQuestion(
                 (holder) =>
                     trackerHolderTabs(
@@ -1127,9 +1120,16 @@ class _CentrePagesState extends State<CentrePages> {
                     key,
               ) ??
               false),
+      // A session up that asks its permission has no input line either.
+      wakes: () =>
+          job != null &&
+          !permission() &&
+          (conductor.consoleShowing(job)?.awaitsPrompt ?? false),
+      takesBack: () =>
+          job != null && (conductor.consoleShowing(job)?.holdsWaking ?? false),
       held: () => job == null
           ? const []
-          : conductor.consoleShowing(job)?.heldForQuestion ?? const [],
+          : conductor.consoleShowing(job)?.heldWords ?? const [],
       open: () {
         act(
           const Act(
@@ -2180,12 +2180,7 @@ class _CentrePagesState extends State<CentrePages> {
                                   question: key == null || row == null
                                       ? null
                                       : _question(key, row),
-                                  child: _shown(
-                                    key,
-                                    row,
-                                    takesKeys: takesKeys,
-                                    covered: shown != null,
-                                  ),
+                                  child: _shown(key, row, takesKeys: takesKeys),
                                 ),
                               ),
                             ),
@@ -2446,12 +2441,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// holds one and the conductor shows it; otherwise the page, so the centre
   /// is never left empty. [row] is the agent's, as the tabs over it have
   /// it ([_centreRow]).
-  Widget _shown(
-    String? key,
-    AgentSession? row, {
-    bool takesKeys = false,
-    bool covered = false,
-  }) {
+  Widget _shown(String? key, AgentSession? row, {bool takesKeys = false}) {
     final console = _consoleShown(controller, conductor);
     final terminal = _terminalShown(controller, conductor);
     if (console == null || terminal != null) {
@@ -2628,14 +2618,6 @@ class _CentrePagesState extends State<CentrePages> {
       DashboardSection.alerts => AlertsPage(
         key: DashboardSection.alerts.key,
         controller: controller,
-      ),
-      DashboardSection.world => WorldPage(
-        key: DashboardSection.world.key,
-        runner: widget.world,
-        windowInSight: widget.windowInSight,
-        newWorldNarrows: (width) => widget.window.layout.newWorldNarrows(width),
-        // A file's tab over the page hides the world (task 77, review).
-        covered: covered,
       ),
       DashboardSection.settings => SettingsPage(
         key: DashboardSection.settings.key,
@@ -2947,14 +2929,6 @@ ConsoleSession? _consoleShown(
   AppController controller,
   ConsoleConductor conductor,
 ) => controller.centreHoldsConsole ? conductor.shown : null;
-
-/// Whether the centre shows the «World» page: its section, with no
-/// terminal, console, item's page or project's page over it
-/// ([centrePageShown]). The panels keep folds of their own there. A page
-/// shown over the World keeps it as its section, and the panel follows the
-/// page (task 299, review round 1).
-bool centreShowsWorld(AppController controller, ConsoleConductor conductor) =>
-    centrePageShown(controller, conductor) == DashboardSection.world;
 
 /// The name the window's title starts with: the app's, with its tagline in
 /// English on both languages (the owner's word of 2026-10-28).

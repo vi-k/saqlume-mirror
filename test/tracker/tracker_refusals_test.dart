@@ -143,6 +143,42 @@ void main() {
       'Диск, на котором лежит workflow.md, не даёт saqlume безопасно '
       'переписать этот файл. Поправь его руками.',
     );
+    // A heading with a comment, which the helper does not rewrite: each
+    // place that says so (review of task 534, finding 5).
+    for (final (reason, file) in [
+      (
+        'the task heading of workflow.md holds a comment; take bug out of its '
+            'types by hand',
+        'workflow.md',
+      ),
+      (
+        'the task heading of workflow.md holds a comment; put bug first in '
+            'its types by hand',
+        'workflow.md',
+      ),
+      (
+        'the # heading of types/post.md holds a comment; change its sign and '
+            'colour by hand',
+        'types/post.md',
+      ),
+      (
+        "the heading of the sessions' names in workflow.md holds a comment; "
+            'change the name by hand',
+        'workflow.md',
+      ),
+    ]) {
+      expect(
+        said(
+          ru,
+          'tracker_write_failed',
+          'saqlume could not change the workflow file: $reason.',
+        ),
+        'В строке заголовка в файле $file есть комментарий, и saqlume её '
+        'не переписывает. Перенеси комментарий на другую строку и повтори '
+        'или поправь заголовок руками.',
+        reason: reason,
+      );
+    }
     expect(
       said(
         ru,

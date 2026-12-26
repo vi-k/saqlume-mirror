@@ -61,9 +61,6 @@ import 'window/linux_pages.dart';
 import 'window/native_window_memory.dart';
 import 'window/saqlume_app.dart';
 import 'window/window_controller.dart';
-import 'world/view/person_motion.dart';
-import 'world/world_runner.dart';
-import 'world/world_store.dart';
 
 Future<void> main() async {
   // First of all: what an agent compares with the moment of the build to
@@ -100,9 +97,6 @@ Future<void> main() async {
   // 2026-11-20).
   if (kDebugMode) trackerFeedLog = errors.log.createChild(name: 'feed');
   LicenseRegistry.addLicense(() async* {
-    yield const LicenseEntryWithLineBreaks([
-      'ACCAD human motion',
-    ], PersonMotion.attribution);
     yield const LicenseEntryWithLineBreaks(['prismjs'], prismLicense);
   });
   // Linux: what the Mac host answers, Dart answers itself; the runner keeps
@@ -233,20 +227,6 @@ Future<void> main() async {
       onFailure: (error) => errors.log.w('action log not written: $error'),
     );
   }
-  // A release does not show the World: «Мир не должен быть виден в релизе»
-  // (the owner, 2026-11-16). Its runner stays, empty, so the window needs no
-  // second shape: no world is read, so none runs, none is written, and its
-  // tab and its item in «View → Panels» never come.
-  const worldShown = !kReleaseMode;
-  // The world of the «World» page: one for the app's life, going on whenever
-  // the app runs, shown or not. Kept in memory in the test host: it is this
-  // same app on the owner's machine, and the world on his disk is his.
-  final world = WorldRunner(
-    store: underTests || !worldShown
-        ? MemoryWorldStore()
-        : FileWorldStore(worldPath(), before: plainWorldPath()),
-  );
-  if (worldShown) unawaited(world.load());
   void note(String line) => unawaited(native.consoleNote(line));
   // What becomes of each prompt the window sends, by its print and never
   // its words: «нигде нет информации, какая» (the owner, task 205).
@@ -310,7 +290,6 @@ Future<void> main() async {
     section: stored != null && centreJob == null
         ? DashboardSection.overview
         : window.layout.centre,
-    worldShown: worldShown,
     centreJob: centreJob,
     // An item's page of the tracker, as a console, over the page (task 125).
     centreItem: stored == null ? window.layout.centreItem : null,
@@ -534,7 +513,6 @@ Future<void> main() async {
         todo: TodoBook(ignore: TodoIgnore()),
         launches: launches,
         chooseFolder: native.chooseFolder,
-        world: world,
         trackerSaving: trackerSaving,
         limits: limits,
       ),

@@ -64,7 +64,7 @@ void main() {
           .shownTab(PanelTab.todo);
       final page = layout.atPlace('/a/.worktrees/x', blocks: '/a');
       expect(page.blockShut(todo, none), isTrue);
-      expect(page.memoryAt(world: false).tab, PanelTab.health);
+      expect(page.memoryHere.tab, PanelTab.health);
       expect(page.atPlace('/a/.worktrees/x', blocks: '/a'), same(page));
     });
   });

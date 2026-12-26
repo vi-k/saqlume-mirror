@@ -154,7 +154,7 @@ void main() {
 
   /// The design of 2026-11-06: the ⋯ names the agents' panel and the tabs
   /// by name, «Во вкладку To Do». «Скрыть» went by the owner's word of
-  /// 23:29, and the World holds no blocks.
+  /// 23:29, and the changes hold no blocks.
   testWidgets('⋯ names the agents\' panel and the other tabs that take '
       'blocks, and no Hide', (tester) async {
     final opened = await openWindow(
@@ -194,7 +194,7 @@ void main() {
       words.blockMenuToTab(words.tabRoutines),
     ]);
     expect(find.text('Hide'), findsNothing);
-    expect(find.text(words.blockMenuToTab(words.tabWorld)), findsNothing);
+    expect(find.text(words.blockMenuToTab(words.tabChanges)), findsNothing);
     await mouse?.removePointer();
   });
 
@@ -224,16 +224,15 @@ void main() {
       );
     }
     expect(
-      find.byKey(const Key('block-menu-processes-to-world')),
+      find.byKey(const Key('block-menu-processes-to-changes')),
       findsNothing,
     );
     await mouse?.removePointer();
   });
 
-  /// Whatever tab is open and whether a world is or not: the list is the
-  /// tabs that hold blocks.
+  /// Whatever tab is open: the list is the tabs that hold blocks.
   test('the places a block goes to are the agents\' panel and the tabs '
-      'that take blocks, never its own and never the World', () {
+      'that take blocks, never its own and never the changes\'', () {
     List<PanelTab?> places(PanelTab? from) => [
       for (final (tab, _) in otherPanels(from, words)) tab,
     ];

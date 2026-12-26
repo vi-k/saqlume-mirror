@@ -101,7 +101,7 @@ afterwards.
 - **Emulators have no Show button**: the window cannot raise another program's
   window under Wayland.
 - **The menu bar sits under the window's title**, and the right panel's tabs
-  are Ctrl+Shift+F1 to F6.
+  are Ctrl+Shift+F1 to F5 and F7.
 
 ## Removing saqlume
 

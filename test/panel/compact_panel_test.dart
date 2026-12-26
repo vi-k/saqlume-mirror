@@ -17470,9 +17470,9 @@ void main() {
       await tester.pumpAndSettle();
 
       final request = helper.requests.lastWhere(
-        (request) => request.type == 'set_process_rows',
+        (request) => request.type == 'change_setting',
       );
-      expect(request.payload, {'rows': 7});
+      expect(request.payload, {'key': 'processes.rows', 'value': 7});
       expect(
         helper.requests.where((request) => request.type == 'update_settings'),
         isEmpty,
@@ -17521,8 +17521,41 @@ void main() {
       await tester.tap(item(10));
       await tester.pumpAndSettle();
       expect(
-        helper.requests.where((request) => request.type == 'set_process_rows'),
+        helper.requests.where((request) => request.type == 'change_setting'),
         isEmpty,
+      );
+    });
+
+    /// A session or a line of the settings file asks for any length.
+    testWidgets('a length that is none of the steps stands among them, lit', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        snapshot: snapshotJson(
+          settings: settingsJson(compactProcessRows: 9),
+          topConsumers: busy(9),
+        ),
+        blockMenu: menu,
+      );
+
+      await openMenu(tester);
+      final toggle = tester.widget<ToggleButtons>(
+        find.byKey(const Key('process-rows-switch')),
+      );
+      expect(
+        [for (final child in toggle.children) (child as Text).data],
+        ['5', '7', '9', '10', '15', '20'],
+      );
+      expect(toggle.isSelected, [false, false, true, false, false, false]);
+
+      await tester.tap(item(10));
+      await tester.pumpAndSettle();
+      expect(
+        helper.requests
+            .lastWhere((request) => request.type == 'change_setting')
+            .payload,
+        {'key': 'processes.rows', 'value': 10},
       );
     });
 
@@ -17558,8 +17591,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(frame(), CompactBlock.lineColour);
 
-      helper.reply('set_process_rows', {});
-      helper.hold('set_process_rows');
+      helper.reply('change_setting', {});
+      helper.hold('change_setting');
       await openMenu(tester, mouse: mouse);
       await tester.tap(item(7));
       await tester.pumpAndSettle();
@@ -17573,7 +17606,7 @@ void main() {
       await tester.pump();
       expect(frame(), Colors.transparent);
 
-      helper.letGo('set_process_rows');
+      helper.letGo('change_setting');
       await tester.pump();
       helper.publish(
         snapshotJson(
@@ -17609,8 +17642,8 @@ void main() {
         ),
         blockMenu: menu,
       );
-      helper.reply('set_process_rows', {});
-      helper.hold('set_process_rows');
+      helper.reply('change_setting', {});
+      helper.hold('change_setting');
 
       await openMenu(tester);
       await tester.tap(item(5));
@@ -17618,7 +17651,7 @@ void main() {
 
       expect(_row('p6'), findsOneWidget);
       expect(_row('p5'), findsNothing);
-      helper.letGo('set_process_rows');
+      helper.letGo('change_setting');
     });
   });
 

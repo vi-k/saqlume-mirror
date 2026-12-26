@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,7 +13,6 @@ import '../../tracker/tracker_model.dart';
 import '../../tracker/tracker_row_entries.dart';
 import '../../tracker/tracker_rows.dart';
 import '../../tracker/tracker_sessions.dart' show trackerHeardLive;
-import '../../tracker/tracker_type_dialog.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart';
 import '../block_menu.dart';
@@ -285,35 +282,6 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
       button: BlockMenuButton(
         kind: CompactBlockKind.trackerWorking,
         window: widget.window,
-        extra: [
-          // A type of task of the project's own (task 424): a project with
-          // no type at all has it too, so its first type is made here.
-          MenuItemButton(
-            key: const Key('todo-tracker-new-type'),
-            style: panelMenuItemStyle(theme),
-            overflowAxis: inCardOverflow,
-            onPressed: acted(
-              const Act(OwnerAction.workflowPress, what: ActOf.newType),
-              tracker.connected
-                  ? () {
-                      widget.onCloseCard?.call();
-                      unawaited(
-                        showTrackerNewTypeDialog(
-                          context,
-                          workflow: tracker.list(project)?.workflow,
-                          access: TrackerTypeAccess.of(
-                            tracker,
-                            project,
-                            editFile: links.editFile,
-                          ),
-                        ),
-                      );
-                    }
-                  : null,
-            ),
-            child: Text(words.trackerTypeNewMenu),
-          ),
-        ],
       ),
       carried: BlockMenuSlot.carriedOf(context),
       child: block,

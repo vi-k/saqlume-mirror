@@ -16,8 +16,6 @@ import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/window/centre.dart';
 import 'package:saqlume/window/window_controller.dart';
-import 'package:saqlume/world/world_runner.dart';
-import 'package:saqlume/world/world_store.dart';
 
 import 'fake_bottom_store.dart';
 import 'fake_console_pty.dart';
@@ -108,14 +106,10 @@ class _CentreAppState extends State<CentreApp> {
   /// No task file is chosen, and the owner cancels every panel.
   late final _todo = widget.todo ?? TodoBook();
 
-  /// No world yet, and none on the owner's disk.
-  late final _worldRunner = WorldRunner(store: MemoryWorldStore());
-
   @override
   void dispose() {
     if (widget.window == null) _window.dispose();
     if (widget.consoles == null) _conductor.dispose();
-    _worldRunner.dispose();
     if (widget.todo == null) unawaited(_todo.dispose());
     super.dispose();
   }
@@ -145,7 +139,6 @@ class _CentreAppState extends State<CentreApp> {
           launches: _launches,
           chooseFolder: widget.chooseFolder ?? chooseNoFolder,
           host: _host,
-          world: _worldRunner,
           windowInSight: widget.windowInSight,
           tracker: widget.tracker,
           onCloseItem: widget.onCloseItem,

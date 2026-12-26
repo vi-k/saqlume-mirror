@@ -24,4 +24,25 @@ void main() {
       ),
     );
   });
+
+  String? title(String kind) =>
+      SettingsProblems.tryFromJson({'id': 'one', 'kind': kind})?.title(words);
+
+  test('a setting the owner alone changes: where', () {
+    expect(title('owner_only'), 'Only you change this setting');
+    expect(
+      body({'kind': 'owner_only', 'key': 'agents.run_commands'}),
+      'settings.conf, line 5: agents.run_commands. The line changes nothing: '
+      "this setting is changed in saqlume's Settings.",
+    );
+  });
+
+  test('Telegram on without a token: what comes first', () {
+    expect(title('needs'), 'Telegram is not on');
+    expect(
+      body({'kind': 'needs', 'key': 'telegram.on', 'needs': 'telegram_token'}),
+      "settings.conf, line 5: telegram.on. First save the bot's token in "
+      "saqlume's Settings.",
+    );
+  });
 }

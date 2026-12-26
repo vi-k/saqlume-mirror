@@ -49,7 +49,9 @@ void refuseWorkflowShapesTheHelperRefuses(FakeHelper helper) {
 /// ([problem]), and its cycle by the
 /// keys of its [stages], each named by its key, the last a gate; none for
 /// a type that does not apply. Its [fields] as the summary declares them
-/// (task 425): none from a helper of before.
+/// (task 425): none from a helper of before. Whether the project's list
+/// names it ([listed]), the project's own [file] of it and what is wrong
+/// with that ([fileProblem]), task 534: none from a helper of before.
 Map<String, Object?> trackerTypeJson(
   String key, {
   String? name,
@@ -64,6 +66,9 @@ Map<String, Object?> trackerTypeJson(
   String? problem,
   List<String>? stages = const ['build'],
   List<Map<String, Object?>>? fields,
+  bool? listed,
+  String? file,
+  String? fileProblem,
 }) => {
   'key': key,
   'name': name ?? key,
@@ -75,6 +80,9 @@ Map<String, Object?> trackerTypeJson(
   'inherited': inherited,
   'own': ?own,
   'offered': offered,
+  'listed': ?listed,
+  'file': ?file,
+  'file_problem': ?fileProblem,
   'problem': problem,
   'cycle': switch (stages) {
     final stages? => [

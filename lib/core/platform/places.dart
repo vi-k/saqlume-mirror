@@ -145,9 +145,6 @@ class Places {
   /// The journal of the owner's actions in the window.
   String get actions => '$data/actions';
 
-  /// The world the window remembers between launches.
-  String get world => '$data/world';
-
   /// An agent's runs, in a folder only the owner can open.
   String get runs => '$data/runs';
 

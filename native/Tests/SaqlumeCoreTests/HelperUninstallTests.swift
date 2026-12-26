@@ -72,9 +72,23 @@ final class HelperUninstallTests: XCTestCase {
         XCTAssertFalse(codex.contains("mcp_servers.saqlume"), codex)
         XCTAssertTrue(codex.contains("[mcp_servers.other]\ncommand = \"/usr/bin/other\""), codex)
         XCTAssertEqual(keychain.stored(), [])
-        let settings = try JSONDecoder().decode(
-            Settings.self, from: Data(contentsOf: places.data.appendingPathComponent("settings.json")))
-        XCTAssertFalse(settings.telegramEnabled)
+        XCTAssertFalse(try Settings.kept(in: places.data).telegramEnabled)
+    }
+
+    /// Off in the settings file and in the one from before it, whichever of
+    /// them is there: an installation on the same data starts no bot.
+    func testTelegramIsOffInWhicheverFilesAreThere() throws {
+        let (hands, places, _) = try arrange(store: .unavailable, telegram: false)
+        let settings = places.data.appendingPathComponent("settings.conf")
+        try Data("app.theme = \"dark\"\ntelegram.on = true\n".utf8).write(to: settings)
+
+        XCTAssertEqual(try hands.removeWithoutHelper(places: places), "unavailable")
+
+        XCTAssertEqual(try String(contentsOf: settings, encoding: .utf8), "app.theme = \"dark\"\n")
+        try FileManager.default.removeItem(at: places.data.appendingPathComponent("settings.json"))
+        try Data("telegram.on = true\n".utf8).write(to: settings)
+        XCTAssertEqual(try hands.removeWithoutHelper(places: places), "unavailable")
+        XCTAssertNil(try hands.removeWithoutHelper(places: places))
     }
 
     func testALockedStoreLeavesNoHookAndSaysATokenMayBeLeft() throws {

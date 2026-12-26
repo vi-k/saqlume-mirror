@@ -54,6 +54,54 @@ final _refusedAway = <String, _Refusal>{};
 /// 346).
 typedef _Refusal = ({String words, bool asks});
 
+/// [text], a way pressed under the console of [session] and never typed
+/// there, back in its Conversation's prompt, before what is written there
+/// ([_backToDraft]).
+void wayBackToPrompt(
+  AgentSession session,
+  String text, {
+  bool refused = false,
+  bool asks = false,
+}) => _backToDraft(
+  conversationPromptDrafts.keyNow(promptDraftKey(session)),
+  PromptDraft.atEnd(text.trimRight()),
+  refused: refused,
+  asks: asks,
+);
+
+/// [sent] put before the draft of [key], where a field showing it hears it
+/// ([PromptDraftBook.listen]); said there as [refused] until it is written
+/// again ([_refusedAway]), the session asking something in its terminal
+/// with [asks].
+void _backToDraft(
+  String key,
+  PromptDraft sent, {
+  required bool refused,
+  required bool asks,
+}) {
+  final book = conversationPromptDrafts;
+  final draft = book[key];
+  final images = List<String>.unmodifiable({...sent.images, ...?draft?.images});
+  final back = draft == null || draft.text.trim().isEmpty
+      ? PromptDraft(
+          sent.text,
+          base: sent.base,
+          extent: sent.extent,
+          images: images,
+        )
+      : PromptDraft.atEnd(_wordsBefore(sent, draft.text), images: images);
+  if (refused) _refusedAway[key] = (words: back.text, asks: asks);
+  book.put(key, back);
+}
+
+/// [sent]'s words, then [written] under them; either alone.
+String _wordsBefore(PromptDraft sent, String written) =>
+    switch ((sent.text.trim(), written.trim())) {
+      (final text, '') => text,
+      ('', final written) => written,
+      (final text, final written) => '$text\n$written',
+    };
+
 /// What [session]'s draft goes by: its conversation, as its agent names it,
 /// where the helper says — the window's restart ends the process of an agent
 /// in a terminal of the window, and the conversation resumed has a new one,
@@ -219,6 +267,8 @@ final class ConsoleQuestion {
     required this.asks,
     this.questions = const [],
     this.waits = _none,
+    this.wakes = _none,
+    this.takesBack = _none,
     this.held = _nothing,
     this.open,
   });
@@ -236,6 +286,15 @@ final class ConsoleQuestion {
   /// Whether the window keeps the owner's words for it till the question
   /// goes: an answer or a decision on a task pressed meanwhile.
   final bool Function() waits;
+
+  /// Whether the session is still coming up, its input line never drawn
+  /// yet: what is sent it waits for that, and the line says so while
+  /// anything does (task 572).
+  final bool Function() wakes;
+
+  /// Whether Escape in the Conversation takes back what the console keeps:
+  /// what was given while its session came up.
+  final bool Function() takesBack;
 
   /// The words of the owner's prompts the console keeps till the question
   /// goes, the first first: shown under the line, quiet, that they are not
@@ -970,7 +1029,17 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
             _back(key, was, refused: true, asks: asks?.call() ?? false);
           }
 
-          if (deliver(text, images: images, onDropped: refused)) {
+          void takenBack() {
+            chosenWays.put(id, ways);
+            _back(key, was);
+          }
+
+          if (deliver(
+            text,
+            images: images,
+            onDropped: refused,
+            onTakenBack: takenBack,
+          )) {
             // Kept a day from now: codex reads the file as it sends its
             // turn.
             PromptPictures.sent(images);
@@ -1003,34 +1072,15 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     bool refused = false,
     bool asks = false,
   }) {
-    final text = sent.text.trim();
-    String before(String? written) => switch (written?.trim()) {
-      null || '' => text,
-      final written => text.isEmpty ? written : '$text\n$written',
-    };
-    List<String> with_(List<String>? waiting) =>
-        List.unmodifiable({...sent.images, ...?waiting});
     // Sent from a launch's row, it comes back to the helper's row of it
     // ([carryLaunchPrompt]).
     key = conversationPromptDrafts.keyNow(key);
     if (!mounted || _draftKey != key) {
-      final book = conversationPromptDrafts;
-      final draft = book[key];
-      final back = draft == null || draft.text.trim().isEmpty
-          ? PromptDraft(
-              sent.text,
-              base: sent.base,
-              extent: sent.extent,
-              images: with_(draft?.images),
-            )
-          : PromptDraft.atEnd(before(draft.text), images: with_(draft.images));
-      if (refused) _refusedAway[key] = (words: back.text, asks: asks);
-      book.put(key, back);
-      return;
+      return _backToDraft(key, sent, refused: refused, asks: asks);
     }
     final empty = _text.text.trim().isEmpty;
-    final back = empty ? sent.text : before(_text.text);
-    setState(() => _images = with_(_images));
+    final back = empty ? sent.text : _wordsBefore(sent, _text.text);
+    setState(() => _images = List.unmodifiable({...sent.images, ..._images}));
     _put(
       empty
           ? _valueOf(sent)
@@ -1145,14 +1195,19 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
                 return const SizedBox.shrink();
               }
               final asked = asks ? question.questions : const <Never>[];
+              final state = !asks
+                  ? question.wakes()
+                        ? words.conversationConsoleWakes
+                        : words.conversationConsoleWaits
+                  : waits
+                  ? words.conversationConsoleAsksHeld
+                  : asked.isEmpty
+                  ? words.conversationConsoleAsks
+                  : words.conversationConsoleAnswerThere;
               final said = Text(
-                !asks
-                    ? words.conversationConsoleWaits
-                    : waits
-                    ? words.conversationConsoleAsksHeld
-                    : asked.isEmpty
-                    ? words.conversationConsoleAsks
-                    : words.conversationConsoleAnswerThere,
+                question.takesBack()
+                    ? words.conversationHeldUnder(state)
+                    : state,
                 key: const ValueKey('conversation-console-asks'),
                 style: type.copyWith(color: console.yellow),
                 strutStyle: grid.strut,

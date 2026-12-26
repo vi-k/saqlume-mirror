@@ -262,31 +262,31 @@ final class ViewMenuTests: XCTestCase {
     // «File» stands between the app menu and this one.
     let items = try XCTUnwrap(main.items[2].submenu?.items)
     XCTAssertEqual(
-      items.prefix(8).map(\.title),
+      items.prefix(7).map(\.title),
       [
-        "Overview", "Alerts", "World", "Panels", "Terminal", "Conversation", "Animation", "Signs",
+        "Overview", "Alerts", "Panels", "Terminal", "Conversation", "Animation", "Signs",
       ])
-    XCTAssertEqual(items.prefix(3).map(\.keyEquivalent), ["1", "2", "3"])
+    XCTAssertEqual(items.prefix(3).map(\.keyEquivalent), ["1", "2", ""])
     // The right panel's tabs in a submenu of their own, the owner's word of
     // 2026-11-02 «давай выделим отдельный раздел Панели».
-    XCTAssertEqual(items[3].submenu?.items.count, 7)
-    XCTAssertTrue(items[8].isSeparatorItem)
-    XCTAssertEqual(items[9].title, "Enter Full Screen")
-    // Under ⌘ alone, the owner's word of 2026-10-28: the pages on ⌘1 to ⌘3
-    // in the menu's order.
-    let pages = [items[0], items[1], items[2]]
+    XCTAssertEqual(items[2].submenu?.items.count, 6)
+    XCTAssertTrue(items[7].isSeparatorItem)
+    XCTAssertEqual(items[8].title, "Enter Full Screen")
+    // Under ⌘ alone, the owner's word of 2026-10-28: the pages on ⌘1 and
+    // ⌘2 in the menu's order.
+    let pages = [items[0], items[1]]
     XCTAssertTrue(pages.allSatisfy { $0.keyEquivalentModifierMask == .command })
     for item in pages {
       _ = item.target?.perform(item.action, with: item)
     }
-    XCTAssertEqual(opened, ["overview", "alerts", "world"])
+    XCTAssertEqual(opened, ["overview", "alerts"])
     XCTAssertEqual(toggled, [])
   }
 
   /// The right panel's tabs under «Panels», in the order of their buttons,
   /// each on a letter under ⌃⌘: ⌃⌘H Health, first by the owner's task 29,
   /// ⌃⌘E Explorer, ⌃⌘G Source Control, ⌃⌘T To Do, ⌃⌘S Routines,
-  /// ⌃⌘W World, ⌃⌘C Changes. Letters to remember them by, under two
+  /// ⌃⌘C Changes. Letters to remember them by, under two
   /// modifiers so that a slip of the hand never meets ⌘Q or ⌘W: the owner's word of
   /// 2026-11-06 «клавиши надо поменять. думаю, сделать буквенные […] опасно
   /// делать с одним Cmd», and of 2026-11-07 «ставь клавиши как
@@ -295,13 +295,12 @@ final class ViewMenuTests: XCTestCase {
     let main = mainMenu()
     let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { _ in })
     menu.install(in: main)
-    menu.setWorld(available: true)
-    let panels = try XCTUnwrap(main.items[2].submenu?.items[3].submenu?.items)
+    let panels = try XCTUnwrap(main.items[2].submenu?.items[2].submenu?.items)
 
     XCTAssertEqual(
       panels.map(\.title),
-      ["Health", "Explorer", "Source Control", "To Do", "Routines", "World", "Changes"])
-    XCTAssertEqual(panels.map(\.keyEquivalent), ["h", "e", "g", "t", "s", "w", "c"])
+      ["Health", "Explorer", "Source Control", "To Do", "Routines", "Changes"])
+    XCTAssertEqual(panels.map(\.keyEquivalent), ["h", "e", "g", "t", "s", "c"])
     XCTAssertTrue(
       panels.allSatisfy { $0.keyEquivalentModifierMask == [.control, .command] })
     for item in panels {
@@ -322,15 +321,14 @@ final class ViewMenuTests: XCTestCase {
     var toggled: [String] = []
     let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { toggled.append($0) })
     menu.install(in: main)
-    menu.setWorld(available: true)
     menu.setChanges(available: true)
-    let panels = try XCTUnwrap(main.items[2].submenu?.items[3].submenu?.items)
+    let panels = try XCTUnwrap(main.items[2].submenu?.items[2].submenu?.items)
 
     for item in panels {
       XCTAssertTrue(menu.validateMenuItem(item), item.title)
       _ = item.target?.perform(item.action, with: item)
     }
-    XCTAssertEqual(toggled, ["health", "explorer", "source", "todo", "routines", "world", "changes"])
+    XCTAssertEqual(toggled, ["health", "explorer", "source", "todo", "routines", "changes"])
   }
 
   /// The bottom terminal's item stands after «Panels», on ⌘J as in VS
@@ -344,11 +342,11 @@ final class ViewMenuTests: XCTestCase {
     menu.install(in: main)
 
     let items = try XCTUnwrap(main.items[2].submenu?.items)
-    XCTAssertEqual(items[4].title, "Terminal")
-    XCTAssertEqual(items[4].keyEquivalent, "j")
-    XCTAssertEqual(items[4].keyEquivalentModifierMask, .command)
-    XCTAssertEqual(items[6].title, "Animation")
-    _ = items[4].target?.perform(items[4].action, with: items[4])
+    XCTAssertEqual(items[3].title, "Terminal")
+    XCTAssertEqual(items[3].keyEquivalent, "j")
+    XCTAssertEqual(items[3].keyEquivalentModifierMask, .command)
+    XCTAssertEqual(items[5].title, "Animation")
+    _ = items[3].target?.perform(items[3].action, with: items[3])
     XCTAssertEqual(toggled, 1)
   }
 
@@ -365,7 +363,7 @@ final class ViewMenuTests: XCTestCase {
 
     menu.install(in: main)
 
-    let item = try XCTUnwrap(main.items[2].submenu?.items[5])
+    let item = try XCTUnwrap(main.items[2].submenu?.items[4])
     XCTAssertEqual(item.title, "Conversation")
     XCTAssertEqual(item.keyEquivalent, "y")
     XCTAssertEqual(item.keyEquivalentModifierMask, .command)
@@ -428,7 +426,7 @@ final class ViewMenuTests: XCTestCase {
 
     menu.install(in: NSApp.mainMenu)
 
-    XCTAssertEqual(menu.items[4].keyEquivalent, "j")
+    XCTAssertEqual(menu.items[3].keyEquivalent, "j")
     XCTAssertEqual(jump.keyEquivalent, "")
   }
 
@@ -439,8 +437,8 @@ final class ViewMenuTests: XCTestCase {
     let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { _ in })
     menu.install(in: main)
     let view = try XCTUnwrap(main.items[2].submenu?.items)
-    let item = view[4]
-    let others = [view[0], view[1], view[2], try XCTUnwrap(view[3].submenu?.items[1])]
+    let item = view[3]
+    let others = [view[0], view[1], try XCTUnwrap(view[2].submenu?.items[1])]
 
     XCTAssertFalse(menu.validateMenuItem(item))
     menu.setTerminalAvailable(true)
@@ -460,7 +458,7 @@ final class ViewMenuTests: XCTestCase {
     let menu = ViewMenu(
       onOpenSection: { _ in }, onToggleTab: { _ in }, onToggleAnimation: { toggled += 1 })
     menu.install(in: main)
-    let item = try XCTUnwrap(main.items[2].submenu?.items[6])
+    let item = try XCTUnwrap(main.items[2].submenu?.items[5])
 
     XCTAssertEqual(item.title, "Animation")
     XCTAssertTrue(item.isHidden, "kept for the day a frame redraws a part")
@@ -484,7 +482,7 @@ final class ViewMenuTests: XCTestCase {
     let menu = ViewMenu(
       onOpenSection: { _ in }, onToggleTab: { _ in }, onChooseSigns: { chosen.append($0) })
     menu.install(in: main)
-    let signs = try XCTUnwrap(main.items[2].submenu?.items[7])
+    let signs = try XCTUnwrap(main.items[2].submenu?.items[6])
     let sub = try XCTUnwrap(signs.submenu?.items)
 
     XCTAssertEqual(signs.title, "Signs")
@@ -510,24 +508,21 @@ final class ViewMenuTests: XCTestCase {
 
     let file = try XCTUnwrap(main.items[1].submenu?.items)
     let view = try XCTUnwrap(main.items[2].submenu?.items)
-    let panels = try XCTUnwrap(view[3].submenu?.items)
-    let signs = try XCTUnwrap(view[7].submenu?.items)
-    for item in file + Array(view.prefix(8)) + panels + signs where !item.isSeparatorItem {
+    let panels = try XCTUnwrap(view[2].submenu?.items)
+    let signs = try XCTUnwrap(view[6].submenu?.items)
+    for item in file + Array(view.prefix(7)) + panels + signs where !item.isSeparatorItem {
       XCTAssertNotNil(item.image, item.title)
     }
     let preferences = try XCTUnwrap(main.items[0].submenu?.items.first)
     XCTAssertNotNil(preferences.image, preferences.title)
     XCTAssertEqual(signs.map { $0.image?.isTemplate }, [true, true])
-    // The tabs wear their signs, and the World's page the globe its tab
-    // wears: one sign for the World, the owner's word of 2026-11-02. Each
-    // item after them its own: they are handed out by place, and an item
+    // The tabs wear their signs, and each item after them its own: they are handed out by place, and an item
     // gone gave the next its sign.
     let worn =
       Array(zip(panels, ViewMenu.tabs.map(\.sign))) + [
-        (view[2], ViewMenu.worldSign),
-        (view[4], "rectangle.bottomthird.inset.filled"),
-        (view[5], "clock.arrow.circlepath"),
-        (view[6], "sparkles"),
+        (view[3], "rectangle.bottomthird.inset.filled"),
+        (view[4], "clock.arrow.circlepath"),
+        (view[5], "sparkles"),
       ]
     for (item, sign) in worn {
       let symbol = try XCTUnwrap(NSImage(systemSymbolName: sign, accessibilityDescription: nil))
@@ -553,10 +548,10 @@ final class ViewMenuTests: XCTestCase {
 
     let file = try XCTUnwrap(main.items[1].submenu?.items)
     let view = try XCTUnwrap(main.items[2].submenu?.items)
-    let panels = try XCTUnwrap(view[3].submenu?.items)
-    let signs = try XCTUnwrap(view[7].submenu?.items)
+    let panels = try XCTUnwrap(view[2].submenu?.items)
+    let signs = try XCTUnwrap(view[6].submenu?.items)
     let preferences = try XCTUnwrap(main.items[0].submenu?.items.first)
-    let items = (file + Array(view.prefix(8)) + panels + signs + [preferences]).filter {
+    let items = (file + Array(view.prefix(7)) + panels + signs + [preferences]).filter {
       !$0.isSeparatorItem
     }
     XCTAssertGreaterThanOrEqual(items.count, 15)
@@ -579,30 +574,6 @@ final class ViewMenuTests: XCTestCase {
     menu.items.flatMap { [$0] + ($0.submenu.map(allItems(of:)) ?? []) }
   }
 
-  /// World's item under «Panels»: out of the menu and its key off
-  /// until the window says a world exists, and gone again with the world,
-  /// as the World's button in the column.
-  func testTheWorldsItemHidesWithoutAWorld() throws {
-    let main = mainMenu()
-    var toggled: [String] = []
-    let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { toggled.append($0) })
-    menu.install(in: main)
-    let item = try XCTUnwrap(main.items[2].submenu?.items[3].submenu?.item(withTitle: "World"))
-
-    XCTAssertEqual(item.keyEquivalent, "w")
-    XCTAssertEqual(item.keyEquivalentModifierMask, [.control, .command])
-    XCTAssertTrue(item.isHidden)
-    XCTAssertFalse(menu.validateMenuItem(item))
-    menu.setWorld(available: true)
-    XCTAssertFalse(item.isHidden)
-    XCTAssertTrue(menu.validateMenuItem(item))
-    _ = item.target?.perform(item.action, with: item)
-    XCTAssertEqual(toggled, ["world"])
-    menu.setWorld(available: false)
-    XCTAssertTrue(item.isHidden)
-    XCTAssertFalse(menu.validateMenuItem(item))
-  }
-
   /// The list of the changes the centre shows (task 483), the last under
   /// «Panels»: always in the menu, grey until the window says the centre
   /// shows some.
@@ -611,7 +582,7 @@ final class ViewMenuTests: XCTestCase {
     var toggled: [String] = []
     let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { toggled.append($0) })
     menu.install(in: main)
-    let item = try XCTUnwrap(main.items[2].submenu?.items[3].submenu?.items.last)
+    let item = try XCTUnwrap(main.items[2].submenu?.items[2].submenu?.items.last)
 
     XCTAssertEqual(item.title, "Changes")
     XCTAssertEqual(item.keyEquivalent, "c")
@@ -627,32 +598,6 @@ final class ViewMenuTests: XCTestCase {
     XCTAssertFalse(menu.validateMenuItem(item))
   }
 
-  /// A build that does not show the World, a release, says so with the
-  /// words: «World» leaves «View», its ⌘3 with it, and comes back when a
-  /// build that shows it says so.
-  func testTheWorldsPageItemGoesWhenTheBuildDoesNotShowIt() throws {
-    let main = mainMenu()
-    var opened: [String] = []
-    let menu = ViewMenu(onOpenSection: { opened.append($0) }, onToggleTab: { _ in })
-    menu.install(in: main)
-    let item = try XCTUnwrap(main.items[2].submenu?.items[2])
-    XCTAssertEqual(item.keyEquivalent, "3")
-    XCTAssertFalse(item.isHidden)
-    XCTAssertTrue(menu.validateMenuItem(item))
-
-    var labels = ViewMenuLabels.english
-    labels.worldShown = false
-    menu.apply(labels)
-
-    XCTAssertTrue(item.isHidden)
-    XCTAssertFalse(menu.validateMenuItem(item))
-    labels.worldShown = true
-    menu.apply(labels)
-    XCTAssertFalse(item.isHidden)
-    XCTAssertTrue(menu.validateMenuItem(item))
-    XCTAssertEqual(opened, [])
-  }
-
   /// The tabs' words come from Dart, the words their buttons say.
   func testTheTabsWordsFollowTheLanguage() throws {
     let main = mainMenu()
@@ -660,17 +605,16 @@ final class ViewMenuTests: XCTestCase {
     menu.install(in: main)
     var labels = ViewMenuLabels.english
     labels.health = "Здоровье"
-    labels.worldTab = "Мир"
 
     menu.apply(labels)
 
     let items = try XCTUnwrap(main.items[2].submenu?.items)
-    let panels = try XCTUnwrap(items[3].submenu?.items)
+    let panels = try XCTUnwrap(items[2].submenu?.items)
     XCTAssertEqual(
       panels.map(\.title),
-      ["Здоровье", "Explorer", "Source Control", "To Do", "Routines", "Мир", "Changes"])
-    XCTAssertEqual(items[6].title, "Animation")
-    XCTAssertEqual(items[7].title, "Signs")
+      ["Здоровье", "Explorer", "Source Control", "To Do", "Routines", "Changes"])
+    XCTAssertEqual(items[5].title, "Animation")
+    XCTAssertEqual(items[6].title, "Signs")
   }
 
   /// ⌘, opens the settings, in the centre. The nib has the item and nothing
@@ -950,20 +894,20 @@ final class ViewMenuTests: XCTestCase {
         history: "Беседа",
         newTerminal: "Новый терминал",
         animation: "Анимация", signs: "Значки",
-        robots: "Роботы", cups: "Чашки", world: "Мир",
+        robots: "Роботы", cups: "Чашки",
         openInEditor: "Открыть в редакторе кода", revealInFinder: "Показать в Finder",
         explorer: "Проводник", source: "Source Control", todo: "To Do",
-        routines: "Сценарии", worldTab: "Мир", changesTab: "Изменения", panels: "Панели"))
+        routines: "Сценарии", changesTab: "Изменения", panels: "Панели"))
 
     let items = try XCTUnwrap(main.items[2].submenu?.items)
     XCTAssertEqual(
-      items.prefix(7).map(\.title),
-      ["Обзор", "Происшествия", "Мир", "Панели", "Терминал", "Беседа", "Анимация"])
-    XCTAssertEqual(items[3].submenu?.title, "Панели")
+      items.prefix(6).map(\.title),
+      ["Обзор", "Происшествия", "Панели", "Терминал", "Беседа", "Анимация"])
+    XCTAssertEqual(items[2].submenu?.title, "Панели")
     XCTAssertEqual(
-      items[3].submenu?.items.map(\.title),
-      ["Здоровье", "Проводник", "Source Control", "To Do", "Сценарии", "Мир", "Изменения"])
-    let signs = try XCTUnwrap(items[7])
+      items[2].submenu?.items.map(\.title),
+      ["Здоровье", "Проводник", "Source Control", "To Do", "Сценарии", "Изменения"])
+    let signs = try XCTUnwrap(items[6])
     XCTAssertEqual(signs.title, "Значки")
     XCTAssertEqual(signs.submenu?.items.map(\.title), ["Роботы", "Чашки"])
     XCTAssertEqual(main.items[0].submenu?.items.first?.title, "Настройки…")
@@ -991,7 +935,7 @@ final class ViewMenuTests: XCTestCase {
 
     XCTAssertEqual(main.items.count, 4)
     XCTAssertEqual(try XCTUnwrap(main.items[1].submenu?.items).count, 6)
-    XCTAssertEqual(try XCTUnwrap(main.items[2].submenu?.items).count, 10)
+    XCTAssertEqual(try XCTUnwrap(main.items[2].submenu?.items).count, 9)
     XCTAssertEqual(try XCTUnwrap(main.items[3].submenu?.items).count, 3)
   }
 }

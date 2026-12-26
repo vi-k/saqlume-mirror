@@ -21,7 +21,7 @@ extension HelperRouteKind {
              .prepareForceStop,
              .acknowledgeSession, .setSessionTracking, .setProcessPin,
              .setSleepChoices, .setPanelFold, .setDevicePin, .setFolderPin,
-             .setProcessRows,
+             .setProcessRows, .changeSetting,
              .setAgentSection, .setSessionSection, .setSectionOrder,
              .setSectionColour,
              .prepareProcessStop, .prepareProcessesStop, .setOwnerTerminal,
@@ -668,6 +668,11 @@ extension HelperRouteRequest {
                 reset: try nullable(payload["reset"], flag) ?? false,
                 preview: try nullable(payload["preview"], flag) ?? false,
                 quote: try nullable(payload["quote"], trackerText)))
+        case .changeSetting:
+            try requireKeys(payload, kind: kind, required: ["key"], optional: ["value", "reset"])
+            return .changeSetting(SettingChangeRequest(
+                key: try string(payload["key"], maximum: 1_024), value: payload["value"].flatMap { $0 == .null ? nil : $0 },
+                reset: try nullable(payload["reset"], flag) ?? false))
         case .setSummary:
             try requireKeys(
                 payload, kind: kind, required: [],
@@ -1035,7 +1040,7 @@ extension HelperRouteRequest {
                 payload, kind: kind, required: ["action"],
                 optional: [
                     "project", "scope", "stage", "task", "at", "nth", "text", "name", "base", "key", "sign", "colour",
-                    "icon",
+                    "icon", "to", "erase",
                 ])
             return try trackerWorkflow(payload)
         case .describeTracker:
@@ -1604,6 +1609,13 @@ extension HelperRouteRequest {
             action = .typeLook(
                 key: try taskType(payload["key"]), sign: try nullable(payload["sign"], typeSign),
                 colour: try nullable(payload["colour"], typeColour), icon: try nullable(payload["icon"], filePath))
+        case ("type_use", nil): action = .typeUse(key: try taskType(payload["key"]))
+        case ("drop_type", nil):
+            guard case .bool(let erase)? = payload["erase"] else { throw HelperRouteValidationError.invalidPayload }
+            action = .dropType(
+                key: try taskType(payload["key"]), to: try nullable(payload["to"], taskType), erase: erase)
+        case ("offer_type", nil): action = .offerType(key: try taskType(payload["key"]))
+        case ("default_type", nil): action = .defaultType(key: try taskType(payload["key"]))
         case ("short_name", nil): action = .shortName(try nullable(payload["name"], shortName))
         default: throw HelperRouteValidationError.invalidPayload
         }
@@ -1615,15 +1627,19 @@ extension HelperRouteRequest {
         switch action {
         case .newType: typeFields = ["name", "base", "sign", "colour", "icon"]
         case .typeLook: typeFields = ["key", "sign", "colour", "icon"]
+        case .typeUse, .offerType, .defaultType: typeFields = ["key"]
+        case .dropType: typeFields = ["key", "to", "erase"]
         case .shortName: typeFields = ["name"]
         default: typeFields = []
         }
-        if ["name", "base", "key", "sign", "colour", "icon"].contains(where: { payload[$0] != nil && !typeFields.contains($0) }) {
+        if ["name", "base", "key", "sign", "colour", "icon", "to", "erase"].contains(where: {
+            payload[$0] != nil && !typeFields.contains($0)
+        }) {
             throw HelperRouteValidationError.invalidPayload
         }
         switch action {
         case .copyToProject, .extendProject, .forgetProject, .replaceWithStandard(.project), .stageNote, .newType,
-            .typeLook, .shortName:
+            .typeLook, .typeUse, .dropType, .offerType, .defaultType, .shortName:
             guard project != nil else { throw HelperRouteValidationError.invalidPayload }
         case .describe, .showStandard, .showEffective, .editUser, .copyUser, .resetUser,
             .replaceWithStandard(.user):

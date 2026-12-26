@@ -101,8 +101,6 @@ import '../tracker/tracker_new_view.dart' show trackerNewTabClosesAtOnce;
 import '../tracker/tracker_row_parts.dart' show trackerItemMark;
 import '../tracker/tracker_saving.dart';
 import '../tracker/tracker_task_view.dart';
-import '../world/view/chronicle_panel.dart';
-import '../world/world_runner.dart';
 import 'agent_versions.dart';
 import 'centre.dart';
 import 'code_editors.dart';
@@ -152,7 +150,6 @@ class SaqlumeWindow extends StatefulWidget {
     required this.todo,
     required this.launches,
     required this.chooseFolder,
-    required this.world,
     this.watchGit,
     this.native = const NativeControl(),
     this.builtAt,
@@ -189,9 +186,6 @@ class SaqlumeWindow extends StatefulWidget {
   /// asks for a folder.
   final LaunchController launches;
   final FolderChooser chooseFolder;
-
-  /// The world of the «World» page, which the app owns.
-  final WorldRunner world;
 
   /// Makes the window's own watch of the console's checkout, which the
   /// Source Control button counts the changes of; none, a real one.
@@ -539,8 +533,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   /// Whether the window is in the owner's sight, as the host says: asked
   /// once at start, told on every change after. In sight until it says
-  /// otherwise. The «World» page draws its map only while it is, and
-  /// the limits are asked for ([LimitsPoller]).
+  /// otherwise. The limits are asked for only while it is ([LimitsPoller]).
   final _windowInSight = ValueNotifier<bool>(true);
 
   /// What the recent folders were last made of: the launches remembered and
@@ -576,15 +569,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   /// What «View → Signs» was last said to be, the same way.
   SignStyle? _toldSignStyle;
-
-  /// Whether a world exists, and with it the World's tab of the right
-  /// panel.
-  late bool _hasWorld;
-  late int _seenCreations;
-
-  /// What «View → Panels → World» was last said to be, the same way as
-  /// [_toldTerminalMenu].
-  bool? _toldWorldMenu;
 
   /// Whether «View → Panels → Changes» was told to be available last.
   bool? _toldChangesMenu;
@@ -682,9 +666,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       openRow: _openSessionRow,
       showConversation: _showConversationOf,
     );
-    _hasWorld = widget.world.world != null;
-    _seenCreations = widget.world.creations;
-    widget.world.addListener(_followWorldData);
     widget.controller.addListener(_followController);
     _paintTerminals();
     widget.window.addListener(_followWindow);
@@ -776,7 +757,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     HardwareKeyboard.instance.removeHandler(_watchKeys);
     FocusManager.instance.removeEarlyKeyEventHandler(_keysFirst);
     _switcherDue?.cancel();
-    widget.world.removeListener(_followWorldData);
     widget.controller.removeListener(_followController);
     widget.window.removeListener(_followWindow);
     widget.consoles
@@ -1042,11 +1022,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       );
 
   /// Each place of the centre keeps the right panel's tab and fold apart:
-  /// the World's page, the project of the console shown, or a centre with
-  /// none. The layout is told where the centre is; the project comes from
-  /// the book of tasks, which the console tells after its frame. The owner's
-  /// word of 2026-11-06, «вкладку теперь надо будет хранить отдельно для
-  /// каждого проекта, Мира в том числе».
+  /// the project of the console shown, or a centre with none. The layout is
+  /// told where the centre is; the project comes from the book of tasks, which
+  /// the console tells after its frame. The owner's word of 2026-11-06,
+  /// «вкладку теперь надо будет хранить отдельно для каждого проекта […]».
   void _followPlace() {
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
@@ -1055,9 +1034,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       });
       return;
     }
-    final place = centreShowsWorld(widget.controller, widget.consoles)
-        ? worldPlace
-        : widget.todo.shownProject ?? noProjectPlace;
+    final place = widget.todo.shownProject ?? noProjectPlace;
     widget.window.showPlace(
       place,
       blocks: _blocksPlaceOf(place),
@@ -1089,20 +1066,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     return row == null || path == null || !isChangesTab(path)
         ? null
         : (row: row, path: path);
-  }
-
-  /// A world coming or going brings the World's tab or takes it away; a
-  /// newly created one opens it where the centre is, the panel folded or
-  /// not, as a new world's chronicle is what the owner made it for. A saved
-  /// world keeps the tabs as they were.
-  void _followWorldData() {
-    final hasWorld = widget.world.world != null;
-    final created = widget.world.creations != _seenCreations;
-    _seenCreations = widget.world.creations;
-    if (created) widget.window.openTab(PanelTab.world);
-    if (hasWorld == _hasWorld) return;
-    setState(() => _hasWorld = hasWorld);
-    _followWindow();
   }
 
   /// What the centre shows, as Control-Tab counts it: a console, a
@@ -1648,7 +1611,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             sign: AgentMark(switch (section) {
               DashboardSection.overview => AgentSign.chart,
               DashboardSection.alerts => AgentSign.warning,
-              DashboardSection.world => AgentSign.globe,
               DashboardSection.settings => AgentSign.sliders,
             }, color: still),
             name: section.label(words),
@@ -1803,8 +1765,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       final path? => Directory(path).existsSync(),
       null => false,
     },
-    SectionStop(:final section) =>
-      section != DashboardSection.world || widget.controller.worldShown,
+    SectionStop() => true,
   };
 
   /// The page of the tracker's item [path] closed by its first tab's close
@@ -3412,19 +3373,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
   }
 
-  /// «View → Panels → World»: there while a world exists, and gone with
-  /// it, as the World's tab is. Told on a change only.
-  void _tellWorldMenu() {
-    final available = _hasWorld;
-    if (available == _toldWorldMenu) return;
-    _toldWorldMenu = available;
-    unawaited(
-      widget.native.setWorldMenu(available: available).catchError((Object _) {
-        if (_toldWorldMenu == available) _toldWorldMenu = null;
-      }),
-    );
-  }
-
   /// «View → Panels → Changes»: available while the centre shows changes, as
   /// the tab's button is there. Told on a change only.
   void _tellChangesMenu() {
@@ -3622,7 +3570,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _tellTerminals();
     _tellSignMotion();
     _tellSignStyle();
-    _tellWorldMenu();
     _tellChangesMenu();
     // The book holds the sends after a change for as long as the owner
     // chose (task 317).
@@ -3673,19 +3620,18 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   void _letNewTaskGo() {
     final was = _panelWas;
     final layout = widget.window.layout;
-    final now = _panelWas = layout.memoryAt(world: _hasWorld);
+    final now = _panelWas = layout.memoryHere;
     if (was == null || was == now || was.folded || !_newTask.hasFocus) return;
     if (layout.tabOf(CompactBlockKind.todo) == was.tab) {
       widget.consoles.focusShown?.call();
     }
   }
 
-  /// ⌃⌘H, ⌃⌘G, ⌃⌘T, ⌃⌘W or ⌃⌘C of «View → Panels», or [tab]'s button in the column:
-  /// [tab] opened with the panel unfolded, or the panel folded if it is the
-  /// one open.
-  /// The World's is nothing while no world exists, the changes' while the
-  /// centre shows none. ⌃⌘T opening the To Do
-  /// tab hands «New task» the keys, or the offer of files standing in its
+  /// ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘T, ⌃⌘S or ⌃⌘C of «View → Panels», or [tab]'s
+  /// button in the column: [tab] opened with the panel unfolded, or the panel
+  /// folded if it is the one open.
+  /// The changes' is nothing while the centre shows none. ⌃⌘T opening the
+  /// To Do tab hands «New task» the keys, or the offer of files standing in its
   /// place ([TodoNewTaskFocus]). A tracker's block has neither, and the
   /// keys stay where they are: opening the tab opens no new task, which is
   /// the block's «+» («при переключении на вкладку трекера всегда
@@ -3693,9 +3639,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// going while either has them gives them back to the console in the
   /// centre; keys elsewhere stay where they are.
   void _toggleTab(PanelTab tab) {
-    if (tab == PanelTab.world && !_hasWorld) return;
-    widget.window.toggleTab(tab, world: _hasWorld);
-    final memory = widget.window.layout.memoryAt(world: _hasWorld);
+    widget.window.toggleTab(tab);
+    final memory = widget.window.layout.memoryHere;
     final todoShown = !memory.folded && memory.tab == PanelTab.todo;
     if (tab != PanelTab.todo || !todoShown) return;
     // After the frame that builds the tab. The node has a parent only while
@@ -3728,12 +3673,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   var _dataGoes = false;
 
   /// What writes into the app's data stops before the data goes: the
-  /// terminals close, keeping no screen, and the world stops being written.
+  /// terminals close, keeping no screen, and the journal is written no more.
   Future<void> _letGoBeforeDataGoes() async {
     _dataGoes = true;
     await (
       widget.consoles.letGoBeforeDataGoes(),
-      widget.world.forget().onError((_, _) {}),
       _within(actionLog.stop()),
     ).wait;
   }
@@ -3755,11 +3699,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       heldSends.returnAll();
     }
     // Cmd-Q, with nothing to say: the host waits for the answer, at most
-    // three seconds, before the app goes. The world is otherwise written
-    // every thirty seconds; one that cannot be written now is lost, and the
-    // quit goes on all the same.
+    // three seconds, before the app goes. What cannot be written now is
+    // lost, and the quit goes on all the same.
     if (call.method == 'beforeQuit' && _dataGoes) {
-      // The data went to the Trash: no screen, world or draft is kept, or
+      // The data went to the Trash: no screen or draft is kept, or
       // the folder would come back with them. The owner's projects keep
       // what was typed into them.
       await widget.todo.flushAll().onError((_, _) {});
@@ -3772,8 +3715,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       // typed: «можно не сохранять на каждой правке, а только при выходе?»
       // (the owner's task 119, 2026-12-05). Once more as the consoles let
       // go: a prompt one never typed comes back into its draft then, at
-      // once, not after the world and the tracker are written, which may
-      // outlast the host's three seconds (the review of task 119, finding
+      // once, not after the task files are written, which may outlast
+      // the host's three seconds (the review of task 119, finding
       // 2).
       final prompts = widget.consoles.promptDrafts;
       conversationPromptDrafts.saveTo(prompts);
@@ -3795,7 +3738,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       conversationPromptDrafts.saveTo(prompts);
       await (
         released,
-        widget.world.save().onError((_, _) {}),
         // A conflict is written too, both sides between markers.
         widget.todo.flushAll().onError((_, _) {}),
         _within(actionLog.flush()),
@@ -3960,7 +3902,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         // A tab this build lacks changes nothing.
         final tab = enumFromWireName(arguments['tab'], PanelTab.values);
         if (tab != null) {
-          final memory = widget.window.layout.memoryAt(world: _hasWorld);
+          final memory = widget.window.layout.memoryHere;
           act(
             Act(
               OwnerAction.panelTabPress,
@@ -4401,8 +4343,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       builder: (context, centre) => LayoutBuilder(
         builder: (context, constraints) {
           final layout = widget.window.layout;
-          final world = _hasWorld;
-          final memory = layout.memoryAt(world: world);
+          final memory = layout.memoryHere;
           // Never narrower than the areas need. The host keeps the window
           // at least this wide, but not for the frames before it has: a
           // frame restored from a wider screen, a side unfolded at the edge
@@ -4448,21 +4389,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // Blocks name themselves; only the chronicle, which
-                        // is no block, goes under its tab's name.
-                        if (memory.tab == PanelTab.world)
-                          TabHeading(
-                            key: const Key('tab-heading'),
-                            tab: memory.tab,
-                          ),
                         if (memory.tab == PanelTab.health) ?_oldVersions(),
                         Expanded(
-                          // The World's tab is its chronicle, which is no
-                          // block.
                           child: switch (memory.tab) {
-                            PanelTab.world => ChroniclePanel(
-                              runner: widget.world,
-                            ),
                             PanelTab.changes => _changesList(),
                             final tab => _blocks(
                               WindowSide.right,
@@ -4486,7 +4415,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                     tabs: [
                       for (final tab in PanelTab.values)
                         if (switch (tab) {
-                          PanelTab.world => world,
                           PanelTab.changes => layout.changesAt != null,
                           _ => true,
                         })
@@ -4595,7 +4523,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           launches: widget.launches,
           chooseFolder: widget.chooseFolder,
           host: _host,
-          world: widget.world,
           windowInSight: _windowInSight,
           quitAsking: _quitAsking,
           onQuitGo: _goToQuitPlace,

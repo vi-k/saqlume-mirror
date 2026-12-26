@@ -1,6 +1,6 @@
 import Foundation
 
-enum SleepMode: String, Codable, Equatable, Sendable {
+enum SleepMode: String, Codable, Equatable, Sendable, CaseIterable {
     case agentsOnly = "agents_only"
     case always
     case off
@@ -11,7 +11,7 @@ enum SleepMode: String, Codable, Equatable, Sendable {
 /// The helper carries it and never applies it: the answer «for this session»
 /// lives in the window, beside the plaque that asks, so the window is where the
 /// policy is read. See `docs/records/2026-10-19-agent-capabilities-design.md`.
-enum AgentRunPolicy: String, Codable, Equatable, Sendable {
+enum AgentRunPolicy: String, Codable, Equatable, Sendable, CaseIterable {
     /// Ask the owner, once for each session.
     case ask
     /// He answered «allow» and told it to remember, for every session.
@@ -124,43 +124,7 @@ enum AgentSectionRefusal: Error, Equatable, Sendable {
     case full
 }
 
-struct Settings: Codable, Equatable, Sendable {
-    private(set) var sleepMode: SleepMode
-
-    /// Whether a closed lid should also be held awake, not only an idle Mac.
-    ///
-    /// Its own consent rather than a wider reading of `sleepMode`, because the
-    /// cost of being wrong is a different cost. Not sleeping with the lid up is
-    /// a screen left burning; not sleeping with it shut is a Mac warming up in
-    /// a bag and draining to nothing. A switch flipped under the first promise
-    /// never agreed to the second.
-    ///
-    /// Subordinate to the mode: with `sleepMode` off there is nothing for it to
-    /// be subordinate to, and the panel does not offer it.
-    private(set) var lidHoldEnabled: Bool
-
-    /// How long a shut lid may be held, in seconds. Zero is no limit.
-    ///
-    /// A settable number rather than a constant, unlike the heat and charge
-    /// thresholds beside it: what those should be is a question about the
-    /// machine, and what this should be is a question about the owner's day.
-    private(set) var lidHoldTimeLimitSeconds: TimeInterval
-
-    private(set) var monitoringEnabled: Bool
-    private(set) var telegramEnabled: Bool
-    private(set) var updateChecksEnabled: Bool
-
-    /// What language Saqlume writes in.
-    ///
-    /// A setting of the application rather than of the notifications alone: the
-    /// panel and Telegram speak to one person, and a build where the alert is
-    /// Russian and the panel is English would only look broken.
-    private(set) var language: AppLanguage
-
-    /// What the panel is painted with. See `AppTheme`.
-    private(set) var theme: AppTheme
-
-    /// How the panel is painted.
+/// How the panel is painted.
 ///
 /// The helper stores it and never reads it: nothing it writes has a colour. It
 /// lives here rather than in the application's own defaults because there are two
@@ -172,7 +136,46 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
     case dark
 }
 
-/// How long a held condition waits before it repeats itself in Telegram.
+/// The owner's choices and the helper's state in one view. A setting in it is
+/// written by `HelperSettings` alone, out of the settings desk; the state is
+/// written by the helper's own routes.
+struct Settings: Codable, Equatable, Sendable {
+    var sleepMode: SleepMode
+
+    /// Whether a closed lid should also be held awake, not only an idle Mac.
+    ///
+    /// Its own consent rather than a wider reading of `sleepMode`, because the
+    /// cost of being wrong is a different cost. Not sleeping with the lid up is
+    /// a screen left burning; not sleeping with it shut is a Mac warming up in
+    /// a bag and draining to nothing. A switch flipped under the first promise
+    /// never agreed to the second.
+    ///
+    /// Subordinate to the mode: with `sleepMode` off there is nothing for it to
+    /// be subordinate to, and the panel does not offer it.
+    var lidHoldEnabled: Bool
+
+    /// How long a shut lid may be held, in seconds. Zero is no limit.
+    ///
+    /// A settable number rather than a constant, unlike the heat and charge
+    /// thresholds beside it: what those should be is a question about the
+    /// machine, and what this should be is a question about the owner's day.
+    var lidHoldTimeLimitSeconds: TimeInterval
+
+    var monitoringEnabled: Bool
+    var telegramEnabled: Bool
+    var updateChecksEnabled: Bool
+
+    /// What language Saqlume writes in.
+    ///
+    /// A setting of the application rather than of the notifications alone: the
+    /// panel and Telegram speak to one person, and a build where the alert is
+    /// Russian and the panel is English would only look broken.
+    var language: AppLanguage
+
+    /// What the panel is painted with. See `AppTheme`.
+    var theme: AppTheme
+
+    /// How long a held condition waits before it repeats itself in Telegram.
     ///
     /// Only a repeat waits: an incident opening, escalating or ending is an event
     /// rather than a repetition, and those are announced whatever this says. Zero
@@ -182,7 +185,7 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
     /// same cooldown, and a control each would offer a distinction that never
     /// existed. A rule's own `cooldown` stays the source of this default and stops
     /// being the authority.
-    private(set) var telegramUpdateSeconds: TimeInterval
+    var telegramUpdateSeconds: TimeInterval
 
     /// Which blocks the compact panel shows, in the order it shows them.
     ///
@@ -235,7 +238,7 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
     /// kept rather than dropped: settings travel back whole through
     /// `update_settings`, and a panel that pruned what it did not understand would
     /// silently switch a rule from a later build back on.
-    private(set) var ruleSensitivities: [String: RuleSensitivity]
+    var ruleSensitivities: [String: RuleSensitivity]
 
     /// The parts of the compact panel the owner has folded away, by name.
     ///
@@ -282,12 +285,12 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
     /// helper composes the list — which pin is missing and how many were left
     /// out can only be said by whoever chose the rows.
     ///
-    /// Written by the helper on `set_process_rows`, like the muted sessions, the
+    /// A setting (`processes.rows`), unlike the muted sessions, the
     /// pins and the folds above, and for the same reason: he chooses from the
     /// panel, and a window sending the whole settings object back would race it.
     /// Which numbers he is offered is the panel's business; what is defended
     /// here is only that the number is a number the machine can afford.
-    private(set) var compactProcessRows: Int
+    var compactProcessRows: Int
 
     /// The sections the owner made inside the folders of his sessions, in the
     /// order he made them.
@@ -321,15 +324,15 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
     /// word of 2026-10-19: «снимки окна перенесём на стандартные три варианта
     /// без разрешения по умолчанию». Unlike the run policy the helper applies
     /// «never» itself, before the window hears of the request.
-    private(set) var agentCapturePolicy: AgentRunPolicy
+    var agentCapturePolicy: AgentRunPolicy
 
     /// Whether an agent's command runs, waits for the owner, or is refused.
     /// See `AgentRunPolicy`.
-    private(set) var agentRunPolicy: AgentRunPolicy
+    var agentRunPolicy: AgentRunPolicy
 
     /// What a run for while the owner is away does once the owner is back
     /// (task 152); a periodic task's own `on_return` goes before it.
-    private(set) var awayReturn: AwayReturn
+    var awayReturn: AwayReturn
 
     /// The sessions the owner made Saqlume's, and the ones Saqlume launched.
     /// Written by the helper alone — see `keepingOwnSessions(of:)`.
@@ -436,23 +439,6 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
     /// is read back only while it stays small (`LiveHelperDaemon.maximumSettingsBytes`).
     static let maximumAgentSections = 64
 
-    /// The same settings with the Telegram flag moved and nothing else touched.
-    ///
-    /// Written here rather than at the call site, which is where it used to be:
-    /// there it rebuilt the settings from the four fields it could remember and
-    /// dropped the rest, and the result is written to disk. An owner who had moved
-    /// a rule to `high` would have found every rule back at its default after a
-    /// failed token change.
-    ///
-    /// Every rebuilder here is a copy with one thing moved, not a list of every
-    /// field: a list is written once and loses the field added after it, and six
-    /// of them had to be found and lengthened each time the settings grew.
-    func withTelegramEnabled(_ enabled: Bool) -> Settings {
-        var settings = self
-        settings.telegramEnabled = enabled
-        return settings
-    }
-
     /// The same settings with every session that is at work again watched again.
     ///
     /// The owner stops watching a session to silence one thing he is not going to
@@ -484,6 +470,9 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
     /// Once, in order, and nothing else touched. Moved in, it is silenced
     /// [since], or at no time anyone knows; a session silenced already keeps
     /// its own time.
+    ///
+    /// Every rebuilder here is a copy with one thing moved, not a list of every
+    /// field: a list is written once and loses the field added after it.
     func withSession(_ sessionID: String, muted: Bool, since: Date? = nil) -> Settings {
         var settings = self
         if muted {
@@ -495,19 +484,6 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
             settings.mutedSessions.removeAll { $0 == sessionID }
             settings.mutedSince[sessionID] = nil
         }
-        return settings
-    }
-
-    /// The same settings with the sleep mode, the closed-lid hold, or both
-    /// moved, and nothing else touched — the third of this family.
-    ///
-    /// Each argument is `nil` for «he did not touch this». The compact panel
-    /// sends only what he pressed, so that the route stays narrower than the
-    /// settings object it writes into.
-    func withSleepChoices(mode: SleepMode?, lidHoldEnabled: Bool?) -> Settings {
-        var settings = self
-        settings.sleepMode = mode ?? sleepMode
-        settings.lidHoldEnabled = lidHoldEnabled ?? self.lidHoldEnabled
         return settings
     }
 
@@ -557,18 +533,6 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
         } else {
             settings.pinnedFolders.removeAll { $0 == folder }
         }
-        return settings
-    }
-
-    /// The same settings with the list of processes made longer or shorter, and
-    /// nothing else touched — the fourth of this family, after `withSession`,
-    /// `withProgram` and `withFold`.
-    ///
-    /// The number is clamped to the bound the initialiser clamps to, so that a
-    /// number off the end means the same thing whichever door it came in by.
-    func withProcessRows(_ rows: Int) -> Settings {
-        var settings = self
-        settings.compactProcessRows = min(max(rows, 1), Settings.maximumCompactProcessRows)
         return settings
     }
 
@@ -753,7 +717,7 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
         try? container.decodeIfPresent(type, forKey: key)
     }
 
-    private enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey {
         case sleepMode
         case lidHoldEnabled
         case lidHoldTimeLimitSeconds

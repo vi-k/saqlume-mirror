@@ -437,9 +437,14 @@ final class _ClaudeInput implements TrackerSessionInput {
   /// without the input line keeps words a moment longer, no more. And
   /// for [ConsoleSession.answeredSettle] after a question that stood
   /// ([ConsoleSession.askedLately]): a compaction chosen in it shows on the
-  /// row only on the helper's next sweep (round 2, finding 1).
+  /// row only on the helper's next sweep (round 2, finding 1). And while its
+  /// session comes up, its prompt never drawn yet, or what the owner sent
+  /// it meanwhile has not all gone ([ConsoleSession.queues], task 572).
   @override
-  bool get asksInstead => switch (_consoles.consoleShowing(_job)) {
+  bool get asksInstead =>
+      _questionStands || (_consoles.consoleShowing(_job)?.queues ?? false);
+
+  bool get _questionStands => switch (_consoles.consoleShowing(_job)) {
     final console? => console.asksInstead || console.askedLately,
     null => false,
   };
@@ -519,7 +524,7 @@ final class _ClaudeInput implements TrackerSessionInput {
       (_consoles.consoleShowing(_job)?.typingWaits ?? false);
 
   @override
-  bool get resting => _rowResting(_row) && !asksInstead && !drafting;
+  bool get resting => _rowResting(_row) && !_questionStands && !drafting;
 
   /// `claude stop`, as the red stop square of its row runs it.
   @override

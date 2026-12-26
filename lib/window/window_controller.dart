@@ -281,9 +281,8 @@ final class WindowController extends ChangeNotifier {
   void setTodoSent(String file, TodoMarks sent) =>
       _change(_layout.withTodoSent(file, sent));
 
-  /// The place the centre is at: the folder of its console's project,
-  /// [worldPlace] or [noProjectPlace]. The right panel draws the tab
-  /// remembered there, and the panels the blocks as they were left in the
+  /// The place the centre is at: the folder of its console's project, or
+  /// [noProjectPlace]. The right panel draws the tab remembered there, and the panels the blocks as they were left in the
   /// project [blocks], its main checkout ([WindowLayout.blocksPlace]).
   /// Nothing is written: the place is the window's to say, and every memory
   /// is kept already.
@@ -299,9 +298,8 @@ final class WindowController extends ChangeNotifier {
   }
 
   /// A press on [tab]'s button where the centre is: see
-  /// [WindowLayout.toggledTab]. [world] is whether a world exists.
-  void toggleTab(PanelTab tab, {required bool world}) =>
-      _change(_layout.toggledTab(tab, world: world));
+  /// [WindowLayout.toggledTab].
+  void toggleTab(PanelTab tab) => _change(_layout.toggledTab(tab));
 
   /// [tab] open where the centre is, the panel unfolded: see
   /// [WindowLayout.shownTab].

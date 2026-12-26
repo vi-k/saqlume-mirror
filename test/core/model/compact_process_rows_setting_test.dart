@@ -15,14 +15,13 @@ void main() {
     expect(defaultCompactProcessRows, 5);
   });
 
-  test('the number travels as written and comes back whole', () {
+  test('the number is read as written', () {
     final settings = Settings.fromJson(const {
       'sleep_mode': 'off',
       'compact_process_rows': 10,
     });
 
     expect(settings.compactProcessRows, 10);
-    expect(Settings.fromJson(settings.toJson()).compactProcessRows, 10);
   });
 
   /// The helper is the side that bounds this, and it does: a length that

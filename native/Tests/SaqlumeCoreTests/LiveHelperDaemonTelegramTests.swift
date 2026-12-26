@@ -12,32 +12,6 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         telegramEnabled: true
     )
 
-    /// Turning the channel off is not a licence to forget everything else.
-    ///
-    /// This rebuilt the settings from the four flags it could name and dropped the
-    /// rest on the floor — and it writes the result to disk. The path runs when a
-    /// token change fails and the old ownership cannot be restored, so an owner who
-    /// had moved a rule to `high` would silently find every rule back at `medium`.
-    func testDisablingTelegramKeepsEverySettingItDidNotTouch() {
-        let settings = Settings(
-            sleepMode: .always,
-            monitoringEnabled: false,
-            telegramEnabled: true,
-            updateChecksEnabled: true,
-            language: .ru,
-            ruleSensitivities: ["stuck_process": .high]
-        )
-
-        let disabled = LiveHelperDaemon.withTelegramEnabled(false, from: settings)
-
-        XCTAssertFalse(disabled.telegramEnabled)
-        XCTAssertEqual(disabled.sleepMode, .always)
-        XCTAssertFalse(disabled.monitoringEnabled)
-        XCTAssertTrue(disabled.updateChecksEnabled)
-        XCTAssertEqual(disabled.language, .ru)
-        XCTAssertEqual(disabled.ruleSensitivities, ["stuck_process": .high])
-    }
-
     func testDurableRuleTransitionIsAcknowledgedOnlyAfterLiveTelegramOwnershipAcceptsIt() async throws {
         let fixture = try DaemonFixture(
             settings: Self.settings,
@@ -174,7 +148,7 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         defer { fixture.remove() }
         fixture.telegram.failStart(token: "100000:unusable-token")
         let runtime = try await fixture.start(token: "100000:unusable-token")
-        _ = try await runtime.daemon.handle(.setTelegramToken("200000:working-token"))
+        _ = try await runtime.daemon.handle(.setTelegramToken("200000:working-token"), context: .inProcess)
         fixture.events.reset()
 
         await runtime.runtime.shutdown()
@@ -233,8 +207,7 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
     }
 
     private func savedTelegramEnabled(_ fixture: DaemonFixture) throws -> Bool {
-        let data = try Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        return try JSONDecoder().decode(Settings.self, from: data).telegramEnabled
+        try Settings.kept(in: fixture.root).telegramEnabled
     }
 
     /// No code is handed out for a chat the store could not keep.
@@ -331,7 +304,7 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
             ]
         )
 
-        _ = try await runtime.daemon.handle(.setTelegramToken("200000:new-token"))
+        _ = try await runtime.daemon.handle(.setTelegramToken("200000:new-token"), context: .inProcess)
 
         let stored = try await connection.textScalar(
             "SELECT value FROM settings WHERE key = ?",
@@ -347,7 +320,7 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         defer { fixture.remove() }
         let runtime = try await fixture.start(token: "100000:old-token")
 
-        _ = try await runtime.daemon.handle(.setTelegramToken("200000:new-token"))
+        _ = try await runtime.daemon.handle(.setTelegramToken("200000:new-token"), context: .inProcess)
 
         XCTAssertEqual(try fixture.credentials.token(), "200000:new-token")
         XCTAssertEqual(fixture.telegram.activeTokens(), ["200000:new-token"])
@@ -374,7 +347,7 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         let runtime = try await fixture.start(token: "100000:old-token")
 
         try await assertThrowsAsync {
-            _ = try await runtime.daemon.handle(.setTelegramToken("200000:rejected-token"))
+            _ = try await runtime.daemon.handle(.setTelegramToken("200000:rejected-token"), context: .inProcess)
         }
 
         XCTAssertEqual(try fixture.credentials.token(), "100000:old-token")
@@ -403,8 +376,7 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         let remainingBinding = try await fixture.credentials.binding()
         XCTAssertNil(remainingBinding)
         XCTAssertEqual(fixture.telegram.activeTokens(), [])
-        let settingsData = try Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        XCTAssertFalse(try JSONDecoder().decode(Settings.self, from: settingsData).telegramEnabled)
+        XCTAssertFalse(try Settings.kept(in: fixture.root).telegramEnabled)
         // The sleep controller reconciles on its own schedule; this test is about the
         // order of the removal steps, not about when sleep was applied.
         XCTAssertEqual(fixture.events.values().filter { !$0.hasPrefix("sleep:") }, [
@@ -435,8 +407,7 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
             XCTAssertEqual(response.payload["telegram_left"], .string("locked"))
             XCTAssertEqual(fixture.hookEditor.installed(), [])
             fixture.credentials.refuse(nil)
-            let settingsData = try Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-            XCTAssertFalse(try JSONDecoder().decode(Settings.self, from: settingsData).telegramEnabled)
+            XCTAssertFalse(try Settings.kept(in: fixture.root).telegramEnabled)
             await runtime.runtime.shutdown()
         }
     }
@@ -446,7 +417,7 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         for (settings, said): (Settings, JSONValue?) in [(Self.settings, .string("unavailable")), (Settings(sleepMode: .off, monitoringEnabled: true, telegramEnabled: false), nil)] {
             let fixture = try DaemonFixture(settings: settings, installedVendors: [.codex])
             defer { fixture.remove() }
-            let runtime = try await fixture.start()
+            let runtime = try await fixture.start(token: "100000:old-token")
             fixture.credentials.refuse(.unavailable)
 
             let response = try await runtime.daemon.handle(.removeIntegrations)
@@ -455,6 +426,20 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
             XCTAssertEqual(fixture.hookEditor.installed(), [])
             await runtime.runtime.shutdown()
         }
+    }
+
+    /// The same with a helper that never saw the store: the channel is held
+    /// off for want of a token, and what the owner chose still counts.
+    func testNoStoreSinceTheStartIsSaidToo() async throws {
+        let fixture = try DaemonFixture(settings: Self.settings)
+        defer { fixture.remove() }
+        fixture.credentials.refuse(.unavailable)
+        let runtime = try await fixture.start()
+
+        let response = try await runtime.daemon.handle(.removeIntegrations)
+
+        XCTAssertEqual(response.payload["telegram_left"], .string("unavailable"))
+        await runtime.runtime.shutdown()
     }
 
     func testAnOpenStoreLeavesNothingToSay() async throws {
@@ -468,37 +453,40 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         await runtime.runtime.shutdown()
     }
 
-    func testDisablePersistenceFailureRestoresOldLiveTelegramOwnership() async throws {
+    /// The choice that could not be written changes nothing: the bot goes on.
+    func testAChannelWhoseChoiceIsNotWrittenGoesOn() async throws {
         let fixture = try DaemonFixture(settings: Self.settings)
         defer { fixture.remove() }
         let runtime = try await fixture.start(token: "100000:old-token")
-        try FileManager.default.removeItem(
-            at: fixture.root.appendingPathComponent("settings.json")
-        )
-        try FileManager.default.createDirectory(
-            at: fixture.root.appendingPathComponent("settings.json"),
-            withIntermediateDirectories: false
-        )
+        let file = fixture.root.appendingPathComponent("settings.conf")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         fixture.events.reset()
 
-        try await assertThrowsAsync {
-            _ = try await runtime.daemon.handle(.updateSettings(Settings(
-                sleepMode: .off,
-                monitoringEnabled: false,
-                telegramEnabled: false
-            )), context: .inProcess)
-        }
+        do {
+            try await runtime.daemon.changeSetting("telegram.on", to: .flag(false), by: .window)
+            XCTFail("a folder was written into")
+        } catch { XCTAssertEqual(error as? SettingRefusal, .file("it is not a regular file")) }
 
-        XCTAssertEqual(try fixture.credentials.token(), "100000:old-token")
         XCTAssertEqual(fixture.telegram.activeTokens(), ["100000:old-token"])
-        XCTAssertEqual(fixture.events.values(), [
-            "session:100000:old-token:stop-input",
-            "session:100000:old-token:flush",
-            "session:100000:old-token:shutdown",
-            "credential:set:100000:old-token",
-            "factory:100000:old-token",
-            "session:100000:old-token:start",
-        ])
+        XCTAssertEqual(fixture.events.values().filter { $0.hasPrefix("session:") }, [])
+        let on = await runtime.daemon.shared.settings().telegramEnabled
+        XCTAssertTrue(on)
+        await runtime.runtime.shutdown()
+    }
+
+    /// The choice is written before the bot lets go, and stands whatever the
+    /// bot says of it: what it had accepted waits in the store.
+    func testAChannelTurnedOffStaysOffWhenItsLastWordsAreNotSent() async throws {
+        let fixture = try DaemonFixture(settings: Self.settings)
+        defer { fixture.remove() }
+        let runtime = try await fixture.start(token: "100000:old-token")
+        fixture.telegram.failFlush(token: "100000:old-token")
+
+        try await runtime.daemon.changeSetting("telegram.on", to: .flag(false), by: .window)
+
+        XCTAssertEqual(fixture.telegram.activeTokens(), [])
+        XCTAssertFalse(try Settings.kept(in: fixture.root).telegramEnabled)
         await runtime.runtime.shutdown()
     }
 
@@ -523,77 +511,10 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
             telegramEnabled: false
         )), context: .inProcess)
 
-        let stored = try JSONDecoder().decode(
-            Settings.self,
-            from: try Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let stored = try Settings.kept(in: fixture.root)
         XCTAssertFalse(stored.telegramEnabled)
         XCTAssertEqual(stored.agentSections, [regress])
         XCTAssertEqual(stored.sectionOrder, ["agents_section:s1"])
-        await runtime.runtime.shutdown()
-    }
-
-    /// Giving up the channel flushes what the session already accepted. When that
-    /// flush fails there is nothing left to flush it with, so ownership is dropped
-    /// and the failure travels — the settings on disk must not say the channel is
-    /// off while a live session is still holding it.
-    func testAFlushThatFailsWhileGivingUpTheChannelPutsTheOldSessionBack() async throws {
-        let fixture = try DaemonFixture(settings: Self.settings)
-        defer { fixture.remove() }
-        let runtime = try await fixture.start(token: "100000:old-token")
-        fixture.telegram.failFlush(token: "100000:old-token")
-        fixture.events.reset()
-
-        try await assertThrowsAsync {
-            _ = try await runtime.daemon.handle(.updateSettings(Settings(
-                sleepMode: .off,
-                monitoringEnabled: false,
-                telegramEnabled: false
-            )), context: .inProcess)
-        }
-
-        XCTAssertEqual(fixture.telegram.activeTokens(), ["100000:old-token"])
-        let stored = try JSONDecoder().decode(
-            Settings.self,
-            from: try Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
-        XCTAssertTrue(stored.telegramEnabled, "the channel was written off while still held")
-        let events = fixture.events.values()
-        XCTAssertTrue(events.contains("session:100000:old-token:flush-failed"))
-        XCTAssertTrue(events.contains("session:100000:old-token:shutdown"))
-        XCTAssertTrue(events.contains("session:100000:old-token:start"))
-        await runtime.runtime.shutdown()
-    }
-
-    /// Both halves failing is the case with nowhere to hide: the channel cannot be
-    /// given up and cannot be put back. Leaving the setting on would promise
-    /// delivery through a session that does not exist, so it is turned off and the
-    /// owner is told the transition itself failed.
-    func testAChannelThatCanNeitherBeGivenUpNorRestoredIsTurnedOff() async throws {
-        let fixture = try DaemonFixture(settings: Self.settings)
-        defer { fixture.remove() }
-        let runtime = try await fixture.start(token: "100000:old-token")
-        fixture.telegram.failFlush(token: "100000:old-token")
-        fixture.telegram.failStart(token: "100000:old-token")
-        fixture.events.reset()
-
-        do {
-            _ = try await runtime.daemon.handle(.updateSettings(Settings(
-                sleepMode: .off,
-                monitoringEnabled: false,
-                telegramEnabled: false
-            )), context: .inProcess)
-            XCTFail("Expected the transition to be reported as failed")
-        } catch {
-            XCTAssertEqual(error as? LiveHelperDaemonError, .telegramTransitionFailed)
-        }
-
-        XCTAssertEqual(fixture.telegram.activeTokens(), [])
-        let stored = try JSONDecoder().decode(
-            Settings.self,
-            from: try Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
-        XCTAssertFalse(stored.telegramEnabled)
         await runtime.runtime.shutdown()
     }
 
@@ -610,7 +531,7 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         fixture.events.reset()
 
         do {
-            _ = try await runtime.daemon.handle(.setTelegramToken("200000:rejected-token"))
+            _ = try await runtime.daemon.handle(.setTelegramToken("200000:rejected-token"), context: .inProcess)
             XCTFail("Expected the replacement to be reported as failed")
         } catch {
             XCTAssertEqual(error as? LiveHelperDaemonError, .telegramTransitionFailed)
@@ -621,10 +542,7 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
             "a token that never started was left behind as the live one"
         )
         XCTAssertEqual(fixture.telegram.activeTokens(), [])
-        let stored = try JSONDecoder().decode(
-            Settings.self,
-            from: try Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
-        )
+        let stored = try Settings.kept(in: fixture.root)
         XCTAssertFalse(stored.telegramEnabled)
         await runtime.runtime.shutdown()
     }
@@ -698,6 +616,8 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
             host: FixtureHostConditions(memoryPressure: .warning)
         )
         defer { fixture.remove() }
+        // On, and waiting for the wallet to open.
+        fixture.credentials.refuse(.locked)
         let running = try await fixture.start()
 
         await running.daemon.runSamplingCycle()

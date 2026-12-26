@@ -151,14 +151,60 @@ enum TrackerTypeFileText {
         return file.text
     }
 
-    /// [text] of a workflow file with [key] last in the `types` of its task
-    /// heading; a heading without the tag takes `types` of [list], the list
-    /// that applies, and [key]. A file with no task heading takes one,
-    /// named in [language], at its end. The rest of the file as it is; the
-    /// text itself when [key] is in the list already. Nil when the
-    /// heading's line holds a comment.
+    /// [text] of a workflow file with [key] in the `types` of its task
+    /// heading, at its place (`placing`); a heading without the tag takes
+    /// `types` of [list], the list that applies, and [key]. A file with no
+    /// task heading takes one, named in [language], at its end. The rest of
+    /// the file as it is; the text itself when [key] is in the list
+    /// already. Nil when the heading's line holds a comment.
     static func addingType(
         _ key: TrackerTypeKey, to text: String, list: [TrackerTypeKey], language: AppLanguage.Resolved
+    ) -> String? {
+        settingTypes(in: text, list: list, language: language) { words in
+            words.contains { $0.lowercased() == key.rawValue } ? nil : placing(key, in: words)
+        }
+    }
+
+    /// [text] of a workflow file without [key] in the `types` of its task
+    /// heading, however often and in whatever case it is named (task 534);
+    /// a heading without the tag, and a file without the heading, take the
+    /// list that applies, [list], without it, as in `addingType`. Nil when
+    /// the heading's line holds a comment.
+    static func removingType(
+        _ key: TrackerTypeKey, from text: String, list: [TrackerTypeKey], language: AppLanguage.Resolved
+    ) -> String? {
+        settingTypes(in: text, list: list, language: language) { words in
+            words.filter { $0.lowercased() != key.rawValue }
+        }
+    }
+
+    /// [text] of a workflow file with [key] first in the `types` of its
+    /// task heading, the default of new tasks (task 534); a heading without
+    /// the tag, and a file without the heading, take [list] so, as in
+    /// `addingType`. Nil when the heading's line holds a comment.
+    static func puttingFirst(
+        _ key: TrackerTypeKey, in text: String, list: [TrackerTypeKey], language: AppLanguage.Resolved
+    ) -> String? {
+        settingTypes(in: text, list: list, language: language) { words in
+            [key.rawValue] + words.filter { $0.lowercased() != key.rawValue }
+        }
+    }
+
+    /// [words] of a list of types with [key]: a standard one before the
+    /// first that follows it in the standard order, so that a type back in
+    /// the list is the default of new tasks where it was one (task 534);
+    /// any other last.
+    private static func placing(_ key: TrackerTypeKey, in words: [String]) -> [String] {
+        let later = TrackerTypeKey.standard.drop { $0 != key }.dropFirst().map(\.rawValue)
+        let index = words.firstIndex { later.contains($0.lowercased()) } ?? words.endIndex
+        return Array(words[..<index]) + [key.rawValue] + Array(words[index...])
+    }
+
+    /// [text] with the words of `types` of its task heading as [change]
+    /// makes them of those there, nil for as they are. The words are
+    /// [list] where nothing names them.
+    private static func settingTypes(
+        in text: String, list: [TrackerTypeKey], language: AppLanguage.Resolved, _ change: ([String]) -> [String]?
     ) -> String? {
         var file = Lines(text)
         let scan = TrackerWorkflowScan(text)
@@ -166,7 +212,8 @@ enum TrackerTypeFileText {
             $0.level == 1 && TrackerWorkflowReading.cycle($0, warn: { _, _ in })?.kind == .task
         }
         guard let task else {
-            let keys = (list.contains(key) ? list : list + [key]).map(\.rawValue).joined(separator: " ")
+            let words = list.map(\.rawValue)
+            let keys = (change(words) ?? words).joined(separator: " ")
             let name = language == .ru ? "Задача" : "Task"
             var out = text
             if !out.isEmpty, !out.hasSuffix("\n") { out += "\n" }
@@ -177,12 +224,16 @@ enum TrackerTypeFileText {
         guard scan.outside[index] == file.lines[index] else { return nil }
         let value: String
         if let named = task.tags.first(where: { $0.key == "types" }) {
-            let words = (named.value ?? "").split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
-            if words.contains(key.rawValue) { return text }
-            value = ((named.value ?? "").trimmingCharacters(in: .whitespaces) + " " + key.rawValue)
-                .trimmingCharacters(in: .whitespaces)
+            // The empty words between two spaces stay, and the spaces with
+            // them.
+            let words = (named.value ?? "").trimmingCharacters(in: .whitespaces)
+                .split(omittingEmptySubsequences: false, whereSeparator: \.isWhitespace).map(String.init)
+                .drop { $0.isEmpty }.map { $0 }
+            guard let changed = change(words), changed != words else { return text }
+            value = changed.joined(separator: " ")
         } else {
-            value = (list.contains(key) ? list : list + [key]).map(\.rawValue).joined(separator: " ")
+            let words = list.map(\.rawValue)
+            value = (change(words) ?? words).joined(separator: " ")
         }
         file.lines[index] = retagged(file.lines[index], [("types", value)])
         return file.text

@@ -32,9 +32,7 @@ enum AgentRunPolicy { ask, allow, deny }
 /// whether he wants to see it.
 ///
 /// The identifier is carried as written rather than as an enumeration case.
-/// Settings travel back to the helper whole, and a reader that kept only the
-/// blocks it could name would silently undo an arrangement made in a later
-/// build. What the name means is the panel's business; this is for carrying.
+/// What the name means is the panel's business.
 class CompactBlockChoice {
   const CompactBlockChoice({
     required this.id,
@@ -263,33 +261,25 @@ class Settings {
 
   /// The sessions the owner told the panel to stop watching, by identifier.
   ///
-  /// Written by the helper on his request rather than by a window: two windows
-  /// sending whole settings objects would race for the same field. Carried here
-  /// so both windows read one answer, and carried back whole so a window never
-  /// undoes what it did not understand.
+  /// Written by the helper on his request rather than by a window, and carried
+  /// here so both windows read one answer.
   final List<String> mutedSessions;
 
   /// When each of [mutedSessions] was silenced, by identifier, for the panel
   /// to say how long a row has gone unwatched. Written by the helper with the
-  /// list, and not sent back, as the sections are not: the helper keeps its
-  /// own. A silence from a helper too old to keep the time has none here.
+  /// list. A silence from a helper too old to keep the time has none here.
   final Map<String, DateTime> mutedSince;
 
   /// The programs the owner watches whatever they are doing, by the name the
   /// panel shows them under.
   ///
-  /// Written by the helper on his request, like the muted sessions above, and
-  /// carried back whole for the same reason.
+  /// Written by the helper on his request, like the muted sessions above.
   final List<String> pinnedPrograms;
 
   /// How readily each rule fires, by rule identifier, exactly as written.
   ///
-  /// Kept as raw strings rather than parsed. Settings travel back to the helper
-  /// whole, so anything this build cannot name — a rule from a later one, a level
-  /// from a later one — would be erased by a reader that only kept what it
-  /// understood, and the owner would find a setting he made silently undone. The
-  /// value to display comes from the rule catalogue, where the helper has already
-  /// said what it is; this map is for carrying, not for interpreting.
+  /// Kept as raw strings: a rule or a level of a later build has no name here.
+  /// A rule at its default is not among them.
   final Map<String, String> ruleSensitivities;
 
   /// The parts of the panel the owner has folded away, by name.
@@ -300,39 +290,32 @@ class Settings {
   /// every owner starts, so absent says the same thing.
   ///
   /// Written by the helper on the panel's own narrow route, like the muted
-  /// sessions and the pins: two windows sending settings whole would race for
-  /// every other field in them. Names this build cannot place are carried
-  /// rather than dropped, for the same reason as everything else here. What a
+  /// sessions and the pins. Names this build cannot place are kept. What a
   /// name means is the panel's business — see `PanelFold`.
   final List<String> compactFolded;
 
   /// The emulators the owner pinned to the Devices block, by AVD name: a closed
   /// one keeps its row there. Written by the helper on `set_device_pin`, like
-  /// the folds above, and carried back whole: a window that sent the settings
-  /// without them would take every pin away.
+  /// the folds above.
   final List<String> pinnedDevices;
 
   /// The folders of his sessions the owner pinned as sections of the agents
   /// block, as the snapshot writes a folder: each keeps its heading with one
-  /// session in it or none. Written by the helper on `set_folder_pin` and
-  /// carried back whole, as the device pins above are.
+  /// session in it or none. Written by the helper on `set_folder_pin`.
   final List<String> pinnedFolders;
 
   /// How many programs the panel's list of processes shows.
   ///
   /// Read rather than chosen here: the helper composes that list, because it is
   /// the only side that sees every process, and how long it is decides how much
-  /// naming it pays for. So the panel asks on its own narrow route and draws
-  /// what comes back. Which numbers it offers is its own business — see
+  /// naming it pays for. So the panel asks for a length and draws what comes
+  /// back. Which numbers it offers is its own business — see
   /// `processRowChoices`.
   final int compactProcessRows;
 
   /// The sections the owner made, in the order he made them.
   ///
-  /// These three are read and never written back. The helper writes them on
-  /// their own narrow routes and keeps them through a whole write of the
-  /// settings, so [toJson] leaves them out: a big window that opened before a
-  /// move in the panel would otherwise put the session back where it was.
+  /// The helper writes these three on their own narrow routes.
   final List<AgentSectionChoice> agentSections;
 
   /// Which section each placed session stands in: the session's row id to the
@@ -345,8 +328,7 @@ class Settings {
   final List<String> sectionOrder;
 
   /// The colour of each section the owner gave one, in the order the helper
-  /// wrote them. Written on `set_section_colour` alone, and like
-  /// the sections above never sent back with the whole settings.
+  /// wrote them. Written on `set_section_colour` alone.
   final List<SectionColourEntry> sectionColours;
 
   /// Whether an agent's picture of the window is taken, waits for the owner,
@@ -394,33 +376,6 @@ class Settings {
     // run.
     awayReturn: AwayReturn.fromWire(json['away_return']) ?? AwayReturn.lower,
   );
-
-  Map<String, Object?> toJson() => {
-    'sleep_mode': _sleepModeName(sleepMode),
-    'lid_hold_enabled': lidHoldEnabled,
-    'lid_hold_time_limit_seconds': lidHoldTimeLimit.inSeconds,
-    'monitoring_enabled': monitoringEnabled,
-    'telegram_enabled': telegramEnabled,
-    'update_checks_enabled': updateChecksEnabled,
-    'language': language.name,
-    'theme': theme.name,
-    'telegram_update_seconds': telegramUpdateInterval.inSeconds,
-    // Absent rather than null when he never chose: the helper reads a missing
-    // field as «never chose», and writing the key with nothing in it would say
-    // something else on a round trip.
-    if (compactBlocks case final blocks?)
-      'compact_blocks': [for (final block in blocks) block.toJson()],
-    'muted_sessions': mutedSessions,
-    'pinned_programs': pinnedPrograms,
-    'rule_sensitivities': ruleSensitivities,
-    'compact_folded': compactFolded,
-    'pinned_devices': pinnedDevices,
-    'pinned_folders': pinnedFolders,
-    'compact_process_rows': compactProcessRows,
-    'agent_capture_policy': agentCapturePolicy.name,
-    'agent_run_policy': agentRunPolicy.name,
-    'away_return': awayReturn.wire,
-  };
 
   Settings copyWith({
     SleepMode? sleepMode,
@@ -555,13 +510,6 @@ class Settings {
     agentCapturePolicy,
     Object.hash(agentRunPolicy, awayReturn),
   );
-
-  /// The one name on the wire that is not the case's own: two words, and the
-  /// protocol writes them with an underscore. A switch rather than a table, so
-  /// that a fourth mode is a compile error here rather than a `null` in the
-  /// settings the helper is asked to save — it refuses the whole write, and the
-  /// owner sees a setting that would not stick and no reason why.
-  static String _sleepModeName(SleepMode value) => sleepModeWireName(value);
 }
 
 /// A language this build cannot name reads as `system` rather than failing the
@@ -576,13 +524,8 @@ class Settings {
 /// zero here would say.
 /// The one name on the wire that is not the case's own: two words, and the
 /// protocol writes them with an underscore. A switch rather than a table, so
-/// that a fourth mode is a compile error here rather than a `null` in the
-/// settings the helper is asked to save — it refuses the whole write, and the
-/// owner sees a setting that would not stick and no reason why.
-///
-/// Top level because two callers need it now: the settings object on its way to
-/// the helper, and the panel's narrow route, which sends the mode without the
-/// object around it.
+/// that a fourth mode is a compile error here rather than a setting that would
+/// not stick.
 String sleepModeWireName(SleepMode value) => switch (value) {
   SleepMode.agentsOnly => 'agents_only',
   SleepMode.always => 'always',

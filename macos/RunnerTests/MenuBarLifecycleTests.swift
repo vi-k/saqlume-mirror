@@ -167,7 +167,7 @@ final class MenuBarLifecycleTests: XCTestCase {
         "setMenuWords",
         [
           "quit": "Выйти из saqlume",
-          "viewOverview": "Обзор", "viewAlerts": "Происшествия", "viewWorld": "Мир",
+          "viewOverview": "Обзор", "viewAlerts": "Происшествия",
           "viewExplorer": "Проводник", "viewHealth": "Здоровье",
           "viewPreferences": "Настройки…", "viewFile": "Файл", "viewNewSession": "Новая сессия…",
           "viewNewSessionInFolder": "Новая сессия в папке", "viewTerminal": "Терминал",
@@ -186,10 +186,10 @@ final class MenuBarLifecycleTests: XCTestCase {
     let items = try XCTUnwrap(view.submenu?.items)
     XCTAssertEqual(
       [
-        items[0], items[1], items[2], try XCTUnwrap(items[3].submenu?.items[0]),
-        try XCTUnwrap(items[3].submenu?.items[1]),
+        items[0], items[1], try XCTUnwrap(items[2].submenu?.items[0]),
+        try XCTUnwrap(items[2].submenu?.items[1]),
       ].map(\.title),
-      ["Обзор", "Происшествия", "Мир", "Здоровье", "Проводник"])
+      ["Обзор", "Происшествия", "Здоровье", "Проводник"])
     XCTAssertEqual(NSApp.activationPolicy(), .accessory)
     XCTAssertFalse(window.isVisible)
   }

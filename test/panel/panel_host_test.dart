@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/console/conversation_prompt.dart'
+    show conversationPromptDrafts, promptDraftKey;
 import 'package:saqlume/console/job_login.dart';
 import 'package:saqlume/console/job_removal.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
@@ -15,6 +17,7 @@ import '../support/claude_screens.dart';
 import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
+import '../support/snapshot_fixtures.dart';
 import '../support/window_consoles.dart';
 
 void main() {
@@ -415,6 +418,42 @@ void main() {
 
     expect(pty.written, ['\x1b[200~/rename ooo\x1b[201~']);
     expect(controller.centreJob, '975e0f1b');
+  });
+
+  /// The card's `/rename` pressed on a session still coming up, which never
+  /// came: the command is back in its Conversation's prompt (task 572). Of a
+  /// session up it goes or not as before.
+  test('a rename given to a session that never came up is back in the '
+      'prompt of its Conversation', () async {
+    final helper = FakeHelper();
+    final controller = controllerFor(helper);
+    await controller.start();
+    helper.publish(
+      snapshotJson(unloadedSessions: [unloadedSessionJson(jobId: '975e0f1b')]),
+    );
+    await pumpEventQueue();
+    final row = controller.agentRows.single;
+    final key = promptDraftKey(row);
+    addTearDown(() => conversationPromptDrafts.put(key, null));
+    final world = FakeConsoleWorld();
+    final consoles = windowConsoles(world: world);
+    final side = WindowPanelHost(controller, consoles.conductor);
+
+    await side.openConsole('975e0f1b', typing: '/rename ooo');
+    final console = consoles.conductor.shown!;
+    await ttyOf(console);
+    expect(console.takeBack(), isTrue);
+    expect(conversationPromptDrafts[key]?.text, '/rename ooo');
+
+    conversationPromptDrafts.put(key, null);
+    await side.openConsole('975e0f1b', typing: '/rename ooo');
+    world.ptys.single.leave(code: 1);
+    await settleConsole(
+      () => conversationPromptDrafts[key] != null,
+      'the words back',
+    );
+    expect(conversationPromptDrafts[key]?.text, '/rename ooo');
+    expect(world.ptys.single.written, isEmpty);
   });
 
   /// The holder's notice, typed and sent while the owner watches the job in

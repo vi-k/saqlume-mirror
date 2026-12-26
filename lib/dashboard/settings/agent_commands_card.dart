@@ -8,6 +8,7 @@ import '../../agents/desk/run_journal.dart';
 import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
 import '../../app/formatting.dart';
+import '../../core/model/helper_setting.dart';
 import '../../core/model/settings.dart';
 import '../../core/native/native_control.dart';
 import '../../l10n/app_localizations.dart';
@@ -57,9 +58,9 @@ final class AgentCommands extends StatelessWidget {
               what: ActOf.capturePolicy,
               to: v,
             ),
-            onSelectionChanged: (selection) => controller.updateSettings(
-              (settings) =>
-                  settings.copyWith(agentCapturePolicy: selection.first),
+            onSelectionChanged: (selection) => controller.changeSetting(
+              HelperSetting.agentPictures,
+              selection.first,
             ),
           ),
         ),
@@ -90,8 +91,9 @@ final class AgentCommands extends StatelessWidget {
             selected: {settings.agentRunPolicy},
             act: (v) =>
                 Act(OwnerAction.settingChange, what: ActOf.runPolicy, to: v),
-            onSelectionChanged: (selection) => controller.updateSettings(
-              (settings) => settings.copyWith(agentRunPolicy: selection.first),
+            onSelectionChanged: (selection) => controller.changeSetting(
+              HelperSetting.agentRuns,
+              selection.first,
             ),
           ),
         ),

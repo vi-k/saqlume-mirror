@@ -44,6 +44,13 @@ final class QueueWordsTests: XCTestCase {
         }
     }
 
+    func testAPurposeWithAFullStopDoesNotDoubleIt() throws {
+        for language in AppLanguage.Resolved.allCases {
+            let told = try XCTUnwrap(QueueWords.paragraph([try queue("one", purpose: "Merges.")], in: language))
+            XCTAssertTrue(told.contains("one (1): Merges. "), told)
+        }
+    }
+
     func testPurposesGoBeforeNames() throws {
         let purpose = String(repeating: "p", count: 60)
         let queues = try ["one", "two", "three", "four"].map { try queue($0, places: 2, purpose: purpose) }
