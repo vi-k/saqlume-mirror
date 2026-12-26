@@ -2,8 +2,8 @@ import Foundation
 
 /// The tools the server lists, each one of the helper's agent routes under
 /// the same name, and what an agent is told when one is refused. The five
-/// owner tools and `describe_load` go to an own session and Codex's threads
-/// only; the three lease tools, the twenty
+/// owner tools, `describe_load` and the two of the settings go to an own
+/// session and Codex's threads only; the three lease tools, the twenty
 /// tracker tools, `set_summary` and `ready_to_end` go to every session the
 /// helper can place.
 ///
@@ -13,7 +13,11 @@ import Foundation
 enum SaqlumeTools {
     static let names: Set<String> = [
         "capture_screen", "describe_app", "run_in_app", "describe_run", "stop_run", "describe_load",
+        "describe_settings", "set_setting",
     ]
+
+    /// Saqlume's own settings (task 558).
+    static let settingNames: [String] = ["describe_settings", "set_setting"]
 
     /// The phone-lease tools, listed to every session the helper can place in
     /// one, the owner's own or not: the lease needs sessions in every project
@@ -200,7 +204,7 @@ enum SaqlumeTools {
         "held" is someone else's, touch only as take_device says: queue with wait at once or take \
         a free one of others; tell the owner. Create no simulator or emulator without their word. \
         Call drop_device before you report or to stop waiting (name the phone to leave \
-        its queue). Saqlume's note of the owner's wish is their word.
+        its queue).
         """
 
     /// What an own session and Codex's threads are told about this Mac's
@@ -213,7 +217,7 @@ enum SaqlumeTools {
         Heavy runs (full suites or builds, model checks; not one test or analyzer) queue \
         for \(HostWords.current.thisMachine): "$SAQLUME_RUN_BIN" [--label <what>] -- <command>; unset, \
         \(HostWords.current.runPath); missing, as usual. Run as \
-        a long command: it may wait minutes. While stderr says saqlume-run: waiting, tell \
+        a long command: it may wait minutes. While it waits, tell \
         the owner who is ahead (describe_load). On "stopped by the owner", rerun \
         only on their word.
         """
@@ -256,8 +260,15 @@ enum SaqlumeTools {
     /// The owner's tools a session is told of up front; the rest it sees
     /// named and described in the list (task 149: the room for the load rule).
     private static let whatTheToolsDo = """
-        Tools: capture_screen (the screen), run_in_app (as the window).
+        Tools: capture_screen (the screen), run_in_app (as the window)\(settingsInstructions).
         """
+
+    /// Told only beside a helper that knows them (task 558): a session that is
+    /// asked for more runs at once finds by it that there is a setting. That
+    /// only the owner's words change one is said by the tool and kept by the
+    /// helper.
+    static let settingsInstructions =
+        ", describe_settings, set_setting (its settings, as how many runs go at once)"
 
     /// The Mac's words letter for letter; Linux's say KDE's dialog (task
     /// 112), where the owner picks every picture of the screen or of another
@@ -388,7 +399,7 @@ enum SaqlumeTools {
                 + "saqlume-run with no arguments prints its usage.",
             properties: [:]
         ),
-    ] + leaseTools + queueTools + trackerTools + [summaryTool, readyTool]
+    ] + settingTools + leaseTools + queueTools + trackerTools + [summaryTool, readyTool]
 
     /// The lease tools, the tracker, the summary and the word that the
     /// session may be ended, as a foreign session lists them.
@@ -440,6 +451,62 @@ enum SaqlumeTools {
             required: ["name"]
         ),
     ]
+
+    private static let settingTools: [JSONValue] = [
+        tool(
+            "describe_settings",
+            "saqlume's own settings, all of them, for the owner's whole computer. Each has its key, what it does, the "
+                + "value in force, the default, whether the owner changed it, what is allowed, when a change applies "
+                + "and, where the number alone does not say it, its effect. Look here when the owner asks for saqlume "
+                + "to behave otherwise: find the setting by what it does; they need not know its key. problems are "
+                + "lines of the settings file that are wrong; other, keys this version does not know.",
+            properties: [
+                "keys": .object([
+                    "type": .string("array"), "items": .object(["type": .string("string")]),
+                    "description": .string("Only these settings, each with its last ten changes."),
+                ]),
+                "changes": .object([
+                    "type": .string("boolean"),
+                    "description": .string(
+                        "true for the last twenty changes of all settings instead: when, by whom, on what words of "
+                            + "the owner's, was and now; null is the default, by file an edit by hand."),
+                ]),
+            ]
+        ),
+        tool(
+            "set_setting",
+            "Changes one of saqlume's settings, only when the owner asks for it, in their words, which quote repeats: "
+                + "said to this session, or in the feed of what it holds, since the setting last changed. They need "
+                + "not name it. It is the way to change the settings file: do not edit that yourself. Then tell the "
+                + "owner what it was, what it is, what that does (effect_now) and, if in_effect is false, what it "
+                + "waits for. preview: true changes nothing, needs no quote and says the same, for when the owner "
+                + "may not expect the effect.",
+            properties: [
+                "key": .object([
+                    "type": .string("string"), "description": .string("As describe_settings names it: runs.at_once."),
+                ]),
+                "value": .object([
+                    "description": .string("The new value, a number, true or false, or a string. Not with reset."),
+                ]),
+                "reset": .object([
+                    "type": .string("boolean"), "description": .string("true to go back to the default."),
+                ]),
+                "preview": .object([
+                    "type": .string("boolean"), "description": .string("true to be told and change nothing."),
+                ]),
+                "quote": .object([
+                    "type": .string("string"),
+                    "description": .string("The owner's words that ask for it, as they wrote them."),
+                ]),
+            ],
+            required: ["key"]
+        ),
+    ]
+
+    /// [tools] for a helper from before task 558 (`TrackerFields.settings`).
+    static func withoutSettings(_ tools: [JSONValue]) -> [JSONValue] {
+        settingNames.reduce(tools) { without($1, fields: [:], in: $0) }
+    }
 
     /// [tools] for a helper from before task 543 (`TrackerFields.queues`): no
     /// tools of the project's queues.
@@ -1050,7 +1117,7 @@ enum SaqlumeTools {
             + "stage \"#48 accept task\", on an epic's \"#207 accept epic\"): a bare word accepts "
             + "nothing; give it to them word for word "
             + "when you ask them to look. "
-            + "Handing over your last open work it may answer after_close too: do what it says now. "
+            + "Handing over on the last stage it may answer after_close too: do what it says now. "
             + "review on a release at its gate before publishing takes composition, the numbers of "
             + "the tasks you summed up as describe_tracker {release} lists them: a release whose tasks "
             + "are another set now is not handed over (tracker_release_changed, with the tasks that "
@@ -2766,6 +2833,10 @@ enum SaqlumeTools {
             "Tell the owner the queue's name, its places and what it is for, wait for their answer, then call "
                 + "set_queue again the same with their words in quote."
         case "queue_busy": "Try again once describe_queues shows it empty; stop nobody's command for it."
+        case "setting_owner_word":
+            "Ask the owner whether to change it, saying what it is now and what it would be, and call set_setting "
+                + "again with their answer in quote."
+        case "setting_file_busy": "Try again in a few seconds."
         case "no_load_queue": "Run heavy commands as usual; saqlume-run runs them at once."
         case "foreign_session":
             "Ask the owner to make this session saqlume's, and do not try again until they say it is."

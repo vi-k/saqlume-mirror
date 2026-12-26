@@ -503,6 +503,10 @@ final class ShellTerminal {
   /// as one.
   bool get taskWaits => (_taskReturn?.isActive ?? false) || _checking;
 
+  /// Whether keys of the owner's wait for that Return, to go into the line
+  /// after it.
+  bool get keysWait => _keysHeld.isNotEmpty;
+
   static const _taskPause = Duration(milliseconds: 500);
 
   /// How often a Return kept by a list over the composer asks again, and

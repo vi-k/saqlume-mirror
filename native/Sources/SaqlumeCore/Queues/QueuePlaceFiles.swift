@@ -252,9 +252,12 @@ final class QueuePlaceLock {
         letGo()
     }
 
-    /// Lets the lock go and leaves the file as it is.
+    /// Lets the lock go and leaves the file as it is. Unlocked outright: a
+    /// process that failed to start may have a copy of the descriptor yet, and
+    /// closing this one alone would leave the place taken till it is gone.
     func letGo() {
         guard descriptor >= 0 else { return }
+        _ = flock(descriptor, LOCK_UN)
         close(descriptor)
         descriptor = -1
     }

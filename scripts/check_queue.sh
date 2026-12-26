@@ -9,8 +9,10 @@
 # took 35-99. A run that has the machine to itself is not only faster: the cases
 # that time themselves stop failing under load, and nobody runs them again.
 #
-# A run takes one of CHECK_SLOTS places (two by default) before its first step
-# and holds it until it exits. Two, because one run's steps leave much of the
+# A run takes one of the places before its first step and holds it until it
+# exits. How many there are, first that applies: CHECK_SLOTS; the owner's
+# setting `runs.at_once`, which the wrapper below says (`saqlume-run
+# --places`, task 558) and a waiting run asks for again; two. Two, because one run's steps leave much of the
 # machine idle, its build and its waiting cases, and a second fills it; a
 # third only splits the cores again, since `flutter test` alone starts a tester
 # on every core but two. `swift test` goes in shards on the place's share of
@@ -24,6 +26,10 @@
 # model a case runs inside a check takes none: the check exports
 # CHECK_QUEUE_OUTER=1, and two checks holding both places would otherwise wait
 # for each other.
+#
+# The number changes while runs go, and a run in a file past the last place
+# is still a run: a free file is a place only while fewer files are locked,
+# those past the last one among them, than there are places.
 #
 # A place is a file in CHECK_QUEUE_DIR locked with flock(2) by a small perl
 # process, a child of the run. The kernel drops the lock with the process, so a
@@ -64,7 +70,8 @@
 #
 # Whatever the way, CHECK_SLOT_CPUS and CHECK_SLOT_MEMORY_MB say the place's
 # share of the machine, which check.sh and model_queue give their runs: the
-# desk's, or the cores and half the memory divided by CHECK_SLOTS.
+# desk's, or the cores and half the memory divided by the places. They are
+# exported: a model inside the run (CHECK_QUEUE_OUTER) takes the same share.
 
 CHECK_QUEUE_DIR="${CHECK_QUEUE_DIR:-/tmp/check-slots-$(id -u)}"
 CHECK_SLOT=""
@@ -75,7 +82,7 @@ CHECK_SLOT_MEMORY_MB=""
 CHECK_SLOT_DESK=""
 CHECK_QUEUE_WAITED=0
 
-# Takes a slot, writes its label into it and holds it while its owner, the
+# Takes a slot, says its number and how many there were, writes its label into it and holds it while its owner, the
 # run that names itself, is its parent: a run killed by any signal leaves
 # this process under launchd, and it lets go within a second.
 # shellcheck disable=SC2016 # perl, not shell: its $ are its own.
@@ -83,38 +90,74 @@ _CHECK_SLOT_HOLDER_SOURCE='
 use strict;
 use warnings;
 use Fcntl qw(:flock O_RDWR O_CREAT);
-my ($dir, $slots, $ready, $label, $owner) = @ARGV;
+my ($dir, $slots, $ready, $label, $owner, $bin) = @ARGV;
 $SIG{$_} = "IGNORE" for qw(INT TERM HUP);
 $SIG{USR1} = sub { exit 0 };
+sub say_in {
+  my ($file, $text) = @_;
+  open(my $out, ">", "$ready.tmp") or die "cannot write $file: $!\n";
+  print $out $text;
+  close($out);
+  rename("$ready.tmp", $file) or die "cannot write $file: $!\n";
+}
+# The labels of the files others hold, any number in their names.
+sub busy {
+  my ($mine) = @_;
+  opendir(my $files, $dir) or die "cannot read $dir: $!\n";
+  my @labels;
+  for my $n (sort { $a <=> $b } grep { /^[1-9][0-9]*$/ } readdir($files)) {
+    next if $n == $mine;
+    sysopen(my $fh, "$dir/$n", O_RDWR) or next;
+    next if flock($fh, LOCK_EX | LOCK_NB);
+    my $line = <$fh>;
+    $line = "place $n" unless defined $line && $line =~ /\S/;
+    chomp($line);
+    push @labels, $line;
+  }
+  return @labels;
+}
+# Not asked yet: $slots is from before the desk was, which may be long ago.
+my ($asked, $told) = (0, "");
+# How many places there are by now, unless it was asked $wait seconds ago.
+sub ask {
+  my ($wait) = @_;
+  return if $bin eq "" || time - $asked < $wait;
+  $asked = time;
+  open(my $said, "-|", $bin, "--places") or return;
+  my $number = <$said>;
+  close($said);
+  $slots = $1 if defined $number && $number =~ /^([1-9][0-9]{0,5})$/;
+}
 while (1) {
-  exit 0 if getppid() != $owner;
+  if (getppid() != $owner) { unlink("$ready.busy"); exit 0 }
+  ask(10);
+  my ($mine, $held) = (0);
   for my $n (1 .. $slots) {
     sysopen(my $fh, "$dir/$n", O_RDWR | O_CREAT, 0600)
       or die "cannot open $dir/$n: $!\n";
-    if (flock($fh, LOCK_EX | LOCK_NB)) {
-      truncate($fh, 0);
-      syswrite($fh, "$label\n");
-      open(my $out, ">", "$ready.tmp") or die "cannot write $ready: $!\n";
-      print $out "$n\n";
-      close($out);
-      rename("$ready.tmp", $ready) or die "cannot write $ready: $!\n";
-      sleep 1 while getppid() == $owner;
-      exit 0;
-    }
+    if (flock($fh, LOCK_EX | LOCK_NB)) { ($mine, $held) = ($n, $fh); last }
     close($fh);
   }
-  sleep 1;
+  # Counted with the lock in hand: two that came at once would each count
+  # the other out.
+  my @others = busy($mine);
+  # The number may have gone down since it was asked.
+  ask(1) if $mine && @others < $slots;
+  if ($mine && @others < $slots) {
+    truncate($held, 0);
+    syswrite($held, "$label\n");
+    say_in($ready, "$mine\n$slots\n");
+    sleep 1 while getppid() == $owner;
+    exit 0;
+  }
+  close($held) if $mine;
+  my $now = join("\n", $slots, @others) . "\n";
+  say_in("$ready.busy", $now) if $now ne $told;
+  $told = $now;
+  # Not in step with another that let its own go.
+  select(undef, undef, undef, 1 + ($mine ? rand(1) : 0));
 }
 '
-
-# Who holds the places now, one line each.
-_check_slot_holders() {
-  local n
-  for ((n = 1; n <= CHECK_SLOTS_IN_USE; n++)); do
-    [[ -s "${CHECK_QUEUE_DIR}/${n}" ]] && printf '  %s\n' "$(head -1 "${CHECK_QUEUE_DIR}/${n}")"
-  done
-  return 0
-}
 
 # A place's share when the desk names none: the cores (at least one) and half
 # the memory, divided by the places, as the desk divides them.
@@ -147,6 +190,30 @@ _check_queue_run_bin() {
   [[ -n "${bin}" && -f "${bin}" && -x "${bin}" ]] || return 1
   [[ "${CHECK_QUEUE_DIR}" == "${SAQLUME_LOAD_PLACES_DIR:-/tmp/check-slots-$(id -u)}" ]] || return 1
   CHECK_QUEUE_RUN_BIN="${bin}"
+}
+
+# How many places there are into CHECK_SLOTS_IN_USE, and whom to ask again
+# while the run waits into CHECK_QUEUE_PLACES_BIN: nobody when CHECK_SLOTS
+# says it, when the queue is none of the desk's, or when the wrapper is older
+# than the question.
+_check_slot_places() {
+  local number
+  CHECK_QUEUE_PLACES_BIN=""
+  CHECK_SLOTS_IN_USE=2
+  if [[ -n "${CHECK_SLOTS:-}" ]]; then
+    if [[ "${CHECK_SLOTS}" =~ ^[1-9][0-9]*$ ]]; then
+      CHECK_SLOTS_IN_USE="${CHECK_SLOTS}"
+    else
+      _check_queue_note "CHECK_SLOTS=${CHECK_SLOTS} is not a number of runs; using 2"
+    fi
+  elif _check_queue_run_bin; then
+    number="$("${CHECK_QUEUE_RUN_BIN}" --places </dev/null 2>/dev/null)" || number=""
+    if [[ "${number}" =~ ^[1-9][0-9]*$ ]]; then
+      CHECK_SLOTS_IN_USE="${number}"
+      CHECK_QUEUE_PLACES_BIN="${CHECK_QUEUE_RUN_BIN}"
+    fi
+  fi
+  return 0
 }
 
 # Exports the place for what the run starts: a wrapper or a check inside it
@@ -265,11 +332,8 @@ take_check_slot() {
   CHECK_SLOT_MEMORY_MB=""
   CHECK_SLOT_DESK=""
   CHECK_QUEUE_WAITED=0
-  CHECK_SLOTS_IN_USE="${CHECK_SLOTS:-2}"
-  if ! [[ "${CHECK_SLOTS_IN_USE}" =~ ^[1-9][0-9]*$ ]]; then
-    _check_queue_note "CHECK_SLOTS=${CHECK_SLOTS_IN_USE} is not a number of runs; using 2"
-    CHECK_SLOTS_IN_USE=2
-  fi
+  export CHECK_SLOT_CPUS CHECK_SLOT_MEMORY_MB
+  _check_slot_places
 
   # Until the desk names the place's: kept by the file queue, and by a run
   # that goes without any queue, since the machine may be busy all the same.
@@ -289,7 +353,7 @@ take_check_slot() {
     return 0
   fi
   # A run killed while it waited leaves its file, and a later run may get its pid.
-  rm -f "${ready}" "${ready}.err" "${ready}.tmp"
+  rm -f "${ready}" "${ready}.err" "${ready}.tmp" "${ready}.busy"
 
   if _check_queue_run_bin && _check_slot_desk "${ready}" "${owner}" "${label}" "${command}"; then
     return 0
@@ -298,24 +362,26 @@ take_check_slot() {
 
   perl -e "${_CHECK_SLOT_HOLDER_SOURCE}" \
     "${CHECK_QUEUE_DIR}" "${CHECK_SLOTS_IN_USE}" "${ready}" "${label}" "${owner}" \
+    "${CHECK_QUEUE_PLACES_BIN}" \
     </dev/null >/dev/null 2>"${ready}.err" &
   CHECK_SLOT_HOLDER=$!
 
   # A free place is taken in a fraction of a second, so the first two seconds
   # are polled finely and say nothing.
-  local started=${SECONDS} next_note=$((SECONDS + 2)) holders="" seen=""
+  local started=${SECONDS} next_note=$((SECONDS + 2)) holders="" seen="" places
   while [[ ! -s "${ready}" ]]; do
     if ! kill -0 "${CHECK_SLOT_HOLDER}" 2>/dev/null; then
       [[ -s "${ready}" ]] && break
       _check_queue_note "check queue unavailable ($(head -1 "${ready}.err" 2>/dev/null)); running without it"
       CHECK_SLOT_HOLDER=""
-      rm -f "${ready}" "${ready}.err"
+      rm -f "${ready}" "${ready}.err" "${ready}.busy"
       return 0
     fi
-    if ((SECONDS >= next_note)); then
-      holders="$(_check_slot_holders)"
+    if ((SECONDS >= next_note)) && [[ -s "${ready}.busy" ]]; then
+      # How many places there are, then who holds one, a line each.
+      holders="$(cat "${ready}.busy")"
       if [[ "${holders}" != "${seen}" ]]; then
-        _check_queue_note "waiting for a check slot: all ${CHECK_SLOTS_IN_USE} are taken by" "${holders}"
+        _check_queue_note "waiting for a check slot: all ${holders%%$'\n'*} are taken by" "$(sed '1d; s/^/  /' <<<"${holders}")"
         seen="${holders}"
       else
         _check_queue_note "still waiting for a check slot, $(((SECONDS - started) / 60))m so far"
@@ -325,9 +391,14 @@ take_check_slot() {
     if ((SECONDS - started < 2)); then sleep 0.1; else sleep 1; fi
   done
 
-  CHECK_SLOT="$(head -1 "${ready}")"
+  CHECK_SLOT="$(sed -n 1p "${ready}")"
+  places="$(sed -n 2p "${ready}")"
   CHECK_QUEUE_WAITED=$((SECONDS - started))
-  rm -f "${ready}" "${ready}.err"
+  rm -f "${ready}" "${ready}.err" "${ready}.busy"
+  if [[ "${places}" != "${CHECK_SLOTS_IN_USE}" ]]; then
+    CHECK_SLOTS_IN_USE="${places}"
+    _check_slot_share
+  fi
   _check_queue_note "check slot ${CHECK_SLOT} of ${CHECK_SLOTS_IN_USE} taken after $((CHECK_QUEUE_WAITED / 60))m$(printf '%02d' $((CHECK_QUEUE_WAITED % 60)))s (queue: ${CHECK_QUEUE_DIR})"
 }
 
@@ -344,5 +415,6 @@ release_check_slot() {
     unset SAQLUME_RUN_STATE SAQLUME_RUN_PLACE SAQLUME_RUN_CPUS SAQLUME_RUN_MEMORY_MB
     CHECK_SLOT_DESK=""
   fi
+  export -n CHECK_SLOT_CPUS CHECK_SLOT_MEMORY_MB
   return 0
 }

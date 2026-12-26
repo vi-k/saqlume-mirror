@@ -917,6 +917,61 @@ final class SessionSummaryTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// Claude Code writes the text before a tool call into its file seconds
+    /// after the call's `PreToolUse`, and no hook comes till the tool ends: a
+    /// cycle reads it meanwhile, and the row's mark tells the window of it.
+    /// «я только сейчас увидел твои сообщения в Беседе, а в консоли они
+    /// появлись давно» (the owner's task 568, 2026-12-26). The turn's answer
+    /// after it stands once, with the text once before it.
+    func testAClaudeTextWrittenAfterItsHookStandsAtTheNextCycle() async throws {
+        let claude = Self.process(
+            pid: 7_373, parentPID: 1, startedAgo: 3_600,
+            path: "/private/home/.local/share/claude/versions/2.1.300", basename: "claude"
+        )
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true), processes: [[claude]]
+        )
+        defer { fixture.remove() }
+        fixture.sessionMetadataByPID = [
+            claude.identity.pid: AgentSessionMetadata(name: "claude-a", reportedState: nil, sessionID: Self.sessionA),
+        ]
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        func hook(_ event: String, prompt: String? = nil, answer: String? = nil, at: TimeInterval) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: event, sessionID: Self.sessionA, cwdBasename: "project",
+                timestamp: Self.now.addingTimeInterval(at), prompt: prompt, answer: answer
+            )), context: .unknown)
+        }
+        try await hook("UserPromptSubmit", prompt: "прогони тесты", at: 0)
+        try await hook("PreToolUse", at: 1)
+        fixture.ownerCommands.wrote(
+            .between, "Запускаю тесты.", at: Self.now.addingTimeInterval(0.5), vendor: .claude,
+            sessionID: Self.sessionA
+        )
+        await running.daemon.runSamplingCycle()
+
+        let going: [[JSONValue]] = [
+            [.string("prompt"), .string("прогони тесты")],
+            [.string("aside"), .string("Запускаю тесты.")],
+        ]
+        let during = try await said(running)
+        XCTAssertEqual(during, going, "while the tool runs")
+        XCTAssertEqual(fixture.ownerCommands.turns.last, .going)
+        XCTAssertEqual(fixture.ownerCommands.atEvents.last, false)
+        let current = await running.daemon.shared.snapshot()
+        let row = try XCTUnwrap(current?.agents.first { $0.pid == claude.identity.pid })
+        XCTAssertEqual(row.conversation?.length, 2, "the window is told of it")
+
+        // The hooks after it read the same file on, and say nothing twice.
+        try await hook("PostToolUse", at: 20)
+        try await hook("Stop", answer: "Зелёные.", at: 21)
+        await running.daemon.runSamplingCycle()
+        let after = try await said(running)
+        XCTAssertEqual(after, going + [[.string("answer"), .string("Зелёные.")]])
+        await running.runtime.shutdown()
+    }
+
     /// A text the book has from before the helper restarted, in whole
     /// seconds, is not said again when the agent's file is read anew; the
     /// last text of a turn the owner's Esc cut is its answer.
@@ -955,6 +1010,50 @@ final class SessionSummaryTests: XCTestCase {
         ])
         XCTAssertEqual(fixture.ownerCommands.turns.last, .cut)
         await running.runtime.shutdown()
+    }
+
+    /// A command the owner ran with `!` that is still the last thing said is
+    /// not said again when the helper restarts and a cycle reads the agent's
+    /// file anew: the book kept its moment in whole seconds, and the file has
+    /// it later by a part of one (the review of task 568). The same command
+    /// run again later stands again.
+    func testACommandReadAgainAfterARestartIsNotSaidTwice() async throws {
+        let claude = Self.process(
+            pid: 7_374, parentPID: 1, startedAgo: 3_600,
+            path: "/private/home/.local/share/claude/versions/2.1.300", basename: "claude"
+        )
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true), processes: [[claude]]
+        )
+        defer { fixture.remove() }
+        fixture.sessionMetadataByPID = [
+            claude.identity.pid: AgentSessionMetadata(name: "claude-a", reportedState: nil, sessionID: Self.sessionA),
+        ]
+        func ran(at: TimeInterval) {
+            fixture.ownerCommands.ran(
+                "ls", at: Self.now.addingTimeInterval(at), vendor: .claude, sessionID: Self.sessionA
+            )
+        }
+        let first = try await fixture.start()
+        await first.daemon.runSamplingCycle()
+        ran(at: 5.5)
+        await first.daemon.runSamplingCycle()
+        let once: [[JSONValue]] = [[.string("prompt"), .string("!ls")]]
+        let before = try await said(first)
+        XCTAssertEqual(before, once)
+        await first.runtime.shutdown()
+
+        let again = try await fixture.start()
+        ran(at: 5.5)
+        await again.daemon.runSamplingCycle()
+        let readAgain = try await said(again)
+        XCTAssertEqual(readAgain, once)
+
+        ran(at: 9)
+        await again.daemon.runSamplingCycle()
+        let ranAgain = try await said(again)
+        XCTAssertEqual(ranAgain, once + once)
+        await again.runtime.shutdown()
     }
 
     /// What codex sent the owner while its turn went on stands in the

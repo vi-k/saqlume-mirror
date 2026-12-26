@@ -1150,6 +1150,86 @@
   "@projectPageNewSession": {
     "description": "Button at the top of a project's page in the centre: a new session in the project's folder."
   },
+  "projectPageTracker": "Tracker",
+  "@projectPageTracker": {
+    "description": "Title of the card on the page of a project with its tracker (task 533): buttons for a new task, epic and scenario and the order of work, or the button that starts a tracker."
+  },
+  "projectPageTrackerNone": "The project's tasks, epics and scenarios. They live in the .tracker folder, and git keeps their history.",
+  "@projectPageTrackerNone": {
+    "description": "The sentence under projectPageTracker in a project with no tracker and no task file; todoTrackerStart is the button."
+  },
+  "projectPageTrackerFrom": "The project's tasks, epics and scenarios. The open tasks of {file} move into the tracker; the file itself does not change.",
+  "@projectPageTrackerFrom": {
+    "description": "The sentence under projectPageTracker in a project with no tracker and a task file, by its name; todoTrackerMove is the button.",
+    "placeholders": {"file": {"type": "String"}}
+  },
+  "projectPageTrackerFileOff": "{file} cannot be read or its edits conflict: see To Do in the right panel.",
+  "@projectPageTrackerFileOff": {
+    "description": "Under the button todoTrackerMove on a project's page, which is off: the project's task file is gone, is not UTF-8, or was changed outside on the lines the owner is editing.",
+    "placeholders": {"file": {"type": "String"}}
+  },
+  "projectPageCreateTask": "Task",
+  "@projectPageCreateTask": {
+    "description": "Button on a project's page, a plus before it: opens the tab of a new task."
+  },
+  "projectPageCreateEpic": "Epic",
+  "@projectPageCreateEpic": {
+    "description": "Button on a project's page, a plus before it: opens the tab of a new epic."
+  },
+  "projectPageCreateScenario": "Scenario",
+  "@projectPageCreateScenario": {
+    "description": "Button on a project's page, a plus before it: opens the tab of a new routine started by hand."
+  },
+  "projectPageShortNameSet": "Set a short name",
+  "@projectPageShortNameSet": {
+    "description": "Link under the name of a project on its page while the project has no short name, «sq» for saqlume (task 533): opens the field to type one."
+  },
+  "projectPageShortNameText": "The names of the project's sessions begin with it, and other projects call its tasks by it.",
+  "@projectPageShortNameText": {
+    "description": "Tooltip of the button with a project's short name on its page, and of projectPageShortNameSet."
+  },
+  "projectPageShortNameSave": "Save",
+  "@projectPageShortNameSave": {
+    "description": "Button beside the field of a project's short name: saves it and takes the field away."
+  },
+  "projectPageShortNameUsed": "A task's session is called {name}#12.",
+  "@projectPageShortNameUsed": {
+    "description": "Under the field of a project's short name: how a session of a task is named with it. 12 stands for any number.",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "projectPageShortNameUnset": "Not set, the folder's name stands in: {name}#12.",
+  "@projectPageShortNameUnset": {
+    "description": "Under the empty field of a project's short name: the name of its folder is used. 12 stands for any number.",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "projectPageShortNameBad": "Does not do: a letter first, then letters, digits, _ and -, no spaces, 20 characters at most.",
+  "@projectPageShortNameBad": {
+    "description": "Under the field of a project's short name while what is typed breaks the rule."
+  },
+  "projectPageShortNameFields": "A task that has {fields} filled in names its session by it.",
+  "@projectPageShortNameFields": {
+    "description": "Under the field of a project's short name, in a project whose sessions are named by a field of the task before its number. The fields' names, quoted, joined with projectPageOr.",
+    "placeholders": {"fields": {"type": "String"}}
+  },
+  "projectPageQuoted": "“{name}”",
+  "@projectPageQuoted": {
+    "description": "A name of a field in the owner's words, quoted, inside projectPageShortNameFields.",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "projectPageOr": "{first} or {second}",
+  "@projectPageOr": {
+    "description": "Joins two names of fields inside projectPageShortNameFields.",
+    "placeholders": {"first": {"type": "String"}, "second": {"type": "String"}}
+  },
+  "projectPageShortNameTaken": "{project} goes by {name} too: links like {name}#12 from other projects will not work.",
+  "@projectPageShortNameTaken": {
+    "description": "Under the field of a project's short name, a warning: another project has the name typed, as its short one or its folder's. The project is its folder.",
+    "placeholders": {"name": {"type": "String"}, "project": {"type": "String"}}
+  },
+  "trackerWorkflowKeepsSetup": "The project's short name and repositories stay.",
+  "@trackerWorkflowKeepsSetup": {
+    "description": "After trackerWorkflowForgetBody or trackerWorkflowReplaceBody, when the project's file has them (task 533)."
+  },
   "compactSectionInside": "Take the folders back inside",
   "@compactSectionInside": {
     "description": "Tooltip of a button on the heading of a folder's section the owner set apart from the sections of the folders inside it, under the pointer: those sections go back inside it, in the order they stand among themselves."
@@ -4685,6 +4765,154 @@
         "type": "String"
       }
     }
+  },
+  "settingsProblemTitle": "Setting not accepted",
+  "@settingsProblemTitle": {
+    "description": "Title of the banner about a wrong line of the settings file."
+  },
+  "settingsProblemUnknownTitle": "Unknown setting",
+  "@settingsProblemUnknownTitle": {
+    "description": "Title of the banner about a key of the settings file that is no setting."
+  },
+  "settingsProblemFileTitle": "Settings file not read",
+  "@settingsProblemFileTitle": {
+    "description": "Title of the banner about a settings file that does not read at all."
+  },
+  "settingsProblemNotAllowed": "settings.conf, line {line}: {key} is {allowed}, and it says {found}. In force as before: {kept}.",
+  "@settingsProblemNotAllowed": {
+    "description": "A value the setting may not have; allowed is one of settingsAllowed…",
+    "placeholders": {
+      "line": {
+        "type": "int"
+      },
+      "key": {
+        "type": "String"
+      },
+      "allowed": {
+        "type": "String"
+      },
+      "found": {
+        "type": "String"
+      },
+      "kept": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsProblemUnknown": "settings.conf, line {line}: {key}. It changes nothing.",
+  "@settingsProblemUnknown": {
+    "description": "A key that is no setting.",
+    "placeholders": {
+      "line": {
+        "type": "int"
+      },
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsProblemMalformed": "settings.conf, line {line}: it should read «key = value». The line changes nothing.",
+  "@settingsProblemMalformed": {
+    "description": "A line that is no setting at all.",
+    "placeholders": {
+      "line": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsProblemMalformedKept": "settings.conf, line {line}: it should read «{key} = value». In force as before: {kept}.",
+  "@settingsProblemMalformedKept": {
+    "description": "A line that begins with a setting and is not key = value.",
+    "placeholders": {
+      "line": {
+        "type": "int"
+      },
+      "key": {
+        "type": "String"
+      },
+      "kept": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsProblemRepeated": "settings.conf, line {line}: {key} stands again below, and the last line counts.",
+  "@settingsProblemRepeated": {
+    "description": "A key written twice.",
+    "placeholders": {
+      "line": {
+        "type": "int"
+      },
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsProblemFile": "settings.conf cannot be read. The settings stay as they were.",
+  "@settingsProblemFile": {
+    "description": "The whole file does not read."
+  },
+  "settingsProblemMore": "More mistakes: {count}.",
+  "@settingsProblemMore": {
+    "description": "Added when the file has other wrong lines.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsProblemEmpty": "nothing",
+  "@settingsProblemEmpty": {
+    "description": "Stands for found when the line has no value."
+  },
+  "settingsAllowedInteger": "a whole number from {from} to {to}",
+  "@settingsAllowedInteger": {
+    "description": "What a setting may be.",
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAllowedNumber": "a number from {from} to {to}",
+  "@settingsAllowedNumber": {
+    "description": "What a setting may be.",
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAllowedFlag": "true or false",
+  "@settingsAllowedFlag": {
+    "description": "What a setting may be."
+  },
+  "settingsAllowedChoice": "one of: {options}",
+  "@settingsAllowedChoice": {
+    "description": "What a setting may be.",
+    "placeholders": {
+      "options": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAllowedText": "text of at most {longest} characters",
+  "@settingsAllowedText": {
+    "description": "What a setting may be.",
+    "placeholders": {
+      "longest": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsAllowedOther": "another value",
+  "@settingsAllowedOther": {
+    "description": "What a setting may be, of a kind this window does not know."
   },
   "limitCallLow": "Limit running out",
   "@limitCallLow": {
@@ -11564,14 +11792,6 @@
   "@trackerWorkflowReplaceConfirm": {
     "description": "Confirming button of the question before a workflow file is written over with the standard."
   },
-  "todoTrackerWorkflow": "Project workflow…",
-  "@todoTrackerWorkflow": {
-    "description": "Item of the tracker block's ⋯: opens a dialog about the workflow file of the project — its own copy, or the shared one."
-  },
-  "trackerWorkflowProjectTitle": "Project workflow",
-  "@trackerWorkflowProjectTitle": {
-    "description": "Title of the dialog about the workflow of a project, opened from the tracker block's ⋯."
-  },
   "trackerWorkflowOpen": "Open",
   "@trackerWorkflowOpen": {
     "description": "Button of the project workflow dialog: opens the project's .tracker/workflow.md."
@@ -12543,6 +12763,30 @@
     "placeholders": {
       "who": {
         "type": "String"
+      }
+    }
+  },
+  "loadCardRunningPast": "Place {place} · running {length}, since {time}",
+  "@loadCardRunningPast": {
+    "description": "As loadCardRunning, for a place past the last one: there were more places when the run began.",
+    "placeholders": {
+      "place": {
+        "type": "int"
+      },
+      "length": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "loadCardTakingPast": "Place {place} · taking it",
+  "@loadCardTakingPast": {
+    "description": "As loadCardTaking, for a place past the last one.",
+    "placeholders": {
+      "place": {
+        "type": "int"
       }
     }
   },

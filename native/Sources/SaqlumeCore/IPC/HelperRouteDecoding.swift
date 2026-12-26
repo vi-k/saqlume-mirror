@@ -77,7 +77,7 @@ extension HelperRouteKind {
              .trackerEndSession,
              // The owner's presses on a periodic task: a field this build
              // cannot name is a run started or an end announced misread.
-             .routineRun, .routineAnnounced, .limitCallsAnnounced,
+             .routineRun, .routineAnnounced, .limitCallsAnnounced, .settingsProblemsAnnounced,
              // The owner's presses on a review the app runs (task 390).
              .reviewStop, .reviewAgain,
              // The window's taking of a session's notes and giving them back:
@@ -106,7 +106,7 @@ extension HelperRouteKind {
              .setLoadHold, .setLoadOrder, .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer,
              // An agent's read of the queue: a field it cannot name is a
              // question misread.
-             .describeLoad, .setQueue, .describeQueues:
+             .describeLoad, .setQueue, .describeQueues, .describeSettings, .setSetting:
             false
         case .updateSettings, .queryHistory, .queryHostSeries, .queryIncidents,
              .describeHooks, .installHook, .removeHook,
@@ -177,6 +177,8 @@ extension HelperRouteKind {
         case .describeLoad: true
         // And its project's queues (task 543).
         case .setQueue, .describeQueues: true
+        // And Saqlume's settings (task 558).
+        case .describeSettings, .setSetting: true
         default: false
         }
     }
@@ -647,6 +649,25 @@ extension HelperRouteRequest {
         case .describeQueues:
             try requireEmpty(payload, kind: kind)
             return .describeQueues
+        case .describeSettings:
+            try requireKeys(payload, kind: kind, required: [], optional: ["keys", "changes"])
+            return .describeSettings(SettingsQuestion(
+                keys: try nullable(payload["keys"]) { value in
+                    guard case let .array(items) = value, items.count <= 100 else {
+                        throw HelperRouteValidationError.invalidPayload
+                    }
+                    return try items.map { try string($0, maximum: 1_024) }
+                },
+                changes: try nullable(payload["changes"], flag) ?? false))
+        case .setSetting:
+            // What the setting may not be is refused by the route, in words.
+            try requireKeys(
+                payload, kind: kind, required: ["key"], optional: ["value", "reset", "preview", "quote"])
+            return .setSetting(SettingChangeRequest(
+                key: try string(payload["key"], maximum: 1_024), value: payload["value"].flatMap { $0 == .null ? nil : $0 },
+                reset: try nullable(payload["reset"], flag) ?? false,
+                preview: try nullable(payload["preview"], flag) ?? false,
+                quote: try nullable(payload["quote"], trackerText)))
         case .setSummary:
             try requireKeys(
                 payload, kind: kind, required: [],
@@ -984,6 +1005,9 @@ extension HelperRouteRequest {
         case .limitCallsAnnounced:
             try requireKeys(payload, kind: kind, required: ["ids"])
             return .limitCallsAnnounced(try limitCallIDs(payload["ids"]))
+        case .settingsProblemsAnnounced:
+            try requireKeys(payload, kind: kind, required: ["id"])
+            return .settingsProblemsAnnounced(try string(payload["id"], maximum: 128))
         case .routineAnnounced:
             try requireKeys(payload, kind: kind, required: ["project", "routine", "ids"], optional: ["through"])
             let through: String?
@@ -1580,6 +1604,7 @@ extension HelperRouteRequest {
             action = .typeLook(
                 key: try taskType(payload["key"]), sign: try nullable(payload["sign"], typeSign),
                 colour: try nullable(payload["colour"], typeColour), icon: try nullable(payload["icon"], filePath))
+        case ("short_name", nil): action = .shortName(try nullable(payload["name"], shortName))
         default: throw HelperRouteValidationError.invalidPayload
         }
         if case .stageNote = action {
@@ -1590,6 +1615,7 @@ extension HelperRouteRequest {
         switch action {
         case .newType: typeFields = ["name", "base", "sign", "colour", "icon"]
         case .typeLook: typeFields = ["key", "sign", "colour", "icon"]
+        case .shortName: typeFields = ["name"]
         default: typeFields = []
         }
         if ["name", "base", "key", "sign", "colour", "icon"].contains(where: { payload[$0] != nil && !typeFields.contains($0) }) {
@@ -1597,13 +1623,21 @@ extension HelperRouteRequest {
         }
         switch action {
         case .copyToProject, .extendProject, .forgetProject, .replaceWithStandard(.project), .stageNote, .newType,
-            .typeLook:
+            .typeLook, .shortName:
             guard project != nil else { throw HelperRouteValidationError.invalidPayload }
         case .describe, .showStandard, .showEffective, .editUser, .copyUser, .resetUser,
             .replaceWithStandard(.user):
             break
         }
         return .trackerWorkflow(project: project, action: action)
+    }
+
+    /// A project's short name (task 533), composed as the words that name
+    /// its tasks are compared.
+    private static func shortName(_ value: JSONValue?) throws -> String {
+        let word = try string(value, maximum: 1_024).precomposedStringWithCanonicalMapping
+        guard TrackerSessionNaming.isShortName(word) else { throw HelperRouteValidationError.invalidPayload }
+        return word
     }
 
     /// A sign of the set by its name (task 424), as a type's file names it.
@@ -2835,13 +2869,13 @@ extension HelperRouteRequest {
             guard case let .object(fields) = value, holding == nil else {
                 throw HelperRouteValidationError.invalidPayload
             }
-            try requireKeys(fields, kind: kind, required: ["token", "by", "since"])
+            try requireKeys(fields, kind: kind, required: ["token", "by", "since"], optional: ["share"])
             // A reason of a later build: it waits for a place, and whoever
             // paused it says so again.
             parked = LoadTake.Parked(
                 token: try loadToken(fields["token"]),
                 by: LoadPauseBy(rawValue: try string(fields["by"], maximum: 64)) ?? .yield,
-                since: try moment(fields["since"]))
+                since: try moment(fields["since"]), share: try fields["share"].map(loadShare))
         }
         return LoadPlaceRequest(
             label: loadLine(try string(payload["label"], maximum: 65_536)),
@@ -2892,12 +2926,20 @@ extension HelperRouteRequest {
 
     private static func loadHolding(_ value: JSONValue, kind: HelperRouteKind) throws -> LoadTake.Holding {
         guard case let .object(fields) = value else { throw HelperRouteValidationError.invalidPayload }
-        try requireKeys(fields, kind: kind, required: ["place", "token"], optional: ["held_since"])
+        try requireKeys(fields, kind: kind, required: ["place", "token"], optional: ["held_since", "share"])
         let place = try integer(fields["place"])
         guard place > 0 else { throw HelperRouteValidationError.invalidPayload }
         return LoadTake.Holding(
             place: place, token: try loadToken(fields["token"]),
-            heldSince: try fields["held_since"].map { try moment($0) })
+            heldSince: try fields["held_since"].map { try moment($0) },
+            share: try fields["share"].map(loadShare))
+    }
+
+    private static func loadShare(_ value: JSONValue) throws -> LoadShare {
+        guard case let .object(fields) = value else { throw HelperRouteValidationError.invalidPayload }
+        let share = LoadShare(cpus: try integer(fields["cpus"]), memoryMB: try integer(fields["memory_mb"]))
+        guard share.cpus > 0, share.memoryMB >= 0 else { throw HelperRouteValidationError.invalidPayload }
+        return share
     }
 
     /// One line of at most `LoadPlaceRequest.wordCharacters` characters:

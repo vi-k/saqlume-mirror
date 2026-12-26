@@ -63,6 +63,11 @@ abstract interface class TrackerSessionInput {
   /// and is not removed (task 391).
   bool get ownerWords;
 
+  /// Whether [ownerWords] hold a message to the session, not only the
+  /// answer to its own question, held those seconds too: a message takes a
+  /// session that is ending up again, an answer does not (task 530).
+  bool get unsentMessage;
+
   /// Shows the session in the centre, on its Conversation where it has one
   /// (task 157).
   void open();
@@ -149,16 +154,25 @@ final class TrackerSessions {
     this.open = _noOpen,
     this.asleep = _awake,
     this.finished = _noEnd,
+    this.raise = _noRaise,
     this.processConsole,
     this.processLive,
     this.processRowId,
     this.holderProcess,
+    this.raisePatience = const Duration(seconds: 15),
     this.typingPatience = const Duration(seconds: 10),
     this.typingPause = const Duration(milliseconds: 250),
     this.waitRenewal = const Duration(seconds: 10),
   });
 
   final TrackerConsole console;
+
+  /// Brings up unseen the console of a live session of Claude Code's the
+  /// window has none of, and holds it till what it answers is called; null
+  /// for any other (task 530). It takes words within [raisePatience], less
+  /// than the helper holds them for.
+  final void Function()? Function(String holder, TrackerProcess? process) raise;
+  final Duration raisePatience;
 
   /// The console of the row of a process, whatever conversation it shows
   /// now: two rows of one conversation are two processes, and the holder is
@@ -263,6 +277,9 @@ final class TrackerSessions {
   final void Function(String holder, TrackerProcess? process) finished;
 
   static void _noEnd(String holder, TrackerProcess? process) {}
+
+  static void Function()? _noRaise(String holder, TrackerProcess? process) =>
+      null;
 
   /// Starts a new session as the panel's «+» does.
   final void Function(NewSessionStart start) start;

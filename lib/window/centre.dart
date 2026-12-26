@@ -28,11 +28,10 @@ import '../console/conversation_prompt.dart' show ConsoleQuestion;
 import '../console/conversation_view.dart' show ConversationTasks;
 import '../console/drawer_colour.dart';
 import '../console/drawer_menu.dart';
-import '../console/held_header.dart' show HeldViewButton;
 import '../console/held_view.dart';
+import '../console/held_view_button.dart';
 import '../console/offers_place.dart';
-import '../console/session_words.dart'
-    show ClosedTask, HeldKind, HeldTask, HeldTasks;
+import '../console/session_words.dart' show HeldTasks;
 import '../console/shell_terminal.dart';
 import '../console/shell_view.dart';
 import '../core/ipc/helper_client.dart';
@@ -42,6 +41,8 @@ import '../core/native/native_control.dart';
 import '../dashboard/alerts/alerts_page.dart';
 import '../dashboard/overview/overview_page.dart';
 import '../dashboard/project/project_page.dart';
+import '../dashboard/project/project_short_name.dart';
+import '../dashboard/project/project_tracker_cards.dart';
 import '../dashboard/settings/settings_page.dart';
 import '../highlight/code_tones.dart' show codeLanguageOfPath;
 import '../highlight/tla_symbols.dart' show codeHasSymbols;
@@ -56,18 +57,27 @@ import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart' show panelLabel;
 import '../panel/panel_host.dart';
 import '../project/file_base.dart';
+import '../project/worktree_list.dart' show RepoPages;
 import '../todo/todo_book.dart';
 import '../tracker/tracker_analytics_view.dart';
 import '../tracker/tracker_answer.dart' show TrackerAnswerTyped;
+import '../tracker/tracker_board.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_comments_first.dart';
+import '../tracker/tracker_done.dart' show TrackerDone, trackerDoneLately;
+import '../tracker/tracker_filter.dart' show TrackerEpicGroup;
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_new_view.dart';
 import '../tracker/tracker_numbers.dart'
     show TrackerKnownNumbers, trackerKnownNumbers;
-import '../tracker/tracker_offers.dart' show trackerRefusalSaid;
-import '../tracker/tracker_row_entries.dart' show trackerWorkingItems;
-import '../tracker/tracker_row_parts.dart' show trackerNextType;
+import '../tracker/tracker_offers.dart'
+    show trackerRefusalReason, trackerRefusalSaid;
+import '../tracker/tracker_row_entries.dart'
+    show
+        TrackerArchivedTaskEntry,
+        TrackerEpicTaskEntry,
+        trackerSessionPlaces,
+        trackerWorkingItems;
 import '../tracker/tracker_rows.dart' show TrackerHeldCards;
 import '../tracker/tracker_session_offers.dart';
 import '../tracker/tracker_sessions.dart'
@@ -1665,7 +1675,9 @@ class _CentrePagesState extends State<CentrePages> {
         )?.label(AppLocalizations.of(context)!),
       },
       pages: _projectTabs(context, key),
-      pageAction: _projectAction(context),
+      pageAction:
+          _projectAction(context) ??
+          (row != null && drawer.full ? _heldAction(context, key) : null),
       item: centreItemShown(controller, conductor),
       tracker: widget.tracker,
       fleeting: _fleeting(key),
@@ -1836,6 +1848,55 @@ class _CentrePagesState extends State<CentrePages> {
           _changeTasksPage(tracker, whole, (page) => page.copyWith(view: view)),
     );
   }
+
+  /// The items the session of the row [key] holds and closed, for the top of
+  /// its Conversation; none without a tracker.
+  _SessionHeld? _heldOf(String key) {
+    final tracker = widget.tracker;
+    if (tracker == null) return null;
+    final window = widget.window;
+    return _SessionHeld(
+      tracker,
+      _tabs.value[key]?.held ?? const [],
+      AppLocalizations.of(context)!,
+      (path) => _open(key, path),
+      key: key,
+      holds: (holder) =>
+          trackerHolderTabs(
+            holder,
+            controller.agentRows,
+            conductor.shellTerminals,
+          )?.key ==
+          key,
+      onOpenItem: _openNumber,
+      steps: (project) => _stepsOf(tracker, project),
+      turned: window.layout.heldViewOf(key),
+      isShown: (group, path) => window.layout.isHeldEpicShown(key, group, path),
+      onShown: (group, path, {required shown}) =>
+          window.setHeldEpicShown(key, group, path, shown: shown),
+      doneFolded: window.layout.isHeldDoneFolded(key),
+      onDoneFold: (folded) => window.setHeldDoneFolded(key, folded: folded),
+      left: window.layout.sessionPanes[key]?.leftProjects ?? const {},
+    );
+  }
+
+  /// The button of the views of the board over the Conversation of the row
+  /// [key], where the tab «In progress» has its own: «так как эпиков может
+  /// быть несколько, кнопка сворачивания также пусть будет в ряду вкладок,
+  /// а не у эпика» (the owner, 2026-12-26, task 567). None with nothing on
+  /// the board.
+  Widget? _heldAction(BuildContext context, String key) {
+    final held = _heldOf(key);
+    if (held == null || held.said.isEmpty) return null;
+    return HeldViewButton(
+      key: const ValueKey('held-view-button'),
+      view: held.view,
+      colour: Theme.of(context).colorScheme.onSurfaceVariant,
+      onView: (view) => widget.window.setHeldViewOf(key, view),
+    );
+  }
+
+  final _repoPages = RepoPages();
 
   /// [tab] of the page of the project in [whole], over no file: a press on
   /// it.
@@ -2036,15 +2097,6 @@ class _CentrePagesState extends State<CentrePages> {
                                   ),
                                   onPlace: (place) => widget.window
                                       .setHistoryDrawerOf(key, place),
-                                  heldView: key == null
-                                      ? HeldView.compact
-                                      : widget.window.layout.heldViewOf(key),
-                                  onHeldView: key == null
-                                      ? null
-                                      : (view) => widget.window.setHeldViewOf(
-                                          key,
-                                          view,
-                                        ),
                                   read: controller.conversation,
                                   onAnswerPicker: controller.answerPicker,
                                   onDeclinePicker: controller.declinePicker,
@@ -2075,25 +2127,7 @@ class _CentrePagesState extends State<CentrePages> {
                                   },
                                   // The tasks it closed and let go of are its
                                   // too (task 182): one held none now has some.
-                                  heldTasks: switch (widget.tracker) {
-                                    final tracker? when key != null =>
-                                      _SessionHeld(
-                                        tracker,
-                                        _tabs.value[key]?.held ?? const [],
-                                        AppLocalizations.of(context)!,
-                                        (path) => _open(key, path),
-                                        key: key,
-                                        holds: (holder) =>
-                                            trackerHolderTabs(
-                                              holder,
-                                              controller.agentRows,
-                                              widget.conductor.shellTerminals,
-                                            )?.key ==
-                                            key,
-                                        onOpenItem: _openNumber,
-                                      ),
-                                    _ => null,
-                                  },
+                                  heldTasks: key == null ? null : _heldOf(key),
                                   // The offers waiting on the items it holds
                                   // or leads, under its prompt (task 219).
                                   offers: switch (widget.tracker) {
@@ -2547,10 +2581,43 @@ class _CentrePagesState extends State<CentrePages> {
             );
         }
       }
-      return ProjectPage(
-        name: _lastPart(folder) ?? folder,
-        folder: folder,
-        onNewSession: () => widget.host.newSession(NewSessionInFolder(folder)),
+      final repo = whole == null ? null : _repoPages.of(whole);
+      final editors = widget.host.codeEditors;
+      return ListenableBuilder(
+        listenable: editors,
+        builder: (context, _) => ProjectPage(
+          name: _lastPart(folder) ?? folder,
+          folder: folder,
+          onNewSession: () =>
+              widget.host.newSession(NewSessionInFolder(folder)),
+          shortName: tracker == null || whole == null
+              ? null
+              : ProjectShortName(
+                  key: ValueKey('project-short-name:$whole'),
+                  project: whole,
+                  tracker: tracker,
+                  home: widget.links.home,
+                ),
+          onEditor: editors.installed.isEmpty
+              ? null
+              : () => unawaited(widget.host.openInEditor(context, folder)),
+          editorName: editors.without?.name,
+          onReveal: () => widget.host.revealFolder(folder),
+          repo: repo?.host,
+          onOpenRepo: repo == null
+              ? null
+              : () => widget.host.openAddress(Uri.parse(repo.url)),
+          cards: tracker == null || whole == null
+              ? null
+              : ProjectTrackerCards(
+                  key: ValueKey('project-tracker:$whole'),
+                  project: whole,
+                  tracker: tracker,
+                  todo: widget.todo,
+                  window: widget.window,
+                  links: widget.links,
+                ),
+        ),
       );
     }
     return switch (controller.section) {
@@ -3289,13 +3356,12 @@ final class _Asks extends ChangeNotifier {
 }
 
 /// The tasks a session holds, its tabs pinned beside its console
-/// ([FileTabs.held]), for the summary over its conversation to name first
-/// ([trackerTabHeld]); [onOpen] opens one's tab. A tab whose list is not
-/// read yet is left out. The tasks it held before, by the holders it
-/// [holds] (task 182): those it closed, named among them, those of an epic
-/// it holds under the epic's line, whose press opens a task's tab as a
-/// `#12` of the page does ([onOpenItem]), and those it let go of; the
-/// folders of both after its own.
+/// ([FileTabs.held]), on the board over its Conversation, the one of the
+/// tab «In progress» (`TrackerBoard`, task 567); [onOpen] opens the tab of
+/// one of them, [onOpenItem] another task's, as a `#12` of the page does. A
+/// tab whose list is not read yet is left out. At the foot of the board the
+/// tasks it closed, by the holders it [holds]; the folders of those and of
+/// the ones it let go of (task 182) after its own.
 final class _SessionHeld implements HeldTasks {
   _SessionHeld(
     this.book,
@@ -3305,12 +3371,42 @@ final class _SessionHeld implements HeldTasks {
     required this.key,
     required this.holds,
     required this.onOpenItem,
+    required this.steps,
+    required this.turned,
+    required this.isShown,
+    required this.onShown,
+    required this.doneFolded,
+    required this.onDoneFold,
+    required this.left,
   });
 
   final TrackerBook book;
   final List<String> paths;
   final AppLocalizations words;
   final void Function(String path) onOpen;
+
+  /// What the sessions of the items of a project do now (`trackerSteps`).
+  final Map<int, String> Function(String project) steps;
+
+  /// Whether a group of the epic of a path is open, and a press on its row.
+  final bool Function(TrackerEpicGroup group, String path) isShown;
+  final void Function(
+    TrackerEpicGroup group,
+    String path, {
+    required bool shown,
+  })
+  onShown;
+
+  /// Whether what the session closed is folded, and a press on its row.
+  final bool doneFolded;
+  final ValueChanged<bool> onDoneFold;
+
+  /// The projects where it held items or closed some
+  /// ([SessionPanes.leftProjects]).
+  final Set<String> left;
+
+  /// The view the owner turned the board to; none, not turned.
+  final HeldView? turned;
 
   /// The key of the session's tabs, as [holds] compares a holder's.
   final String key;
@@ -3327,64 +3423,152 @@ final class _SessionHeld implements HeldTasks {
     holds: holds,
   );
 
-  /// Named, each closed task's snapshot is asked for: a press on a file
-  /// its page names reads [folders] then, and finds the folder there.
-  @override
-  List<ClosedTask> get closed {
-    final closed = _before.closed;
-    for (final task in closed) {
-      if (task.row case final row?) book.archivedFolder(task.project, row);
-    }
+  /// The items it holds, in their tabs' order, those whose list is read.
+  List<({String project, TrackerItem item})> get _items => [
+    for (final path in paths)
+      if ((trackerTabOf(path), trackerTabItem(book, path)) case (
+        final tab?,
+        final item?,
+      ))
+        (project: tab.project, item: item),
+  ];
+
+  /// How the board stands: as the owner turned it, till then in full with no
+  /// epic nor release among what it holds, «сделай у задач по умолчанию
+  /// режим "Полностью"», «надо в Беседе, где задача, но нет эпика» (the
+  /// owner, 2026-12-26, task 539), else compact.
+  HeldView get view =>
+      turned ??
+      (_items.every((each) => !each.item.isEpic && !each.item.isRelease)
+          ? HeldView.full
+          : HeldView.compact);
+
+  /// What stands on the board, by project: the epics it leads with all their
+  /// tasks, the other items it holds, and all it closed, but for the tasks
+  /// of an epic over them. A project of its own whose archive cannot be read
+  /// is there with nothing else too, for the board to say so: what it closed
+  /// there is missing. Another's is not, whose failure is no news here.
+  List<TrackerBoardPart> get _parts {
+    final items = _items;
+    // A holder is asked of once: a session closes many tasks.
+    final asked = <String, bool>{};
+    bool mine(String holder) => asked[holder] ??= holds(holder);
     return [
-      for (final task in closed)
-        (
-          project: task.project,
-          number: task.number,
-          done: task.done,
-          title: task.title,
-          open: () => onOpenItem(task.project, task.number),
-          epic: switch (task.epic) {
-            final epic? => (project: task.project, number: epic),
-            null => null,
-          },
-        ),
+      for (final list in book.lists)
+        if (_partOf(list, [
+              for (final (:project, :item) in items)
+                if (project == list.project) item,
+            ], mine)
+            case final part
+            when part.places.isNotEmpty ||
+                _doneOf(part).isNotEmpty ||
+                left.contains(part.project) &&
+                    book.archiveProblem(part.project) != null)
+          part,
     ];
   }
 
+  static List<TrackerDone> _doneOf(TrackerBoardPart part) =>
+      part.done(clock.now());
+
+  TrackerBoardPart _partOf(
+    TrackerList list,
+    List<TrackerItem> items,
+    bool Function(String holder) mine,
+  ) {
+    final project = list.project;
+    final archive = book.archive(project)?.rows ?? const <TrackerArchiveRow>[];
+    String epic(int number) => trackerTabPath(project, TrackerNumber(number));
+    return (
+      project: project,
+      list: list,
+      places: trackerSessionPlaces(list, items, archive: archive),
+      done: (now) => trackerDoneLately(
+        list,
+        archive,
+        now,
+        kept: null,
+        mine: mine,
+        shown: {
+          for (final item in items)
+            if (item.isEpic) item.folder,
+        },
+      ),
+      folds: (
+        isFolded: (group, number) => !isShown(group, epic(number)),
+        onFold: (group, number, {required folded}) =>
+            onShown(group, epic(number), shown: !folded),
+      ),
+      steps: steps(project),
+      onOpen: (item) {
+        final path = trackerTabPath(project, item.ref);
+        // A routine is here only while it is held: it has no number to open.
+        paths.contains(path) ? onOpen(path) : onOpenItem(project, item.number);
+      },
+    );
+  }
+
   @override
-  List<HeldTask> get tasks => [
-    for (final path in paths)
-      if (trackerTabHeld(words, book, path) case final held?)
-        (
-          kind: held.kind,
-          type: held.type,
-          workflow: held.workflow,
-          routine: held.routine,
-          routineKind: held.routineKind,
-          number: held.number,
-          title: held.title,
-          label: held.label,
-          state: held.state,
-          pill: held.pill,
-          lineState: held.lineState,
-          calling: held.calling,
-          plainWork: held.plainWork,
-          block: held.block,
-          open: () => onOpen(path),
-          turnType: held.turns ? () => _turn(path, held.type) : null,
-          stages: held.stages,
-          progress: held.progress,
-          epic: switch ((trackerTabOf(path), held.kind)) {
-            (
-              (:final project, ref: TrackerNumber(:final value)),
-              HeldKind.epic,
-            ) =>
-              (project: project, number: value),
-            _ => null,
-          },
-          within: held.within,
-        ),
-  ];
+  Widget board(BuildContext context, {required EdgeInsets padding}) {
+    // What it closed is named here: each snapshot is asked for, so that a
+    // press on a file its page names reads [folders] and finds it there.
+    for (final task in _before.closed) {
+      if (task.row case final row?) book.archivedFolder(task.project, row);
+    }
+    return TrackerBoard(
+      // The keys the stages are read under and the timer are the session's.
+      key: ValueKey('tracker-board:$key'),
+      book: book,
+      parts: _parts,
+      view: view,
+      doneKept: null,
+      doneFolded: doneFolded,
+      onDoneFold: onDoneFold,
+      padding: padding,
+    );
+  }
+
+  @override
+  String get said {
+    final parts = _parts;
+    if (parts.isEmpty) return '';
+    String line(TrackerItem item) => '${item.ref.written} ${item.title}';
+    // The words drawn alone: a task another session renames in a folded group
+    // must not let go of what the owner chose.
+    bool drawn(
+      TrackerBoardPart part,
+      TrackerItem epic,
+      TrackerEpicGroup? under,
+    ) =>
+        under == null ||
+        under == TrackerEpicGroup.working ||
+        !part.folds.isFolded(under, epic.number);
+    return [
+      view.name,
+      for (final part in parts) ...[
+        for (final (:item, :entries) in part.places) ...[
+          line(item),
+          for (final entry in entries)
+            ...switch (entry) {
+              TrackerEpicTaskEntry(item: final task, :final under)
+                  when drawn(part, item, under) =>
+                ['${under?.name} ${line(task)}'],
+              TrackerArchivedTaskEntry(:final row, :final under)
+                  when drawn(part, item, under) =>
+                ['${row.status?.name} #${row.number} ${row.title}'],
+              _ => const <String>[],
+            },
+          for (final group in TrackerEpicGroup.values)
+            if (item.isEpic && !part.folds.isFolded(group, item.number))
+              group.name,
+        ],
+        if (!doneFolded)
+          for (final done in _doneOf(part)) line(done.item),
+        if (book.archiveProblem(part.project) case final problem?)
+          trackerRefusalReason(words, problem),
+      ],
+    ].join('\n');
+  }
 
   /// The folders of the tasks it holds, in their tabs' order; then of
   /// those it let go of, live by number, then archived, closed by another,
@@ -3442,26 +3626,6 @@ final class _SessionHeld implements HeldTasks {
     ];
     // Each completes and never fails (TrackerBook._askSnapshot).
     return asked.isEmpty ? null : asked.wait;
-  }
-
-  /// Gives the task of [path] the kind after its [type] in its project's
-  /// list, as its card's sign does; a refusal is said in the tracker's
-  /// block. Nothing for a project that offers no type.
-  void _turn(String path, TrackerTypeKey? type) {
-    final tab = trackerTabOf(path);
-    final number = tab?.ref.number;
-    if (tab == null || number == null) return;
-    final next = trackerNextType(book.list(tab.project)?.workflow, type);
-    if (next == null) return;
-    unawaited(
-      book
-          .change(
-            tab.project,
-            TrackerSetType(number: number, type: next),
-            words: words,
-          )
-          .catchError((Object error) => book.noteRefusal(tab.project, error)),
-    );
   }
 
   @override

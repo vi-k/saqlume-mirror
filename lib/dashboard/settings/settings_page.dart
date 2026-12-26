@@ -1270,6 +1270,7 @@ class _GroupHeading extends StatelessWidget {
   }
 }
 
+/// A [SectionCard] of the Settings, which the panel may open by its [place].
 class _Section extends StatelessWidget {
   const _Section({
     this.place,
@@ -1282,16 +1283,7 @@ class _Section extends StatelessWidget {
   final String title;
   final String description;
 
-  /// A control small enough to stand beside the words instead of under them —
-  /// a switch, and nothing wider.
-  ///
-  /// Nothing wider, because a `Row` gives a child that is not flexible all the
-  /// width it asks for and hands the words what is left. A three-way choice
-  /// asks for a great deal: on the owner's screen the language card came out
-  /// with its sentence in a column six lines deep, and the sleep card with its
-  /// title reading one letter per line and the choice running off the edge.
-  /// Anything that wide belongs under the words, at the card's full width,
-  /// which is [children].
+  /// See [SectionCard.trailing].
   final Widget? trailing;
 
   final List<Widget> children;
@@ -1324,56 +1316,11 @@ class _Section extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     _comeIntoViewIfAsked(context);
-    final theme = Theme.of(context);
-    // A Material rather than a coloured box: the switches inside paint their
-    // ink on the nearest Material, and a box between them and it would swallow
-    // both the ink and the tile's own background.
-    // Denser than it was, and nothing is hidden to get there: eleven cards on
-    // one page, each with a title, a sentence and a control, and the air
-    // between them was most of its length. What went is air — twenty pixels a
-    // card, a third of a window over the page — not a word of the explanations.
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: theme.colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(title, style: theme.textTheme.titleMedium),
-                        const SizedBox(height: 2),
-                        Text(
-                          description,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (trailing case final trailing?) ...[
-                    const SizedBox(width: 10),
-                    trailing,
-                  ],
-                ],
-              ),
-              if (children.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                ...children,
-              ],
-            ],
-          ),
-        ),
-      ),
+    return SectionCard(
+      title: title,
+      description: description,
+      trailing: trailing,
+      children: children,
     );
   }
 }

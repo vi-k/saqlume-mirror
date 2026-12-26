@@ -1,6 +1,6 @@
 /// The workflow files as the owner sees and changes them: the card of
-/// Settings over his own file and the standard, and the dialog of the
-/// tracker block's ⋯ over a project's copy. Both are [TrackerWorkflowPanel];
+/// Settings over his own file and the standard, and the card of a
+/// project's page over its copy. Both are [TrackerWorkflowPanel];
 /// see «Окно» of `docs/records/2026-11-30-tracker-stages-design.md`.
 library;
 
@@ -23,7 +23,7 @@ typedef TrackerWorkflowCall = Future<TrackerWorkflowState> Function(
 });
 
 /// Which workflow file the panel is about: the owner's own (Settings) or a
-/// project's copy (the tracker's ⋯).
+/// project's copy (its page).
 enum TrackerWorkflowScope { user, project }
 
 /// What applies, why a file is passed over, a newer standard, and the
@@ -38,6 +38,7 @@ class TrackerWorkflowPanel extends StatefulWidget {
     required this.call,
     this.viewFile,
     this.editFile,
+    this.takesChange = true,
     this.changes,
     this.mark,
   });
@@ -56,11 +57,16 @@ class TrackerWorkflowPanel extends StatefulWidget {
   /// where nothing can, and the presses that edit one are then off.
   final Future<void> Function(String path)? editFile;
 
+  /// Whether the project's tracker takes a change: the presses that write its
+  /// file are off without it, and those that only show stay. The page says
+  /// why. The owner's own file is no part of a tracker and is not asked.
+  final bool takesChange;
+
   /// Tells when [mark] may have moved.
   final Listenable? changes;
 
   /// What the files are read again by: the snapshot's workflow mark — the
-  /// owner's file or the language changed — and, in the ⋯ dialog, the
+  /// owner's file or the language changed — and, on a project's page, the
   /// project tracker's revision, which moves with its own file. An edit in
   /// the editor shows here without a press (task 9, fix round 1).
   final Object? Function()? mark;
@@ -285,7 +291,7 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
           ]);
         case TrackerWorkflowScope.project:
           final own = state.fileOf('project');
-          if (own == null || !own.exists) {
+          if (own == null || !own.exists || state.setupAlone) {
             buttons.addAll([
               OutlinedButton(
                 onPressed: acted(
@@ -293,7 +299,7 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
                     OwnerAction.workflowPress,
                     what: ActOf.extendProject,
                   ),
-                  _busy || edit == null
+                  _busy || edit == null || !widget.takesChange
                       ? null
                       : () => _ask('extend_project', then: _Then.edit),
                 ),
@@ -305,7 +311,7 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
                     OwnerAction.workflowPress,
                     what: ActOf.copyToProject,
                   ),
-                  _busy
+                  _busy || !widget.takesChange
                       ? null
                       : () => _ask('copy_to_project', then: _Then.edit),
                 ),
@@ -329,11 +335,15 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
                     OwnerAction.workflowPress,
                     what: ActOf.forgetProject,
                   ),
-                  _busy
+                  _busy || !widget.takesChange
                       ? null
                       : () => _askFirst(
                           words.trackerWorkflowForgetTitle,
-                          words.trackerWorkflowForgetBody,
+                          _keeping(
+                            words,
+                            words.trackerWorkflowForgetBody,
+                            state.keepsSetup,
+                          ),
                           words.trackerWorkflowForgetConfirm,
                           'forget_project',
                         ),
@@ -415,11 +425,15 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
               TextButton(
                 onPressed: acted(
                   const Act(OwnerAction.workflowPress, what: ActOf.replaceUser),
-                  _busy
+                  _busy || (replaced == 'project' && !widget.takesChange)
                       ? null
                       : () => _askFirst(
                           words.trackerWorkflowReplaceTitle,
-                          words.trackerWorkflowReplaceBody(replaced),
+                          _keeping(
+                            words,
+                            words.trackerWorkflowReplaceBody(replaced),
+                            replaced == 'project' && state!.keepsSetup,
+                          ),
                           words.trackerWorkflowReplaceConfirm,
                           'replace_with_standard',
                           scope: replaced,
@@ -446,6 +460,11 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
     );
   }
 }
+
+/// [body] of a question, which says too that the project's short name and
+/// repositories stay when they do (task 533).
+String _keeping(AppLocalizations words, String body, bool keeps) =>
+    keeps ? '$body ${words.trackerWorkflowKeepsSetup}' : body;
 
 /// The most warning lines the card shows; the rest is counted.
 const _shownWarnings = 5;
@@ -537,50 +556,4 @@ Future<bool> confirmTrackerWorkflow(
     ),
   );
   return yes ?? false;
-}
-
-/// «Project workflow…» of the tracker block's ⋯: the panel over the
-/// project's copy, with «Close». A file shown in a tab of the window closes
-/// it, for the tab under it to be seen; one opened anywhere else leaves it
-/// standing. How the stages go is the project page's now (task 269).
-Future<void> showTrackerWorkflowDialog(
-  BuildContext context, {
-  required TrackerWorkflowCall call,
-  Future<bool> Function(String path)? viewFile,
-  Future<void> Function(String path)? editFile,
-  Listenable? changes,
-  Object? Function()? mark,
-}) {
-  final words = AppLocalizations.of(context)!;
-  return showAppDialog<void>(
-    dialog: ActOf.workflowProject,
-    context: context,
-    builder: (dialog) => AppDialog(
-      title: words.trackerWorkflowProjectTitle,
-      actions: [
-        TextButton(
-          key: const Key('tracker-workflow-close'),
-          onPressed: () => Navigator.of(dialog).pop(),
-          child: Text(words.trackerWorkflowClose),
-        ),
-      ],
-      children: [
-        TrackerWorkflowPanel(
-          scope: TrackerWorkflowScope.project,
-          call: call,
-          viewFile: switch (viewFile) {
-            final view? => (path) async {
-              final inTab = await view(path);
-              if (inTab && dialog.mounted) Navigator.of(dialog).pop();
-              return inTab;
-            },
-            null => null,
-          },
-          editFile: editFile,
-          changes: changes,
-          mark: mark,
-        ),
-      ],
-    ),
-  );
 }

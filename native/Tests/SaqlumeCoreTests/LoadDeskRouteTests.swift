@@ -65,6 +65,8 @@ final class LoadDeskRouteTests: XCTestCase {
             ["label": .string("l"), "command": .array([]), "cwd": .string("/"), "owner": .number(1)],
             ["label": .string("l"), "command": .array([]), "cwd": .string("/"),
              "holding": .object(["place": .number(0), "token": .string("t")])],
+            ["label": .string("l"), "command": .array([]), "cwd": .string("/"),
+             "holding": .object(["place": .number(1), "token": .string("t"), "share": .object(["cpus": .number(0)])])],
         ] {
             XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .takeLoadPlace, payload: bad), "\(bad)")
         }
@@ -653,6 +655,48 @@ final class LoadDeskRouteTests: XCTestCase {
         }
         XCTAssertTrue(left, "a waiter whose connection ended still stands in the queue")
         await running.runtime.shutdown()
+    }
+
+    /// The owner's edit of the settings file, on the wire (task 558): the run
+    /// that waits is given its place in the next cycle, and one put back to
+    /// fewer waits again.
+    func testAnEditOfTheSettingsFileLetsAWaitingRunGo() async throws {
+        #if os(macOS)
+        let peer: ProcessSnapshot? = nil
+        #else
+        let peer: ProcessSnapshot? = Self.wrapper
+        #endif
+        let (fixture, running) = try await start(socket: true, peer: peer)
+        defer { fixture.remove() }
+        // The one more place is there on a machine of any number of cores.
+        let cores = SettingHost.current.cores
+        try XCTSkipIf(cores < 3, "three runs at once need three cores")
+        let taken = try [1, 2].map { try Self.lockPlace($0, in: fixture) }
+        defer { taken.forEach { Libc.close($0) } }
+        let client = try Self.connect(try ApplicationPaths(baseDirectory: fixture.root).socketURL.path)
+        defer { Libc.close(client) }
+        try Self.writeLine(Self.takeLine("take"), to: client)
+        let answer = try ProtocolCodec.decodeResponse(Data(try Self.readLine(from: client).utf8))
+        XCTAssertEqual(answer.payload?["outcome"], .string("queued"))
+
+        try Data("runs.at_once = 3\n".utf8).write(to: fixture.root.appendingPathComponent(SettingsFile.name))
+        // A file this fresh by the case's clock may wait for a second look.
+        await running.daemon.runSamplingCycle()
+        await running.daemon.runSamplingCycle()
+
+        let event = try ProtocolCodec.decodeEvent(Data(try Self.readLine(from: client).utf8))
+        XCTAssertEqual(event.payload["outcome"], .string("granted"))
+        XCTAssertEqual(event.payload["place"], .number(3))
+        XCTAssertEqual(event.payload["places"], .number(3))
+        let shown = await running.daemon.loadDeskWiring.desk?.state()
+        XCTAssertEqual(shown?.places, 3)
+        await running.runtime.shutdown()
+
+        // The next helper begins with the number the file says.
+        let next = try await fixture.start()
+        let again = await next.daemon.loadDeskWiring.desk?.state()
+        XCTAssertEqual(again?.places, 3)
+        await next.runtime.shutdown()
     }
 
     /// An event the desk told the stream before the socket wrote the answer

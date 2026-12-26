@@ -258,6 +258,15 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         }
     }
 
+    /// `choose` as it would be with no `.tracker/workflow.md` in [project],
+    /// its files of types as they are: what applies under a file of the
+    /// project's setup alone (`TrackerWorkflowSetup`, task 533).
+    func chooseWithoutOwnFile(project: URL, language: AppLanguage.Resolved) -> TrackerWorkflowChoice {
+        lock.lock()
+        defer { lock.unlock() }
+        return choosing(project: project, language: language) { _ in nil }
+    }
+
     /// `choose`, and the text of the project's own file as this choice read
     /// it, nil when there is none or it is no text: the stages of the
     /// choice and the marks of the text are of one reading of the file

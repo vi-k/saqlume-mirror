@@ -39,6 +39,10 @@ public enum SaqlumeRunMain {
                 language: String(arguments[0].dropFirst(terminal.count))
             ).run(arguments[1])
         }
+        if arguments == [LoadRunOptions.places] {
+            print(placesNow())
+            return 0
+        }
         let options: LoadRunOptions
         do {
             options = try LoadRunOptions.parse(arguments)
@@ -93,9 +97,19 @@ public enum SaqlumeRunMain {
         if let directory = environment[placesDirectoryVariable], !directory.isEmpty {
             settings.placesDirectory = directory
         }
+        settings.placesNow = placesNow
+        if let seconds = environment[queuePatienceVariable].flatMap(Double.init) {
+            settings.reconnectFor = seconds
+            settings.retryEvery = 0.05
+        }
         settings.watchedSignals = watched
         settings.defaultSignals = defaults
         return LoadRunClient(options: options, settings: settings).run()
+    }
+
+    /// How many runs go at once by the settings file, no helper asked.
+    private static func placesNow() -> Int {
+        SettingsReading.effective(data: HelperPlaces.current.data)[.runsAtOnce]
     }
 
     /// The helper's socket, where `saqlume-mcp` finds it (`HelperPlaces`).

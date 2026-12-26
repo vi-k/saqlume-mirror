@@ -107,6 +107,8 @@ esac
     // before the place is given.
     make(path('bin/saqlume-run'), r'''
 #!/bin/bash
+# How many places there are: not known, as to a wrapper of before task 558.
+[[ "$1" == --places ]] && exit 2
 echo "$*" >>"${MODELS_FAKE}/wrapper"
 [[ -n "${SAQLUME_RUN_CLASS:-}" ]] && echo "class ${SAQLUME_RUN_CLASS}" >>"${MODELS_FAKE}/wrapper"
 ready="" owner=""

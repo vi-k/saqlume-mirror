@@ -134,7 +134,7 @@ final class QueueRunAloneTests: XCTestCase {
     }
 
     /// A process that only inherited the place's token, its parent gone, is
-    /// not inside it.
+    /// not inside it: it waits for the place, and goes once it is free.
     func testAProcessTheCommandLeftIsNotInItsPlace() throws {
         try stand.add("landing")
         let left = "(sh -c 'while [ $(ps -o ppid= -p $$) -ne 1 ]; do sleep 0.02; done; "
@@ -145,8 +145,8 @@ final class QueueRunAloneTests: XCTestCase {
         XCTAssertEqual(lines("log"), [])
         FileManager.default.createFile(atPath: stand.file("go").path, contents: nil)
         XCTAssertEqual(run.finish(), 0)
-        XCTAssertTrue(stand.wait(5) { !lines("log").isEmpty })
-        XCTAssertEqual(lines("log").first, "first")
+        XCTAssertTrue(stand.wait { lines("log").count == 2 }, stand.text("left"))
+        XCTAssertEqual(lines("log"), ["first", "left"])
     }
 
     func testInsideAnotherPlaceABusyOneIsRefusedWithNoHelperToTellACircle() throws {

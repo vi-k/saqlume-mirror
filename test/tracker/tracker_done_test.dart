@@ -155,4 +155,66 @@ void main() {
       isTrue,
     );
   });
+
+  // «только показывать задачи и эпики сессии», «безграничны по времени» (the
+  // owner, 2026-12-26, task 567).
+  test("a session's own, with no term, but for what stands over them", () {
+    TrackerArchiveRow of(int number, String by, Duration ago, {int? epic}) =>
+        TrackerArchiveRow.fromJson({
+          'number': number,
+          'kind': 'task',
+          'status': 'done',
+          'title': 'Old $number',
+          'epic': ?epic,
+          'path': '$number-old',
+          'closed': stamp(ago),
+          'held_by': by,
+        });
+    List<int> mine({Duration? kept, Set<String>? shown}) => [
+      for (final each in trackerDoneLately(
+        TrackerList(
+          project: '/p',
+          exists: true,
+          revision: 1,
+          items: [
+            item(10, isEpic: true, session: 'claude other'),
+            item(20, isEpic: true, session: 'claude me'),
+          ],
+          aliases: const {},
+          notes: null,
+        ),
+        [
+          of(1, 'claude me', const Duration(days: 400)),
+          of(2, 'claude other', const Duration(hours: 1)),
+          of(3, 'claude me', const Duration(hours: 2)),
+          of(11, 'claude me', const Duration(hours: 3), epic: 10),
+          of(21, 'claude me', const Duration(hours: 4), epic: 20),
+        ],
+        now,
+        kept: kept,
+        mine: (holder) => holder == 'claude me',
+        shown: shown,
+      ))
+        each.item.number,
+    ];
+    expect(mine(shown: {'20-x'}), [3, 11, 1]);
+    expect(mine(shown: const {}), [3, 11, 21, 1]);
+    expect(mine(kept: trackerDoneKept, shown: {'20-x'}), [3, 11]);
+  });
+
+  test('with no term it turns at midnight alone', () {
+    final noon = now.toLocal();
+    expect(
+      trackerDoneTurns(
+        [
+          TrackerDone.archived(
+            row(2, ago: const Duration(hours: 23, minutes: 30)),
+          ),
+        ],
+        now,
+        kept: null,
+      ),
+      DateTime(noon.year, noon.month, noon.day + 1),
+    );
+  });
 }

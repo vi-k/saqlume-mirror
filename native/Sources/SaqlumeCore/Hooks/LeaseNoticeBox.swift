@@ -34,6 +34,10 @@ public struct LeaseNoticeBox: Sendable {
     /// which waits for the phone, untold (task 468).
     public static let grantFolder = "grant-notices"
 
+    /// The folder of the notes about a place the session holds for nothing
+    /// (task 552): apart for the same reason, as the run is the session's.
+    public static let placeFolder = "place-notices"
+
     /// The folder of the reminders of a session's line: apart from the
     /// lease's, as the guard takes them from the session itself only, not
     /// from a subagent of it.

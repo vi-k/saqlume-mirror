@@ -158,6 +158,54 @@ final class QueueCircleTests: XCTestCase {
         XCTAssertEqual(lines("log").dropFirst().sorted(), ["run1 0", "run2 0"])
     }
 
+    /// The helper is away as the check in the queue asks for its place: the
+    /// check waits for the helper and not for the files, where the next helper
+    /// would not see it wait and the circle would stand for good.
+    func testACheckThatAskedWithNoHelperIsSeenByTheNext() async throws {
+        try stand.add("landing")
+        stand.patience = 60
+        _ = try await stand.startHelper(live: true)
+        let runs = try (1...2).map { try startRun("run\($0)") }
+        try await stand.waits(20) { self.exists("run1") && self.exists("run2") }
+        let landing = try stand.run(
+            "touch \"$T/landing\"; while [ ! -e \"$T/go-landing\" ]; do sleep 0.02; done; "
+                + "exec bash -c '\(slot)echo \"check $SAQLUME_RUN_STATE\" >> \"$T/log\"' > \"$T/notes\" 2>&1",
+            environment: ["NAME": "landing check"])
+        try await stand.waits { self.exists("landing") }
+        await stand.stopHelpers()
+        touch("go-landing")
+        try await stand.waits { stand.text("notes").contains("waiting for the helper") }
+
+        let helper = try await stand.startHelper(live: true)
+        let desk = helper.running.daemon.loadDeskWiring.desk
+        try await stand.waits { await desk?.state().waiting.count == 1 }
+        helper.fixture.clock.advance(by: 1)
+        touch("go-run1")
+        touch("go-run2")
+        for run in runs { XCTAssertEqual(run.finish(), 0, run.said) }
+        XCTAssertEqual(landing.finish(), 0, landing.said)
+        XCTAssertEqual(lines("log").filter { $0.hasPrefix("check") }.count, 1, "\(lines("log"))")
+    }
+
+    /// No helper came: the check goes at once, for in the file queue it would
+    /// wait for runs that wait for the place it is inside, and for good.
+    func testACheckInAQueueGoesAtOnceWhenNoHelperComes() async throws {
+        try stand.add("landing")
+        stand.patience = 0.3
+        let runs = try (1...2).map { try startRun("run\($0)") }
+        try await stand.waits(20) { self.exists("run1") && self.exists("run2") }
+        let landing = try stand.run(
+            "exec bash -c '\(slot)echo \"check $SAQLUME_RUN_STATE\" >> \"$T/log\"'",
+            environment: ["NAME": "landing check"])
+        XCTAssertEqual(landing.finish(), 0, landing.said)
+        XCTAssertEqual(lines("log"), ["check nested"])
+        for number in 1...2 {
+            touch("go-run\(number)")
+            XCTAssertEqual(runs[number - 1].finish(), 0, runs[number - 1].said)
+        }
+        XCTAssertEqual(lines("log"), ["check nested", "run1 0", "run2 0"])
+    }
+
     /// The same circle closed from the other side: the one that comes last
     /// waits for the queue, and is refused.
     func testARunInsideWhichTheQueueIsAskedLastIsRefused() async throws {

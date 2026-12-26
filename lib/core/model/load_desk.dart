@@ -416,13 +416,18 @@ final class LoadHolder extends LoadRun {
     this.stoppingBy,
     this.pausable = false,
     this.pausing = false,
+    this.share,
   });
 
   @override
   final String token;
 
-  /// From 1.
+  /// From 1; past the desk's places when there were more of them as it began.
   final int place;
+
+  /// What its wrapper gave its command: not the desk's share once the number
+  /// of places changed (task 558). Null when the wrapper did not say.
+  final LoadShare? share;
   @override
   final bool idle;
   @override
@@ -486,6 +491,7 @@ final class LoadHolder extends LoadRun {
     stoppingBy: optionalString(json, 'stopping_by'),
     pausable: json['pausable'] == true,
     pausing: json['pausing'] == true,
+    share: LoadShare.tryFromJson(json['share']),
   );
 
   static LoadHolder? tryFromJson(Object? json) {
@@ -519,11 +525,13 @@ final class LoadHolder extends LoadRun {
         stoppingBy: stoppingBy ?? this.stoppingBy,
         pausable: pausable,
         pausing: pausing ?? this.pausing,
+        share: share,
       );
 
   @override
   bool operator ==(Object other) =>
       other is LoadHolder &&
+      other.share == share &&
       other.token == token &&
       other.place == place &&
       other.session == session &&

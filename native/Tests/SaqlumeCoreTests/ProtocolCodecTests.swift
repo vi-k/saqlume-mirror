@@ -311,6 +311,15 @@ final class ProtocolCodecTests: XCTestCase {
             announced: true,
             telegram: true
         )])
+        // A wrong value in the settings file, told already (task 558).
+        let problems = try XCTUnwrap(decodedSnapshot.settingsProblems)
+        XCTAssertEqual(
+            [problems.kind, problems.key, problems.found, problems.kept],
+            ["not_allowed", "runs.at_once", "40", "3"])
+        XCTAssertEqual(problems.count, 2)
+        XCTAssertEqual(problems.line, 4)
+        XCTAssertEqual(problems.allowed, .init(.integer(1...14)))
+        XCTAssertTrue(problems.announced)
         // A conversation Claude Code unloaded, beside the rows that are processes.
         XCTAssertEqual(decodedSnapshot.unloadedSessions, [UnloadedSession(
             id: "job-claude-501-bb0b8993",
@@ -404,7 +413,8 @@ final class ProtocolCodecTests: XCTestCase {
                     label: "check.sh --fast", command: ["scripts/check.sh", "--fast"],
                     since: Date(timeIntervalSince1970: 1_787_182_800),
                     heldSince: Date(timeIntervalSince1970: 1_787_183_280),
-                    stopping: false, sessionName: "TT-2356 team_logger", cores: 6.9
+                    stopping: false, sessionName: "TT-2356 team_logger", cores: 6.9,
+                    share: LoadShare(cpus: 7, memoryMB: 9216)
                 ),
                 LoadDeskHolder(
                     token: "fedcba9876543210fedcba9876543210", place: 2, session: nil,

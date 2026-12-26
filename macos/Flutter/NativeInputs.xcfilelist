@@ -84,6 +84,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineRule.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PhoneSpelling.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PickerQuestion.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PictureFile.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PlaceNotices.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PlaceWatch.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Presence.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RateLimits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ReleaseStatus.swift
@@ -140,6 +142,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflow.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflowMarkdown.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflowNotes.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflowOverlay.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflowSetup.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflowStandard.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/UnloadedSession.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ViewerSession.swift
@@ -353,12 +356,14 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Review.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Routine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Permission.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Picker.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+PlaceWatch.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+PrivacyPrompts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Queues.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Requests.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Sampling.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SessionChanges.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SessionComments.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Settings.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Summary.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TaskChanges.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Telegram.swift
@@ -388,6 +393,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineRunFolder.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineScan.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineTerminalKeeper.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PickerDesk.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PlaceWatchFile.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetDisplaySleepCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetSleepDisableCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProcessStart.swift
@@ -423,6 +429,13 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerTypeBuild.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerTypeIcon.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerWatch.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerWorkflowSource.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingCatalog.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingSpec.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsDesk.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsFile.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsJournal.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsProblems.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsStore.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/SaqlumeCore.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Telegram/KeychainStore.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Telegram/TelegramAPI.swift

@@ -314,7 +314,7 @@ final class QueueRunClient {
                 guard held == nil else { return nil }
                 if since == nil { since = asked }
                 if checking == nil { checkAt = loadRunNow() + settings.checkEvery }
-                waits(LoadRunClient.waitingLine(payload))
+                waits(LoadRunClient.waitingLine(payload, namingAhead: true))
             case "granted":
                 guard held == nil, confirming == nil, case let .string(token)? = payload["token"],
                       let number = LoadRunClient.integer(payload["place"]), number > 0
@@ -462,9 +462,11 @@ final class QueueRunClient {
         return .unknown
     }
 
-    /// Inside a place of another queue or of the queue of runs.
+    /// Inside a place of another queue or of the queue of runs. The token of
+    /// this queue does not count: by now the process is known to stand outside
+    /// that place, left behind by its command, and waits as everyone does.
     private var isInsideAPlace: Bool {
-        !around.places.isEmpty
+        around.places.contains { $0.queue != queue }
             || ["SAQLUME_RUN_PLACE", "CHECK_QUEUE_OUTER"].contains { !(settings.environment[$0] ?? "").isEmpty }
     }
 

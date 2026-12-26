@@ -1099,7 +1099,6 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     return LoadRunHoverCard(
       row: row,
       places: desk.places,
-      share: desk.share,
       cpus: desk.cpus,
       waitsForHold: desk.held && desk.free > 0,
       lowered: task?.lowered ?? false,

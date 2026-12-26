@@ -22,6 +22,7 @@ void main() {
   late String fake;
   late String said;
   late String log;
+  late String places;
   late int cpus;
   late int memoryMB;
 
@@ -29,6 +30,12 @@ void main() {
   // is held until USR1, or until its owner is gone; INT, TERM and HUP pass.
   const fakeSource = r'''#!/bin/bash
 trap '' INT TERM HUP
+if [[ "$1" == --places ]]; then
+  # One older than the question knows no such option.
+  [[ -s "$PLACES" ]] || { echo "unknown option --places" >&2; exit 2; }
+  cat "$PLACES"
+  exit 0
+fi
 log=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -43,6 +50,7 @@ while [[ $# -gt 0 ]]; do
 done
 printf 'pid %s\nparent %s\nowner %s\nlog %s\nlabel %s\ncommand %s\n' \
   "$$" "$PPID" "$owner" "$log" "$label" "$command" >"$SAID"
+[[ -n "$PLACES_LATER" ]] && echo "$PLACES_LATER" >"$PLACES"
 echo "saqlume-run: waiting for a place: taken by A" >>"$notes"
 sleep 0.3
 echo "saqlume-run: still waiting, 1 min so far" >>"$notes"
@@ -82,6 +90,7 @@ esac
     queue = '${root.path}/queue';
     said = '${root.path}/said';
     log = '${root.path}/log';
+    places = '${root.path}/places';
     fake = '${root.path}/saqlume-run';
     File(fake).writeAsStringSync(fakeSource);
     await Process.run('chmod', ['+x', fake]);
@@ -98,6 +107,8 @@ esac
     'SAQLUME_RUN_CPUS': '',
     'SAQLUME_RUN_MEMORY_MB': '',
     'SAID': said,
+    'PLACES': places,
+    'PLACES_LATER': '',
     ...more,
   };
 
@@ -191,6 +202,81 @@ esac
       ),
     );
     tookTheFileQueue(output);
+  });
+
+  // The files of runs that go now, as another holder's; closed at the end.
+  Future<Process> holding(List<int> files) async {
+    Directory(queue).createSync(recursive: true);
+    final process = await Process.start('perl', [
+      '-e',
+      r'use Fcntl qw(:flock O_RDWR O_CREAT); $| = 1; my @held; '
+          r'for (@ARGV[1..$#ARGV]) { sysopen(my $f, "$ARGV[0]/$_", '
+          r'O_RDWR | O_CREAT) or die; flock($f, LOCK_EX | LOCK_NB) or die; '
+          r'syswrite($f, "run $_\n"); push @held, $f } '
+          r'print "held\n"; <STDIN>;',
+      queue,
+      for (final file in files) '$file',
+    ]);
+    addTearDown(process.kill);
+    await process.stdout.first;
+
+    return process;
+  }
+
+  test('the places are as many as the setting says', () async {
+    File(places).writeAsStringSync('4\n');
+    await holding([1, 2]);
+    final output = await take({'FAKE_ANSWER': 'outside'});
+    expect(output, contains('check slot 3 of 4 taken after '));
+    final share = cpus * 2 ~/ 4 < 1 ? 1 : cpus * 2 ~/ 4;
+    expect(output, contains('slot=3 cpus=$share memory=${memoryMB ~/ 2} '));
+  });
+
+  test('fewer places while the desk was asked: the new number', () async {
+    File(places).writeAsStringSync('3\n');
+    final other = await holding([1]);
+    final waiting = take({'FAKE_ANSWER': 'none', 'PLACES_LATER': '1'});
+    await Future<void>.delayed(const Duration(seconds: 4));
+    other.kill();
+    final output = await waiting;
+    expect(
+      output,
+      contains('waiting for a check slot: all 1 are taken by\n  run 1\n'),
+    );
+    expect(output, contains('check slot 1 of 1 taken after '));
+  });
+
+  test('CHECK_SLOTS outranks the setting', () async {
+    File(places).writeAsStringSync('4\n');
+    final output = await take({'FAKE_ANSWER': 'outside', 'CHECK_SLOTS': '3'});
+    expect(output, contains('check slot 1 of 3 taken after '));
+  });
+
+  test('a run past the last place counts, and a change is heard', () async {
+    // Two places since a moment ago, and runs in files 2 and 3: file 1 is
+    // free, a place is not.
+    File(places).writeAsStringSync('2\n');
+    await holding([2, 3]);
+    final started = DateTime.now();
+    final waiting = take({'FAKE_ANSWER': 'outside'});
+    await Future<void>.delayed(const Duration(seconds: 5));
+    File(places).writeAsStringSync('3\n');
+    final output = await waiting;
+    expect(
+      output,
+      contains(
+        'waiting for a check slot: all 2 are taken by\n  run 2\n  run 3\n',
+      ),
+    );
+    expect(output, contains('check slot 1 of 3 taken after '));
+    expect(
+      DateTime.now().difference(started),
+      greaterThan(const Duration(seconds: 5)),
+    );
+    expect(
+      Directory(queue).listSync().map((file) => file.uri.pathSegments.last),
+      unorderedEquals(['1', '2', '3']),
+    );
   });
 
   test('inside a place: none taken, the place\'s share', () async {

@@ -16,9 +16,15 @@ import 'package:saqlume/console/console_palette.dart'
     show consoleAccent, consoleTextStyle, consoleTheme, panelGround;
 import 'package:saqlume/console/conversation_view.dart' show ConversationShow;
 import 'package:saqlume/console/drawer_colour.dart' show DrawerColour;
-import 'package:saqlume/console/held_header.dart';
 import 'package:saqlume/console/held_plates.dart'
-    show HeldLinePlate, heldPlatePaint;
+    show
+        HeldClosedChip,
+        HeldItemSection,
+        HeldKeyed,
+        HeldLinePlate,
+        HeldMeasures,
+        HeldTaskPlate,
+        heldPlatePaint;
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/console/session_words.dart';
@@ -30,7 +36,8 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_glyphs.dart' show MdFrameInks, MdPaint;
 import 'package:saqlume/markdown/md_grid_view.dart' show MdTaskFolder;
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
-import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
+import 'package:saqlume/panel/block_colour.dart'
+    show BlockColoursScope, blockPaint;
 import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
 import 'package:saqlume/panel/blocks/agents_block.dart'
     show markCalling, markMoving;
@@ -44,12 +51,10 @@ import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/shared/charts/metric_chart.dart' show MetricChart;
 import 'package:saqlume/shared/sign_beside.dart';
 import 'package:saqlume/shared/whole_commands.dart';
-import 'package:saqlume/todo/todo_row_parts.dart' show todoMarkWidth;
 import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerItem, TrackerStageMark, TrackerStatus, TrackerTypeKey;
 import 'package:saqlume/tracker/tracker_pill.dart';
-import 'package:saqlume/tracker/tracker_row_parts.dart'
-    show TrackerTypeSign, trackerQuiet;
+import 'package:saqlume/tracker/tracker_row_parts.dart' show TrackerTypeSign;
 import 'package:saqlume/tracker/tracker_stage_pills.dart'
     show TrackerStageCells, TrackerStagePills, trackerStageGap;
 
@@ -161,8 +166,6 @@ void main() {
     WordsSelection? selection,
     ValueChanged<ConversationShow>? onShow,
     HeldTasks? held,
-    HeldView heldView = HeldView.full,
-    ValueChanged<HeldView>? onHeldView,
     MdFrameInks? inks,
   }) => Column(
     mainAxisSize: MainAxisSize.min,
@@ -173,8 +176,6 @@ void main() {
         selection: selection,
         onShow: onShow,
         held: held,
-        heldView: heldView,
-        onHeldView: onHeldView,
         inks: inks,
       ),
       SessionStatusLine(session: session, watch: watch),
@@ -191,8 +192,6 @@ void main() {
     WordsSelection? selection,
     ValueChanged<ConversationShow>? onShow,
     HeldTasks? held,
-    HeldView heldView = HeldView.full,
-    ValueChanged<HeldView>? onHeldView,
     Locale locale = const Locale('en'),
     MdFrameInks? inks,
     Brightness brightness = Brightness.dark,
@@ -209,8 +208,6 @@ void main() {
           selection: selection,
           onShow: onShow,
           held: held,
-          heldView: heldView,
-          onHeldView: onHeldView,
           inks: inks,
         ),
       ),
@@ -1425,7 +1422,7 @@ void main() {
         workflow: null,
         number: 80,
         title: title,
-        label: '#80 $title',
+        ref: '#80',
         state: 'in progress',
         pill: (_) => const SizedBox.shrink(),
         lineState: (_) => const SizedBox.shrink(),
@@ -1433,13 +1430,10 @@ void main() {
         plainWork: true,
         block: null,
         open: () {},
-        turnType: () {},
         routine: false,
         routineKind: RoutineKind.periodic,
         stages: null,
         progress: null,
-        epic: null,
-        within: null,
       );
       final tasks = _Held([task('the header')]);
       addTearDown(tasks.dispose);
@@ -1473,6 +1467,53 @@ void main() {
       await pump(tester, said, selection: selection);
       await tester.pump();
       expect(selection.text, isEmpty, reason: 'let go');
+    });
+
+    /// The words of an epic's section are not all of the tasks held: another
+    /// session renames and closes the others (the review of the design of
+    /// task 567, finding 2).
+    testWidgets("goes as a task of the epic's another session holds is "
+        'renamed', (tester) async {
+      final said = session(
+        project,
+        summary: SessionSummary(overall: 'чиню панель', at: now),
+      );
+      final tasks = _Held([
+        (
+          kind: HeldKind.epic,
+          type: null,
+          workflow: null,
+          number: 207,
+          ref: '#207',
+          title: 'the epic',
+          state: 'in progress',
+          pill: (_) => const SizedBox.shrink(),
+          lineState: (_) => const SizedBox.shrink(),
+          calling: false,
+          plainWork: true,
+          block: null,
+          open: () {},
+          routine: false,
+          routineKind: RoutineKind.periodic,
+          stages: null,
+          progress: null,
+        ),
+      ])..more = '208 the header';
+      addTearDown(tasks.dispose);
+      await pump(tester, said, selection: selection, held: tasks);
+      final line = tester.getRect(
+        find.byKey(const ValueKey('session-words-overall')),
+      );
+      await drag(
+        tester,
+        line.centerLeft + const Offset(1, 0),
+        line.centerRight - const Offset(1, 0),
+      );
+      expect(selection.text, 'чиню панель');
+      tasks.more = '208 the header, renamed';
+      await tester.pump();
+      await tester.pump();
+      expect(selection.text, isEmpty);
     });
 
     testWidgets('takes the words of several lines, not their signs', (
@@ -3047,10 +3088,9 @@ void main() {
   /// console's each, in the palette's sky (tasks 80 and 115).
   group('a task the session holds', () {
     late List<String> opened;
-    late List<String> turned;
     setUp(() {
       opened = [];
-      turned = [];
+      _epicOf.clear();
     });
 
     const cycle = [
@@ -3142,54 +3182,50 @@ void main() {
       int? within,
       Widget? pill,
       List<TrackerStageMark>? of,
-    }) => (
-      kind: kind,
-      type: kind == HeldKind.task ? type : null,
-      workflow: null,
-      number: number,
-      title: title,
-      label: '#$number $title',
-      state: state.toLowerCase(),
-      pill: (_) =>
-          pill ?? TrackerPill(words: state, colour: pillColour, onPlate: true),
-      lineState: (_) => TrackerPill(
-        words: state,
-        colour: pillColour,
-        onPlate: true,
-        flush: true,
-      ),
-      calling: calling,
-      plainWork: plainWork ?? state == 'IN PROGRESS',
-      block: block,
-      open: () => opened.add('#$number'),
-      turnType: kind == HeldKind.task ? () => turned.add('#$number') : null,
-      routine: false,
-      routineKind: RoutineKind.periodic,
-      stages: stage == null
-          ? null
-          : stagesOf(
-              item(
-                number,
-                stage: stage,
-                epic: kind != HeldKind.task,
-                of: of ?? (kind == HeldKind.task ? cycle : epicCycle),
-                skipped: kind == HeldKind.task ? const ['plan'] : const [],
+    }) {
+      if (within == null) {
+        _epicOf.remove(number);
+      } else {
+        _epicOf[number] = within;
+      }
+      return (
+        kind: kind,
+        type: kind == HeldKind.task ? type : null,
+        workflow: null,
+        number: number,
+        ref: '#$number',
+        title: title,
+        state: state.toLowerCase(),
+        pill: (_) =>
+            pill ??
+            TrackerPill(words: state, colour: pillColour, onPlate: true),
+        lineState: (_) => TrackerPill(
+          words: state,
+          colour: pillColour,
+          onPlate: true,
+          flush: true,
+        ),
+        calling: calling,
+        plainWork: plainWork ?? state == 'IN PROGRESS',
+        block: block,
+        open: () => opened.add('#$number'),
+        routine: false,
+        routineKind: RoutineKind.periodic,
+        stages: stage == null
+            ? null
+            : stagesOf(
+                item(
+                  number,
+                  stage: stage,
+                  epic: kind != HeldKind.task,
+                  of: of ?? (kind == HeldKind.task ? cycle : epicCycle),
+                  skipped: kind == HeldKind.task ? const ['plan'] : const [],
+                ),
+                of: of,
               ),
-              of: of,
-            ),
-      progress: progress,
-      epic: kind == HeldKind.epic ? (project: project, number: number) : null,
-      within: within == null ? null : (project: project, number: within),
-    );
-
-    ClosedTask closed(int number, {bool done = true, int? epic}) => (
-      project: project,
-      number: number,
-      done: done,
-      title: 'the task $number',
-      open: () => opened.add('✓#$number'),
-      epic: epic == null ? null : (project: project, number: epic),
-    );
+        progress: progress,
+      );
+    }
 
     Finder key(String key) => find.byKey(ValueKey(key));
 
@@ -3230,48 +3266,41 @@ void main() {
       return text.data ?? text.textSpan!.toPlainText();
     }
 
-    /// The epic 207 with six tasks at work in it, nine it closed, and a task
-    /// of no epic, as the mock of the fifth round has them; with [long],
+    /// The epic 207 with six tasks at work in it and a task of no epic, as the mock of the fifth round has them; with [long],
     /// its stage now and its tasks' named at length, as a workflow of the
     /// project's own may name them, and the epic waiting for the owner.
-    _Held epicOfSix({bool long = false}) =>
-        _Held([
-            held(
-              207,
-              'Conversation and Task rework',
-              kind: HeldKind.epic,
-              state: long ? 'WAITS FOR YOU' : 'IN PROGRESS',
-              calling: long,
-              plainWork: !long,
-              stage: 'work',
-              progress: (done: 9, total: 15),
-              of: long ? longEpicCycle : null,
-            ),
-            for (final number in [237, 238, 195, 213, 209, 223])
-              held(
-                number,
-                'the task $number',
-                within: 207,
-                of: long ? longCycle : null,
-              ),
-            held(
-              246,
-              'check the limits',
-              state: 'REVIEW',
-              calling: true,
-              of: long ? longCycle : null,
-            ),
-          ])
-          ..closed = [
-            for (final number in [89, 196, 160, 118, 86, 225, 208, 182, 185])
-              closed(number, epic: 207, done: number != 118),
-          ];
+    _Held epicOfSix({bool long = false}) => _Held([
+      held(
+        207,
+        'Conversation and Task rework',
+        kind: HeldKind.epic,
+        state: long ? 'WAITS FOR YOU' : 'IN PROGRESS',
+        calling: long,
+        plainWork: !long,
+        stage: 'work',
+        progress: (done: 9, total: 15),
+        of: long ? longEpicCycle : null,
+      ),
+      for (final number in [237, 238, 195, 213, 209, 223])
+        held(
+          number,
+          'the task $number',
+          within: 207,
+          of: long ? longCycle : null,
+        ),
+      held(
+        246,
+        'check the limits',
+        state: 'REVIEW',
+        calling: true,
+        of: long ? longCycle : null,
+      ),
+    ]);
 
     Future<void> show(
       WidgetTester tester,
       _Held tasks, {
       HeldView view = HeldView.full,
-      ValueChanged<HeldView>? onView,
       double width = 800,
       SessionSummary? summary,
       Brightness brightness = Brightness.dark,
@@ -3296,9 +3325,7 @@ void main() {
                 at: now,
               ),
         ),
-        held: tasks,
-        heldView: view,
-        onHeldView: onView,
+        held: tasks..view = view,
         width: width,
         brightness: brightness,
         locale: locale,
@@ -3341,7 +3368,7 @@ void main() {
                         if (task.kind == HeldKind.task)
                           HeldLinePlate(
                             (task: task, stages: GlobalKey()),
-                            on: switch (epics[task.within?.number]) {
+                            on: switch (epics[_epicOf[task.number]]) {
                               final epic? => heldPlatePaint(
                                 context,
                                 epic.block,
@@ -3369,13 +3396,11 @@ void main() {
         final text = tester.widget<RichText>(
           find.descendant(of: of, matching: find.byType(RichText)).first,
         );
-        TextStyle? found;
+        var found = text.text.style;
         text.text.visitChildren((span) {
-          if (span is TextSpan && span.text != null) {
-            found = span.style;
-            return false;
-          }
-          return true;
+          if (span is! TextSpan || span.text == null) return true;
+          found = span.style ?? found;
+          return false;
         });
         return found!;
       }
@@ -3569,7 +3594,7 @@ void main() {
       // The second plate under the first, the state at the plate's right.
       expect(
         tester.getTopLeft(key('held-81-plate')).dy,
-        tester.getBottomLeft(key('held-80-plate')).dy + HeldHeader.gap,
+        tester.getBottomLeft(key('held-80-plate')).dy + HeldMeasures.gap,
       );
       expect(
         tester.getTopRight(key('held-80-state')).dx,
@@ -3640,242 +3665,6 @@ void main() {
       expect(trackerStageGap, 4);
     });
 
-    // Task 237, new case 5: the button goes to the other view and back,
-    // staying where it is, with an epic and with none.
-    for (final withEpic in [true, false]) {
-      testWidgets('two presses go round the views, the button standing '
-          'still (${withEpic ? 'an epic' : 'no epic'})', (tester) async {
-        var view = HeldView.full;
-        final tasks = _Held([
-          if (withEpic)
-            held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
-          held(80, 'the header', within: withEpic ? 207 : null),
-        ]);
-        addTearDown(tasks.dispose);
-        Future<void> again() => pump(
-          tester,
-          session(
-            project,
-            summary: SessionSummary(overall: 'the console field', at: now),
-          ),
-          held: tasks,
-          heldView: view,
-          onHeldView: (next) => view = next,
-        );
-        await again();
-        final button = key('held-view-button');
-        final at = tester.getRect(button);
-        final seen = <HeldView>[view];
-        for (var press = 0; press < 2; press++) {
-          await tester.tapAt(at.center, kind: PointerDeviceKind.mouse);
-          await again();
-          seen.add(view);
-          expect(tester.getRect(button), at, reason: '$view');
-        }
-        expect(seen, [HeldView.full, HeldView.compact, HeldView.full]);
-        if (withEpic) {
-          expect(
-            find.descendant(of: key('held-207-band'), matching: button),
-            findsOneWidget,
-          );
-        }
-      });
-    }
-
-    // Task 237, finding 2 of its review: each view drew an item's stages in
-    // another place, and each turn of it built them anew, the task read
-    // again for why a stage was skipped. The epic, a task of it and one of
-    // no epic, round the views.
-    testWidgets("a turn of the view keeps each item's stages where they "
-        'were read', (tester) async {
-      final built = <String>[];
-      HeldTask counted(HeldTask task) => (
-        kind: task.kind,
-        type: task.type,
-        workflow: task.workflow,
-        number: task.number,
-        title: task.title,
-        label: task.label,
-        state: task.state,
-        pill: task.pill,
-        lineState: task.lineState,
-        calling: task.calling,
-        plainWork: task.plainWork,
-        block: task.block,
-        open: task.open,
-        turnType: task.turnType,
-        routine: task.routine,
-        routineKind: task.routineKind,
-        stages: switch (task.stages) {
-          final stages? => (
-            cycle: stages.cycle,
-            item: stages.item,
-            read: (build) =>
-                _Built('#${task.number}', built, child: stages.read(build)),
-          ),
-          null => null,
-        },
-        progress: task.progress,
-        epic: task.epic,
-        within: task.within,
-      );
-      final tasks = _Held([
-        counted(held(207, 'the epic', kind: HeldKind.epic, stage: 'work')),
-        counted(held(80, 'the header', within: 207)),
-        counted(held(246, 'check the limits')),
-      ]);
-      addTearDown(tasks.dispose);
-      for (final view in [HeldView.full, HeldView.compact, HeldView.full]) {
-        await pump(
-          tester,
-          session(
-            project,
-            summary: SessionSummary(overall: 'the console field', at: now),
-          ),
-          held: tasks,
-          heldView: view,
-        );
-        expect(built, ['#207', '#80', '#246'], reason: '$view');
-      }
-    });
-
-    // Task 237, finding 3 of its review: speech named the button and could
-    // not press it, its press cut off with what it said.
-    testWidgets('speech presses the button by its tip, round the views', (
-      tester,
-    ) async {
-      final handle = tester.ensureSemantics();
-      var view = HeldView.full;
-      final tasks = _Held([held(80, 'the header')]);
-      addTearDown(tasks.dispose);
-      Future<void> again() => pump(
-        tester,
-        session(
-          project,
-          summary: SessionSummary(overall: 'the console field', at: now),
-        ),
-        held: tasks,
-        heldView: view,
-        onHeldView: (next) => view = next,
-      );
-      for (final (tip, next) in [
-        ('Compact', HeldView.compact),
-        ('In full', HeldView.full),
-      ]) {
-        await again();
-        final button = find.semantics.byLabel(tip);
-        expect(button, findsOne, reason: tip);
-        expect(
-          button.evaluate().single.getSemanticsData(),
-          isSemantics(isButton: true, hasTapAction: true, label: tip),
-        );
-        tester.semantics.tap(button);
-        expect(view, next, reason: tip);
-      }
-      handle.dispose();
-    });
-
-    testWidgets("the button's sign and tip name the view it goes to, in "
-        'English and in Russian', (tester) async {
-      for (final (locale, tips) in [
-        (const Locale('en'), ['Compact', 'In full']),
-        (const Locale('ru'), ['Компактно', 'Полностью']),
-      ]) {
-        for (final (index, view) in HeldView.values.indexed) {
-          await show(
-            tester,
-            _Held([held(80, 'the header')]),
-            view: view,
-            locale: locale,
-          );
-          final button = key('held-view-button');
-          final tooltip = tester.widget<Tooltip>(
-            find.descendant(of: button, matching: find.byType(Tooltip)),
-          );
-          expect(tooltip.message, tips[index], reason: '$locale $view');
-          expect(
-            tester
-                .widget<Icon>(
-                  find.descendant(of: button, matching: find.byType(Icon)),
-                )
-                .icon,
-            [Icons.format_list_bulleted, Icons.menu][index],
-          );
-        }
-      }
-      // The hand over it.
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-      await mouse.moveTo(tester.getCenter(key('held-view-button')));
-      await tester.pump();
-      expect(
-        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
-        SystemMouseCursors.click,
-      );
-    });
-
-    // «под указателем подсвечена» (the design of task 261): the ground the
-    // window's small buttons wear under the pointer ([HoverGround]), on its
-    // epic's band and with none.
-    for (final withEpic in [true, false]) {
-      testWidgets('the button of the views is lit under the pointer '
-          '(${withEpic ? 'an epic' : 'no epic'})', (tester) async {
-        await show(
-          tester,
-          _Held([
-            if (withEpic)
-              held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
-            held(80, 'the header', within: withEpic ? 207 : null),
-          ]),
-          onView: (_) {},
-        );
-        final button = key('held-view-button');
-        Color? ground() =>
-            (tester
-                        .widget<DecoratedBox>(
-                          find.descendant(
-                            of: button,
-                            matching: find.byType(DecoratedBox),
-                          ),
-                        )
-                        .decoration
-                    as BoxDecoration)
-                .color;
-        expect(ground(), isNull);
-        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-        await mouse.addPointer(location: Offset.zero);
-        addTearDown(mouse.removePointer);
-        await mouse.moveTo(tester.getCenter(button));
-        await tester.pump();
-        expect(ground(), HoverGround.colour(Theme.of(tester.element(button))));
-        await mouse.moveTo(Offset.zero);
-        await tester.pump();
-        expect(ground(), isNull);
-      });
-    }
-
-    // Task 237, new case 8, requirement 10.
-    testWidgets('no item at work, no button; one task of no epic has it, '
-        'right of its first line', (tester) async {
-      final none = _Held(const []);
-      await show(tester, none);
-      expect(key('held-header'), findsNothing);
-      expect(key('held-view-button'), findsNothing);
-
-      final closedOnly = _Held(const [])..closed = [closed(89)];
-      await show(tester, closedOnly);
-      expect(key('session-words-closed-$project#89'), findsOneWidget);
-      expect(key('held-view-button'), findsNothing);
-
-      await show(tester, _Held([held(80, 'the header')]));
-      final button = tester.getRect(key('held-view-button'));
-      final plate = tester.getRect(key('held-80-plate'));
-      expect(button.top, plate.top);
-      expect(button.left, greaterThan(plate.right));
-      expect(button.width, todoMarkWidth);
-    });
-
     // Task 237, new case 7, requirement 9.
     testWidgets("the view changes the items alone: the session's lines "
         'stand in each', (tester) async {
@@ -3904,9 +3693,6 @@ void main() {
         expect(words(tester, 'session-words-overall'), 'the console field');
       }
     });
-
-    // Task 237, new case 1 is held_header_font_test.dart's: the test
-    // font's squares wrap the line view onto lines it never takes.
 
     // Task 237, new case 9: «в работе» says nothing the compact view
     // needs; what calls or stops does.
@@ -3942,16 +3728,23 @@ void main() {
       expect(key('held-80-state'), findsOneWidget);
     });
 
-    // Task 237, new case 10.
-    testWidgets("an epic's band has its pill only while it waits for the "
-        'owner', (tester) async {
+    // Task 567: as on «In progress», which draws them too.
+    testWidgets("an epic's band and a release's have their pill at work and "
+        'waiting, and their sign', (tester) async {
       for (final view in HeldView.values) {
         await show(
           tester,
-          _Held([held(207, 'the epic', kind: HeldKind.epic, stage: 'work')]),
+          _Held([
+            held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
+            held(10, '0.10', kind: HeldKind.release, stage: 'work'),
+          ]),
           view: view,
         );
-        expect(key('held-207-state'), findsNothing, reason: '$view');
+        expect(key('held-207-state'), findsOneWidget, reason: '$view');
+        expect(key('held-207-band-sign'), findsOneWidget, reason: '$view');
+        expect(key('held-10-section'), findsOneWidget, reason: '$view');
+        expect(key('held-10-state'), findsOneWidget, reason: '$view');
+        expect(key('held-10-band-sign'), findsOneWidget, reason: '$view');
         await show(
           tester,
           _Held([
@@ -4022,57 +3815,8 @@ void main() {
       expect(opened, ['#80']);
     });
 
-    // Task 237, new case 12, after task 182: an epic's closed tasks before
-    // its tasks at work, in the order they closed; a task of no epic after
-    // the sections; a task of an epic the session does not hold, with them.
-    for (final view in HeldView.values) {
-      testWidgets('the order in the ${view.name} view', (tester) async {
-        await show(
-          tester,
-          _Held([
-              held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
-              held(80, 'in the epic', within: 207),
-              held(90, 'of no epic'),
-              held(81, 'of an epic not held', within: 99),
-              held(82, 'in the epic too', within: 207),
-            ])
-            ..closed = [
-              closed(182, epic: 207),
-              closed(100),
-              closed(118, done: false, epic: 207),
-            ],
-          view: view,
-        );
-        final section = tester.getRect(key('held-207-section'));
-        Rect at(String of) => tester.getRect(key(of));
-        Rect plate(int number) => at('held-$number-plate');
-        Rect chip(int number) => at('session-words-closed-$project#$number');
-        // Those of no epic held, over everything.
-        expect(chip(100).bottom, lessThan(section.top));
-        // The epic's own in its section, before its tasks, as they closed.
-        for (final number in [182, 118]) {
-          expect(section.contains(chip(number).center), isTrue);
-        }
-        bool before(Rect one, Rect other) =>
-            one.top < other.top ||
-            one.top == other.top && one.left < other.left;
-        expect(before(chip(182), chip(118)), isTrue);
-        expect(before(chip(118), plate(80)), isTrue);
-        expect(before(plate(80), plate(82)), isTrue);
-        for (final number in [80, 82]) {
-          expect(section.contains(plate(number).center), isTrue);
-        }
-        // Of no epic, and of one not held, under the section, in order.
-        for (final number in [90, 81]) {
-          expect(plate(number).top, greaterThan(section.bottom));
-        }
-        expect(before(plate(90), plate(81)), isTrue);
-      });
-    }
-
     // Task 237, new case 14: the plates wear their blocks' colours, as the
-    // tabs and the panel do (task 238), grey with none chosen; the tasks
-    // closed the Archive's.
+    // tabs and the panel do (task 238), grey with none chosen.
     testWidgets("the plates wear their blocks' colours", (tester) async {
       Future<void> look(Map<CompactBlockKind, DrawerColour>? colours) => show(
         tester,
@@ -4080,22 +3824,12 @@ void main() {
           held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
           held(80, 'the header', within: 207),
           held(81, 'of no epic'),
-        ])..closed = [closed(89, epic: 207)],
+        ]),
         colours: colours,
       );
-      Color? edge(String of) =>
-          ((tester.widget<Container>(key(of)).decoration! as BoxDecoration)
-                      .border!
-                  as Border)
-              .top
-              .color;
-
       await look({
         CompactBlockKind.trackerWorking: const DrawerColour.hue(
           SectionHue.violet,
-        ),
-        CompactBlockKind.trackerArchive: const DrawerColour.hue(
-          SectionHue.teal,
         ),
       });
       final theme = Theme.of(tester.element(key('held-header')));
@@ -4127,13 +3861,6 @@ void main() {
           tintedGround(theme, violet),
         ),
       );
-      final teal = const SectionPaint(
-        hue: SectionHue.teal,
-        step: 0,
-        byOwner: true,
-      ).colour(brightness);
-      expect(edge('session-words-closed-$project#89'), tintedOutline(teal));
-
       await look(null);
       final grey = defaultSectionPaint.colour(brightness);
       final greyInside = defaultSectionPaint.nested.colour(brightness);
@@ -4143,7 +3870,6 @@ void main() {
       );
       expect(frame(tester, 'held-80-plate'), tintedOutline(greyInside));
       expect(fill(tester, 'held-207-band'), headingBand(theme, grey));
-      expect(edge('session-words-closed-$project#89'), tintedOutline(grey));
     });
 
     // Task 260: a task the session holds in its epic is drawn as the Agents
@@ -4174,7 +3900,7 @@ void main() {
         ),
         held(80, 'the plate', within: 207),
         held(81, 'the plate'),
-      ])..closed = [closed(89, epic: 207), closed(100)];
+      ]);
       Color hue(SectionHue hue, Brightness brightness) =>
           SectionPaint(hue: hue, step: 0, byOwner: true).colour(brightness);
 
@@ -4310,36 +4036,6 @@ void main() {
             expect(wordsColour(tester, 'held-$n-number'), words);
           }
         });
-
-        // The number of a task closed in the quiet words of a row on the
-        // ground it stands on: the epic's, by the tracker's fraction since
-        // task 265 ([trackerQuiet]), or none.
-        for (final view in HeldView.values) {
-          testWidgets('the tasks closed in the ${view.name} view, '
-              '${brightness.name}', (tester) async {
-            await show(
-              tester,
-              epicAndOne(),
-              view: view,
-              brightness: brightness,
-              colours: colours,
-            );
-            final theme = Theme.of(tester.element(key('held-header')));
-            final teal = hue(SectionHue.teal, brightness);
-            Color? numberOf(int n) {
-              final text = tester.widget<Text>(
-                key('session-words-closed-$project#$n-words'),
-              );
-              return (text.textSpan! as TextSpan).children![1].style?.color;
-            }
-
-            expect(numberOf(89), trackerQuiet(theme, teal));
-            expect(
-              numberOf(100),
-              quietIn(theme, theme.textTheme.bodySmall, null)!.color,
-            );
-          });
-        }
       }
 
       // Finding 1 of the first review of task 260: a task in an epic of the
@@ -4424,7 +4120,7 @@ void main() {
           expect(inside.height, solid.height, reason: '$view');
           expect(
             inside.width,
-            solid.width - 2 * HeldHeader.gap,
+            solid.width - 2 * HeldMeasures.gap,
             reason: '$view',
           );
           // The number from the left, the state's pill from the right; the
@@ -4510,40 +4206,10 @@ void main() {
       });
     });
 
-    // «по умолчанию режим "Компактно"» (the owner, 2026-12-26, task 539).
-    testWidgets('a session no view was chosen for has the compact one', (
-      tester,
-    ) async {
-      final tasks = _Held([held(80, 'the header')]);
-      addTearDown(tasks.dispose);
-      await withClock(Clock.fixed(now), () async {
-        await tester.pumpWidget(
-          MaterialApp(
-            localizationsDelegates: localizationDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: Material(
-              child: SessionSectionsScope(
-                notifier: SessionSections(),
-                child: SessionWordsField(
-                  session: session(project),
-                  links: links,
-                  held: tasks,
-                ),
-              ),
-            ),
-          ),
-        );
-      });
-      expect(key('held-80-cells'), findsOneWidget);
-      expect(key('held-80-stages'), findsNothing);
-      expect(
-        tester.widget<HeldHeader>(key('held-header')).view,
-        HeldView.compact,
-      );
-    });
-
-    testWidgets("a held task shows its kind's sign and a press turns its "
-        'kind', (tester) async {
+    // «он должен меняться в другом»: as on «In progress», whose signs turn
+    // nothing (task 567).
+    testWidgets("a held task shows its kind's sign, and a press on it opens "
+        'the task', (tester) async {
       await show(
         tester,
         _Held([
@@ -4573,8 +4239,7 @@ void main() {
 
       await tester.tap(bug);
       await tester.pump();
-      expect(turned, ['#80']);
-      expect(opened, isEmpty, reason: 'the sign is no link to the tab');
+      expect(opened, ['#80']);
     });
 
     testWidgets("an epic's and a release's section has no sign", (
@@ -4622,15 +4287,6 @@ void main() {
       expect(key('held-13-count'), findsNothing);
       // Its stages too, under its band.
       expect(key('held-13-stage-work'), findsOneWidget);
-      // The button on the first section's band alone.
-      expect(
-        find.descendant(
-          of: key('held-12-band'),
-          matching: key('held-view-button'),
-        ),
-        findsOneWidget,
-      );
-      expect(key('held-view-button'), findsOneWidget);
     });
 
     testWidgets('a waiting task has no exclamation mark', (tester) async {
@@ -4693,7 +4349,7 @@ void main() {
       final plate = tester.getRect(key('held-80-plate'));
       expect(
         tester.getSize(state).width,
-        lessThanOrEqualTo((plate.width - 8) * HeldHeader.stateShare),
+        lessThanOrEqualTo((plate.width - 8) * HeldMeasures.stateShare),
       );
       final said = tester.renderObject<RenderParagraph>(
         find.descendant(of: state, matching: find.text('WAITS FOR YOU')),
@@ -4733,7 +4389,6 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       expect(opened, ['#81', '#80']);
-      expect(turned, isEmpty, reason: 'the title turns no kind');
     });
 
     // Task 541: «хочу чтобы нажатие на плашку задачи или эпика во вкладках в
@@ -4745,14 +4400,8 @@ void main() {
       addTearDown(tester.view.reset);
       Future<void> press(Offset at) =>
           tester.tapAt(at, kind: PointerDeviceKind.mouse);
-      final views = <HeldView>[];
       for (final view in HeldView.values) {
-        await show(
-          tester,
-          epicOfSix(long: true),
-          view: view,
-          onView: views.add,
-        );
+        await show(tester, epicOfSix(long: true), view: view);
         for (final n in [246, 237]) {
           opened.clear();
           final plate = tester.getRect(key('held-$n-plate'));
@@ -4779,20 +4428,14 @@ void main() {
         );
         expect(opened, List.filled(4, '#207'), reason: view.name);
 
-        // Between its tasks nothing is pressed; the sign and the button of
-        // the views have presses of their own.
+        // Between its tasks nothing is pressed; the sign is the plate's.
         opened.clear();
         final first = tester.getRect(key('held-237-plate'));
         final next = tester.getRect(key('held-238-plate'));
         await press(Offset(first.center.dx, (first.bottom + next.top) / 2));
-        expect(turned, isEmpty);
-        await press(tester.getCenter(key('held-237-sign')));
-        expect(turned, ['#237'], reason: view.name);
-        turned.clear();
-        await press(tester.getCenter(key('held-view-button')));
-        expect(views, [view.next]);
-        views.clear();
         expect(opened, isEmpty, reason: view.name);
+        await press(tester.getCenter(key('held-237-sign')));
+        expect(opened, ['#237'], reason: view.name);
       }
     });
 
@@ -4866,16 +4509,16 @@ void main() {
       expect(key('session-words-blank'), findsOneWidget);
     });
 
-    // Task 237, new cases 18–20: the tracker read anew.
-    testWidgets('a stage passed moves the fill on, the plates staying; a '
-        'task closed leaves for a chip; a task taken stands in its '
-        'section', (tester) async {
+    // Task 237, new case 18: the tracker read anew.
+    testWidgets('a stage passed moves the fill on, the plates staying', (
+      tester,
+    ) async {
       for (final view in [HeldView.full, HeldView.compact]) {
         final tasks = _Held([
           held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
           held(80, 'the header', within: 207),
           held(81, 'the next', within: 207),
-        ])..closed = [closed(89, epic: 207)];
+        ]);
         await show(tester, tasks, view: view);
         final prefix = view == HeldView.full ? 'stage' : 'cell';
         final now = fill(tester, 'held-80-$prefix-build');
@@ -4903,40 +4546,6 @@ void main() {
           plates,
           reason: '$view',
         );
-
-        // #80 closed: its plate gone, its chip last of the epic's closed.
-        tasks
-          ..tasks = [
-            held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
-            held(81, 'the next', within: 207),
-          ]
-          ..closed = [closed(89, epic: 207), closed(80, epic: 207)];
-        await tester.pump();
-        expect(key('held-80-plate'), findsNothing);
-        final chips = [
-          tester.getRect(key('session-words-closed-$project#89')),
-          tester.getRect(key('session-words-closed-$project#80')),
-        ];
-        expect(chips[1].left, greaterThan(chips[0].right));
-        expect(
-          chips[1].bottom,
-          lessThan(tester.getRect(key('held-81-plate')).top),
-        );
-
-        // #83 taken: its plate in the section, after #81.
-        tasks.tasks = [
-          held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
-          held(81, 'the next', within: 207),
-          held(83, 'the new one', within: 207),
-        ];
-        await tester.pump();
-        final section = tester.getRect(key('held-207-section'));
-        final added = tester.getRect(key('held-83-plate'));
-        expect(section.contains(added.center), isTrue);
-        expect(
-          added.top,
-          greaterThan(tester.getRect(key('held-81-plate')).bottom),
-        );
       }
     });
 
@@ -4952,8 +4561,7 @@ void main() {
           project,
           summary: SessionSummary(overall: 'the console field', at: now),
         ),
-        held: tasks,
-        heldView: view,
+        held: tasks..view = view,
         selection: selection,
       );
       await look(HeldView.full);
@@ -5135,8 +4743,9 @@ void main() {
   /// «кратко показать остальные задачи этой сессии — выполненные и
   /// снятые: номер и состояние, нажатие открывает вкладку задачи, при
   /// наведении — полное название» (the owner's task 182, 2026-12-08).
-  /// Chips since task 237, in a contour of the Archive's colour.
-  group('the tasks the session closed', () {
+  /// Chips since task 237, in a contour of the Archive's colour; at the top
+  /// of the Conversation till task 567, on a periodic task's tab still.
+  group('the chip of a task closed', () {
     late List<int> opened;
     setUp(() => opened = []);
 
@@ -5144,7 +4753,6 @@ void main() {
       int number, {
       bool done = true,
       String? title,
-      int? epic,
       String? of,
       VoidCallback? open,
     }) => (
@@ -5153,37 +4761,10 @@ void main() {
       done: done,
       title: title ?? 'the task $number',
       open: open ?? () => opened.add(number),
-      epic: epic == null ? null : (project: project, number: epic),
-    );
-
-    /// A plate held: a task's, or an epic's section ([epic]).
-    HeldTask held(int number, {bool epic = false}) => (
-      kind: epic ? HeldKind.epic : HeldKind.task,
-      type: epic ? null : TrackerTypeKey.feature,
-      workflow: null,
-      number: number,
-      title: 'the ${epic ? 'epic' : 'task'} $number',
-      label: '#$number the ${epic ? 'epic' : 'task'} $number',
-      state: 'in progress',
-      pill: (_) => const SizedBox(width: 10, height: 10),
-      lineState: (_) => const SizedBox(width: 10, height: 10),
-      calling: false,
-      plainWork: true,
-      block: null,
-      open: () {},
-      turnType: null,
-      routine: false,
-      routineKind: RoutineKind.periodic,
-      stages: null,
-      progress: null,
-      epic: epic ? (project: project, number: number) : null,
-      within: null,
     );
 
     Finder task(int number, {String? of}) =>
         find.byKey(ValueKey('session-words-closed-${of ?? project}#$number'));
-
-    Finder plate(int number) => find.byKey(ValueKey('held-$number-plate'));
 
     String said(WidgetTester tester, int number, {String? of}) => tester
         .widget<Text>(
@@ -5194,28 +4775,27 @@ void main() {
         .textSpan!
         .toPlainText();
 
-    Future<void> show(WidgetTester tester, _Held held) async {
-      addTearDown(held.dispose);
-      await pump(
-        tester,
-        session(
-          project,
-          summary: SessionSummary(overall: 'the console field', at: now),
-        ),
-        held: held,
-      );
-    }
+    Future<void> show(WidgetTester tester, List<ClosedTask> closed) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: Material(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: Row(
+                  children: [for (final task in closed) HeldClosedChip(task)],
+                ),
+              ),
+            ),
+          ),
+        );
 
     /// «цвет - серый. галочка перед задачей, а не после» (the owner's task
     /// 182, 2026-12-08); the tick green and the cross red of the palette,
     /// as the stages' (task 237).
-    testWidgets('each the sign of how it ended before its number, in the '
-        'order they closed', (tester) async {
-      await show(
-        tester,
-        _Held([held(80)])
-          ..closed = [closed(89), closed(118, done: false), closed(7)],
-      );
+    testWidgets('has the sign of how it ended before its number', (
+      tester,
+    ) async {
+      await show(tester, [closed(89), closed(118, done: false), closed(7)]);
 
       expect(
         [
@@ -5251,120 +4831,16 @@ void main() {
         sectionHueColour(SectionHue.red, brightness),
         quiet,
       ]);
-      // On one line, in the order given.
-      expect(tester.getTopLeft(task(118)).dy, tester.getTopLeft(task(89)).dy);
-      expect(
-        tester.getTopLeft(task(118)).dx,
-        greaterThan(tester.getTopRight(task(89)).dx),
-      );
-    });
-
-    /// «выполненные задачи должны становиться или НАД работающими
-    /// задачами, или сразу под строкой своего эпика» (the owner's task 182,
-    /// 2026-12-08): they stood under the tasks held.
-    testWidgets('with no epic named, over the tasks at work', (tester) async {
-      await show(
-        tester,
-        _Held([held(80), held(81)])..closed = [closed(89), closed(90, epic: 7)],
-      );
-
-      expect(
-        tester.getBottomLeft(task(89)).dy + HeldHeader.gap,
-        tester.getTopLeft(plate(80)).dy,
-      );
-      // The one of an epic the field does not name with them.
-      expect(tester.getTopLeft(task(90)).dy, tester.getTopLeft(task(89)).dy);
-      expect(
-        tester.getTopLeft(plate(81)).dy,
-        greaterThan(tester.getTopLeft(plate(80)).dy),
-      );
-      expect(tester.getTopLeft(task(89)).dx, tester.getTopLeft(plate(80)).dx);
-    });
-
-    /// «(если они в эпике). если есть эпик, но задачи не в эпике, то они
-    /// становятся НАД эпиком» (the owner's task 182, 2026-12-08).
-    testWidgets('with an epic named, its own in its section, before its '
-        'tasks at work; the others over the epic', (tester) async {
-      await show(
-        tester,
-        _Held([
-            held(207, epic: true),
-            (
-              kind: HeldKind.task,
-              type: TrackerTypeKey.feature,
-              workflow: null,
-              number: 208,
-              title: 'the task 208',
-              label: '#208 the task 208',
-              state: 'in progress',
-              pill: (_) => const SizedBox(width: 10, height: 10),
-              lineState: (_) => const SizedBox(width: 10, height: 10),
-              calling: false,
-              plainWork: true,
-              block: null,
-              open: () {},
-              turnType: null,
-              routine: false,
-              routineKind: RoutineKind.periodic,
-              stages: null,
-              progress: null,
-              epic: null,
-              within: (project: project, number: 207),
-            ),
-          ])
-          ..closed = [
-            closed(182, epic: 207),
-            closed(100),
-            closed(118, done: false, epic: 207),
-            closed(150, epic: 99),
-          ],
-      );
-
-      final section = find.byKey(const ValueKey('held-207-section'));
-      // The others, over the epic, in the order they closed.
-      for (final number in [100, 150]) {
-        expect(
-          tester.getBottomLeft(task(number)).dy + HeldHeader.gap,
-          tester.getTopLeft(section).dy,
-          reason: '#$number',
-        );
-      }
-      expect(
-        tester.getTopLeft(task(150)).dx,
-        greaterThan(tester.getTopRight(task(100)).dx),
-      );
-      // The epic's own, in its section, over its tasks.
-      for (final number in [182, 118]) {
-        expect(
-          find.descendant(of: section, matching: task(number)),
-          findsOneWidget,
-          reason: '#$number',
-        );
-        expect(
-          tester.getBottomLeft(task(number)).dy,
-          lessThan(tester.getTopLeft(plate(208)).dy),
-          reason: '#$number',
-        );
-      }
-      expect(
-        tester.getTopLeft(task(118)).dx,
-        greaterThan(tester.getTopRight(task(182)).dx),
-      );
-      expect(said(tester, 118), '✗ #118');
     });
 
     /// Two projects' tasks may have one number: each is its own.
     testWidgets('two of one number from two projects, each shown and '
         'pressed on its own', (tester) async {
       final pressed = <String>[];
-      await show(
-        tester,
-        _Held([held(80)])
-          ..closed = [
-            closed(89, of: '/a', open: () => pressed.add('/a')),
-            closed(89, of: '/b', done: false, open: () => pressed.add('/b')),
-          ],
-      );
+      await show(tester, [
+        closed(89, of: '/a', open: () => pressed.add('/a')),
+        closed(89, of: '/b', done: false, open: () => pressed.add('/b')),
+      ]);
 
       final a = task(89, of: '/a');
       final b = task(89, of: '/b');
@@ -5379,10 +4855,10 @@ void main() {
 
     testWidgets('a click opens the task, the pointer over it shows its '
         'title', (tester) async {
-      final held = _Held(const [])
-        ..closed = [closed(89, title: 'Pay by card'), closed(118, done: false)];
-      addTearDown(held.dispose);
-      await pump(tester, session(project), held: held);
+      await show(tester, [
+        closed(89, title: 'Pay by card'),
+        closed(118, done: false),
+      ]);
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
@@ -5401,41 +4877,6 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       expect(opened, [118]);
-    });
-
-    testWidgets('many wrap to the next line', (tester) async {
-      final held = _Held(const [])
-        ..closed = [
-          for (var number = 100; number < 160; number++) closed(number),
-        ];
-      addTearDown(held.dispose);
-      await pump(tester, session(project), held: held);
-
-      final first = tester.getTopLeft(task(100));
-      final last = tester.getTopLeft(task(159));
-      expect(last.dy, greaterThan(first.dy));
-      expect(tester.getTopRight(task(159)).dx, lessThanOrEqualTo(800));
-      // A line starts where the first did.
-      final starts = {
-        for (var number = 100; number < 160; number++)
-          tester.getTopLeft(task(number)).dx,
-      };
-      expect(starts.reduce((a, b) => a < b ? a : b), first.dx);
-    });
-
-    testWidgets('none, no line; it fills a field with nothing said', (
-      tester,
-    ) async {
-      final held = _Held(const []);
-      addTearDown(held.dispose);
-      await pump(tester, session(project), held: held);
-      expect(find.byKey(const ValueKey('session-words-closed')), findsNothing);
-      expect(find.byKey(const ValueKey('session-words-blank')), findsOneWidget);
-
-      held.closed = [closed(89)];
-      await tester.pump();
-      expect(task(89), findsOneWidget);
-      expect(find.byKey(const ValueKey('session-words-blank')), findsNothing);
     });
   });
 
@@ -5475,13 +4916,18 @@ void main() {
   });
 }
 
-/// The tasks a session holds, as the window's tracker would tell them.
+/// The epic each task of a case is in, by their numbers.
+final _epicOf = <int, int>{};
+
+/// The tasks a session holds, as the window's tracker would tell them. Its
+/// [board] is a column of the plates and sections the window's draws
+/// (`TrackerBoard`, whose own tests see to what stands on it and in what
+/// order), a task under the epic [_epicOf] names.
 final class _Held extends ChangeNotifier implements HeldTasks {
   _Held(this._tasks);
 
   List<HeldTask> _tasks;
 
-  @override
   List<HeldTask> get tasks => _tasks;
 
   set tasks(List<HeldTask> tasks) {
@@ -5489,14 +4935,65 @@ final class _Held extends ChangeNotifier implements HeldTasks {
     notifyListeners();
   }
 
-  List<ClosedTask> _closed = const [];
+  HeldView view = HeldView.full;
+  final _stages = <int, GlobalKey>{};
+
+  /// Words of the board that no task here says, as another session changes
+  /// them.
+  String _more = '';
+
+  set more(String more) {
+    _more = more;
+    notifyListeners();
+  }
 
   @override
-  List<ClosedTask> get closed => _closed;
+  String get said => _tasks.isEmpty
+      ? ''
+      : [
+          view.name,
+          for (final task in _tasks) '${task.ref} ${task.title}',
+          _more,
+        ].join('\n');
 
-  set closed(List<ClosedTask> closed) {
-    _closed = closed;
-    notifyListeners();
+  HeldKeyed _keyed(HeldTask task) =>
+      (task: task, stages: _stages[task.number] ??= GlobalKey());
+
+  @override
+  Widget board(BuildContext context, {required EdgeInsets padding}) {
+    final named = {
+      for (final task in _tasks)
+        if (task.kind != HeldKind.task) task.number,
+    };
+    return Padding(
+      padding: padding,
+      child: Column(
+        key: const ValueKey('held-header'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        spacing: HeldMeasures.gap,
+        children: [
+          for (final task in _tasks)
+            if (task.kind != HeldKind.task)
+              HeldItemSection(
+                _keyed(task),
+                paint: blockPaint(context, task.block),
+                view: view,
+                rows: [
+                  for (final each in _tasks)
+                    if (_epicOf[each.number] == task.number)
+                      HeldTaskPlate(
+                        _keyed(each),
+                        view: view,
+                        epic: blockPaint(context, task.block),
+                      ),
+                ],
+              )
+            else if (!named.contains(_epicOf[task.number]))
+              HeldTaskPlate(_keyed(task), view: view),
+        ],
+      ),
+    );
   }
 
   /// The folders of the tasks held, which a name alone is read from

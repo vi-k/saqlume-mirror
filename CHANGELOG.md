@@ -10,6 +10,14 @@ and this project uses
 
 ### Added
 
+- **Ask a session to change a setting.** Tell one of saqlume's sessions what
+  should be otherwise, and it finds the setting, changes it on your words and
+  tells you what that does, at once and with no restart. The first such setting
+  is how many heavy runs go at once: two until now, any number up to that of
+  the cores from now on. What you changed is in `settings.conf` in saqlume's
+  folder, which you can edit by hand too; a wrong line keeps the value from
+  before and calls you with a notification.
+
 - **A session says what it waits for.** A session whose build, check or
   subagent still runs tells saqlume whether it waits for that or for you.
   Waiting for its own, its row says **waits for its own**, looks at work and
@@ -204,6 +212,12 @@ and this project uses
   saqlume goes by what it measured, for every worktree of the project. One test
   and an analyzer are never held, and a session sure that its run is light says
   so with `# saqlume: light` at the end of the command.
+- **A session hears that it holds a place for nothing.** When a heavy run of
+  saqlume's own session has held its place for half an hour and hardly uses the
+  processor while another run waits, saqlume tells the session once: by a note
+  while it works, by words typed into its console once its turn is over. The
+  same goes for any command that holds a place in a project's queue that long
+  with others behind it. saqlume stops nothing and does not call you.
 - **Runs for when you're away.** A routine with **Only when you're away from
   the Mac** ticked waits until you leave: the screen is locked, the lid is
   closed with no external display, or there has been no input for the Mac's own
@@ -361,22 +375,19 @@ and this project uses
   `~/Library/LaunchAgents` and `.ssh`. The helper brings Claude Code's hooks up to date itself when the
   new version starts.
 
-- **The tasks a session finished, in its Conversation.** The summary over a
-  session's Conversation now names the tasks it held when they closed, in
-  short, in grey and in the order they closed, in a line that wraps:
-  `✓ #89  ✓ #196  ✗ #118`, a tick before a task done and a cross before one
-  dropped. Those of an epic whose line is there stand right under it, before
-  its tasks at work; the others stand over the tasks held and the epic. Hover
-  one for its title, click it to open its tab. A task the session let go of
-  and another closed is not among them. When there are many, the summary
-  takes half of the Conversation's height at most and scrolls there. A file
-  the Conversation names by its name alone is now found in the folders of the
-  tasks the session let go of, closed by another or not, and of those it
-  closed too, after the tasks it holds now; the menu to choose among several
-  offers them all. The tracker remembers who held a task when it closed, who
-  held it before and in what order a session's tasks closed, the archive
-  too, and after `/clear` the session's new id takes them over in every
-  tracker the app has open.
+- **The tasks a session finished, in its Conversation.** At the foot of the
+  tasks over a session's Conversation, under **Done**, stand those it held when
+  they closed: all of them, however long ago, the latest first. The section is
+  open until you fold it. The done tasks of an epic shown are under the epic's
+  own **Done**. A task the session let go of and another closed is not among
+  them, nor is one dropped. When there are many, the summary takes half of the
+  Conversation's height at most and scrolls there. A file the Conversation
+  names by its name alone is now found in the folders of the tasks the session
+  let go of, closed by another or not, and of those it closed too, after the
+  tasks it holds now; the menu to choose among several offers them all. The
+  tracker remembers who held a task when it closed, who held it before and in
+  what order a session's tasks closed, the archive too, and after `/clear` the
+  session's new id takes them over in every tracker the app has open.
 
 - **Limits of a stage.** A stage of the tracker's workflow may limit its
   rounds and its time (`rounds: 3`, `limit: 2h`; the standard Review has
@@ -688,13 +699,21 @@ and this project uses
 
 ### Changed
 
+- **The top of the Conversation is the In progress tab of the session.** What a
+  session holds stands over its Conversation as in the project's **In
+  progress** tab: its tasks and epics by number, an epic with every task of it,
+  whichever session holds it, and what the session has done at the foot.
+  **Pending** and **Done** inside an epic are folded there until you click
+  them, and what you unfold is kept for the session. The button of the views is
+  in the bar of tabs, as over **In progress**, no longer on the first epic's
+  band.
 - **A click anywhere on a plate opens its task.** Over a session's
   Conversation a click anywhere on a task's plate or on the band of an epic or
   a release opens its tab, not one on the number and title alone, and so does
   a click anywhere on an epic's band over its task's tab. The sign of the kind
-  and the button of the views keep clicks of their own. In a project's **In
-  progress** tab a click opens the task itself, not its session's Conversation
-  first.
+  no longer turns the kind there: it opens the task too, and the kind is turned
+  on its card and in its tab. In a project's **In progress** tab a click opens
+  the task itself, not its session's Conversation first.
 - **A suggested command goes on its own.** In a session's Conversation, while a
   command (`/…` or `!…`) stands in the prompt or is on its way, the other
   suggestions take no click, and while the prompt holds anything else, the
@@ -917,7 +936,8 @@ and this project uses
   state on its plate is solid in the state's colour, so **IN PROGRESS** and
   **WAITS FOR YOU** read on any colour. A button at the right of the first band
   turns between two views: **Compact**, with the stages as small cells, and
-  **In full**. Each session keeps its view; a new one starts compact. The tasks
+  **In full**. A session starts in full while its tasks are of no epic, and
+  compact with an epic; the view you turn to is kept for it. The tasks
   the session closed stand in a contour of the Archive's colour, those of an
   epic in its section.
 - **No grey on a coloured plate of the tracker.** At the top of the
@@ -1164,6 +1184,9 @@ and this project uses
 
 ### Fixed
 
+- **What Claude Code writes before a command shows while the command runs.** The
+  Conversation got the text only when the command ended, minutes after the
+  console with a long one; now it comes within seconds of Claude Code saving it.
 - **A task's number in backticks is a link too.** Some sessions write `#42` in
   backticks, and the Conversation and a task's feed showed it as code with
   nothing to press. A number, `tez#41` or a routine's `@key` alone in backticks

@@ -42,6 +42,7 @@ void main() {
     String? stoppingBy,
     bool pausable = false,
     bool pausing = false,
+    LoadShare? share = const LoadShare(cpus: 7, memoryMb: 16384),
   }) => LoadHolder(
     token: token,
     place: place,
@@ -58,6 +59,7 @@ void main() {
     stoppingBy: stoppingBy,
     pausable: pausable,
     pausing: pausing,
+    share: share,
   );
 
   LoadWaiter waiter({
@@ -946,6 +948,7 @@ void main() {
               since: DateTime.utc(2026, 8, 19, 23, 58),
               heldSince: DateTime.utc(2026, 8, 20),
               cores: 6.9,
+              share: const LoadShare(cpus: 7, memoryMb: 16384),
             ),
             holder(token: 't2', place: 2),
           ],
@@ -1487,6 +1490,38 @@ void main() {
       expect(pressed, ['stop t1 kill false']);
     });
 
+    testWidgets('a holder\'s card says its own share, not the desk\'s, and a '
+        'place past the last one without their number', (tester) async {
+      await pump(
+        tester,
+        desk(
+          holders: [
+            holder(place: 3, share: const LoadShare(cpus: 4, memoryMb: 8192)),
+            holder(token: 't2', place: 2, share: null),
+            holder(token: 't3', place: 4, taking: true),
+          ],
+        ),
+      );
+      Finder inCard(String text) => find.descendant(
+        of: find.byType(LoadRunHoverCard),
+        matching: find.textContaining(text),
+      );
+      final mouse = await mouseOn(tester, row('run:t1'));
+      expect(inCard('Место 3 · идёт 12 мин, с 00:00'), findsOneWidget);
+      expect(
+        inCard('Доля места: ядер — 4, памяти — 8\u00a0ГБ'),
+        findsOneWidget,
+      );
+      // One whose wrapper did not say has no line of a share.
+      await mouse.moveTo(tester.getCenter(row('run:t2')));
+      await tester.pumpAndSettle();
+      expect(inCard('Место 2 из 2'), findsOneWidget);
+      expect(inCard('Доля места'), findsNothing);
+      await mouse.moveTo(tester.getCenter(row('run:t3')));
+      await tester.pumpAndSettle();
+      expect(inCard('Место 4 · берёт место'), findsOneWidget);
+    });
+
     testWidgets('a waiter\'s card: its place in the queue, no buttons', (
       tester,
     ) async {
@@ -1645,6 +1680,7 @@ void main() {
               since: DateTime.utc(2026, 8, 19, 23, 58),
               heldSince: DateTime.utc(2026, 8, 20),
               cores: 6.9,
+              share: const LoadShare(cpus: 7, memoryMb: 16384),
             ),
             holder(token: 't2', place: 2),
           ],
@@ -1708,6 +1744,7 @@ void main() {
               since: DateTime.utc(2026, 8, 19, 23, 58),
               heldSince: DateTime.utc(2026, 8, 20),
               cores: 6.9,
+              share: const LoadShare(cpus: 7, memoryMb: 16384),
             ),
           ],
         ),

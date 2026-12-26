@@ -105,6 +105,9 @@ final class SessionEndingTests: XCTestCase {
         try await Stand.owner(project, running, Self.close(1))
         var summary = try await Self.summary(running)
         XCTAssertNil(summary?.ending, "task 2 is open")
+        // What it agreed on for after the close is read by nothing later.
+        let heard = await Stand.notice(running, session: Stand.claudeSession)
+        XCTAssertTrue(heard?.contains("in the feed of task 1 you would do after its close") == true, heard ?? "")
 
         try await Stand.owner(project, running, Self.close(2))
         summary = try await Self.summary(running)
@@ -137,6 +140,7 @@ final class SessionEndingTests: XCTestCase {
         let heard = await Stand.notice(running, session: Stand.claudeSession)
         let note = try XCTUnwrap(heard)
         XCTAssertTrue(note.contains("app task 1 \"Port the fix\""), note)
+        XCTAssertTrue(note.contains("in the feed of task 1 you would do after its close"), note)
         XCTAssertFalse(note.contains(LiveHelperDaemon.endingText), note)
 
         try await Stand.owner(other, running, Self.close(1))
@@ -225,31 +229,48 @@ final class SessionEndingTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// Every turn ends with the ways to go on, an empty list too: they took
+    /// the notice away, and the session stayed for good.
+    func testTheWaysToGoOnDoNotStandForTheWord() async throws {
+        let (project, fixture, running) = try await Stand.heldByLiveJob()
+        defer { Stand.removeProject(project); fixture.remove() }
+        try await Stand.owner(project, running, Self.close(1))
+        _ = try await running.daemon.handle(.readyToEnd, context: Stand.sessionCaller)
+        try await Self.event("UserPromptSubmit", running, fixture)
+        let socket = try await running.daemon.requireFoundation().paths.socketURL
+        let due = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.summaryDueFolder)
+        for ways in [[], ["покажи"]] {
+            _ = try await running.daemon.handle(
+                .setSummary(overall: nil, now: nil, suggestions: ways), context: Stand.sessionCaller)
+            XCTAssertEqual(
+                due.read(vendor: .claude, sessionID: Stand.claudeSession), SummaryStopGuard.readyTurnMark, "\(ways)")
+        }
+        _ = try await running.daemon.handle(.readyToEnd, context: Stand.sessionCaller)
+        XCTAssertNil(due.read(vendor: .claude, sessionID: Stand.claudeSession))
+        await running.runtime.shutdown()
+    }
+
+    /// A command, a number or an address alone is for the owner to read.
+    func testAnAnswerWithNoProseIsNotSilence() async throws {
+        let (project, fixture, running) = try await Stand.heldByLiveJob()
+        defer { Stand.removeProject(project); fixture.remove() }
+        try await Stand.owner(project, running, Self.close(1))
+        for answer in ["#15?", "`git push`?", "https://example.com/a", "👍"] {
+            _ = try await running.daemon.handle(.readyToEnd, context: Stand.sessionCaller)
+            try await Self.event("UserPromptSubmit", running, fixture)
+            try await Self.event("Stop", running, fixture, answer: answer)
+            let summary = try await Self.summary(running)
+            XCTAssertNil(summary?.readyToEndAt, answer)
+            XCTAssertNotNil(summary?.ending, answer)
+        }
+        await running.runtime.shutdown()
+    }
+
     /// The owner at the console before the turn is over has not seen the
     /// answer; coming to it after, they have.
     func testTheAnswerIsSeenByAVisitAfterTheTurn() async throws {
-        let project = try Stand.projectPath()
-        let (fixture, running) = try await Stand.start(agentCwd: project)
+        let (project, fixture, running) = try await Self.inATerminal()
         defer { Stand.removeProject(project); fixture.remove() }
-        let plain = Stand.process(
-            pid: 4_141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300", basename: "claude",
-            cwd: project)
-        let worker = ProcessSnapshot(
-            identity: plain.identity, parentPID: plain.parentPID, resolvedExecutablePath: plain.resolvedExecutablePath,
-            cwd: plain.cwd, cpuPercent: plain.cpuPercent, residentBytes: plain.residentBytes, basename: plain.basename,
-            tty: "ttys041")
-        fixture.processProvider.list([Stand.window, worker, Stand.script])
-        for fields: [String: JSONValue] in [
-            ["kind": .string("create")], ["kind": .string("add_task"), "title": .string("Fix the login")],
-        ] {
-            try await Stand.owner(project, running, fields, delivered: nil)
-        }
-        await running.daemon.runSamplingCycle()
-        let row = await running.daemon.shared.snapshot()?.agents.first
-        XCTAssertEqual(row?.tty, "ttys041")
-        _ = try await running.daemon.handle(.setSessionOwn(.session(try XCTUnwrap(row?.id)), own: true), context: .inProcess)
-        _ = try await running.daemon.handle(
-            try Stand.agent(.takeTask, ["task": .number(1)]), context: Stand.sessionCaller)
         try await Self.event("UserPromptSubmit", running, fixture)
         await running.daemon.runSamplingCycle()
         try await Stand.owner(project, running, Self.close(1))
@@ -273,6 +294,50 @@ final class SessionEndingTests: XCTestCase {
         summary = try await Self.summary(running)
         XCTAssertEqual(summary?.ending?.seen, true)
         await running.runtime.shutdown()
+    }
+
+    /// The row stands at the rest of the turn before till the next cycle: a
+    /// visit then, after the word and before the answer, is none, be that
+    /// rest dated or not.
+    func testAVisitBeforeTheTurnShowsOnTheRowIsNone() async throws {
+        for dated in [true, false] {
+            let (project, fixture, running) = try await Self.inATerminal()
+            defer { Stand.removeProject(project); fixture.remove() }
+            if dated {
+                try await Self.event("UserPromptSubmit", running, fixture)
+                fixture.clock.advance(by: 1)
+                try await Self.event("Stop", running, fixture, answer: "Сделал.")
+            }
+            try await Stand.owner(project, running, Self.close(1))
+            for _ in 0..<3 {
+                fixture.clock.advance(by: 5)
+                await running.daemon.runSamplingCycle()
+            }
+            let row = await running.daemon.shared.snapshot()?.agents.first
+            XCTAssertEqual(row?.state, (dated ? AgentSessionState.waitingInput : .idleInferred).rawValue)
+
+            try await Self.event("UserPromptSubmit", running, fixture)
+            fixture.clock.advance(by: 1)
+            _ = try await running.daemon.handle(.readyToEnd, context: Stand.sessionCaller)
+            fixture.clock.advance(by: 1)
+            _ = try await running.daemon.handle(.setOwnerTerminal("ttys041"))
+            var summary = try await Self.summary(running)
+            XCTAssertNotNil(summary?.readyToEndAt)
+            XCTAssertEqual(summary?.ending?.seen, false, "dated: \(dated)")
+            _ = try await running.daemon.handle(.setOwnerTerminal(nil))
+            fixture.clock.advance(by: 1)
+            try await Self.event("Stop", running, fixture, answer: "Готово.")
+            for _ in 0..<3 {
+                fixture.clock.advance(by: 5)
+                await running.daemon.runSamplingCycle()
+            }
+            summary = try await Self.summary(running)
+            XCTAssertEqual(summary?.ending?.seen, false, "dated: \(dated)")
+            _ = try await running.daemon.handle(.setOwnerTerminal("ttys041"))
+            summary = try await Self.summary(running)
+            XCTAssertEqual(summary?.ending?.seen, true, "dated: \(dated)")
+            await running.runtime.shutdown()
+        }
     }
 
     // MARK: - What a session is told by its own calls
@@ -309,7 +374,89 @@ final class SessionEndingTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// Any of the tasks a session has open may be the last to close, so
+    /// each handed over asks for the word; a task of an epic it leads does
+    /// not, for the epic goes on.
+    func testEachTaskHandedOverAsksWhatComesNext() async throws {
+        let (project, fixture, running) = try await Stand.heldByLiveJob()
+        defer { Stand.removeProject(project); fixture.remove() }
+        try await Stand.owner(
+            project, running, ["kind": .string("add_task"), "title": .string("Fix the logout")], delivered: nil)
+        try await Stand.owner(
+            project, running, ["kind": .string("add_epic"), "title": .string("Login")], delivered: nil)
+        _ = try await running.daemon.handle(
+            try Stand.agent(.takeTask, ["task": .number(2)]), context: Stand.sessionCaller)
+        func handOver() async throws -> JSONValue? {
+            try await running.daemon.handle(
+                try Stand.agent(.setTask, ["task": .number(1), "status": .string("review")]),
+                context: Stand.sessionCaller).payload["after_close"]
+        }
+
+        try await Self.lay("stage: acceptance\nentered: acceptance\n", project, running)
+        let beside = try await handOver()
+        XCTAssertEqual(beside, .string(LiveHelperDaemon.afterCloseText))
+
+        let desk = try await Stand.desk(project, running)
+        _ = try await desk.apply(.agentStatus(
+            number: 3, by: TrackerAgent(holder: "claude \(Stand.claudeSession)", author: "session tracker"),
+            status: .working, slug: nil, expecting: nil))
+        _ = try await running.daemon.handle(
+            try Stand.agent(.moveTask, ["task": .number(1), "epic": .number(3)]), context: Stand.sessionCaller)
+        try await Self.lay("stage: acceptance\nentered: acceptance\n", project, running)
+        let ofItsEpic = try await handOver()
+        XCTAssertNil(ofItsEpic)
+        _ = await Stand.notice(running, session: Stand.claudeSession)
+        try await Stand.owner(project, running, Self.close(1))
+        let heard = await Stand.notice(running, session: Stand.claudeSession)
+        XCTAssertFalse(heard?.contains("you would do after its close") == true, heard ?? "")
+        await running.runtime.shutdown()
+    }
+
     // MARK: - The window's word
+
+    /// The word to a lead asked to end is born of no change of the
+    /// tracker's: the snapshot's mark moves, and the window reads the list
+    /// that carries it. Without it a lead waiting for the owner never heard.
+    func testTheWordToALeadMovesTheSnapshotsMark() async throws {
+        let project = try Stand.projectPath()
+        let (fixture, running) = try await Stand.start(agentCwd: project, eventPatience: .seconds(600))
+        defer { Stand.removeProject(project); fixture.remove() }
+        for fields: [String: JSONValue] in [
+            ["kind": .string("create")], ["kind": .string("add_epic"), "title": .string("Login")],
+        ] {
+            try await Stand.owner(project, running, fields, delivered: nil)
+        }
+        await running.daemon.runSamplingCycle()
+        let row = await running.daemon.shared.snapshot()?.agents.first
+        _ = try await running.daemon.handle(.setSessionOwn(.session(try XCTUnwrap(row?.id)), own: true), context: .inProcess)
+        let desk = try await Stand.desk(project, running)
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: TrackerAgent(holder: "claude \(Stand.claudeSession)", author: "session tracker"),
+            status: .working, slug: nil, expecting: nil))
+        let revision = await desk.revision
+        let caughtUp = await DaemonFixture.poll {
+            await running.daemon.shared.snapshot()?.trackers.first?.revision == revision
+        }
+        XCTAssertTrue(caughtUp)
+        let before = await running.daemon.shared.snapshot()?.trackers.first
+        XCTAssertNil(before?.words)
+
+        _ = try await running.daemon.handle(
+            try Stand.agent(.trackerEndSession, [
+                "project": .string(project), "number": .number(1), "action": .string("ask"),
+            ]),
+            context: Stand.windowCaller)
+        let marked = await DaemonFixture.poll {
+            await running.daemon.shared.snapshot()?.trackers.first?.words != nil
+        }
+        XCTAssertTrue(marked)
+        let after = await running.daemon.shared.snapshot()?.trackers.first
+        XCTAssertEqual(after?.revision, before?.revision)
+        await running.daemon.runSamplingCycle()
+        let kept = await running.daemon.shared.snapshot()?.trackers.first
+        XCTAssertEqual(kept, after, "a cycle keeps the mark")
+        await running.runtime.shutdown()
+    }
 
     func testTheOwnerEndsALeadAndCallsItOff() async throws {
         let (project, fixture, running) = try await Stand.heldByLiveJob()
@@ -369,10 +516,13 @@ final class SessionEndingTests: XCTestCase {
 
     // MARK: - Support
 
-    /// Lays [lines] into the header of task 1, at work.
+    /// Lays [lines] into the header of task 1, at work, in an epic's folder
+    /// or out of one.
     private static func lay(_ lines: String, _ project: String, _ running: RunningDaemon) async throws {
         let folder = try XCTUnwrap(
-            try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").first { $0.hasPrefix("1-") })
+            try FileManager.default.subpathsOfDirectory(atPath: project + "/.tracker").first {
+                ($0 as NSString).lastPathComponent.hasPrefix("1-")
+            })
         let path = project + "/.tracker/" + folder + "/task.md"
         let kept = try String(contentsOfFile: path, encoding: .utf8).components(separatedBy: "\n")
         var header = true
@@ -384,6 +534,32 @@ final class SessionEndingTests: XCTestCase {
         }.joined(separator: "\n")
         try text.write(toFile: path, atomically: false, encoding: .utf8)
         try await Stand.desk(project, running).rescan()
+    }
+
+    /// A session of the owner's in a terminal, at work on task 1.
+    private static func inATerminal() async throws -> (String, DaemonFixture, RunningDaemon) {
+        let project = try Stand.projectPath()
+        let (fixture, running) = try await Stand.start(agentCwd: project)
+        let plain = Stand.process(
+            pid: 4_141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300", basename: "claude",
+            cwd: project)
+        let worker = ProcessSnapshot(
+            identity: plain.identity, parentPID: plain.parentPID, resolvedExecutablePath: plain.resolvedExecutablePath,
+            cwd: plain.cwd, cpuPercent: plain.cpuPercent, residentBytes: plain.residentBytes, basename: plain.basename,
+            tty: "ttys041")
+        fixture.processProvider.list([Stand.window, worker, Stand.script])
+        for fields: [String: JSONValue] in [
+            ["kind": .string("create")], ["kind": .string("add_task"), "title": .string("Fix the login")],
+        ] {
+            try await Stand.owner(project, running, fields, delivered: nil)
+        }
+        await running.daemon.runSamplingCycle()
+        let row = await running.daemon.shared.snapshot()?.agents.first
+        XCTAssertEqual(row?.tty, "ttys041")
+        _ = try await running.daemon.handle(.setSessionOwn(.session(try XCTUnwrap(row?.id)), own: true), context: .inProcess)
+        _ = try await running.daemon.handle(
+            try Stand.agent(.takeTask, ["task": .number(1)]), context: Stand.sessionCaller)
+        return (project, fixture, running)
     }
 
     private static func close(_ number: Int, _ status: String = "done") -> [String: JSONValue] {

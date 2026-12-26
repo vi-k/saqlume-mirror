@@ -158,6 +158,38 @@ final class OwnerShellCommandsTests: XCTestCase {
         XCTAssertEqual(asked.value, 2)
     }
 
+    /// A cycle asks about every session of Claude Code (task 568): one with
+    /// no file yet is looked for again only a while later, each look going
+    /// through all the folders; its own event looks at once, and finds it.
+    func testAClaudeConversationWithoutAFileIsLookedForAgainAWhileLater() throws {
+        let looked = LockedBox(0)
+        let now = LockedBox(Date(timeIntervalSince1970: 0))
+        let folder = root.appendingPathComponent(".claude/projects/-Users-owner-solo", isDirectory: true)
+        let reader = DarwinOwnerShellCommands(
+            home: root,
+            folders: {
+                looked.change { $0 += 1 }
+                return [folder]
+            },
+            rollouts: { _ in nil },
+            clock: { now.value }
+        )
+        XCTAssertEqual(reader.newCommands(vendor: .claude, sessionID: conversation, after: nil), [])
+        XCTAssertEqual(reader.newCommands(vendor: .claude, sessionID: conversation, after: nil), [])
+        XCTAssertEqual(looked.value, 1)
+        now.change { $0 = $0.addingTimeInterval(DarwinOwnerShellCommands.lookAgain) }
+        XCTAssertEqual(reader.newCommands(vendor: .claude, sessionID: conversation, after: nil), [])
+        XCTAssertEqual(looked.value, 2)
+
+        let file = try claudeFile(in: "-Users-owner-solo")
+        try write([claudeAnswer("A", [text("Читаю."), call()], at: "2026-12-14T13:00:01Z")], to: file)
+        XCTAssertEqual(
+            reader.newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .going, atEvent: true),
+            [ConversationSaid(kind: .between, text: "Читаю.", at: moment("2026-12-14T13:00:01Z"))]
+        )
+        XCTAssertEqual(looked.value, 3)
+    }
+
     /// Only a conversation's own id becomes part of a path, and agy has no
     /// such commands.
     func testOnlyAConversationsIdentifierIsLookedFor() {

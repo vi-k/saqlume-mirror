@@ -38,6 +38,7 @@ import '../core/model/pending_picker.dart';
 import '../core/model/release_status.dart';
 import '../core/model/rule_catalogue.dart';
 import '../core/model/settings.dart';
+import '../core/model/settings_problems.dart';
 import '../core/model/snapshot.dart';
 import '../core/model/stop.dart';
 import '../core/model/telegram_channel_state.dart';
@@ -5647,6 +5648,7 @@ final class AppController extends ChangeNotifier {
     _announceWaiting(snapshot);
     _announceRoutine(snapshot);
     _announceLimits(snapshot);
+    _announceSettings(snapshot.settingsProblems);
     _liveSamples.add(snapshot.host);
     if (_liveSamples.length > _liveSampleCapacity) {
       _liveSamples.removeRange(0, _liveSamples.length - _liveSampleCapacity);
@@ -5905,6 +5907,10 @@ final class AppController extends ChangeNotifier {
       // `id@since`; the hooks' banners are named without one.
       if (id.startsWith(_stopPrefix)) {
         _announcedStops.add(id);
+        continue;
+      }
+      if (id.startsWith(_settingsPrefix)) {
+        _shownSettings.add(id);
         continue;
       }
       if (id.startsWith(_limitPrefix) || id.startsWith(_limitResetPrefix)) {
@@ -6276,6 +6282,51 @@ final class AppController extends ChangeNotifier {
         payload: {
           'ids': [call.id],
         },
+      );
+    } on Object catch (_) {}
+  }
+
+  /// The banners about the settings file, as [_shownLimits], and the mistakes
+  /// being told (task 558).
+  final Set<String> _shownSettings = {};
+  final Set<String> _settingsInHand = {};
+
+  static const _settingsPrefix = 'settings:';
+
+  /// Tells the owner once what is wrong in their settings file, and takes the
+  /// banner back when it is put right or something else is wrong.
+  void _announceSettings(SettingsProblems? problems) {
+    if (!speaksToHost || _disposed || !isConnected) return;
+    final standing = problems == null ? null : '$_settingsPrefix${problems.id}';
+    for (final id in _shownSettings.toList()) {
+      if (id == standing) continue;
+      _shownSettings.remove(id);
+      unawaited(_native.withdrawNotification(id).catchError((Object _) {}));
+    }
+    if (problems == null || problems.announced) return;
+    if (!_settingsInHand.add(problems.id)) return;
+    unawaited(
+      _showSettingsProblems(problems)
+          .whenComplete(() => _settingsInHand.remove(problems.id)),
+    );
+  }
+
+  /// What did not go through is tried again with the next snapshot.
+  Future<void> _showSettingsProblems(SettingsProblems problems) async {
+    final id = '$_settingsPrefix${problems.id}';
+    try {
+      if (!_shownSettings.contains(id)) {
+        final words = lookupAppLocalizations(resolvedLocale);
+        await _native.postNotification(
+          id: id,
+          title: problems.title(words),
+          body: problems.body(words),
+        );
+      }
+      _shownSettings.add(id);
+      await _client.request<Map<String, Object?>>(
+        type: 'settings_problems_announced',
+        payload: {'id': problems.id},
       );
     } on Object catch (_) {}
   }

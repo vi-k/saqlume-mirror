@@ -1,0 +1,131 @@
+import '../../l10n/app_localizations.dart';
+
+/// What is wrong with a line of the owner's settings file (task 558).
+enum SettingsProblemKind {
+  /// No `key = value`; what the setting it begins with had, if any, stays.
+  malformed,
+
+  /// A value the setting may not have: what it had stays.
+  notAllowed,
+
+  /// No setting of this version of Saqlume.
+  unknown,
+
+  /// The key stands again below, and that line counts.
+  repeated,
+
+  /// The file as a whole does not read.
+  file;
+
+  static SettingsProblemKind? fromWire(Object? value) => switch (value) {
+    'malformed' => malformed,
+    'not_allowed' => notAllowed,
+    'unknown' => unknown,
+    'repeated' => repeated,
+    'file' => file,
+    _ => null,
+  };
+}
+
+/// The wrong lines of the settings file as the helper's snapshot tells them:
+/// the first one and how many there are.
+final class SettingsProblems {
+  const SettingsProblems({
+    required this.id,
+    required this.kind,
+    this.count = 1,
+    this.line,
+    this.key,
+    this.found,
+    this.kept,
+    this.allowed,
+    this.announced = false,
+  });
+
+  /// The same for the same mistakes, after a restart of the helper too.
+  final String id;
+  final SettingsProblemKind kind;
+  final int count;
+  final int? line;
+  final String? key;
+
+  /// The value as it stands in the file.
+  final String? found;
+
+  /// The value that stays in force.
+  final String? kept;
+
+  /// What the setting may be, `{'kind': 'integer', 'from': 1, 'to': 14}`.
+  final Map<Object?, Object?>? allowed;
+
+  /// Whether a window has shown the banner.
+  final bool announced;
+
+  /// Null for none, and for a kind this build does not know.
+  static SettingsProblems? tryFromJson(Object? json) {
+    if (json is! Map) return null;
+    final id = json['id'];
+    final kind = SettingsProblemKind.fromWire(json['kind']);
+    if (id is! String || kind == null) return null;
+    T? read<T>(String key) => switch (json[key]) {
+      final T value => value,
+      _ => null,
+    };
+    return SettingsProblems(
+      id: id,
+      kind: kind,
+      count: read<int>('count') ?? 1,
+      line: read<int>('line'),
+      key: read<String>('key'),
+      found: read<String>('found'),
+      kept: read<String>('kept'),
+      allowed: read<Map<Object?, Object?>>('allowed'),
+      announced: json['announced'] == true,
+    );
+  }
+
+  String title(AppLocalizations words) => switch (kind) {
+    SettingsProblemKind.unknown => words.settingsProblemUnknownTitle,
+    SettingsProblemKind.file => words.settingsProblemFileTitle,
+    _ => words.settingsProblemTitle,
+  };
+
+  String body(AppLocalizations words) {
+    final line = this.line ?? 0;
+    final key = this.key ?? '';
+    final said = switch (kind) {
+      SettingsProblemKind.malformed => switch (kept) {
+        final kept? => words.settingsProblemMalformedKept(line, key, kept),
+        null => words.settingsProblemMalformed(line),
+      },
+      SettingsProblemKind.notAllowed => words.settingsProblemNotAllowed(
+        line,
+        key,
+        _allowed(words),
+        switch (found?.trim()) {
+          null || '' => words.settingsProblemEmpty,
+          final found => found,
+        },
+        kept ?? '',
+      ),
+      SettingsProblemKind.unknown => words.settingsProblemUnknown(line, key),
+      SettingsProblemKind.repeated => words.settingsProblemRepeated(line, key),
+      SettingsProblemKind.file => words.settingsProblemFile,
+    };
+    return count > 1 ? '$said ${words.settingsProblemMore(count - 1)}' : said;
+  }
+
+  String _allowed(AppLocalizations words) => switch (allowed) {
+    {'kind': 'integer', 'from': final num from, 'to': final num to} =>
+      words.settingsAllowedInteger('$from', '$to'),
+    {'kind': 'number', 'from': final num from, 'to': final num to} =>
+      words.settingsAllowedNumber('$from', '$to'),
+    {'kind': 'flag'} => words.settingsAllowedFlag,
+    {'kind': 'choice', 'options': final List<Object?> options} =>
+      words.settingsAllowedChoice(options.join(', ')),
+    {'kind': 'text', 'longest': final int longest} => words.settingsAllowedText(
+      longest,
+    ),
+    _ => words.settingsAllowedOther,
+  };
+}

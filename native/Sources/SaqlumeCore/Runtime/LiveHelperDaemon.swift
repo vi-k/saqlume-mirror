@@ -577,6 +577,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
 struct RuntimeFoundation {
     let paths: ApplicationPaths
     let logger: DiagnosticsLogger
+    /// The settings a session or the owner's editor changes (task 558).
+    let settings: SettingsDesk
     let hookManager: StableHookManager
     let releaseChecks: GitHubReleaseCheckService
     let exporter: DiagnosticExporter
@@ -766,6 +768,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var loadRunsShown: LoadRunsShown?
     /// The watch of heavy runs past the queue between cycles.
     var loadRunWatch = LoadRunWatchState()
+    /// The watch of places held for nothing between cycles (task 552).
+    var placeWatch = PlaceWatchState()
 
     /// Which processes are build daemons, for the watch of heavy runs and for
     /// the list of processes, read once a cycle.
@@ -872,6 +876,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// the paths are known and written back as it changes. See
     /// `stepLimitCalls(at:)`.
     var limitCallBook = LimitCallBook()
+    /// What is wrong in the settings file, as the last look at it said.
+    var settingsProblemsShown: SettingsProblems?
 
     /// Made on first use by `limitsProbe()`.
     var madeLimitsProbe: (any LimitsAsking)?
@@ -1317,6 +1323,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         foundation = RuntimeFoundation(
             paths: paths,
             logger: logger,
+            settings: SettingsDesk(data: paths.baseDirectory, clock: dependencies.clock, trouble: { [weak self] error in
+                Task { await self?.logFailure(component: "settings", operation: "journal", error: error) }
+            }),
             hookManager: hookManager,
             releaseChecks: GitHubReleaseCheckService(
                 checker: GitHubReleaseChecker(),

@@ -91,6 +91,9 @@ final class WindowRoutineSessions implements RoutineCalls {
   Future<bool> say(RoutineSayOrder order) => _teller.say(order);
 
   @override
+  Future<bool> tell(SessionSayOrder order) => _teller.tell(order);
+
+  @override
   Future<String?> terminal(RoutineTerminalOrder order) =>
       _terminals.start(order);
 

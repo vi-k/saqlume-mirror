@@ -41,7 +41,12 @@ extension LiveHelperDaemon {
             guard let root else { throw SessionSummaryRefusal.folder(folder) }
             nameCopy(root, of: holder)
         }
-        if suggestions != nil { summaryDueBox?.remove(vendor: vendor, sessionID: sessionID) }
+        // The ways are no word that the session may be ended: the notice that
+        // asks for it again stays (`takeBackReadiness`, task 530).
+        if suggestions != nil,
+           summaryDueBox?.read(vendor: vendor, sessionID: sessionID) != SummaryStopGuard.readyTurnMark {
+            summaryDueBox?.remove(vendor: vendor, sessionID: sessionID)
+        }
         let moment = dependencies.clock()
         if knowsWaiting || wait != nil {
             await noteWait(wait, vendor: vendor, sessionID: sessionID, at: moment)
@@ -468,7 +473,7 @@ extension LiveHelperDaemon {
                 kind = .message
                 text = said.text
             }
-            guard said.kind == .command || !sessionConversations.hasSaid(
+            guard !sessionConversations.hasSaid(
                 text, kind: kind, inTheSecondOf: said.at, vendor: vendor, sessionID: sessionID
             ) else { continue }
             sessionConversations.add(

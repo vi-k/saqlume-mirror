@@ -62,15 +62,15 @@ final class TrackerSessionNamingTests: XCTestCase {
 
     /// A part that does not do goes alone, with a warning.
     func testEachPartThatDoesNotDoWarnsAndGoesAlone() throws {
-        for bad in ["a#b", "a@b", "a·b", "a/b", "-tez", "#", String(repeating: "x", count: 41)] {
+        for bad in ["a#b", "a@b", "a·b", "a/b", "-tez", "2tez", "Тез 2", "#", String(repeating: "x", count: 21)] {
             let file = try full("# Sessions {name: \(bad), field: tickets}")
             XCTAssertNil(file.sessions?.name, bad)
             XCTAssertEqual(file.sessions?.fields, ["tickets"], bad)
             XCTAssertEqual(file.warnings.count, 1, bad)
         }
-        let longest = String(repeating: "x", count: 40)
+        let longest = String(repeating: "x", count: 20)
         XCTAssertEqual(try full("# Sessions {name: \(longest)}").sessions?.name, longest)
-        XCTAssertEqual(try full("# Sessions {name: Тез 2}").sessions?.name, "Тез 2")
+        XCTAssertEqual(try full("# Sessions {name: Тез-2}").sessions?.name, "Тез-2")
 
         let fields = try full("# Sessions {name: tez, field: tickets Not_a_key tickets mr a b c d}")
         XCTAssertEqual(fields.sessions, TrackerSessionNaming(name: "tez", fields: ["tickets", "mr", "a", "b", "c"], line: 6))
@@ -237,7 +237,9 @@ final class TrackerSessionNamingTests: XCTestCase {
         func signed(_ name: String) -> String {
             LiveHelperDaemon.trackerAuthorName(name, vendor: .claude, sessionID: "9f574dea")
         }
-        let names = try names("# Sessions {name: my  tez, field: tickets mr}")
+        // A folder may have two spaces, which a short name may not.
+        let names = TrackerSessionNames(
+            project: "/Users/owner/dev/my  tez", choice: try choice("# Sessions {field: tickets mr}"))
         let api = item(["tickets": "API · 2432"])
         XCTAssertEqual(names.name(of: api), "API · 2432")
         XCTAssertTrue(names.fits(signed("API · 2432"), api))

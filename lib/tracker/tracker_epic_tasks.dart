@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
-import '../console/held_header.dart' show HeldHeader, HeldViewButton;
 import '../console/held_plates.dart';
 import '../console/held_view.dart';
+import '../console/held_view_button.dart';
 import '../console/session_words.dart' show HeldTask;
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart' show CompactBlockKind;
@@ -12,10 +12,12 @@ import '../panel/blocks/agents_block.dart' show markCalling;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart' show BlockFoldMark;
 import '../shared/app_buttons.dart' show HoverGround, PlainPress;
+import '../todo/todo_text.dart' show todoBaseName;
 import '../window/project_page_layout.dart';
 import 'tracker_book.dart';
 import 'tracker_done.dart';
 import 'tracker_filter.dart';
+import 'tracker_item_block.dart' show routineBlockOf;
 import 'tracker_model.dart';
 import 'tracker_offers.dart' show trackerRefusalReason;
 import 'tracker_pill.dart';
@@ -25,6 +27,25 @@ import 'tracker_sessions.dart' show trackerHeardLive;
 import 'tracker_stage_actions.dart' show trackerToDecide;
 import 'tracker_stage_pills.dart';
 import 'tracker_task_view.dart' show TrackerHeld, trackerItemHeld;
+
+/// Which groups of an epic's tasks are folded where its plates stand
+/// ([TrackerPlates]), and what a press on a group's row does.
+typedef TrackerPlateFolds = ({
+  bool Function(TrackerEpicGroup group, int epic) isFolded,
+  void Function(TrackerEpicGroup group, int epic, {required bool folded})
+  onFold,
+});
+
+/// The folds of the tab «In progress» of a project's page, which the tab
+/// «Tasks» of an epic's shares (task 539).
+TrackerPlateFolds trackerPageFolds(
+  ProjectPageLayout page,
+  void Function(ProjectPageLayout Function(ProjectPageLayout page)) onPage,
+) => (
+  isFolded: page.isFolded,
+  onFold: (group, epic, {required folded}) =>
+      onPage((page) => page.withFolded(group, epic, folded: folded)),
+);
 
 /// The plates the tasks of the tracker of [project] stand on in the centre,
 /// drawn for one build: the tab «In progress» of a project's page (task
@@ -39,8 +60,8 @@ class TrackerPlates {
     required this.book,
     required this.project,
     required this.list,
-    required this.page,
-    required this.onPage,
+    required this.view,
+    required this.folds,
     required this.onOpen,
     required this.steps,
     required this.stages,
@@ -56,13 +77,12 @@ class TrackerPlates {
   final String project;
   final TrackerList list;
 
-  /// The view of the plates and the groups folded; the two tabs share them.
-  final ProjectPageLayout page;
-  final void Function(ProjectPageLayout Function(ProjectPageLayout page))
-  onPage;
+  /// The view of the plates and the groups folded.
+  final HeldView view;
+  final TrackerPlateFolds folds;
 
-  /// Shows the item of the number.
-  final ValueChanged<int> onOpen;
+  /// Shows an item.
+  final ValueChanged<TrackerItem> onOpen;
 
   /// What the session of an item does now, by the item's number
   /// (`trackerSteps`).
@@ -110,22 +130,26 @@ class TrackerPlates {
       routineKind: held.routineKind,
       number: held.number,
       title: held.title,
-      label: held.label,
+      ref: held.ref,
       state: goesOn ? words.trackerMayGoOnPill.toLowerCase() : held.state,
       pill: goesOn ? (_) => mayGoOn() : held.pill,
       lineState: goesOn ? (_) => mayGoOn(flush: true) : held.lineState,
       calling: held.calling,
       plainWork: !goesOn && held.plainWork,
       block: block,
-      open: () => onOpen(item.number),
-      turnType: null,
+      open: () => onOpen(item),
       stages: held.stages,
       progress: held.progress,
-      epic: null,
-      within: null,
     );
     return (task: task, stages: stages[item.folder] ??= GlobalKey());
   }
+
+  /// The block [item], in progress, wears the colour of.
+  CompactBlockKind blockOf(TrackerItem item) => item.isRelease
+      ? CompactBlockKind.trackerReleases
+      : item.isRoutine
+      ? routineBlockOf(item.routineKind)
+      : CompactBlockKind.trackerWorking;
 
   /// What stands before the state of [item]: what is wrong with its folder,
   /// and how much waits for the owner's decision.
@@ -180,7 +204,7 @@ class TrackerPlates {
     final beside = _rowOf(this.beside(item));
     return HeldTaskPlate(
       keyed,
-      view: brief ? HeldView.compact : page.view,
+      view: brief ? HeldView.compact : view,
       epic: epic,
       step: brief ? null : steps[item.number],
       beside: beside,
@@ -202,7 +226,7 @@ class TrackerPlates {
     ).colour(theme.brightness);
     return HeldTaskPlate(
       keyed,
-      view: page.view,
+      view: view,
       epic: epic,
       beside: at == null
           ? null
@@ -219,7 +243,7 @@ class TrackerPlates {
     style: trackerPlateType(theme, 12).copyWith(color: colour),
   );
 
-  /// A row that folds what stands under it.
+  /// A row that folds what stands under it; its words are not chosen.
   Widget fold(
     String says,
     Color colour, {
@@ -238,11 +262,13 @@ class TrackerPlates {
           BlockFoldMark(folded: folded, color: colour),
           const SizedBox(width: 4),
           Expanded(
-            child: Text(
-              says,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: trackerPlateType(theme, 12).copyWith(color: colour),
+            child: SelectionContainer.disabled(
+              child: Text(
+                says,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: trackerPlateType(theme, 12).copyWith(color: colour),
+              ),
             ),
           ),
         ],
@@ -251,18 +277,22 @@ class TrackerPlates {
   );
 
   /// Why the archive could not be read whole, under what was; none when it
-  /// was.
-  Widget? archiveProblem() => switch (book.archiveProblem(project)) {
-    final problem? => Text(
-      words.trackerArchiveProblem(trackerRefusalReason(words, problem)),
-      key: const ValueKey('tracker-working-archive-problem'),
-      style: trackerPlateType(
-        theme,
-        12,
-      ).copyWith(color: theme.colorScheme.error),
-    ),
-    null => null,
-  };
+  /// was. [named], with the project's name, where several stand together.
+  Widget? archiveProblem({bool named = false}) =>
+      switch (book.archiveProblem(project)) {
+        final problem? => Text(
+          [
+            if (named) todoBaseName(project),
+            words.trackerArchiveProblem(trackerRefusalReason(words, problem)),
+          ].join(': '),
+          key: ValueKey('tracker-working-archive-problem:$project'),
+          style: trackerPlateType(
+            theme,
+            12,
+          ).copyWith(color: theme.colorScheme.error),
+        ),
+        null => null,
+      };
 
   /// The tasks of [epic] by group, as [entries] lay them, on the ground of
   /// its section in [paint]: those begun, then those not begun and those
@@ -319,7 +349,7 @@ class TrackerPlates {
     final n = epic.number;
     List<Widget> group(TrackerEpicGroup group, String says, List<Widget> all) {
       if (all.isEmpty) return const [];
-      final folded = page.isFolded(group, n);
+      final folded = folds.isFolded(group, n);
       return [
         fold(
           says,
@@ -327,8 +357,7 @@ class TrackerPlates {
           key: ValueKey('tracker-working-fold-${group.name}-$n'),
           folded: folded,
           act: Act(OwnerAction.blockFold, what: group, item: n, on: !folded),
-          onPressed: () =>
-              onPage((page) => page.withFolded(group, n, folded: !folded)),
+          onPressed: () => folds.onFold(group, n, folded: !folded),
         ),
         if (!folded) ...all,
       ];
@@ -553,9 +582,9 @@ class _TrackerEpicTasksState extends State<TrackerEpicTasks> {
       book: book,
       project: widget.project,
       list: list,
-      page: widget.page,
-      onPage: widget.onPage,
-      onOpen: widget.onOpen,
+      view: widget.page.view,
+      folds: trackerPageFolds(widget.page, widget.onPage),
+      onOpen: (item) => widget.onOpen(item.number),
       steps: widget.steps,
       stages: _stages,
     );
@@ -591,7 +620,7 @@ class _TrackerEpicTasksState extends State<TrackerEpicTasks> {
           key: const ValueKey('tracker-epic-none'),
           style: trackerPlateType(
             plates.theme,
-            HeldHeader.titleSize,
+            HeldMeasures.titleSize,
           ).copyWith(color: plates.theme.colorScheme.onSurfaceVariant),
         ),
     ];
@@ -599,7 +628,7 @@ class _TrackerEpicTasksState extends State<TrackerEpicTasks> {
     return SingleChildScrollView(
       // Where it was left, while the window is open.
       key: PageStorageKey('tracker-epic:${widget.project}#${epic.number}'),
-      padding: HeldHeader.inset,
+      padding: HeldMeasures.inset,
       child: DecoratedBox(
         key: const ValueKey('tracker-epic-tasks'),
         decoration: BoxDecoration(
@@ -607,12 +636,12 @@ class _TrackerEpicTasksState extends State<TrackerEpicTasks> {
           borderRadius: BorderRadius.circular(heldSectionRadius),
         ),
         child: Padding(
-          padding: const EdgeInsets.all(HeldHeader.gap),
+          padding: const EdgeInsets.all(HeldMeasures.gap),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (final (index, row) in rows.indexed) ...[
-                if (index > 0) const SizedBox(height: HeldHeader.gap),
+                if (index > 0) const SizedBox(height: HeldMeasures.gap),
                 row,
               ],
             ],

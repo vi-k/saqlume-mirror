@@ -333,6 +333,50 @@ void main() {
     );
   });
 
+  // «только показывать задачи и эпики сессии» (the owner, 2026-12-26, task
+  // 567).
+  test('what a session holds: its epics with all their tasks, a task of an '
+      'epic it does not hold by itself', () {
+    final items = [
+      _item(10, isEpic: true),
+      _item(11, epic: 10, status: 'working'),
+      _item(12, epic: 10),
+      _item(20, isEpic: true),
+      _item(21, epic: 20, status: 'working'),
+      _item(30, status: 'working'),
+    ];
+    final list = TrackerList(
+      project: '/p',
+      exists: true,
+      revision: 1,
+      items: items,
+      aliases: const {},
+      notes: null,
+    );
+    final places = trackerSessionPlaces(
+      list,
+      [
+        for (final item in items)
+          if (const [10, 11, 21, 30].contains(item.number)) item,
+      ],
+      archive: [_row(13, epic: 10)],
+    );
+    expect(
+      {
+        for (final (:item, :entries) in places)
+          item.number: [
+            for (final said in _said(entries))
+              if (said.startsWith('task') || said.startsWith('archived')) said,
+          ],
+      },
+      {
+        10: ['task 11 of 10', 'task 12 of 10', 'archived 13 of 10'],
+        21: isEmpty,
+        30: isEmpty,
+      },
+    );
+  });
+
   // «сделать отдельные разделы для В работе и для Открытых. итого три
   // раздела: В работе, В ожидании (или Ждут), Выполненные» and «внутри эпика
   // по умолчанию все разделы сделай свернутыми» (the owner, task 525).

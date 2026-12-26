@@ -114,6 +114,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case routineRun = "routine_run"
     case routineAnnounced = "routine_announced"
     case limitCallsAnnounced = "limit_calls_announced"
+    case settingsProblemsAnnounced = "settings_problems_announced"
     case reviewStop = "review_stop"
     case reviewAgain = "review_again"
     case trackerNotesTake = "tracker_notes_take"
@@ -164,6 +165,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case describeLoad = "describe_load"
     case setQueue = "set_queue"
     case describeQueues = "describe_queues"
+    case describeSettings = "describe_settings"
+    case setSetting = "set_setting"
 
     /// The route a request of this kind is read as: itself, or the route
     /// of a name kept from before.
@@ -241,7 +244,9 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // process table, as the lease does (task 149).
              .describeLoad,
              // And of its project's queues; a change locks their files too.
-             .setQueue, .describeQueues:
+             .setQueue, .describeQueues,
+             // And of the settings, whose file it writes.
+             .describeSettings, .setSetting:
             true
         // The wrapper's own connection carries nothing but its request, its
         // word about the lock and its events, in that order: they keep the
@@ -847,6 +852,8 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// The window showed the banners of the calls `ids` about limits
     /// (task 446). Refused to any caller but the window.
     case limitCallsAnnounced([String])
+    /// The same of the banner about the settings file (task 558).
+    case settingsProblemsAnnounced(String)
     /// The window announced the ends `ids` of routine `routine`
     /// (task 84): their lines say so, and the summary no longer brings them.
     /// Refused to any caller but the window.
@@ -1064,6 +1071,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// owner's words, and reads who stands in its queues (task 543).
     case setQueue(QueueChangeRequest)
     case describeQueues
+    /// A session reads Saqlume's settings, and changes one on the owner's
+    /// words (task 558).
+    case describeSettings(SettingsQuestion)
+    case setSetting(SettingChangeRequest)
 
     var kind: HelperRouteKind {
         switch self {
@@ -1169,6 +1180,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .reviewAgain: .reviewAgain
         case .routineAnnounced: .routineAnnounced
         case .limitCallsAnnounced: .limitCallsAnnounced
+        case .settingsProblemsAnnounced: .settingsProblemsAnnounced
         case .trackerNotesTake: .trackerNotesTake
         case .trackerNotesDone: .trackerNotesDone
         case .trackerNotesReturn: .trackerNotesReturn
@@ -1214,6 +1226,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .describeLoad: .describeLoad
         case .setQueue: .setQueue
         case .describeQueues: .describeQueues
+        case .describeSettings: .describeSettings
+        case .setSetting: .setSetting
         }
     }
 }
@@ -1266,6 +1280,10 @@ enum TrackerWorkflowAction: Equatable, Sendable {
     /// addition when there is none; nil takes a tag away. [icon] as in
     /// `newType`.
     case typeLook(key: TrackerTypeKey, sign: String?, colour: String?, icon: String?)
+    /// The project's short name (task 533), nil to take it away: the `name`
+    /// of `# Sessions` in the project's `.tracker/workflow.md`, the rest of
+    /// it as it is.
+    case shortName(String?)
 }
 
 /// Which workflow file `replace_with_standard` writes over.

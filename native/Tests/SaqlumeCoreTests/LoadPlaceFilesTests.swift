@@ -51,6 +51,16 @@ final class LoadPlaceFilesTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.appendingPathComponent("2").path))
     }
 
+    /// Files of when there were more places are looked at, and none is made.
+    func testTheFilesPastTheLastPlaceAreThoseThereAre() throws {
+        XCTAssertEqual(places.beyond(2), [])
+        for name in ["1", "2", "3", "11", "03", "0", "-4", "x", "4.old"] {
+            try Data().write(to: folder.appendingPathComponent(name))
+        }
+        XCTAssertEqual(places.beyond(2), [3, 11])
+        XCTAssertEqual(places.beyond(11), [])
+    }
+
     func testAFolderThatCannotBeMadeIsNoFiles() throws {
         let file = folder.appendingPathComponent("plain")
         try Data().write(to: file)
@@ -100,7 +110,7 @@ final class LoadPlaceFilesTests: XCTestCase {
         holder.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
         holder.arguments = [
             "-e", source, folder.path, "1", ready.path, "check.sh full (perl copy)",
-            "\(getpid())",
+            "\(getpid())", "",
         ]
         holder.standardInput = FileHandle.nullDevice
         holder.standardOutput = FileHandle.nullDevice
@@ -112,7 +122,7 @@ final class LoadPlaceFilesTests: XCTestCase {
             }
         }
         let deadline = Date().addingTimeInterval(10)
-        while (try? String(contentsOf: ready, encoding: .utf8)) != "1\n" {
+        while (try? String(contentsOf: ready, encoding: .utf8)) != "1\n1\n" {
             XCTAssertTrue(holder.isRunning, "the holder ended before it took the place")
             guard Date() < deadline else { return XCTFail("the holder never took the place") }
             usleep(20_000)

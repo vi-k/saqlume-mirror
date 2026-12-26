@@ -614,18 +614,18 @@ shown after the current stage in the task's tab and on its card, as round 2 of
 3 · 40 min of 2 h.
 
 **Your own workflow.** **Tracker workflow** in Settings changes the workflow
-for every project, and **Project workflow…** in the ⋯ of In progress for one
+for every project, and the **Tracker** card on a project's page for that one
 project, in its `.tracker/`; a project's file comes before yours. Either can be
 an addition or a full copy. While there is no file, **Edit** in Settings and
-**Make an addition** in the project's dialog write an addition: a file that
-lists the stages of the workflow beneath it, each with nothing under it, so
-that it changes nothing yet. Write under a stage to add to its text. Mark its
-heading `replace` to put your own text in its place, `drop` to remove the
-stage, or `after: key` or `before: key` to put a stage of your own beside
-another. Mark it `except: bug` to leave the stage out of bugs (or `feature`,
-`debt`, or the key of a type of your own), and write a `### Bug {type: bug}`
-heading under it for text that only bugs get, a `### Reviewer's brief {brief}`
-or `### Judge's brief {judge}` heading for lines the tracker adds to the
+**Make an addition** on the project's page write an addition: a file that lists
+the stages of the workflow beneath it, each with nothing under it, so that it
+changes nothing yet. Write under a stage to add to its text. Mark its heading
+`replace` to put your own text in its place, `drop` to remove the stage, or
+`after: key` or `before: key` to put a stage of your own beside another. Mark
+it `except: bug` to leave the stage out of bugs (or `feature`, `debt`, or the
+key of a type of your own), and write a `### Bug {type: bug}` heading under it
+for text that only bugs get, a `### Reviewer's brief {brief}` or
+`### Judge's brief {judge}` heading for lines the tracker adds to the
 reviewer's or the judge's brief at that stage, or a `### Who reviews {agents}`
 heading for who reviews and judges it. Mark a gate `accept:` with its name as
 the words that accept it say it:
@@ -705,6 +705,14 @@ number while all are empty. Of several values separated by commas the first is
 taken. Either tag may stand alone. An epic goes by its number. The names change
 for new sessions alone; the window still calls the project by its folder.
 
+The short name can also be set on the project's page, right under the project's
+name: **Set a short name** opens a field, and so does a press on a name already
+set. Enter or **Save** writes it into the heading for you. It begins with a
+letter of any language and goes on with letters, digits, `_` and `-`, 20
+characters at the most. Other projects link to this one's tasks by it too,
+`tez#41`. If another project of yours already goes by that name, a line under
+it warns you. An empty field brings the folder's name back.
+
 **Other repositories of a project.** A project may be done in several
 repositories: the tracker lies in the app, and some of its tasks change the
 server. List the others in the project's `.tracker/workflow.md`, a line each,
@@ -725,8 +733,13 @@ then on the review, the commits it compares with and **Changes** are of that
 copy's repository. The reviewer and the judge are told where the tracker lies,
 so they find a bar that lies beside it. Once there is work in the copy, the
 task cannot go to another repository. Only a list in the project's own file
-counts, not one in your workflow file. **Project workflow…** says what is wrong
+counts, not one in your workflow file. The project's page says what is wrong
 with the list, with the number of the line.
+
+A file with nothing but the names of sessions and the repositories does not
+change the workflow: the project goes by the shared one or the standard. When
+the project goes back to the shared workflow, or its file is replaced with the
+standard, both headings stay.
 
 The list of a project's types is the `types` tag on the task heading of its
 `workflow.md`, as in `# Task {types: post feature}`. Its order is the order of
@@ -749,10 +762,10 @@ or moves on a task whose type is gone or does not apply until you change its
 type or mend the file. With no type of the list that applies, no task can be
 made, and the new task's tab says which file to fix. **View what applies**
 writes each type after the workflow: the files it is built of and its stages,
-or why it does not apply. **Tracker workflow** and **Project workflow…** say
-what is wrong in a type's file, such as a sign or colour not of the set, an
-icon that does not pass or a name off the rule of a key, by the file's name
-after the lines of the workflow file of its level.
+or why it does not apply. **Tracker workflow** and the project's page say what
+is wrong in a type's file, such as a sign or colour not of the set, an icon
+that does not pass or a name off the rule of a key, by the file's name after
+the lines of the workflow file of its level.
 
 **A type's sign and colour.** The `sign` of a type's heading is a sign of the
 set: `sparkles`, `bug`, `debt`, `comment`, `pencil`, `magnifier`, `chart`,
@@ -831,10 +844,10 @@ after them, and `### {field: <key>, drop}` takes one of the base's away. Fields
 are declared in a type's own file only: a `{field: …}` section under the
 `# Task` of a workflow file or under a stage stays in the text, with a warning.
 A field that does not read, such as one with no kind, two kinds or a `choice`
-without options, is left out, and **Tracker workflow** and **Project
-workflow…** say why by its line; the type still applies. **View what applies**
-writes each type's fields as they apply, and the file of a new type says in its
-comment how to declare one.
+without options, is left out, and **Tracker workflow** and the project's page
+say why by its line; the type still applies. **View what applies** writes each
+type's fields as they apply, and the file of a new type says in its comment how
+to declare one.
 
 The window shows a task's fields wherever the task stands. The fields marked
 `row` that have a value make a line under the task's title in every block, the
@@ -888,6 +901,14 @@ writes nothing in the conversation, but the session holding the task hears of
 it. A new type leaves the task's values in its header: the fields the new type
 lacks are not shown and come back with the old type. A closed task's row in the
 archive keeps its values, so the Archive shows them and stands by them.
+
+**A project's page.** The **Project** tab has the project's short name, a
+button for a new session, and the project's folder with links to the Finder, to
+your code editor and to its page on GitHub or GitLab. The **Tracker** card
+below has a button each for a new **Task**, **Epic** and **Scenario**, and says
+which workflow the project goes by, with the buttons that change it. While
+there is no tracker, a button in its place starts one and moves the open tasks
+of the project's task file into it.
 
 **The project's work in the centre.** The page of a project with a tracker has
 three tabs: **Project**, **In Progress** and **Analytics**. **In Progress**
@@ -1345,46 +1366,48 @@ is the lowest one, and the next is above it. Conversations are kept on disk
 At the top of the Conversation, over its page, the summary says what the
 session is doing: its goal, which the agent writes itself through saqlume's
 `set_summary` tool, and your messages of the turn in up to three lines. Over
-them stand the tracker's tasks, epics and releases the session holds, in the
-colours of their blocks. An epic or a release is a section: its number and
-title on its band, an epic's progress at the band's right, its tasks under the
-band. A task in an epic's section stands as a section inside another on the
-Agents panel: in its epic's colour a step on, as a nested section takes its
-parent's, with a line of that colour round it, which the panel does not draw;
-one of no epic stands on a plate of that colour, as a section at the top. A
-click anywhere on a plate or a band opens its tab. Their words lean toward the
-colour they stand on, as a row's in a section of the Agents panel. On it stand
-its kind sign, which a press turns to the next kind, its number and title, and
-on the right the pill of its state, solid in the state's colour. Under the
-title its stages stand a pill each: a stage passed with a green tick, one
-skipped with a red cross and the pointer on it saying why, the stage now solid,
-those ahead in a contour; a task that waits for you has its stage now in the
-calling colour. Tasks of no epic stand under the sections. A button at the
-right end of the first band, or right of the first line when there is no epic,
-turns between two views: **In full**, as above; and **Compact**, each task in
-one line: the stages as small cells after the title with the stage now named,
-and a pill only when it says more than that the task is at work, a title too
-long for the line cut and the pointer on it showing the whole of it. Each
-session keeps its view, and a new one starts compact. The tasks the session
-held when they closed stand among them, each in a contour of the Archive's
-colour, in the order they closed: `✓ #89  ✓ #196  ✗ #118`, a tick before a task
-done and a cross before one dropped. Those of an epic shown stand in its
-section, before its tasks at work; the others stand over everything. The
-pointer on one shows its title, and a click opens its tab. A task the session
-let go of and another closed is not among them. A file the Conversation names
-by its name alone is looked for in the folders of the tasks the session holds,
-then of those it let go of and those it closed; when several have it, a
-Command-click on it offers a menu of them. From the second answer on,
-`answers: 3` stands under them, and a click takes the Conversation to the first
-answer since your last message. The summary is there whenever the Conversation
-is shown, even before the session has said anything. At the end of a turn the
-agent may leave suggestions, messages you might send it next. Under the console
-they stand on the **Terminal** strip: a click sends one as it is, and a
-Command-click puts it into the console's prompt for you to finish. In the
-Conversation they stand under the agent's answer: a click sends one at once,
-after what you have written in the Conversation's prompt, and a Command-click
-puts it into that prompt. A draft the session left for you to finish (marked ✎
-in the Conversation) a click only puts in. A command (`/…` or `!…`) goes to the
+them stand the tracker's tasks, epics and releases the session holds, as in the
+project's **In progress** tab, in the colours of their blocks and in the order
+of their numbers. An epic or a release is a section: its number and title on
+its band, an epic's state and progress at the band's right. Under an epic's
+band stand all its tasks, whichever session holds them: those begun, then
+**Pending** and **Done**, folded until you click them; what you unfold is kept
+for the session. A task in an epic's section stands as a section inside another
+on the Agents panel: in its epic's colour a step on, as a nested section takes
+its parent's, with a line of that colour round it, which the panel does not
+draw; one of no epic stands on a plate of that colour, as a section at the top.
+A click anywhere on a plate or a band opens its tab. Their words lean toward
+the colour they stand on, as a row's in a section of the Agents panel. On a
+plate stand its kind sign, its number and title, and on the right the pill of
+its state, solid in the state's colour. Under the title its stages stand a pill
+each: a stage passed with a green tick, one skipped with a red cross and the
+pointer on it saying why, the stage now solid, those ahead in a contour; a task
+that waits for you has its stage now in the calling colour. At the foot stand
+the tasks and epics the session held when they closed, under **Done**: all of
+them, however long ago, the latest first. That section is open at first, and
+folded it stays so for the session. The done tasks of an epic shown are in its
+own **Done** instead, and one dropped is in the Archive alone. A button in the
+bar of tabs, there while the Conversation is shown, turns between two views, as
+in **In progress**: **In full**, as above; and **Compact**, each task in one
+line: the stages as small cells after the title with the stage now named, and a
+pill only when it says more than that the task is at work, a title too long for
+the line cut and the pointer on it showing the whole of it. A session starts in
+full while its tasks are of no epic, and compact with an epic; the view you
+turn to is kept for the session. A task the session let go of and another
+closed is not under **Done**. A file the Conversation names by its name alone
+is looked for in the folders of the tasks the session holds, then of those it
+let go of and those it closed; when several have it, a Command-click on it
+offers a menu of them. From the second answer on, `answers: 3` stands under
+them, and a click takes the Conversation to the first answer since your last
+message. The summary is there whenever the Conversation is shown, even before
+the session has said anything. At the end of a turn the agent may leave
+suggestions, messages you might send it next. Under the console they stand on
+the **Terminal** strip: a click sends one as it is, and a Command-click puts it
+into the console's prompt for you to finish. In the Conversation they stand
+under the agent's answer: a click sends one at once, after what you have
+written in the Conversation's prompt, and a Command-click puts it into that
+prompt. A draft the session left for you to finish (marked ✎ in the
+Conversation) a click only puts in. A command (`/…` or `!…`) goes to the
 agent alone: while one is in the Conversation's prompt or on its way, the other
 suggestions there take no click, and while the prompt holds anything else, the
 commands take none. A session may suggest a command for you to run, written
@@ -1908,8 +1931,9 @@ tracker** above), `describe_queues` and `set_queue` (see **Project queues**
 below), `set_summary`, the summary under its console, and `ready_to_end`, its
 word that it has wrapped up, and the agent's `/mcp` there shows thirty-three
 tools. To one of saqlume's own it gives a few lines of instructions and
-thirty-nine tools: `capture_screen`, `describe_app`, `run_in_app`,
-`describe_run`, `stop_run` and `describe_load` (see **Heavy runs** below), the
+forty-one tools: `capture_screen`, `describe_app`, `run_in_app`,
+`describe_run`, `stop_run` and `describe_load` (see **Heavy runs** below),
+`describe_settings` and `set_setting` (see **Settings you ask for** below), the
 three of the lease, the two of the queues, the twenty-six of the tracker,
 `set_summary` and `ready_to_end`. A session you make saqlume's while it runs is
 told that its list of tools changed; an agent that does not follow such a
@@ -2059,9 +2083,10 @@ for each phone, for seven days.
 
 Two sessions that each start a full test suite or a full build at once slow
 each other and the rest of the Mac. saqlume keeps a queue of heavy runs for
-this, with two places. A run takes a place through the wrapper `saqlume-run`,
-which saqlume puts at `~/Library/Application Support/Saqlume/bin/saqlume-run`:
-`saqlume-run --label <name> -- <command>` waits while both places are taken,
+this, with two places until you ask for another number. A run takes a place
+through the wrapper `saqlume-run`, which saqlume puts at
+`~/Library/Application Support/Saqlume/bin/saqlume-run`:
+`saqlume-run --label <name> -- <command>` waits while every place is taken,
 then runs the command. saqlume's sessions, in Claude Code and in Codex, are
 told to start their full suites, model checks and full builds this way, and
 `describe_load` tells such a session who holds the places and who waits, so
@@ -2151,6 +2176,30 @@ Beside a run that holds a place, the block shows the cores its whole tree uses.
 A Gradle build often runs in a daemon left from the build before. While the
 daemon works for a command, its cores, and those of the Kotlin daemon it calls,
 count as the command's.
+
+**A place held for nothing.** A run can keep its place long after its heavy
+part is over: it waits for an emulator, or it hangs. When a run of one of
+saqlume's own sessions has held a place for half an hour, asks for next to no
+processor for the last ten minutes, and another run waits that would take the
+place, saqlume tells the session, once for each place. A session at work is
+left a note, which it reads with its next command; when its turn is over,
+saqlume types the words into its console. They name the command, how long it
+has held the place and how many wait, and tell the session to stop the run if
+it does not need it. saqlume stops nothing itself, and you are not called. It
+sees only the run's own processes: a run that works in Docker or on another
+machine looks idle to it, and the words say so. The time the Mac slept does not
+count. A codex conversation with no terminal in saqlume's window, and on Linux
+a Claude Code session in an ordinary terminal, hear of it only in their next
+turn.
+
+**How many go at once.** Two, until you say otherwise. Tell one of saqlume's
+sessions "let three heavy runs go at once", and it changes the number; if a run
+is waiting, it starts right away. Each run is given an equal share of the Mac's
+cores and of half its memory, so with more runs each one has less. A run under
+way keeps the share it began with, and its card in the Runs block says which. A
+smaller number stops nothing: the runs under way finish, and the next one
+starts once fewer go than you allow. The number is one of saqlume's settings,
+see **Settings you ask for** below.
 
 **Changing the order.** Runs wait in the order they came. To let one go sooner
 or later, point at its row under "waiting" in the Runs block and press **Up in
@@ -2257,6 +2306,38 @@ inside it still takes a place there,
 `… --queue landing -- "$SAQLUME_RUN_BIN" -- <command>`. While a run or a
 routine's command stands in a project's queue, saqlume does not pause it, so
 that the queue does not stop with it.
+
+A session of saqlume's whose command has held a place in a queue for half an
+hour while others wait is told so once, as with a heavy run (**A place held for
+nothing**, above). How much processor the command asks for does not matter
+here; the time it waits for a place in another queue does not count.
+
+## Settings you ask for
+
+You need not look for a setting: tell one of saqlume's sessions, in Claude Code
+or in Codex, what should be otherwise. It finds the setting by its description,
+changes it and tells you what it was, what it is now and what that does. The
+change applies at once. So far one setting works this way, `runs.at_once`, how
+many heavy runs go at once; everything else is still in **Settings** in the
+window.
+
+A session changes a setting only on your words. It quotes them, and saqlume
+checks that you wrote them to this session, or in the feed of the task it
+holds, and that the setting has not changed since; otherwise nothing changes.
+Ask a session what was changed lately, and it says when, by which session and
+on what words of yours.
+
+What you changed is in `~/Library/Application Support/Saqlume/settings.conf`,
+one setting on a line; what is not there is at its default:
+
+```
+runs.at_once = 3
+```
+
+You can edit the file yourself, and saqlume takes the change within seconds.
+Remove a line to go back to the default. When a line is wrong, a notification
+names it and says what the setting may be; the value from before stays in
+force, and the other lines work as usual.
 
 ## Agent requests
 

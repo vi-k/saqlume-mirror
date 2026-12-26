@@ -1462,6 +1462,8 @@ final class TrackerWorkflowState {
     this.base,
     this.outdated,
     this.path,
+    this.setupAlone = false,
+    this.keepsSetup = false,
   });
 
   factory TrackerWorkflowState.fromJson(Map<String, Object?> json) =>
@@ -1476,7 +1478,18 @@ final class TrackerWorkflowState {
         base: json['base'] as String?,
         outdated: json['outdated'] as String?,
         path: json['path'] as String?,
+        setupAlone: json['setup'] == true,
+        keepsSetup: json['keeps_setup'] == true,
       );
+
+  /// The project's file says its short name and repositories alone, nothing
+  /// of how its work goes (task 533): [origin], [base] and [outdated] are of
+  /// what applies without it.
+  final bool setupAlone;
+
+  /// The project's file has a short name or repositories, which stay as its
+  /// order of work goes or is written over.
+  final bool keepsSetup;
 
   final String origin;
   final List<TrackerWorkflowFile> files;
@@ -1523,6 +1536,8 @@ final class TrackerWorkflowRef {
     this.releasesOn = false,
     this.types,
     this.defaultType = TrackerTypeKey.feature,
+    this.shortName,
+    this.sessionFields,
   });
 
   factory TrackerWorkflowRef.fromJson(Map<String, Object?> json) {
@@ -1551,11 +1566,25 @@ final class TrackerWorkflowRef {
       defaultType: types == null
           ? TrackerTypeKey.feature
           : TrackerTypeKey.fromWire(json['default_type']),
+      shortName: json['short_name'] as String?,
+      sessionFields: switch (json['session_fields']) {
+        final List<Object?> keys => List.unmodifiable(keys.whereType<String>()),
+        _ => null,
+      },
     );
   }
 
   final String origin;
   final List<TrackerWorkflowProblem> problems;
+
+  /// The short name the project goes by in place of its folder's, its
+  /// sessions' names beginning with it (tasks 496 and 533); null for none.
+  final String? shortName;
+
+  /// The keys of the fields a task's session is named by before its number;
+  /// null from a helper of before task 533, which takes no short name of the
+  /// window either.
+  final List<String>? sessionFields;
 
   /// The stages of the cycle of a task and of an epic, in order. A task's
   /// is the cycle of the workflow's `# Задача`, the [TrackerStageMark.except]

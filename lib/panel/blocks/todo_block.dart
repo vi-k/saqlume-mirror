@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -19,10 +18,9 @@ import '../../todo/todo_rows.dart';
 import '../../todo/todo_text.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_filter.dart';
-import '../../tracker/tracker_import.dart';
 import '../../tracker/tracker_model.dart';
-import '../../tracker/tracker_offers.dart' show trackerRefusalReason;
 import '../../tracker/tracker_rows.dart';
+import '../../tracker/tracker_start.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart';
 import '../block_fold.dart';
@@ -236,58 +234,25 @@ class _TodoBlockState extends State<TodoBlock> {
     },
   );
 
-  /// Makes [project]'s tracker, and with [todo], the text of its task file,
-  /// copies the file's open tasks into it ([trackerImportFromTodo]). The
-  /// file is not changed. Once the folder is made the block shows the
-  /// tracker; a refusal stays over it as a line.
-  Future<void> _startTracker(String project, {String? todo}) async {
+  /// Makes [project]'s tracker by [start] ([startTracker]). Once the folder
+  /// is made the block shows the tracker; a refusal stays over it as a line.
+  Future<void> _startTracker(
+    String project,
+    Future<String?> Function(TrackerBook tracker, AppLocalizations words) start,
+  ) async {
     final tracker = widget.tracker;
     if (tracker == null || _starting) return;
     final words = AppLocalizations.of(context)!;
-    String why(Object error) => trackerRefusalReason(words, error);
     _starting = true;
     setState(() => _refusal = null);
-    String? refused;
+    final String? refused;
     try {
-      await tracker.change(project, const TrackerCreate());
-      if (todo != null) {
-        final import = trackerImportFromTodo(todo);
-        if (import.epics.isNotEmpty || import.tasks.isNotEmpty) {
-          try {
-            // A part of the press that made the tracker.
-            await tracker.change(project, import, pressed: false);
-          } on Object catch (error) {
-            refused = words.todoTrackerImportFailed(why(error));
-          }
-        }
-      }
-    } on Object catch (error) {
-      refused = words.todoTrackerStartFailed(why(error));
+      refused = await start(tracker, words);
     } finally {
       _starting = false;
     }
-    if (refused != null && mounted) {
-      setState(() => _refusal = (project: project, text: refused!));
-    }
-  }
-
-  /// [_startTracker] with the tasks of the file at [path], read from the
-  /// disk, or with none when there is no file.
-  Future<void> _startTrackerFrom(String project, String? path) async {
-    if (path == null) return _startTracker(project);
-    final words = AppLocalizations.of(context)!;
-    try {
-      final todo = await File(path).readAsString();
-      if (mounted) await _startTracker(project, todo: todo);
-    } on FileSystemException {
-      // A file that is not UTF-8 too: dart:io says a decode failure so.
-      if (!mounted) return;
-      setState(
-        () => _refusal = (
-          project: project,
-          text: words.todoTrackerStartFailed(words.todoTrackerFileUnread),
-        ),
-      );
+    if (refused case final text? when mounted) {
+      setState(() => _refusal = (project: project, text: text));
     }
   }
 
@@ -324,7 +289,13 @@ class _TodoBlockState extends State<TodoBlock> {
     style: panelMenuItemStyle(Theme.of(context)),
     overflowAxis: inCardOverflow,
     onPressed: tracker.connected
-        ? () => unawaited(_startTracker(project, todo: todo))
+        ? () => unawaited(
+            _startTracker(
+              project,
+              (tracker, words) =>
+                  startTracker(tracker, project, words, todo: todo),
+            ),
+          )
         : null,
     child: Text(todo == null ? words.todoTrackerStart : words.todoTrackerMove),
   );
@@ -614,7 +585,17 @@ class _TodoBlockState extends State<TodoBlock> {
           const Key('todo-move-to-tracker'),
           null,
           tracker.connected
-              ? () => unawaited(_startTracker(project, todo: document!.text))
+              ? () => unawaited(
+                  _startTracker(
+                    project,
+                    (tracker, words) => startTracker(
+                      tracker,
+                      project,
+                      words,
+                      todo: document!.text,
+                    ),
+                  ),
+                )
               : null,
           words.todoTrackerMove,
         ),
@@ -719,7 +700,11 @@ class _TodoBlockState extends State<TodoBlock> {
         },
         onStartTracker: switch (widget.tracker) {
           final tracker? when tracker.canKeep(project) => (path) => unawaited(
-            _startTrackerFrom(project, path),
+            _startTracker(
+              project,
+              (tracker, words) =>
+                  startTrackerFrom(tracker, project, words, path),
+            ),
           ),
           _ => null,
         },

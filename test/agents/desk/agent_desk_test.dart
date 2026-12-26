@@ -267,6 +267,30 @@ void main() {
       expect(window.said, hasLength(2), reason: 'no words, nothing asked');
     });
 
+    test('words about a place a session holds are said once the window '
+        'typed them (task 552)', () async {
+      final window = _Routine();
+      deskWith(routine: window);
+      final say = {
+        'holder': 'claude abc',
+        'text': 'Saqlume: a place',
+        'process': {'pid': 42, 'start_time': 1000},
+      };
+      expect(await helper.callTheWindow('session_say', say), {});
+      final order = window.told.single;
+      expect(order.holder, 'claude abc');
+      expect(order.text, 'Saqlume: a place');
+      expect(order.process, (pid: 42, startTime: 1000));
+      window.saying = false;
+      expect(await helper.callTheWindow('session_say', say), {
+        'error': 'request_failed',
+      });
+      expect(await helper.callTheWindow('session_say', {...say, 'text': ''}), {
+        'error': 'request_failed',
+      });
+      expect(window.told, hasLength(2), reason: 'no words, nothing asked');
+    });
+
     test('with no window up both are no_window', () async {
       deskWith();
       expect(await helper.callTheWindow('routine_launch', launch), {
@@ -1007,6 +1031,7 @@ final class _Routine implements RoutineCalls {
   final ends = <RoutineEndOrder>[];
   String? refusal;
   final said = <RoutineSayOrder>[];
+  final told = <SessionSayOrder>[];
   var ending = true;
   var saying = true;
 
@@ -1025,6 +1050,12 @@ final class _Routine implements RoutineCalls {
   @override
   Future<bool> say(RoutineSayOrder order) async {
     said.add(order);
+    return saying;
+  }
+
+  @override
+  Future<bool> tell(SessionSayOrder order) async {
+    told.add(order);
     return saying;
   }
 

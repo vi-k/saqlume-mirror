@@ -272,6 +272,23 @@ void main() {
       expect(inputs['s1']!.removed, 0);
     });
 
+    test('an answer to its question still on its way as the owner leaves '
+        'does not keep it', () async {
+      centre = 'job-s1';
+      inputs['s1']!.answerHeld = true;
+      ender.follow();
+      centre = null;
+      ender.follow();
+      await pumpEventQueue();
+      expect(cancelled, isEmpty);
+      expect(inputs['s1']!.removed, 0, reason: 'the answer has not gone yet');
+
+      inputs['s1']!.answerHeld = false;
+      ender.follow();
+      await pumpEventQueue();
+      expect(inputs['s1']!.removed, 1);
+    });
+
     test(
       'keeps one the owner wrote to, before the helper hears of it',
       () async {

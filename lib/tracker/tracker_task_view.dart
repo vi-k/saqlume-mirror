@@ -22,7 +22,6 @@ import '../console/console_palette.dart';
 import '../console/conversation_view.dart' show historyStepWords;
 import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
-import '../console/held_header.dart' show HeldHeader;
 import '../console/held_plates.dart';
 import '../console/prompt_rule.dart';
 import '../console/session_words.dart'
@@ -237,11 +236,9 @@ String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
 
 /// What the top of a session's Conversation draws of the task, epic or
 /// release a tracker tab shows, one the session holds (`HeldTask` of the
-/// summary, `HeldHeader`): its [kind]; a task's [type], and whether a press
-/// [turns] it — a task the tab could change, not an epic, a release, a
-/// duplicate or a task whose header is broken; its [number] and [title],
-/// a release's its name ([trackerReleaseName]); its tab's words
-/// ([trackerTabLabel]); its state in its pill's words in small letters, for
+/// plates, `HeldTaskPlate`): its [kind]; a task's [type]; its [number], the
+/// address it is written by, [ref] ([TrackerRef.written]), and its [title],
+/// a release's its name ([trackerReleaseName]); its state in its pill's words in small letters, for
 /// speech, «принята» on review once the owner accepted its last stage,
 /// «ждёт тебя» for an epic at a gate ([trackerEpicPillText]); its [pill],
 /// the panel row's without its stage, drawn for a plate
@@ -251,7 +248,7 @@ String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
 /// ([trackerEpicWaits]) — and whether its state is [plainWork], at work
 /// and no more; the [block] of the panel whose colour it wears
 /// ([trackerItemBlock]); an epic's [progress] ([TrackerList.epicCount]),
-/// none with no task counted; the epic a task is [within]; and its
+/// none with no task counted; and its
 /// [stages], none with no cycle. The «!» of a task that waits gave way to
 /// the pill's colours: «„!“ убрать, цвета состояния сделать такими же как
 /// в панели, включая фон» (the owner, 2026-12-04, task 82). A task of a
@@ -269,10 +266,9 @@ typedef TrackerHeld = ({
   TrackerWorkflowRef? workflow,
   bool routine,
   RoutineKind routineKind,
-  bool turns,
   int number,
+  String ref,
   String title,
-  String label,
   String state,
   Widget Function(Color tint) pill,
   Widget Function(Color tint) lineState,
@@ -280,7 +276,6 @@ typedef TrackerHeld = ({
   bool plainWork,
   CompactBlockKind? block,
   ({int done, int total})? progress,
-  ({String project, int number})? within,
   HeldStages? stages,
 });
 
@@ -344,11 +339,9 @@ TrackerHeld trackerItemHeld(
     workflow: list?.workflow,
     routine: task && item.isRoutine,
     routineKind: item.routineKind,
-    // A periodic task has no kind (task 324): its sign takes no press.
-    turns: task && !item.isRoutine && !item.duplicate && !item.headerBroken,
     number: item.number,
+    ref: item.ref.written,
     title: item.isRelease ? trackerReleaseName(words, item) : item.title,
-    label: trackerTabLabel(words, book, path),
     state: state.toLowerCase(),
     pill: (tint) => TrackerHeldPill(
       item: item,
@@ -373,10 +366,6 @@ TrackerHeld trackerItemHeld(
               trackerEpicState(item) == TrackerEpicState.working,
     block: trackerItemBlock(book, path),
     progress: progress == null || progress.total == 0 ? null : progress,
-    within: switch (item.epic) {
-      final epic? when task => (project: project, number: epic),
-      _ => null,
-    },
     stages: switch (row == null ? list?.workflow?.cycleOf(item) : row.cycle) {
       final cycle? when cycle.isNotEmpty => (
         cycle: cycle,
@@ -436,7 +425,7 @@ class TrackerHeldStages extends StatefulWidget {
   final TrackerItem item;
 
   /// The stages drawn, with why each skipped one was, by its key: the
-  /// pills, the cells or the stage now (`HeldHeader`).
+  /// pills, the cells or the stage now (`HeldTaskPlate`).
   final Widget Function(Map<String, String> reasons) builder;
 
   @override
@@ -3683,9 +3672,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     return Container(
       color: panelGround(brightness),
       padding: EdgeInsets.fromLTRB(
-        HeldHeader.inset.left,
-        HeldHeader.inset.top,
-        HeldHeader.inset.right,
+        HeldMeasures.inset.left,
+        HeldMeasures.inset.top,
+        HeldMeasures.inset.right,
         0,
       ),
       child: Container(
@@ -4056,7 +4045,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// The task's heading, which stays where it is over the feed, as the
   /// top of the Conversation stands over its page, and drawn as it draws
-  /// what a session holds (`HeldHeader`): in the window's face, off the
+  /// what a session holds (`TrackerBoard`): in the window's face, off the
   /// console's grid, in the colour of the item's block. A task on a plate
   /// ([_taskPlate]), in its epic's section under the epic's band when it is
   /// in one; an epic or a release a section with its band
@@ -4116,8 +4105,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           color: panelGround(theme.brightness),
           // An epic's tabs stand on the rule.
           padding: item.isEpic
-              ? HeldHeader.inset.copyWith(bottom: 0)
-              : HeldHeader.inset,
+              ? HeldMeasures.inset.copyWith(bottom: 0)
+              : HeldMeasures.inset,
           child: item.isEpic
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4640,7 +4629,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     return (
       runs: Container(
         color: ground,
-        padding: HeldHeader.inset.copyWith(
+        padding: HeldMeasures.inset.copyWith(
           top: 4,
           bottom: tasks == null ? 6 : 0,
         ),
@@ -4650,7 +4639,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           ? null
           : Container(
               color: ground,
-              padding: HeldHeader.inset.copyWith(top: 6, bottom: 6),
+              padding: HeldMeasures.inset.copyWith(top: 6, bottom: 6),
               child: tasks,
             ),
     );
@@ -4717,7 +4706,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               done: task.done,
               title: '$said · ${task.title}',
               open: task.open,
-              epic: task.epic,
             );
     }
 
@@ -4760,8 +4748,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               _quarterOf(TrackerGrid.of(ConsoleFont.of(context)), tab),
             ),
             Wrap(
-              spacing: HeldHeader.gap,
-              runSpacing: HeldHeader.gap,
+              spacing: HeldMeasures.gap,
+              runSpacing: HeldMeasures.gap,
               children: [
                 for (final each in closed)
                   HeldClosedChip(
@@ -4892,7 +4880,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// The first line of a task's plate: its kind's sign, its number bold in
   /// its block's words, its title, which the owner edits in place, 15 and
   /// semi-bold; the pills of its open offers and its state at the right,
-  /// on no more than [HeldHeader.stateShare] of the line, or in a line of
+  /// on no more than [HeldMeasures.stateShare] of the line, or in a line of
   /// their own over the title on a [narrow] plate. A task that [waits] has
   /// its pill say so with no numbers: the row under it names them.
   Widget _titleRow(
@@ -4978,7 +4966,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             padding: const EdgeInsets.only(top: 2),
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                maxWidth: constraints.maxWidth * HeldHeader.stateShare,
+                maxWidth: constraints.maxWidth * HeldMeasures.stateShare,
               ),
               child: pills,
             ),
@@ -5104,8 +5092,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         const SizedBox(width: 6),
         Expanded(
           child: Wrap(
-            spacing: HeldHeader.gap,
-            runSpacing: HeldHeader.gap,
+            spacing: HeldMeasures.gap,
+            runSpacing: HeldMeasures.gap,
             children: [
               for (final number in item.waits)
                 _itemPlate(
@@ -5193,7 +5181,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     done: item.status == TrackerStatus.done,
     title: item.title,
     open: () => widget.onOpenTask?.call(item.number),
-    epic: null,
   );
 
   /// Task [number] of the project as the Conversation holds it
@@ -5213,8 +5200,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       routine: held.routine,
       routineKind: held.routineKind,
       number: held.number,
+      ref: held.ref,
       title: said == null ? held.title : '$said · ${held.title}',
-      label: held.label,
       state: held.state,
       pill: held.pill,
       lineState: held.lineState,
@@ -5222,11 +5209,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       plainWork: held.plainWork,
       block: held.block,
       open: () => widget.onOpenTask?.call(number),
-      turnType: null,
       stages: held.stages,
       progress: held.progress,
-      epic: null,
-      within: null,
     );
   }
 
@@ -5995,7 +5979,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   ) {
     final theme = Theme.of(context);
     final colours = heldSectionColours(theme, paint);
-    final style = trackerPlateType(theme, HeldHeader.bandTitleSize);
+    final style = trackerPlateType(theme, HeldMeasures.bandTitleSize);
     final progress = widget.book.list(widget.project)?.epicCount(epic.number);
     return Row(
       children: [
@@ -6132,7 +6116,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             const SizedBox(width: 8),
             ConstrainedBox(
               constraints: BoxConstraints(
-                maxWidth: constraints.maxWidth * HeldHeader.stateShare,
+                maxWidth: constraints.maxWidth * HeldMeasures.stateShare,
               ),
               child: _pills(theme, words, task, tint: colours.colour),
             ),

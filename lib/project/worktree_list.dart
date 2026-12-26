@@ -293,6 +293,26 @@ RepoPage? repoPageOf(String project) {
 final _originSection = RegExp(r'^\[remote\s+"origin"\]$');
 final _urlLine = RegExp(r'^url\s*=\s*(.+)$');
 
+/// [repoPageOf] of the projects a view draws, read again when a project's
+/// `.git/config` changes — its time and size, one `stat` a call — so one
+/// published after the window opened has its page on the next build, not
+/// after a restart (the review of task 41).
+final class RepoPages {
+  final _read = <String, ((DateTime, int), RepoPage?)>{};
+
+  /// The page of the repository in [project], by its whole path.
+  RepoPage? of(String project) {
+    final stat = FileStat.statSync('$project/.git/config');
+    final seen = (stat.modified, stat.size);
+    if (_read[project] case (final at, final page) when at == seen) return page;
+    final page = stat.type == FileSystemEntityType.notFound
+        ? null
+        : repoPageOf(project);
+    _read[project] = (seen, page);
+    return page;
+  }
+}
+
 /// Who keeps a repository's pages on the web.
 enum RepoHost { gitHub, gitLab }
 

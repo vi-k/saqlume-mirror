@@ -52,6 +52,19 @@ void main() {
     expect(Snapshot.fromJson(snapshotJson()).taskChanges, isEmpty);
   });
 
+  // Task 530: a word for a session moves no revision.
+  test('the mark of the words for sessions is read beside the revision', () {
+    final snapshot = Snapshot.fromJson(
+      snapshotJson()
+        ..['trackers'] = [
+          {'project': '/a', 'revision': 4, 'words': 1798},
+          {'project': '/b', 'revision': 2},
+        ],
+    );
+    expect(snapshot.sessionWords, {'/a': 1798});
+    expect(Snapshot.fromJson(snapshotJson()).sessionWords, isEmpty);
+  });
+
   // Task 426: the routines of a number the helper moved apart, by project.
   test('the routines moved apart are read as a key per number', () {
     final snapshot = Snapshot.fromJson(

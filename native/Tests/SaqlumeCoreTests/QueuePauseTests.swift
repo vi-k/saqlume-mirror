@@ -65,7 +65,78 @@ final class QueuePauseTests: XCTestCase {
             book.yields(now: now.addingTimeInterval(LoadBook.yieldPatience + 2), freePlaces: []).map(\.stop), [.kill])
     }
 
+    /// A run for while the owner is away, its first heavy step inside a place
+    /// of a project's queue: it is begun with the owner here, and past another
+    /// that stands, or everybody in that queue would wait till he leaves.
+    func testARunInAQueueIsBegunWithTheOwnerHere() {
+        for inQueue in [false, true] {
+            var book = LoadBook(places: 1)
+            book.cycled(now: .distantPast)
+            let run = RunKey(project: "/p", run: "night-1"), other = RunKey(project: "/p", run: "mail-1")
+            book.setRun(run, LoadRunWord(ownerHere: true, idle: true))
+            book.setRun(other, LoadRunWord(reasons: [.ownerBack], ownerHere: true, idle: true, begun: true))
+            let routine = LoadRoutine(
+                project: "/p", key: RoutineKey("night")!, title: "Night", run: "night-1", away: true)
+            _ = book.arrive(
+                LoadAsk(label: "step", loadClass: .idle, routine: routine, pauses: true, isInQueue: inQueue),
+                connection: one, now: now, token: { "step" })
+            XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), inQueue ? ["step"] : [])
+        }
+    }
+
     // MARK: - Real commands
+
+    /// An idle run that stands keeps the next idle one from a place, but not
+    /// one inside a project's queue: the helper sees for itself that it is.
+    func testAnIdleRunInAQueueGoesWhileAnotherStands() async throws {
+        stand = try QueueRunStand()
+        for name in ["landing", "night"] { try stand.add(name) }
+        let helper = try await stand.startHelper(live: true)
+        let desk = try XCTUnwrap(helper.running.daemon.loadDeskWiring.desk)
+        let night = try stand.run(
+            "exec \"$RUN\" --class idle --label night -- sh -c 'while [ ! -e \"$T/go\" ]; do sleep 0.02; done'",
+            in: "night")
+        try await stand.waits { await desk.state().holders.first?.heldSince != nil }
+        let held = await desk.state().holders.first
+        let token = try XCTUnwrap(held?.token)
+        let pressed = await desk.pause(token, true)
+        XCTAssertEqual(pressed, .done)
+        await desk.poll()
+        await helper.running.daemon.settleFreeze()
+
+        let landing = try stand.run("exec \"$RUN\" --class idle --label step -- sh -c 'echo step >> \"$T/log\"'")
+        XCTAssertEqual(landing.finish(), 0, landing.said)
+        XCTAssertEqual(stand.text("log"), "step\n")
+        let still = await desk.state()
+        XCTAssertEqual(still.standing.map(\.token), [token], "the other one went on")
+
+        _ = await desk.pause(token, false)
+        await desk.poll()
+        await helper.running.daemon.settleFreeze()
+        FileManager.default.createFile(atPath: stand.file("go").path, contents: nil)
+        XCTAssertEqual(night.finish(), 0, night.said)
+    }
+
+    /// The wrapper itself is busy, not only the processes above it: a routine
+    /// whose whole command it is has the wrapper for its command, and pausing
+    /// that would freeze the queue's place with it.
+    func testTheWrapperItselfIsBusyWhileItHoldsAndWaits() async throws {
+        stand = try QueueRunStand()
+        try stand.add("landing")
+        let helper = try await stand.startHelper(live: true)
+        let hall = try XCTUnwrap(helper.running.daemon.loadDeskWiring.hall)
+        func busy() async -> Set<Int32> { Set(await hall.busy.map(\.pid)) }
+        let holder = try stand.run("while [ ! -e \"$T/go\" ]; do sleep 0.02; done")
+        try await stand.waits { self.stand.files("landing").record(1)?.command != nil }
+        let waiter = try stand.run("true")
+        try await stand.waits { await self.stand.state(helper)?.waiting.count == 1 }
+        let pids: Set = [holder.process.processIdentifier, waiter.process.processIdentifier]
+        try await stand.waits { await busy().isSuperset(of: pids) }
+
+        FileManager.default.createFile(atPath: stand.file("go").path, contents: nil)
+        for run in [holder, waiter] { XCTAssertEqual(run.finish(), 0, run.said) }
+        try await stand.waits { await busy().isDisjoint(with: pids) }
+    }
 
     /// An idle run holds the project's queue inside: pressed to stand, and
     /// with a run that cannot wait at the door, it goes on till it is out of

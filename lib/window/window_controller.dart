@@ -107,6 +107,20 @@ final class WindowController extends ChangeNotifier {
   void setHeldViewOf(String key, HeldView view) =>
       _change(_layout.withHeldViewOf(key, view));
 
+  /// What the session of the row [key] closed folded, or open again: see
+  /// [WindowLayout.isHeldDoneFolded].
+  void setHeldDoneFolded(String key, {required bool folded}) =>
+      _change(_layout.withHeldDoneFolded(key, folded: folded));
+
+  /// [group] of the epic of [path] at the top of that Conversation opened
+  /// or folded (task 567).
+  void setHeldEpicShown(
+    String key,
+    TrackerEpicGroup group,
+    String path, {
+    required bool shown,
+  }) => _change(_layout.withHeldEpicShown(key, group, path, shown: shown));
+
   /// The offers under the prompt of the Conversation of the row [key]
   /// opened, folded or turned to another tab (task 219).
   void setOffersOf(String key, OffersPlace place) =>
@@ -416,6 +430,16 @@ final class WindowController extends ChangeNotifier {
     Set<String> unsure = const {},
   }) {
     final next = _layout.withTasksHeld(heldNow, unsure: unsure);
+    if (!identical(next, _layout)) _change(next);
+  }
+
+  /// The projects where the session of each row closed items, by its key
+  /// ([WindowLayout.withLeftProjects]).
+  void keepLeftProjects(Map<String, Set<String>> closed) {
+    var next = _layout;
+    for (final MapEntry(:key, :value) in closed.entries) {
+      next = next.withLeftProjects(key, value);
+    }
     if (!identical(next, _layout)) _change(next);
   }
 

@@ -34,6 +34,10 @@ protocol LoadPlaceFiles: Sendable {
 
     /// The files of `places` there are, by vnode (`LoadFileID`).
     func fileIDs(_ places: [Int]) -> Set<LoadFileID>
+
+    /// The numbers past `places` that have a file: of when there were more
+    /// places, or of a file queue told to have more. A run may go in one.
+    func beyond(_ places: Int) -> [Int]
 }
 
 /// The place files in a folder: `/tmp/check-slots-<uid>/1…N` by default, the
@@ -127,6 +131,8 @@ extension LoadPlaceFiles {
     /// The files of `places` there are, by vnode; none from a double that
     /// keeps no files.
     func fileIDs(_ places: [Int]) -> Set<LoadFileID> { [] }
+
+    func beyond(_ places: Int) -> [Int] { [] }
 }
 
 extension DirectoryLoadPlaceFiles {
@@ -141,6 +147,11 @@ extension DirectoryLoadPlaceFiles {
             }
         }
         return found
+    }
+
+    func beyond(_ places: Int) -> [Int] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
+        return names.compactMap { name in Int(name).flatMap { String($0) == name && $0 > places ? $0 : nil } }.sorted()
     }
 }
 

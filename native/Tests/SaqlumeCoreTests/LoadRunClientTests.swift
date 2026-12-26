@@ -372,6 +372,7 @@ final class LoadRunClientTests: XCTestCase {
         let held = try Self.holding(take)
         XCTAssertEqual(held.place, 1)
         XCTAssertEqual(held.token, Self.token)
+        XCTAssertEqual(held.share, LoadShare(cpus: 7, memoryMB: 16_384))
         let since = try XCTUnwrap(held.heldSince, "the wrapper does not say when it took the place")
         XCTAssertGreaterThanOrEqual(since.timeIntervalSince(before), -0.01)
         XCTAssertLessThanOrEqual(since.timeIntervalSince(locked), 0.01, "the time it came back, not the lock's")
@@ -738,6 +739,7 @@ final class LoadRunClientTests: XCTestCase {
         guard case let .object(parked)? = back.payload["parked"] else { return XCTFail("\(back.payload)") }
         XCTAssertEqual(parked["token"], .string(Self.token))
         XCTAssertEqual(parked["by"], .string("owner"))
+        XCTAssertEqual(parked["share"], Self.share)
         XCTAssertNoThrow(try HelperRouteRequest.decode(kind: .takeLoadPlace, payload: back.payload))
         XCTAssertFalse(moves())
         helper.send(event: Self.granted(place: 1), to: back.connection)
@@ -768,6 +770,29 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertTrue(moves(within: 10), "\(run.lines)")
         XCTAssertTrue(isLocked(place: 2))
         close(first)
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
+    }
+
+    /// The number of places went from three to two while the run stood, and
+    /// the helper went: file 1 is free, and with runs in files 2 and 3 no
+    /// place is (task 558).
+    func testAStandingRunLeftAloneCountsTheRunsPastTheLastPlace() throws {
+        takesAndCounts()
+        let run = start(counting, patience: 60, placesNow: { 2 })
+        kill(try commandPID(), SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        XCTAssertTrue(isLetGo(place: 1), "the pause left the place locked: \(run.lines)")
+        let second = try takePlace(2), third = try takePlace(3)
+        helper.shutdown()
+        XCTAssertTrue(helper.wait { run.lines.contains { $0.contains("taking a place without it") } }, "\(run.lines)")
+        XCTAssertFalse(moves(), "it went on, the third of two")
+
+        close(third)
+        XCTAssertTrue(moves(within: 10), "\(run.lines)")
+        XCTAssertTrue(isLocked(place: 1))
+        close(second)
         endCounting()
         XCTAssertEqual(run.finish(), 0)
     }
@@ -999,6 +1024,22 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertTrue(helper.requests("load_place_locked").isEmpty, "a nested run locks no file")
     }
 
+    /// The number of places changed since the outer run began: the desk
+    /// answers the share of a run begun now, and the inner one keeps to the
+    /// one it is inside (task 558).
+    func testARunInsideARunHasTheShareOfTheOuterOne() throws {
+        helper.reply { _ in .payload(["outcome": .string("nested"), "share": Self.share]) }
+
+        let run = start(["--", "sh", "-c", dumpEnvironment], environment: [
+            "SAQLUME_RUN_PLACE": "outer-token", "SAQLUME_RUN_CPUS": "3", "SAQLUME_RUN_MEMORY_MB": "4000",
+        ])
+
+        XCTAssertEqual(run.finish(), 0)
+        let seen = try environment()
+        XCTAssertEqual(seen["SAQLUME_RUN_CPUS"], "3")
+        XCTAssertEqual(seen["SAQLUME_RUN_MEMORY_MB"], "4000")
+    }
+
     /// A Codex session under the shared server is told by its thread: the
     /// wrapper names it from `CODEX_THREAD_ID`, and only a thread the helper
     /// can read, so a spelling of it never keeps a run from the queue.
@@ -1206,6 +1247,34 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertEqual(wrapper.terminationStatus, 7)
     }
 
+    /// The file queue asks it (`scripts/check_queue.sh`), helper or none.
+    func testTheBuiltWrapperSaysHowManyRunsGoAtOnce() throws {
+        func asked() throws -> String {
+            let process = Process()
+            process.executableURL = builtWrapper
+            process.arguments = ["--places"]
+            process.environment = wrapperEnvironment
+            let output = Pipe()
+            process.standardOutput = output
+            try process.run()
+            let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0)
+            return text
+        }
+        XCTAssertEqual(try asked(), "2\n")
+        #if os(macOS)
+        let data = testApplicationSupport(in: root).appendingPathComponent("Saqlume")
+        #else
+        let data = testApplicationSupport(in: root).appendingPathComponent(HelperPlaces.linuxFolderName)
+        #endif
+        let file = data.appendingPathComponent(SettingsFile.name)
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("runs.at_once = 1\n".utf8).write(to: file)
+        XCTAssertEqual(try asked(), "1\n")
+    }
+
     /// A holder keeps the place through INT, TERM and HUP, as the perl
     /// holder does, and lets it go on USR1, `release_check_slot`'s word; and
     /// once its owner dies.
@@ -1355,7 +1424,8 @@ final class LoadRunClientTests: XCTestCase {
 
     private func start(
         _ arguments: [String], environment extra: [String: String] = [:], patience: Double = 2,
-        denied: Bool = false, wakeTree: (@Sendable (pid_t) -> Bool)? = nil, checkEvery: Double? = nil
+        denied: Bool = false, wakeTree: (@Sendable (pid_t) -> Bool)? = nil, checkEvery: Double? = nil,
+        placesNow: (@Sendable () -> Int)? = nil
     ) -> Running {
         let options: LoadRunOptions
         do {
@@ -1366,14 +1436,15 @@ final class LoadRunClientTests: XCTestCase {
         }
         return start(
             options, environment: extra, patience: patience, denied: denied, wakeTree: wakeTree,
-            checkEvery: checkEvery)
+            checkEvery: checkEvery, placesNow: placesNow)
     }
 
     /// The client on a thread of its own, every wait short.
     private func start(
         _ options: LoadRunOptions, environment extra: [String: String] = [:], patience: Double = 2,
         parentPID: @escaping @Sendable () -> pid_t = { getppid() }, denied: Bool = false,
-        wakeTree: (@Sendable (pid_t) -> Bool)? = nil, checkEvery: Double? = nil
+        wakeTree: (@Sendable (pid_t) -> Bool)? = nil, checkEvery: Double? = nil,
+        placesNow: (@Sendable () -> Int)? = nil
     ) -> Running {
         let running = Running()
         let socket = helper.socketPath
@@ -1392,6 +1463,7 @@ final class LoadRunClientTests: XCTestCase {
                 socketPath: socket, environment: finalEnvironment, cwd: FileManager.default.currentDirectoryPath,
                 say: { running.lines.append($0) })
             settings.placesDirectory = placesPath
+            settings.placesNow = placesNow
             settings.answerPatience = patience
             settings.retryEvery = 0.05
             settings.retryFor = 0.5

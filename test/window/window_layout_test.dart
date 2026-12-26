@@ -982,6 +982,8 @@ void main() {
         final read = ProjectPageLayout.fromJson({'view': ?view});
         expect(read.view, HeldView.compact, reason: '$view');
         expect(read.toJson(), isNot(contains('view')), reason: '$view');
+        // In a Conversation «compact» is the owner's own turn.
+        if (view == 'compact') continue;
         final panes = SessionPanes.fromJson({'held_view': ?view});
         expect(panes.toJson(), isNot(contains('held_view')), reason: '$view');
         expect(panes.isDefault, isTrue, reason: '$view');
@@ -2008,44 +2010,33 @@ void main() {
     });
 
     // How the tasks a session holds are drawn at the top of its
-    // Conversation, kept for each row as its History is (task 237); a new
-    // session starts with the compact view (task 539).
+    // Conversation, kept for each row as its History is (task 237); one the
+    // owner did not turn has none, and what it holds says it (task 539).
     group('each row keeps the view of the tasks it holds', () {
       const a = 'job:975e0f1b';
       const b = 'terminal:t0000abcd';
 
       test('a new row, and one of a layout written before the views, has '
-          'the compact view', () {
-        expect(WindowLayout.initial.heldViewOf(a), HeldView.compact);
+          'none', () {
+        expect(WindowLayout.initial.heldViewOf(a), isNull);
         final before = WindowLayout.decode(
           '{"session_panes": {"$a": {"history_full": true}}}',
         )!;
         expect(before.sessionPanes, {a: const SessionPanes(historyFull: true)});
-        expect(before.heldViewOf(a), HeldView.compact);
-        expect(before.heldViewOf(b), HeldView.compact);
+        expect(before.heldViewOf(a), isNull);
+        expect(before.heldViewOf(b), isNull);
       });
 
-      test('a view chosen survives a write and a read, the compact one is '
-          'not written', () {
-        final full = WindowLayout.initial.withHeldViewOf(a, HeldView.full);
-        final written = full.encode();
-        expect(written, contains('"held_view":"full"'));
-        final read = WindowLayout.decode(written)!;
-        expect(read.heldViewOf(a), HeldView.full);
-        expect(read.heldViewOf(b), HeldView.compact);
-        expect(read.sessionPanes, full.sessionPanes);
-
-        // Back at the compact view, the row is as one with none.
-        final back = read.withHeldViewOf(a, HeldView.compact);
-        expect(back.sessionPanes, isEmpty);
-        expect(back.heldViewOf(a), HeldView.compact);
-        // «compact», which the builds before wrote, reads as it.
-        final compact = WindowLayout.decode(
-          '{"session_panes": {"$a": {"held_view": "compact", '
-          '"history_full": true}}}',
-        )!;
-        expect(compact.heldViewOf(a), HeldView.compact);
-        expect(compact.encode(), isNot(contains('held_view')));
+      test('either view chosen survives a write and a read', () {
+        for (final view in HeldView.values) {
+          final chosen = WindowLayout.initial.withHeldViewOf(a, view);
+          final written = chosen.encode();
+          expect(written, contains('"held_view":"${view.name}"'));
+          final read = WindowLayout.decode(written)!;
+          expect(read.heldViewOf(a), view);
+          expect(read.heldViewOf(b), isNull);
+          expect(read.sessionPanes, chosen.sessionPanes);
+        }
       });
 
       test('the view and History of a row keep each other', () {
@@ -2053,7 +2044,7 @@ void main() {
           a,
           const HistoryDrawerPlace(full: true, filter: HistoryFilter.tasks),
         );
-        expect(layout.heldViewOf(a), HeldView.compact);
+        expect(layout.heldViewOf(a), isNull);
         final again = layout.withHeldViewOf(a, HeldView.full);
         expect(again.historyDrawerOf(a).full, isTrue);
         expect(again.historyDrawerOf(a).filter, HistoryFilter.tasks);
@@ -2073,7 +2064,7 @@ void main() {
           '"$b": {"held_view": 2, "history_full": true}}}',
         )!;
         expect(read.sessionPanes, {b: const SessionPanes(historyFull: true)});
-        expect(read.heldViewOf(a), HeldView.compact);
+        expect(read.heldViewOf(a), isNull);
         expect(
           SessionPanes.fromJson(const {'held_view': 'folded'}).heldView,
           isNull,
@@ -2086,8 +2077,128 @@ void main() {
             .withHeldViewOf(b, HeldView.full);
         final kept = layout.withSessionPanesKept((key) => key == b);
         expect(kept.sessionPanes.keys, [b]);
-        expect(kept.heldViewOf(a), HeldView.compact);
+        expect(kept.heldViewOf(a), isNull);
         expect(kept.heldViewOf(b), HeldView.full);
+      });
+    });
+
+    // The groups of an epic's tasks the owner opened at the top of a
+    // session's Conversation (task 567): folded until opened, each session
+    // and each epic by itself.
+    group('each row keeps the groups of its epics open', () {
+      const a = 'job:975e0f1b';
+      const b = 'terminal:t0000abcd';
+      final epic = trackerTabPath('/dev/app', const TrackerNumber(30));
+      final other = trackerTabPath('/dev/site', const TrackerNumber(30));
+
+      test('folded until opened, by the row, the group and the epic', () {
+        final layout = WindowLayout.initial.withHeldEpicShown(
+          a,
+          TrackerEpicGroup.pending,
+          epic,
+          shown: true,
+        );
+        for (final (key, group, path, shown) in [
+          (a, TrackerEpicGroup.pending, epic, true),
+          (a, TrackerEpicGroup.closed, epic, false),
+          (a, TrackerEpicGroup.pending, other, false),
+          (b, TrackerEpicGroup.pending, epic, false),
+        ]) {
+          expect(layout.isHeldEpicShown(key, group, path), shown);
+        }
+        final read = WindowLayout.decode(layout.encode())!;
+        expect(read.sessionPanes, layout.sessionPanes);
+        final back = read.withHeldEpicShown(
+          a,
+          TrackerEpicGroup.pending,
+          epic,
+          shown: false,
+        );
+        expect(back.sessionPanes, isEmpty);
+        expect(back.encode(), isNot(contains('epics_shown')));
+      });
+
+      test('they and the rest of the row keep each other', () {
+        final layout = WindowLayout.initial
+            .withHeldEpicShown(a, TrackerEpicGroup.closed, epic, shown: true)
+            .withHeldEpicShown(a, TrackerEpicGroup.pending, other, shown: true)
+            .withHeldViewOf(a, HeldView.full)
+            .withOffersOf(a, const OffersPlace(open: true))
+            .withHistoryDrawerOf(a, const HistoryDrawerPlace(full: true));
+        expect(layout.sessionPanes[a]!.epicsShown, {
+          TrackerEpicGroup.closed: {epic},
+          TrackerEpicGroup.pending: {other},
+        });
+        final again = layout.withHeldEpicShown(
+          a,
+          TrackerEpicGroup.closed,
+          epic,
+          shown: false,
+        );
+        expect(again.heldViewOf(a), HeldView.full);
+        expect(again.offersOf(a).open, isTrue);
+        expect(again.historyDrawerOf(a).full, isTrue);
+      });
+
+      // «в Беседе выполненные сразу раскрыты» (the owner, 2026-12-26).
+      test('what it closed is open until folded, and keeps with the rest', () {
+        expect(WindowLayout.initial.isHeldDoneFolded(a), isFalse);
+        final layout = WindowLayout.initial
+            .withHeldDoneFolded(a, folded: true)
+            .withHeldViewOf(a, HeldView.full)
+            .withHeldEpicShown(a, TrackerEpicGroup.closed, epic, shown: true)
+            .withOffersOf(a, const OffersPlace(open: true))
+            .withHistoryDrawerOf(a, const HistoryDrawerPlace(full: true));
+        final read = WindowLayout.decode(layout.encode())!;
+        expect(read.sessionPanes, layout.sessionPanes);
+        expect(read.isHeldDoneFolded(a), isTrue);
+        expect(read.isHeldDoneFolded(b), isFalse);
+        final open = WindowLayout.initial
+            .withHeldDoneFolded(a, folded: true)
+            .withHeldDoneFolded(a, folded: false);
+        expect(open.sessionPanes, isEmpty);
+        expect(open.encode(), isNot(contains('done_folded')));
+      });
+
+      // What a session closed stands on its board with no term, so its
+      // project is read after a restart with no session at work there.
+      test('the project of an item let go is kept, with the rest', () {
+        final held = WindowLayout.initial.withTasksHeld({
+          a: [epic, other],
+        });
+        expect(held.sessionPanes, isEmpty);
+        final let = held.withTasksHeld({
+          a: [epic],
+        });
+        expect(let.sessionPanes[a]!.leftProjects, {'/dev/site'});
+        final all = let
+            .withHeldViewOf(a, HeldView.full)
+            .withOffersOf(a, const OffersPlace(open: true))
+            .withHistoryDrawerOf(a, const HistoryDrawerPlace(full: true))
+            .withTasksHeld(const {});
+        final read = WindowLayout.decode(all.encode())!;
+        expect(read.sessionPanes[a]!.leftProjects, {'/dev/app', '/dev/site'});
+        expect(identical(all.withTasksHeld(const {}), all), isTrue);
+      });
+
+      test('what this build does not know opens nothing', () {
+        final panes = SessionPanes.fromJson({
+          'epics_shown': {
+            'pending': [epic, 7],
+            'closed': 'all',
+            'folded': [epic],
+          },
+        });
+        expect(panes.epicsShown, {
+          TrackerEpicGroup.pending: {epic},
+        });
+        expect(SessionPanes.fromJson({'epics_shown': 3}).epicsShown, isEmpty);
+        final odd = SessionPanes.fromJson({
+          'done_folded': 'yes',
+          'left_projects': ['/dev/app', 7],
+        });
+        expect(odd.doneFolded, isFalse);
+        expect(odd.leftProjects, {'/dev/app'});
       });
     });
 

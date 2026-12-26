@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/ipc/protocol_codec.dart';
@@ -14,6 +15,7 @@ import 'package:saqlume/core/model/load_desk.dart';
 import 'package:saqlume/core/model/rate_limits.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/snapshot.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
 
 import '../../support/snapshot_fixtures.dart';
 
@@ -47,7 +49,7 @@ void main() {
         .whereType<File>()
         .where((file) => file.path.endsWith('.jsonl'))
         .toList();
-    expect(files.length, 153);
+    expect(files.length, 156);
 
     // A route whose payload has several shapes (`tracker_change`) has a line
     // for each.
@@ -124,6 +126,15 @@ void main() {
       'seven_day',
       'model:Fable',
     ]);
+
+    // A wrong value in the settings file, told already (task 558).
+    final problems = snapshot.settingsProblems!;
+    expect(problems.announced, isTrue);
+    expect(
+      problems.body(lookupAppLocalizations(const Locale('ru'))),
+      'settings.conf, строка 4: runs.at_once — целое от 1 до 14, а стоит 40. '
+      'Действует прежнее: 3. Других ошибок: 1.',
+    );
 
     // The limits of two logins: the shared one heard only the week, and `c1`
     // both windows.
@@ -446,6 +457,7 @@ void main() {
         since: DateTime.utc(2026, 8, 19, 23, 40),
         heldSince: DateTime.utc(2026, 8, 19, 23, 48),
         cores: 6.9,
+        share: const LoadShare(cpus: 7, memoryMb: 9216),
       ),
       LoadHolder(
         token: 'fedcba9876543210fedcba9876543210',

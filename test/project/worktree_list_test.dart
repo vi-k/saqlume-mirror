@@ -415,4 +415,25 @@ void main() {
       url: 'https://github.com/vi-k/saqlume',
     ));
   });
+
+  // Task 41: a project published after the window opened.
+  test('a view has the page once the address is written, and reads no more '
+      'than changed', () {
+    final project = Directory.systemTemp.createTempSync('repo-pages').path;
+    addTearDown(() => Directory(project).deleteSync(recursive: true));
+    final pages = RepoPages();
+    expect(pages.of(project), isNull);
+    Directory('$project/.git').createSync();
+    final config = File('$project/.git/config')
+      ..writeAsStringSync('[core]\n\tbare = false\n');
+    expect(pages.of(project), isNull);
+    config.writeAsStringSync(
+      '[remote "origin"]\n\turl = git@gitlab.com:team/app.git\n',
+    );
+    final page = pages.of(project);
+    expect(page, (host: RepoHost.gitLab, url: 'https://gitlab.com/team/app'));
+    expect(identical(pages.of(project), page), isTrue);
+    config.deleteSync();
+    expect(pages.of(project), isNull);
+  });
 }

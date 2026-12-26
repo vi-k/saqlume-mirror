@@ -12,18 +12,18 @@ import '../panel/compact_block.dart'
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/cut_line.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
+import '../todo/todo_row_parts.dart' show todoMarkWidth;
 import '../tracker/tracker_model.dart' show TrackerStatus;
 import '../tracker/tracker_review_bar.dart' show trackerReviewRowLine;
 import '../tracker/tracker_row_parts.dart'
     show TrackerTypeSign, trackerGlyph, trackerQuiet;
 import '../tracker/tracker_stage_card.dart' show trackerStageWords;
 import '../tracker/tracker_stage_pills.dart';
-import 'held_header.dart';
 import 'held_view.dart';
 import 'session_words.dart';
 
 // The plates the tracker's items are drawn on, one code for the top of a
-// session's Conversation (`HeldHeader`) and the heading of a tracker tab
+// session's Conversation (`TrackerBoard`) and the heading of a tracker tab
 // (`TrackerTaskView`, task 261): «шапка вкладки и шапка Беседы рисуют
 // плашки одним кодом» (the design of task 261). A section in its block's
 // colour with a band over it, a task's plate in the full view or the
@@ -44,9 +44,9 @@ Widget heldReadStages(
 ) => KeyedSubtree(key: key, child: stages.read(build));
 
 /// The type of a plate's number and title: the panel's face at the mock's
-/// size ([HeldHeader.titleSize]).
+/// size ([HeldMeasures.titleSize]).
 TextStyle heldTitleStyle(ThemeData theme) =>
-    trackerPlateType(theme, HeldHeader.titleSize);
+    trackerPlateType(theme, HeldMeasures.titleSize);
 
 /// [child], which a press opens [open] by, the hand over it.
 Widget heldOpening(VoidCallback open, Widget child) =>
@@ -97,7 +97,7 @@ Widget heldNumbered(
     ],
     SelectionContainer.disabled(
       child: Text(
-        '#${task.number}',
+        task.ref,
         key: ValueKey('held-${task.number}-number'),
         maxLines: 1,
         softWrap: false,
@@ -111,7 +111,7 @@ Widget heldNumbered(
               TextSpan(text: task.title),
               textKey: ValueKey('held-${task.number}'),
               style: style.copyWith(color: text),
-              tip: '#${task.number} ${task.title}',
+              tip: '${task.ref} ${task.title}',
             )
           : Text(
               // A command in it whole where it wraps (the owner's task 257).
@@ -201,10 +201,55 @@ Color heldTitleColour(ThemeData theme, Color colour) =>
   );
 }
 
+/// The measures of the plates of the tracker's items in the centre, one for
+/// the top of a session's Conversation, the tab «In progress» and an item's
+/// tab.
+abstract final class HeldMeasures {
+  /// The room between plates, rows and sections, both ways: «зазор по
+  /// горизонтали и по вертикали один — 4 точки» (the owner, 2026-12-09).
+  static const gap = trackerStageGap;
+
+  /// The most of a plate's first line its state's pill takes: its title
+  /// has the rest.
+  static const stateShare = 0.4;
+
+  /// The room round the plates in the field, as the sixth mock the owner
+  /// took has it (task 237): four points at the sides and over it, two
+  /// between it and the session's lines.
+  static const inset = EdgeInsets.fromLTRB(4, 4, 4, 2);
+
+  /// The size of a plate's number and title, as the mock sets them.
+  static const titleSize = 13.0;
+
+  /// The size of an epic's number and title on its band, as the mock sets
+  /// them.
+  static const bandTitleSize = 13.5;
+
+  /// How high an epic's band stands, in every view, as the mock has it:
+  /// the button on it stays where it is as the views turn.
+  static const bandHeight = 26.0;
+
+  /// The room a plate leaves round what it holds, as the mock has it: in
+  /// the full view more under its stages than over its title; in the
+  /// compact one as much under as over.
+  static EdgeInsets platePadding(HeldView view) => view == HeldView.full
+      ? const EdgeInsets.fromLTRB(4, 3, 5, 5)
+      : const EdgeInsets.fromLTRB(4, 3, 5, 3);
+
+  /// The cell of a task's sign, and the room between it and the number, as
+  /// the mock has them.
+  static const signCell = Size(todoMarkWidth, 16);
+  static const signGap = 3.0;
+
+  /// How far under the top of a plate's first line its state's pill
+  /// stands, as the mock has it.
+  static const stateTop = 2.0;
+}
+
 /// An epic or a release as a project of the Agents block stands: its
 /// ground in its block's colour [paint], its [band] over it from edge to
 /// edge, rounded as a section is, [bandHeight] high, and [body] under the
-/// band, [HeldHeader.gap] apart and round. The Conversation's section of an
+/// band, [HeldMeasures.gap] apart and round. The Conversation's section of an
 /// epic it holds and the heading of a tracker tab draw it (task 261).
 class HeldSection extends StatelessWidget {
   const HeldSection({
@@ -214,7 +259,7 @@ class HeldSection extends StatelessWidget {
     this.body = const [],
     this.sectionKey,
     this.bandKey,
-    this.bandHeight = HeldHeader.bandHeight,
+    this.bandHeight = HeldMeasures.bandHeight,
     this.bandPadding = const EdgeInsets.symmetric(horizontal: 6),
     this.onBand,
     this.onPressed,
@@ -269,13 +314,13 @@ class HeldSection extends StatelessWidget {
           if (onBand case final open?) heldOpening(open, band) else band,
           if (body.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.all(HeldHeader.gap),
+              padding: const EdgeInsets.all(HeldMeasures.gap),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   for (final (index, row) in body.indexed) ...[
-                    if (index > 0) const SizedBox(height: HeldHeader.gap),
+                    if (index > 0) const SizedBox(height: HeldMeasures.gap),
                     row,
                   ],
                 ],
@@ -288,6 +333,169 @@ class HeldSection extends StatelessWidget {
       final open? => heldOpening(open, section),
       null => section,
     };
+  }
+}
+
+/// An epic or a release held or in progress, [keyed], as its section
+/// ([HeldSection]), on the board of the tab «In progress» and of the top of
+/// a session's Conversation (`TrackerBoard`).
+///
+/// On its band its number and title; in the compact view its stage now, on
+/// no more than [HeldMeasures.stateShare] of the room, the title giving way
+/// first; [beside]; its state's pill; an epic's progress. Under the band in
+/// the full view its stages and what its session does now ([step]), then
+/// [rows]. A press on the band, and on the stages and the step under it,
+/// opens it; one with no [rows] opens by all of it. Between its tasks
+/// nothing is pressed: a miss past a task does not open its epic (task 541).
+class HeldItemSection extends StatelessWidget {
+  const HeldItemSection(
+    this.keyed, {
+    super.key,
+    required this.paint,
+    required this.view,
+    this.beside = const [],
+    this.step,
+    this.rows = const [],
+    this.stagesShown = true,
+  });
+
+  final HeldKeyed keyed;
+  final SectionPaint paint;
+  final HeldView view;
+  final List<Widget> beside;
+  final String? step;
+  final List<Widget> rows;
+
+  /// Whether its stage now stands on the band in the compact view.
+  final bool stagesShown;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final task = keyed.task;
+    final n = task.number;
+    final colours = heldSectionColours(theme, paint);
+    final stages = task.stages;
+    final alone = rows.isEmpty;
+    return HeldSection(
+      sectionKey: ValueKey('held-$n-section'),
+      bandKey: ValueKey('held-$n-band'),
+      paint: paint,
+      onBand: alone ? null : task.open,
+      onPressed: alone ? task.open : null,
+      band: Row(
+        children: [
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) => Row(
+                children: [
+                  Flexible(
+                    child: heldNumbered(
+                      task,
+                      style: trackerPlateType(
+                        theme,
+                        HeldMeasures.bandTitleSize,
+                      ),
+                      words: colours.words,
+                      text: colours.words,
+                      wraps: false,
+                      tipped: true,
+                      sign: switch (task.kind) {
+                        HeldKind.epic => AgentSign.peak,
+                        HeldKind.release => AgentSign.tag,
+                        HeldKind.task => null,
+                      },
+                    ),
+                  ),
+                  if (view != HeldView.full &&
+                      stagesShown &&
+                      stages != null) ...[
+                    const SizedBox(width: 6),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth:
+                            constraints.maxWidth * HeldMeasures.stateShare,
+                      ),
+                      child: SelectionContainer.disabled(
+                        child: heldReadStages(
+                          stages,
+                          keyed.stages,
+                          (_) => TrackerStageNow(
+                            key: ValueKey('held-$n-now'),
+                            cycle: stages.cycle,
+                            item: stages.item,
+                            paint: paint,
+                            plate: colours.band,
+                            calling: task.calling,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          for (final each in beside) ...[
+            const SizedBox(width: 8),
+            SelectionContainer.disabled(child: each),
+          ],
+          const SizedBox(width: 8),
+          SelectionContainer.disabled(
+            child: Semantics(
+              key: ValueKey('held-$n-state'),
+              label: task.state,
+              excludeSemantics: true,
+              child: task.pill(colours.colour),
+            ),
+          ),
+          if (task.progress case final progress? when progress.total > 0) ...[
+            const SizedBox(width: 8),
+            ...heldProgress(
+              theme,
+              n,
+              progress,
+              ground: colours.ground,
+              words: colours.words,
+            ),
+          ],
+        ],
+      ),
+      body: [
+        if (view == HeldView.full) ...[
+          if (stages != null)
+            // The heading's second line, pressed as the first (task 541).
+            heldOpening(
+              task.open,
+              SelectionContainer.disabled(
+                child: heldReadStages(
+                  stages,
+                  keyed.stages,
+                  (reasons) => TrackerStagePills(
+                    key: ValueKey('held-$n-stages'),
+                    cycle: stages.cycle,
+                    item: stages.item,
+                    paint: paint,
+                    plate: colours.ground,
+                    keyPrefix: 'held-$n-stage',
+                    reasons: reasons,
+                    calling: task.calling,
+                  ),
+                ),
+              ),
+            ),
+          if (step case final step?)
+            heldOpening(
+              task.open,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: heldStep(theme, n, step, colours.colour),
+              ),
+            ),
+        ],
+        ...rows,
+      ],
+    );
   }
 }
 
@@ -337,15 +545,20 @@ List<Widget> heldProgress(
 
 /// The words of what a session does now under the title of what it holds, on
 /// a plate or a section in [colour] (task 532): a line, cut where it does
-/// not fit and whole in a tooltip then. Keyed by the item's number [n].
-Widget heldStep(ThemeData theme, int n, String step, Color colour) => CutLine(
-  TextSpan(text: step),
-  textKey: ValueKey('held-$n-step'),
-  style: trackerPlateType(
-    theme,
-    12,
-  ).copyWith(color: trackerQuiet(theme, colour)),
-);
+/// not fit and whole in a tooltip then. Never chosen with the words round it:
+/// it turns as the session works, and the words chosen would be gone. Keyed
+/// by the item's number [n].
+Widget heldStep(ThemeData theme, int n, String step, Color colour) =>
+    SelectionContainer.disabled(
+      child: CutLine(
+        TextSpan(text: step),
+        textKey: ValueKey('held-$n-step'),
+        style: trackerPlateType(
+          theme,
+          12,
+        ).copyWith(color: trackerQuiet(theme, colour)),
+      ),
+    );
 
 /// A task, in the full view or the compact one, on a plate as the Agents
 /// block draws a section [depth] in: of no epic on its block's colour as
@@ -353,7 +566,7 @@ Widget heldStep(ThemeData theme, int n, String step, Color colour) => CutLine(
 /// ([heldPlatePaint]), its ground a step stronger, a line round it, as a
 /// section inside another (task 260). A press anywhere on it opens the
 /// task. On it the sign of its kind, which a press turns; its number and
-/// title; its state's pill on the right, on no more than [HeldHeader.stateShare] of
+/// title; its state's pill on the right, on no more than [HeldMeasures.stateShare] of
 /// the line, in the compact view only when it says more than that it is at
 /// work. Under them the review the app runs of it and its stages as pills in
 /// the full view; the compact one says all of it in one line
@@ -396,7 +609,6 @@ class HeldTaskPlate extends StatelessWidget {
     final plate = heldPlateGround(theme, colour, depth);
     final n = task.number;
     final stages = task.stages;
-    final turnType = task.turnType;
     // The review the app runs of it, as its row says it (task 390): in a
     // word under its title, in the compact view after its stage now.
     final review = switch (AppLocalizations.of(context)) {
@@ -410,19 +622,18 @@ class HeldTaskPlate extends StatelessWidget {
           SelectionContainer.disabled(
             child: SizedBox.fromSize(
               key: ValueKey('held-$n-sign'),
-              size: HeldHeader.signCell,
+              size: HeldMeasures.signCell,
               child: TrackerTypeSign(
                 type: task.type,
                 workflow: task.workflow,
                 routine: task.routine,
                 routineKind: task.routineKind,
                 keyPrefix: 'held-$n-type',
-                onChange: turnType == null ? null : (_) => turnType(),
-                cell: HeldHeader.signCell,
+                cell: HeldMeasures.signCell,
               ),
             ),
           ),
-          const SizedBox(width: HeldHeader.signGap),
+          const SizedBox(width: HeldMeasures.signGap),
           Expanded(
             child: view == HeldView.compact
                 ? _CompactLine(
@@ -444,16 +655,22 @@ class HeldTaskPlate extends StatelessWidget {
           ),
           if (beside case final beside?)
             Padding(
-              padding: const EdgeInsets.only(left: 6, top: HeldHeader.stateTop),
+              padding: const EdgeInsets.only(
+                left: 6,
+                top: HeldMeasures.stateTop,
+              ),
               child: SelectionContainer.disabled(child: beside),
             ),
           // Two points under the top of the line, as the mock stands it.
           if (view == HeldView.full || !task.plainWork)
             Padding(
-              padding: const EdgeInsets.only(left: 6, top: HeldHeader.stateTop),
+              padding: const EdgeInsets.only(
+                left: 6,
+                top: HeldMeasures.stateTop,
+              ),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxWidth: constraints.maxWidth * HeldHeader.stateShare,
+                  maxWidth: constraints.maxWidth * HeldMeasures.stateShare,
                 ),
                 child: SelectionContainer.disabled(
                   child: Align(
@@ -475,7 +692,7 @@ class HeldTaskPlate extends StatelessWidget {
     );
     final whole = Container(
       key: ValueKey('held-$n-plate'),
-      padding: HeldHeader.platePadding(view),
+      padding: HeldMeasures.platePadding(view),
       decoration: BoxDecoration(
         color: plate,
         borderRadius: heldPlateCorners(depth),
@@ -491,19 +708,23 @@ class HeldTaskPlate extends StatelessWidget {
           if (view != HeldView.compact && review != null)
             Padding(
               padding: EdgeInsets.only(
-                left: HeldHeader.signCell.width + HeldHeader.signGap,
+                left: HeldMeasures.signCell.width + HeldMeasures.signGap,
                 top: 2,
               ),
-              child: Text(
-                review.text,
-                key: ValueKey('held-$n-review'),
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                style: smaller(theme, theme.textTheme.bodySmall)?.copyWith(
-                  color: review.calling
-                      ? theme.colorScheme.error
-                      : trackerQuiet(theme, colour),
+              // Not chosen, as the stages: it changes under the words chosen
+              // while the review goes (task 567).
+              child: SelectionContainer.disabled(
+                child: Text(
+                  review.text,
+                  key: ValueKey('held-$n-review'),
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: smaller(theme, theme.textTheme.bodySmall)?.copyWith(
+                    color: review.calling
+                        ? theme.colorScheme.error
+                        : trackerQuiet(theme, colour),
+                  ),
                 ),
               ),
             ),
@@ -511,13 +732,13 @@ class HeldTaskPlate extends StatelessWidget {
             if (step case final step?)
               Padding(
                 padding: EdgeInsets.only(
-                  left: HeldHeader.signCell.width + HeldHeader.signGap,
+                  left: HeldMeasures.signCell.width + HeldMeasures.signGap,
                   top: 2,
                 ),
                 child: heldStep(theme, n, step, colour),
               ),
           if (view == HeldView.full && stages != null) ...[
-            const SizedBox(height: HeldHeader.gap),
+            const SizedBox(height: HeldMeasures.gap),
             SelectionContainer.disabled(
               child: heldReadStages(
                 stages,
@@ -656,7 +877,7 @@ class _CompactLine extends StatelessWidget {
     final task = keyed.task;
     final number = cutLineWidth(
       context,
-      TextSpan(text: '#${task.number}'),
+      TextSpan(text: task.ref),
       style: style.copyWith(fontWeight: _numberWeight),
     );
     final title = cutLineWidth(
@@ -696,7 +917,7 @@ class _CompactLine extends StatelessWidget {
 /// (the owner, 2026-12-11 16:11). Over it `#237 Title`, over its stage now
 /// the card of the stage; a press opens it.
 /// Its stages are read here too, though it shows no reason: the reading
-/// stays for the views that do (`HeldHeader`).
+/// stays for the views that do (`HeldTaskPlate`).
 class HeldLinePlate extends StatelessWidget {
   const HeldLinePlate(this.keyed, {super.key, this.on, int? depth})
     : depth = depth ?? (on == null ? 0 : 1);
@@ -745,7 +966,7 @@ class HeldLinePlate extends StatelessWidget {
     // What the plate names of the task. Over the stage now opens its card
     // alone, not the two at once (the review of task 539, finding 4).
     Widget tipped(Widget child) => Tooltip(
-      message: '#$n ${task.title}',
+      message: '${task.ref} ${task.title}',
       waitDuration: const Duration(milliseconds: 400),
       child: child,
     );
@@ -753,7 +974,7 @@ class HeldLinePlate extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(6, 2, 5, 2),
       alignment: Alignment.center,
       child: Text(
-        '#$n',
+        task.ref,
         key: ValueKey('held-$n-number'),
         maxLines: 1,
         softWrap: false,
@@ -834,19 +1055,6 @@ class HeldLinePlate extends StatelessWidget {
     return now == null ? tipped(whole) : whole;
   }
 }
-
-/// The tasks closed of [closed], a chip each, wrapping, [HeldHeader.gap]
-/// apart both ways; on the ground of a section in [tint], none outside one.
-Widget heldClosedRow(
-  List<ClosedTask> closed, {
-  required Key key,
-  Color? tint,
-}) => Wrap(
-  key: key,
-  spacing: HeldHeader.gap,
-  runSpacing: HeldHeader.gap,
-  children: [for (final task in closed) HeldClosedChip(task, tint: tint)],
-);
 
 /// A task closed: the sign of how, a tick for done in the palette's green,
 /// a cross for dropped in its red, and its number, in a contour of the

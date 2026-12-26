@@ -383,7 +383,7 @@ extension LiveHelperDaemon {
     /// applied [before] would not apply [after], would go by other stages
     /// or leave the project's choice; and, when [workflow] is written, when
     /// the project's `workflow.md` would not apply.
-    private static func keepsTheTypes(
+    static func keepsTheTypes(
         _ before: TrackerWorkflowChoice, _ after: TrackerWorkflowChoice, workflow: Bool
     ) throws {
         if workflow, after.origin != .project {

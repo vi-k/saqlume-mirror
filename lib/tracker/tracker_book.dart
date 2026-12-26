@@ -126,6 +126,10 @@ final class TrackerBook extends ChangeNotifier {
   /// What the snapshot said of each project the last time it was looked at.
   final Map<String, int> _seen = {};
 
+  /// By project, the mark of the words for its sessions the last list was
+  /// read by (`Snapshot.sessionWords`).
+  final Map<String, int> _wordsSeen = {};
+
   /// The projects being read, each done when its reading ends, and those
   /// that asked again meanwhile.
   final Map<String, Completer<void>> _reading = {};
@@ -2074,28 +2078,31 @@ final class TrackerBook extends ChangeNotifier {
   /// Words a console sends later are said printed once they went with
   /// Enter, and not printed if dropped (tasks 178 and 180). [own] is the
   /// holder this change's own words were to go to, which the events take
-  /// the place of. See «Доставка» of
+  /// the place of. [onWent] is called once a text a console sends later
+  /// went or was dropped; true when one does. See «Доставка» of
   /// `docs/records/2026-11-30-tracker-stages-design.md`.
-  Future<void> _printEvents(
+  Future<bool> _printEvents(
     String key,
     List<TrackerStageEvent> events, {
     (String, TrackerProcess?)? own,
     bool turn = false,
+    void Function()? onWent,
   }) async {
     final sessions = this.sessions;
-    if (sessions == null || events.isEmpty) return;
+    if (sessions == null || events.isEmpty) return false;
     // By the holder and its process: two rows of one conversation are two
     // consoles (task 179).
     final byHolder = <(String, TrackerProcess?), List<TrackerStageEvent>>{};
     for (final event in events) {
       (byHolder[(event.session, event.process)] ??= []).add(event);
     }
+    var waits = false;
     for (final MapEntry(key: (holder, process), value: told)
         in byHolder.entries) {
       // A window closed while the helper was told of the last holder's
       // prints nothing more: the helper tells the rest itself, and a text
       // printed now would never be said printed, and be heard twice.
-      if (_disposed) return;
+      if (_disposed) return false;
       final ids = [for (final event in told) event.id];
       final input = sessions.consoleOf(holder, process);
       final mine = own != null && _sameConsole(own, (holder, process));
@@ -2114,6 +2121,18 @@ final class TrackerBook extends ChangeNotifier {
         );
         continue;
       }
+      if (input != null &&
+          !turn &&
+          input.resting &&
+          !input.ready &&
+          !_busy(holder, process)) {
+        // A session whose turn is over calls no tool to take a note by: with
+        // no console in the window it gets one.
+        if (sessions.raise(holder, process) case final letGo?) {
+          unawaited(_printRaised(key, holder, process, told, letGo));
+          continue;
+        }
+      }
       if (input == null ||
           !input.ready ||
           input.askingOwner ||
@@ -2127,11 +2146,13 @@ final class TrackerBook extends ChangeNotifier {
         [for (final event in told) event.text].join('\n\n'),
         onDropped: () {
           over = true;
+          onWent?.call();
           _missedEvents(key, holder, ids);
           unawaited(_eventsMissed(key, ids));
         },
         onSent: () {
           over = true;
+          onWent?.call();
           unawaited(_eventsSeen(key, ids));
         },
       );
@@ -2142,9 +2163,57 @@ final class TrackerBook extends ChangeNotifier {
       // Said printed once they went with Enter, and not printed if dropped,
       // by the console's word ([TrackerSessionInput.send]). A cycle event to
       // a live holder is in no feed, so a word said too early would lose it.
-      if (over || _disposed || input.typing) continue;
+      if (over || _disposed || input.typing) {
+        waits |= !over;
+        continue;
+      }
       // Typed at once, by an input that calls neither.
       await _eventsSeen(key, ids);
+    }
+    return waits;
+  }
+
+  /// [_printEvents] of [told], all of [holder]'s console of [process],
+  /// brought up for them, once it takes words; [letGo] lets go of it. A
+  /// session at work, asking the owner or gone meanwhile is told by the
+  /// helper's notes, and so is one whose console did not come (task 530).
+  Future<void> _printRaised(
+    String key,
+    String holder,
+    TrackerProcess? process,
+    List<TrackerStageEvent> told,
+    void Function() letGo,
+  ) async {
+    final mark = (holder, process);
+    _inFlight.add(mark);
+    try {
+      var waited = Duration.zero;
+      while (!_disposed) {
+        final sessions = this.sessions;
+        final input = sessions?.consoleOf(holder, process);
+        if (sessions == null ||
+            input == null ||
+            input.ready ||
+            !input.resting ||
+            waited >= sessions.raisePatience) {
+          break;
+        }
+        await Future<void>.delayed(sessions.typingPause);
+        waited += sessions.typingPause;
+      }
+      // Held till the Enter, or the console may go for another with it.
+      final went = Completer<void>();
+      final waits = await _printEvents(
+        key,
+        told,
+        own: mark,
+        turn: true,
+        onWent: went.complete,
+      );
+      if (waits) await went.future;
+    } finally {
+      _inFlight.remove(mark);
+      letGo();
     }
   }
 
@@ -2993,6 +3062,13 @@ final class TrackerBook extends ChangeNotifier {
         continue;
       }
       _seen[key] = now;
+      final words = _controller.snapshot?.sessionWords[key];
+      if (words != null && words != _wordsSeen[key]) {
+        // Asked for even while a read is under way: its answer may have
+        // been taken before the helper held the word.
+        _wordsSeen[key] = words;
+        unawaited(_read(key));
+      }
       final cached = _lists[key];
       if (before != now) _folders[key] = _folderExists(key);
       if (_reading.containsKey(key)) {

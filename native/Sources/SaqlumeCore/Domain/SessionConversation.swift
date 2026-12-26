@@ -591,7 +591,8 @@ final class SessionConversationBook: @unchecked Sendable {
         _ text: String, kind: ConversationEntryKind, inTheSecondOf moment: Date, vendor: AgentVendor,
         sessionID: String
     ) -> Bool {
-        guard let text = SessionSummary.answerText(text) else { return false }
+        // As `add` keeps it: a prompt with the marks of a picker's questions.
+        guard let text = SessionSummary.answerText(text, keepingQuestions: kind == .prompt) else { return false }
         let second = floor(moment.timeIntervalSince1970)
         return lock.withLock {
             (kept[Self.key(vendor, sessionID)]?.entries.suffix(Self.sameSecondLook) ?? []).contains {

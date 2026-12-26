@@ -123,7 +123,7 @@ extension LiveHelperDaemon {
         let openFiles = dependencies.openFileIDs
         var answers = state.holdsPlace.filter { running.contains($0.key) }
         let verdict = state.book.cycle(
-            runs: runs, times: times, running: running, at: now, placeCPUs: desk.share.cpus,
+            runs: runs, times: times, running: running, at: now, placeCPUs: await desk.share.cpus,
             sessions: Dictionary(judged.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
             holdsPlace: { identity in
                 if let known = answers[identity] { return known }
@@ -159,6 +159,8 @@ extension LiveHelperDaemon {
             row.told = row.told || toldNow.contains(row.key)
             return row
         })
+        await watchPlaces(
+            on: desk, tracked: tracked, judged: byID, wanted: state.book.holdersWanted, language: language, at: now)
     }
 
     /// The runs and the holders' trees with the build daemons working for

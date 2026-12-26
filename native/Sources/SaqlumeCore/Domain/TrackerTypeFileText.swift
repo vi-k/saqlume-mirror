@@ -226,7 +226,7 @@ enum TrackerTypeFileText {
     /// A text by its lines as `TrackerWorkflowScan` numbers them: without
     /// its byte order mark, each line without the `\r` of a CRLF end; both
     /// put back when it is written.
-    private struct Lines {
+    struct Lines {
         let mark: Bool
         var lines: [String]
         var returns: [Bool]
@@ -260,6 +260,16 @@ enum TrackerTypeFileText {
             let crlf = index > 0 ? returns[index - 1] : (returns.first ?? false)
             lines.insert(contentsOf: new, at: index)
             returns.insert(contentsOf: Array(repeating: crlf, count: new.count), at: index)
+        }
+
+        mutating func remove(_ range: Range<Int>) {
+            lines.removeSubrange(range)
+            returns.removeSubrange(range)
+        }
+
+        mutating func removeLast() {
+            lines.removeLast()
+            returns.removeLast()
         }
 
         var text: String {

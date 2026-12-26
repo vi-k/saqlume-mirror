@@ -18,7 +18,6 @@ import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
 import '../console/drawer_menu.dart';
 import '../console/held_sends.dart' show heldSends;
-import '../console/held_view.dart';
 import '../console/history_slot.dart';
 import '../console/offers_place.dart';
 import '../console/picker_card.dart' show PickerCard, PickerKeys;
@@ -73,8 +72,6 @@ class HistoryDrawer extends StatefulWidget {
     this.onConversationPlace,
     this.trackerTasks,
     this.heldTasks,
-    this.heldView = HeldView.compact,
-    this.onHeldView,
     this.offers,
     this.offersPlace = const OffersPlace(),
     this.onOffersPlace,
@@ -141,13 +138,6 @@ class HistoryDrawer extends StatefulWidget {
   /// names first ([HistorySlot.held]) and whose files its page names by
   /// their names alone ([ConversationView.heldTasks]).
   final HeldTasks? heldTasks;
-
-  /// How the summary draws [heldTasks] ([HistorySlot.heldView]), as the
-  /// owner left it for the session ([WindowLayout.heldViewOf]).
-  final HeldView heldView;
-
-  /// Told the view the summary's button turns [heldTasks] to.
-  final ValueChanged<HeldView>? onHeldView;
 
   /// The offers waiting for the owner on the tasks the session holds or
   /// leads, listed under History's own prompt ([ConversationOffers], task
@@ -494,8 +484,6 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
           chosen: _chosen,
           show: _show,
           held: session == null ? null : widget.heldTasks,
-          heldView: widget.heldView,
-          onHeldView: widget.onHeldView,
           // Hidden, not gone, while the picker's card stands on the page:
           // what is written waits in it, and the ways pressed meanwhile,
           // sent or not.

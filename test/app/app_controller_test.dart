@@ -4188,6 +4188,57 @@ void main() {
       expect(_banners(host), hasLength(1));
     });
 
+    // What is wrong in the settings file (task 558).
+    Map<String, Object?> wrong(String id, {bool announced = false}) => {
+      'id': id,
+      'count': 1,
+      'kind': 'unknown',
+      'line': 5,
+      'key': 'runs.atonce',
+      'announced': announced,
+    };
+    List<Object?> toldSettings() => [
+      for (final request in helper.requests)
+        if (request.type == 'settings_problems_announced')
+          request.payload['id'],
+    ];
+
+    waitingTest('a wrong line of the settings file is said once and taken back '
+        'when it is put right', (time, _) {
+      helper.reply('settings_problems_announced', const <String, Object?>{});
+      for (var i = 0; i < 2; i++) {
+        helper.publish(snapshotJson(settingsProblems: wrong('one')));
+        time.flushMicrotasks();
+      }
+      final banner = _banners(host).single;
+      expect(banner['id'], 'settings:one');
+      expect(banner['title'], 'Unknown setting');
+      expect(
+        banner['body'],
+        'settings.conf, line 5: runs.atonce. It changes nothing.',
+      );
+      expect(toldSettings(), everyElement('one'));
+
+      // Another mistake takes the place of the first.
+      helper.publish(snapshotJson(settingsProblems: wrong('two')));
+      time.flushMicrotasks();
+      expect(_withdrawn(host), ['settings:one']);
+      expect(_banners(host), hasLength(2));
+      helper.publish(snapshotJson());
+      time.flushMicrotasks();
+      expect(_withdrawn(host), ['settings:one', 'settings:two']);
+    });
+
+    waitingTest('a wrong line told before is not told again', (time, _) {
+      helper.publish(
+        snapshotJson(settingsProblems: wrong('one', announced: true)),
+      );
+      time.flushMicrotasks();
+      expect(_banners(host), isEmpty);
+      expect(toldSettings(), isEmpty);
+      expect(_withdrawn(host), ['settings:gone']);
+    }, delivered: ['settings:one', 'settings:gone']);
+
     // The calls about the limits of Claude and codex (task 446).
     Map<String, Object?> limitFact(
       String code,

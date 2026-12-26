@@ -68,9 +68,10 @@ extension LiveHelperDaemon {
             // Over what applies without the project's file: the owner's, or
             // the standard. The desk never writes over a file there.
             let over = source.choose(project: nil, language: language).workflow
-            let text = TrackerWorkflowMarkdown.overlayTemplate(
+            let template = TrackerWorkflowMarkdown.overlayTemplate(
                 over: over, forProject: true, language: language)
-            path = try await changeProjectWorkflow(main, .copyWorkflow(text: text, extends: true))
+            let (text, was) = try Self.withSetup(template, main, alone: true, source: source, language: language)
+            path = try await changeProjectWorkflow(main, .copyWorkflow(text: text, extends: true, was: was))
         case .resetUser:
             try TrackerWorkflowFiles.remove(at: user)
         case .replaceWithStandard(.user):
@@ -80,8 +81,12 @@ extension LiveHelperDaemon {
             let main = try Self.named(main)
             // What applies now: the owner's file read as it is, or the
             // standard in the app's language. A project file there, whether
-            // it applies or not, is never written over.
-            let choice = source.choose(project: URL(fileURLWithPath: main), language: language)
+            // it applies or not, is never written over, but one of the
+            // project's setup alone, which the copy carries (task 533).
+            let choice =
+                Self.setup(of: main, source: source, language: language).alone
+                ? source.chooseWithoutOwnFile(project: URL(fileURLWithPath: main), language: language)
+                : source.choose(project: URL(fileURLWithPath: main), language: language)
             // The feature from a file of types of its own, the owner's
             // `types/feature.md` or the project's: the copy's task heading
             // takes no stages, which would stand above that file and change
@@ -130,12 +135,25 @@ extension LiveHelperDaemon {
             // the project's (task 424). The owner's files of types stay.
             let types = source.userFile.deletingLastPathComponent().appendingPathComponent(TrackerScan.typesFolder)
             let icon = Self.copiedTaskIcon(of: text, from: types.path, tracker: main + "/" + TrackerScan.folderName)
-            path = try await changeProjectWorkflow(main, .copyWorkflow(text: text, icon: icon))
+            let (copy, was) = try Self.withSetup(text, main, alone: true, source: source, language: language)
+            path = try await changeProjectWorkflow(main, .copyWorkflow(text: copy, icon: icon, was: was))
         case .forgetProject:
-            _ = try await changeProjectWorkflow(try Self.named(main), .forgetWorkflow)
+            let main = try Self.named(main)
+            let setup = Self.setup(of: main, source: source, language: language)
+            if let was = setup.bytes, let text = TrackerWorkflowSetup.alone(setup.sections) {
+                // The project's short name and repositories are no part of
+                // its order of work: they stay (task 533).
+                if !setup.alone { _ = try await changeProjectWorkflow(main, .keepSetup(was: was, text: text)) }
+            } else {
+                _ = try await changeProjectWorkflow(main, .forgetWorkflow)
+            }
         case .replaceWithStandard(.project):
-            path = try await changeProjectWorkflow(
-                try Self.named(main), .replaceWorkflow(text: TrackerWorkflowStandard.copyText(language)))
+            let main = try Self.named(main)
+            let (text, was) = try Self.withSetup(
+                TrackerWorkflowStandard.copyText(language), main, alone: false, source: source, language: language)
+            path = try await changeProjectWorkflow(main, .replaceWorkflow(text: text, was: was))
+        case let .shortName(name):
+            path = try await setShortName(try Self.named(main), name, source: source, language: language)
         case let .stageNote(note, stage, key, text):
             path = try await noteStage(
                 try Self.named(main), note, stage: stage, key: key, text: text, source: source, language: language)
@@ -158,11 +176,121 @@ extension LiveHelperDaemon {
         if let main, choice.repositories != nil {
             missing = await Task.detached { ProjectRepositories(project: main, choice: choice).problems() }.value
         }
-        var payload = Self.workflowFilesAnswer(choice, repositories: missing)
+        // Under a file of the project's setup alone the order of work is the
+        // shared one, and the answer says so (task 533).
+        let setup = main.map { Self.setup(of: $0, source: source, language: language) }
+        let applies =
+            setup?.alone == true
+            ? main.map { source.chooseWithoutOwnFile(project: URL(fileURLWithPath: $0), language: language) } : nil
+        var payload = Self.workflowFilesAnswer(choice, repositories: missing, applies: applies)
+        payload["setup"] = .bool(setup?.alone == true)
+        payload["keeps_setup"] = .bool(setup?.sections.isEmpty == false)
         if let path { payload["path"] = .string(path) }
         // The type a new type or a new look of one is of (task 424).
         if let key { payload["key"] = .string(key.rawValue) }
         return HelperRouteResponse(type: "tracker_workflow", payload: payload)
+    }
+
+    /// The setup of the project [main] (`TrackerWorkflowSetup`, task 533) in
+    /// its `.tracker/workflow.md` as it is now: the file's bytes, whether it
+    /// is of the setup alone and applies, and the sections. A link, whose
+    /// file is the owner's to change, a file that is no text and none have
+    /// no setup.
+    private static func setup(
+        of main: String, source: TrackerWorkflowSource, language: AppLanguage.Resolved
+    ) -> (bytes: Data?, alone: Bool, sections: [[String]]) {
+        let path = main + "/" + TrackerScan.folderName + "/" + TrackerDesk.workflowFile
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+            info.st_size <= TrackerWorkflow.maximumBytes,
+            let bytes = FileManager.default.contents(atPath: path), let text = text(bytes)
+        else { return (nil, false, []) }
+        return (bytes, TrackerWorkflowSetup.isAlone(text), TrackerWorkflowSetup.sections(of: text))
+    }
+
+    /// [text], an order of work for the project [main], with the setup of
+    /// its file, and the bytes that file is to be written over by; the text
+    /// alone and nil for a file without. [alone]: only a file of the setup
+    /// alone gives it, as any other is never written over (`workflowExists`
+    /// of the desk). Refused (`workflowBroken`) when the project's short
+    /// name, fields or repositories would come out others.
+    private static func withSetup(
+        _ text: String, _ main: String, alone: Bool, source: TrackerWorkflowSource, language: AppLanguage.Resolved
+    ) throws -> (text: String, was: Data?) {
+        let setup = setup(of: main, source: source, language: language)
+        guard let was = setup.bytes, setup.alone || (!alone && !setup.sections.isEmpty) else { return (text, nil) }
+        let after = TrackerWorkflowSetup.adding(setup.sections, to: text)
+        guard let kept = TrackerWorkflowSetup.alone(setup.sections) else { return (after, was) }
+        // As the sections say it by themselves: a file that does not apply
+        // says nothing now.
+        let project = URL(fileURLWithPath: main)
+        let path = main + "/" + TrackerScan.folderName + "/" + TrackerDesk.workflowFile
+        let before = source.choose(project: project, language: language, replacing: path, by: kept)
+        let then = source.choose(project: project, language: language, replacing: path, by: after)
+        guard then.origin == .project else {
+            let issue = then.files.first { $0.origin == .project }?.problem
+            throw TrackerRefusal.workflowBroken(
+                "after the change, " + (issue.map { "line \($0.line): \($0.message)" } ?? "workflow.md does not apply"))
+        }
+        guard then.sessions?.name == before.sessions?.name,
+            then.sessions?.fields ?? [] == before.sessions?.fields ?? [],
+            repositories(then) == repositories(before)
+        else {
+            throw TrackerRefusal.workflowBroken(
+                "after the change, the project's short name or repositories would not read as they do")
+        }
+        return (after, was)
+    }
+
+    private static func repositories(_ choice: TrackerWorkflowChoice) -> [[String?]] {
+        (choice.repositories?.rows ?? []).map { [$0.path, $0.main] }
+    }
+
+    /// The project's short name set to [name], nil to take it away (task
+    /// 533), by `TrackerWorkflowSetup.naming`, one commit of its tracker. A
+    /// file that does not apply takes none (`workflowBroken`): the name
+    /// would reach no session; nor does a change after which the name, or a
+    /// type that applied, would come out another. The directory of projects
+    /// is read again at once, so that the words of other projects know the
+    /// new name. Answers where the file is.
+    private func setShortName(
+        _ main: String, _ name: String?, source: TrackerWorkflowSource, language: AppLanguage.Resolved
+    ) async throws -> String {
+        let project = URL(fileURLWithPath: main)
+        let path = main + "/" + TrackerScan.folderName + "/" + TrackerDesk.workflowFile
+        try TrackerWorkflowFiles.refuseALink(at: path)
+        // Read once: the desk writes only over these very bytes.
+        let bytes = FileManager.default.contents(atPath: path)
+        let was = bytes.flatMap(Self.text)
+        let choice = source.choose(project: project, language: language)
+        if was != nil || FileManager.default.fileExists(atPath: path), choice.origin != .project {
+            let problem = choice.files.first { $0.origin == .project }?.problem
+            throw TrackerRefusal.workflowBroken(
+                problem.map { "line \($0.line): \($0.message)" } ?? "it does not apply")
+        }
+        let after: String?
+        switch TrackerWorkflowSetup.naming(was, name: name, language: language) {
+        case .same:
+            guard await (try trackerDesk(for: main)).listing().index.exists else { throw TrackerRefusal.noTracker }
+            return path
+        case .commented:
+            throw TrackerRefusal.workflowWriteFailed(
+                "the heading of the sessions' names in workflow.md holds a comment; change the name by hand")
+        case let .text(text): after = text
+        case .remove: after = nil
+        }
+        let then =
+            after.map { source.choose(project: project, language: language, replacing: path, by: $0) }
+            ?? source.chooseWithoutOwnFile(project: project, language: language)
+        try Self.keepsTheTypes(choice, then, workflow: after != nil)
+        guard then.sessions?.name == name, then.sessions?.fields ?? [] == choice.sessions?.fields ?? [],
+            Self.repositories(then) == Self.repositories(choice)
+        else {
+            throw TrackerRefusal.workflowBroken("after the change, the project's short name would not read as set")
+        }
+        let written = try await changeProjectWorkflow(main, .shortName(name, was: bytes, text: after))
+        await refreshTrackerDirectory([main])
+        return written
     }
 
     /// A press on the notes of the project's task stage `stage` (task 103):
@@ -423,9 +551,13 @@ extension LiveHelperDaemon {
     /// them — a sign not of the set, an icon that does not pass — reaches
     /// the window as a workflow file's does. A workflow file has no `name`.
     /// With what is wrong with the [repositories] the project's file lists.
+    /// [applies] is the choice the order of work is of when it is not
+    /// [choice], whose files are told: under a file of the setup alone.
     static func workflowFilesAnswer(
-        _ choice: TrackerWorkflowChoice, repositories: [TrackerWorkflowIssue] = []
+        _ choice: TrackerWorkflowChoice, repositories: [TrackerWorkflowIssue] = [],
+        applies: TrackerWorkflowChoice? = nil
     ) -> [String: JSONValue] {
+        let order = applies ?? choice
         func issue(_ issue: TrackerWorkflowIssue) -> JSONValue {
             .object(["line": .number(Double(issue.line)), "message": .string(issue.message)])
         }
@@ -455,13 +587,13 @@ extension LiveHelperDaemon {
             }
         }
         return [
-            "origin": .string(choice.origin.rawValue),
+            "origin": .string(order.origin.rawValue),
             "files": .array(files),
-            "standard_is_newer": .bool(choice.standardIsNewer),
+            "standard_is_newer": .bool(order.standardIsNewer),
             // What an addition that applies lies over, and the full copy
             // that is of an older standard: the origin, or null.
-            "base": choice.base.map { .string($0.rawValue) } ?? .null,
-            "outdated": choice.outdated.map { .string($0.rawValue) } ?? .null,
+            "base": order.base.map { .string($0.rawValue) } ?? .null,
+            "outdated": order.outdated.map { .string($0.rawValue) } ?? .null,
         ]
     }
 

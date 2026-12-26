@@ -8,7 +8,7 @@ import '../console/console_conductor.dart';
 import '../console/console_session.dart';
 import '../console/conversation_prompt.dart'
     show conversationPromptDrafts, promptDraftKey;
-import '../console/held_sends.dart' show heldSends;
+import '../console/held_sends.dart' show HeldKind, heldSends;
 import '../console/job_removal.dart';
 import '../console/shell_terminal.dart';
 import '../core/model/agent_session.dart';
@@ -109,6 +109,19 @@ TrackerSessions windowTrackerSessions(
       return (rows.where((row) => row.unloaded == null).firstOrNull ??
               rows.firstOrNull)
           ?.id;
+    },
+    raise: (holder, process) {
+      final row = _rowOf(holder, rows(), process: process);
+      final job = row?.jobId;
+      if (row == null ||
+          row.vendor != AgentVendor.claude ||
+          row.unloaded != null ||
+          job == null ||
+          consoles.consoleShowing(job)?.state is ConsoleLive) {
+        return null;
+      }
+      final console = consoles.wake(job);
+      return () => consoles.letWakeGo(console);
     },
     finished: (holder, process) {
       final named = trackerHolderOf(holder);
@@ -451,6 +464,9 @@ final class _ClaudeInput implements TrackerSessionInput {
   bool get ownerWords => drafting || _historyWords(_row);
 
   @override
+  bool get unsentMessage => drafting || _historyMessage(_row);
+
+  @override
   void open() {
     _conversation();
     unawaited(_host.openConsole(_job));
@@ -547,8 +563,13 @@ final class _ClaudeInput implements TrackerSessionInput {
 /// or in a send of History's still held, as the window keeps them by the
 /// session (task 391).
 bool _historyWords(AgentSession row) =>
+    _historyMessage(row) || heldSends.of(row.id).isNotEmpty;
+
+/// Those of [_historyWords] that are a message to the session, not the
+/// answer to a picker of its own.
+bool _historyMessage(AgentSession row) =>
     !(conversationPromptDrafts[promptDraftKey(row)]?.isEmpty ?? true) ||
-    heldSends.of(row.id).isNotEmpty;
+    heldSends.of(row.id).any((send) => send.kind != HeldKind.picker);
 
 /// A row whose session an end would cut short: anything but a turn over
 /// with nothing under it.
@@ -617,10 +638,20 @@ final class _CodexInput implements TrackerSessionInput {
   /// composer for [drafting] (task 367), and closing the terminal would
   /// take it (the second review of task 391).
   @override
-  bool get ownerWords =>
+  bool get ownerWords => _lineTaken || _historyWords(_row);
+
+  bool get _lineTaken =>
       drafting ||
       showsCodexShellDraft(_terminal.shell.terminal) ||
-      _historyWords(_row);
+      _terminal.keysWait;
+
+  /// Words pasted that wait for the window's own Return are no draft of the
+  /// owner's: a prompt of theirs among them said itself as it was sent
+  /// (`ownerSends`). Their keys kept for after it are.
+  @override
+  bool get unsentMessage =>
+      (_terminal.taskWaits ? _terminal.keysWait : _lineTaken) ||
+      _historyMessage(_row);
 
   @override
   void open() {
@@ -724,6 +755,9 @@ final class _ClaudeTerminal implements TrackerSessionInput {
   bool get ownerWords => false;
 
   @override
+  bool get unsentMessage => false;
+
+  @override
   void open() => _host.showTerminal(_terminal.id);
 
   @override
@@ -799,6 +833,9 @@ final class _ResumedThread implements TrackerSessionInput {
 
   @override
   bool get ownerWords => false;
+
+  @override
+  bool get unsentMessage => false;
 
   @override
   void open() {

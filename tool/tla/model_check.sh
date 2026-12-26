@@ -239,6 +239,10 @@ model_queue() {
   [[ "${slots}" =~ ^[1-9][0-9]*$ ]] || slots=2
   if [[ "${CHECK_QUEUE_OUTER:-}" == 1 ]]; then
     echo "inside a check's slot: no slot of its own"
+    # The share the check itself was given, whatever the number of places is
+    # by now; a check past the queue names none.
+    cpus="${CHECK_SLOT_CPUS:-}"
+    memory="${CHECK_SLOT_MEMORY_MB:-}"
   else
     where="$(dirname "$(dirname "${MODEL_LIB_HOME}")")"
     # shellcheck source=scripts/check_queue.sh

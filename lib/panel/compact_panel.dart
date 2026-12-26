@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show FileStat, FileSystemEntityType, Platform;
+import 'dart:io' show Platform;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -31,7 +31,7 @@ import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart' show absoluteFolder;
 import '../project/commit_pulls.dart';
-import '../project/worktree_list.dart' show RepoHost, repoPageOf;
+import '../project/worktree_list.dart' show RepoHost, RepoPages;
 import '../shared/charts/chart_cursor.dart';
 import '../shared/charts/machine_lanes.dart';
 import '../shared/dialogs/busy_dialog.dart';
@@ -2068,26 +2068,13 @@ class _CompactPanelState extends State<CompactPanel>
       absoluteFolder(folder, home: Platform.environment['HOME'] ?? '');
 
   /// Who keeps the repository in [folder] on the web, by its `origin`
-  /// (task 41). Read again when the repository's `.git/config` changes —
-  /// its time and size, one `stat` a build — so a project published after
-  /// the window opened wears its host's mark on the next build, not after
-  /// a restart (the review of task 41).
-  RepoHost? _repoHostOf(String folder) {
-    final path = _wholeFolder(folder);
-    if (path == null) return null;
-    final stat = FileStat.statSync('$path/.git/config');
-    final seen = (stat.modified, stat.size);
-    if (_repoHosts[folder] case (final at, final host) when at == seen) {
-      return host;
-    }
-    final host = stat.type == FileSystemEntityType.notFound
-        ? null
-        : repoPageOf(path)?.host;
-    _repoHosts[folder] = (seen, host);
-    return host;
-  }
+  /// (task 41).
+  RepoHost? _repoHostOf(String folder) => switch (_wholeFolder(folder)) {
+    final path? => _repoPages.of(path)?.host,
+    null => null,
+  };
 
-  final _repoHosts = <String, ((DateTime, int), RepoHost?)>{};
+  final _repoPages = RepoPages();
 
   /// Whether the window's trackers know one in [folder] (task 41).
   bool _keepsTracker(String folder) =>

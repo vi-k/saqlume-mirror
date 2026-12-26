@@ -199,12 +199,21 @@ extension TrackerDesk {
     }
 
     /// The owner's words of `ownersWords(heardBy:)`, each with when it was
-    /// said; one whose time does not read is left out (task 543).
-    func heardWords(heardBy holder: String, process: ProcessIdentity? = nil) -> [TrackerHeardWords] {
+    /// said; one whose time does not read is left out (task 543). With
+    /// `sinceTaken` only what stands in a feed after the item was last taken:
+    /// earlier words were said to another session (task 558).
+    func heardWords(
+        heardBy holder: String, process: ProcessIdentity? = nil, sinceTaken: Bool = false
+    ) -> [TrackerHeardWords] {
         let caller = TrackerHeld(id: holder, process: process)
         return current.items.filter { isHeld($0.held, by: caller) && $0.closed == nil }.flatMap { item -> [TrackerHeardWords] in
             guard let doc = try? readHeader(of: item).doc else { return [] }
-            return doc.entries.indices.compactMap { place in
+            let taken = !sinceTaken ? doc.entries.startIndex : doc.entries.lastIndex { entry in
+                let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return entry.author != "owner" && (text.hasPrefix("taken by ") || text.hasPrefix("led by "))
+            }
+            guard let taken else { return [] }
+            return doc.entries.indices[taken...].compactMap { place in
                 guard let words = Self.ownersWord(at: place, of: doc),
                       let at = TrackerFormat.moment(doc.entries[place].at, zone: zone)
                 else { return nil }

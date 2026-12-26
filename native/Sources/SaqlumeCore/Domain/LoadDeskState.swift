@@ -166,6 +166,9 @@ struct LoadDeskHolder: Codable, Equatable, Sendable {
     var pausable: Bool? = nil
     /// Its tree stands and its place is on its way to the next.
     var pausing: Bool? = nil
+    /// The share it was started with: another than the desk's when the number
+    /// of places changed since (task 558). Nil when its wrapper did not say.
+    var share: LoadShare? = nil
 }
 
 /// A run that stands without a place (task 152): its tree is stopped, its

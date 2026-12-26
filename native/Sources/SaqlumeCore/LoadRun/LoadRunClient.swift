@@ -17,6 +17,9 @@ struct LoadRunSettings {
     /// The file queue's folder (`scripts/check_queue.sh`): the files the
     /// desk hands out are locked here.
     var placesDirectory: String = DirectoryLoadPlaceFiles.defaultDirectory
+    /// How many places there are now, read with no helper; nil keeps the
+    /// number told with the place.
+    var placesNow: (() -> Int)? = nil
     /// The wrapper's own environment: the command's, with the run's
     /// variables set over it.
     var environment: [String: String]
@@ -266,7 +269,18 @@ final class LoadRunClient {
         /// A place whose file is locked and whose lock the desk has not
         /// counted yet: asked back with `holding` after a lost connection.
         var granted: Place?
-        var answered = false
+        /// A holder inside a place of a project's queue looks for a helper that
+        /// is not there as for one it lost (the review of task 543, round 2,
+        /// finding 2): in the file queue its script would wait where no helper
+        /// sees it, for runs that may wait for the very place it is inside.
+        /// None found, and it goes at once, as a command of the wrapper's own
+        /// does with no helper; a sandbox alone leaves it to the file queue.
+        let isPatient = if case .hold = options.mode {
+            !QueueInside(environment: settings.environment).places.isEmpty
+        } else {
+            false
+        }
+        var answered = isPatient
         var askAt: Double? = loadRunNow()
         var retryUntil: Double?
         var reconnectUntil: Double?
@@ -285,6 +299,17 @@ final class LoadRunClient {
             }
             line?.close()
             line = nil
+            if isPatient, why == .noAnswer {
+                // The file queue has no end to a wait for runs that wait for
+                // the place this one is inside, and a helper back later does
+                // not see it (the review of task 543, round 3, finding 1).
+                note("no helper to tell a wait from a circle (\(reason)): going at once, with no place")
+                let machine = ProcessInfo.processInfo
+                let share = LoadShare.of(
+                    ncpu: machine.processorCount, memsize: machine.physicalMemory,
+                    places: settings.placesNow?() ?? LoadBook.defaultPlaces)
+                return .nested(share, outer: LoadToken.random())
+            }
             return .unqueued(reason, why)
         }
 
@@ -378,7 +403,7 @@ final class LoadRunClient {
                 }
                 line?.close()
                 line = nil
-                return .nested(share, outer: outer)
+                return .nested(outerShare ?? share, outer: outer)
             case "beside":
                 // Inside a project's queue, and whoever holds the places waits
                 // for it (task 543): the run goes at once.
@@ -427,6 +452,10 @@ final class LoadRunClient {
                         default: "cannot reach the helper: \(error)"
                         }
                         let why: SaqlumeRunWhy = if case .denied = error { .sandbox } else { .noAnswer }
+                        if isPatient, reconnectUntil == nil, why == .noAnswer {
+                            note("inside a project's queue: waiting for the helper (\(reason))")
+                            reconnectUntil = now + settings.reconnectFor
+                        }
                         if let until = reconnectUntil, now < until {
                             askAt = now + settings.retryEvery
                         } else if reconnectUntil == nil {
@@ -676,11 +705,13 @@ final class LoadRunClient {
             payload["parked"] = .object([
                 "token": .string(parked.token), "by": .string(parked.by),
                 "since": .string(ProtocolCodec.wireMoment(parked.since)),
-            ])
+                "share": holding.map { Self.wire($0.share) } ?? .null,
+            ].filter { $0.value != .null })
         } else if let holding {
             var held: [String: JSONValue] = [
                 "place": .number(Double(holding.number)), "token": .string(holding.token),
             ]
+            held["share"] = Self.wire(holding.share)
             held["held_since"] = holding.heldSince.map { .string(ProtocolCodec.wireMoment($0)) }
             payload["holding"] = .object(held)
         } else if let outerToken {
@@ -702,6 +733,17 @@ final class LoadRunClient {
             return nil
         }
         return token
+    }
+
+    /// The share of the run around this one, as its environment has it: the
+    /// desk tells the share of a run given a place now, and the outer one may
+    /// have begun with another (task 558).
+    private var outerShare: LoadShare? {
+        func number(_ name: String) -> Int? {
+            settings.environment[name].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
+        }
+        guard let cpus = number("SAQLUME_RUN_CPUS"), let memory = number("SAQLUME_RUN_MEMORY_MB") else { return nil }
+        return LoadShare(cpus: cpus, memoryMB: memory)
     }
 
     private var label: String {
@@ -1054,6 +1096,8 @@ final class LoadRunClient {
                 break
             }
             given.heldSince = Date()
+            // Its command has the share it was started with.
+            if let share = place?.share { given.share = share }
             if let id = client.line?.send("load_place_locked", ["token": .string(given.token)]) {
                 confirming = (id, loadRunNow() + settings.answerPatience, given)
             } else {
@@ -1110,13 +1154,26 @@ final class LoadRunClient {
         }
 
         /// No helper: the place files are the queue, as they are for the
-        /// runs outside the desk.
+        /// runs outside the desk. A free file is a place only while fewer
+        /// runs go than there are places, those in files past the last one
+        /// among them: looked at with the lock in hand, or two that came at
+        /// once would each count the other out.
         private func lockAlone(_ now: Double) {
             guard standing != nil, let held = place else { return }
-            for number in 1...max(1, held.places) {
+            let places = max(1, settings.placesNow?() ?? held.places)
+            let files = DirectoryLoadPlaceFiles(directory: settings.placesDirectory)
+            for number in 1...places {
                 switch client.lock(number) {
                 case .busy: continue
-                case let .locked(descriptor): client.lockDescriptor = descriptor
+                case let .locked(descriptor):
+                    let others = (Array(1...places) + files.beyond(places)).filter { $0 != number }
+                    guard files.probe(others).taken.count < places else {
+                        close(descriptor)
+                        // Not in step with another that let its own go.
+                        lockAt = now + settings.retryEvery * Double.random(in: 1...2)
+                        return
+                    }
+                    client.lockDescriptor = descriptor
                 case .fileless: break
                 }
                 goOn(in: held, waking: true)
@@ -1201,6 +1258,10 @@ final class LoadRunClient {
         return Place(number: number, token: token, places: integer(payload["places"]) ?? number, share: share)
     }
 
+    private static func wire(_ share: LoadShare) -> JSONValue {
+        .object(["cpus": .number(Double(share.cpus)), "memory_mb": .number(Double(share.memoryMB))])
+    }
+
     private static func share(_ value: JSONValue?) -> LoadShare? {
         guard case let .object(fields)? = value, let cpus = integer(fields["cpus"]),
               let memory = integer(fields["memory_mb"])
@@ -1214,8 +1275,10 @@ final class LoadRunClient {
     }
 
     /// «waiting for a place: taken by check.sh (session total review), …;
-    /// 2nd in the queue».
-    static func waitingLine(_ payload: [String: JSONValue]) -> String {
+    /// 2nd in the queue». In a project's queue ([namingAhead]) those who wait
+    /// ahead are named too, the nearest to a place first: «…; behind merge #12,
+    /// merge #14; 3rd in the queue» (requirement 6 of task 543).
+    static func waitingLine(_ payload: [String: JSONValue], namingAhead: Bool = false) -> String {
         let position = integer(payload["position"]) ?? 0
         var holders: [String] = []
         if case let .array(parties)? = payload["holders"] {
@@ -1228,8 +1291,21 @@ final class LoadRunClient {
         } else {
             "taken by " + holders.joined(separator: ", ")
         }
-        return "waiting for a place: \(why); \(ordinal(position)) in the queue"
+        var ahead: [String] = []
+        if namingAhead, case let .array(parties)? = payload["ahead"] {
+            for case let .object(party) in parties { ahead.append(describe(party)) }
+        }
+        let behind = if ahead.isEmpty {
+            ""
+        } else {
+            "; behind " + ahead.prefix(aheadNamed).joined(separator: ", ")
+                + (ahead.count > aheadNamed ? " and \(ahead.count - aheadNamed) more" : "")
+        }
+        return "waiting for a place: \(why)\(behind); \(ordinal(position)) in the queue"
     }
+
+    /// How many of those who wait ahead a line names.
+    static let aheadNamed = 5
 
     private static func describe(_ party: [String: JSONValue]) -> String {
         var name: String

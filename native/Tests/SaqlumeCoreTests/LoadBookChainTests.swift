@@ -2,8 +2,8 @@ import XCTest
 
 @testable import SaqlumeCore
 
-/// Random chains of what `LoadDesk` does to a `LoadBook`, in a world of two
-/// place files, wrappers and runs outside the desk, with the book's promises
+/// Random chains of what `LoadDesk` does to a `LoadBook`, in a world of three
+/// place files, of which the owner makes one, two or three places, wrappers and runs outside the desk, with the book's promises
 /// checked after every step.
 ///
 /// The desk settles after every call, looking at the files it does not count
@@ -34,6 +34,8 @@ final class LoadBookChainTests: XCTestCase {
         "stands by hand", "stands for another", "parked", "goes on", "passed by", "stop a standing run",
         "parked again after a restart", "another idle run stands", "a lock kept past the patience",
         "ordered", "ordered, then a restart",
+        "more places", "fewer places", "more go than there are places", "a free file and no place",
+        "idle runs stay, for they would not make room",
     ]
 
     func testRandomChainsKeepTheBooksPromises() {
@@ -110,6 +112,7 @@ private enum LoadChainStep: CustomStringConvertible {
     case resume(Int)
     case park(Int)
     case order([Int])
+    case places(Int)
 
     var isTrouble: Bool {
         switch self {
@@ -139,6 +142,7 @@ private enum LoadChainStep: CustomStringConvertible {
         case .resume(let c): "client \(c) may go on"
         case .park(let c): "client \(c) lets its lock go"
         case .order(let ids): "order \(ids)"
+        case .places(let n): "\(n) places"
         }
     }
 }
@@ -188,10 +192,11 @@ private enum Locker: Equatable {
 }
 
 private struct LoadWorld {
-    static let places = 2
+    static let files = 3
+    var places = 2
     let start = Date(timeIntervalSince1970: 1_800_000_000)
     var now: Date
-    var book = LoadBook(places: LoadWorld.places)
+    var book = LoadBook(places: 2)
     var clients: [Int: LoadClient] = [:]
     var locks: [Int: Locker] = [:]
     var nextClient = 1
@@ -214,8 +219,17 @@ private struct LoadWorld {
 
     var elapsed: TimeInterval { now.timeIntervalSince(start) }
 
-    /// The files whose lock is free.
-    var unlocked: [Int] { (1...Self.places).filter { locks[$0] == nil } }
+    /// The files whose lock is free, and of them those of a place.
+    var unlockedFiles: [Int] { (1...Self.files).filter { locks[$0] == nil } }
+    var unlocked: [Int] { unlockedFiles.filter { $0 <= places } }
+
+    /// The files past the last place that the desk does not count and sees
+    /// taken.
+    var beyond: Set<Int> { Set(locks.keys.filter { $0 > places }).subtracting(book.counted) }
+
+    /// How many places may be handed out, counted by the world: the runs that
+    /// have a file or were told one, in the desk's queue or outside it.
+    var room: Int { places - Set(locks.keys).union(book.counted).count }
 
     /// Every second run of such a world is one that can stand.
     var calm = false
@@ -229,7 +243,7 @@ private struct LoadWorld {
             ids.filter { filter(clients[$0]!) }.randomElement(using: &rng)
         }
         func stands(_ client: LoadClient) -> Bool { book.entries[client.token]?.stands == true }
-        switch Int.random(in: 0..<126, using: &rng) {
+        switch Int.random(in: 0..<129, using: &rng) {
         case 0..<14: return clients.count < 6 ? .arrive : .poll
         case 14..<26:
             return pick { if case .granted = $0.phase, $0.connection != nil { true } else { false } }
@@ -244,7 +258,7 @@ private struct LoadWorld {
                 if case .granted(let p) = clients[id]!.phase { p } else { nil }
             }.filter { locks[$0] == nil }
             let place = granted.randomElement(using: &rng)
-                ?? unlocked.randomElement(using: &rng)
+                ?? unlockedFiles.randomElement(using: &rng)
             return place.map(LoadChainStep.perlTakes) ?? .poll
         case 41..<46:
             return locks.filter { $0.value == .perl }.keys.sorted().randomElement(using: &rng)
@@ -271,6 +285,8 @@ private struct LoadWorld {
                 .map(LoadChainStep.park) ?? .poll
         case 118..<126:
             return .order(ids.filter { clients[$0]!.phase == .waiting }.shuffled(using: &rng))
+        case 126..<129:
+            return .places(Int.random(in: 1...Self.files, using: &rng))
         default:
             return pick { $0.connection == nil }.map(LoadChainStep.reconnect) ?? .poll
         }
@@ -399,7 +415,7 @@ private struct LoadWorld {
             }
 
         case .restart:
-            book = LoadBook(places: Self.places, held: held, turns: book.turns)
+            book = LoadBook(places: places, held: held, turns: book.turns)
             if !book.turns.isEmpty { counts["ordered, then a restart", default: 0] += 1 }
             firstCycle = nil
             for id in clients.keys {
@@ -447,6 +463,13 @@ private struct LoadWorld {
             }
             guard ordered else { return "as it was" }
             counts["ordered", default: 0] += 1
+            return settle(counts: &counts)
+
+        case .places(let number):
+            let changed = book.setPlaces(number)
+            if changed != (number != places) { broken = "\(number) places after \(places) are news: \(changed)" }
+            if changed { counts[number > places ? "more places" : "fewer places", default: 0] += 1 }
+            places = number
             return settle(counts: &counts)
 
         case .reconnect(let id):
@@ -546,7 +569,13 @@ private struct LoadWorld {
             !$0.stands && $0.stops == 0 && $0.ask.loadClass == .idle && !queue.contains($0)
         }) { counts["another idle run stands", default: 0] += 1 }
         let mayGrant = !held && firstCycle.map { now.timeIntervalSince($0) >= LoadBook.grace } == true
-        let given = book.settle(now: now, freePlaces: free)
+        let roomBefore = room
+        if roomBefore < 0 { counts["more go than there are places", default: 0] += 1 }
+        if roomBefore <= 0, !free.isEmpty, !queue.isEmpty, mayGrant { counts["a free file and no place", default: 0] += 1 }
+        if book.room(freePlaces: free, beyond: beyond) != roomBefore {
+            broken = "the book counts room \(book.room(freePlaces: free, beyond: beyond)), there is \(roomBefore)"
+        }
+        let given = book.settle(now: now, freePlaces: free, beyond: beyond)
 
         if locks.values.contains(.perl) { counts["outside holds a file", default: 0] += 1 }
         if !queue.isEmpty && !free.isEmpty {
@@ -560,16 +589,17 @@ private struct LoadWorld {
         for grant in given where !free.contains(grant.place) || counted.contains(grant.place) {
             broken = "place \(grant.place) granted, not free at the probe"
         }
+        if given.count > max(0, roomBefore) { broken = "\(given.count) places granted with room for \(roomBefore)" }
         // Order: the first waiters, each its own place, places from the lowest.
         let expected = Array(queue.prefix(given.count)).map(\.token)
         if given.map(\.token) != expected { broken = "granted out of order: \(given) for \(expected)" }
         if given.map(\.place) != Array(free.sorted().prefix(given.count)) {
             broken = "granted places \(given.map(\.place)) of \(free)"
         }
-        // Liveness: a waiter left with a free file only while held or in grace.
+        // Liveness: a waiter left with a place free only while held or in grace.
         if mayGrant {
             let left = free.filter { !book.counted.contains($0) }
-            if !book.admitted.isEmpty && !left.isEmpty { broken = "a waiter and free file \(left) left" }
+            if !book.admitted.isEmpty && !left.isEmpty && room > 0 { broken = "a waiter and free file \(left) left" }
         }
         if given.count > 1 { counts["two grants in one settle", default: 0] += 1 }
         // The idle class: granted only with no default request left waiting.
@@ -581,7 +611,13 @@ private struct LoadWorld {
         }
         if !book.stand(now: now).isEmpty { counts["stands by hand", default: 0] += 1 }
         let before = Set(book.entries.values.filter(\.stands).map(\.token))
-        let yielded = book.yields(now: now, freePlaces: unlocked.filter { !book.counted.contains($0) })
+        let yielded = book.yields(
+            now: now, freePlaces: unlocked.filter { !book.counted.contains($0) }, beyond: beyond)
+        if mayGrant, hopeless { counts["idle runs stay, for they would not make room", default: 0] += 1 }
+        if hopeless, yielded.contains(where: { $0.stop == .term })
+            || book.entries.values.contains(where: { $0.stands && !before.contains($0.token) }) {
+            broken = "an idle run gives its place up and nobody gets one"
+        }
         for one in yielded {
             guard book.entries[one.token]?.ask.loadClass == .idle else {
                 broken = "a default run told to give its place up"
@@ -635,7 +671,6 @@ private struct LoadWorld {
             return "\(entry.token) gives its place up past its patience without a KILL"
         }
         guard mayGrant else { return nil }
-        let free = unlocked.filter { !book.counted.contains($0) }.count
         let waiting = book.admitted.filter { $0.ask.loadClass == .default }.count
         let leaving = book.entries.values.filter { !$0.isWaiting && ($0.stops > 0 || $0.stands) }.count
         let idle = book.entries.values.filter { entry in
@@ -647,10 +682,19 @@ private struct LoadWorld {
         let granted = book.entries.values.filter {
             if case .granted = $0.state { $0.ask.loadClass == .idle && $0.ask.pauses } else { false }
         }.count
-        if waiting - free > leaving + granted && idle > 0 {
-            return "\(waiting) default runs wait past \(free) free places, \(leaving) give up, \(idle) idle hold on"
+        if waiting > 0 && waiting - room > leaving + granted && idle > 0 && !hopeless {
+            return "\(waiting) default runs wait past \(room) free places, \(leaving) give up, \(idle) idle hold on"
         }
         return nil
+    }
+
+    /// A default run waits, and with every idle run stopped there would be
+    /// no place for it yet.
+    private var hopeless: Bool {
+        guard book.admitted.contains(where: { $0.ask.loadClass == .default }) else { return false }
+        return room + book.entries.values.filter { entry in
+            !entry.isWaiting && (entry.stops > 0 || entry.stands || entry.ask.loadClass == .idle)
+        }.count <= 0
     }
 
     /// What must hold after every step.

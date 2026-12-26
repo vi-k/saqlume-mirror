@@ -11,13 +11,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/app/localized_app.dart';
 import 'package:saqlume/console/console_palette.dart';
-import 'package:saqlume/console/held_header.dart';
+import 'package:saqlume/console/held_plates.dart';
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/session_words.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/blocks/agent_marks.dart'
     show AgentMark, AgentSign;
+import 'package:saqlume/panel/blocks/section_colours.dart'
+    show defaultSectionPaint;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
 
@@ -59,7 +61,6 @@ HeldTask _held(
   String title, {
   HeldKind kind = HeldKind.task,
   String stage = 'build',
-  int? within,
   List<TrackerStageMark>? cycle,
   bool calling = false,
 }) {
@@ -68,7 +69,7 @@ HeldTask _held(
     number: number,
     folder: '$number-item',
     isEpic: kind != HeldKind.task,
-    epic: within,
+    epic: null,
     title: title,
     status: kind == HeldKind.task ? TrackerStatus.working : null,
     order: 0,
@@ -88,8 +89,8 @@ HeldTask _held(
     type: kind == HeldKind.task ? TrackerTypeKey.feature : null,
     workflow: null,
     number: number,
+    ref: '#$number',
     title: title,
-    label: '#$number $title',
     state: calling ? 'waits for you' : 'in progress',
     pill: (_) => calling
         ? const TrackerPill(
@@ -107,15 +108,28 @@ HeldTask _held(
     plainWork: !calling,
     block: CompactBlockKind.trackerWorking,
     open: () {},
-    turnType: null,
     routine: false,
     routineKind: RoutineKind.periodic,
     stages: (cycle: of, item: item, read: (build) => build(const {})),
     progress: kind == HeldKind.epic ? (done: 9, total: 15) : null,
-    epic: kind == HeldKind.epic ? (project: '/p', number: number) : null,
-    within: within == null ? null : (project: '/p', number: within),
   );
 }
+
+/// [epic] with [tasks] under its band.
+Widget _section(HeldView view, HeldTask epic, List<HeldTask> tasks) =>
+    HeldItemSection(
+      (task: epic, stages: GlobalKey()),
+      paint: defaultSectionPaint,
+      view: view,
+      rows: [
+        for (final task in tasks)
+          HeldTaskPlate(
+            (task: task, stages: GlobalKey()),
+            view: view,
+            epic: defaultSectionPaint,
+          ),
+      ],
+    );
 
 void main() {
   setUpAll(() async {
@@ -141,7 +155,7 @@ void main() {
   // Task 237, finding 1 of its review: «название этапа из workflow любой
   // длины. Плашка шире строки обрезается многоточием внутри себя» (risk 3
   // of its design). On an epic's band, which carries its pill, progress
-  // and the button too, the stage now ran out of it by 35 points.
+  // and, then, the button too, the stage now ran out of it by 35 points.
   {
     testWidgets('on the band of an epic waiting for the owner, a stage '
         'named longer than it holds is cut with an ellipsis at 472', (
@@ -162,22 +176,21 @@ void main() {
                 alignment: Alignment.topLeft,
                 child: SizedBox(
                   width: 472,
-                  child: HeldHeader(
-                    tasks: [
-                      _held(
-                        207,
-                        'Conversation and Task rework',
-                        kind: HeldKind.epic,
-                        stage: 'work',
-                        calling: true,
-                        cycle: const [
-                          TrackerStageMark(id: 'plan', name: 'Plan'),
-                          TrackerStageMark(id: 'work', name: name),
-                          TrackerStageMark(id: 'wrap-up', name: 'Wrap-up'),
-                        ],
-                      ),
-                      _held(80, 'the header', within: 207),
-                    ],
+                  child: _section(
+                    HeldView.compact,
+                    _held(
+                      207,
+                      'Conversation and Task rework',
+                      kind: HeldKind.epic,
+                      stage: 'work',
+                      calling: true,
+                      cycle: const [
+                        TrackerStageMark(id: 'plan', name: 'Plan'),
+                        TrackerStageMark(id: 'work', name: name),
+                        TrackerStageMark(id: 'wrap-up', name: 'Wrap-up'),
+                      ],
+                    ),
+                    [_held(80, 'the header')],
                   ),
                 ),
               ),
@@ -195,8 +208,8 @@ void main() {
       final band = tester.getRect(find.byKey(const ValueKey('held-207-band')));
       final stage = tester.getRect(now);
       expect(stage.right, lessThanOrEqualTo(band.right));
-      // The title, the pill and the button keep their room.
-      for (final key in ['held-207', 'held-207-state', 'held-view-button']) {
+      // The title and the pill keep their room.
+      for (final key in ['held-207', 'held-207-state']) {
         final rect = tester.getRect(find.byKey(ValueKey(key)));
         expect(rect.width, greaterThan(0), reason: key);
         expect(rect.right, lessThanOrEqualTo(band.right), reason: key);
@@ -219,13 +232,10 @@ void main() {
             alignment: Alignment.topLeft,
             child: SizedBox(
               width: 472,
-              child: HeldHeader(
-                view: HeldView.full,
-                tasks: [
-                  _held(207, 'Rework', kind: HeldKind.epic, stage: 'work'),
-                  _held(80, 'the header', within: 207),
-                  _held(90, 'a task of its own'),
-                ],
+              child: _section(
+                HeldView.full,
+                _held(207, 'Rework', kind: HeldKind.epic, stage: 'work'),
+                [_held(80, 'the header')],
               ),
             ),
           ),
@@ -242,6 +252,5 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('held-80-band-sign')), findsNothing);
-    expect(find.byKey(const ValueKey('held-90-band-sign')), findsNothing);
   });
 }

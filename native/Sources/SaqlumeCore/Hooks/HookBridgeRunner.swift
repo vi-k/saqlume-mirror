@@ -181,6 +181,7 @@ public struct HookBridgeRunner {
                 },
                 notices: LeaseNoticeBox(boxes: boxes),
                 grantNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.grantFolder),
+                placeNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.placeFolder),
                 summaryNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.summaryFolder),
                 trackerNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.trackerFolder),
                 commentNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.commentFolder),

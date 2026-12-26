@@ -22,6 +22,8 @@ private final class HandPlaceFiles: LoadPlaceFiles, @unchecked Sendable {
 
     func vanish() { lock.withLock { seen = false } }
 
+    func beyond(_ places: Int) -> [Int] { lock.withLock { outside.keys.filter { $0 > places }.sorted() } }
+
     func probe(_ places: [Int]) -> LoadPlaceProbe {
         lock.withLock {
             guard seen else { return .unavailable }
@@ -180,6 +182,35 @@ final class LoadDeskTests: XCTestCase {
         XCTAssertEqual(rest, [], "the grant went as the answer, not again as an event")
     }
 
+    /// How many would go were a place free (task 552): nobody in the grace,
+    /// on the owner's hold, or while more places are taken than there are.
+    func testTheDeskSaysHowManyWouldTakeAPlace() async throws {
+        let desk = makeDesk(files: HandPlaceFiles())
+        _ = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        await desk.cycle()
+        var watched = await desk.watched()
+        XCTAssertEqual(watched.wouldGo, 0)
+        clock.advance(LoadBook.grace)
+        await desk.poll()
+        for (label, connection) in [("b", two), ("c", three), ("d", LoadConnection(4))] {
+            _ = await desk.take(LoadTake(ask: ask(label)), connection: connection)
+        }
+        watched = await desk.watched()
+        XCTAssertEqual(watched.holders.map(\.ask.label), ["a", "b"])
+        XCTAssertEqual(watched.waiting.map(\.ask.label), ["c", "d"])
+        XCTAssertEqual(watched.wouldGo, 2)
+
+        await desk.setPlaces(1)
+        watched = await desk.watched()
+        XCTAssertEqual(watched.wouldGo, 0, "one of two ends and nobody goes")
+        await desk.leave(one)
+        watched = await desk.watched()
+        XCTAssertEqual(watched.wouldGo, 2)
+        _ = try await desk.setHeld(true)
+        watched = await desk.watched()
+        XCTAssertEqual(watched.wouldGo, 0)
+    }
+
     /// The roots of every run the desk counts, by token (task 150): the
     /// holder's, the waiter's, and a `--hold` holder's, which is its owner.
     /// A run re-registered with no root names none.
@@ -294,6 +325,109 @@ final class LoadDeskTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(50))
         let again = await sleeper.sleeping
         XCTAssertFalse(again)
+    }
+
+    // MARK: - Another number of places (task 558)
+
+    /// The next in line goes within the call, in the new share; those who run
+    /// keep the one they were started with, and the desk shows both.
+    func testMorePlacesLetTheNextGoAtOnceInTheNewShare() async {
+        let desk = await readyDesk()
+        for (index, connection) in [one, two].enumerated() {
+            _ = await desk.take(LoadTake(ask: ask("run \(index)")), connection: connection)
+            await desk.locked(HandTokens.name(index + 1), connection: connection)
+        }
+        let (answer, events) = await desk.take(LoadTake(ask: ask("next")), connection: three)
+        guard case .queued = answer else { return XCTFail("\(answer)") }
+
+        await desk.setPlaces(4)
+
+        let less = LoadShare(cpus: 2, memoryMB: 2048)
+        let state = await desk.state()
+        XCTAssertEqual(state.places, 4)
+        XCTAssertEqual(state.share, less)
+        XCTAssertEqual(state.holders.map(\.share), [share, share, less])
+        let heard = await told(desk, three, events)
+        XCTAssertEqual(heard, [.granted(LoadGranted(token: HandTokens.name(3), place: 3, places: 4, share: less))])
+    }
+
+    /// A run told its place and not back with the lock yet is not told again
+    /// for the change: its command starts with what it was told.
+    func testAGrantOnItsWayStaysWhatItWas() async {
+        let desk = await readyDesk()
+        let (answer, events) = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        XCTAssertEqual(answer, .granted(granted(1, place: 1)))
+        await desk.setPlaces(1)
+        let heard = await told(desk, one, events)
+        XCTAssertEqual(heard, [])
+    }
+
+    /// Fewer places stop nobody: a run in file 3 goes on past the last place,
+    /// and the next waits though file 1 is free.
+    func testFewerPlacesStopNobodyAndTheNextWaitsForRoom() async {
+        let files = HandPlaceFiles()
+        files.take(3, label: "perl run")
+        let desk = await readyDesk(files: files)
+        await desk.setPlaces(4)
+        for (index, connection) in [one, two].enumerated() {
+            _ = await desk.take(LoadTake(ask: ask("run \(index)")), connection: connection)
+            await desk.locked(HandTokens.name(index + 1), connection: connection)
+        }
+        await desk.setPlaces(2)
+        await desk.leave(one)
+        let (answer, events) = await desk.take(LoadTake(ask: ask("next")), connection: three)
+        guard case .queued(let line) = answer else { return XCTFail("\(answer)") }
+        XCTAssertEqual(line.holders.map(\.place), [2, 3])
+        let state = await desk.state()
+        XCTAssertEqual(state.outside, [LoadTakenPlace(place: 3, label: "perl run")])
+        let standings = await desk.standings()
+        XCTAssertFalse(standings.free)
+
+        files.free(3)
+        await desk.poll()
+        let heard = await told(desk, three, events)
+        XCTAssertEqual(heard, [.granted(granted(3, place: 1))])
+    }
+
+    /// After a restart of the helper the run says its share itself; one that
+    /// does not, of an older wrapper, is shown with none.
+    func testARunBackAtANewDeskKeepsTheShareItNames() async {
+        let desk = await readyDesk()
+        let own = LoadShare(cpus: 8, memoryMB: 8192)
+        let token = HandTokens.name(40)
+        let (answer, _) = await desk.take(
+            LoadTake(ask: ask("a"), holding: .init(place: 1, token: token, share: own)), connection: one)
+        XCTAssertEqual(answer, .holding(LoadGranted(token: token, place: 1, places: 2, share: own)))
+        _ = await desk.take(
+            LoadTake(ask: ask("old"), holding: .init(place: 2, token: HandTokens.name(41))), connection: two)
+        let state = await desk.state()
+        XCTAssertEqual(state.holders.map(\.share), [own, nil])
+    }
+
+    /// Paused, a run gives its place up and goes on in another with the share
+    /// its command has: to this desk and to the next.
+    func testAStandingRunGoesOnInItsOwnShare() async {
+        let desk = await readyDesk()
+        let (_, events) = await desk.take(LoadTake(ask: night()), connection: one)
+        let token = HandTokens.name(1)
+        await desk.locked(token, connection: one)
+        _ = await desk.pause(token, true)
+        await freeze(desk)
+        await desk.parked(token, connection: one)
+        await desk.setPlaces(4)
+        _ = await desk.pause(token, false)
+        let heard = await told(desk, one, events)
+        XCTAssertEqual(
+            heard.last, .granted(LoadGranted(token: token, place: 1, places: 4, share: share)))
+
+        let own = LoadShare(cpus: 1, memoryMB: 100)
+        let (_, later) = await desk.take(
+            LoadTake(
+                ask: night(), since: start,
+                parked: LoadTake.Parked(token: HandTokens.name(40), by: .yield, since: start, share: own)),
+            connection: two)
+        let back = await told(desk, two, later)
+        XCTAssertEqual(back.compactMap { if case let .granted(given) = $0 { given.share } else { nil } }, [own])
     }
 
     // MARK: - Reclaim and restart

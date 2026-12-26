@@ -682,6 +682,8 @@ extension LiveHelperDaemon {
             return try await ownersReview(project: project, number: number, again: true, context: context)
         case let .limitCallsAnnounced(ids):
             return try await limitCallsAnnounced(ids, context: context)
+        case let .settingsProblemsAnnounced(id):
+            return try await settingsProblemsAnnounced(id, context: context)
         case let .routineAnnounced(project, routine, ids, through):
             return try await routineAnnounced(
                 project: project, routine: routine, ids: ids, through: through, context: context)
@@ -790,6 +792,10 @@ extension LiveHelperDaemon {
             return try await setQueue(asked, context: context)
         case .describeQueues:
             return try await describeQueues(context: context)
+        case let .describeSettings(asked):
+            return try await describeSettings(asked, context: context)
+        case let .setSetting(asked):
+            return try await setSetting(asked, context: context)
         case let .setOffer(target, offer, added, quote):
             return try await setOffer(target, offer: offer, added: added, quote: quote, context: context)
         case let .proposeEdit(routine, proposal, unfit):

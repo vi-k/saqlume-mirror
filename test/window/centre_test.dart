@@ -24,13 +24,13 @@ import 'package:saqlume/console/drawer_colour.dart'
     show DrawerColour, DrawerKind, consolePaint, historyPaint;
 import 'package:saqlume/console/drawer_line.dart'
     show DrawerLine, drawerLineColours;
-import 'package:saqlume/console/held_header.dart' show HeldHeader;
 import 'package:saqlume/console/held_plates.dart' show HeldTaskPlate;
 import 'package:saqlume/console/held_sends.dart' show heldSendDelay;
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/sent_prompts.dart'
     show sentKeyOfJob, sentPrompts;
+import 'package:saqlume/console/session_words.dart' show SessionWordsField;
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/native/native_control.dart';
@@ -48,6 +48,7 @@ import 'package:saqlume/panel/compact_block.dart' show BlockAction, PlainPress;
 import 'package:saqlume/panel/panel_host.dart';
 import 'package:saqlume/project/file_base.dart';
 import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/tracker/tracker_board.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_feed.dart' show TrackerFeed;
@@ -61,6 +62,7 @@ import 'package:saqlume/tracker/tracker_rows.dart' show TrackerHeldCards;
 import 'package:saqlume/tracker/tracker_task_view.dart' show TrackerTaskView;
 import 'package:saqlume/tracker/tracker_working_view.dart';
 import 'package:saqlume/window/centre.dart';
+import 'package:saqlume/window/code_editors.dart';
 import 'package:saqlume/window/file_tabs_bar.dart';
 import 'package:saqlume/window/history_drawer.dart';
 import 'package:saqlume/window/html_page_view.dart';
@@ -2638,32 +2640,6 @@ void main() {
       expect(pillWords(), words.trackerStatusPill('working'));
       expect(window.layout.fileTabs[job]?.shown, isNot(path));
 
-      // Its kind's sign turns its kind, as its card's does (task 82): none
-      // yet, a feature.
-      helper.reply('tracker_change', {
-        'project': project,
-        'exists': true,
-        'revision': 2,
-        'items': [
-          {...item, 'type': 'feature'},
-        ],
-        'aliases': <String, Object?>{},
-        'notes': null,
-      });
-      await tester.tap(find.byKey(const ValueKey('held-13-type-none')));
-      await tester.runAsync(pumpEventQueue);
-      await tester.pumpAndSettle();
-      expect(
-        [
-          for (final request in helper.requests)
-            if (request.type == 'tracker_change') request.payload['change'],
-        ],
-        [
-          {'kind': 'set_type', 'number': 13, 'type': 'feature'},
-        ],
-      );
-      expect(window.layout.fileTabs[job]?.shown, isNot(path));
-
       // Handed over: the tracker read anew says so, the tabs as they were.
       helper.reply('tracker_list', {
         'project': project,
@@ -3867,7 +3843,7 @@ void main() {
     /// не показывать» and the offer 1 of task 86: its page reads a file
     /// named alone in the folders of the tasks it held before too (the
     /// owner's task 182, 2026-12-08).
-    testWidgets('the tasks a session closed stand with its own, a press '
+    testWidgets('the tasks a session closed stand under its own, a press '
         "opens one; its page reads the folders of those it held before", (
       tester,
     ) async {
@@ -4001,17 +3977,27 @@ void main() {
         isNull,
       );
 
-      Finder closed(int number) =>
-          find.byKey(ValueKey('session-words-closed-$project#$number'));
-      expect(find.byKey(const ValueKey('held-21-plate')), findsOne);
-      expect(closed(89), findsOne);
-      expect(closed(118), findsOne);
-      expect(closed(50), findsNothing, reason: "another session's");
+      Finder plate(int number) => find.byKey(ValueKey('held-$number-plate'));
+      final done = find.byKey(const ValueKey('tracker-working-fold-done'));
+      // «в Беседе выполненные сразу раскрыты и безграничны по времени» (the
+      // owner, 2026-12-26, task 567): this one closed weeks ago.
       expect(
-        tester.getTopLeft(closed(89)).dx,
-        lessThan(tester.getTopLeft(closed(118)).dx),
-        reason: 'the earlier closed first',
+        find.descendant(
+          of: done,
+          matching: find.text(words.trackerClosedFold(1)),
+        ),
+        findsOne,
       );
+      expect(
+        tester.getTopLeft(done).dy,
+        greaterThan(tester.getBottomLeft(plate(21)).dy),
+      );
+      expect(
+        tester.getTopLeft(plate(89)).dy,
+        greaterThan(tester.getBottomLeft(done).dy),
+      );
+      expect(plate(118), findsNothing, reason: 'dropped, in the Archive alone');
+      expect(plate(50), findsNothing, reason: "another session's");
       // Its own task's folder first; then the one it let go of, and those
       // it closed, the latest first, in their snapshots.
       expect(
@@ -4027,7 +4013,18 @@ void main() {
         ],
       );
 
-      await tester.tap(closed(89));
+      await tester.tap(done);
+      await tester.pumpAndSettle();
+      expect(plate(89), findsNothing);
+      expect(
+        WindowLayout.decode(window.layout.encode())!.isHeldDoneFolded(job),
+        isTrue,
+      );
+      await tester.tap(done);
+      await tester.pumpAndSettle();
+      expect(window.layout.isHeldDoneFolded(job), isFalse);
+
+      await tester.tap(plate(89));
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       expect(controller.centreItem, trackerTabPath(project, TrackerNumber(89)));
@@ -4110,8 +4107,9 @@ void main() {
       final header = tester.getRect(
         find.byKey(const ValueKey('session-words-scroll')),
       );
-      final first = find.byKey(ValueKey('session-words-closed-$project#1'));
-      final last = find.byKey(ValueKey('session-words-closed-$project#122'));
+      // The latest first.
+      final first = find.byKey(const ValueKey('held-122-plate'));
+      final last = find.byKey(const ValueKey('held-1-plate'));
       expect(first, findsOne);
       expect(header.bottom, lessThanOrEqualTo(page.top));
       // Half of History at most, the window 360 high.
@@ -4122,18 +4120,22 @@ void main() {
       expect(tester.getRect(last).top, greaterThan(header.bottom));
       final wheel = TestPointer(1, PointerDeviceKind.mouse);
       await tester.sendEventToBinding(wheel.hover(header.center));
-      await tester.sendEventToBinding(wheel.scroll(const Offset(0, 2000)));
+      await tester.sendEventToBinding(wheel.scroll(const Offset(0, 20000)));
       await tester.pumpAndSettle();
       expect(tester.getRect(last).bottom, lessThanOrEqualTo(header.bottom));
     });
 
-    /// «выполненные задачи должны становиться или НАД работающими
-    /// задачами, или сразу под строкой своего эпика (если они в эпике).
-    /// если есть эпик, но задачи не в эпике, то они становятся НАД эпиком»
-    /// (the owner's task 182, 2026-12-08).
-    testWidgets('a task a session closed of the epic it leads stands under '
-        "the epic's line, one of no epic over it", (tester) async {
-      const project = '/Users/owner/dev/app';
+    const epicProject = '/Users/owner/dev/app';
+
+    /// The Conversation of a session that leads epic 30 and holds its task
+    /// 31, open: another holds 32, 33 is open, 89 and 90 are done, 91 is
+    /// dropped; 118, of no epic, the session closed itself.
+    Future<TrackerBook> leadsEpic(
+      WidgetTester tester, {
+      bool archiveFails = false,
+      bool held = true,
+    }) async {
+      const project = epicProject;
       const job = 'job:975e0f1b';
       const me = 'claude conv-it';
       Map<String, Object?> live(
@@ -4141,6 +4143,7 @@ void main() {
         String status, {
         bool isEpic = false,
         int? epic,
+        String? session = me,
       }) => {
         'number': number,
         'folder': '$number-item',
@@ -4155,15 +4158,16 @@ void main() {
         'images': 0,
         'header_broken': false,
         'duplicate': false,
-        'session': me,
+        'session': session,
         'held_before': const <String>[],
       };
       Map<String, Object?> row(
         int number,
         String status,
         int? epic,
-        String closed,
-      ) => {
+        String closed, {
+        String by = me,
+      }) => {
         'number': number,
         'kind': 'task',
         'status': status,
@@ -4173,11 +4177,13 @@ void main() {
         'created': null,
         'closed': closed,
         'commit': 'c$number',
-        'held_by': me,
+        'held_by': by,
       };
       final rows = [
+        row(90, 'done', 30, '2026-12-08T08:00:00+05:00', by: 'claude other'),
+        row(91, 'dropped', 30, '2026-12-08T08:30:00+05:00'),
         row(89, 'done', 30, '2026-12-08T09:00:00+05:00'),
-        row(118, 'dropped', null, '2026-12-08T10:00:00+05:00'),
+        row(118, 'done', null, '2026-12-08T10:00:00+05:00'),
       ];
       helper
         ..reply('tracker_archive', {
@@ -4193,6 +4199,8 @@ void main() {
           'items': [
             live(30, 'working', isEpic: true),
             live(31, 'working', epic: 30),
+            live(32, 'working', epic: 30, session: 'claude other'),
+            live(33, 'open', epic: 30, session: null),
           ],
           'aliases': <String, Object?>{},
           'notes': null,
@@ -4208,6 +4216,9 @@ void main() {
             'entries': <Object?>[],
           };
         });
+      if (archiveFails) {
+        helper.refuse('tracker_archive', code: 'internal', message: 'no git');
+      }
       late TrackerBook book;
       await console(
         tester,
@@ -4230,41 +4241,201 @@ void main() {
         await pumpEventQueue();
       });
       await tester.pumpAndSettle();
-      window.holdTrackerTabs({
-        job: [
-          trackerTabPath(project, TrackerNumber(30)),
-          trackerTabPath(project, TrackerNumber(31)),
-        ],
-      });
+      if (held) {
+        window.holdTrackerTabs({
+          job: [
+            trackerTabPath(project, TrackerNumber(30)),
+            trackerTabPath(project, TrackerNumber(31)),
+          ],
+        });
+      }
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
+      return book;
+    }
 
-      Finder closed(int number) =>
-          find.byKey(ValueKey('session-words-closed-$project#$number'));
-      // The epic a section, its band over its own (task 237).
-      final section = find.byKey(const ValueKey('held-30-section'));
-      final band = find.byKey(const ValueKey('held-30-band'));
-      final plate = find.byKey(const ValueKey('held-31-plate'));
+    Finder heldKey(String key) => find.byKey(ValueKey(key));
+    Finder groupOf(TrackerEpicGroup group) =>
+        heldKey('tracker-working-fold-${group.name}-30');
+
+    /// «в Беседе с эпиком надо сделать эпик так же как "В работе", только
+    /// разделы по умолчанию свернуты» (the owner, 2026-12-26, task 567).
+    testWidgets('the epic a session leads has all its tasks, those not begun '
+        'and done folded till opened', (tester) async {
+      await leadsEpic(tester);
+      final section = heldKey('held-30-section');
       expect(section, findsOne);
-      expect(plate, findsOne);
+      expect(heldKey('held-30-state'), findsOne);
+      for (final number in [31, 32]) {
+        expect(
+          find.descendant(of: section, matching: heldKey('held-$number-plate')),
+          findsOne,
+          reason: '#$number, whoever holds it',
+        );
+      }
       expect(
-        tester.getBottomLeft(closed(118)).dy + HeldHeader.gap,
-        tester.getTopLeft(section).dy,
-        reason: 'of no epic, over the epic',
+        find.descendant(
+          of: groupOf(TrackerEpicGroup.pending),
+          matching: find.text(words.trackerPendingFold(1)),
+        ),
+        findsOne,
       );
       expect(
-        tester.getTopLeft(closed(89)).dy,
-        tester.getBottomLeft(band).dy + HeldHeader.gap,
-        reason: "the epic's own, right under its band",
+        find.descendant(
+          of: groupOf(TrackerEpicGroup.closed),
+          matching: find.text(words.trackerClosedFold(2)),
+        ),
+        findsOne,
+        reason: 'the one dropped is in the Archive alone',
       );
-      expect(find.descendant(of: section, matching: closed(89)), findsOne);
+      for (final number in [33, 89, 90, 91]) {
+        expect(heldKey('held-$number-plate'), findsNothing);
+      }
+      // What it closed out of the epic at the foot, open.
       expect(
-        tester.getBottomLeft(closed(89)).dy + HeldHeader.gap,
-        tester.getTopLeft(plate).dy,
-        reason: 'over its task at work',
+        tester.getTopLeft(heldKey('held-118-plate')).dy,
+        greaterThan(tester.getBottomLeft(section).dy),
       );
+      expect(
+        find.descendant(
+          of: heldKey('tracker-working-fold-done'),
+          matching: find.text(words.trackerClosedFold(1)),
+        ),
+        findsOne,
+      );
+
+      await tester.tap(groupOf(TrackerEpicGroup.pending));
+      await tester.pumpAndSettle();
+      expect(heldKey('held-33-plate'), findsOne);
+      expect(heldKey('held-89-plate'), findsNothing);
+      await tester.tap(groupOf(TrackerEpicGroup.closed));
+      await tester.pumpAndSettle();
+      expect(heldKey('held-89-plate'), findsOne);
+      expect(heldKey('held-90-plate'), findsOne);
+      expect(heldKey('held-91-plate'), findsNothing);
+
+      // The session's own, kept with the window's layout; the page of the
+      // project keeps its groups as they were, open.
+      final epic = trackerTabPath(epicProject, const TrackerNumber(30));
+      final read = WindowLayout.decode(window.layout.encode())!;
+      for (final group in [TrackerEpicGroup.pending, TrackerEpicGroup.closed]) {
+        expect(read.isHeldEpicShown('job:975e0f1b', group, epic), isTrue);
+      }
+      expect(window.layout.projectPages, isEmpty);
+
+      await tester.tap(groupOf(TrackerEpicGroup.pending));
+      await tester.pumpAndSettle();
+      expect(heldKey('held-33-plate'), findsNothing);
+      expect(heldKey('held-89-plate'), findsOne);
+    });
+
+    testWidgets("a press on a task's plate opens it, on its sign too, as on "
+        '«In progress»', (tester) async {
+      await leadsEpic(tester);
+      await tester.tap(heldKey('held-31-type-none'));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(
+        helper.requests.where((request) => request.type == 'tracker_change'),
+        isEmpty,
+      );
+      expect(
+        window.layout.fileTabs.values.single.shown,
+        trackerTabPath(epicProject, const TrackerNumber(31)),
+      );
+    });
+
+    // What lets the words chosen at the top of the Conversation go: a task
+    // of the epic another session holds, renamed by it, and a group opened
+    // (the review of the design of task 567, finding 2).
+    testWidgets("the epic's words said tell another session's change", (
+      tester,
+    ) async {
+      final book = await leadsEpic(tester);
+      String said() => tester
+          .widget<SessionWordsField>(find.byType(SessionWordsField))
+          .held!
+          .said;
+
+      final before = said();
+      expect(before, contains('Item 32'));
+      // One in a folded group is not on the screen: its change lets go of
+      // nothing (the review of task 567).
+      expect(before, isNot(contains('Item 33')));
+      expect(before, isNot(contains('Row 89')));
+      await tester.tap(groupOf(TrackerEpicGroup.pending));
+      await tester.pumpAndSettle();
+      final opened = said();
+      expect(opened, contains('Item 33'));
+
+      helper.reply('tracker_list', {
+        'project': epicProject,
+        'exists': true,
+        'revision': 2,
+        'archive': {'version': 'v1'},
+        'items': [
+          for (final item in book.list(epicProject)!.items)
+            {
+              'number': item.number,
+              'folder': item.folder,
+              'is_epic': item.isEpic,
+              'epic': item.epic,
+              'title': item.number == 32 ? 'Renamed' : item.title,
+              'status': item.status?.name,
+              'session': item.number == 32 ? 'claude other' : 'claude conv-it',
+            },
+        ],
+        'aliases': <String, Object?>{},
+        'notes': null,
+      });
+      helper.publish(
+        snapshotJson(
+            agents: [
+              agentSessionJson(
+                id: 'it',
+                vendor: 'claude',
+                jobId: '975e0f1b',
+                conversationId: 'CONV-IT',
+              ),
+            ],
+          )
+          ..['trackers'] = [
+            {'project': epicProject, 'revision': 2},
+          ],
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(said(), isNot(opened));
+      expect(said(), contains('Renamed'));
+    });
+
+    // The bar of an epic counts the tasks done by the list, the group by the
+    // archive's rows: short of one another, the board says why (the review
+    // of the design of task 567, finding 1).
+    testWidgets('an archive not read whole is said over the foot', (
+      tester,
+    ) async {
+      await leadsEpic(tester, archiveFails: true);
+      expect(heldKey('tracker-working-archive-problem:$epicProject'), findsOne);
+    });
+
+    // The review of task 567: a project with nothing held any more and no
+    // row of its archive read gave no part, and the failure went unsaid.
+    testWidgets('an archive not read is said with nothing held any more, of '
+        "the session's own projects alone", (tester) async {
+      await leadsEpic(tester, archiveFails: true, held: false);
+      final problem = heldKey('tracker-working-archive-problem:$epicProject');
+      expect(problem, findsNothing);
+      window
+        ..holdTrackerTabs({
+          'job:975e0f1b': [trackerTabPath(epicProject, TrackerNumber(31))],
+        })
+        ..holdTrackerTabs(const {});
+      await tester.pumpAndSettle();
+      expect(heldKey('held-31-plate'), findsNothing);
+      expect(problem, findsOne);
     });
 
     testWidgets('closing the shown tab shows the console', (tester) async {
@@ -4985,10 +5156,8 @@ void main() {
 
         await _pressHistoryTab(tester);
         await tester.pumpAndSettle();
-        String heldTitle(int number) => tester
-            .widget<Text>(find.byKey(ValueKey('held-$number')))
-            .textSpan!
-            .toPlainText();
+        String heldTitle(int number) =>
+            tester.widget<Text>(find.byKey(ValueKey('held-$number'))).data!;
         expect([heldTitle(13), heldTitle(14)], ['Feed', 'Card']);
         expect(
           tester.getTopLeft(find.byKey(const ValueKey('held-13-plate'))).dy,
@@ -4998,7 +5167,7 @@ void main() {
         );
         expect(
           find.descendant(
-            of: find.byKey(const ValueKey('held-header')),
+            of: find.byType(TrackerBoard),
             matching: find.byWidgetPredicate(
               (widget) => switch (widget.key) {
                 ValueKey<String>(:final value) => value.endsWith('-plate'),
@@ -5010,9 +5179,10 @@ void main() {
         );
       });
 
-      // Task 237: the button over the items a session holds turns their
-      // view, and the window keeps the view of each row; a row no view was
-      // chosen for has the compact one (task 539).
+      // Task 237: the button in the bar of tabs, as over «In progress»
+      // (task 567), turns the view of the items a session holds, and the
+      // window keeps the view of each row; a row no view was chosen for has
+      // the full one, its tasks of no epic (task 539).
       testWidgets("the view of a session's items is its row's, kept by the "
           'window', (tester) async {
         final (controller, consoles) = await withTracker(tester, [
@@ -5025,13 +5195,20 @@ void main() {
         await tester.pumpAndSettle();
         await _pressHistoryTab(tester);
         await tester.pumpAndSettle();
-        HeldView drawn() => tester
-            .widget<HeldHeader>(find.byKey(const ValueKey('held-header')))
-            .view;
-        expect(window.layout.heldViewOf(job), HeldView.compact);
-        expect(drawn(), HeldView.compact);
+        HeldView drawn() =>
+            tester.widget<TrackerBoard>(find.byType(TrackerBoard)).view;
+        expect(window.layout.heldViewOf(job), isNull);
+        expect(drawn(), HeldView.full);
         final button = find.byKey(const ValueKey('held-view-button'));
-        for (final view in [HeldView.full, HeldView.compact, HeldView.full]) {
+        expect(
+          find.descendant(of: find.byType(FileTabsBar), matching: button),
+          findsOne,
+        );
+        for (final view in [
+          HeldView.compact,
+          HeldView.full,
+          HeldView.compact,
+        ]) {
           await tester.tap(button);
           await tester.pumpAndSettle();
           expect(window.layout.heldViewOf(job), view);
@@ -5040,8 +5217,68 @@ void main() {
         expect(find.byKey(const ValueKey('held-13-plate')), findsOne);
         expect(
           WindowLayout.decode(window.layout.encode())!.heldViewOf(job),
-          HeldView.full,
+          HeldView.compact,
         );
+
+        // Of the Conversation alone: over the console there is no board.
+        await tester.tap(find.text(words.fileTabConsole));
+        await tester.pumpAndSettle();
+        expect(button, findsNothing);
+      });
+
+      // «по умолчанию режим "Компактно"», «надо в Беседе, где задача, но нет
+      // эпика» (the owner, 2026-12-26, task 539).
+      testWidgets('with an epic among the items the view starts compact; with '
+          'no items there is no button', (tester) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(10, 'Payments', epic: true),
+          itemOf(13, 'Feed', status: 'working'),
+        ]);
+        await show(tester, controller, consoles, '975e0f1b');
+        await _pressHistoryTab(tester);
+        await tester.pumpAndSettle();
+        final button = find.byKey(const ValueKey('held-view-button'));
+        expect(button, findsNothing);
+        expect(find.byType(TrackerBoard), findsNothing);
+        window.holdTrackerTabs({
+          job: [
+            for (final n in [10, 13]) trackerTabPath(project, TrackerNumber(n)),
+          ],
+        });
+        await tester.pumpAndSettle();
+        expect(button, findsOne);
+        expect(
+          tester.widget<TrackerBoard>(find.byType(TrackerBoard)).view,
+          HeldView.compact,
+        );
+      });
+
+      // «и "В работе" и в Беседе должен быть один виджет» (the owner,
+      // 2026-12-26, task 567).
+      testWidgets('the top of a Conversation and the tab in progress draw one '
+          'board', (tester) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(13, 'Feed', status: 'working'),
+        ]);
+        await show(tester, controller, consoles, '975e0f1b');
+        window.holdTrackerTabs({
+          job: [trackerTabPath(project, TrackerNumber(13))],
+        });
+        await _pressHistoryTab(tester);
+        await tester.pumpAndSettle();
+        Finder on(Type place) => find.descendant(
+          of: find.byType(place),
+          matching: find.byType(TrackerBoard),
+        );
+        expect(on(SessionWordsField), findsOne);
+        controller.showProject(project);
+        window.changeProjectPage(
+          project,
+          (page) => page.copyWith(tab: ProjectPageTab.working),
+        );
+        await tester.pumpAndSettle();
+        expect(on(TrackerWorkingView), findsOne);
+        expect(on(SessionWordsField), findsNothing);
       });
 
       /// Where the tracker's items on the bar stand scrolled.
@@ -5381,6 +5618,123 @@ void main() {
         expect(todo.shownProject, isNull);
       });
 
+      // Task 533: the links under the folder and the cards of the tracker.
+      testWidgets('has links to its folder and to its repository on the web', (
+        tester,
+      ) async {
+        final room = Directory.systemTemp.createTempSync('saqlume-project');
+        addTearDown(() => room.deleteSync(recursive: true));
+        Directory('${room.path}/.git').createSync();
+        final config = File('${room.path}/.git/config')
+          ..writeAsStringSync('[core]\n');
+        final opened = NoLinkOpener();
+        final consoles = tabConsoles();
+        final controller = await open(
+          tester,
+          consoles: consoles,
+          window: window,
+          tracker: TrackerBook.new,
+          host: (controller) => WindowPanelHost(
+            controller,
+            consoles.conductor,
+            const NativeControl(),
+            (_) {},
+            () {},
+            opened,
+          ),
+        );
+        final repo = find.byKey(const Key('project-page-repo'));
+
+        controller.showProject(room.path);
+        await tester.pumpAndSettle();
+        expect(repo, findsNothing);
+        expect(
+          find.byKey(const Key('project-page-start-tracker')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('project-page-reveal')));
+        expect(opened.asked, [Uri.directory(room.path)]);
+
+        // Published since: the link comes once the page is built again.
+        config.writeAsStringSync(
+          '[remote "origin"]\n\turl = https://github.com/ann/app.git\n',
+        );
+        controller.openSection(DashboardSection.overview);
+        await tester.pumpAndSettle();
+        controller.showProject(room.path);
+        await tester.pumpAndSettle();
+        expect(find.text(words.gitCardOpenOnGitHub), findsOneWidget);
+        await tester.tap(repo);
+        expect(opened.asked.last, Uri.parse('https://github.com/ann/app'));
+      });
+
+      // «добавь кнопку открытия проекта в редакторе» (the owner,
+      // 2026-12-26).
+      testWidgets('has a link to its folder in the code editor, once the '
+          'computer has one', (tester) async {
+        final room = Directory.systemTemp.createTempSync('saqlume-project');
+        addTearDown(() => room.deleteSync(recursive: true));
+        const code = CodeEditor(
+          id: 'vscode',
+          name: 'Visual Studio Code',
+          app: '/Applications/Visual Studio Code.app',
+        );
+        const cursor = CodeEditor(
+          id: 'cursor',
+          name: 'Cursor',
+          app: '/Applications/Cursor.app',
+        );
+        var installed = <CodeEditor>[];
+        final opened = <(String, String)>[];
+        final editors = CodeEditors(
+          remembered: () => null,
+          remember: (_) {},
+          find: () async => installed,
+          open: (editor, path, {line, column}) async {
+            opened.add((editor.id, path));
+            return true;
+          },
+        );
+        addTearDown(editors.dispose);
+        final consoles = tabConsoles();
+        final controller = await open(
+          tester,
+          consoles: consoles,
+          window: window,
+          host: (controller) => WindowPanelHost(
+            controller,
+            consoles.conductor,
+            const NativeControl(),
+            (_) {},
+            () {},
+            NoLinkOpener(),
+            () => const [],
+            editors,
+          ),
+        );
+        final link = find.byKey(const Key('project-page-editor'));
+        controller.showProject(room.path);
+        await tester.pumpAndSettle();
+        expect(link, findsNothing);
+
+        installed = [code];
+        await editors.refresh();
+        await tester.pumpAndSettle();
+        expect(
+          find.text(words.worktreeOpenInEditor('Visual Studio Code')),
+          findsOneWidget,
+        );
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+        expect(opened, [('vscode', room.path)]);
+
+        // Of several the owner is asked, and the link names none.
+        installed = [code, cursor];
+        await editors.refresh();
+        await tester.pumpAndSettle();
+        expect(find.text(words.worktreeOpenInCodeEditor), findsOneWidget);
+      });
+
       /// A folder that keeps a tracker of [items].
       String withTracker([List<Map<String, Object?>> items = const []]) {
         final room = Directory.systemTemp.createTempSync('saqlume-project');
@@ -5533,6 +5887,84 @@ void main() {
         await tester.pumpAndSettle();
         expect(window.layout.projectPageOf(room).tab, ProjectPageTab.project);
         expect(find.byType(TrackerWorkingView), findsNothing);
+      });
+
+      // The page of a working copy keeps its own tab, and the view and the
+      // folds of the tasks by the tracker's folder: kept by the copy's, its
+      // tab «In progress» and the epic opened from it parted (the review of
+      // the design of task 539, point 90 of the bar).
+      testWidgets("a working copy's page shares the view and the folds of its "
+          "tasks with the epic's", (tester) async {
+        final items = [
+          {...task(10), 'is_epic': true},
+          {...task(13), 'epic': 10},
+          {...task(14, status: 'open'), 'epic': 10},
+        ];
+        final room = withTracker(items);
+        final copy = '$room/.claude/worktrees/card';
+        Directory('$room/.git/worktrees/card').createSync(recursive: true);
+        File('$room/.git/worktrees/card/commondir')
+            .writeAsStringSync('../..\n');
+        Directory(copy).createSync(recursive: true);
+        File('$copy/.git')
+            .writeAsStringSync('gitdir: $room/.git/worktrees/card\n');
+        helper.replyBy(
+          'tracker_task',
+          (payload) => {
+            'item': items.firstWhere(
+              (item) => item['number'] == payload['number'],
+            ),
+            'folder': '$room/.tracker/x',
+            'body': '',
+            'entries': <Object?>[],
+          },
+        );
+        final consoles = tabConsoles();
+        late final TrackerBook book;
+        final controller = await open(
+          tester,
+          consoles: consoles,
+          window: window,
+          tracker: (controller) => book = TrackerBook(controller),
+        );
+        Finder key(String key) => find.byKey(ValueKey(key));
+        controller.showProject(copy);
+        await tester.runAsync(() async {
+          await book.watch(copy);
+          await pumpEventQueue();
+        });
+        await tester.pumpAndSettle();
+        await tester.tap(working);
+        await tester.pumpAndSettle();
+        await tester.tap(key('project-working-view'));
+        await tester.pumpAndSettle();
+        final pending = key(
+          'tracker-working-fold-${TrackerEpicGroup.pending.name}-10',
+        );
+        await tester.tap(pending);
+        await tester.pumpAndSettle();
+        expect(key('held-14-plate'), findsNothing);
+
+        consoles.links.trackerItem!(room, TrackerNumber(10));
+        await tester.pumpAndSettle();
+        expect(find.byType(TrackerWorkingView), findsNothing);
+        expect(
+          tester.widget<HeldTaskPlate>(find.byType(HeldTaskPlate)).view,
+          HeldView.full,
+        );
+        expect(key('held-14-plate'), findsNothing);
+        await tester.tap(key('tracker-epic-view'));
+        await tester.pumpAndSettle();
+        await tester.tap(pending);
+        await tester.pumpAndSettle();
+
+        controller.showProject(copy);
+        await tester.pumpAndSettle();
+        final page = tester
+            .widget<TrackerWorkingView>(find.byType(TrackerWorkingView))
+            .page;
+        expect(page.view, HeldView.compact);
+        expect(page.isFolded(TrackerEpicGroup.pending, 10), isFalse);
       });
 
       testWidgets('a file opened over it goes by the page, and stays with it', (

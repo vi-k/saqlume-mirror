@@ -106,13 +106,16 @@ struct LoadAsk: Equatable, Sendable {
     /// (task 543).
     var within: [String]
     var ancestry: [ProcessIdentity]
+    /// The run is inside a place of a project's queue, found so by both: while
+    /// it waits, everybody in that queue waits with it.
+    var isInQueue: Bool
 
     init(
         label: String, command: [String] = [], cwd: String = "", session: String? = nil,
         sessionName: String? = nil, root: ProcessIdentity? = nil, loadClass: LoadClass = .default,
         routine: LoadRoutine? = nil, pauses: Bool = false, keeper: ProcessIdentity? = nil,
         thread: String? = nil, heavyRun: HeavyRunFingerprint? = nil, within: [String] = [],
-        ancestry: [ProcessIdentity] = []
+        ancestry: [ProcessIdentity] = [], isInQueue: Bool = false
     ) {
         self.label = label
         self.command = command
@@ -128,6 +131,7 @@ struct LoadAsk: Equatable, Sendable {
         self.heavyRun = heavyRun
         self.within = within
         self.ancestry = ancestry
+        self.isInQueue = isInQueue
     }
 }
 
@@ -268,6 +272,12 @@ struct LoadEntry: Equatable, Sendable {
     /// Why it may not go, its own reasons; those of a periodic run are the
     /// run's (`LoadBook.runs`).
     var reasons: Set<LoadPauseBy> = []
+    /// The share it was told with its place, and how many places there were
+    /// then: the command has the share in its environment and keeps it to its
+    /// end, whatever the number of places becomes (task 558). Nil for a run
+    /// back from a wrapper that does not say.
+    var share: LoadShare?
+    var placesThen: Int?
     /// It came back holding its place: to a new helper its tree may stand
     /// from the one before.
     var cameBack = false
@@ -394,8 +404,8 @@ enum LoadToken {
 /// their `since`, and for `grace` after the first sampling cycle nothing is
 /// handed out, so they find their places before newcomers do.
 struct LoadBook: Equatable, Sendable {
-    /// The number of places: a ratio of runs, as `CHECK_SLOTS` is, so it
-    /// holds on any Mac. One run's steps leave much of the machine idle and a
+    /// The number of places unless the owner sets another (`runs.at_once`): a
+    /// ratio of runs, as `CHECK_SLOTS` is, so it holds on any Mac. One run's steps leave much of the machine idle and a
     /// second fills it; a third only splits the cores again.
     static let defaultPlaces = 2
     /// How long after the first sampling cycle a new helper hands out
@@ -406,7 +416,7 @@ struct LoadBook: Equatable, Sendable {
     /// second press.
     static let yieldPatience: TimeInterval = 30
 
-    let places: Int
+    private(set) var places: Int
     private(set) var entries: [String: LoadEntry] = [:]
     /// The owner's hand: no new places while set, nested runs and holders go
     /// on. The desk keeps it in a file, so a helper rebuilt by an agent does
@@ -436,6 +446,31 @@ struct LoadBook: Equatable, Sendable {
         self.held = held
         self.turns = turns
         self.nextSeq = (turns.values.map(\.seq).max() ?? -1) + 1
+    }
+
+    /// Another number of places; false when it is no news. Nobody loses a
+    /// place: with more runs going than there are places now, the next one
+    /// waits till enough of them end.
+    @discardableResult
+    mutating func setPlaces(_ number: Int) -> Bool {
+        let number = max(1, number)
+        guard places != number else { return false }
+        places = number
+        return true
+    }
+
+    /// How many places may still be handed out: the free ones, less the runs
+    /// that go in files past the last place, of the book's (`counted`) or not
+    /// (`beyond`) — left from when there were more places. Below nothing when
+    /// more go than there are places.
+    func room(freePlaces: [Int], beyond: Set<Int> = []) -> Int {
+        open(freePlaces).count - counted.union(beyond).filter { $0 > places }.count
+    }
+
+    /// Of the files seen free, those of a place nobody has, the lowest first.
+    private func open(_ freePlaces: [Int]) -> [Int] {
+        let taken = counted
+        return Set(freePlaces).filter { (1...places).contains($0) && !taken.contains($0) }.sorted()
     }
 
     func isBusy(_ entry: LoadEntry) -> Bool { entry.ask.root.map(busy.contains) == true }
@@ -475,11 +510,14 @@ struct LoadBook: Equatable, Sendable {
     /// stop, one with a reason to stand, one of a run not to be begun while
     /// the owner is here, and an idle one while another idle run stands —
     /// each standing run keeps its memory, and a Mac full of them would
-    /// have none.
+    /// have none. The last two pass by nobody inside a place of a project's
+    /// queue: that queue would stand till the owner leaves the Mac (the review
+    /// of task 543, round 2, finding 3).
     private func isAdmitted(_ entry: LoadEntry) -> Bool {
         // An older wrapper told to stop before its command began waits for
         // its place all the same, and ends with it.
         guard entry.stops == 0 || !entry.ask.pauses, reasons(entry).isEmpty else { return false }
+        if entry.ask.isInQueue { return true }
         if let run = entry.run, runs[run]?.ownerHere == true, !begun.contains(run) { return false }
         guard entry.ask.loadClass == .idle, !entry.stands else { return true }
         let another = entries.values.contains {
@@ -625,7 +663,8 @@ struct LoadBook: Equatable, Sendable {
     /// request waiting again first: its lock would fail.
     mutating func reclaim(
         place: Int, token shown: String, ask: LoadAsk, connection: LoadConnection,
-        since: Date? = nil, heldSince told: Date? = nil, now: Date, token newToken: () -> String
+        since: Date? = nil, heldSince told: Date? = nil, share: LoadShare? = nil, now: Date,
+        token newToken: () -> String
     ) -> String {
         if let same = entries[shown], same.place == place {
             var moved = same
@@ -633,6 +672,7 @@ struct LoadBook: Equatable, Sendable {
             moved.ask.keeper = ask.keeper
             moved.state = .holding(
                 place: place, since: heldSince(same) ?? max(same.since, min(told ?? now, now)))
+            moved.share = moved.share ?? share
             moved.goesOn()
             moved.cameBack = true
             entries[shown] = moved
@@ -647,6 +687,7 @@ struct LoadBook: Equatable, Sendable {
         var entry = newEntry(
             token, ask, connection, since: stoodSince,
             state: .holding(place: place, since: max(stoodSince, min(told ?? now, now))))
+        entry.share = share
         entry.cameBack = true
         entries[token] = entry
         if let run = entry.run { begun.insert(run) }
@@ -660,13 +701,14 @@ struct LoadBook: Equatable, Sendable {
     /// periodic run's reasons are its desk's to say.
     mutating func park(
         token shown: String, ask: LoadAsk, connection: LoadConnection, by: LoadPauseBy, since: Date?,
-        stoodAt: Date, now: Date, token newToken: () -> String
+        stoodAt: Date, share: LoadShare? = nil, now: Date, token newToken: () -> String
     ) -> String {
         if let same = entries[shown] {
             var moved = same
             moved.connection = connection
             moved.ask.keeper = ask.keeper
             moved.state = .waiting
+            moved.share = moved.share ?? share
             moved.stands = moved.stops == 0
             moved.stoodAt = moved.stoodAt ?? min(stoodAt, now)
             moved.frozen = true
@@ -675,6 +717,7 @@ struct LoadBook: Equatable, Sendable {
         }
         let token = LoadToken.isWellFormed(shown) ? shown : fresh(newToken)
         var entry = newEntry(token, ask, connection, since: min(since ?? now, now), state: .waiting)
+        entry.share = share
         entry.stands = true
         entry.stoodAt = min(stoodAt, now)
         entry.frozen = true
@@ -905,13 +948,14 @@ struct LoadBook: Equatable, Sendable {
     /// and wait past the free places, less the places already on their way —
     /// of a run that stands, or is stopped; the ones that came latest first,
     /// losing least. None while the book hands out nothing — held or within
-    /// the grace — since a place given up would go to nobody.
+    /// the grace — nor while all of them together would not make room for one:
+    /// a place given up would go to nobody.
     ///
     /// A run whose wrapper lets its lock go stands (`stands`) and loses
     /// nothing; returned are only those to be stopped: of an older wrapper,
     /// or standing for `yieldPatience` with its lock still held. One told to
     /// stop for as long and still there is stopped again, KILL.
-    mutating func yields(now: Date, freePlaces: [Int]) -> [LoadYield] {
+    mutating func yields(now: Date, freePlaces: [Int], beyond: Set<Int> = []) -> [LoadYield] {
         var out: [LoadYield] = []
         for entry in entries.values.sorted(by: { $0.seq < $1.seq })
         where !entry.yieldKilled && !isBusy(entry) && entry.yieldingSince.map({ now.timeIntervalSince($0) >= Self.yieldPatience }) == true {
@@ -920,9 +964,8 @@ struct LoadBook: Equatable, Sendable {
             out.append(LoadYield(token: entry.token, connection: entry.connection, stop: .kill, by: .yield))
         }
         guard mayGrant(now: now) else { return out }
-        let taken = counted
-        let free = Set(freePlaces).filter { (1...places).contains($0) && !taken.contains($0) }.count
         let waiting = admitted.filter { $0.ask.loadClass == .default }.count
+        guard waiting > 0 else { return out }
         func overdue(_ entry: LoadEntry) -> Bool {
             // One that stood and has just been given its place is on its way.
             guard entry.stands, case .holding = entry.state, let since = entry.stoodAt else { return false }
@@ -931,13 +974,15 @@ struct LoadBook: Equatable, Sendable {
         let onTheirWay = entries.values.filter {
             !$0.isWaiting && ($0.stops > 0 || ($0.stands && !overdue($0)))
         }.count
-        let need = max(0, waiting - free) - onTheirWay
+        let coming = room(freePlaces: freePlaces, beyond: beyond) + onTheirWay
+        let need = waiting - coming
         guard need > 0 else { return out }
         let idle = entries.values
             .filter {
                 !$0.isWaiting && $0.ask.loadClass == .idle && $0.stops == 0 && (!$0.stands || overdue($0)) && !isBusy($0)
             }
             .sorted { (placeSince($0), $0.seq) > (placeSince($1), $1.seq) }
+        guard coming + idle.count > 0 else { return out }
         for entry in idle.prefix(need) {
             if entry.ask.pauses, !entry.stands {
                 // One granted and not locked yet is asked once it is.
@@ -960,18 +1005,24 @@ struct LoadBook: Equatable, Sendable {
     /// `freePlaces` are the files whose lock was free at the probe; of them,
     /// those the book counts as granted or held are left out (a granted
     /// file looks free until its lock is taken), and so is any number past
-    /// `places`. A waiter is given one file at a time, and only the first
-    /// in the queue: a place is never handed past someone ahead who may go.
-    mutating func settle(now: Date, freePlaces: [Int]) -> [LoadGrant] {
+    /// `places`. A free file is not yet a place: `beyond` are the files past
+    /// the last place that somebody outside the book holds, and each run in
+    /// one takes the room of another (`room`). A waiter is given one file at
+    /// a time, and only the first in the queue: a place is never handed past
+    /// someone ahead who may go. `share` is what a run given a place now is
+    /// told; one that stood goes on with its own.
+    mutating func settle(
+        now: Date, freePlaces: [Int], beyond: Set<Int> = [], share: LoadShare? = nil
+    ) -> [LoadGrant] {
         guard mayGrant(now: now) else { return [] }
-        let taken = counted
-        var free = Array(Set(freePlaces)).filter { (1...places).contains($0) && !taken.contains($0) }
-            .sorted()
+        var free = open(freePlaces).prefix(max(0, room(freePlaces: freePlaces, beyond: beyond)))
         var given: [LoadGrant] = []
         for waiter in admitted {
             guard !free.isEmpty else { break }
             let place = free.removeFirst()
             entries[waiter.token]?.state = .granted(place: place, at: now)
+            entries[waiter.token]?.share = (waiter.stands ? waiter.share : nil) ?? share
+            entries[waiter.token]?.placesThen = places
             given.append(LoadGrant(token: waiter.token, connection: waiter.connection, place: place))
         }
         return given

@@ -645,6 +645,23 @@ final class DeviceGuardTests: XCTestCase {
         XCTAssertNotNil(boxes[3].read(vendor: .claude, sessionID: session))
     }
 
+    /// The note about a place held for nothing is the session's: a subagent
+    /// may not manage the run (task 552).
+    func testTheNoteOfAPlaceRidesOnlyOnTheSessionsOwnCall() throws {
+        let socket = try temporaryFolder().appendingPathComponent("run/helper.sock")
+        let places = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.placeFolder)
+        XCTAssertEqual(LeaseNoticeBox.placeFolder, "place-notices")
+        try places.post("the place", vendor: .claude, sessionID: session)
+        let guardian = DeviceGuard(
+            line: StubDeviceGuardLine(answer: nil), environment: [:], placeNotices: places)
+        var subagent = try XCTUnwrap(try JSONSerialization.jsonObject(with: bash("ls")) as? [String: Any])
+        subagent["agent_id"] = "a1b2c3"
+
+        XCTAssertNil(try told(guardian, .claude, JSONSerialization.data(withJSONObject: subagent)))
+        XCTAssertEqual(try told(guardian, .claude, bash("ls")), "the place")
+        XCTAssertNil(try told(guardian, .claude, bash("ls")))
+    }
+
     /// The boxes of a session, in the order their notices are told.
     private func everyBox() throws -> [LeaseNoticeBox] {
         let socket = try temporaryFolder().appendingPathComponent("run/helper.sock")

@@ -291,6 +291,10 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// a helper that predates it.
     private(set) var limitCalls: [LimitCall] = []
 
+    /// What is wrong in the owner's settings file (task 558), for the window's
+    /// banner; nil when nothing is. Set where the snapshot is published.
+    private(set) var settingsProblems: SettingsProblems?
+
     /// The load desk (task 148): who holds the two places of heavy runs, who
     /// waits, which places runs outside the desk hold, whether the owner
     /// holds the queue. Set where the snapshot is published, from the desk
@@ -379,6 +383,13 @@ struct Snapshot: Codable, Equatable, Sendable {
         return shown
     }
 
+    /// The same snapshot with what is wrong in the settings file.
+    func showing(settingsProblems: SettingsProblems?) -> Snapshot {
+        var shown = self
+        shown.settingsProblems = settingsProblems
+        return shown
+    }
+
     /// The same snapshot showing the load desk as [loadDesk]; nil shows none.
     func showing(loadDesk: LoadDeskState?) -> Snapshot {
         var shown = self
@@ -446,6 +457,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         case rateLimits
         case codexRateLimits
         case limitCalls
+        case settingsProblems
         case loadDesk
         case presence
     }
@@ -509,6 +521,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         rateLimits = try container.decodeIfPresent([LoginRateLimits].self, forKey: .rateLimits) ?? []
         codexRateLimits = try container.decodeIfPresent(LoginRateLimits.self, forKey: .codexRateLimits)
         limitCalls = try container.decodeIfPresent([LimitCall].self, forKey: .limitCalls) ?? []
+        settingsProblems = try? container.decodeIfPresent(SettingsProblems.self, forKey: .settingsProblems)
         loadDesk = try container.decodeIfPresent(LoadDeskState.self, forKey: .loadDesk)
         presence = try? container.decodeIfPresent(SnapshotPresence.self, forKey: .presence)
     }
@@ -552,6 +565,11 @@ struct SnapshotTracker: Codable, Equatable, Sendable {
     /// Grows when a task of it has a new boundary of its work (task 452);
     /// left out before the first.
     var changes: Int? = nil
+    /// Moves when the helper holds a new word for a session of it
+    /// (`holdSessionWord`): born of no change of the tracker's, it moves no
+    /// revision, and the window reads the list again by this (task 530).
+    /// Left out before the first.
+    var words: Int? = nil
 }
 
 /// One record of the lease journal as the panel draws it: on which phone,

@@ -55,13 +55,13 @@
   "lib/console/drawer_menu.dart": [
     "MenuItemButton.onPressed: action.onPressed"
   ],
-  "lib/console/held_header.dart": [
-    "HeldSection.onPressed: alone ? section.open : null",
+  "lib/console/held_plates.dart": [
+    "PlainPress.onPressed: open",
+    "HeldSection.onPressed: alone ? task.open : null"
+  ],
+  "lib/console/held_view_button.dart": [
     "Semantics.onTap: press",
     "GestureDetector.onTap: press"
-  ],
-  "lib/console/held_plates.dart": [
-    "PlainPress.onPressed: open"
   ],
   "lib/console/history_list.dart": [
     "InkWell.onTap: available ? () => _choose(index) : null"
@@ -81,6 +81,17 @@
   "lib/console/shell_view.dart": [
     "GestureDetector.onTap: _closeHistory",
     "TerminalView.onTapUp: (details, cell) => openPlainLink( widget.links, shell.terminal, cell, …"
+  ],
+  "lib/dashboard/project/project_page.dart": [
+    "TextButton.icon.onPressed: onPressed"
+  ],
+  "lib/dashboard/project/project_short_name.dart": [
+    "TextButton.onPressed: onPressed",
+    "OutlinedButton.icon.onPressed: onPressed",
+    "FilledButton.tonal.onPressed: able && !bad ? () => unawaited(_save()) : null"
+  ],
+  "lib/dashboard/project/project_tracker_cards.dart": [
+    "FilledButton.tonal.onPressed: connected && known && !_starting ? () => unawaited(_start()) : null"
   ],
   "lib/dashboard/settings/settings_page.dart": [
     "FilledButton.onPressed: () => Navigator.of(context) .pop(_UninstallChoice(deleteLocalData: _de…",
@@ -115,7 +126,7 @@
     "CompactRow.onTap: routine != null ? _openTask(routine) : _openSession(known)"
   ],
   "lib/panel/blocks/todo_block.dart": [
-    "MenuItemButton.onPressed: tracker.connected ? () => unawaited(_startTracker(project, todo: todo)…"
+    "MenuItemButton.onPressed: tracker.connected ? () => unawaited( _startTracker( project, (tracker,…"
   ],
   "lib/panel/blocks/tracker_routine_block.dart": [
     "RowAction.sign.onPressed: () => unawaited(_run(tracker, task))",
@@ -334,13 +345,6 @@
   ],
   "lib/tracker/tracker_wait_dialog.dart": [
     "FilledButton.onPressed: _sending ? null : () => _wait()"
-  ],
-  "lib/tracker/tracker_workflow_view.dart": [
-    "TextButton.onPressed: () => Navigator.of(dialog).pop()"
-  ],
-  "lib/tracker/tracker_working_view.dart": [
-    "HeldSection.onPressed: tasks.isEmpty ? keyed.task.open : null",
-    "HeldSection.onPressed: keyed.task.open"
   ],
   "lib/window/centre.dart": [
     "TextButton.onPressed: onPressed"

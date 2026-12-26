@@ -33,10 +33,12 @@ extension LiveHelperDaemon {
         let desk = LoadDesk(
             files: dependencies.loadPlaceFiles,
             stateDirectory: foundation.paths.baseDirectory,
+            places: await foundation.settings.values[.runsAtOnce],
             ncpu: machine.ncpu,
             memsize: machine.memsize,
             clock: dependencies.clock
         )
+        await foundation.settings.onChange(.runsAtOnce) { await desk.setPlaces($0) }
         let changes = await desk.changes()
         let yields = await desk.yieldings()
         let freezings = await desk.freezings()
@@ -382,7 +384,7 @@ extension LiveHelperDaemon {
                 },
                 pauses: place.pauses, keeper: caller, thread: context.thread,
                 heavyRun: routine == nil && place.owner == nil ? heavyRun(ofWrapper: caller, cwd: place.cwd) : nil,
-                within: place.within, ancestry: ancestry),
+                within: place.within, ancestry: ancestry, isInQueue: isWithin),
             since: place.since,
             holding: place.holding,
             parked: place.parked,

@@ -162,7 +162,7 @@ extension LiveHelperDaemon {
                         workflow: workflow, language: language))
             }
         }
-        if status == .review, await isLastHandover(of: written.item, by: agent, desk: place.desk, workflow: workflow) {
+        if status == .review, await isHandedOverToClose(written.item, by: agent, desk: place.desk, workflow: workflow) {
             payload["after_close"] = .string(Self.afterCloseText)
         }
         // Set to wait: on what, as the desk took the list (task 135).
@@ -197,12 +197,13 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: "tracker_task_status", payload: payload)
     }
 
-    /// Whether [item], handed over by [agent], waits for the acceptance that
-    /// closes it and is all the open work of a session of the owner's here:
-    /// what the session does then is still in its context, and nowhere else
-    /// (task 530).
-    private func isLastHandover(
-        of item: TrackerItem, by agent: TrackerAgent, desk: TrackerDesk, workflow: TrackerWorkflowChoice
+    /// Whether [item], handed over by [agent], a session of the owner's,
+    /// waits for the acceptance that closes it: what the session does then is
+    /// still in its context, and nowhere else (task 530). Whatever else it
+    /// has open: any of its tasks may turn out the last to close. But for a
+    /// task of an epic it leads, after which the epic goes on.
+    private func isHandedOverToClose(
+        _ item: TrackerItem, by agent: TrackerAgent, desk: TrackerDesk, workflow: TrackerWorkflowChoice
     ) async -> Bool {
         guard let holder = Self.trackerHolder(agent.holder), isOwnersSession(holder) else { return false }
         if item.isEpic || item.isRelease {
@@ -213,7 +214,8 @@ extension LiveHelperDaemon {
             guard item.status == .review else { return false }
             if let stage = item.stage, stage != TrackerDesk.cycle(of: item, in: workflow)?.last.id { return false }
         }
-        return await desk.openWork(of: agent.held).allSatisfy { $0.number == item.number || $0.epic == item.number }
+        guard let epic = item.epic else { return true }
+        return await !desk.openWork(of: agent.held).contains { $0.number == epic }
     }
 
     /// `set_stage`: the item moves onto stage `stage` of the workflow that

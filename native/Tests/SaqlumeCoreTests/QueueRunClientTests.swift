@@ -46,6 +46,40 @@ final class QueueRunClientTests: XCTestCase {
         XCTAssertTrue(runs[0].said.contains("place 1 of the queue landing after"), runs[0].said)
     }
 
+    /// Who waits is told who holds the place and who stands ahead, not the
+    /// number alone: a terminal has no other way to ask.
+    func testAWaiterIsToldWhoStandsAhead() async throws {
+        try stand.add("landing")
+        let helper = try await stand.startHelper()
+        func start(_ label: String, _ script: String) throws -> QueueRunStand.Run {
+            try stand.run(arguments: ["--queue", "landing", "--label", label, "--", "sh", "-c", script])
+        }
+        let holder = try start("merge 1", "while [ ! -e \"$T/go\" ]; do sleep 0.02; done")
+        try await stand.waits { stand.files("landing").record(1)?.command != nil }
+        let second = try start("merge 2", "true")
+        try await stand.waits { await stand.state(helper)?.waiting.count == 1 }
+        let third = try start("merge 3", "true")
+        try await stand.waits { third.said.contains("in the queue") }
+        XCTAssertTrue(
+            third.said.contains("waiting for a place: taken by merge 1; behind merge 2; 2nd in the queue"), third.said)
+        XCTAssertTrue(second.said.contains("taken by merge 1; 1st in the queue"), second.said)
+        touch("go")
+        for run in [holder, second, third] { XCTAssertEqual(run.finish(), 0, run.said) }
+    }
+
+    /// A long queue names the nearest alone, and the queue of the machine's
+    /// runs says what it said.
+    func testALongQueueIsNamedInPart() {
+        let ahead = (1...7).map { JSONValue.object(["label": .string("m\($0)")]) }
+        let payload: [String: JSONValue] = [
+            "position": .number(8), "holders": .array([.object(["label": .string("m0")])]), "ahead": .array(ahead),
+        ]
+        XCTAssertEqual(
+            LoadRunClient.waitingLine(payload, namingAhead: true),
+            "waiting for a place: taken by m0; behind m1, m2, m3, m4, m5 and 2 more; 8th in the queue")
+        XCTAssertEqual(LoadRunClient.waitingLine(payload), "waiting for a place: taken by m0; 8th in the queue")
+    }
+
     /// The helper goes and another comes: the holder keeps its place, and
     /// those who wait come back in their order.
     func testAHelperStartedAgainFindsTheHolderAndTheOrder() async throws {

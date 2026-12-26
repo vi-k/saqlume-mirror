@@ -64,6 +64,8 @@ const materialGlyphs = <(String, IconData)>[
   ('Компактно', Icons.format_list_bulleted),
   ('Полностью', Icons.menu),
   ('Новая сессия', Icons.add),
+  ('Короткое имя', Icons.edit_outlined),
+  ('Показать папку', Icons.folder_open),
   ('Ошибка шапки', Icons.error_outline),
   ('Отказ helper', Icons.info_outline),
   ('Выпуск', Icons.rocket_launch_outlined),
@@ -539,7 +541,7 @@ void main() {
   });
 
   testWidgets('the catalog of the app\'s icons', (tester) async {
-    tester.view.physicalSize = const Size(2200, 7070);
+    tester.view.physicalSize = const Size(2200, 7240);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final key = GlobalKey();

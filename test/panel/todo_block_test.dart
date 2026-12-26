@@ -26,12 +26,7 @@ import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_filter_menu.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show
-        TrackerAddTask,
-        TrackerDatePeriod,
-        TrackerRef,
-        TrackerTypeKey,
-        trackerTabPath;
+    show TrackerAddTask, TrackerDatePeriod, TrackerTypeKey, trackerTabPath;
 import 'package:saqlume/tracker/tracker_rows.dart';
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -1198,7 +1193,6 @@ void main() {
     await tester.tap(find.byKey(const Key('block-menu-todo')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('todo-reveal')), findsNothing);
-    expect(find.byKey(const Key('todo-tracker-workflow')), findsNothing);
     expect(find.byKey(const Key('todo-remove-tracker')), findsNothing);
   });
 
@@ -2072,190 +2066,79 @@ void main() {
     expect(tabs, ['tracker:$project#1']);
   });
 
-  // Task 9 of the tracker stages: «⋯ блока трекера» of «Окно» in
-  // `docs/records/2026-11-30-tracker-stages-design.md`.
-  group('the project workflow of the ⋯', () {
-    String own() => '$project/.tracker/workflow.md';
-    const user = '/Users/owner/Library/Application Support/Saqlume/workflow.md';
-    const standard =
-        '/Users/owner/Library/Application Support/Saqlume/workflow-standard.md';
-
-    Map<String, Object?> files({
-      String origin = 'standard',
-      bool copied = false,
-      bool owned = false,
-      Map<String, Object?>? problem,
-      bool newer = false,
-      String? path,
-      String? base,
-      String? outdated,
-      bool extending = false,
-    }) => {
-      'origin': origin,
-      'base': base,
-      'outdated': outdated,
-      'files': [
-        {
-          'origin': 'project',
-          'path': own(),
-          'exists': copied,
-          'extends': extending,
-          'version': copied ? 1 : null,
-          'problem': null,
-          'warnings': <Object?>[],
-        },
-        {
-          'origin': 'user',
-          'path': user,
-          'exists': owned,
-          'version': null,
-          'problem': problem,
-          'warnings': <Object?>[],
-        },
-        {
-          'origin': 'standard',
-          'path': standard,
-          'exists': true,
-          'version': 2,
-          'problem': null,
-          'warnings': <Object?>[],
-        },
-      ],
-      'standard_is_newer': newer,
-      'path': ?path,
-    };
-
-    /// The block with its ⋯ over a tracker whose helper answers
-    /// `tracker_workflow` by [answer]; hands back the helper and the files
-    /// asked to open. As the helper does, it refuses a payload its decoding
-    /// refuses, and an answer to a request without the project describes
-    /// no project file (fix round 1). [tab] stands for the window's tabs,
-    /// none by default; [workflow], the list's workflow, none by default.
-    Future<(FakeHelper, NoLinkOpener)> pumpTracker(
-      WidgetTester tester,
-      Map<String, Object?> Function(Map<String, Object?> payload) answer, {
-      bool Function(String path, {int? line, String? at})? tab,
-      void Function(String project, TrackerRef item)? item,
-      Map<String, Object?>? workflow,
-    }) async {
-      Directory('$project/.git').createSync();
-      Directory('$project/.tracker').createSync();
-      final (_, tracker, helper) = await trackerOf(
-        tester,
-        project,
-        items: [task(1, 'From the tracker')],
-        workflow: workflow,
-      );
-      refuseWorkflowShapesTheHelperRefuses(helper);
-      helper.replyBy('tracker_workflow', (payload) {
-        final answered = answer(payload);
-        if (payload.containsKey('project')) return answered;
-        return {
-          ...answered,
-          'files': [
-            for (final file in answered['files']! as List<Object?>)
-              if ((file! as Map<String, Object?>)['origin'] != 'project') file,
-          ],
-        };
-      });
-      final opener = NoLinkOpener();
-      final links =
-          ConsoleLinks(
-              opener: opener,
-              home: Directory.systemTemp.path,
-              hostNames: const {},
-              note: (_) {},
-              beep: () {},
-              exists: (_) => true,
-            )
-            ..tab = tab
-            ..trackerItem = item;
-      book.showProject(project);
-      await pumpBlock(
-        tester,
-        withMenu: true,
-        links: links,
-        tracker: tracker,
-        working: true,
-      );
-      await tester.pumpAndSettle();
-      return (helper, opener);
-    }
-
-    // In In progress's ⋯: «"Порядок работы проекта" перенеси в блок
-    // "В работе"» (the owner, task 125).
-    Future<void> openWorkflow(WidgetTester tester) async {
-      await tester.tap(find.byKey(const Key('block-menu-trackerWorking')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('todo-tracker-workflow')));
-      await tester.pumpAndSettle();
-    }
-
-    List<Map<String, Object?>> asked(FakeHelper helper) => [
-      for (final request in helper.requests)
-        if (request.type == 'tracker_workflow') request.payload,
-    ];
-
-    // How the stages go is the project page's now (task 269): the dialog
-    // asks the workflow alone.
-    blockTest('the dialog counts no stages any more', (tester) async {
-      final (helper, _) = await pumpTracker(tester, (_) => files());
-
-      await openWorkflow(tester);
-      expect(find.byKey(const Key('tracker-workflow-close')), findsOneWidget);
-      expect(find.byKey(const Key('tracker-analytics')), findsNothing);
-      expect(
-        helper.requests.map((request) => request.type),
-        isNot(contains('tracker_analytics')),
-      );
+  // Task 424: a project of no type has «New type…» too, and so makes
+  // its first type; the helper writes it, and its file opens. A new type
+  // of no base is a shape of the fixture of the helper's requests.
+  blockTest('«New type…» of a project with no type makes one and opens '
+      'its file', (tester) async {
+    final made = '$project/.tracker/types/post.md';
+    Directory('$project/.git').createSync();
+    Directory('$project/.tracker').createSync();
+    final (_, tracker, helper) = await trackerOf(
+      tester,
+      project,
+      items: [task(1, 'From the tracker')],
+      workflow: {
+        'origin': 'project',
+        'problems': <Object?>[],
+        'cycles': {'task': null, 'epic': <Object?>[]},
+        'types': <Object?>[],
+        'default_type': null,
+      },
+    );
+    refuseWorkflowShapesTheHelperRefuses(helper);
+    helper.reply('tracker_workflow', {
+      'origin': 'project',
+      'files': <Object?>[],
+      'path': made,
     });
+    final opener = NoLinkOpener();
+    book.showProject(project);
+    await pumpBlock(
+      tester,
+      withMenu: true,
+      links: ConsoleLinks(
+        opener: opener,
+        home: Directory.systemTemp.path,
+        hostNames: const {},
+        note: (_) {},
+        beep: () {},
+        exists: (_) => true,
+      ),
+      tracker: tracker,
+      working: true,
+    );
+    await tester.pumpAndSettle();
 
-    // Task 424: a project of no type has «New type…» too, and so makes
-    // its first type; the helper writes it, and its file opens. A new type
-    // of no base is a shape of the fixture of the helper's requests.
-    blockTest('«New type…» of a project with no type makes one and opens '
-        'its file', (tester) async {
-      final made = '$project/.tracker/types/post.md';
-      final (helper, opener) = await pumpTracker(
-        tester,
-        (payload) => switch (payload['action']) {
-          'new_type' => {
-            ...files(origin: 'project', copied: true),
-            'path': made,
-          },
-          _ => files(),
-        },
-        workflow: {
-          'origin': 'project',
-          'problems': <Object?>[],
-          'cycles': {'task': null, 'epic': <Object?>[]},
-          'types': <Object?>[],
-          'default_type': null,
-        },
-      );
+    await tester.tap(find.byKey(const Key('block-menu-trackerWorking')));
+    await tester.pumpAndSettle();
+    // The project's order of work is its page's (task 533).
+    expect(find.byKey(const Key('todo-tracker-workflow')), findsNothing);
+    await tester.tap(find.byKey(const Key('todo-tracker-new-type')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('tracker-type-name')),
+      'Пост',
+    );
+    await tester.pump();
+    final key = find.byKey(const ValueKey('tracker-type-key'));
+    expect(tester.widget<Text>(key).data, contains('post'));
+    final sign = find.byKey(const ValueKey('tracker-type-sign-comment'));
+    await tester.ensureVisible(sign);
+    await tester.pumpAndSettle();
+    await tester.tap(sign);
+    final save = find.byKey(const ValueKey('tracker-type-save'));
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('block-menu-trackerWorking')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('todo-tracker-new-type')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('tracker-type-name')),
-        'Пост',
-      );
-      await tester.pump();
-      final key = find.byKey(const ValueKey('tracker-type-key'));
-      expect(tester.widget<Text>(key).data, contains('post'));
-      final sign = find.byKey(const ValueKey('tracker-type-sign-comment'));
-      await tester.ensureVisible(sign);
-      await tester.pumpAndSettle();
-      await tester.tap(sign);
-      final save = find.byKey(const ValueKey('tracker-type-save'));
-      await tester.ensureVisible(save);
-      await tester.pumpAndSettle();
-      await tester.tap(save);
-      await tester.pumpAndSettle();
-
-      expect(asked(helper), [
+    expect(
+      [
+        for (final request in helper.requests)
+          if (request.type == 'tracker_workflow') request.payload,
+      ],
+      [
         {
           'project': project,
           'action': 'new_type',
@@ -2263,351 +2146,10 @@ void main() {
           'sign': 'comment',
           'colour': 'grey',
         },
-      ]);
-      expect(opener.asked, [Uri.file(made)]);
-      expect(find.byKey(const ValueKey('tracker-type-name')), findsNothing);
-    });
-
-    blockTest('a copy for the project is made and opened', (tester) async {
-      final (helper, opener) = await pumpTracker(
-        tester,
-        (payload) => switch (payload['action']) {
-          'copy_to_project' => files(
-            origin: 'project',
-            copied: true,
-            path: own(),
-          ),
-          _ => files(),
-        },
-      );
-      final words = lookupAppLocalizations(const Locale('en'));
-
-      await openWorkflow(tester);
-      expect(find.text(words.trackerWorkflowProjectTitle), findsOneWidget);
-      expect(find.text('Workflow: standard'), findsOneWidget);
-      expect(find.text('Open'), findsNothing);
-
-      await tester.tap(find.text('Make a full copy'));
-      await tester.pumpAndSettle();
-
-      expect(asked(helper), [
-        {'project': project, 'action': 'describe'},
-        {'project': project, 'action': 'copy_to_project'},
-      ]);
-      expect(opener.asked, [Uri.file(own())]);
-      expect(find.text('Workflow: this project\'s copy'), findsOneWidget);
-      expect(find.text('Make a full copy'), findsNothing);
-      expect(find.text('Open'), findsOneWidget);
-    });
-
-    // Task 77: a file looked at in a tab of the window closes the dialog,
-    // for the tab under it to be seen; one opened to be edited leaves it.
-    blockTest('a file shown in a tab closes the dialog; a copy made to be '
-        'edited leaves it standing', (tester) async {
-      const effective =
-          '/Users/owner/Library/Application Support/Saqlume/'
-          'workflow-effective-project.md';
-      final tabs = <String>[];
-      final (_, opener) = await pumpTracker(
-        tester,
-        (payload) => switch (payload['action']) {
-          'copy_to_project' => files(
-            origin: 'project',
-            copied: true,
-            path: own(),
-          ),
-          'show_effective' => files(path: effective),
-          _ => files(),
-        },
-        tab: (path, {line, at}) {
-          tabs.add(path);
-          return true;
-        },
-      );
-      final words = lookupAppLocalizations(const Locale('en'));
-      final title = find.text(words.trackerWorkflowProjectTitle);
-
-      await openWorkflow(tester);
-      await tester.tap(find.text('Make a full copy'));
-      await tester.pumpAndSettle();
-      expect(opener.asked, [Uri.file(own())]);
-      expect(tabs, isEmpty);
-      expect(title, findsOneWidget);
-
-      await tester.tap(find.text('Open'));
-      await tester.pumpAndSettle();
-      expect(tabs, [own()]);
-      expect(title, findsNothing);
-
-      await openWorkflow(tester);
-      await tester.tap(find.text('View what applies'));
-      await tester.pumpAndSettle();
-      expect(tabs, [own(), effective]);
-      expect(title, findsNothing);
-      expect(opener.asked, [Uri.file(own())]);
-    });
-
-    blockTest('the project\'s copy opens, and goes only after asking', (
-      tester,
-    ) async {
-      final (helper, opener) = await pumpTracker(
-        tester,
-        (payload) => switch (payload['action']) {
-          'forget_project' => files(),
-          _ => files(origin: 'project', copied: true),
-        },
-      );
-
-      await openWorkflow(tester);
-      await tester.tap(find.text('Open'));
-      await tester.pumpAndSettle();
-      expect(opener.asked, [Uri.file(own())]);
-
-      await tester.tap(find.text('Back to the shared one…'));
-      await tester.pumpAndSettle();
-      expect(find.text('Go back to the shared workflow?'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      expect(asked(helper).map((payload) => payload['action']), ['describe']);
-
-      await tester.tap(find.text('Back to the shared one…'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('tracker-workflow-confirm')));
-      await tester.pumpAndSettle();
-
-      expect(asked(helper).map((payload) => payload['action']), [
-        'describe',
-        'forget_project',
-      ]);
-      expect(find.text('Workflow: standard'), findsOneWidget);
-      expect(find.text('Make a full copy'), findsOneWidget);
-    });
-
-    blockTest('a newer standard over the project\'s copy replaces it', (
-      tester,
-    ) async {
-      final (helper, opener) = await pumpTracker(
-        tester,
-        (payload) => switch (payload['action']) {
-          'show_standard' => files(
-            origin: 'project',
-            copied: true,
-            newer: true,
-            path: standard,
-          ),
-          'replace_with_standard' => files(origin: 'project', copied: true),
-          _ => files(origin: 'project', copied: true, newer: true),
-        },
-      );
-
-      await openWorkflow(tester);
-      expect(
-        find.text('A new version of the standard workflow is out.'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('View'));
-      await tester.pumpAndSettle();
-      expect(opener.asked, [Uri.file(standard)]);
-      // «View» names the project, which the helper takes as its answer's
-      // context: the dialog still speaks of the project's copy.
-      expect(asked(helper)[1], {'project': project, 'action': 'show_standard'});
-      expect(find.text('Workflow: this project\'s copy'), findsOneWidget);
-      expect(find.text('Open'), findsOneWidget);
-      expect(find.textContaining('did not change'), findsNothing);
-
-      await tester.tap(find.text('Replace with the standard…'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('tracker-workflow-confirm')));
-      await tester.pumpAndSettle();
-
-      expect(asked(helper).last, {
-        'project': project,
-        'action': 'replace_with_standard',
-        'scope': 'project',
-      });
-      expect(
-        find.text('A new version of the standard workflow is out.'),
-        findsNothing,
-      );
-    });
-
-    // Fix round 1: the press failed against the helper's decoding when the
-    // owner's own file governs.
-    blockTest('a newer standard over the owner\'s file replaces it, the '
-        'project kept in view', (tester) async {
-      final (helper, _) = await pumpTracker(
-        tester,
-        (payload) => switch (payload['action']) {
-          'replace_with_standard' => files(
-            origin: 'user',
-            owned: true,
-            path: user,
-          ),
-          _ => files(origin: 'user', owned: true, newer: true),
-        },
-      );
-
-      await openWorkflow(tester);
-      expect(find.text('Workflow: your own'), findsOneWidget);
-      await tester.tap(find.text('Replace with the standard…'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('tracker-workflow-confirm')));
-      await tester.pumpAndSettle();
-
-      expect(asked(helper).last, {
-        'project': project,
-        'action': 'replace_with_standard',
-        'scope': 'user',
-      });
-      expect(find.textContaining('did not change'), findsNothing);
-      expect(
-        find.text('A new version of the standard workflow is out.'),
-        findsNothing,
-      );
-      expect(find.text('Make a full copy'), findsOneWidget);
-    });
-
-    blockTest('the dialog reads the files again when the workflow mark '
-        'moves', (tester) async {
-      var broken = false;
-      final (helper, _) = await pumpTracker(
-        tester,
-        (_) => broken
-            ? files(
-                owned: true,
-                problem: {'line': 2, 'message': 'No task cycle.'},
-              )
-            : files(origin: 'user', owned: true),
-      );
-      await openWorkflow(tester);
-      expect(find.text('Workflow: your own'), findsOneWidget);
-
-      // The owner broke his file in the editor; the helper saw it. The
-      // connection was made outside the fake clock.
-      broken = true;
-      helper.publish({...snapshotJson(), 'tracker_workflow_mark': 1});
-      for (var turn = 0; turn < 3; turn++) {
-        await tester.runAsync(pumpEventQueue);
-        await tester.pumpAndSettle();
-      }
-
-      expect(asked(helper).map((payload) => payload['action']), [
-        'describe',
-        'describe',
-      ]);
-      expect(find.text('Workflow: standard'), findsOneWidget);
-      expect(
-        find.text('Your workflow.md is not used. Line 2: No task cycle.'),
-        findsOneWidget,
-      );
-    });
-
-    blockTest('the project dialog makes an addition or a full copy', (
-      tester,
-    ) async {
-      final (helper, opener) = await pumpTracker(
-        tester,
-        (payload) => switch (payload['action']) {
-          'extend_project' => files(
-            origin: 'project',
-            copied: true,
-            extending: true,
-            base: 'standard',
-            path: own(),
-          ),
-          'show_effective' => files(path: '$project/.tracker/effective.md'),
-          _ => files(),
-        },
-      );
-
-      await openWorkflow(tester);
-      expect(find.text('Make an addition'), findsOneWidget);
-      expect(find.text('Make a full copy'), findsOneWidget);
-      expect(find.text('View what applies'), findsOneWidget);
-
-      await tester.tap(find.text('View what applies'));
-      await tester.pumpAndSettle();
-      expect(opener.asked, [Uri.file('$project/.tracker/effective.md')]);
-
-      await tester.tap(find.text('Make an addition'));
-      await tester.pumpAndSettle();
-
-      expect(asked(helper), [
-        {'project': project, 'action': 'describe'},
-        {'project': project, 'action': 'show_effective'},
-        {'project': project, 'action': 'extend_project'},
-      ]);
-      expect(opener.asked.last, Uri.file(own()));
-      expect(
-        find.text('Workflow: this project\'s addition to the standard'),
-        findsOneWidget,
-      );
-      expect(find.text('Open'), findsOneWidget);
-      expect(find.text('Make an addition'), findsNothing);
-      expect(find.text('View what applies'), findsOneWidget);
-    });
-
-    blockTest('an addition over an old copy offers to replace the owner\'s '
-        'file', (tester) async {
-      final (helper, _) = await pumpTracker(
-        tester,
-        (payload) => switch (payload['action']) {
-          'replace_with_standard' => files(
-            origin: 'project',
-            copied: true,
-            extending: true,
-            base: 'user',
-          ),
-          _ => files(
-            origin: 'project',
-            copied: true,
-            extending: true,
-            owned: true,
-            base: 'user',
-            outdated: 'user',
-            newer: true,
-          ),
-        },
-      );
-
-      await openWorkflow(tester);
-      expect(
-        find.text('Workflow: this project\'s addition to your own'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Replace with the standard…'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('tracker-workflow-confirm')));
-      await tester.pumpAndSettle();
-
-      expect(asked(helper).last, {
-        'project': project,
-        'action': 'replace_with_standard',
-        'scope': 'user',
-      });
-    });
-
-    blockTest('a refusal is said in the dialog by its code', (tester) async {
-      final (helper, _) = await pumpTracker(tester, (_) => files());
-      helper.refuseIf(
-        'tracker_workflow',
-        (payload) => payload['action'] == 'copy_to_project',
-        code: 'tracker_exists',
-        message: 'This project has its own workflow already.',
-      );
-
-      await openWorkflow(tester);
-      await tester.tap(find.text('Make a full copy'));
-      await tester.pumpAndSettle();
-
-      expect(
-        find.text(
-          'The workflow did not change: this project has its own workflow '
-          'already.',
-        ),
-        findsOneWidget,
-      );
-    });
+      ],
+    );
+    expect(opener.asked, [Uri.file(made)]);
+    expect(find.byKey(const ValueKey('tracker-type-name')), findsNothing);
   });
 
   // «Блок «Трекер»» of `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`:

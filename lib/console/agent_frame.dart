@@ -695,8 +695,6 @@ final class _AgentFrameState extends State<AgentFrame> {
           selection: widget.words,
           onShow: slot.show,
           held: slot.held,
-          heldView: slot.heldView,
-          onHeldView: slot.onHeldView,
           inks: _summaryInks(brightness),
         ),
       ),

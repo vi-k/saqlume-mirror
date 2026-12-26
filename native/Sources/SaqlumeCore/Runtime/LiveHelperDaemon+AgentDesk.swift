@@ -152,7 +152,7 @@ extension LiveHelperDaemon {
         (TrackerFields.known + TrackerFields.briefs + TrackerFields.judges + TrackerFields.reviews
             + TrackerFields.releases + TrackerFields.routines + TrackerFields.releaseSets + TrackerFields.typeFields
             + TrackerFields.ownersWords + TrackerFields.taskFolders + TrackerFields.lineComments
-            + TrackerFields.sessionFolders + TrackerFields.waits + TrackerFields.queues)
+            + TrackerFields.sessionFolders + TrackerFields.waits + TrackerFields.queues + TrackerFields.settings)
             .map(JSONValue.string))
 
     /// When the process began, from the microseconds its identity holds.
@@ -294,7 +294,7 @@ extension LiveHelperDaemon {
     /// The session a run route is asked from, or the refusal that ends the
     /// route before the window hears of it: a caller outside every session is
     /// lent nothing, and neither is one in a foreign session.
-    private func callerSession(_ context: RequestContext) async throws -> JSONValue {
+    func callerSession(_ context: RequestContext) async throws -> JSONValue {
         switch try await standing(of: context) {
         case let (.own, session?): session
         case (.foreign, _): throw AppCallFailure.foreignSession

@@ -659,6 +659,98 @@ final class LoadBookTests: XCTestCase {
         XCTAssertEqual(fresh.yields(now: start.addingTimeInterval(LoadBook.grace), freePlaces: []).map(\.token), [held])
     }
 
+    // MARK: - Another number of places (task 558)
+
+    /// Runs in files 1…n, each on a connection of its own: their tokens.
+    private func fill(
+        _ book: inout LoadBook, _ asks: [LoadAsk], now: Date, tokens: Tokens
+    ) -> [String] {
+        let runs = asks.enumerated().map { index, ask in
+            book.arrive(ask, connection: LoadConnection(UInt64(100 + index)), now: now, token: tokens.next)
+        }
+        let given = book.settle(now: now, freePlaces: Array(1...asks.count))
+        XCTAssertEqual(given.map(\.token), runs)
+        for (index, run) in runs.enumerated() {
+            book.locked(run, by: LoadConnection(UInt64(100 + index)), now: now)
+        }
+        return runs
+    }
+
+    func testMorePlacesLetTheNextGoAtOnce() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        _ = fill(&book, [ask("a"), ask("b")], now: now, tokens: tokens)
+        let next = book.arrive(ask("c"), connection: one, now: now, token: tokens.next)
+        XCTAssertTrue(book.settle(now: now, freePlaces: []).isEmpty)
+        XCTAssertTrue(book.setPlaces(3))
+        XCTAssertFalse(book.setPlaces(3))
+        XCTAssertEqual(
+            book.settle(now: now, freePlaces: [3]), [LoadGrant(token: next, connection: one, place: 3)])
+    }
+
+    /// Three places became two with runs in files 1 and 3 going: file 2 is
+    /// free, and no place is.
+    func testAFreeFileIsNoPlaceWhileAsManyGoAsThereArePlaces() {
+        var (book, now) = readyBook(places: 3)
+        let tokens = Tokens()
+        _ = fill(&book, [ask("a"), ask("b"), ask("c")], now: now, tokens: tokens)
+        _ = book.arrive(ask("d"), connection: one, now: now, token: tokens.next)
+        book.setPlaces(2)
+        _ = book.leave(LoadConnection(101))
+        XCTAssertEqual(book.counted, [1, 3])
+        XCTAssertEqual(book.room(freePlaces: [2]), 0)
+        XCTAssertTrue(book.settle(now: now, freePlaces: [2]).isEmpty)
+        _ = book.leave(LoadConnection(102))
+        XCTAssertEqual(book.settle(now: now, freePlaces: [2]).map(\.place), [2])
+    }
+
+    func testARunOutsideInAFilePastTheLastPlaceTakesRoom() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        _ = book.arrive(ask("a"), connection: one, now: now, token: tokens.next)
+        _ = book.arrive(ask("b"), connection: two, now: now, token: tokens.next)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1, 2], beyond: [3]).map(\.place), [1])
+        XCTAssertTrue(book.settle(now: now, freePlaces: [2], beyond: [3]).isEmpty)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [2]).map(\.place), [2])
+    }
+
+    func testARunBackInAFilePastTheLastPlaceIsCounted() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        let back = book.reclaim(place: 3, token: Tokens.name(9), ask: ask("back"), connection: one, now: now, token: tokens.next)
+        XCTAssertEqual(book.entries[back]?.place, 3)
+        _ = book.arrive(ask("a"), connection: two, now: now, token: tokens.next)
+        _ = book.arrive(ask("b"), connection: three, now: now, token: tokens.next)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1, 2]).map(\.place), [1])
+    }
+
+    /// Three runs go and one place is left: for one waiter all but its own
+    /// place have to come free.
+    func testIdleRunsGiveUpAsManyPlacesAsTheWaiterLacks() {
+        var (book, now) = readyBook(places: 3)
+        let tokens = Tokens()
+        let runs = fill(&book, [ask("a"), idle("i"), idle("k")], now: now, tokens: tokens)
+        book.setPlaces(2)
+        XCTAssertTrue(book.yields(now: now, freePlaces: []).isEmpty, "nobody waits")
+        _ = book.arrive(ask("new"), connection: one, now: now, token: tokens.next)
+        XCTAssertEqual(Set(book.yields(now: now, freePlaces: []).map(\.token)), Set(runs.dropFirst()))
+        XCTAssertTrue(book.yields(now: now, freePlaces: []).isEmpty, "told once")
+    }
+
+    /// Stopped, the one idle run would lose its work and let nobody go.
+    func testNoIdleRunGivesUpAPlaceThatWouldBeNoOnes() {
+        var (book, now) = readyBook(places: 3)
+        let tokens = Tokens()
+        let runs = fill(&book, [ask("a"), ask("b"), idle("i")], now: now, tokens: tokens)
+        book.setPlaces(1)
+        _ = book.arrive(ask("new"), connection: one, now: now, token: tokens.next)
+        XCTAssertTrue(book.yields(now: now, freePlaces: []).isEmpty)
+        _ = book.leave(LoadConnection(100))
+        XCTAssertTrue(book.yields(now: now, freePlaces: [1]).isEmpty)
+        _ = book.leave(LoadConnection(101))
+        XCTAssertEqual(book.yields(now: now, freePlaces: [1]).map(\.token), [runs[2]])
+    }
+
     func testTheIdleRunThatCameLatestGivesUpFirst() {
         var (book, now) = readyBook(places: 2)
         let tokens = Tokens()

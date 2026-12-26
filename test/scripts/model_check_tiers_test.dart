@@ -91,6 +91,8 @@ void main() {
           'CHECK_QUEUE_DIR': '${root.path}/.queue',
           'CHECK_QUEUE_OUTER': '',
           'CHECK_SLOTS': '',
+          'CHECK_SLOT_CPUS': '',
+          'CHECK_SLOT_MEMORY_MB': '',
           ...noLoadDesk,
         },
       );
@@ -385,6 +387,8 @@ void main() {
         'CHECK_QUEUE_DIR': '${root.path}/.queue',
         'CHECK_QUEUE_OUTER': '',
         'CHECK_SLOTS': '',
+        'CHECK_SLOT_CPUS': '',
+        'CHECK_SLOT_MEMORY_MB': '',
         'FAKE_CORES': '14',
         'FAKE_MEMORY': '${36 * gib}',
       };
@@ -630,6 +634,33 @@ void main() {
       expect(inside.stdout, contains("inside a check's slot"));
       expect(inside.stdout, isNot(contains('check slot')));
       expect(inside.stdout, contains('share 14 18432m'));
+    });
+
+    test('a run inside a check has the share of the check', () async {
+      // As scripts/check.sh: a place of four, and a model inside it, which
+      // knows no number of places.
+      final result = await Process.run(
+        'bash',
+        [
+          '-c',
+          r'source "$3"; take_check_slot outer; unset CHECK_SLOTS; '
+              r'export CHECK_QUEUE_OUTER=1; bash -c "$1" check.sh "$2"',
+          'outer.sh',
+          script,
+          library,
+          File('scripts/check_queue.sh').absolute.path,
+        ],
+        workingDirectory: model,
+        environment: {...queue, 'CHECK_SLOTS': '4'},
+      );
+      expect(result.stdout, contains('check slot 1 of 4 taken'));
+      // The memory is the real machine's there: only its share is told.
+      final share = RegExp(
+        r'^share (\d+) (\d+)m$',
+        multiLine: true,
+      ).firstMatch(result.stdout as String);
+      expect(share, isNotNull, reason: '${result.stdout}${result.stderr}');
+      expect(share![1], '3');
     });
 
     test('--no-queue goes past it, and TLC takes every core', () async {

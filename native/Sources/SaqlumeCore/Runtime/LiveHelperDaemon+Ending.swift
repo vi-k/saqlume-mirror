@@ -58,11 +58,17 @@ extension LiveHelperDaemon {
                 await mark(ending, on: holder)
                 words.append(
                     .init(held: held, holder: holder, number: item.number, head: head, text: Self.endingText))
-            } else if !elsewhere.isEmpty {
+            } else {
+                // A task of an epic it leads was asked for no such word
+                // (`isHandedOverToClose`).
+                var texts = item.epic.map { epic in here.contains { $0.number == epic } } == true
+                    ? [] : [Self.agreedText(item)]
+                if !elsewhere.isEmpty { texts.append(Self.workElsewhereText(elsewhere)) }
+                guard !texts.isEmpty else { continue }
                 words.append(
                     .init(
                         held: held, holder: holder, number: item.number, head: head,
-                        text: Self.workElsewhereText(elsewhere)))
+                        text: texts.joined(separator: "\n\n")))
             }
         }
         return words
@@ -237,8 +243,10 @@ extension LiveHelperDaemon {
         guard let visits = sessions?.visitsAtRest(), !visits.isEmpty else { return [:] }
         var marked: [String: SessionSummary] = [:]
         for row in rows {
-            guard let visit = visits[row.id] else { continue }
-            for id in row.ids.compactMap({ $0 }) {
+            let ids = row.ids.compactMap { $0 }
+            guard let visit = visits[row.id], sessions?.beganSinceCycle(vendor: row.vendor, ids: ids) == false
+            else { continue }
+            for id in ids {
                 guard let summary = sessionSummaries.summary(vendor: row.vendor, ids: [id]), summary.ending != nil,
                       let ready = summary.readyToEndAt, visit >= ready,
                       let seen = sessionSummaries.setEndingSeen(vendor: row.vendor, sessionID: id)
@@ -265,7 +273,9 @@ extension LiveHelperDaemon {
         guard let row = shared.snapshot()?.agents.first(where: { $0.id == id }), row.summary?.ending != nil,
               [AgentSessionState.waitingInput, .idleInferred].contains(where: { $0.rawValue == row.state })
         else { return }
-        for sessionID in [row.conversationId, row.threadId].compactMap({ $0 }) {
+        let ids = [row.conversationId, row.threadId].compactMap { $0 }
+        guard sessions?.beganSinceCycle(vendor: row.vendor, ids: ids) == false else { return }
+        for sessionID in ids {
             guard let summary = sessionSummaries.setEndingSeen(vendor: row.vendor, sessionID: sessionID) else { continue }
             await show(summary, of: .session(vendor: row.vendor, sessionID: sessionID))
         }
@@ -293,6 +303,15 @@ extension LiveHelperDaemon {
             + "ready_to_end. Otherwise " + wrapUp
     }
 
+    /// What a session with other open work hears with the close of [item]:
+    /// the word it left in the feed as it handed it over (`afterCloseText`)
+    /// is read by nothing later.
+    nonisolated static func agreedText(_ item: TrackerItem) -> String {
+        "Read what you said in the feed of \(TrackerDesk.kind(of: item).rawValue) \(item.number) you would do after "
+            + "its close (describe_tracker, archived). If you agreed with the owner on a task to take then, take it now "
+            + "with take_task, beside the work you have. If it is refused, tell the owner."
+    }
+
     /// The open work of other projects a close leaves a session with, as
     /// `TrackerDesk` names that of its own.
     private nonisolated static func workElsewhereText(_ work: [(project: String, item: TrackerItem)]) -> String {
@@ -308,7 +327,7 @@ extension LiveHelperDaemon {
     /// acceptance is asked to write into the feed.
     nonisolated static let afterCloseText =
         "Write into the feed now (post_task) what you do once the owner accepts this: the task you take next, if you "
-        + "and the owner agreed on one (\"after the acceptance I take #15\"), or that this session ends. With no open "
-        + "work left after the close, Saqlume asks you to clean up and removes the session once the owner has read "
-        + "its last answer and left it; a task you take, or a message of the owner's, keeps it."
+        + "and the owner agreed on one (\"after the acceptance I take #15\"), the open work you go on with, or that "
+        + "this session ends. With no open work left after the close, Saqlume asks you to clean up and removes the "
+        + "session once the owner has read its last answer and left it; a task you take, or a message of the owner's, keeps it."
 }

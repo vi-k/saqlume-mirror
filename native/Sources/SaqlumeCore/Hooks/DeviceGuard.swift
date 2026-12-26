@@ -46,6 +46,7 @@ struct DeviceGuard: Sendable {
     private let readIdentifier: @Sendable (URL) -> String?
     private let notices: LeaseNoticeBox?
     private let grantNotices: LeaseNoticeBox?
+    private let placeNotices: LeaseNoticeBox?
     private let summaryNotices: LeaseNoticeBox?
     private let trackerNotices: LeaseNoticeBox?
     private let commentNotices: LeaseNoticeBox?
@@ -60,7 +61,8 @@ struct DeviceGuard: Sendable {
     /// helper leaves words for sessions in; nil reads none. `grantNotices` is
     /// the box of the notes that a phone waited for is the session's, taken
     /// only by the session's own calls: it is the session that waits, and a
-    /// subagent would not tell it (task 468). `summaryNotices`
+    /// subagent would not tell it (task 468); `placeNotices` that of the notes
+    /// about a place it holds for nothing, the same way (task 552). `summaryNotices`
     /// is the box of the reminders of a session's line, taken only by the
     /// session's own calls: a subagent has no line of its own. `trackerNotices`
     /// is the box of what the owner did in the tracker, taken the same way,
@@ -71,6 +73,7 @@ struct DeviceGuard: Sendable {
         readIdentifier: @escaping @Sendable (URL) -> String? = DeviceGuard.identifier(of:),
         notices: LeaseNoticeBox? = nil,
         grantNotices: LeaseNoticeBox? = nil,
+        placeNotices: LeaseNoticeBox? = nil,
         summaryNotices: LeaseNoticeBox? = nil,
         trackerNotices: LeaseNoticeBox? = nil,
         commentNotices: LeaseNoticeBox? = nil,
@@ -83,6 +86,7 @@ struct DeviceGuard: Sendable {
         self.readIdentifier = readIdentifier
         self.notices = notices
         self.grantNotices = grantNotices
+        self.placeNotices = placeNotices
         self.summaryNotices = summaryNotices
         self.trackerNotices = trackerNotices
         self.commentNotices = commentNotices
@@ -164,10 +168,12 @@ struct DeviceGuard: Sendable {
     private func takeNotice(vendor: AgentVendor, call: ToolCall, reader: NoticeReader) -> String? {
         guard let sessionID = call.sessionID else { return nil }
         guard notices != nil || grantNotices != nil || summaryNotices != nil || trackerNotices != nil
-            || commentNotices != nil
+            || commentNotices != nil || placeNotices != nil
         else { return nil }
         let grant =
             call.agentID == nil ? grantNotices?.take(vendor: vendor, sessionID: sessionID, reader: reader) : nil
+        let place =
+            call.agentID == nil ? placeNotices?.take(vendor: vendor, sessionID: sessionID, reader: reader) : nil
         let lease = notices?.take(vendor: vendor, sessionID: sessionID, reader: reader)
         let summary =
             call.agentID == nil ? summaryNotices?.take(vendor: vendor, sessionID: sessionID, reader: reader) : nil
@@ -176,7 +182,7 @@ struct DeviceGuard: Sendable {
         let comments =
             call.agentID == nil
             ? commentNotices?.take(vendor: vendor, sessionID: sessionID, reader: reader, underItsID: true) : nil
-        let all = [grant, lease, summary, tracker, comments].compactMap { $0 }
+        let all = [grant, place, lease, summary, tracker, comments].compactMap { $0 }
         return all.isEmpty ? nil : all.joined(separator: "\n\n")
     }
 

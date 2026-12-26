@@ -21,8 +21,7 @@ import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/permission_presses.dart';
 import 'package:saqlume/console/project_files.dart' show findInProjectNow;
 import 'package:saqlume/console/sent_prompts.dart' show sentKeyOf, sentPrompts;
-import 'package:saqlume/console/session_words.dart'
-    show ClosedTask, HeldTask, HeldTasks;
+import 'package:saqlume/console/session_words.dart' show HeldTasks;
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/pending_picker.dart';
@@ -7851,10 +7850,11 @@ final class _Held extends ChangeNotifier implements HeldTasks {
   final List<MdTaskFolder> folders;
 
   @override
-  List<HeldTask> get tasks => const [];
+  Widget board(BuildContext context, {required EdgeInsets padding}) =>
+      const SizedBox.shrink();
 
   @override
-  List<ClosedTask> get closed => const [];
+  String get said => '';
 
   @override
   Future<void>? get foldersPending => null;
@@ -7891,10 +7891,11 @@ final class _LateHeld extends ChangeNotifier implements HeldTasks {
   }
 
   @override
-  List<HeldTask> get tasks => const [];
+  Widget board(BuildContext context, {required EdgeInsets padding}) =>
+      const SizedBox.shrink();
 
   @override
-  List<ClosedTask> get closed => const [];
+  String get said => '';
 }
 
 class _Opener implements LinkOpener {

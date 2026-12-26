@@ -48,8 +48,7 @@ import 'console_link.dart';
 import 'console_palette.dart';
 import 'conversation_view.dart' show ConversationShow, historyTaskWords;
 import 'drawer_colour.dart' show trackerTaskPaint;
-import 'held_header.dart';
-import 'held_view.dart';
+import 'held_plates.dart' show HeldMeasures;
 import 'session_heading.dart';
 import 'task_files.dart';
 
@@ -108,16 +107,11 @@ const recommendedSign = '★';
 /// строкой над "Задачей" поместить задачу трекера с её состоянием и этапом.
 /// подобрать цвет из палитры. по нажатию открывать задачу» (the owner's
 /// task 80, 2026-12-04). Plates since task 237, as the panel draws them,
-/// in one of three views a button turns ([heldView], `HeldHeader`); the
-/// session's lines under them stay as they are in each. Among them the
-/// tasks it held when they closed ([HeldTasks.closed]), each by a sign of
-/// how and its number: «кратко показать остальные задачи этой сессии —
-/// выполненные и снятые: номер и состояние, нажатие открывает вкладку
-/// задачи, при наведении — полное название» (the owner's task 182,
-/// 2026-12-08); those of an epic named in its section before its tasks at
-/// work, the others over all the items held ([_laidClosed]). The tooltips
-/// over the header's numbers, stages and button are its own: the owner
-/// asked for them in tasks 182 and 237 over the word of 2026-11-28 above.
+/// on the board of the tab «In progress», with the tasks it closed at the
+/// foot ([HeldTasks.board], task 567); the session's lines under them stay
+/// as they are in each view. The tooltips over the board's titles and stages
+/// are its own: the owner asked for them in tasks 182 and 237 over the word
+/// of 2026-11-28 above.
 ///
 /// The session's name and its facts are not here: they are its line of state
 /// at the bottom of the centre ([SessionStatusLine]).
@@ -129,8 +123,6 @@ final class SessionWordsField extends StatelessWidget {
     this.selection,
     this.onShow,
     this.held,
-    this.heldView = HeldView.compact,
-    this.onHeldView,
     this.frame,
     this.inks,
   });
@@ -159,21 +151,10 @@ final class SessionWordsField extends StatelessWidget {
     return width;
   }
 
-  /// The tracker's tasks, epics and releases the session holds, first in
-  /// the field, over its task, drawn as the panel draws them (`HeldHeader`,
-  /// task 237): an epic a section in its block's colour, its tasks plates
-  /// in theirs, each with the sign of its kind, its number and title, the
-  /// panel's pill of its state and its stages, in the view [heldView]. A
-  /// press on one opens its tab. None, none shown.
+  /// The tracker's tasks, epics and releases the session holds and those it
+  /// closed, first in the field, over its task ([HeldTasks.board]). None,
+  /// none shown.
   final HeldTasks? held;
-
-  /// How [held] is drawn: the full view, as a new session's is, unless the
-  /// owner turned it ([WindowLayout.heldViewOf]).
-  final HeldView heldView;
-
-  /// Told the view the button over [held] turns to; none, the button does
-  /// nothing.
-  final ValueChanged<HeldView>? onHeldView;
 
   /// History's colours, as its page draws its entries: the task in its
   /// words on its band, the step on its quieter band, the owner's message
@@ -262,15 +243,11 @@ final class SessionWordsField extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: held ?? const _NoTasks(),
-    builder: (context, _) =>
-        _build(context, held?.tasks ?? const [], held?.closed ?? const []),
+    builder: (context, _) => _build(context, held?.said ?? ''),
   );
 
-  Widget _build(
-    BuildContext context,
-    List<HeldTask> tasks,
-    List<ClosedTask> closed,
-  ) {
+  /// [board], what the board of [held] says; empty, nothing stands on it.
+  Widget _build(BuildContext context, String board) {
     final lines = _lines(session);
     final words = AppLocalizations.of(context)!;
     final brightness = Theme.of(context).brightness;
@@ -336,8 +313,7 @@ final class SessionWordsField extends StatelessWidget {
     return _drawn(
       context,
       lines: lines,
-      tasks: tasks,
-      closed: closed,
+      board: board,
       words: words,
       said: said,
       label: label,
@@ -352,8 +328,7 @@ final class SessionWordsField extends StatelessWidget {
   Widget _drawn(
     BuildContext context, {
     required List<(_Line, String, DateTime)> lines,
-    required List<HeldTask> tasks,
-    required List<ClosedTask> closed,
+    required String board,
     required AppLocalizations words,
     required TextStyle said,
     required TextStyle label,
@@ -383,20 +358,12 @@ final class SessionWordsField extends StatelessWidget {
         children: [
           _Chosen(
             selection: selection,
-            said: (
-              session.summary,
-              [
-                for (final task in tasks)
-                  '${task.type?.key} ${task.label} ${task.state}',
-              ].join('\n'),
-              // Another view stands other words where the chosen were.
-              heldView,
-            ),
+            said: (session.summary, board),
             colour: consoleTheme(paint.brightness).selection,
             child: _rows(
+              context,
               lines: lines,
-              tasks: tasks,
-              closed: closed,
+              board: board,
               words: words,
               said: said,
               label: label,
@@ -521,10 +488,10 @@ final class SessionWordsField extends StatelessWidget {
     );
   }
 
-  Widget _rows({
+  Widget _rows(
+    BuildContext context, {
     required List<(_Line, String, DateTime)> lines,
-    required List<HeldTask> tasks,
-    required List<ClosedTask> closed,
+    required String board,
     required AppLocalizations words,
     required TextStyle said,
     required TextStyle label,
@@ -533,7 +500,6 @@ final class SessionWordsField extends StatelessWidget {
     required Color Function(_Line) colourOf,
     required MdPaint paint,
   }) {
-    final laidClosed = _laidClosed(tasks, closed);
     // History's sign, not a word: «убери подписи, поставить значки» (the
     // owner, 2026-11-12).
     Widget sign(_Line line, {required Key key}) => SizedBox(
@@ -595,31 +561,24 @@ final class SessionWordsField extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            // The tracker's items it holds and those it closed, drawn as
-            // the panel draws them (task 237), over the session's own
-            // lines, which the view leaves as they are.
-            // In the mock's room ([HeldHeader.inset]): four points at the
+            // The tracker's items it holds and those it closed, as «In
+            // progress» has them (task 567), over the session's own lines,
+            // which the view leaves as they are.
+            // In the mock's room ([HeldMeasures.inset]): four points at the
             // sides and over it, two over the session's lines, none under
             // it with no lines.
-            if (tasks.isNotEmpty || closed.isNotEmpty)
-              Padding(
+            if (board.isNotEmpty)
+              ?held?.board(
+                context,
                 padding: lines.isEmpty
-                    ? HeldHeader.inset.copyWith(bottom: 0)
-                    : HeldHeader.inset,
-                child: HeldHeader(
-                  key: const ValueKey('held-header'),
-                  tasks: tasks,
-                  closedOver: laidClosed.over,
-                  closedUnder: laidClosed.under,
-                  view: heldView,
-                  onView: onHeldView,
-                ),
+                    ? HeldMeasures.inset.copyWith(bottom: 0)
+                    : HeldMeasures.inset,
               ),
             // Nothing said, a row of the type saying so in the labels'
             // grey, where a line's words start: «в пустой сводке
             // пиши подсказку как предложил» (the owner, 2026-11-28). Not
             // under a task held: the field is not empty then.
-            if (lines.isEmpty && tasks.isEmpty && closed.isEmpty)
+            if (lines.isEmpty && board.isEmpty)
               Padding(
                 padding: EdgeInsets.only(left: labelWidth),
                 child: SelectionContainer.disabled(
@@ -760,37 +719,6 @@ final class SessionWordsField extends StatelessWidget {
       ),
     );
   }
-
-  /// Where the tasks the session closed ([closed]) stand among those it
-  /// holds ([tasks]): [under] an epic's section, by the epic, the tasks of
-  /// that epic, before the epic's tasks at work; [over], over all the
-  /// items held, the others, of no epic or of one the field does not name.
-  /// «выполненные задачи должны становиться или НАД работающими задачами,
-  /// или сразу под строкой своего эпика (если они в эпике). если есть эпик,
-  /// но задачи не в эпике, то они становятся НАД эпиком» (the owner's task
-  /// 182, 2026-12-08); all under the tasks held before. Each group keeps
-  /// the order they closed in.
-  static ({
-    List<ClosedTask> over,
-    Map<({String project, int number}), List<ClosedTask>> under,
-  })
-  _laidClosed(List<HeldTask> tasks, List<ClosedTask> closed) {
-    final named = {
-      for (final task in tasks)
-        if (task.kind == HeldKind.epic) ?task.epic,
-    };
-    final over = <ClosedTask>[];
-    final under = <({String project, int number}), List<ClosedTask>>{};
-    for (final task in closed) {
-      switch (task.epic) {
-        case final epic? when named.contains(epic):
-          (under[epic] ??= []).add(task);
-        case _:
-          over.add(task);
-      }
-    }
-    return (over: over, under: under);
-  }
 }
 
 /// What a tracker's item a session holds is: a task, an epic or a release.
@@ -808,11 +736,11 @@ typedef HeldStages = ({
   Widget Function(Widget Function(Map<String, String> reasons) build) read,
 });
 
-/// A task, an epic or a release of the tracker a session holds, as the top
-/// of its Conversation draws it ([SessionWordsField.held], `HeldHeader`):
+/// A task, an epic or a release of the tracker as a plate or a section
+/// draws it (`HeldTaskPlate`, `HeldItemSection`):
 /// its [kind]; [type], a task's kind, none yet or none at all; its
-/// [number] and [title]; [label], both as its tab has them, `#80 Title`,
-/// for speech and for what the field says; [state], its state in words,
+/// [number]; [ref], the address it is written by, `#80`, a routine's
+/// `@key`; its [title]; [state], its state in words,
 /// for speech; [pill], the panel's pill of its state, drawn for a plate
 /// in the colour it is handed, a grey state's leaning to it (task 265);
 /// [calling], whether it waits for the owner — a task on review not
@@ -823,14 +751,8 @@ typedef HeldStages = ({
 /// for its kind's sign and has no kind to turn (task 324);
 /// [lineState], its state where the stage stands in a line, flush with
 /// the plate, for an item with no stage now (task 261), alike; [block], the panel's block it stands in, whose colour it wears; [open]
-/// opens its tab; [turnType] gives the task the next kind, null for an
-/// epic, a release, a duplicate or a task whose header is broken (task
-/// 82); [stages], none with no cycle; [progress], an epic's tasks done of
-/// all, none for a task, a release or an epic with none counted. [epic],
-/// for an epic, the epic it is, by its project and number: the tasks of
-/// it the session closed stand in its section ([ClosedTask.epic]); [within],
-/// for a task, the epic it is in, under whose section it stands when the
-/// session holds the epic too.
+/// opens its tab; [stages], none with no cycle; [progress], an epic's tasks
+/// done of all, none for a task, a release or an epic with none counted.
 ///
 /// No longer a line of the console's in the palette's sky: «этапы —
 /// плашками, как состояние на панели», three views and a button (the
@@ -849,8 +771,8 @@ typedef HeldTask = ({
   /// What starts the routine, by which its sign is.
   RoutineKind routineKind,
   int number,
+  String ref,
   String title,
-  String label,
   String state,
   Widget Function(Color tint) pill,
   Widget Function(Color tint) lineState,
@@ -858,39 +780,31 @@ typedef HeldTask = ({
   bool plainWork,
   CompactBlockKind? block,
   VoidCallback open,
-  VoidCallback? turnType,
   HeldStages? stages,
   ({int done, int total})? progress,
-  ({String project, int number})? epic,
-  ({String project, int number})? within,
 });
 
-/// A task a session held when it closed, as its summary names it in short
-/// ([HeldTasks.closed], task 182): its [project] and [number], which name
-/// it together: a session may close tasks of several projects, a number
-/// in each; whether it is [done] or dropped; its [title], shown over it;
-/// [open] opens its tab; [epic], the epic it is in, by its project and
-/// number, under whose line it stands when the summary names the epic
-/// ([HeldTask.epic]), none for a task of no epic.
+/// A task closed, as a chip names it in short (`HeldClosedChip`): its
+/// [project] and [number], which name it together; whether it is [done] or
+/// dropped; its [title], shown over it; [open] opens its tab.
 typedef ClosedTask = ({
   String project,
   int number,
   bool done,
   String title,
   VoidCallback open,
-  ({String project, int number})? epic,
 });
 
-/// The tracker's tasks, epics and releases a session holds, in the order
-/// their tabs stand beside its console, for its summary to name first; told
-/// when they may have changed.
+/// The tracker's tasks, epics and releases a session holds, and those it
+/// closed, for its summary to name first; told when they may have changed.
 abstract interface class HeldTasks implements Listenable {
-  List<HeldTask> get tasks;
+  /// The board they stand on, the one of the tab «In progress»
+  /// (`TrackerBoard`, task 567), [padding] round it.
+  Widget board(BuildContext context, {required EdgeInsets padding});
 
-  /// The tasks the session held when they closed, done or dropped, in the
-  /// order they closed, for its summary to name in short among [tasks]
-  /// (task 182).
-  List<ClosedTask> get closed;
+  /// The words of the board that may be chosen, and its view, as one string:
+  /// another lets the words chosen go. Empty with nothing on the board.
+  String get said;
 
   /// The folders of the tasks held, absolute, with their numbers, in their
   /// tabs' order, a task whose list is not read yet left out: where

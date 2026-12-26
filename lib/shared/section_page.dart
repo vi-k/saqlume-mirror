@@ -10,6 +10,7 @@ class SectionPage extends StatefulWidget {
     required this.title,
     required this.children,
     this.trailing,
+    this.under,
     this.scrollKey,
   });
 
@@ -19,6 +20,9 @@ class SectionPage extends StatefulWidget {
   /// Shown beside the heading — a count, a state, anything that qualifies the
   /// whole section rather than one row of it.
   final Widget? trailing;
+
+  /// Right under the heading, beside [trailing] and not below it.
+  final Widget? under;
 
   /// Given a key, the page comes back scrolled where it was left, kept in the
   /// page storage under it: the owner's word of 2026-11-01, for the Settings
@@ -141,11 +145,20 @@ class _SectionPageState extends State<SectionPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
+            crossAxisAlignment: widget.under == null
+                ? CrossAxisAlignment.center
+                : CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: Text(
-                  widget.title,
-                  style: Theme.of(context).textTheme.headlineSmall,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.title,
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
+                    ?widget.under,
+                  ],
                 ),
               ),
               ?widget.trailing,
@@ -191,6 +204,94 @@ class EmptySectionNote extends StatelessWidget {
         textAlign: TextAlign.center,
         style: theme.textTheme.bodyMedium?.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+/// One card of a [SectionPage]: a title, a sentence under it, and what it
+/// holds below.
+class SectionCard extends StatelessWidget {
+  const SectionCard({
+    super.key,
+    required this.title,
+    this.description,
+    this.trailing,
+    this.children = const [],
+  });
+
+  final String title;
+
+  /// The sentence under the title, where the title does not say it all.
+  final String? description;
+
+  /// A control small enough to stand beside the words instead of under them —
+  /// a switch, and nothing wider.
+  ///
+  /// Nothing wider, because a `Row` gives a child that is not flexible all the
+  /// width it asks for and hands the words what is left. A three-way choice
+  /// asks for a great deal: on the owner's screen the language card came out
+  /// with its sentence in a column six lines deep, and the sleep card with its
+  /// title reading one letter per line and the choice running off the edge.
+  /// Anything that wide belongs under the words, at the card's full width,
+  /// which is [children].
+  final Widget? trailing;
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    // A Material rather than a coloured box: the switches inside paint their
+    // ink on the nearest Material, and a box between them and it would swallow
+    // both the ink and the tile's own background.
+    // Denser than it was, and nothing is hidden to get there: eleven cards on
+    // one page, each with a title, a sentence and a control, and the air
+    // between them was most of its length. What went is air — twenty pixels a
+    // card, a third of a window over the page — not a word of the explanations.
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: theme.textTheme.titleMedium),
+                        if (description case final description?) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            description,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (trailing case final trailing?) ...[
+                    const SizedBox(width: 10),
+                    trailing,
+                  ],
+                ],
+              ),
+              if (children.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                ...children,
+              ],
+            ],
+          ),
         ),
       ),
     );

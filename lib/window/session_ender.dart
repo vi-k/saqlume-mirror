@@ -167,13 +167,15 @@ final class SessionEnder {
     }
   }
 
-  /// The centre left a session that is ending with words of the owner's in
-  /// it: it stays.
+  /// The centre left a session that is ending with a message of the owner's
+  /// in it: it stays. The answer to its question, held a few seconds as the
+  /// owner already leaves, is none: sessions wrapping up ask what to clean
+  /// up, and the end of #522 was called off so.
   void _followCentre(List<AgentSession> ending) {
     final left = _shown;
     _shown = null;
     for (final row in ending) {
-      final words = inputOf(row)?.ownerWords ?? false;
+      final words = inputOf(row)?.unsentMessage ?? false;
       if (_inCentre(row)) {
         _shown = (id: row.id, ending: row.ending!, words: words);
       } else if (left != null &&

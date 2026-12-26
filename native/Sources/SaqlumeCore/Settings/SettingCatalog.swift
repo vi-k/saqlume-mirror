@@ -1,0 +1,72 @@
+import Foundation
+
+/// A setting as the code reads it: its key and the type of its value.
+struct Setting<Value: Sendable>: Sendable {
+    let key: String
+    let read: @Sendable (SettingValue) -> Value?
+}
+
+extension Setting where Value == Int {
+    /// How many heavy runs go at once: the places of the load desk.
+    static let runsAtOnce = Setting(key: "runs.at_once") { value in
+        if case let .integer(number) = value { number } else { nil }
+    }
+}
+
+/// Every setting there is (task 558). A session is shown this list, so a
+/// value that is not here cannot be changed, and one that is has its words.
+struct SettingCatalog: Sendable {
+    let specs: [SettingSpec]
+    let host: SettingHost
+    private let byKey: [String: SettingSpec]
+
+    init(specs: [SettingSpec] = SettingCatalog.all, host: SettingHost = .current) {
+        self.specs = specs
+        self.host = host
+        byKey = Dictionary(specs.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    subscript(key: String) -> SettingSpec? { byKey[key] }
+
+    static let all: [SettingSpec] = [
+        SettingSpec(
+            key: Setting.runsAtOnce.key,
+            what: "How many heavy runs (full test suites, builds, model checks) go at once on this computer; the "
+                + "rest wait in the queue. More runs at once give each fewer cores and less memory.",
+            unit: "runs",
+            applies: .atOnce,
+            kind: { .integer(1...max(1, $0.cores)) },
+            byDefault: { .integer(min(LoadBook.defaultPlaces, max(1, $0.cores))) },
+            effect: { value, host in
+                guard case let .integer(places) = value else { return "" }
+                let share = LoadShare.of(ncpu: host.cores, memsize: host.memoryBytes, places: places)
+                return "each new run gets \(share.cpus) cores and \(share.memoryMB) MB"
+            }),
+    ]
+}
+
+/// The settings in force: what the owner changed, and the defaults for the
+/// rest.
+struct SettingValues: Sendable {
+    let catalog: SettingCatalog
+    /// The changed ones alone, each a value its setting may have.
+    var changed: [String: SettingValue]
+
+    init(catalog: SettingCatalog, changed: [String: SettingValue] = [:]) {
+        self.catalog = catalog
+        self.changed = changed
+    }
+
+    /// The value of `key` in force; nil for a key that is no setting.
+    func value(of key: String) -> SettingValue? {
+        guard let spec = catalog[key] else { return nil }
+        return changed[key] ?? spec.byDefault(catalog.host)
+    }
+
+    subscript<Value>(_ setting: Setting<Value>) -> Value {
+        guard let found = value(of: setting.key).flatMap(setting.read) else {
+            preconditionFailure("the catalog has no \(setting.key) of this type")
+        }
+        return found
+    }
+}

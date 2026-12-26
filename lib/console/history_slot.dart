@@ -3,7 +3,6 @@ import 'package:flutter/widgets.dart';
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import 'conversation_offers.dart' show ConversationOffers;
 import 'conversation_view.dart' show ConversationShow, WindowWays;
-import 'held_view.dart';
 import 'session_words.dart' show HeldTasks, SessionWordsField;
 
 /// History, handed down from the window's centre to the frame round the
@@ -25,8 +24,6 @@ final class HistorySlot extends InheritedWidget {
     this.prompt,
     this.offers,
     this.held,
-    this.heldView = HeldView.compact,
-    this.onHeldView,
     this.page,
     this.header,
     this.windowWays,
@@ -95,14 +92,6 @@ final class HistorySlot extends InheritedWidget {
   /// The tracker's tasks the session holds, which its summary, History's
   /// header, names first ([SessionWordsField.held]); none, none named.
   final HeldTasks? held;
-
-  /// How the summary draws [held] ([SessionWordsField.heldView]): the full
-  /// view unless the owner turned it for the session (task 237).
-  final HeldView heldView;
-
-  /// Told the view the summary's button turns [held] to; none, the button
-  /// does nothing.
-  final ValueChanged<HeldView>? onHeldView;
 
   /// Its page while its tab is shown, its filters over its top
   /// (`ConversationView.tabs`); none else. The filters stood in a row of

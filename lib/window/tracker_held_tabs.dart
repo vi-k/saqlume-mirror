@@ -97,7 +97,10 @@ final class TrackerHeldTabs {
     final heldBefore = [
       for (final tabs in window.layout.fileTabs.values) ...tabs.held,
     ];
-    _watch(rows, heldBefore);
+    _watch(rows, heldBefore, {
+      for (final panes in window.layout.sessionPanes.values)
+        ...panes.leftProjects,
+    });
     final now = trackerTasksHeld(
       lists: book.lists,
       heldBefore: heldBefore,
@@ -117,6 +120,7 @@ final class TrackerHeldTabs {
                 shown.key ||
             _leftItsLead(shown.key, shown.path));
     window.holdTrackerTabs(now.held, unsure: now.unsure);
+    _keepClosed(rows, terminals);
     _followEpics();
     _seeEpics();
     if (!follows || _placing) return;
@@ -136,6 +140,50 @@ final class TrackerHeldTabs {
     } finally {
       _placing = false;
     }
+  }
+
+  /// The sessions named as holders at the close of the items of a project,
+  /// by its folder, with the list and the rows of its archive they are of:
+  /// asked for at every word of the sessions, and changing seldom.
+  final _closers =
+      <
+        String,
+        ({TrackerList list, TrackerArchiveRows? archive, Set<String> closers})
+      >{};
+
+  /// Keeps by its row each project where a session closed an item, for what
+  /// it closed before the window kept the projects it let go of: read after
+  /// the next restart as well (the review of task 567).
+  void _keepClosed(List<AgentSession> rows, Iterable<ShellTerminal> terminals) {
+    final keys = <String, String?>{};
+    final closed = <String, Set<String>>{};
+    for (final list in book.lists) {
+      final project = list.project;
+      final archive = book.archive(project);
+      var known = _closers[project];
+      if (known == null ||
+          !identical(known.list, list) ||
+          !identical(known.archive, archive)) {
+        known = _closers[project] = (
+          list: list,
+          archive: archive,
+          closers: {
+            for (final item in list.items)
+              if (item.closed != null) ?item.heldBy,
+            for (final row in archive?.rows ?? const <TrackerArchiveRow>[])
+              ?row.heldBy,
+          },
+        );
+      }
+      for (final holder in known.closers) {
+        final key = keys.putIfAbsent(
+          holder,
+          () => trackerHolderTabs(holder, rows, terminals)?.key,
+        );
+        if (key != null) (closed[key] ??= {}).add(project);
+      }
+    }
+    window.keepLeftProjects(closed);
   }
 
   /// The rows that have left the window, as an item's place passes them by
@@ -252,18 +300,24 @@ final class TrackerHeldTabs {
   }
 
   /// Starts keeping current the tracker of each project a live session of
-  /// [rows] works in, and of each task of [held]: those with a tracker
-  /// folder the helper may keep ([TrackerBook.canKeep]), each once, as the
-  /// To Do panel keeps the project it shows. Not by the snapshot's trackers:
-  /// it names only those the window has asked of, and a session takes a
-  /// task without the window.
-  void _watch(List<AgentSession> rows, Iterable<String> held) {
+  /// [rows] works in, of each task of [held], and of each of [left], where
+  /// a session held an item once ([SessionPanes.leftProjects]): those with
+  /// a tracker folder the helper may keep ([TrackerBook.canKeep]), each
+  /// once, as the To Do panel keeps the project it shows. Not by the
+  /// snapshot's trackers: it names only those the window has asked of, and
+  /// a session takes a task without the window.
+  void _watch(
+    List<AgentSession> rows,
+    Iterable<String> held,
+    Set<String> left,
+  ) {
     final home = consoles.home;
     final folders = {
       for (final row in rows)
         if (row.unloaded == null)
           ?absoluteFolder(row.project ?? row.cwd, home: home),
       for (final path in held) ?trackerTabOf(path)?.project,
+      ...left,
     };
     for (final folder in folders) {
       if (_watched.contains(folder)) continue;

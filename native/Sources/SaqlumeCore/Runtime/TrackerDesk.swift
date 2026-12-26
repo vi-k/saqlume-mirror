@@ -574,13 +574,23 @@ enum TrackerChange: Equatable, Sendable {
     /// the project to write its own paragraphs in. `icon`, the icon of its
     /// own the copy's task heading names, goes into `.tracker/types/` in the
     /// same commit while its place is free (task 424); else the copy goes
-    /// without it.
-    case copyWorkflow(text: String, extends: Bool = false, icon: TrackerFileWrite? = nil)
+    /// without it. `was` is the file there when it is of the project's setup
+    /// alone (`TrackerWorkflowSetup`, task 533), which `text` carries: it is
+    /// written over while it is still these bytes, else `workflowChanged`.
+    case copyWorkflow(text: String, extends: Bool = false, icon: TrackerFileWrite? = nil, was: Data? = nil)
     /// The owner's «Replace with the standard»: `text` over
-    /// `.tracker/workflow.md`; a link in its place is refused.
-    case replaceWorkflow(text: String)
+    /// `.tracker/workflow.md`; a link in its place is refused. With `was`,
+    /// whose setup `text` carries, only over these very bytes.
+    case replaceWorkflow(text: String, was: Data? = nil)
     /// The owner's «Back to the shared one»: `.tracker/workflow.md` deleted.
     case forgetWorkflow
+    /// The owner's «Back to the shared one» for a file with a setup: `text`
+    /// of the setup alone over the very bytes `was`.
+    case keepSetup(was: Data, text: String)
+    /// The project's short name set in the window, nil taken away (task
+    /// 533): `.tracker/workflow.md` written as `text`, deleted when nil,
+    /// while it is still `was` byte for byte (nil: there is none).
+    case shortName(String?, was: Data?, text: String?)
     /// The owner's press on a stage's notes (task 103): the workflow file
     /// `file`, relative to `.tracker/` — `workflow.md` or a type's
     /// `types/<key>.md` (task 424) — written as `text` while it is still
@@ -791,10 +801,12 @@ extension TrackerChange {
         case let .agentPlace(number, _, _, _): "Move #\(number) by a session"
         case let .agentEditRequest(number, _, _, _, _): "Edit the request of #\(number) by a session"
         case let .putFile(number, _, name, _, _): "File \(name) on #\(number)"
-        case let .copyWorkflow(_, extends, _):
+        case let .copyWorkflow(_, extends, _, _):
             extends ? "Extend the workflow in the project" : "Copy the workflow into the project"
         case .replaceWorkflow: "Replace the project's workflow with the standard"
-        case .forgetWorkflow: "Forget the project's workflow"
+        case .forgetWorkflow, .keepSetup: "Forget the project's workflow"
+        case let .shortName(name?, _, _): "Short name \(name)"
+        case .shortName(nil, _, _): "Short name taken away"
         case let .noteStage(stage, task, .add, _, _, _): "Rule of stage \(stage) from #\(task)"
         case let .noteStage(stage, task, .drop, _, _, _): "Drop the rule of stage \(stage) from #\(task)"
         case let .noteStage(stage, task, .dismiss, _, _, _): "Let go the return of #\(task) to stage \(stage)"
@@ -3406,9 +3418,13 @@ actor TrackerDesk {
         // Written on the actor, and the index read again by `apply` before
         // the commit: the desk's own write is never "Changed outside
         // saqlume" (coupling after the archive, ruling 16).
-        case let .copyWorkflow(text, _, icon):
+        case let .copyWorkflow(text, _, icon, was):
             try writing(into: "") {
-                try TrackerWorkflowFiles.create(text, at: absolute(Self.workflowFile))
+                if let was {
+                    try writeWorkflowFile(Self.workflowFile, was: was, text: text)
+                } else {
+                    try TrackerWorkflowFiles.create(text, at: absolute(Self.workflowFile))
+                }
                 guard let icon else { return }
                 do {
                     try writeTypeFiles([icon], [])
@@ -3420,34 +3436,25 @@ actor TrackerDesk {
                 }
             }
             return true
-        case let .replaceWorkflow(text):
-            try writing(into: "") { try TrackerWorkflowFiles.replace(text, at: absolute(Self.workflowFile)) }
+        case let .replaceWorkflow(text, was):
+            try writing(into: "") {
+                if let was {
+                    try writeWorkflowFile(Self.workflowFile, was: was, text: text)
+                } else {
+                    try TrackerWorkflowFiles.replace(text, at: absolute(Self.workflowFile))
+                }
+            }
             return true
         case .forgetWorkflow:
             return try writing(into: "") { try TrackerWorkflowFiles.remove(at: absolute(Self.workflowFile)) }
+        case let .keepSetup(was, text):
+            try writing(into: "") { try writeWorkflowFile(Self.workflowFile, was: was, text: text) }
+            return true
+        case let .shortName(_, was, text):
+            try writing(into: "") { try writeWorkflowFile(Self.workflowFile, was: was, text: text) }
+            return true
         case let .noteStage(_, _, _, was, text, file):
-            try writing(into: "") {
-                let path = absolute(file)
-                try TrackerWorkflowFiles.refuseALink(at: path)
-                guard FileManager.default.contents(atPath: path) == was else {
-                    throw TrackerRefusal.workflowChanged
-                }
-                hooks.beforeWorkflowNote?(self, path)
-                // A file saved between the look and the write is not written
-                // over (task 162): `create` takes no place that is taken,
-                // and `replace` puts back one that is not `was`.
-                if let was {
-                    try TrackerWorkflowFiles.replace(
-                        text, at: path, expecting: was,
-                        swap: hooks.workflowSwap ?? TrackerWorkflowFiles.swapPlaces)
-                } else {
-                    do {
-                        try TrackerWorkflowFiles.create(text, at: path)
-                    } catch TrackerRefusal.workflowExists {
-                        throw TrackerRefusal.workflowChanged
-                    }
-                }
-            }
+            try writing(into: "") { try writeWorkflowFile(file, was: was, text: text) }
             return true
         case let .typeFiles(_, _, writes, removals):
             try writing(into: "") { try writeTypeFiles(writes, removals) }
@@ -3467,6 +3474,38 @@ actor TrackerDesk {
 
     /// The project's own workflow, relative to `.tracker/`.
     static let workflowFile = "workflow.md"
+
+    /// [text] over [file], relative to `.tracker/`, while it is still [was]
+    /// byte for byte, nil: there is none; a nil [text] deletes it. Else
+    /// `workflowChanged`; a link in its place is refused.
+    private func writeWorkflowFile(_ file: String, was: Data?, text: String?) throws {
+        let path = absolute(file)
+        try TrackerWorkflowFiles.refuseALink(at: path)
+        guard FileManager.default.contents(atPath: path) == was else {
+            throw TrackerRefusal.workflowChanged
+        }
+        hooks.beforeWorkflowNote?(self, path)
+        // A file saved between the look and the write is not written over
+        // (task 162): `create` takes no place that is taken, and `replace`
+        // puts back one that is not `was`.
+        switch (was, text) {
+        case let (was?, text?):
+            try TrackerWorkflowFiles.replace(
+                text, at: path, expecting: was,
+                swap: hooks.workflowSwap ?? TrackerWorkflowFiles.swapPlaces)
+        case let (nil, text?):
+            do {
+                try TrackerWorkflowFiles.create(text, at: path)
+            } catch TrackerRefusal.workflowExists {
+                throw TrackerRefusal.workflowChanged
+            }
+        case let (was?, nil):
+            guard TrackerWorkflowFiles.holds(path, was) else { throw TrackerRefusal.workflowChanged }
+            try TrackerWorkflowFiles.remove(at: path)
+        case (nil, nil):
+            break
+        }
+    }
 
     /// The files of `.typeFiles`: every place looked at before any is
     /// written, so a file changed since the change was made of it leaves
@@ -6333,16 +6372,16 @@ actor TrackerDesk {
     /// quotation marks around it, with a letter, a digit or a symbol in it
     /// (an approval may be «👍»). The note shows the whole entry on one
     /// line, not the session's piece of it: «принимаю» quoted from «#48 пока
-    /// не принимаю» shows the «не». An entry longer than [longestQuote]
+    /// не принимаю» shows the «не». An entry longer than [longest]
     /// characters is cut so that the words before the quote and the quote's
     /// end stay.
-    static func quoted(_ quote: String?, in said: [String]) -> String? {
+    static func quoted(_ quote: String?, in said: [String], longest: Int = longestQuote) -> String? {
         guard let (entry, found) = quotedEntry(quote, in: said) else { return nil }
-        guard entry.count > longestQuote else { return entry }
+        guard entry.count > longest else { return entry }
         let end = entry.distance(from: entry.startIndex, to: found.upperBound)
         let chars = Array(entry)
-        if end <= longestQuote - 1 { return String(chars[..<(longestQuote - 1)]) + "…" }
-        let start = end - (longestQuote - 2)
+        if end <= longest - 1 { return String(chars[..<(longest - 1)]) + "…" }
+        let start = end - (longest - 2)
         return "…" + String(chars[start..<end]) + (end < chars.count ? "…" : "")
     }
 

@@ -9,6 +9,7 @@ import 'protocol_values.dart';
 import 'rate_limits.dart';
 import 'routine_task.dart';
 import 'settings.dart';
+import 'settings_problems.dart';
 import 'sleep_state.dart';
 import 'telegram_channel_state.dart';
 
@@ -343,6 +344,7 @@ class Snapshot {
     this.deviceLeaseJournal = const [],
     this.trackers = const {},
     this.taskChanges = const {},
+    this.sessionWords = const {},
     this.movedRoutines = const {},
     this.trackerWorkflowMark = 0,
     this.trackerDirectoryMark = 0,
@@ -354,6 +356,7 @@ class Snapshot {
     this.rateLimits = const [],
     this.codexRateLimits,
     this.limitCalls = const [],
+    this.settingsProblems,
     this.loadDesk,
     this.presence,
   });
@@ -440,6 +443,12 @@ class Snapshot {
   /// a helper that keeps no changes.
   final Map<String, int> taskChanges;
 
+  /// Moves when the helper holds a new word for a session at work in a
+  /// project, by its main checkout: born of no change of the tracker's, it
+  /// moves no revision, and the window reads the list that carries it
+  /// (`words`) again by this (task 530). Empty before the first.
+  final Map<String, int> sessionWords;
+
   /// The routines of a number the helper moved apart from the tasks (task
   /// 426), by project and number: their keys. The window moves its tabs and
   /// drafts of them to the key. Empty from a helper that moved none since it
@@ -499,6 +508,10 @@ class Snapshot {
   /// thresholds that stand, and the resets of the last day. Empty from a
   /// helper that predates them; an entry this build cannot read is left out.
   final List<LimitCall> limitCalls;
+
+  /// What is wrong in the owner's settings file (task 558); null when nothing
+  /// is, and from a helper that keeps none.
+  final SettingsProblems? settingsProblems;
 
   /// The heavy runs' desk: who holds its places, who waits, whether the
   /// owner holds the queue. None from a helper that keeps no desk, before
@@ -564,6 +577,7 @@ class Snapshot {
       deviceLeases: deviceLeases,
       deviceLeaseJournal: deviceLeaseJournal,
       trackers: trackers,
+      sessionWords: sessionWords,
       taskChanges: taskChanges,
       movedRoutines: movedRoutines,
       trackerWorkflowMark: trackerWorkflowMark,
@@ -575,6 +589,7 @@ class Snapshot {
       rateLimits: rateLimits,
       codexRateLimits: codexRateLimits,
       limitCalls: limitCalls,
+      settingsProblems: settingsProblems,
       loadDesk: loadDesk,
       presence: presence,
     );
@@ -660,6 +675,17 @@ class Snapshot {
         })
           project: changes,
     }),
+    sessionWords: Map.unmodifiable({
+      for (final item in switch (json['trackers']) {
+        final List<Object?> list => list,
+        _ => const <Object?>[],
+      })
+        if (item case {
+          'project': final String project,
+          'words': final int words,
+        })
+          project: words,
+    }),
     movedRoutines: Map.unmodifiable({
       for (final item in switch (json['trackers']) {
         final List<Object?> list => list,
@@ -732,6 +758,7 @@ class Snapshot {
       })
         ?LimitCall.tryFromJson(item),
     ]),
+    settingsProblems: SettingsProblems.tryFromJson(json['settings_problems']),
     loadDesk: LoadDesk.tryFromJson(json['load_desk']),
     presence: OwnerPresence.tryFromJson(json['presence']),
   );

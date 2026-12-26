@@ -569,6 +569,24 @@ void main() {
     expect(find.text(words.yesterdayAt('23:00')), findsOneWidget);
   });
 
+  testWidgets('an epic stands wider apart from what is round it than tasks '
+      'from one another', (tester) async {
+    await show(
+      tester,
+      items: [
+        item(1),
+        item(2),
+        item(3, isEpic: true, stage: 'work'),
+        item(4, epic: 3),
+        item(5),
+      ],
+    );
+    Rect at(String key) => tester.getRect(find.byKey(ValueKey(key)));
+    expect(at('held-2-plate').top - at('held-1-plate').bottom, 6);
+    expect(at('held-3-section').top - at('held-2-plate').bottom, 8);
+    expect(at('held-5-plate').top - at('held-3-section').bottom, 8);
+  });
+
   testWidgets('what is done goes when its day is over, by itself', (
     tester,
   ) async {
@@ -593,7 +611,14 @@ void main() {
   testWidgets('an archive that cannot be read says why', (tester) async {
     await show(tester, items: [item(7)], archiveFails: true);
     expect(
-      find.byKey(const ValueKey('tracker-working-archive-problem')),
+      find.byWidgetPredicate(
+        (widget) => switch (widget.key) {
+          ValueKey<String>(:final value) => value.startsWith(
+            'tracker-working-archive-problem:',
+          ),
+          _ => false,
+        },
+      ),
       findsOneWidget,
     );
     expect(drawn(tester), [7]);

@@ -23,9 +23,9 @@ import 'package:saqlume/console/conversation_view.dart'
     show conversationLitAlpha;
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
-import 'package:saqlume/console/held_header.dart' show HeldHeader;
 import 'package:saqlume/console/held_plates.dart'
     show HeldSection, heldPlateGround;
+import 'package:saqlume/console/held_plates.dart' show HeldTaskPlate;
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/console/session_words.dart'
@@ -8469,17 +8469,15 @@ void main() {
       final work = trackerTabHeld(en, working.book, path)!;
       expect(work.kind, HeldKind.task);
       expect(work.type, TrackerTypeKey.bug);
-      expect(work.turns, isTrue);
       expect(work.number, 13);
       expect(work.title, 'The feed with pictures');
-      expect(work.label, '#13 The feed with pictures');
+      expect(work.ref, '#13');
       // At work and no more: the compact view leaves its pill out.
       expect(work.calling, isFalse);
       expect(work.plainWork, isTrue);
       expect(work.block, trackerItemBlock(working.book, path));
       expect(work.block, isNotNull);
       expect(work.progress, isNull);
-      expect(work.within, isNull);
       expect(work.state, 'in progress');
       expect(pillOf(work.pill).item.status, TrackerStatus.working);
       expect(pillOf(work.pill).accepted, isFalse);
@@ -8518,10 +8516,8 @@ void main() {
         ),
       );
       final waits = trackerTabHeld(en, review.book, path)!;
-      // A task with no kind yet still turns: its sign is the feature's,
-      // dimmed.
+      // A task with no kind yet: its sign is the feature's, dimmed.
       expect(waits.type, isNull);
-      expect(waits.turns, isTrue);
       expect(waits.state, 'review');
       expect(pillOf(waits.pill).stage, isNull);
       expect(pillOf(waits.pill).accepted, isFalse);
@@ -8546,7 +8542,7 @@ void main() {
       expect(done.calling, isFalse);
       expect(done.plainWork, isFalse);
 
-      // An epic has no kind to turn; its pill is an epic's.
+      // An epic has no kind; its pill is an epic's.
       final epic = await pumpTab(
         tester,
         list: _list(
@@ -8561,8 +8557,6 @@ void main() {
       expect(held.calling, isFalse);
       // Led and not waiting: its band says no state.
       expect(held.plainWork, isTrue);
-      expect(held.within, isNull);
-      expect(held.turns, isFalse);
       expect(held.state, 'in progress');
       expect(pillOf(held.pill).item.isEpic, isTrue);
       expect(pillOf(held.pill).stage, isNull);
@@ -8590,12 +8584,11 @@ void main() {
       expect(trackerTabHeld(ru, gate.book, path)?.state, 'ждёт тебя');
       expect(pillOf(trackerTabHeld(en, gate.book, path)!.pill).stage, isNull);
 
-      // A broken task's kind is not turned: its file takes no change.
+      // A broken task's kind is its own still.
       final broken = await pumpTab(
         tester,
         list: _list(items: [_item(headerBroken: true, type: 'debt')]),
       );
-      expect(trackerTabHeld(en, broken.book, path)?.turns, isFalse);
       expect(trackerTabHeld(en, broken.book, path)?.type, TrackerTypeKey.debt);
 
       // A task of a state this build does not know: no state, as its row
@@ -8803,8 +8796,8 @@ void main() {
         type: held.type,
         workflow: held.workflow,
         number: held.number,
+        ref: held.ref,
         title: held.title,
-        label: held.label,
         state: held.state,
         pill: held.pill,
         lineState: held.lineState,
@@ -8812,21 +8805,19 @@ void main() {
         plainWork: held.plainWork,
         block: held.block,
         open: () {},
-        turnType: null,
         routine: false,
         routineKind: RoutineKind.periodic,
         stages: held.stages,
         progress: held.progress,
-        epic: null,
-        within: held.within,
       );
+      final stages = GlobalKey();
       Future<void> show(HeldView view) async {
         await tester.pumpWidget(
           MaterialApp(
             localizationsDelegates: localizationDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: Material(
-              child: HeldHeader(tasks: [plate], view: view),
+              child: HeldTaskPlate((task: plate, stages: stages), view: view),
             ),
           ),
         );
@@ -8877,8 +8868,8 @@ void main() {
         type: held.type,
         workflow: held.workflow,
         number: held.number,
+        ref: held.ref,
         title: held.title,
-        label: held.label,
         state: held.state,
         pill: held.pill,
         lineState: held.lineState,
@@ -8886,21 +8877,19 @@ void main() {
         plainWork: held.plainWork,
         block: held.block,
         open: () {},
-        turnType: null,
         routine: false,
         routineKind: RoutineKind.periodic,
         stages: held.stages,
         progress: held.progress,
-        epic: null,
-        within: held.within,
       );
+      final stages = GlobalKey();
       for (final view in [HeldView.full, HeldView.compact]) {
         await tester.pumpWidget(
           MaterialApp(
             localizationsDelegates: localizationDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: Material(
-              child: HeldHeader(tasks: [plate], view: view),
+              child: HeldTaskPlate((task: plate, stages: stages), view: view),
             ),
           ),
         );
@@ -11375,7 +11364,7 @@ void main() {
       );
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
-      expect(_key('tracker-working-archive-problem'), findsOneWidget);
+      expect(_key('tracker-working-archive-problem:$_project'), findsOneWidget);
       expect(_key('tracker-epic-none'), findsNothing);
     });
 
@@ -12068,7 +12057,7 @@ void main() {
     // Task 324: its header and the plate over a console wear its violet
     // alarm clock, which takes no press.
     testWidgets('its header wears its violet alarm clock, and its plate '
-        'the clock with no kind to turn', (tester) async {
+        'the clock and its key', (tester) async {
       final (opened: _, :book) = await pumpRoutine(tester);
       final sign = tester.widget<AgentMark>(_key('tracker-periodic-sign'));
       // A repeating one's arrows (task 393).
@@ -12082,7 +12071,7 @@ void main() {
         trackerTabPath(_project, const TrackerRoutineKey('mail')),
       )!;
       expect(held.routine, isTrue);
-      expect(held.turns, isFalse, reason: 'a periodic task has no kind');
+      expect(held.ref, '@mail');
     });
 
     // Task 426: its folder is its key, which takes no rename.

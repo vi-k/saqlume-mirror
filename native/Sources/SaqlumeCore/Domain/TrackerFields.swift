@@ -143,6 +143,10 @@ enum TrackerFields {
     /// helper names it: an older helper knows no such routes.
     static let queues = ["project_queues"]
 
+    /// The fifteenth group (task 558): Saqlume's settings, the tools
+    /// `describe_settings` and `set_setting`, shown by the same rule.
+    static let settings = ["owner_settings"]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

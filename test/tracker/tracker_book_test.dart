@@ -4004,6 +4004,129 @@ void main() {
         expect(console.sent, hasLength(1));
       });
 
+      // Task 530: the word to a lead asked to end, and to the holders of
+      // the tasks of an epic its lead closed, comes with no new revision,
+      // or after the window read the list at it.
+      test('a word held at the revision the window has read is printed, '
+          'one held while it reads too', () async {
+        final console = FakeSessionInput();
+        final items = [itemJson(2, title: 'Pay', session: 'claude a1')];
+        await over(items, fakeSessions(inputs: {'claude a1': console}));
+        Map<String, Object?> marked(int words) =>
+            snapshotJson()
+              ..['trackers'] = [
+                {'project': project, 'revision': 3, 'words': words},
+              ];
+        void carry(List<String> ids) => helper.reply('tracker_list', {
+          ...listJson(project, revision: 3, items: items),
+          'words': [
+            for (final id in ids)
+              {
+                'id': id,
+                'number': 0,
+                'session': 'claude a1',
+                'text': 'word $id',
+              },
+          ],
+        });
+        carry([]);
+        helper.publish(snapshotWith({project: 3}));
+        await pumpEventQueue();
+        expect(console.sent, isEmpty);
+
+        carry(['0-9']);
+        helper.publish(marked(9));
+        await pumpEventQueue();
+        expect(console.sent, ['word 0-9']);
+
+        // The answer on its way was taken before the next word was held.
+        final read = listRequests();
+        helper.publish(marked(9));
+        await pumpEventQueue();
+        expect(listRequests(), read, reason: 'the same mark reads nothing');
+        helper
+          ..hold('tracker_list')
+          ..publish(marked(10));
+        await pumpEventQueue();
+        helper.publish(marked(11));
+        await pumpEventQueue();
+        helper.letGo('tracker_list');
+        await pumpEventQueue();
+        expect(listRequests(), read + 2);
+      });
+
+      // Task 530, the review's second round: the window keeps ten consoles,
+      // and a session at rest with none was told by a note it never took.
+      test('a session at rest with no console gets one for its events, held '
+          'till they went', () async {
+        final console = FakeSessionInput(ready: false);
+        final raised = <String>[];
+        var held = 0;
+        final items = [itemJson(2, title: 'Pay', session: 'claude a1')];
+        final book = await over(
+          items,
+          fakeSessions(
+            inputs: {'claude a1': console},
+            raise: (holder) {
+              raised.add(holder);
+              held++;
+              return () => held--;
+            },
+          ),
+        );
+        Future<void> tell(String id, int revision) async {
+          helper.reply('tracker_change', {
+            ...listJson(project, revision: revision, items: items),
+            'events': [
+              {
+                'id': id,
+                'number': 2,
+                'session': 'claude a1',
+                'text': 'event $id',
+              },
+            ],
+          });
+          await book.change(
+            project,
+            const TrackerReturnToStage(number: 2, stage: 'plan'),
+          );
+        }
+
+        await tell('2-1', 2);
+        expect(raised, ['claude a1']);
+        expect(console.sent, isEmpty);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+        console
+          ..ready = true
+          ..typing = true;
+        await until(() => console.sent.isNotEmpty);
+        expect(console.sent, ['event 2-1']);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(held, 1, reason: 'the Enter has not gone');
+        console.sendAll();
+        await until(() => held == 0);
+        expect(held, 0);
+        expect(idsOf('tracker_events_seen'), [project, '2-1']);
+
+        // Its console never comes: the helper leaves the note.
+        console.ready = false;
+        await tell('2-2', 3);
+        await until(() => held == 0);
+        expect(idsOf('tracker_events_missed'), [project, '2-2']);
+
+        // At work it takes the note itself.
+        console.atWork = true;
+        await tell('2-3', 4);
+        await pumpEventQueue();
+        expect(raised, hasLength(2));
+        expect(idsOf('tracker_events_missed'), [
+          project,
+          '2-2',
+          project,
+          '2-3',
+        ]);
+      });
+
       test('a note of another session\'s entry for a console not taking '
           'words is said missed', () async {
         final console = FakeSessionInput(ready: false);

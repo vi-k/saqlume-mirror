@@ -39,8 +39,8 @@ actor QueueHall {
     /// each desk: the two never meet.
     private var changing: Set<QueueKey> = []
     private var coming: [QueueKey: Int] = [:]
-    /// The processes above everyone who stands in a queue: no run of the
-    /// machine and no periodic run among them is made to stand.
+    /// Everyone who stands in a queue and the processes above them: no run of
+    /// the machine and no periodic run among them is made to stand.
     private(set) var busy: Set<ProcessIdentity> = []
     private var tellBusy: @Sendable (Set<ProcessIdentity>) async -> Void = { _ in }
     private var watches: [QueueKey: Task<Void, Never>] = [:]
@@ -185,7 +185,10 @@ actor QueueHall {
     // MARK: - Pauses
 
     /// Says who is busy in the queues now. A paused run keeps its whole tree
-    /// from going, the holder of a queue's place in it too.
+    /// from going, the holder of a queue's place in it too. The wrapper itself
+    /// is among them: a shell whose only command it is becomes it, and a
+    /// routine's command is then the wrapper, with nobody of the run above it
+    /// (the review of task 543, round 1, finding 2).
     private func pin() async {
         guard !pinning else {
             pinAgain = true
@@ -198,13 +201,18 @@ actor QueueHall {
             var now: Set<ProcessIdentity> = []
             for desk in desks.values {
                 let standings = await desk.standings()
-                for entry in standings.holders + standings.waiting { now.formUnion(entry.ask.ancestry) }
+                for entry in standings.holders + standings.waiting { now.formUnion(Self.lineage(entry)) }
             }
             guard now != busy else { continue }
             busy = now
             await runs?.setBusy(now)
             await tellBusy(now)
         } while pinAgain
+    }
+
+    /// Whoever stands in a queue and the processes above them.
+    private static func lineage(_ entry: LoadEntry) -> Set<ProcessIdentity> {
+        Set(entry.ask.ancestry + [entry.ask.keeper].compactMap { $0 })
     }
 
     // MARK: - Circles
@@ -281,19 +289,16 @@ actor QueueHall {
             if !now.outside.isEmpty, !waiting.isEmpty { unnamed = await runs.fileIDs(ofPlaces: now.outside.map(\.place)) }
         }
 
-        func lineage(_ entry: LoadEntry) -> Set<ProcessIdentity> {
-            Set(entry.ask.ancestry + [entry.ask.keeper].compactMap { $0 })
-        }
         var open: [ProcessIdentity: Set<LoadFileID>] = [:]
         if !unnamed.isEmpty {
             let asked = waiting.filter { $0.queue != .runs }.reduce(into: Set<ProcessIdentity>()) {
-                $0.formUnion(lineage($1.entry))
+                $0.formUnion(Self.lineage($1.entry))
             }
             if !asked.isEmpty { open = await holding(asked, unnamed.values.reduce(into: []) { $0.formUnion($1) }) }
         }
 
         let waiters = waiting.map { queue, entry -> QueueCircle.Waiter in
-            let above = lineage(entry)
+            let above = Self.lineage(entry)
             var inside = Set(owners.filter { entry.ask.within.contains($0.value.token) && above.contains($0.value.process) }.keys)
             for (place, files) in unnamed where above.contains(where: { open[$0]?.isDisjoint(with: files) == false }) {
                 inside.insert(QueueCircle.Holder(queue: .runs, place: place))

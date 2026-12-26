@@ -519,6 +519,10 @@ struct LoadRunBook: Sendable {
         records[key]?.told = true
     }
 
+    /// The processor seconds each holder's tree would have taken so far on a
+    /// free machine, by token (task 552).
+    var holdersWanted: [String: TimeInterval] { holderMeters.mapValues(\.meter.wanted) }
+
     /// The cores each holder's tree used on average over the last 30 s, by
     /// token; a holder whose root is not in this cycle's table has none.
     /// [trees] are each holder's root and its tree in the kernel's.

@@ -101,6 +101,8 @@ struct LoadTake: Equatable, Sendable {
         let token: String
         /// When it took the lock; nil from a wrapper that does not say.
         var heldSince: Date?
+        /// The share its command was started with; nil the same.
+        var share: LoadShare? = nil
     }
 
     /// A wrapper's claim that its run stands without a place (task 152): the
@@ -109,6 +111,7 @@ struct LoadTake: Equatable, Sendable {
         let token: String
         let by: LoadPauseBy
         let since: Date
+        var share: LoadShare? = nil
     }
 
     var ask: LoadAsk
@@ -175,7 +178,9 @@ actor LoadDesk {
     private let clock: @Sendable () -> Date
     private let sleeper: @Sendable (Duration) async throws -> Void
     private let makeToken: @Sendable () -> String
-    let share: LoadShare
+    private let machine: (ncpu: Int, memsize: UInt64)
+    /// What a run given a place now is told to use.
+    private(set) var share: LoadShare
 
     /// Read by tests that walk the desk step by step.
     private(set) var book: LoadBook
@@ -222,6 +227,7 @@ actor LoadDesk {
         self.clock = clock
         self.sleeper = sleeper
         self.makeToken = makeToken
+        self.machine = (ncpu, memsize)
         self.share = LoadShare.of(ncpu: ncpu, memsize: memsize, places: places)
         let stored = Self.readState(from: stateFile)
         self.book = LoadBook(
@@ -284,13 +290,13 @@ actor LoadDesk {
         } else if let holding = take.holding {
             let token = book.reclaim(
                 place: holding.place, token: holding.token, ask: take.ask, connection: connection,
-                since: take.since, heldSince: holding.heldSince, now: now, token: makeToken)
+                since: take.since, heldSince: holding.heldSince, share: holding.share, now: now, token: makeToken)
             refresh(now: now)
             answer = .holding(granted(token, place: holding.place))
         } else if let parked = take.parked {
             let token = book.park(
                 token: parked.token, ask: take.ask, connection: connection, by: parked.by, since: take.since,
-                stoodAt: parked.since, now: now, token: makeToken)
+                stoodAt: parked.since, share: parked.share, now: now, token: makeToken)
             book.stopStanding(isStopped)
             let said = book.entries[token].map(pauseEvent) ?? .pause(by: parked.by, silent: false)
             told[token] = said
@@ -380,6 +386,17 @@ actor LoadDesk {
         published(from: before)
         if changed { try writeState() }
         return changed
+    }
+
+    /// Another number of places (`runs.at_once`, task 558): with more of them
+    /// the next in line go within this call; with fewer nobody who runs
+    /// notices, and the next waits till enough of them end.
+    func setPlaces(_ number: Int) {
+        let before = state()
+        guard book.setPlaces(number) else { return }
+        share = LoadShare.of(ncpu: machine.ncpu, memsize: machine.memsize, places: book.places)
+        refresh(now: clock())
+        published(from: before)
     }
 
     /// How many orders changed the queue since the desk was made.
@@ -611,7 +628,14 @@ actor LoadDesk {
         return LoadStandings(
             holders: book.holders, waiting: book.queue,
             outside: lastProbe.taken.filter { !counted.contains($0.place) },
-            free: !lastProbe.available || lastProbe.free.contains { !counted.contains($0) })
+            free: !lastProbe.available || book.room(freePlaces: lastProbe.free, beyond: beyond) > 0)
+    }
+
+    /// Who holds and who waits, as the watch of idle places reads it (task
+    /// 552).
+    func watched() -> LoadWatched {
+        let goes = book.mayGrant(now: clock()) && book.room(freePlaces: lastProbe.free, beyond: beyond) >= 0
+        return LoadWatched(holders: book.holders, waiting: book.queue, wouldGo: goes ? book.admitted.count : 0)
     }
 
     /// The files of `places`, each by vnode.
@@ -670,7 +694,8 @@ actor LoadDesk {
                 class: entry.ask.loadClass == .default ? nil : entry.ask.loadClass,
                 routine: entry.ask.routine, stoppingBy: entry.stops > 0 ? entry.stopBy : nil,
                 pausable: entry.canPause && entry.stops == 0 ? true : nil,
-                pausing: entry.stands && heldSince != nil ? true : nil)
+                pausing: entry.stands && heldSince != nil ? true : nil,
+                share: entry.share)
         }
         let queue = book.queue.enumerated()
         let admitted = Set(book.admitted.map(\.token))
@@ -714,7 +739,7 @@ actor LoadDesk {
     /// sees no folder (task 150).
     func placeFileIDs() -> Set<LoadFileID> {
         guard lastProbe.available else { return [] }
-        return files.fileIDs(Array(1...book.places))
+        return files.fileIDs(Array(1...book.places) + files.beyond(book.places))
     }
 
     /// A stream that yields after every change of what `state()` shows, so
@@ -737,13 +762,14 @@ actor LoadDesk {
     /// first answer is being made: what it would be told is kept as told and
     /// goes out as the answer instead.
     private func refresh(now: Date, answering: String? = nil) {
-        let uncounted = (1...book.places).filter { !book.counted.contains($0) }
-        lastProbe = files.probe(uncounted)
+        let counted = book.counted
+        let uncounted = (1...book.places).filter { !counted.contains($0) }
+        lastProbe = files.probe(uncounted + files.beyond(book.places).filter { !counted.contains($0) })
         let free = lastProbe.available ? lastProbe.free : uncounted
-        _ = book.settle(now: now, freePlaces: free)
+        _ = book.settle(now: now, freePlaces: free, beyond: beyond, share: share)
         _ = book.stand(now: now)
         let stood = Set(book.entries.values.filter(\.stands).map(\.token))
-        for given in book.yields(now: now, freePlaces: free) {
+        for given in book.yields(now: now, freePlaces: free, beyond: beyond) {
             guard let entry = book.entries[given.token] else { continue }
             streams[entry.connection]?.yield(.stop(kill: given.stop == .kill, by: given.by))
             yieldContinuation?.yield(LoadStopping(
@@ -772,6 +798,9 @@ actor LoadDesk {
         armPoll()
     }
 
+    /// The files past the last place that the last look found taken.
+    private var beyond: Set<Int> { Set(lastProbe.taken.map(\.place).filter { $0 > book.places }) }
+
     private func queued(_ token: String) -> LoadQueued {
         let queue = book.queue
         let index = queue.firstIndex { $0.token == token } ?? queue.count
@@ -795,7 +824,9 @@ actor LoadDesk {
     }
 
     private func granted(_ token: String, place: Int) -> LoadGranted {
-        LoadGranted(token: token, place: place, places: book.places, share: share)
+        let entry = book.entries[token]
+        return LoadGranted(
+            token: token, place: place, places: entry?.placesThen ?? book.places, share: entry?.share ?? share)
     }
 
     private func published(from before: LoadDeskState) {

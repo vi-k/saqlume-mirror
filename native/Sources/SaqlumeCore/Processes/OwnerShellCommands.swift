@@ -138,8 +138,9 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
     /// reading starts inside it: 64 pictures of 20 MB would be more, and
     /// such a message shows its words alone (`PictureFile.largest`).
     static let mostPictureLine = 64 << 20
-    /// How long a codex thread whose file was not found waits before a cycle
-    /// looks for it again: each look is a question to codex's table. An event
+    /// How long a conversation whose file was not found waits before a cycle
+    /// looks for it again: each look is a question to codex's table, or a
+    /// look into each folder of Claude Code's (task 568). An event
     /// of the session looks at once: codex names the file of a new thread
     /// only after its first hook, and a turn that ended within the wait lost
     /// its texts to its own answer (the review of task 400, finding 2).
@@ -229,21 +230,26 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
         // An identifier that is not a conversation's never becomes part of a
         // path. The file is there from the first message on; a session with
         // none yet is looked for again at its next event, which costs a look
-        // into each folder and is what keeps a first command in its place.
+        // into each folder and is what keeps a first command in its place,
+        // and by the cycles only a while later ([lookAgain]).
         case .claude where DarwinClaudeJobReader.isConversationID(sessionID):
+            let now = clock()
+            if !atEvent, isMissed(key, at: now) { return nil }
             for folder in folders() {
                 let url = folder.appendingPathComponent(sessionID + ".jsonl")
-                if Self.isFile(url) { return Place(url: url, offset: nil) }
+                guard Self.isFile(url) else { continue }
+                missed.removeValue(forKey: key)
+                return Place(url: url, offset: nil)
             }
+            miss(key, at: now)
             return nil
         case .codex:
             let now = clock()
-            if !atEvent, let looked = missed[key], now.timeIntervalSince(looked) < Self.lookAgain { return nil }
+            if !atEvent, isMissed(key, at: now) { return nil }
             // A table that cannot be read now is asked again next time.
             guard let found = rollouts([sessionID]) else { return nil }
             guard let url = found[sessionID], Self.isFile(url) else {
-                if missed.count >= DarwinAgentSessionMetadataReader.cacheCapacity { missed = [:] }
-                missed[key] = now
+                miss(key, at: now)
                 return nil
             }
             missed.removeValue(forKey: key)
@@ -251,6 +257,18 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
         default:
             return nil
         }
+    }
+
+    /// Whether the conversation's file was looked for within [lookAgain] and
+    /// not found. Under the lock.
+    private func isMissed(_ key: String, at now: Date) -> Bool {
+        missed[key].map { now.timeIntervalSince($0) < Self.lookAgain } ?? false
+    }
+
+    /// The conversation's file was not found. Under the lock.
+    private func miss(_ key: String, at now: Date) {
+        if missed.count >= DarwinAgentSessionMetadataReader.cacheCapacity { missed = [:] }
+        missed[key] = now
     }
 
     private static func isFile(_ url: URL) -> Bool {

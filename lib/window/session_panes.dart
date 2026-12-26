@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../console/held_view.dart';
 import '../console/offers_place.dart';
 import '../core/model/conversation.dart' show HistoryFilter;
+import '../tracker/tracker_filter.dart' show TrackerEpicGroup;
 import '../tracker/tracker_model.dart'
     show TrackerNumber, TrackerRef, TrackerRoutineKey;
 import '../tracker/tracker_session_offers.dart' show SessionOfferKey;
@@ -18,9 +19,9 @@ import 'history_drawer_place.dart';
 ///
 /// And how the tasks the row's session holds are drawn at the top of its
 /// Conversation ([heldView], task 237): as the tab and the filter, kept for
-/// the row, over a restart too. None is the full view, which a new session
-/// starts with: «вид 1. с остальным согласен» (the owner, 2026-12-09); a
-/// row in it is not written, and `held_view: 'full'` reads as it.
+/// the row, over a restart too. None, the owner has not turned it, and what
+/// the session holds says the view (the centre's `_SessionHeld`, task 539): so
+/// either view turned to is written.
 ///
 /// And how the offers under its Conversation's prompt were left
 /// ([offersOpen], [offersShown], task 219): open or folded, and the offer
@@ -34,6 +35,9 @@ final class SessionPanes {
     this.historyFilter,
     this.historyFull = false,
     this.heldView,
+    this.epicsShown = const {},
+    this.doneFolded = false,
+    this.leftProjects = const {},
     this.offersOpen = false,
     this.offersShown,
     this.offersChosen,
@@ -45,10 +49,27 @@ final class SessionPanes {
   /// History's tab shown ([HistoryDrawerPlace.full]).
   final bool historyFull;
 
-  /// The view of the tasks held at the top of the Conversation
-  /// (`WindowLayout.heldViewOf`); none, or [HeldView.compact], the compact
-  /// one.
+  /// The view of the tasks held at the top of the Conversation, as
+  /// the owner turned it (`WindowLayout.heldViewOf`); none, not turned.
   final HeldView? heldView;
+
+  /// The epics at the top of the Conversation whose group is open, by the
+  /// group, each by its tab's path ([trackerTabPath]): a session may hold
+  /// epics of two projects of one number. The open ones, not the folded ones
+  /// a project's page keeps: here a group is folded until the owner opens
+  /// it, «только разделы по умолчанию свернуты» (2026-12-26, task 567).
+  final Map<TrackerEpicGroup, Set<String>> epicsShown;
+
+  /// Whether what the session closed is folded at the foot of the board: open
+  /// till the owner folds it, «в Беседе выполненные сразу раскрыты»
+  /// (2026-12-26, task 567).
+  final bool doneFolded;
+
+  /// The projects whose items the session held once and holds no more, or
+  /// where the tracker names it as the holder of an item closed, by their
+  /// folders: their trackers are read after a restart for what it closed
+  /// there, with no session at work in them (`TrackerHeldTabs`).
+  final Set<String> leftProjects;
 
   /// Whether the offers under the Conversation's prompt are open
   /// (`WindowLayout.offersOf`).
@@ -67,7 +88,10 @@ final class SessionPanes {
   bool get isDefault =>
       historyFilter == null &&
       !historyFull &&
-      (heldView == null || heldView == HeldView.compact) &&
+      heldView == null &&
+      epicsShown.isEmpty &&
+      !doneFolded &&
+      leftProjects.isEmpty &&
       !offersOpen &&
       offersShown == null &&
       offersChosen == null &&
@@ -77,21 +101,54 @@ final class SessionPanes {
     HistoryFilter? historyFilter,
     bool? historyFull,
     HeldView? heldView,
+    Map<TrackerEpicGroup, Set<String>>? epicsShown,
+    bool? doneFolded,
+    Set<String>? leftProjects,
   }) => SessionPanes(
     historyFilter: historyFilter ?? this.historyFilter,
     historyFull: historyFull ?? this.historyFull,
     heldView: heldView ?? this.heldView,
+    epicsShown: epicsShown ?? this.epicsShown,
+    doneFolded: doneFolded ?? this.doneFolded,
+    leftProjects: leftProjects ?? this.leftProjects,
     offersOpen: offersOpen,
     offersShown: offersShown,
     offersChosen: offersChosen,
     offersChosenStage: offersChosenStage,
   );
 
+  /// [group] of the epic of [path] open, or folded again.
+  SessionPanes withEpicShown(
+    TrackerEpicGroup group,
+    String path, {
+    required bool shown,
+  }) {
+    final paths = {
+      for (final each in epicsShown[group] ?? const <String>{})
+        if (each != path) each,
+      if (shown) path,
+    };
+    return copyWith(
+      epicsShown: Map.unmodifiable({
+        for (final MapEntry(:key, :value) in epicsShown.entries)
+          if (key != group) key: value,
+        if (paths.isNotEmpty) group: Set<String>.unmodifiable(paths),
+      }),
+    );
+  }
+
   Map<String, Object?> toJson() => {
     'history_filter': ?historyFilter?.name,
     if (historyFull) 'history_full': true,
-    if (heldView case final view? when view != HeldView.compact)
-      'held_view': view.name,
+    'held_view': ?heldView?.name,
+    if (epicsShown.isNotEmpty)
+      'epics_shown': {
+        for (final group in TrackerEpicGroup.values)
+          if (epicsShown[group] case final paths?)
+            group.name: [...paths]..sort(),
+      },
+    if (doneFolded) 'done_folded': true,
+    if (leftProjects.isNotEmpty) 'left_projects': [...leftProjects]..sort(),
     if (offersOpen) 'offers_open': true,
     if (offersShown case final shown?)
       'offers_shown': {
@@ -144,6 +201,20 @@ final class SessionPanes {
       heldView: HeldView.values
           .where((known) => known.name == view)
           .firstOrNull,
+      epicsShown: Map.unmodifiable({
+        if (value['epics_shown'] case final Map stored)
+          for (final group in TrackerEpicGroup.values)
+            if (group != TrackerEpicGroup.working)
+              if (stored[group.name] case final List paths)
+                if ({...paths.whereType<String>()} case final kept
+                    when kept.isNotEmpty)
+                  group: Set<String>.unmodifiable(kept),
+      }),
+      doneFolded: value['done_folded'] == true,
+      leftProjects: Set.unmodifiable({
+        if (value['left_projects'] case final List stored)
+          ...stored.whereType<String>(),
+      }),
       offersOpen: value['offers_open'] == true,
       offersShown: _offerKeyOf(value['offers_shown']),
       offersChosen: _offerKeyOf(value['offers_chosen']),
@@ -160,6 +231,12 @@ final class SessionPanes {
       other.historyFilter == historyFilter &&
       other.historyFull == historyFull &&
       other.heldView == heldView &&
+      other.epicsShown.length == epicsShown.length &&
+      epicsShown.entries.every(
+        (entry) => setEquals(other.epicsShown[entry.key], entry.value),
+      ) &&
+      other.doneFolded == doneFolded &&
+      setEquals(other.leftProjects, leftProjects) &&
       other.offersOpen == offersOpen &&
       other.offersShown == offersShown &&
       other.offersChosen == offersChosen &&
@@ -170,6 +247,12 @@ final class SessionPanes {
     historyFilter,
     historyFull,
     heldView,
+    Object.hashAllUnordered([
+      for (final MapEntry(:key, :value) in epicsShown.entries)
+        Object.hash(key, Object.hashAllUnordered(value)),
+    ]),
+    doneFolded,
+    Object.hashAllUnordered(leftProjects),
     offersOpen,
     offersShown,
     offersChosen,
@@ -179,7 +262,9 @@ final class SessionPanes {
   @override
   String toString() =>
       'SessionPanes(history: $historyFilter, full: $historyFull, '
-      'held: $heldView, offers open: $offersOpen, shown: $offersShown, '
+      'held: $heldView, epics: $epicsShown, '
+      'done folded: $doneFolded, left: $leftProjects, '
+      'offers open: $offersOpen, shown: $offersShown, '
       'chosen: $offersChosen $offersChosenStage)';
 }
 

@@ -125,8 +125,11 @@ struct TrackerState {
     /// Of `unseenEvents`, by project, the ids of the notes of another
     /// session's entry (`holdSessionWord`, task 252): born of no change of
     /// the window's, they reach it in the list it reads after the entry
-    /// (`words`).
+    /// (`words`), read again as `wordMarks` moves.
     var sessionWords: [String: [String]] = [:]
+    /// By project, the serial of the last word put into `sessionWords`, as
+    /// the snapshot carries it (`SnapshotTracker.words`, task 530).
+    var wordMarks: [String: Int] = [:]
     /// The last id given to a held word (`0-<serial>`), from the clock in
     /// milliseconds at the first: a window's late word on an id of an
     /// earlier run of the helper names none of this one.
@@ -2698,8 +2701,9 @@ extension LiveHelperDaemon {
 
     /// Holds the note [text] of another session's entry for [held], the
     /// session at work on the item, as an event of the owner's change is
-    /// held (task 252): the window, reading the list after the entry, finds
-    /// it in `words`, prints it into that session's console and says so
+    /// held (task 252): the snapshot's mark moves (`SnapshotTracker.words`),
+    /// the window reads the list by it, finds the note in `words`, prints it
+    /// into that session's console and says so
     /// (`tracker_events_seen`), or says it could not (`tracker_events_missed`)
     /// and the helper leaves it as a note at once; said nothing of in the
     /// patience, it is left as a note then. No patience leaves it at once.
@@ -2718,7 +2722,9 @@ extension LiveHelperDaemon {
         trackerState.unseenEvents[project, default: [:]][id] =
             TrackerStageEvent(id: id, number: 0, session: held.id, text: text, process: held.process)
         trackerState.sessionWords[project, default: []].append(id)
+        trackerState.wordMarks[project] = trackerState.wordSerial
         Task { [weak self] in
+            await self?.publishTrackers()
             try? await Task.sleep(for: patience)
             await self?.tellUnseenTrackerEventsAfterPatience(project: project, ids: [id])
         }
@@ -3260,7 +3266,7 @@ extension LiveHelperDaemon {
                     movedRoutines: moved[project].map { routines in
                         Dictionary(uniqueKeysWithValues: routines.map { (String($0.key), $0.value.value) })
                     },
-                    changes: trackerState.changes.marks[project])
+                    changes: trackerState.changes.marks[project], words: trackerState.wordMarks[project])
             }
     }
 
@@ -3272,10 +3278,7 @@ extension LiveHelperDaemon {
         guard let kept = trackerState.revisions[project], revision > kept else { return }
         trackerState.revisions[project] = revision
         if let desk = trackerState.desks[project] { trackerState.movedRoutines[project] = await desk.movedRoutines }
-        if let current = shared.snapshot() {
-            let snapshot = replacingTrackers(in: current)
-            await publish(snapshot)
-        }
+        await publishTrackers()
         // After the snapshot is out: a second call for the same revision,
         // heard while this one waits, returns at once, and a reader after it
         // must find the revision published.
@@ -3283,6 +3286,12 @@ extension LiveHelperDaemon {
         await noteReviewChange(project: project)
         await sweepBriefCopies(project: project)
         await sweepChanges(project: project)
+    }
+
+    /// Publishes the snapshot again with the trackers as they are now.
+    private func publishTrackers() async {
+        guard let current = shared.snapshot() else { return }
+        await publish(replacingTrackers(in: current))
     }
 
     /// Stops every watch, which nothing else frees, every feed and every
@@ -3462,6 +3471,10 @@ extension LiveHelperDaemon {
             "releases": .bool(choice.workflow.releases == .accumulate),
             "types": .array(types),
             "default_type": TrackerDesk.offeredTypes(choice).first.map { .string($0.rawValue) } ?? .null,
+            // The project's own short name, null without one, and the keys
+            // of the fields a task's session goes by before it (task 533).
+            "short_name": choice.sessions?.name.map(JSONValue.string) ?? .null,
+            "session_fields": .array((choice.sessions?.fields ?? []).map(JSONValue.string)),
         ])
     }
 

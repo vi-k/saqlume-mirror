@@ -81,6 +81,7 @@ extension LiveHelperDaemon {
         // Monitoring on or off: the owner's workflow file is edited in an
         // editor outside, and nothing watches it but this.
         await noticeTrackerWorkflowChange()
+        await noticeSettings()
         noticeTrackerDirectoryChange()
         await tickTrackerStageClocks()
         await gateAwayRuns()
@@ -1506,6 +1507,15 @@ extension LiveHelperDaemon {
             openQuestions[session.id] = open.map { (at: $0.at, words: Self.questionWords($0.text)) }
         }
         sessions.setOpenQuestions(openQuestions)
+        // Nor does a text Claude Code wrote before a tool call reach its file
+        // by the call's `PreToolUse`: it is written seconds after, and waited
+        // for the tool to end. «я только сейчас увидел твои сообщения
+        // в Беседе, а в консоли они появлись давно» (the owner's task 568,
+        // 2026-12-26).
+        for session in delta.sessions.prefix(256) where session.vendor == .claude {
+            guard let id = session.agentSessionID else { continue }
+            takeOwnerCommands(vendor: .claude, sessionID: id)
+        }
         // Nor does a `/compact` Claude Code refused: its end is read the same
         // way (`takeCompactionEnds`, the review of task 318).
         for session in delta.sessions.prefix(256) where session.vendor == .claude {
@@ -2513,6 +2523,7 @@ extension LiveHelperDaemon {
         })
         .showing(codexRateLimits: codexRateLimitBook.entry)
         .showing(limitCalls: limitCallBook.calls)
+        .showing(settingsProblems: settingsProblemsShown)
         let generation = shared.set(snapshot: snapshot)
         // The helper keeps the whole snapshot; the window gets what may leave
         // it (on Linux, the owner's own sessions alone).

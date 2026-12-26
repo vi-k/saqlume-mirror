@@ -13250,6 +13250,165 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    private static func setup(
+        _ project: String, _ running: RunningDaemon, _ action: String, _ more: [String: JSONValue] = [:]
+    ) async throws -> HelperRouteResponse {
+        try await workflow(
+            running, ["action": .string(action), "project": .string(project)].merging(more) { _, new in new })
+    }
+
+    /// The short name set in the window goes into the project's file by a
+    /// commit of its tracker; the list, the names of the sessions and the
+    /// directory of projects have it at once. Taken away, it takes the file
+    /// it was alone in along (task 533).
+    func testTheShortNameIsSetAndTakenAway() async throws {
+        guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let tracker = project + "/.tracker"
+        func summary() async throws -> [String: JSONValue] {
+            let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+            guard case let .object(summary)? = listed.payload["workflow"] else { return [:] }
+            return summary
+        }
+        var before = try await summary()
+        XCTAssertEqual(before["short_name"], .null)
+        XCTAssertEqual(before["session_fields"], .array([]))
+
+        // Typed as two scalars, written as one.
+        let set = try await Self.setup(project, running, "short_name", ["name": .string("и\u{306}од")])
+        XCTAssertEqual(set.payload["path"], .string(Self.projectWorkflow(project)))
+        XCTAssertEqual(
+            Self.read(Self.projectWorkflow(project)).map { Array($0.unicodeScalars) },
+            Array((TrackerWorkflowDocument.extendsMark + "\n# Sessions {name: йод}\n").unicodeScalars))
+        XCTAssertEqual(Self.subjects(git: git, in: tracker).first, "Short name йод")
+        XCTAssertEqual(set.payload["setup"], .bool(true))
+        XCTAssertEqual(set.payload["origin"], .string("standard"), "the order of work is the shared one")
+        before = try await summary()
+        XCTAssertEqual(before["short_name"], .string("йод"))
+        let known = await running.daemon.trackerState.directory.listing().projects.flatMap(\.names)
+        XCTAssertTrue(known.contains("йод"), "\(known)")
+
+        // The same again commits nothing.
+        let count = Self.subjects(git: git, in: tracker).count
+        _ = try await Self.setup(project, running, "short_name", ["name": .string("йод")])
+        XCTAssertEqual(Self.subjects(git: git, in: tracker).count, count)
+
+        let gone = try await Self.setup(project, running, "short_name", ["name": .null])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.projectWorkflow(project)))
+        XCTAssertEqual(gone.payload["setup"], .bool(false))
+        XCTAssertEqual(Self.subjects(git: git, in: tracker).first, "Short name taken away")
+        await running.runtime.shutdown()
+    }
+
+    /// Nothing is written over a file that does not apply, a link, a heading
+    /// with a comment, a file saved meanwhile, nor where there is no tracker.
+    func testAShortNameThatCannotBeWrittenLeavesTheFile() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        func refused() async -> String? {
+            await Self.failureCode { try await Self.setup(project, running, "short_name", ["name": .string("sq")]) }
+        }
+        let missing = await refused()
+        XCTAssertEqual(missing, "tracker_missing")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+
+        try await Self.trackerWithATask(project, running)
+        let file = Self.projectWorkflow(project)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        for (text, code) in [
+            ("# Task\n\n## No key\n", "tracker_workflow_broken"),
+            (TrackerWorkflowDocument.extendsMark + "\n# Sessions {name: tez} <!-- ours -->\n", "tracker_write_failed"),
+        ] {
+            try text.write(toFile: file, atomically: true, encoding: .utf8)
+            await desk.rescan()
+            let got = await refused()
+            XCTAssertEqual(got, code, text)
+            XCTAssertEqual(Self.read(file), text)
+        }
+
+        let saved = TrackerWorkflowDocument.extendsMark + "\nBe brief.\n"
+        try (TrackerWorkflowDocument.extendsMark + "\n").write(toFile: file, atomically: true, encoding: .utf8)
+        await desk.rescan()
+        await desk.setHooks(
+            .init(beforeWorkflowNote: { _, path in try? Data(saved.utf8).write(to: URL(fileURLWithPath: path)) }))
+        let changed = await refused()
+        XCTAssertEqual(changed, "tracker_workflow_changed")
+        XCTAssertEqual(Self.read(file), saved)
+        await desk.setHooks(.init())
+
+        let target = (project as NSString).deletingLastPathComponent + "/elsewhere.md"
+        try saved.write(toFile: target, atomically: true, encoding: .utf8)
+        try FileManager.default.removeItem(atPath: file)
+        try FileManager.default.createSymbolicLink(atPath: file, withDestinationPath: target)
+        await desk.rescan()
+        let link = await refused()
+        XCTAssertNotNil(link)
+        XCTAssertEqual(Self.read(target), saved)
+        await running.runtime.shutdown()
+    }
+
+    /// An order of work of the project's own comes and goes, and its short
+    /// name and repositories stay as they are written (task 533).
+    func testTheSetupStaysUnderEveryOrderOfWork() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let file = Self.projectWorkflow(project)
+        let sections = "# Sessions {name: tez}\n\n# Repositories\n\n- ../api {main: develop}\n"
+        let alone = TrackerWorkflowDocument.extendsMark + "\n" + sections
+        // The owner's order for every project, with sections that say
+        // nothing there and would stand before the project's in a copy, and
+        // one stage fewer than the standard.
+        let owners = "# Sessions {name: mine}\n\n" + Self.skippingWorkflow + "\n# Repositories\n- ../no {main: main}\n"
+        try owners.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+        try alone.write(toFile: file, atomically: true, encoding: .utf8)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        await desk.rescan()
+        let source = TrackerWorkflowSource(userFile: URL(fileURLWithPath: Self.userWorkflow(fixture)))
+        func check(_ answer: HelperRouteResponse, setup: Bool, _ label: String) throws {
+            XCTAssertEqual(answer.payload["setup"], .bool(setup), label)
+            XCTAssertEqual(answer.payload["keeps_setup"], .bool(true), label)
+            XCTAssertEqual(answer.payload["origin"], .string(setup ? "user" : "project"), label)
+            XCTAssertTrue(try XCTUnwrap(Self.read(file)).hasSuffix("\n" + sections), label)
+            let choice = source.choose(project: URL(fileURLWithPath: project), language: .en)
+            XCTAssertEqual(choice.sessions?.name, "tez", label)
+            XCTAssertEqual(choice.repositories?.rows.map(\.path), ["../api"], label)
+        }
+
+        try check(try await Self.setup(project, running, "describe"), setup: true, "the setup alone")
+        try check(try await Self.setup(project, running, "extend_project"), setup: false, "an addition")
+        let twice = await Self.failureCode { try await Self.setup(project, running, "extend_project") }
+        XCTAssertEqual(twice, "tracker_exists")
+        try check(try await Self.setup(project, running, "forget_project"), setup: true, "back to the shared one")
+        XCTAssertEqual(Self.read(file), alone)
+        // Nothing to go back from: the file stays.
+        try check(try await Self.setup(project, running, "forget_project"), setup: true, "back again")
+
+        try check(try await Self.setup(project, running, "copy_to_project"), setup: false, "a full copy")
+        let copied = source.choose(project: URL(fileURLWithPath: project), language: .en)
+        let shared = source.choose(project: nil, language: .en)
+        XCTAssertEqual(copied.workflow.cycles[.epic]?.unlined, shared.workflow.cycles[.epic]?.unlined)
+
+        // The standard, not the owner's order (review of the design, round 1).
+        try check(
+            try await Self.setup(project, running, "replace_with_standard", ["scope": .string("project")]),
+            setup: false, "the standard")
+        XCTAssertEqual(Self.read(file), TrackerWorkflowStandard.copyText(.en).trimmingCharacters(in: .newlines) + "\n\n" + sections)
+        await running.runtime.shutdown()
+    }
+
     /// Every line of the fixture reads into the request it names; a payload
     /// that says too much or too little is refused before any file is
     /// looked at.
@@ -13304,6 +13463,9 @@ extension TrackerRouteTests {
             .trackerWorkflow(
                 project: app,
                 action: .typeLook(key: TrackerTypeKey(rawValue: "hotfix")!, sign: nil, colour: nil, icon: nil)),
+            // The project's short name (task 533).
+            .trackerWorkflow(project: app, action: .shortName("sq")),
+            .trackerWorkflow(project: app, action: .shortName(nil)),
         ])
         // A project as the answer's context is taken by every action.
         for name in ["edit_user", "reset_user"] {
@@ -13327,6 +13489,10 @@ extension TrackerRouteTests {
             ["action": .string("replace_with_standard")],
             ["action": .string("replace_with_standard"), "scope": .string("both")],
             ["action": .string("replace_with_standard"), "scope": .string("project")],
+            ["action": .string("short_name"), "name": .string("sq")],
+            ["action": .string("short_name"), "project": .string(app), "name": .string("my app")],
+            ["action": .string("short_name"), "project": .string(app), "name": .string("")],
+            ["action": .string("short_name"), "project": .string(app), "name": .string("sq"), "colour": .string("red")],
         ] + Self.badStageNotes(app) {
             XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .trackerWorkflow, payload: bad), "\(bad)")
         }

@@ -55,7 +55,7 @@ void main() {
       1,
       "a button of the handle, lit in the handle's colour",
     ),
-    'lib/console/held_header.dart': (
+    'lib/console/held_view_button.dart': (
       1,
       'the sign of the views, with the hand while it is dead too',
     ),

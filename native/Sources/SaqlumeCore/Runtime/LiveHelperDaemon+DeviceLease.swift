@@ -1810,6 +1810,11 @@ extension LiveHelperDaemon {
         let running = { @Sendable (process: ProcessIdentity) in registry.running(process) }
         leaseNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
         grantNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
+        // A Codex run stays with its thread, not with the window that went on
+        // to another (`nameRuns`): so does the note about its place.
+        if vendor != .codex {
+            placeNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
+        }
         trackerNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
         // An event the window has not said it printed waits under the id the
         // holder had when it was told: the holder's, and it went on. Kept

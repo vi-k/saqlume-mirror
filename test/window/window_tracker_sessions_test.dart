@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/conversation_prompt.dart'
     show conversationPromptDrafts;
+import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/prompt_drafts.dart' show PromptDraft;
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/panel/blocks/agent_sections.dart';
@@ -598,6 +599,18 @@ void main() {
     expect(input.ownerWords, isTrue);
     conversationPromptDrafts.put('conv-r', PromptDraft.atEnd('  '));
     expect(input.ownerWords, isFalse, reason: 'blank is no words');
+
+    // An answer to the session's own question is held as a message is, and
+    // is none (task 530).
+    addTearDown(heldSends.forget);
+    HeldSend held(HeldKind kind) =>
+        HeldSend(kind: kind, go: () {}, back: () {});
+    heldSends.hold('run', held(HeldKind.picker));
+    expect(input.ownerWords, isTrue);
+    expect(input.unsentMessage, isFalse);
+    heldSends.hold('run', held(HeldKind.prompt));
+    expect(input.unsentMessage, isTrue);
+    heldSends.forget();
     await hostAsks(tester, 'beforeQuit');
   });
 
@@ -944,6 +957,117 @@ void main() {
 
     terminal.shell.terminal.write('\x1b[2J\x1b[H!  echo probe\r\n');
     expect(input.ownerWords, isTrue);
+    await hostAsks(tester, 'beforeQuit');
+  });
+
+  // Task 530, the review's second round: the owner left a session that was
+  // ending in the half second between Saqlume's words and their Return, and
+  // the words counted as a message of theirs.
+  testWidgets("the window's own words waiting for their Return in codex's "
+      "composer are no message of the owner's", (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(tester, helper, world: world);
+    final host = tester
+        .widget<CompactPanel>(find.byType(CompactPanel).first)
+        .host;
+    final conductor = opened.consoles.conductor;
+    host.resumeThread('~', thread);
+    await settle(tester);
+    final terminal = conductor.shellTerminals.single;
+    for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    helper.publish(
+      snapshotJson(
+        capturedAt: '2026-08-24T08:01:00.000Z',
+        agents: [
+          agentSessionJson(
+            id: 'run',
+            pid: 222,
+            tty: terminal.shell.tty,
+            threadId: thread,
+            own: true,
+          ),
+        ],
+      ),
+    );
+    await settle(tester);
+    final input = windowTrackerSessions(
+      opened.controller,
+      conductor,
+      host,
+      const NativeControl(),
+    ).consoleOf('codex $thread', null)!;
+    final shell = terminal.shell;
+    world.ptys.last.say(
+      '\x1b]133;A\x07% \x1b]133;B\x07codex\r\n\x1b]133;C\x07'
+      '\x1b[?2004h\x1b[2J\x1b[H› ',
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(input.unsentMessage, isFalse);
+
+    expect(input.send('Saqlume: wrap up'), isTrue);
+    world.ptys.last.say('Saqlume: wrap up');
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(input.typing, isTrue);
+    expect(input.drafting, isTrue);
+    expect(input.unsentMessage, isFalse);
+    shell.terminal.onOutput!('x');
+    expect(input.unsentMessage, isTrue, reason: 'their key waits after it');
+    await hostAsks(tester, 'beforeQuit');
+  });
+
+  // Task 530: a live session with no console in the window gets one unseen.
+  testWidgets('the console of a live job is brought up unseen, and held till '
+      'let go of', (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(
+      tester,
+      helper,
+      world: world,
+      snapshot: snapshotJson(
+        agents: [
+          agentSessionJson(
+            id: 'lead-row',
+            vendor: 'claude',
+            name: 'lead',
+            conversationId: 'conv-1',
+            jobId: job,
+            state: 'waiting_input',
+          ),
+          agentSessionJson(
+            id: 'outside',
+            vendor: 'claude',
+            name: 'outside',
+            conversationId: 'conv-2',
+          ),
+        ],
+      ),
+    );
+    final conductor = opened.consoles.conductor;
+    final sessions = windowTrackerSessions(
+      opened.controller,
+      conductor,
+      tester.widget<CompactPanel>(find.byType(CompactPanel).first).host,
+      const NativeControl(),
+    );
+    final shown = conductor.shown;
+    expect(sessions.raise('claude conv-2', null), isNull, reason: 'no job');
+    expect(sessions.raise('codex conv-1', null), isNull);
+
+    final letGo = sessions.raise('claude conv-1', null);
+    expect(letGo, isNotNull);
+    await settle(tester);
+    expect(conductor.consoleShowing(job), isNotNull);
+    expect(conductor.shown, shown);
+    await ttyIn(tester, conductor.consoleShowing(job)!);
+    world.ptys.last.say(claudePrompt);
+    await tester.pump();
+    expect(sessions.console('claude conv-1')!.ready, isTrue);
+    expect(sessions.raise('claude conv-1', null), isNull, reason: 'it is up');
+    letGo!();
     await hostAsks(tester, 'beforeQuit');
   });
 

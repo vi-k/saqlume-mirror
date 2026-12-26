@@ -82,8 +82,14 @@ final class FakeSessionInput implements TrackerSessionInput {
   /// them; its prompt's ([drafting]) count too.
   var historyWords = false;
 
+  /// Whether the answer to a question of its agent's is held on its way.
+  var answerHeld = false;
+
   @override
-  bool get ownerWords => drafting || historyWords;
+  bool get ownerWords => unsentMessage || answerHeld;
+
+  @override
+  bool get unsentMessage => drafting || historyWords;
 
   @override
   bool ready;
@@ -174,7 +180,8 @@ final class FakeSessionInput implements TrackerSessionInput {
 ///
 /// A holder in [asleep] sleeps (task 277): live, with no console unless
 /// [inputs] gives it one, its ▶ a press on its row. One the tracker ended
-/// for good goes to [finished], its pid after it when known.
+/// for good goes to [finished], its pid after it when known. The console of
+/// a live holder is brought up by [raise].
 TrackerSessions fakeSessions({
   Map<String, FakeSessionInput> inputs = const {},
   Map<(String, int), FakeSessionInput> byProcess = const {},
@@ -189,6 +196,7 @@ TrackerSessions fakeSessions({
   Map<String, int> holderPids = const {},
   List<String>? opened,
   List<String>? finished,
+  void Function()? Function(String holder)? raise,
 }) => TrackerSessions(
   console: (holder) => inputs[holder],
   // The console of a holder's process by its pid, as the window finds its
@@ -218,6 +226,8 @@ TrackerSessions fakeSessions({
   },
   finished: (holder, process) =>
       finished?.add(process == null ? holder : '$holder ${process.pid}'),
+  raise: (holder, process) => raise?.call(holder),
+  raisePatience: const Duration(milliseconds: 40),
   open: (rowId) => opened?.add(rowId),
   start: (start) => started?.add(start),
   missed: (line) => missed?.add(line),

@@ -49,6 +49,7 @@ extension Snapshot {
         "rateLimits": "kept: the logins' limits",
         "codexRateLimits": "kept",
         "limitCalls": "kept: they name logins, never a session",
+        "settingsProblems": "kept: the owner's own file",
         "loadDesk": "a foreign session's run keeps its place and command, not the session's id or name",
         "presence": "kept: the owner's own presence",
     ]
@@ -115,6 +116,7 @@ extension Snapshot {
         return shown
             .showing(codexRateLimits: codexRateLimits)
             .showing(limitCalls: limitCalls)
+            .showing(settingsProblems: settingsProblems)
             .showing(loadDesk: loadDesk.map(own.shown))
             .showing(presence: presence)
     }

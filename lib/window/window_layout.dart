@@ -1001,6 +1001,9 @@ final class WindowLayout {
             : drawer.filter,
         historyFull: drawer.full,
         heldView: sessionPanes[key]?.heldView,
+        epicsShown: sessionPanes[key]?.epicsShown ?? const {},
+        doneFolded: sessionPanes[key]?.doneFolded ?? false,
+        leftProjects: sessionPanes[key]?.leftProjects ?? const {},
         offersOpen: sessionPanes[key]?.offersOpen ?? false,
         offersShown: sessionPanes[key]?.offersShown,
         offersChosen: sessionPanes[key]?.offersChosen,
@@ -1010,14 +1013,11 @@ final class WindowLayout {
   }
 
   /// How the tasks the session of the row [key] holds are drawn at the top
-  /// of its Conversation, as the owner left it ([SessionPanes.heldView]);
-  /// the compact view for a row with none, a new session's: «по умолчанию
-  /// режим "Компактно"» (the owner, 2026-12-26, task 539).
-  HeldView heldViewOf(String key) =>
-      sessionPanes[key]?.heldView ?? HeldView.compact;
+  /// of its Conversation, as the owner turned it ([SessionPanes.heldView]);
+  /// none for a row they did not, a new session's.
+  HeldView? heldViewOf(String key) => sessionPanes[key]?.heldView;
 
-  /// [view] as the view of the tasks held by the row [key]; the compact one
-  /// written as none, as it is read, and a row at the defaults so not kept.
+  /// [view] as the view of the tasks held by the row [key].
   WindowLayout withHeldViewOf(String key, HeldView view) {
     final panes = sessionPanes[key] ?? const SessionPanes();
     return _withPanes(
@@ -1025,7 +1025,10 @@ final class WindowLayout {
       SessionPanes(
         historyFilter: panes.historyFilter,
         historyFull: panes.historyFull,
-        heldView: view == HeldView.compact ? null : view,
+        heldView: view,
+        epicsShown: panes.epicsShown,
+        doneFolded: panes.doneFolded,
+        leftProjects: panes.leftProjects,
         offersOpen: panes.offersOpen,
         offersShown: panes.offersShown,
         offersChosen: panes.offersChosen,
@@ -1033,6 +1036,50 @@ final class WindowLayout {
       ),
     );
   }
+
+  /// Whether [group] of the epic of [path] is open at the top of the
+  /// Conversation of the row [key] ([SessionPanes.epicsShown], task 567).
+  bool isHeldEpicShown(String key, TrackerEpicGroup group, String path) =>
+      sessionPanes[key]?.epicsShown[group]?.contains(path) ?? false;
+
+  /// Whether what the session of the row [key] closed is folded at the foot
+  /// of the board of its Conversation ([SessionPanes.doneFolded]).
+  bool isHeldDoneFolded(String key) => sessionPanes[key]?.doneFolded ?? false;
+
+  WindowLayout withHeldDoneFolded(String key, {required bool folded}) =>
+      _withPanes(
+        key,
+        (sessionPanes[key] ?? const SessionPanes()).copyWith(
+          doneFolded: folded,
+        ),
+      );
+
+  /// [projects] kept as those where the session of the row [key] held or
+  /// closed items ([SessionPanes.leftProjects]), beside those kept.
+  WindowLayout withLeftProjects(String key, Set<String> projects) {
+    final panes = sessionPanes[key] ?? const SessionPanes();
+    if (panes.leftProjects.containsAll(projects)) return this;
+    return _withPanes(
+      key,
+      panes.copyWith(
+        leftProjects: Set.unmodifiable({...panes.leftProjects, ...projects}),
+      ),
+    );
+  }
+
+  WindowLayout withHeldEpicShown(
+    String key,
+    TrackerEpicGroup group,
+    String path, {
+    required bool shown,
+  }) => _withPanes(
+    key,
+    (sessionPanes[key] ?? const SessionPanes()).withEpicShown(
+      group,
+      path,
+      shown: shown,
+    ),
+  );
 
   /// How the offers under the prompt of the Conversation of the row [key]
   /// were left ([SessionPanes.offersOpen], [SessionPanes.offersShown], task
@@ -1058,6 +1105,9 @@ final class WindowLayout {
         historyFilter: panes.historyFilter,
         historyFull: panes.historyFull,
         heldView: panes.heldView,
+        epicsShown: panes.epicsShown,
+        doneFolded: panes.doneFolded,
+        leftProjects: panes.leftProjects,
         offersOpen: place.open,
         offersShown: place.shown,
         offersChosen: place.chosen,
@@ -1578,6 +1628,10 @@ final class WindowLayout {
         for (final path in was)
           if (!held.contains(path)) path,
       };
+      // What it closed there stands on its board after a restart too.
+      layout = layout.withLeftProjects(key, {
+        for (final path in let) ?trackerTabOf(path)?.project,
+      });
       final come = [
         for (final path in held)
           if (!was.contains(path)) path,

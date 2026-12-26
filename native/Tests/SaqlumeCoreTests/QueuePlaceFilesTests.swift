@@ -53,6 +53,24 @@ final class QueuePlaceFilesTests: XCTestCase {
             "/tmp/saqlume-queues-\(getuid())/\(RoutineCommandRunner.projectDigest("/work/one"))/landing")
     }
 
+    /// The system starts a process with a copy of every descriptor before it
+    /// finds there is no such command, and that one is gone a moment later:
+    /// the place is free at once all the same.
+    func testAPlaceIsFreeAtOnceAfterACommandThatDoesNotExist() throws {
+        var kept = 0
+        for _ in 0..<400 {
+            let lock = try taken(1)
+            XCTAssertThrowsError(try LoadRunCommand.spawn(
+                ["no-such-command-of-saqlume"], environment: ["PATH": "/usr/bin:/bin"], defaultSignals: []))
+            lock.finish()
+            if isBusy(1) {
+                kept += 1
+                usleep(20_000)
+            }
+        }
+        XCTAssertEqual(kept, 0)
+    }
+
     func testATakenPlaceKeepsOthersOutTillItIsLetGo() throws {
         let lock = try taken(1)
         XCTAssertTrue(isBusy(1))

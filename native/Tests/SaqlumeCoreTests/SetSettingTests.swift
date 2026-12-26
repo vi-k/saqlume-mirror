@@ -1,0 +1,361 @@
+import Foundation
+import XCTest
+
+@testable import SaqlumeCore
+
+/// `describe_settings` and `set_setting` (task 558): one of the owner's
+/// sessions finds a setting and changes it on the owner's words alone.
+final class SetSettingTests: XCTestCase {
+    private static let now = Date(timeIntervalSince1970: 2_000_000_000)
+    private static let first = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"
+    private static let second = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a66"
+    private static let window: Int32 = 7_171
+    private let runs = Setting.runsAtOnce.key
+
+    private var project = ""
+    private var fixture: DaemonFixture!
+    private var running: RunningDaemon!
+
+    override func setUp() async throws {
+        try XCTSkipIf(SettingHost.current.cores < 4, "the numbers of runs here need four cores")
+        project = testTemporaryRoot + "/ss-" + UUID().uuidString.prefix(8).lowercased() + "/app"
+        try FileManager.default.createDirectory(atPath: project, withIntermediateDirectories: true)
+        let claude = "/private/home/.local/share/claude/versions/2.1.300"
+        fixture = try DaemonFixture(
+            clock: FixtureClock(Self.now), settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[
+                Self.process(4_141, 1, claude, project), Self.process(4_142, 4_141, "/bin/python3", project),
+                Self.process(4_343, 1, claude, project), Self.process(4_344, 4_343, "/bin/python3", project),
+                Self.process(4_500, 1, "/usr/bin/node", project),
+                Self.process(4_501, 4_500, "/usr/bin/saqlume-mcp", project),
+                Self.process(700, 1, "/bin/zsh", project), Self.process(Self.window, 1, DaemonFixture.windowPath, "/"),
+            ]], signalsRetireProcesses: false)
+        fixture.sessionMetadataByPID = [
+            4_141: AgentSessionMetadata(name: "lead", reportedState: nil, sessionID: Self.first),
+            4_343: AgentSessionMetadata(name: "second", reportedState: nil, sessionID: Self.second),
+        ]
+        running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        try await own(4_141)
+        fixture.clock.advance(by: LoadBook.grace + 1)
+    }
+
+    override func tearDown() async throws {
+        await running?.runtime.shutdown()
+        fixture?.remove()
+        if !project.isEmpty {
+            try? FileManager.default.removeItem(atPath: (project as NSString).deletingLastPathComponent)
+        }
+    }
+
+    // MARK: - The owner's words
+
+    func testTheOwnersWordsChangeItAtOnceAndTheSessionIsToldWhatItDoes() async throws {
+        try await refused("setting_owner_word") { try await self.set(3) }
+        try await hear("Пусть идут\nтри прогона, не два")
+        try await refused("setting_owner_word") { try await self.set(3, quote: "пусть идут четыре") }
+        XCTAssertNil(try? Data(contentsOf: file))
+
+        let made = try await set(3, quote: "пусть идут три прогона")
+        XCTAssertEqual(made.payload["was"], .number(2))
+        XCTAssertEqual(made.payload["now"], .number(3))
+        XCTAssertEqual(made.payload["changed"], .bool(true))
+        XCTAssertEqual(made.payload["in_effect"], .bool(true))
+        XCTAssertNotEqual(made.payload["effect_was"], made.payload["effect_now"])
+        let places = await running.daemon.loadDeskWiring.desk?.state().places
+        XCTAssertEqual(places, 3)
+        XCTAssertTrue(String(decoding: try Data(contentsOf: file), as: UTF8.self).hasSuffix("\nruns.at_once = 3\n"))
+        let changes = await settings().journal.changes
+        XCTAssertEqual(changes.map(\.by), [.session(
+            id: "claude \(Self.first)", name: "lead", words: "Пусть идут\nтри прогона, не два",
+            wordsAt: Self.now.addingTimeInterval(LoadBook.grace + 6))])
+        // The same again needs no words.
+        let again = try await set(3)
+        XCTAssertEqual(again.payload["changed"], .bool(false))
+    }
+
+    /// The journal keeps the part of a long message that asks for the change.
+    func testTheWordsKeptOfALongMessageHoldTheQuote() async throws {
+        try await hear(String(repeating: "сначала поправь тесты, ", count: 60) + "а потом пусть идут три прогона")
+        _ = try await set(3, quote: "пусть идут три прогона")
+        let changes = await settings().journal.changes
+        guard case let .session(_, _, words, _)? = changes.last?.by else { return XCTFail("\(changes)") }
+        XCTAssertTrue(words.hasSuffix("а потом пусть идут три прогона"), words)
+        XCTAssertTrue(words.hasPrefix("…"), words)
+        XCTAssertLessThanOrEqual(words.count, SettingChange.longestWords)
+    }
+
+    /// A session that took the words wrong puts it right on the same ones,
+    /// and older ones do not undo what the owner said since.
+    func testTheSameWordsServeAgainAndOlderOnesDoNot() async throws {
+        try await hear("пусть идут три")
+        _ = try await set(4, quote: "пусть идут три")
+        _ = try await set(3, quote: "пусть идут три")
+        try await hear("верни два")
+        let back = try await reset(quote: "верни два")
+        XCTAssertEqual(back.payload["now"], .number(2))
+        try await refused("setting_owner_word") { try await self.set(3, quote: "пусть идут три") }
+        _ = try await set(4, quote: "верни два")
+    }
+
+    func testWordsFromBeforeAnEditByHandDoNotUndoIt() async throws {
+        try await hear("пусть идут три")
+        try Data("runs.at_once = 4\n".utf8).write(to: file)
+        try await refused("setting_owner_word") { try await self.set(3, quote: "пусть идут три") }
+        let kept = await settings().values[.runsAtOnce]
+        XCTAssertEqual(kept, 4, "the edit is in force")
+        fixture.clock.advance(by: 1)
+        try await hear("нет, всё-таки три")
+        _ = try await set(3, quote: "всё-таки три")
+    }
+
+    func testAnotherSessionsWordsAreNotThisOnes() async throws {
+        try await own(4_343)
+        try await hear("пусть идут три")
+        try await refused("setting_owner_word") { try await self.set(3, quote: "пусть идут три", by: 4_344) }
+    }
+
+    /// What the owner wrote in the task's feed counts once the session has
+    /// taken the task: before, it was said to another.
+    func testTheFeedCountsFromWhenTheTaskWasTaken() async throws {
+        try await change(["kind": .string("create")])
+        try await change(["kind": .string("add_task"), "title": .string("Fix the login")])
+        func say(_ words: String) async throws {
+            fixture.clock.advance(by: 5)
+            try await change([
+                "kind": .string("comment"), "number": .number(1), "text": .string(words), "delivered": .bool(false),
+            ])
+            fixture.clock.advance(by: 5)
+        }
+        try await say("пусть идут три")
+        _ = try await running.daemon.handle(
+            try HelperRouteRequest.decode(kind: .takeTask, payload: ["task": .number(1)]), context: caller(4_142))
+        try await refused("setting_owner_word") { try await self.set(3, quote: "пусть идут три") }
+        try await say("пусть идут четыре")
+        _ = try await set(4, quote: "пусть идут четыре")
+    }
+
+    // MARK: - What it may be
+
+    func testWhatMayNotBeIsSaidInWords() async throws {
+        try await hear("пусть идут тысячу")
+        try await refused("setting_not_allowed") { try await self.set(1_000, quote: "тысячу") }
+        try await refused("setting_not_allowed") { try await self.set(json: .string("many"), quote: "тысячу") }
+        try await refused("setting_unknown") {
+            try await self.ask(SettingChangeRequest(key: "runs.atonce", value: .number(3), quote: "тысячу"))
+        }
+        try await refused("setting_no_value") {
+            try await self.ask(SettingChangeRequest(key: self.runs, quote: "тысячу"))
+        }
+        try await refused("setting_no_value") {
+            try await self.ask(SettingChangeRequest(key: self.runs, value: .number(3), reset: true, quote: "тысячу"))
+        }
+        XCTAssertNil(try? Data(contentsOf: file))
+        // A model that writes the number as a string is understood.
+        _ = try await set(json: .string("3"), quote: "тысячу")
+    }
+
+    func testAPreviewNeedsNoWordsAndChangesNothing() async throws {
+        let told = try await ask(SettingChangeRequest(key: runs, value: .number(4), preview: true))
+        XCTAssertEqual(told.payload["was"], .number(2))
+        XCTAssertEqual(told.payload["now"], .number(4))
+        XCTAssertEqual(told.payload["changed"], .bool(false))
+        XCTAssertEqual(told.payload["in_effect"], .bool(false))
+        XCTAssertNil(try? Data(contentsOf: file))
+        try await refused("setting_not_allowed") {
+            try await self.ask(SettingChangeRequest(key: self.runs, value: .number(0), preview: true))
+        }
+    }
+
+    // MARK: - Who
+
+    func testOnlyTheOwnersSessionsReadAndChange() async throws {
+        for (pid, code) in [(Int32(4_344), "foreign_session"), (700, "not_an_agent_session")] {
+            try await refused(code) { try await self.set(3, quote: "x", by: pid) }
+            try await refused(code) { try await self.describe(by: pid) }
+        }
+    }
+
+    /// A server under Codex's shared server asks for the thread it names, and
+    /// is let in as that thread's window is.
+    func testACodexThreadIsLetInAsItsWindowIs() async throws {
+        let server = Self.identity(4_500)
+        let registry = await running.daemon.sessionRegistry
+        registry.replace(with: registry.sessionsAndShape().sessions, shape: ProcessTreeShape(
+            detached: [server], threadServers: [server],
+            rootByThread: [Self.first: Self.identity(4_141), Self.second: Self.identity(4_343)]))
+        func read(_ thread: String) async throws -> HelperRouteResponse {
+            try await running.daemon.handle(
+                .describeSettings(SettingsQuestion()), context: caller(4_501).naming(thread: thread))
+        }
+        let own = try await read(Self.first)
+        XCTAssertNotNil(own.payload["settings"])
+        try await refused("foreign_session") { try await read(Self.second) }
+    }
+
+    // MARK: - Reading
+
+    func testASessionReadsEverySettingWithWhatIsWrongInTheFile() async throws {
+        try Data("runs.at_once = 3\nruns.atonce = 4\nnonsense\n".utf8).write(to: file)
+        let read = try await describe()
+        guard case let .array(rows)? = read.payload["settings"], case let .object(row)? = rows.first,
+              case let .array(problems)? = read.payload["problems"], case let .object(problem)? = problems.first
+        else { return XCTFail("\(read.payload)") }
+        XCTAssertEqual(rows.count, SettingCatalog.all.count)
+        XCTAssertEqual(row["key"], .string(runs))
+        XCTAssertEqual(row["value"], .number(3))
+        XCTAssertEqual(row["default"], .number(2))
+        XCTAssertEqual(row["changed"], .bool(true))
+        XCTAssertEqual(row["allowed"], .string("a whole number from 1 to \(SettingHost.current.cores)"))
+        XCTAssertNotNil(row["effect"])
+        XCTAssertNil(row["changes"])
+        XCTAssertEqual(problems.count, 2)
+        XCTAssertEqual(problem["line"], .number(2))
+        XCTAssertEqual(problem["kind"], .string("unknown"))
+        XCTAssertEqual(read.payload["other"], .array([.string("runs.atonce")]))
+        try await refused("setting_unknown") { try await self.describe(SettingsQuestion(keys: ["runs.atonce"])) }
+    }
+
+    func testTheChangesAreToldTheLatestFirst() async throws {
+        try await hear("пусть идут три")
+        _ = try await set(3, quote: "пусть идут три")
+        try Data("runs.at_once = 4\n".utf8).write(to: file)
+        let all = try await describe(SettingsQuestion(changes: true))
+        let one = try await describe(SettingsQuestion(keys: [runs]))
+        guard case let .array(changes)? = all.payload["changes"], case let .object(hand)? = changes.first,
+              case let .object(asked)? = changes.last, case let .array(rows)? = one.payload["settings"],
+              case let .object(row)? = rows.first
+        else { return XCTFail("\(all.payload)") }
+        XCTAssertEqual(row["changes"], .array(changes))
+        XCTAssertEqual(hand["by"], .string("file"))
+        XCTAssertEqual(hand["was"], .number(3))
+        XCTAssertEqual(hand["now"], .number(4))
+        XCTAssertEqual(asked["was"], .null)
+        XCTAssertEqual(asked["session_name"], .string("lead"))
+        XCTAssertEqual(asked["words"], .string("пусть идут три"))
+    }
+
+    // MARK: - What the window tells
+
+    func testTheWindowTellsOfAWrongLineOnceAcrossARestart() async throws {
+        func shown() async -> SettingsProblems? { await running.daemon.shared.snapshot()?.settingsProblems }
+        func edit(_ text: String) async throws {
+            try Data(text.utf8).write(to: file)
+            // One too fresh to read is read at the next look.
+            await running.daemon.runSamplingCycle()
+            await running.daemon.runSamplingCycle()
+        }
+        func announce(_ id: String, by pid: Int32) async throws {
+            _ = try await running.daemon.handle(.settingsProblemsAnnounced(id), context: caller(pid))
+        }
+        try await edit("runs.at_once = 3\n")
+        let none = await shown()
+        XCTAssertNil(none)
+        try await edit("runs.at_once = 4000\nruns.atonce = 3\n")
+        let found = await shown()
+        let wrong = try XCTUnwrap(found)
+        XCTAssertEqual([wrong.kind, wrong.key, wrong.found, wrong.kept], ["not_allowed", runs, "4000", "3"])
+        XCTAssertEqual(wrong.count, 2)
+        XCTAssertFalse(wrong.announced)
+        do {
+            try await announce(wrong.id, by: 4_142)
+            XCTFail("an agent says it for the window")
+        } catch {}
+        try await announce(wrong.id, by: Self.window)
+        let told = await shown()
+        XCTAssertEqual(told?.announced, true)
+
+        // The same mistakes on other lines, after a restart of the helper.
+        await running.runtime.shutdown()
+        running = try await fixture.start()
+        try await edit("# mine\nruns.at_once = 4000\nruns.atonce = 3\n")
+        let later = await shown()
+        XCTAssertEqual(later?.announced, true)
+        XCTAssertEqual(later?.line, 2)
+        XCTAssertEqual(later?.kept, "3", "what was in force before stays")
+
+        try await edit("runs.at_once = 3\n")
+        let right = await shown()
+        XCTAssertNil(right)
+        try await edit("runs.at_once = 4000\nruns.atonce = 3\n")
+        let again = await shown()
+        XCTAssertEqual(again?.announced, false, "made anew, it is told anew")
+    }
+
+    // MARK: - Parts
+
+    private var file: URL { fixture.root.appendingPathComponent(SettingsFile.name) }
+
+    private func settings() async -> SettingsDesk { try! await running.daemon.requireFoundation().settings }
+
+    private func own(_ pid: Int32) async throws {
+        let rows = await running.daemon.shared.snapshot()?.agents ?? []
+        let id = pid == 4_141 ? "lead" : "second"
+        let row = try XCTUnwrap(rows.first { $0.name == id }, "\(rows.map(\.name))")
+        _ = try await running.daemon.handle(.setSessionOwn(.session(row.id), own: true), context: .inProcess)
+    }
+
+    private func hear(_ words: String) async throws {
+        fixture.clock.advance(by: 5)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.first, cwdBasename: "app",
+            timestamp: fixture.clock.now(), prompt: words)), context: .unknown)
+        fixture.clock.advance(by: 5)
+    }
+
+    private func change(_ fields: [String: JSONValue]) async throws {
+        _ = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerChange, payload: ["project": .string(project), "change": .object(fields)]),
+            context: caller(Self.window))
+    }
+
+    @discardableResult
+    private func ask(_ asked: SettingChangeRequest, by pid: Int32 = 4_142) async throws -> HelperRouteResponse {
+        try await running.daemon.handle(.setSetting(asked), context: caller(pid))
+    }
+
+    @discardableResult
+    private func set(_ number: Int, quote: String? = nil, by pid: Int32 = 4_142) async throws -> HelperRouteResponse {
+        try await ask(SettingChangeRequest(key: runs, value: .number(Double(number)), quote: quote), by: pid)
+    }
+
+    private func set(json: JSONValue, quote: String) async throws -> HelperRouteResponse {
+        try await ask(SettingChangeRequest(key: runs, value: json, quote: quote))
+    }
+
+    private func reset(quote: String) async throws -> HelperRouteResponse {
+        try await ask(SettingChangeRequest(key: runs, reset: true, quote: quote))
+    }
+
+    private func describe(
+        _ asked: SettingsQuestion = SettingsQuestion(), by pid: Int32 = 4_142
+    ) async throws -> HelperRouteResponse {
+        try await running.daemon.handle(.describeSettings(asked), context: caller(pid))
+    }
+
+    private func refused(
+        _ code: String, line: UInt = #line, _ body: () async throws -> HelperRouteResponse
+    ) async throws {
+        do {
+            let answer = try await body()
+            XCTFail("not refused: \(answer.payload)", line: line)
+        } catch let refusal as any HelperRouteFailure {
+            XCTAssertEqual(refusal.routeFailureCode, code, line: line)
+        }
+    }
+
+    private func caller(_ pid: Int32) -> RequestContext { RequestContext(callerIdentity: Self.identity(pid)) }
+
+    private static func identity(_ pid: Int32) -> ProcessIdentity {
+        ProcessIdentity(
+            pid: pid, startTime: UInt64(now.addingTimeInterval(-600).timeIntervalSince1970 * 1_000_000), uid: getuid())
+    }
+
+    private static func process(_ pid: Int32, _ parent: Int32, _ path: String, _ cwd: String) -> ProcessSnapshot {
+        let name = path.contains("/claude/") ? "claude" : (path as NSString).lastPathComponent
+        return ProcessSnapshot(
+            identity: identity(pid), parentPID: parent, resolvedExecutablePath: path, cwd: cwd,
+            cpuPercent: MachineCPUShare(percent: 0), residentBytes: 1_024, basename: name)
+    }
+}

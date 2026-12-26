@@ -190,11 +190,17 @@ struct SummaryStopGuard: Sendable {
         letters(in: message) < fewestNoticeTurnLetters
     }
 
-    /// Whether [message] has not a letter for the owner: a short one may be
-    /// a question to them.
+    /// Whether [message] has nothing for the owner to read: no more than
+    /// marks and spaces, or Claude Code's stand-in for no words. A short one
+    /// may be a question to them or the answer they wait for, and so may one
+    /// of code, a number or an address alone.
     static func saysNothing(_ message: String?) -> Bool {
-        letters(in: message) == 0
+        guard let message, !HookSanitizer.saysNothing(message) else { return true }
+        return message.unicodeScalars.allSatisfy(marks.contains)
     }
+
+    private static let marks = CharacterSet.whitespacesAndNewlines
+        .union(.punctuationCharacters).union(.controlCharacters)
 
     /// The letters of [message], code and quotes left out as the writing
     /// system's share leaves them (`WritingScript.prose`).

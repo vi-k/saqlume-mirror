@@ -1694,13 +1694,14 @@ actor FixtureWindow {
     /// Subscribed before it returns, so a call made the moment after is taken.
     static func open(
         on daemon: LiveHelperDaemon,
-        answering answer: [String: JSONValue]
+        answering answer: [String: JSONValue],
+        refusing: Bool = false
     ) async throws -> FixtureWindow {
         let started = await daemon.socket
         let socket = try XCTUnwrap(started, "the daemon has no socket stage")
         let events = await socket.router.appCallEvents()
         let window = FixtureWindow()
-        await window.listen(to: events, daemon: daemon, answer: answer)
+        await window.listen(to: events, daemon: daemon, answer: refusing ? nil : answer)
         return window
     }
 
@@ -1711,7 +1712,7 @@ actor FixtureWindow {
     private func listen(
         to events: AsyncStream<ServerEventEnvelope>,
         daemon: LiveHelperDaemon,
-        answer: [String: JSONValue]
+        answer: [String: JSONValue]?
     ) {
         listening = Task {
             for await event in events {
@@ -1722,7 +1723,7 @@ actor FixtureWindow {
                     expiries.append(expiresAt)
                 }
                 note(FixtureWindowCall(name: name, arguments: arguments))
-                _ = try? await daemon.handle(.appCallDone(callID: callID, result: answer, error: nil))
+                _ = try? await daemon.handle(.appCallDone(callID: callID, result: answer, error: answer == nil ? "request_failed" : nil))
             }
         }
     }

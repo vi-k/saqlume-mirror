@@ -838,6 +838,28 @@ typedef TrackerWorkingPlace = ({
   List<TrackerRowEntry> entries,
 });
 
+/// The places of what a session holds, [held] of [list], for the top of its
+/// Conversation (task 567): an epic with every task of it, whoever holds each; a task of an epic
+/// among them in its section alone, one of another epic or of none alone.
+List<TrackerWorkingPlace> trackerSessionPlaces(
+  TrackerList list,
+  Iterable<TrackerItem> held, {
+  List<TrackerArchiveRow> archive = const [],
+}) {
+  final placing = TrackerPlacing.of(list);
+  final epics = {
+    for (final item in held)
+      if (item.isEpic) item.folder,
+  };
+  return [
+    for (final item in held)
+      if (item.isEpic)
+        (item: item, entries: trackerEpicEntries(list, item, archive: archive))
+      else if (!item.isTask || !epics.contains(placing.epicOf(item)?.folder))
+        (item: item, entries: const <TrackerRowEntry>[]),
+  ];
+}
+
 /// The places of the In progress block (tasks 82 and 168; sections since
 /// 2026-12-06): what [trackerWorkingItems] lists, a task of an epic of the
 /// block standing in that epic's section, and each epic of the block

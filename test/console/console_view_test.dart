@@ -42,8 +42,7 @@ import 'package:saqlume/console/project_history.dart';
 import 'package:saqlume/console/prompt_drafts.dart' show PromptDraft;
 import 'package:saqlume/console/prompt_pictures.dart' show promptPasteFolder;
 import 'package:saqlume/console/sent_prompts.dart';
-import 'package:saqlume/console/session_words.dart'
-    show ClosedTask, HeldTask, HeldTasks;
+import 'package:saqlume/console/session_words.dart' show HeldTasks;
 import 'package:saqlume/console/shell_place.dart';
 import 'package:saqlume/console/shell_terminal.dart';
 import 'package:saqlume/console/shell_view.dart';
@@ -483,10 +482,11 @@ final class _TaskFolders extends ChangeNotifier implements HeldTasks {
   Future<void>? pending;
 
   @override
-  List<HeldTask> get tasks => const [];
+  Widget board(BuildContext context, {required EdgeInsets padding}) =>
+      const SizedBox.shrink();
 
   @override
-  List<ClosedTask> get closed => const [];
+  String get said => '';
 }
 
 /// A picker that asks one question, with the owner's own answer under it.

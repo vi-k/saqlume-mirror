@@ -2776,7 +2776,6 @@ class LoadRunHoverCard extends StatelessWidget {
     super.key,
     required this.row,
     required this.places,
-    this.share,
     this.cpus,
     this.waitsForHold = false,
     this.lowered = false,
@@ -2790,7 +2789,6 @@ class LoadRunHoverCard extends StatelessWidget {
 
   final LoadDeskRow row;
   final int places;
-  final LoadShare? share;
 
   /// The cores of this Mac, for what a run's tree uses (task 150).
   final int? cpus;
@@ -2905,18 +2903,26 @@ class LoadRunHoverCard extends StatelessWidget {
               :final heldSince,
               :final stopping,
               :final cores,
+              :final share,
             ) =>
               [
-                line(
-                  heldSince == null
-                      ? words.loadCardTaking(place, places)
-                      : words.loadCardRunning(
-                          place,
-                          places,
-                          formatDuration(words, now.difference(heldSince)),
-                          formatClockTime(words, heldSince),
-                        ),
-                ),
+                // A place past the last one, taken when there were more, is
+                // not «3 of 2» (task 558).
+                line(switch (heldSince) {
+                  null when place > places => words.loadCardTakingPast(place),
+                  null => words.loadCardTaking(place, places),
+                  final since when place > places => words.loadCardRunningPast(
+                    place,
+                    formatDuration(words, now.difference(since)),
+                    formatClockTime(words, since),
+                  ),
+                  final since => words.loadCardRunning(
+                    place,
+                    places,
+                    formatDuration(words, now.difference(since)),
+                    formatClockTime(words, since),
+                  ),
+                }),
                 if (heldSince != null && run.idle)
                   line(
                     words.loadCardWaited(
@@ -2937,7 +2943,7 @@ class LoadRunHoverCard extends StatelessWidget {
                 // group, apart from the place and its time.
                 if (uses(cores) != null || share != null) gap,
                 if (uses(cores) case final uses?) line(uses),
-                if (share case final share?) ...[
+                if (share != null) ...[
                   line(
                     words.loadCardShare(
                       share.cpus,

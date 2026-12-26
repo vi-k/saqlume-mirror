@@ -14,8 +14,8 @@ struct TrackerSessionNaming: Equatable, Sendable {
     /// The line of the heading.
     let line: Int
 
-    /// The most characters of a short name.
-    static let longestName = 40
+    /// The most characters of a short name, as a person counts them.
+    static let longestName = 20
     /// The most fields a heading names.
     static let mostFields = 5
 
@@ -45,8 +45,8 @@ struct TrackerSessionNaming: Equatable, Sendable {
                 } else {
                     warn(
                         heading.line,
-                        "\"\(word)\" is not a short name: 1 to \(longestName) characters starting with a letter "
-                            + "or a digit, without #, @, · and /; ignored.")
+                        "\"\(word)\" is not a short name: a letter first, then letters, digits, _ and -, "
+                            + "at most \(longestName) characters; ignored.")
                 }
             case "field":
                 let words = (tag.value ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
@@ -71,13 +71,35 @@ struct TrackerSessionNaming: Equatable, Sendable {
 
     static let describedTwice = "The names of the sessions are described twice; the second heading is ignored."
 
-    /// Whether [word] does as a short name: `#`, `@` and `·` part a number, a
-    /// key and a count from it in a session's name.
+    /// Whether [word] does as a short name (the owner's rule, task 533): a
+    /// letter of any language first, then letters, digits, `_` and `-`. The
+    /// marks some scripts write a letter with (a vowel of Hindi, the breve
+    /// of a `й` typed as two) follow a letter; nothing unseen does. The
+    /// window tells the same by `trackerShortNameFits`; both are held to
+    /// `protocol/fixtures/tracker-short-names.json`.
     static func isShortName(_ word: String) -> Bool {
-        guard let first = word.first, first.isLetter || first.isNumber, word.count <= longestName,
-            word.trimmingCharacters(in: .whitespaces) == word
-        else { return false }
-        return !word.contains { "#@·/".contains($0) } && isOneLine(word)
+        guard let first = word.unicodeScalars.first, isLetter(first), word.count <= longestName else { return false }
+        return word.unicodeScalars.allSatisfy { scalar in
+            guard !scalar.properties.isDefaultIgnorableCodePoint else { return false }
+            switch scalar {
+            case "0"..."9", "_", "-": return true
+            default: return isLetter(scalar) || isMark(scalar)
+            }
+        }
+    }
+
+    private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: true
+        default: false
+        }
+    }
+
+    private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark: true
+        default: false
+        }
     }
 
     private static func isOneLine(_ text: String) -> Bool {

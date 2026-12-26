@@ -15,9 +15,8 @@ import 'package:saqlume/console/claude_theme.dart' show claudeTheme;
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/console_palette.dart' show panelGround;
 import 'package:saqlume/console/drawer_colour.dart';
-import 'package:saqlume/console/held_header.dart';
+import 'package:saqlume/console/held_plates.dart' show HeldMeasures;
 import 'package:saqlume/console/held_view.dart';
-import 'package:saqlume/console/session_words.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
@@ -32,10 +31,13 @@ import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/hover_card.dart'
     show HoverCardButtons, SessionName, cardTheme;
 import 'package:saqlume/tracker/tracker_bar.dart' show TrackerModeToggle;
+import 'package:saqlume/tracker/tracker_board.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
+import 'package:saqlume/tracker/tracker_row_entries.dart'
+    show trackerSessionPlaces;
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show trackerQuiet, trackerQuietLean, trackerTypeColour;
 import 'package:saqlume/tracker/tracker_rows.dart';
@@ -430,39 +432,8 @@ Future<void> _settle(WidgetTester tester) async {
 
 // ---------------------------------------------------------------- places
 
-HeldTask _held(TrackerBook book, int n) {
-  final words = lookupAppLocalizations(const Locale('en'));
-  final held = trackerTabHeld(
-    words,
-    book,
-    trackerTabPath(_project, TrackerNumber(n)),
-  )!;
-  return (
-    kind: held.kind,
-    type: held.type,
-    workflow: held.workflow,
-    number: held.number,
-    title: held.title,
-    label: held.label,
-    state: held.state,
-    pill: held.pill,
-    lineState: held.lineState,
-    calling: held.calling,
-    plainWork: held.plainWork,
-    block: held.block,
-    open: () {},
-    turnType: null,
-    routine: false,
-    routineKind: RoutineKind.periodic,
-    stages: held.stages,
-    progress: held.progress,
-    epic: held.kind == HeldKind.epic ? (project: _project, number: n) : null,
-    within: held.within,
-  );
-}
-
-/// The Conversation's header in [view]: the epic with its tasks, two loose
-/// tasks, two closed under the epic.
+/// The top of a Conversation in [view]: the epic with all its tasks, its
+/// groups open, and two loose tasks.
 Future<void> _conversation(
   WidgetTester tester,
   _Env env,
@@ -470,24 +441,7 @@ Future<void> _conversation(
   Map<CompactBlockKind, DrawerColour> blocks,
   HeldView view,
 ) async {
-  final tasks = [
-    for (final n in [207, 261, 262, 263, 264, 266, 270, 271])
-      _held(env.book, n),
-  ];
-  final closed = <ClosedTask>[
-    for (final (n, done, title) in [
-      (209, true, 'A summary over the conversation'),
-      (258, false, 'A count of rounds'),
-    ])
-      (
-        project: _project,
-        number: n,
-        done: done,
-        title: title,
-        open: () {},
-        epic: (project: _project, number: 207),
-      ),
-  ];
+  final list = env.book.list(_project)!;
   tester.view.physicalSize = const Size(560, 1600);
   tester.view.devicePixelRatio = 1;
   await tester.pumpWidget(
@@ -498,13 +452,30 @@ Future<void> _conversation(
         alignment: Alignment.topLeft,
         child: SizedBox(
           width: 540,
-          child: Padding(
-            padding: HeldHeader.inset,
-            child: HeldHeader(
-              tasks: tasks,
-              closedUnder: {(project: _project, number: 207): closed},
-              view: view,
-            ),
+          child: TrackerBoard(
+            book: env.book,
+            padding: HeldMeasures.inset,
+            view: view,
+            doneKept: null,
+            doneFolded: false,
+            onDoneFold: (_) {},
+            parts: [
+              (
+                project: _project,
+                list: list,
+                places: trackerSessionPlaces(list, [
+                  for (final item in list.items)
+                    if (const [207, 270, 271].contains(item.number)) item,
+                ], archive: env.book.archive(_project)?.rows ?? const []),
+                done: (_) => const [],
+                folds: (
+                  isFolded: (_, _) => false,
+                  onFold: (_, _, {required folded}) {},
+                ),
+                steps: const {207: 'leads the epic', 262: 'writes a case'},
+                onOpen: (_) {},
+              ),
+            ],
           ),
         ),
       ),

@@ -16,7 +16,6 @@ import '../../tracker/tracker_row_entries.dart';
 import '../../tracker/tracker_rows.dart';
 import '../../tracker/tracker_sessions.dart' show trackerHeardLive;
 import '../../tracker/tracker_type_dialog.dart';
-import '../../tracker/tracker_workflow_view.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart';
 import '../block_menu.dart';
@@ -287,41 +286,6 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
         kind: CompactBlockKind.trackerWorking,
         window: widget.window,
         extra: [
-          // The project's copy of the workflow, or the shared one: «⋯ блока
-          // трекера» of `docs/records/2026-11-30-tracker-stages-design.md`,
-          // in In progress since «"Порядок работы проекта" перенеси в блок
-          // "В работе"» (the owner, task 125).
-          MenuItemButton(
-            key: const Key('todo-tracker-workflow'),
-            style: panelMenuItemStyle(theme),
-            overflowAxis: inCardOverflow,
-            onPressed: acted(
-              const Act(OwnerAction.workflowPress, what: ActOf.open),
-              tracker.connected
-                  ? () {
-                      widget.onCloseCard?.call();
-                      unawaited(
-                        showTrackerWorkflowDialog(
-                          context,
-                          call: (action, {scope}) =>
-                              tracker.workflow(project, action, scope: scope),
-                          viewFile: links.viewFile,
-                          editFile: links.editFile,
-                          // The owner's file or the language, and the
-                          // project's own file, which its tracker's revision
-                          // moves with.
-                          changes: tracker,
-                          mark: () => (
-                            tracker.workflowMark,
-                            tracker.list(project)?.revision,
-                          ),
-                        ),
-                      );
-                    }
-                  : null,
-            ),
-            child: Text(words.todoTrackerWorkflow),
-          ),
           // A type of task of the project's own (task 424): a project with
           // no type at all has it too, so its first type is made here.
           MenuItemButton(

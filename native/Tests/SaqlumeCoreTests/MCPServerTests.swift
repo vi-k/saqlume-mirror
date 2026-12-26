@@ -1493,7 +1493,7 @@ final class MCPServerTests: XCTestCase {
             .string("add_release"), .string("release_moves"), .string("composition"),
             .string("routine_key"), .string("release_sets"), .string("type_fields"), .string("owner_words"),
             .string("task_folder"), .string("line_comments"), .string("session_folder"),
-            .string("session_waiting"), .string("project_queues"),
+            .string("session_waiting"), .string("project_queues"), .string("owner_settings"),
         ]))
     }
 
@@ -1684,11 +1684,41 @@ final class MCPServerTests: XCTestCase {
         }
     }
 
+    /// The fifteenth group (task 558): Saqlume's settings are listed and told
+    /// of to an own session alone, and only when the helper keeps them.
+    func testSettingsAreShownOnlyByAHelperThatKeepsThem() async throws {
+        for standing in ["own", "foreign"] {
+            for known in [false, true] {
+                let helper = FakeHelperLine()
+                guard case var .object(caller) = typeFieldsCaller(ownCaller, typeFields: true),
+                    case let .array(named)? = caller["tracker_fields"]
+                else { return XCTFail("no fields") }
+                caller["standing"] = .string(standing)
+                caller["tracker_fields"] = .array(named + (known ? TrackerFields.settings : []).map(JSONValue.string))
+                helper.answer("describe_caller", .object(caller))
+                helper.answer("set_setting", .object(["key": .string("runs.at_once")]))
+                let server = MCPServer(helper: helper, clock: StillClock())
+                let told = try await resultOf(server.handle(initialize()))["instructions"] as? String
+                let shown = known && standing == "own"
+                XCTAssertEqual(told?.contains("describe_settings"), shown, standing)
+                XCTAssertEqual(told?.contains("run_in_app (as the window)"), standing == "own")
+                let listed = try await resultOf(server.handle(request(2, "tools/list")))
+                let names = try XCTUnwrap(listed["tools"] as? [[String: Any]]).compactMap { $0["name"] as? String }
+                XCTAssertEqual(names.filter { SaqlumeTools.settingNames.contains($0) },
+                    shown ? SaqlumeTools.settingNames : [], standing)
+                let result = try await resultOf(server.handle(call(3, "set_setting", ["key": .string("runs.at_once")])))
+                XCTAssertEqual(text(of: result).contains("settings_unsupported"), !known, text(of: result))
+                XCTAssertEqual(helper.asked.last?.route == "set_setting", known)
+            }
+        }
+    }
+
     /// The queues of the project stand after all the session is told, and a
     /// project with none adds no word (task 543).
     func testTheInstructionsEndWithTheProjectsQueues() async throws {
         for (standing, base) in [
-            ("own", SaqlumeTools.instructions), ("foreign", SaqlumeTools.foreignInstructions),
+            ("own", SaqlumeTools.instructions.replacingOccurrences(of: SaqlumeTools.settingsInstructions, with: "")),
+            ("foreign", SaqlumeTools.foreignInstructions),
         ] {
             for queues in [nil, "Saqlume: this project's queues"] {
                 let helper = FakeHelperLine()
@@ -2244,7 +2274,9 @@ final class MCPServerTests: XCTestCase {
         )))
 
         let instructions = try XCTUnwrap(initialized["instructions"] as? String)
-        XCTAssertEqual(instructions, SaqlumeTools.threadInstructions)
+        // The helper here names no settings.
+        XCTAssertEqual(instructions, SaqlumeTools.threadInstructions.replacingOccurrences(
+            of: SaqlumeTools.settingsInstructions, with: ""))
         // What a thread not the owner's does is said with the refusal.
         XCTAssertTrue(try XCTUnwrap(SaqlumeTools.advice(for: "foreign_session")).contains("do not try again"))
         XCTAssertTrue(instructions.hasSuffix(SaqlumeTools.foreignInstructions))

@@ -8442,6 +8442,21 @@ extension SessionTrackerTests {
         }
     }
 
+    /// After the helper's restart nothing dates the rest of codex's row: a
+    /// visit to it counts, or a session that is ending never goes (task 530).
+    func testAVisitToARestNoOneCanDateCounts() throws {
+        let reader = ScriptedSessionMetadataReader()
+        reader.metadata = AgentSessionMetadata(name: "codex-a", reportedState: nil, sessionID: "s")
+        let world = BlockedWorld(
+            tracker: makeTracker(metadataReader: reader), jobs: FixtureClaudeJobReader(),
+            process: agentSnapshot(cpuPercent: MachineCPUShare(percent: 0), tty: "ttys041"))
+        let row = try world.tick(1_000)
+        XCTAssertEqual(row.state, .idleInferred)
+        XCTAssertEqual(world.tracker.visitsAtRest(), [:], "not by the restart alone")
+        world.tracker.setOwnerTerminal("ttys041", at: world.at(1_002))
+        XCTAssertEqual(world.tracker.visitsAtRest(), [row.id: world.at(1_002)])
+    }
+
     /// At work, at a question of permission and after a turn an error ended
     /// the word is not read. At work the row says only that it is carried.
     func testAWordIsReadOnlyAtRest() throws {

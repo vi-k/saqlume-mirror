@@ -144,6 +144,31 @@ final class RoutineSayOrder {
   final ({int pid, int startTime})? process;
 }
 
+/// `app_call session_say`: [text] typed into the session [holder], of any
+/// project, about a place it holds in a queue for nothing (task 552).
+final class SessionSayOrder {
+  const SessionSayOrder({
+    required this.holder,
+    required this.text,
+    this.process,
+  });
+
+  /// The order [arguments] give; a [FormatException] for anything else.
+  factory SessionSayOrder.fromCall(Map<String, Object?> arguments) =>
+      SessionSayOrder(
+        holder: _text(arguments, 'holder'),
+        text: _text(arguments, 'text'),
+        process: _process(arguments),
+      );
+
+  /// `claude <id>` or `codex <thread>`.
+  final String holder;
+  final String text;
+
+  /// The holder's process, when the helper knows it.
+  final ({int pid, int startTime})? process;
+}
+
 /// `app_call routine_terminal`: the command of run [run] goes in a terminal
 /// of the window (task 522). The window types the line of its keeper there;
 /// the helper hears of the start from the keeper.
@@ -248,6 +273,10 @@ abstract interface class RoutineCalls {
   /// did not go: a turn going, the owner asked or their words in the
   /// prompt, no console to type into.
   Future<bool> say(RoutineSayOrder order);
+
+  /// Types [order]'s words into a session whose turn is over, as [say] does;
+  /// a job or subagents under it do not stand in the way.
+  Future<bool> tell(SessionSayOrder order);
 
   /// Types the line of [order]'s run into a terminal; null once it is there,
   /// or the word of why not: `no_folder`.

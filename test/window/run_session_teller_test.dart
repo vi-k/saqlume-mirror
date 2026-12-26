@@ -97,6 +97,26 @@ void main() {
     }
   });
 
+  test('about a place go into a session with a job under it, and into no turn '
+      'that goes (task 552)', () {
+    for (final (input, goes) in [
+      (FakeSessionInput(atWork: true)..rests = true, true),
+      (FakeSessionInput(atWork: true)..rests = false, false),
+      (FakeSessionInput()..rests = false, false),
+    ]) {
+      fakeAsync((async) {
+        inputs[holder] = input;
+        bool? answer;
+        teller
+            .tell(const SessionSayOrder(holder: holder, text: 'Saqlume: place'))
+            .then((told) => answer = told);
+        async.flushMicrotasks();
+        expect(answer, goes);
+        expect(input.sent, [if (goes) 'Saqlume: place']);
+      });
+    }
+  });
+
   test('wait for a console brought up unseen', () {
     fakeAsync((async) {
       final input = inputs[holder] = FakeSessionInput(ready: false);

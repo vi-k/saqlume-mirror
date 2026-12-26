@@ -78,10 +78,16 @@ enum LoadRunNotices {
     static func addressee(
         of note: LoadRunNote, sessions: [String: LoadRunSession]
     ) -> (holder: LeaseHolder, process: ProcessIdentity?)? {
-        if let thread = note.naming.thread {
+        addressee(of: note.naming, sessions: sessions)
+    }
+
+    static func addressee(
+        of naming: LoadRunNaming, sessions: [String: LoadRunSession]
+    ) -> (holder: LeaseHolder, process: ProcessIdentity?)? {
+        if let thread = naming.thread {
             return (.session(vendor: .codex, sessionID: thread), nil)
         }
-        guard let session = sessions[note.naming.session],
+        guard let session = sessions[naming.session],
               let conversation = session.conversation, !conversation.isEmpty else { return nil }
         return (.session(vendor: session.vendor, sessionID: conversation), session.root)
     }
