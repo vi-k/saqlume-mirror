@@ -165,8 +165,11 @@ String _folderOf(String path) => path.substring(path.lastIndexOf('/') + 1);
 
 const _in = '?in=';
 
-String _inProject(String? project) =>
-    project == null ? '' : '$_in${Uri.encodeComponent(project)}';
+/// Brackets too, which [Uri.encodeComponent] keeps and Markdown ends a
+/// link's address at.
+String _inProject(String? project) => project == null
+    ? ''
+    : '$_in${Uri.encodeComponent(project).replaceAll('(', '%28').replaceAll(')', '%29')}';
 
 /// The item [address] names and the path of its project, null for the
 /// page's own; null when it names none. Words of a page may write any

@@ -37,6 +37,7 @@ import '../shared/button_shape.dart';
 import '../shared/entry_pictures.dart';
 import 'tracker_answer.dart';
 import 'tracker_book.dart' show TrackerSpot;
+import 'tracker_directory.dart';
 import 'tracker_edits.dart';
 import 'tracker_folds.dart';
 import 'tracker_grid.dart';
@@ -126,6 +127,7 @@ class TrackerFeed extends StatefulWidget {
     this.opened = const {},
     this.onOpened,
     this.numbers,
+    this.directory,
     this.onOpenFile,
     this.onOpenTask,
     this.onOpenRoutine,
@@ -249,6 +251,10 @@ class TrackerFeed extends StatefulWidget {
   /// page's Markdown: another value draws the same page anew, where it
   /// was ([MdGridView.numbers]).
   final MdNumberLinks? numbers;
+
+  /// The other projects, whose tasks the service entries link by their
+  /// path (task 527).
+  final TrackerDirectory? directory;
   final ValueChanged<String>? onOpenFile;
   final ValueChanged<int>? onOpenTask;
 
@@ -502,6 +508,7 @@ class TrackerFeedState extends State<TrackerFeed> {
       widget.typedShown,
       widget.toSession,
       _openedOf,
+      widget.directory,
     );
     if (_page case final page? when of == _pageOf) return page;
     _pageOf = of;
@@ -521,6 +528,7 @@ class TrackerFeedState extends State<TrackerFeed> {
       typedShown: widget.typedShown,
       toSession: widget.toSession,
       opened: widget.opened,
+      directory: widget.directory,
       stageName: switch (widget.stages) {
         final stages? => (
           key,

@@ -3386,6 +3386,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               ).links,
               null => null,
             },
+            directory: widget.book.directory,
             onOpenFile: widget.onOpenFile,
             onOpenTask: widget.onOpenTask,
             onOpenChanges: switch (widget.links.taskChanges) {

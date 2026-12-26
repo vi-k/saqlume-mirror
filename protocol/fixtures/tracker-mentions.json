@@ -113,6 +113,33 @@
         ]
       ],
       "routines": []
+    },
+    {
+      "project": "/w/App #1",
+      "names": [
+        "App #1"
+      ],
+      "numbers": [
+        [
+          1,
+          4
+        ]
+      ],
+      "routines": []
+    },
+    {
+      "project": "/w/мой",
+      "names": [
+        "мой",
+        "мой"
+      ],
+      "numbers": [
+        [
+          1,
+          41
+        ]
+      ],
+      "routines": []
     }
   ],
   "cases": [
@@ -519,6 +546,77 @@
       "why": "an address of mail",
       "text": "owner@tez.ru, a.tez@check-mail",
       "mentions": []
+    },
+    {
+      "why": "a folder's name with a number in it: the number said already is not taken again",
+      "text": "App #1#2 требования принимаю",
+      "mentions": [
+        {
+          "said": "#1",
+          "project": "/w/saqlume",
+          "number": 1
+        }
+      ]
+    },
+    {
+      "why": "nor with a space before the next one",
+      "text": "App #1 #2",
+      "mentions": [
+        {
+          "said": "#1",
+          "project": "/w/saqlume",
+          "number": 1
+        },
+        {
+          "said": "#2",
+          "project": "/w/saqlume",
+          "number": 2
+        }
+      ]
+    },
+    {
+      "why": "a name's letters composed",
+      "text": "мой #41",
+      "mentions": [
+        {
+          "said": "мой #41",
+          "project": "/w/мой",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "a name's letters apart (NFD), as macOS keeps a folder's",
+      "text": "мой #41",
+      "mentions": [
+        {
+          "said": "мой #41",
+          "project": "/w/мой",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "letters apart, joined",
+      "text": "мой#41",
+      "mentions": [
+        {
+          "said": "мой#41",
+          "project": "/w/мой",
+          "number": 41
+        }
+      ]
+    },
+    {
+      "why": "letters apart, in the other case",
+      "text": "МОЙ#41",
+      "mentions": [
+        {
+          "said": "МОЙ#41",
+          "project": "/w/мой",
+          "number": 41
+        }
+      ]
     }
   ]
 }

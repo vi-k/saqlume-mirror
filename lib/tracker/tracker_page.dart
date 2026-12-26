@@ -19,9 +19,11 @@ import '../l10n/app_localizations.dart';
 import '../markdown/md_ansi.dart';
 import '../markdown/md_doc.dart';
 import '../markdown/md_inline.dart';
+import 'tracker_directory.dart';
 import 'tracker_edits.dart';
 import 'tracker_folds.dart';
 import 'tracker_model.dart';
+import 'tracker_numbers.dart' show trackerTaskAddress;
 import 'tracker_offers.dart';
 import 'tracker_questions.dart';
 import 'tracker_routine_words.dart' show routineWhyWords;
@@ -445,6 +447,9 @@ const trackerPictureFill = '⠀';
 /// stay on a stage, and an answered question and a round's result stand
 /// short ([trackerFoldsOf], task 449): but for those [opened] names, by the
 /// entry a row or a card stands at.
+///
+/// A task of another project a note names by its path is a link when
+/// [directory] has it ([_taskInLinked], task 527).
 TrackerPage trackerPage(
   TrackerTask task, {
   required AppLocalizations words,
@@ -461,6 +466,7 @@ TrackerPage trackerPage(
   bool typedShown = false,
   bool toSession = false,
   Set<TrackerFoldKey> opened = const {},
+  TrackerDirectory? directory,
 }) {
   bool shows(int index) =>
       index < 0 ||
@@ -650,6 +656,7 @@ TrackerPage trackerPage(
             offer,
             offerState!,
             decisions[offer.number],
+            directory: directory,
             pressLines: offerOpen
                 ? trackerOfferPresses(
                     words,
@@ -725,7 +732,11 @@ TrackerPage trackerPage(
         : note
         // The links to the briefs a round's result names (tasks 388, 389)
         // are the note's own, not words to escape.
-        ? _plain(shown).replaceAllMapped(
+        ? _elsewhereLinked(
+            _plain(shown),
+            entry.text,
+            directory,
+          ).replaceAllMapped(
             _escapedBriefLink,
             (m) => '[${m[1]}](briefs/${m[1]}/brief.md)',
           )
@@ -1609,6 +1620,41 @@ String _folderName(String path) {
 /// Task [task] of the project at [project], as words of this one name it:
 /// `tez#41` (task 527).
 String _taskIn(String project, int? task) => '${_folderName(project)}#$task';
+
+/// [_taskIn] as the page's Markdown: a link to the very task when
+/// [directory] has it, words otherwise. The number is escaped either way:
+/// the rule of names would take a folder called as this project's own for
+/// this one.
+String _taskInLinked(String project, int task, TrackerDirectory? directory) {
+  final name = _plain(_taskIn(project, task));
+  return directory?.of(project)?.knows(task) ?? false
+      ? '[$name](${trackerTaskAddress(task, project: project)})'
+      : name;
+}
+
+/// The note [said], [shown] in the window's words and escaped, with the
+/// task of another project it names a link ([_taskInLinked]).
+String _elsewhereLinked(
+  String shown,
+  String said,
+  TrackerDirectory? directory,
+) {
+  final (String? project, int? task) = switch (trackerOfferDecidedOf(said)) {
+    final decided? => (decided.project, decided.task),
+    null => switch (trackerOfferNotDecidedOf(said)) {
+      final missed? => (missed.project, missed.task),
+      null => switch (trackerAddedFromOfferOf(said)) {
+        final added? => (added.project, added.task),
+        null => (null, null),
+      },
+    },
+  };
+  if (project == null || task == null) return shown;
+  return shown.replaceFirst(
+    _plain(_taskIn(project, task)),
+    _taskInLinked(project, task, directory),
+  );
+}
 
 /// A session closing a task on the owner's words, which it quoted (task
 /// 60): the name runs to the first « on the owner's word: ».
@@ -2622,6 +2668,7 @@ int _paletteInk(int colour) =>
   TrackerOfferState state,
   TrackerOfferDecided? decided, {
   required int pressLines,
+  required TrackerDirectory? directory,
 }) {
   final out = StringBuffer();
   final spans = <({int start, int end, int ink})>[];
@@ -2663,7 +2710,7 @@ int _paletteInk(int colour) =>
       (task: final task?, project: final project?, decision: _, offer: _) =>
         // The same of another project's, `tez#41` (task 527).
         _plain(words.trackerOfferDecidedTaskIn(_fileMark))
-            .replaceFirst(_fileMark, '${_plain(_folderName(project))}#$task'),
+            .replaceFirst(_fileMark, _taskInLinked(project, task, directory)),
       _ => _plain(words.trackerOfferDecidedTaskMade),
     },
     TrackerOfferState.fix => _plain(words.trackerOfferDecidedFix),

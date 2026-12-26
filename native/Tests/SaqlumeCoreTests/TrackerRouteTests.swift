@@ -4218,6 +4218,18 @@ final class TrackerRouteTests: XCTestCase {
         let still = await daemon.shared.snapshot()?.trackerDirectoryMark
         XCTAssertEqual(still, after, "nothing changed, nothing moved")
 
+        // A name with a letter of two marks is said in both spellings: the
+        // window compares code units.
+        try Self.writeWorkflow(TrackerWorkflowDocument.extendsMark + "\n\n# Sessions {name: мой}\n", into: other)
+        await look()
+        let spelled = try await listed()
+        guard case let .array(names)? = spelled?["names"] else { return XCTFail("no names") }
+        XCTAssertEqual(
+            names.map { name in
+                guard case let .string(word) = name else { return 0 }
+                return word.unicodeScalars.count
+            }, [3, 4, 3], "мой composed, мой apart, app")
+
         let desks = await daemon.trackerState.desks
         XCTAssertNil(desks[other], "no desk made")
         XCTAssertNil(TrackerHistory.show(root, revision: "HEAD", path: "stray.md"), "left uncommitted")

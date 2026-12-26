@@ -145,14 +145,17 @@ struct TrackerMentions: Equatable, Sendable {
                 let number = Int(words[digits])
             else { continue }
             let before = words[part.lowerBound..<mark.lowerBound]
-            if let named = name(endingAt: before) {
+            // A name takes nothing of the mention before it: in «App #1#2»
+            // of a project whose folder is `App #1` the `#1` is said already.
+            let free = found.last?.range.upperBound ?? words.startIndex
+            if let named = name(endingAt: before), named.start >= free {
                 guard let owner = owner(of: named.names, number: number) else { continue }
                 found.append(Mention(owner: owner, number: number, range: named.start..<mark.upperBound))
                 continue
             }
             if let last = before.unicodeScalars.last, Self.joins(last, marks: "_/#&") { continue }
             if let last = before.last, Self.isSpace(last), let named = name(endingAt: before.dropLast()),
-                let owner = owner(of: named.names, number: number)
+                named.start >= free, let owner = owner(of: named.names, number: number)
             {
                 found.append(Mention(owner: owner, number: number, range: named.start..<mark.upperBound))
             } else {

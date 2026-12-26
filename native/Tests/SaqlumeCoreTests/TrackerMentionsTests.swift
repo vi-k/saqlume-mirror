@@ -96,6 +96,10 @@ final class TrackerMentionsTests: XCTestCase {
         XCTAssertEqual(mentions.plain("sq#527, как в tez\u{A0}#41"), "#527, как в tez#41")
         XCTAssertEqual(mentions.plain("в my app #4"), "в my app#4")
         XCTAssertEqual(mentions.plain("`sq #527` и foo #7"), "`sq #527` и foo #7")
+        // Two mentions over the same words crashed the helper (the review
+        // of task 527, finding 5).
+        XCTAssertEqual(mentions.plain("App #1#2 требования принимаю"), "App #1#2 требования принимаю")
+        XCTAssertEqual(mentions.plain("App #1 #2 принимаю"), "App #1 #2 принимаю")
     }
 
     func testNumbersAreHeldAsRanges() {

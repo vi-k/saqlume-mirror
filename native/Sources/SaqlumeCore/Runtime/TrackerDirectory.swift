@@ -189,6 +189,16 @@ extension LiveHelperDaemon {
             trackerEntries, workflowMark: trackerState.workflowMark, directoryMark: trackerState.directory.mark)
     }
 
+    /// [names] as words may spell them, for the window, which compares code
+    /// units: composed, and with the letters apart (NFD), as a name pasted
+    /// from macOS's file system may be.
+    nonisolated static func spellings(of names: [String]) -> [String] {
+        names.flatMap { name in
+            let apart = name.decomposedStringWithCanonicalMapping
+            return name.unicodeScalars.elementsEqual(apart.unicodeScalars) ? [name] : [name, apart]
+        }
+    }
+
     /// `tracker_directory`: the projects whose tasks the window makes links
     /// of, the owner's window alone being told of them.
     func trackerDirectory(context: RequestContext) async throws -> HelperRouteResponse {
@@ -202,7 +212,7 @@ extension LiveHelperDaemon {
                     projects.map { project in
                         .object([
                             "project": .string(project.project),
-                            "names": .array(project.names.map(JSONValue.string)),
+                            "names": .array(Self.spellings(of: project.names).map(JSONValue.string)),
                             "numbers": .array(
                                 project.numbers.ranges.map {
                                     .array([.number(Double($0.lowerBound)), .number(Double($0.upperBound))])

@@ -6,10 +6,14 @@ import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/session_words.dart' show recommendedSign;
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/markdown/md_doc.dart';
+import 'package:saqlume/markdown/md_inline.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart';
+import 'package:saqlume/tracker/tracker_directory.dart';
 import 'package:saqlume/tracker/tracker_feed.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_numbers.dart';
 import 'package:saqlume/tracker/tracker_offers.dart';
 import 'package:saqlume/tracker/tracker_page.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
@@ -506,15 +510,19 @@ void main() {
   });
 
   group('the page', () {
-    TrackerPage pageOf(TrackerTask task, {bool readOnly = false}) =>
-        trackerPage(
-          task,
-          words: en,
-          columns: 80,
-          pictureRows: (_, _) => 0,
-          when: (at) => at,
-          readOnly: readOnly,
-        );
+    TrackerPage pageOf(
+      TrackerTask task, {
+      bool readOnly = false,
+      TrackerDirectory? directory,
+    }) => trackerPage(
+      task,
+      directory: directory,
+      words: en,
+      columns: 80,
+      pictureRows: (_, _) => 0,
+      when: (at) => at,
+      readOnly: readOnly,
+    );
 
     test('an open offer is a card with its last line left for the buttons', () {
       final page = pageOf(_taskOf(_task13(), [_note(_offer)]));
@@ -584,8 +592,97 @@ void main() {
       expect(page.text, contains('the owner made task \\#21 of finding 1'));
     });
 
-    // Task 527: `my_pty#4`, which the page's Markdown links once the helper
-    // says the project's names.
+    // Task 527: `my_pty#4`, a link by the project's path. Its folder may be
+    // called as this project's own, whose number the rule of names would
+    // take; and the notes are the window's words, escaped (its review).
+    test('an offer decided into another project links the task there', () {
+      final directory = TrackerDirectory.fromJson({
+        'projects': [
+          {
+            'project': '/Users/o/dev/my_pty',
+            'names': ['my_pty'],
+            'numbers': [
+              [1, 9],
+            ],
+            'routines': <String>[],
+          },
+          {
+            'project': '/w/old (1)/my_pty',
+            'names': ['my_pty'],
+            'numbers': [
+              [1, 9],
+            ],
+            'routines': <String>[],
+          },
+        ],
+      });
+      List<(String, String)> linksOf(
+        List<Map<String, Object?>> entries, {
+        TrackerDirectory? directory,
+      }) {
+        final task = _taskOf(
+          _task13(
+            offers: [
+              {'number': 1, 'state': 'task'},
+            ],
+          ),
+          entries,
+        );
+        final known = TrackerKnownNumbers(
+          TrackerList.fromJson({
+            'project': '/w/my_pty',
+            'items': [_itemJson(4), _itemJson(7)],
+          }),
+          null,
+          directory,
+        );
+        final doc = MdDoc.parse(
+          pageOf(task, directory: directory).text,
+          numbers: known.links,
+        );
+        return [
+          for (var node = 0; node < doc.nodes.length; node++)
+            for (final run in mdRuns(doc, node))
+              if (run.target case final target?) (run.text, target),
+        ];
+      }
+
+      for (final project in ['/Users/o/dev/my_pty', '/w/old (1)/my_pty']) {
+        String to(int number) => trackerTaskAddress(number, project: project);
+        final decided = [
+          _note(_offer),
+          _note('offer 1 decided by the owner: task #4 in $project'),
+        ];
+        expect(linksOf(decided, directory: directory), [
+          ('my_pty#4', to(4)),
+          ('my_pty#4', to(4)),
+        ], reason: 'the card and the note');
+        expect(trackerItemOfAddress(to(4)), (
+          item: const TrackerNumber(4),
+          project: project,
+        ));
+        expect(
+          linksOf([
+            _note('added from offer 2 of #7 in $project by the owner'),
+            _note(
+              'offer 2 of #7 in $project was not decided: '
+              'the disk is full',
+            ),
+          ], directory: directory),
+          [('my_pty#7', to(7)), ('my_pty#7', to(7))],
+        );
+        // A project the helper does not know, or a number it has not:
+        // words, and never this project's own task.
+        expect(linksOf(decided), isEmpty);
+        expect(
+          linksOf([
+            _note('added from offer 2 of #10 in $project by the owner'),
+          ], directory: directory),
+          isEmpty,
+        );
+      }
+    });
+
     test('an offer decided into another project names the task there', () {
       final page = pageOf(
         _taskOf(
@@ -603,7 +700,7 @@ void main() {
           ],
         ),
       );
-      expect(page.text, contains(r'Decided: task my\_pty#4'));
+      expect(page.text, contains(r'Decided: task my\_pty\#4'));
     });
 
     test(

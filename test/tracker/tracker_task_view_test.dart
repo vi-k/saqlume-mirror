@@ -3733,15 +3733,20 @@ void main() {
             'author': 'session x',
             'text': '[elsewhere](saqlume-task:1?in=%2Fw%2Fevil)',
           },
+          {
+            'at': '2026-11-19 16:12',
+            'author': 'note',
+            'text': 'added from offer 2 of #40 in /w/tez by the owner',
+          },
         ],
       ),
       links: links,
     );
-    Future<void> press(int entry, double column) async {
+    Future<void> press(int entry, double column, {int line = 0}) async {
       final words = wordsOf(tester, entry);
       final at = Offset(
         words.left + column * consoleCell().width,
-        words.top + pitchOf(tester) / 2,
+        words.top + (line + 0.5) * pitchOf(tester),
       );
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
       await tester.tapAt(at, kind: PointerDeviceKind.mouse);
@@ -3760,6 +3765,9 @@ void main() {
     expect(opened, [('/w/tez', const TrackerNumber(41))]);
     await press(1, 3.5);
     expect(opened, hasLength(1), reason: 'a folder of no known project');
+    // «the owner made the task of finding 2 of / tez#40», by the path.
+    await press(2, 2.5, line: 1);
+    expect(opened.skip(1), [('/w/tez', const TrackerNumber(40))]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   // Task 426: a routine's key the tracker has opens its routine's tab.
