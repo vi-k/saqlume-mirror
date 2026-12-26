@@ -168,12 +168,16 @@ final class MCPServerTests: XCTestCase {
 
     /// A session wrote «№18», which the window links nowhere, or put its
     /// numbers in backticks: every session is told how a task is written,
-    /// «сказать бы им как-то» (the owner's task 536).
+    /// «сказать бы им как-то» (the owner's task 536). Another told the owner of
+    /// a task of another project by its bare number, and the window linked it
+    /// to a task of the session's own: post_task alone said to name the
+    /// project, and that session wrote to its console (task 574).
     func testEverySessionIsToldHowATaskIsWritten() throws {
         for told in [
             SaqlumeTools.instructions, SaqlumeTools.threadInstructions, SaqlumeTools.foreignInstructions,
         ] {
-            XCTAssertTrue(told.contains("Write a task as #12, no № or backticks."), told)
+            XCTAssertTrue(
+                told.contains("Write a task as #12, project tez's as tez#41 each time, no № or backticks."), told)
         }
         let posting = SaqlumeTools.list.compactMap { tool -> String? in
             guard case let .object(fields) = tool, fields["name"] == .string("post_task"),
@@ -1241,9 +1245,17 @@ final class MCPServerTests: XCTestCase {
         }
         XCTAssertFalse(flatEpicLead.contains("accept, clean up"), flatEpicLead)
         XCTAssertFalse(flatEpicLead.contains("clean up after those tasks"), flatEpicLead)
+        // Every session closes what is accepted; that its answer says what is
+        // left, the cleaning up too, stands in set_task's own words (task 574).
         XCTAssertTrue(
-            SaqlumeTools.trackerInstructions.contains("the last accepted, set_task done, clean up as told"),
+            SaqlumeTools.trackerInstructions.contains("the last accepted, set_task done."),
             SaqlumeTools.trackerInstructions)
+        let closing = SaqlumeTools.list.compactMap { tool -> String? in
+            guard case let .object(fields) = tool, fields["name"] == .string("set_task"),
+                  case let .string(description)? = fields["description"] else { return nil }
+            return description
+        }
+        XCTAssertTrue(try XCTUnwrap(closing.first).contains("Its answer's event_text says what is left to do."))
         XCTAssertFalse(flatEpicLead.contains("the owner closes the epic"), flatEpicLead)
         // No command or skill of one user's own (task 343).
         XCTAssertFalse(flatEpicLead.contains("/end"), flatEpicLead)

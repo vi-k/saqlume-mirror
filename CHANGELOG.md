@@ -68,7 +68,8 @@ and this project uses
   project's name before the number, is a link to task 41 of the project tez in
   a task's feed and in the Conversation, by the folder's name or the short
   one; `#41` alone is the project's own, as before. Your words go by the same
-  rule: «tez #41 accept plan» accepts nothing here.
+  rule: «tez #41 accept plan» accepts nothing here. Every session is told at
+  its start to write another project's task so.
 - **A project of several repositories.** `# Repositories` in the project's
   `.tracker/workflow.md` lists the others its tasks change, a line each:
   `- ../api {main: develop}`. A task done in one of them is reviewed by the app

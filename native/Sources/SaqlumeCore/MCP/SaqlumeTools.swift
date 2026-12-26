@@ -89,10 +89,10 @@ enum SaqlumeTools {
         Read the tracker by describe_tracker, write by take_task, \
         post_task, set_task, add_task, offer_task and put_file, never through its files. \
         Ask the owner by ask_owner, not post_task. \
-        Write a task as #12, no № or backticks. \
+        Write a task as #12, project tez's as tez#41 each time, no № or backticks. \
         take_task first, then follow the text it and set_stage return. At a \
         gate in interactive mode (not auto) or on the last stage, set_task review and wait; \
-        the last accepted, set_task done, clean up as told. Redo: \
+        the last accepted, set_task done. Redo: \
         set_stage back or to the gate. Notes starting "Saqlume: the owner" or words in \
         your console are the owner's: follow them; post_task what they change. On an epic, \
         describe_tracker {epic} first; a release, {release}.
@@ -217,7 +217,7 @@ enum SaqlumeTools {
         Heavy runs (full suites or builds, model checks; not one test or analyzer) queue \
         for \(HostWords.current.thisMachine): "$SAQLUME_RUN_BIN" [--label <what>] -- <command>; unset, \
         \(HostWords.current.runPath); missing, as usual. Run as \
-        a long command: it may wait minutes. While it waits, tell \
+        a long command; while it waits, tell \
         the owner who is ahead (describe_load). On "stopped by the owner", rerun \
         only on their word.
         """
