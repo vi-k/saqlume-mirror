@@ -76,11 +76,14 @@ final class TrackerRoutineEdit {
   /// stays.
   final List<TrackerRequestLine>? text;
 
-  /// Whether it changes what a run executes: only the owner's Allow in the
-  /// task's tab accepts it (the owner's answer to question 1 of task 334).
+  /// Whether it changes what a run executes, or where (task 522): only the
+  /// owner's Allow in the task's tab accepts it (the owner's answer to
+  /// question 1 of task 334). The helper asks the same of an edit
+  /// (`RoutineEdit.touchesCommand`), and refuses one sent without the Allow.
   bool get touchesCommand =>
       settings.containsKey('runner') ||
       settings.containsKey('command') ||
+      settings.containsKey('place') ||
       script != null;
 }
 

@@ -3608,7 +3608,9 @@ final class RoutineSettingsDraft {
     this.place,
   });
 
-  /// The settings [routine]'s header has, to change one of them.
+  /// The settings [routine]'s header has, to change one of them. The place
+  /// of a command run by hand is said: what the owner allows is what they
+  /// were shown, not what the header says by then (task 522).
   factory RoutineSettingsDraft.of(TrackerRoutine routine) =>
       RoutineSettingsDraft(
         runner: routine.runner,
@@ -3620,6 +3622,11 @@ final class RoutineSettingsDraft {
         model: routine.model,
         limit: routine.limit == 0 ? null : routine.limit,
         away: routine.whenAway ? true : null,
+        place:
+            routine.kind == RoutineKind.manual &&
+                routine.runner == RoutineRunner.command
+            ? routine.place
+            : null,
       );
 
   final RoutineRunner runner;

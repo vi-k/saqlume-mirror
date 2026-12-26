@@ -1125,6 +1125,11 @@
   "@projectPageNothingWorking": {
     "description": "The one line of the tab In Progress of a project's page while no task, epic or release is in progress; the tasks done within a day may stand under it."
   },
+  "projectPageDone": "Done in 24 hours · {count}",
+  "@projectPageDone": {
+    "description": "The heading at the foot of the tab In Progress of a project's page, over the tasks done and the epics closed within the last 24 hours: how many. A press folds them.",
+    "placeholders": {"count": {"type": "int"}}
+  },
   "projectPageNewSession": "New session",
   "@projectPageNewSession": {
     "description": "Button at the top of a project's page in the centre: a new session in the project's folder."

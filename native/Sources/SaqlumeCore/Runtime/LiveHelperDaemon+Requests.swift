@@ -340,7 +340,9 @@ extension LiveHelperDaemon {
                 if Self.isWindowsLine(prompt) {
                     noteNoticeTurn(vendor: event.vendor, sessionID: event.sessionID)
                 } else {
-                    await noteOwnersMessage(ask, whole: prompt, vendor: event.vendor, sessionID: event.sessionID)
+                    await noteOwnersMessage(
+                        ask, whole: prompt, answering: event.event != "UserPromptSubmit", vendor: event.vendor,
+                        sessionID: event.sessionID)
                 }
                 // Typed words alone: a picker's answer comes by another hook.
                 if event.event == "UserPromptSubmit", event.subagentID == nil {

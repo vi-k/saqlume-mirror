@@ -218,7 +218,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     }
     if (_made.routine case final made?) {
       _routine = switch (draft?.routine) {
-        final routine? => RoutineSettingsForm.ofText(routine, made: made),
+        final routine? => RoutineSettingsForm.ofText(routine),
         null => RoutineSettingsForm(made: made),
       }..changes.addListener(_typed);
     }

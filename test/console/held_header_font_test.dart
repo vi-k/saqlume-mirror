@@ -313,7 +313,7 @@ void main() {
         ),
       ),
     );
-    final sign = find.byKey(const ValueKey('held-207-epic-sign'));
+    final sign = find.byKey(const ValueKey('held-207-band-sign'));
     expect(tester.widget<AgentMark>(sign).sign, AgentSign.peak);
     expect(
       find.descendant(
@@ -322,7 +322,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.byKey(const ValueKey('held-80-epic-sign')), findsNothing);
-    expect(find.byKey(const ValueKey('held-90-epic-sign')), findsNothing);
+    expect(find.byKey(const ValueKey('held-80-band-sign')), findsNothing);
+    expect(find.byKey(const ValueKey('held-90-band-sign')), findsNothing);
   });
 }

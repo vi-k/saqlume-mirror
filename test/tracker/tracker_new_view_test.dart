@@ -28,6 +28,7 @@ import 'package:saqlume/tracker/routine_rule_choice.dart'
     show RoutineRuleKind, routineWeekdays, routineWorkdays;
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
+import 'package:saqlume/tracker/tracker_item_block.dart' show trackerItemBlock;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_offers.dart' show trackerRefusalSaid;
@@ -394,30 +395,46 @@ void main() {
       });
     }
 
-    test('a draft of a build whose form chose any kind starts anew the rule '
-        'of another one, and keeps the rest', () {
-      RoutineSettingsForm of(String rule, RoutineKind made) {
-        final form = RoutineSettingsForm.ofText((
-          runner: RoutineRunner.command,
-          agent: 'claude',
-          rule: rule,
-          command: 'tool/x.sh',
-          login: '',
-          model: '',
-          limit: '',
-          away: false,
-          onReturn: null,
-          place: RoutinePlace.background,
-        ), made: made);
-        addTearDown(form.dispose);
-        return form;
-      }
-
-      final other = of('once 2027-01-05 09:00', RoutineKind.periodic);
-      expect(other.rule.text, 'every 30m');
-      expect(other.command.text, 'tool/x.sh');
-      expect(of('every 2h', RoutineKind.periodic).rule.text, 'every 2h');
-      expect(of('every 2h', RoutineKind.manual).rule.text, 'manual');
+    // Codex review of task 522, round 1, finding 5: the time typed was gone,
+    // `every 30m` in its place.
+    testWidgets('a draft of a build whose form chose any kind opens as its '
+        "rule's kind, whatever its tab's path says", (tester) async {
+      await withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () async {
+        final book = await bookOf(tester);
+        final path = 'tracker-new:$_project#${book.newDraftId()}@routine';
+        book.keepNewDraft(
+          path,
+          title: 'Mail',
+          body: '',
+          routine: (
+            runner: RoutineRunner.command,
+            agent: 'claude',
+            rule: 'once 2027-01-05 09:00',
+            command: 'tool/x.sh',
+            login: '',
+            model: '',
+            limit: '',
+            away: false,
+            onReturn: null,
+            place: RoutinePlace.background,
+          ),
+        );
+        helper.reply('tracker_change', _list(revision: 2)..['made'] = 'mail');
+        await tester.pumpWidget(app(book, path));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<AgentMark>(_key('tracker-new-periodic-sign')).sign,
+          AgentSign.alarm,
+        );
+        expect(_key('periodic-settings-once-date'), findsOneWidget);
+        expect(trackerItemBlock(book, path), CompactBlockKind.trackerRoutineOnce);
+        await press(tester, 'tracker-new-create');
+        expect(lastChange()['settings'], {
+          'rule': 'once 2027-01-05 09:00',
+          'runner': 'command',
+          'command': 'tool/x.sh',
+        });
+      });
     });
 
     // Task 426, Т10: the folder's field is the routine's key.

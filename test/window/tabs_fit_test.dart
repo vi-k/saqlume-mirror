@@ -104,4 +104,20 @@ void main() {
     expect(fit.widthOf(tab(300, 38)), TabsFit.least);
     expect(fit.widthOf(tab(10)), 34, reason: 'one narrower whole stays so');
   });
+
+  test("a page's own tabs are cut to one width, the short ones whole", () {
+    final tabs = [tab(40), tab(100), tab(60)];
+    double width(double? cap) => tabs.fold(
+      0,
+      (sum, tab) =>
+          sum + tab.kept + (cap == null || tab.cut < cap ? tab.cut : cap),
+    );
+    expect(TabsFit.capOf(width(null), tabs), isNull);
+    for (final room in [width(null) - 1, 200.0, 150.0, 90.0]) {
+      final cap = TabsFit.capOf(room, tabs)!;
+      expect(width(cap), lessThanOrEqualTo(room));
+      expect(width(cap), greaterThan(room - 3), reason: 'no room left');
+    }
+    expect(TabsFit.capOf(10, tabs), 0, reason: 'never under nothing');
+  });
 }

@@ -47,7 +47,8 @@ final class TrackerDone {
 
 /// How long what is done stays at the foot of the tab «In progress»
 /// ([trackerDoneLately]): a day, so that yesterday evening's is still there
-/// in the morning (task 532).
+/// in the morning (task 532). The heading there says it in words
+/// (`projectPageDone`).
 const trackerDoneKept = Duration(hours: 24);
 
 /// What closed less than [trackerDoneKept] before [now], the latest first:

@@ -1020,9 +1020,20 @@ void main() {
           routine(3, 'Late', next: now.subtract(const Duration(minutes: 10))),
           routine(4, 'Going', phase: RoutinePhase.command),
           routine(5, 'Elsewhere', of: '/elsewhere', commandChanged: true),
+          // Their rows say the pause and the run: codex review of task 522,
+          // round 1, finding 6.
+          routine(6, 'Paused', status: RoutineStatus.paused),
+          routine(7, 'P edited', status: RoutineStatus.paused, editsOpen: 2),
+          routine(
+            8,
+            'P changed',
+            status: RoutineStatus.paused,
+            commandChanged: true,
+          ),
+          routine(9, 'G edited', phase: RoutinePhase.command, editsOpen: 1),
         ];
         final tracker = await shown(tester, tasks);
-        expect(routinesWaitingForOwner(tracker, tasks, project), 2);
+        expect(routinesWaitingForOwner(tracker, tasks, project), 5);
         expect(routinesWaitingForOwner(tracker, tasks, null), 0);
       });
     });

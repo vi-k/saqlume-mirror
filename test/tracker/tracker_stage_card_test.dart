@@ -721,6 +721,124 @@ void main() {
     await rest();
   });
 
+  // «показывается карточка какого-то из этапов, хотя указатель не над ним»
+  // (the owner, 2026-12-26, task 542): the strip is as wide as the plate it
+  // stands on, and beside its pills no card opens.
+  testWidgets('beside the stages no card opens, and one open goes', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      SizedBox(
+        width: 700,
+        child: TrackerStageHover(
+          cycle: _cycle,
+          item: _item(),
+          task: _task(_item(), visits: _build),
+          child: TrackerStagePills(
+            cycle: _cycle,
+            item: _item(),
+            paint: _yellow,
+            plate: Colors.black,
+            keyPrefix: 's',
+          ),
+        ),
+      ),
+      alignment: const Alignment(0, 0.9),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    final card = find.byType(TrackerStageCard);
+    Rect pill(String id) => tester.getRect(find.byKey(ValueKey('s-$id')));
+    final beside = pill('acceptance').centerRight + const Offset(40, 0);
+    expect(
+      tester.getRect(find.byType(TrackerStagePills)).contains(beside),
+      isTrue,
+      reason: 'the strip goes on past its last pill',
+    );
+
+    // Straight into the empty room.
+    await mouse.moveTo(beside);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(card, findsNothing);
+
+    // Between two pills.
+    await mouse.moveTo(pill('build').centerRight + const Offset(2, 0));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(card, findsNothing);
+
+    // Over a pill its card; across the gap the neighbour's at once.
+    await mouse.moveTo(pill('build').center);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(_says('The card under the pointer.'), findsOneWidget);
+    await mouse.moveTo(pill('build').centerRight + const Offset(2, 0));
+    await tester.pump(const Duration(milliseconds: 50));
+    await mouse.moveTo(pill('review').center);
+    await tester.pump();
+    expect(_says('Review  now'), findsOneWidget);
+
+    // Off the pills, still over the strip and moving on it: the card goes.
+    for (var step = 0; step < 4; step++) {
+      await mouse.moveTo(beside + Offset(step * 3, 0));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(card, findsNothing);
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
+  // An epic's band has the stage now alone where the full view has them all,
+  // and a turn of the view keeps the strip: the card over the band is of the
+  // stage it names, not of the last one crossed before the turn (task 542).
+  testWidgets('the stage now alone has its own card after a turn', (
+    tester,
+  ) async {
+    final strip = GlobalKey();
+    Future<void> show(Widget child) => _pump(
+      tester,
+      TrackerStageHover(
+        key: strip,
+        cycle: _cycle,
+        item: _item(),
+        task: _task(_item(), visits: _build),
+        child: child,
+      ),
+      alignment: const Alignment(0, 0.9),
+    );
+
+    await show(
+      TrackerStagePills(
+        cycle: _cycle,
+        item: _item(),
+        paint: _yellow,
+        plate: Colors.black,
+        keyPrefix: 's',
+      ),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.byKey(const ValueKey('s-build'))));
+    await tester.pump();
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await show(
+      TrackerStageNow(
+        cycle: _cycle,
+        item: _item(),
+        paint: _yellow,
+        plate: Colors.black,
+      ),
+    );
+    await mouse.moveTo(tester.getCenter(find.byType(TrackerStageNow)));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(_says('Review  now'), findsOneWidget);
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
   // The heads of the rounds table in the window's face, in Russian, the
   // severities in words: each breaks between its words only, never inside
   // one («кру г», «критичны е» on the sheet after «бери

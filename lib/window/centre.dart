@@ -2477,7 +2477,11 @@ class _CentrePagesState extends State<CentrePages> {
                 number,
               ),
               steps: switch (tracker.list(whole)) {
-                final list? => trackerSteps(list, controller.agentRows),
+                final list? => trackerSteps(
+                  list,
+                  controller.agentRows,
+                  others: tracker.lists,
+                ),
                 null => const {},
               },
             );

@@ -550,17 +550,15 @@ final class RoutineSettingsForm extends ChangeNotifier {
     _count.text = '${_choice?.count ?? 30}';
   }
 
-  /// The fields as a new routine's draft keeps them; a rule of another kind
-  /// than its block's, kept by a build whose form chose any, starts anew.
-  RoutineSettingsForm.ofText(RoutineFormText text, {this.made})
-    : runner = text.runner,
+  /// The fields as a new routine's draft keeps them. Its rule says which
+  /// [made] it is, not the tab: a build whose form chose any rule kept them
+  /// all under one path.
+  RoutineSettingsForm.ofText(RoutineFormText text)
+    : made = RoutineKind.of(text.rule),
+      runner = text.runner,
       agent = text.agent,
       zone = null,
-      rule = TextEditingController(
-        text: made == null || RoutineKind.of(text.rule) == made
-            ? text.rule
-            : _freshRule(made),
-      ),
+      rule = TextEditingController(text: text.rule),
       command = TextEditingController(text: text.command),
       login = text.login.trim().isEmpty ? null : text.login.trim(),
       model = TextEditingController(text: text.model),
@@ -1497,6 +1495,8 @@ Future<bool> trackerAskAllowScript(
   required String script,
   String? commandWas,
   String? scriptWas,
+  RoutinePlace place = RoutinePlace.background,
+  RoutinePlace? placeWas,
 }) async {
   final allowed = await showAppDialog<bool>(
     dialog: ActOf.routineAllow,
@@ -1551,6 +1551,7 @@ Future<bool> trackerAskAllowScript(
       );
       final commandChanged = commandWas != null && commandWas != command;
       final scriptChanged = scriptWas != null && scriptWas != script;
+      final placeChanged = placeWas != null && placeWas != place;
       return AppDialog(
         title: words.trackerRoutineAllowScriptTitle,
         actions: [
@@ -1579,6 +1580,32 @@ Future<bool> trackerAskAllowScript(
             const SizedBox(height: 2),
           ],
           block(command, const ValueKey('periodic-allow-command-text')),
+          if (place.inTerminal || placeChanged) ...[
+            const SizedBox(height: 12),
+            Text(words.trackerRoutinePlaceLabel),
+            const SizedBox(height: 4),
+            if (placeChanged) ...[
+              Text(words.trackerEditAllowWas, style: theme.textTheme.bodySmall),
+              const SizedBox(height: 2),
+              block(
+                words.trackerRoutinePlace(placeWas.name),
+                const ValueKey('periodic-allow-place-was'),
+              ),
+              const SizedBox(height: 6),
+              Text(words.trackerEditAllowNow, style: theme.textTheme.bodySmall),
+              const SizedBox(height: 2),
+            ],
+            block(
+              words.trackerRoutinePlace(place.name),
+              const ValueKey('periodic-allow-place-text'),
+            ),
+            const SizedBox(height: 4),
+            // What the command may do there: more than in the background.
+            Text(
+              words.trackerRoutinePlaceHint(place.name),
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
           if (script.isNotEmpty || scriptChanged) ...[
             const SizedBox(height: 12),
             Text(

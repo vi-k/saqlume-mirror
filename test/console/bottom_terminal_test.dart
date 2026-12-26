@@ -977,6 +977,10 @@ void main() {
         pty.say('ls');
         async.flushMicrotasks();
         expect(free(async, terminal), isFalse);
+        // A command half given: nothing is typed on its second line.
+        pty.say('\x1b[2D\x1b[Kfor i in 1\r\n> ');
+        async.flushMicrotasks();
+        expect(free(async, terminal), isFalse);
         terminal.dispose();
 
         world.shell = '/bin/tcsh';

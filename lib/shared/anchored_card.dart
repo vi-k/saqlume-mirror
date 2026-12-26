@@ -32,6 +32,7 @@ final class AnchoredCard extends StatefulWidget {
     this.maxWidth = cardWidth,
     this.beside = false,
     this.anchor,
+    this.over,
     this.refresh,
     this.onShow,
     required this.child,
@@ -68,6 +69,13 @@ final class AnchoredCard extends StatefulWidget {
   /// pointer among a strip's; none, the whole of [child]. Read when the
   /// card is laid out.
   final GlobalKey? Function()? anchor;
+
+  /// Whether a pointer at a place of the window is over a part of [child]
+  /// that has a card: elsewhere over [child] it is as off the words, opens
+  /// nothing and closes the card (task 542). None, the whole of [child] has
+  /// it. Asked of the place, not kept from what the pointer entered: a part
+  /// that goes from under a resting pointer never says that it left.
+  final bool Function(Offset position)? over;
 
   /// Says when the card or [anchor] changed while it is open: the pointer
   /// went onto a neighbour, whose card shows at once, with no new wait.
@@ -165,16 +173,22 @@ final class _AnchoredCardState extends State<AnchoredCard> {
     super.dispose();
   }
 
-  void _enterWords() {
-    _onWords = true;
-    _closing?.cancel();
+  void _enterWords(PointerEvent event) {
+    if (widget.over?.call(event.position) ?? true) {
+      _onWords = true;
+      _closing?.cancel();
+    } else if (_onWords) {
+      // Once: each move beside the parts would put the closing off.
+      _leaveWords();
+    }
   }
 
   /// The wait starts as the pointer moves over the words, not as they come
   /// under it: words that appear under a resting pointer, or another
   /// session's after a switch, open their card once it moves.
-  void _hoverWords() {
-    _enterWords();
+  void _hoverWords(PointerEvent event) {
+    _enterWords(event);
+    if (!_onWords) return;
     if (_portal.isShowing || (_opening?.isActive ?? false)) return;
     _opening = Timer(_wait, () {
       if (!mounted || !_onWords) return;
@@ -231,8 +245,8 @@ final class _AnchoredCardState extends State<AnchoredCard> {
     },
     child: MouseRegion(
       key: _words,
-      onEnter: (_) => _enterWords(),
-      onHover: (_) => _hoverWords(),
+      onEnter: _enterWords,
+      onHover: _hoverWords,
       onExit: (_) => _leaveWords(),
       child: widget.child,
     ),

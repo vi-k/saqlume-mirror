@@ -54,9 +54,10 @@ Widget heldOpening(VoidCallback open, Widget child) =>
 
 /// An item's number, `#237`, bold (w700, as the mock) in its block's
 /// words, with no part in the words chosen; and its title in the text's
-/// colour, chosen and copied as words are. An [epic]'s has its peak before
-/// it. A title that does not wrap is cut with an ellipsis; one cut with
-/// [tipped] says the number and the whole of it in a tooltip.
+/// colour, chosen and copied as words are. On a band its [sign] stands
+/// before it, an epic's peak or a release's tag. A title that does not wrap
+/// is cut with an ellipsis; one cut with [tipped] says the number and the
+/// whole of it in a tooltip.
 Widget heldNumbered(
   HeldTask task, {
   required TextStyle style,
@@ -64,14 +65,14 @@ Widget heldNumbered(
   required Color text,
   bool wraps = true,
   bool tipped = false,
-  bool epic = false,
+  AgentSign? sign,
 }) => Row(
   mainAxisSize: MainAxisSize.min,
   crossAxisAlignment: CrossAxisAlignment.start,
   children: [
-    // An epic's band has its peak before the number, in the number's
-    // colour, where a task wears the sign of its kind (task 245).
-    if (epic) ...[
+    // A band has the sign before the number, in the number's colour, where a
+    // task wears the sign of its kind (task 245).
+    if (sign != null) ...[
       // A line of the title's style high, so that it stands in the middle
       // of the first line and the band keeps its height.
       Text.rich(
@@ -80,8 +81,8 @@ Widget heldNumbered(
             WidgetSpan(
               alignment: PlaceholderAlignment.middle,
               child: AgentMark(
-                AgentSign.peak,
-                key: ValueKey('held-${task.number}-epic-sign'),
+                sign,
+                key: ValueKey('held-${task.number}-band-sign'),
                 size: 11,
                 color: words,
               ),
@@ -214,6 +215,8 @@ class HeldSection extends StatelessWidget {
     this.bandKey,
     this.bandHeight = HeldHeader.bandHeight,
     this.bandPadding = const EdgeInsets.symmetric(horizontal: 6),
+    this.onBand,
+    this.onPressed,
   });
 
   final SectionPaint paint;
@@ -228,10 +231,31 @@ class HeldSection extends StatelessWidget {
   final double bandHeight;
   final EdgeInsets bandPadding;
 
+  /// A press anywhere on the band; none where only its words open.
+  final VoidCallback? onBand;
+
+  /// A press anywhere on the section, for one that holds nothing to open by
+  /// itself; none otherwise.
+  final VoidCallback? onPressed;
+
   @override
   Widget build(BuildContext context) {
     final colours = heldSectionColours(Theme.of(context), paint);
-    return DecoratedBox(
+    final band = Container(
+      key: bandKey,
+      height: bandHeight,
+      padding: bandPadding,
+      decoration: BoxDecoration(
+        color: colours.band,
+        borderRadius: body.isEmpty
+            ? BorderRadius.circular(heldSectionRadius)
+            : const BorderRadius.vertical(
+                top: Radius.circular(heldSectionRadius),
+              ),
+      ),
+      child: this.band,
+    );
+    final section = DecoratedBox(
       key: sectionKey,
       decoration: BoxDecoration(
         color: colours.ground,
@@ -241,20 +265,7 @@ class HeldSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            key: bandKey,
-            height: bandHeight,
-            padding: bandPadding,
-            decoration: BoxDecoration(
-              color: colours.band,
-              borderRadius: body.isEmpty
-                  ? BorderRadius.circular(heldSectionRadius)
-                  : const BorderRadius.vertical(
-                      top: Radius.circular(heldSectionRadius),
-                    ),
-            ),
-            child: band,
-          ),
+          if (onBand case final open?) heldOpening(open, band) else band,
           if (body.isNotEmpty)
             Padding(
               padding: const EdgeInsets.all(HeldHeader.gap),
@@ -272,6 +283,10 @@ class HeldSection extends StatelessWidget {
         ],
       ),
     );
+    return switch (onPressed) {
+      final open? => heldOpening(open, section),
+      null => section,
+    };
   }
 }
 
@@ -351,6 +366,7 @@ class HeldTaskPlate extends StatelessWidget {
     this.epic,
     this.step,
     this.beside,
+    this.opensWhole = false,
   });
 
   final HeldKeyed keyed;
@@ -366,6 +382,10 @@ class HeldTaskPlate extends StatelessWidget {
   /// What stands before its state's pill: how much waits for the owner's
   /// decision, when it closed (task 532).
   final Widget? beside;
+
+  /// Whether a press anywhere on the plate opens the task, as on its row in
+  /// the panel, and not on its number and title alone (task 532).
+  final bool opensWhole;
 
   /// How many sections the plate stands in: 1 in its epic, 0 of none.
   int get depth => epic == null ? 0 : 1;
@@ -460,7 +480,7 @@ class HeldTaskPlate extends StatelessWidget {
         ],
       ),
     );
-    return Container(
+    final whole = Container(
       key: ValueKey('held-$n-plate'),
       padding: HeldHeader.platePadding(view),
       decoration: BoxDecoration(
@@ -525,6 +545,7 @@ class HeldTaskPlate extends StatelessWidget {
         ],
       ),
     );
+    return opensWhole ? heldOpening(task.open, whole) : whole;
   }
 }
 

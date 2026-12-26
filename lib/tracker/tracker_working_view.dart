@@ -12,6 +12,7 @@ import '../console/session_words.dart' show HeldKind, HeldStages, HeldTask;
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/block_colour.dart' show blockPaint;
+import '../panel/blocks/agent_marks.dart' show AgentSign;
 import '../panel/blocks/agents_block.dart' show markCalling;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart' show BlockFoldMark;
@@ -329,13 +330,16 @@ class _TrackerWorkingViewState extends State<TrackerWorkingView> {
     if (widget.page.view == HeldView.line) {
       final plate = HeldLinePlate(keyed, on: epic);
       if (beside == null) return plate;
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(child: plate),
-          const SizedBox(width: 4),
-          beside,
-        ],
+      return heldOpening(
+        keyed.task.open,
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: plate),
+            const SizedBox(width: 4),
+            beside,
+          ],
+        ),
       );
     }
     return HeldTaskPlate(
@@ -344,6 +348,7 @@ class _TrackerWorkingViewState extends State<TrackerWorkingView> {
       epic: epic,
       step: brief ? null : widget.steps[item.number],
       beside: beside,
+      opensWhole: true,
     );
   }
 
@@ -381,6 +386,7 @@ class _TrackerWorkingViewState extends State<TrackerWorkingView> {
       beside: at == null
           ? null
           : _closedAt(theme, done, at, trackerQuiet(theme, colour)),
+      opensWhole: true,
     );
   }
 
@@ -418,17 +424,18 @@ class _TrackerWorkingViewState extends State<TrackerWorkingView> {
             builder: (context, constraints) => Row(
               children: [
                 Flexible(
-                  child: heldOpening(
-                    task.open,
-                    heldNumbered(
-                      task,
-                      style: trackerPlateType(theme, HeldHeader.bandTitleSize),
-                      words: colours.words,
-                      text: colours.words,
-                      wraps: false,
-                      tipped: true,
-                      epic: task.kind == HeldKind.epic,
-                    ),
+                  child: heldNumbered(
+                    task,
+                    style: trackerPlateType(theme, HeldHeader.bandTitleSize),
+                    words: colours.words,
+                    text: colours.words,
+                    wraps: false,
+                    tipped: true,
+                    sign: switch (task.kind) {
+                      HeldKind.epic => AgentSign.peak,
+                      HeldKind.release => AgentSign.tag,
+                      HeldKind.task => null,
+                    },
                   ),
                 ),
                 if (stageNow && stages != null) ...[
@@ -593,6 +600,10 @@ class _TrackerWorkingViewState extends State<TrackerWorkingView> {
       sectionKey: ValueKey('held-$n-section'),
       bandKey: ValueKey('held-$n-band'),
       paint: paint,
+      // An epic by its heading, over its tasks; a release, a plate with its
+      // stages alone, by all of it.
+      onBand: item.isRelease ? null : keyed.task.open,
+      onPressed: item.isRelease ? keyed.task.open : null,
       band: _band(
         theme,
         keyed,
@@ -684,7 +695,7 @@ class _TrackerWorkingViewState extends State<TrackerWorkingView> {
           padding: const EdgeInsets.only(top: 6, bottom: 4),
           child: _fold(
             theme,
-            words.trackerClosedFold(done.length),
+            words.projectPageDone(done.length),
             theme.colorScheme.onSurfaceVariant,
             key: const ValueKey('tracker-working-fold-done'),
             folded: folded,
@@ -758,6 +769,7 @@ class _TrackerWorkingViewState extends State<TrackerWorkingView> {
       sectionKey: ValueKey('held-$n-section'),
       bandKey: ValueKey('held-$n-band'),
       paint: paint,
+      onPressed: keyed.task.open,
       band: _band(
         theme,
         keyed,

@@ -12190,6 +12190,30 @@ void main() {
       );
     });
 
+    // Codex review of task 522, round 2, finding 1: a place put into the
+    // header while the owner read the script was allowed unseen.
+    for (final (place, shown) in [
+      (null, findsNothing),
+      ('terminal', findsOneWidget),
+    ]) {
+      testWidgets('Allow of a command run by hand says where it goes, and '
+          'allows that alone: ${place ?? 'background'}', (tester) async {
+        await pumpRoutine(
+          tester,
+          commandChanged: true,
+          script: 'echo checking mail\n',
+          more: {'rule': 'manual', 'next': null, 'place': ?place},
+        );
+        await tester.tap(_key('tracker-periodic-allow'));
+        await tester.pumpAndSettle();
+        expect(_key('periodic-allow-place-text'), shown);
+        expect(_key('periodic-allow-place-was'), findsNothing);
+        await tester.tap(_key('periodic-allow-script'));
+        await tester.pumpAndSettle();
+        expect(changes().last['settings'], containsPair('place', place));
+      });
+    }
+
     // The review of task 363: the command and the script were fields of
     // their own, which the dialog's selection passed over: «Copy» gave the
     // labels alone.
@@ -12567,19 +12591,22 @@ void main() {
       }
     });
 
-    test('Allow says nothing of the place: the header keeps it (task 522)', () {
-      final routine = TrackerRoutine.tryFromJson(const {
-        'status': 'open',
-        'runner': 'command',
-        'rule': 'manual',
-        'command': 'x',
-        'place': 'terminal',
-      })!;
-      expect(routine.inTerminal, isTrue);
-      expect(
-        RoutineSettingsDraft.of(routine).toJson().containsKey('place'),
-        isFalse,
-      );
+    test('Allow says the place of a command run by hand, and of no other '
+        '(task 522)', () {
+      Map<String, Object?> said(Map<String, Object?> more) =>
+          RoutineSettingsDraft.of(
+            TrackerRoutine.tryFromJson({
+              'status': 'open',
+              'runner': 'command',
+              'rule': 'manual',
+              'command': 'x',
+              ...more,
+            })!,
+          ).toJson();
+      expect(said({'place': 'terminal'}), containsPair('place', 'terminal'));
+      expect(said({}), containsPair('place', null));
+      expect(said({'rule': 'every 2h'}).containsKey('place'), isFalse);
+      expect(said({'runner': 'agent'}).containsKey('place'), isFalse);
     });
 
     test('a new routine\'s form offers the rules of its block alone (task '
@@ -12991,6 +13018,11 @@ void main() {
           tester.widget<Text>(_key('periodic-allow-command-text')).data,
           'tool/mail2.sh',
         );
+        expect(
+          _key('periodic-allow-place-text'),
+          findsNothing,
+          reason: 'in the background, as before',
+        );
         // The script whole, its new line marked.
         expect(
           tester
@@ -13028,6 +13060,61 @@ void main() {
           'script_print': 'p2',
         });
       });
+
+      // Codex review of task 522, round 1, finding 1: the window sent such
+      // an edit with no Allow, and the helper refused it every time.
+      for (final (what, set, was, now) in [
+        (
+          'of the place alone',
+          'set place: null → "terminal"\n',
+          RoutinePlace.background,
+          RoutinePlace.terminal,
+        ),
+        (
+          'of a rule that takes the terminal away',
+          'set rule: "manual" → "daily 09:00"\nset place: "bottom" → null\n',
+          RoutinePlace.bottom,
+          RoutinePlace.background,
+        ),
+      ]) {
+        testWidgets('Accept of an edit $what is the Allow too, and shows '
+            'where the command went and will go', (tester) async {
+          final words = lookupAppLocalizations(const Locale('en'));
+          await pumpEdit(
+            tester,
+            note: 'edit 1 by sq-@mail: it asks for input\nbase: b1\n$set',
+            facts: {'script_print': 'p5'},
+          );
+          final sent = changes().length;
+          await tester.tap(_key('tracker-edit-accept-1'));
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<Text>(_key('periodic-allow-command-text')).data,
+            'tool/mail.sh',
+          );
+          expect(
+            tester.widget<Text>(_key('periodic-allow-place-was')).data,
+            words.trackerRoutinePlace(was.name),
+          );
+          expect(
+            tester.widget<Text>(_key('periodic-allow-place-text')).data,
+            words.trackerRoutinePlace(now.name),
+          );
+          expect(find.text(words.trackerRoutinePlaceHint(now.name)), findsOne);
+          expect(changes(), hasLength(sent), reason: 'nothing before Allow');
+
+          await tester.tap(_key('periodic-allow-script'));
+          await tester.pumpAndSettle();
+          expect(changes().last, {
+            'kind': 'decide_edit',
+            'routine': 'mail',
+            'edit': 1,
+            'decision': 'accept',
+            'base': 'b1',
+            'script_print': 'p5',
+          });
+        });
+      }
 
       // Codex review of task 334, round 1, finding 1: an agent's task
       // kept a run.sh, and an edit to a command that runs it showed the

@@ -203,6 +203,7 @@
   "projectPageNewSession": "Новая сессия",
   "projectPageAnalytics": "Аналитика",
   "projectPageNothingWorking": "Сейчас ничего не в работе",
+  "projectPageDone": "Выполненные за 24 часа · {count}",
   "compactSectionUnhide": "Вернуть раздел",
   "compactSectionNone": "Без ярлыка",
   "compactSectionNew": "Новый ярлык…",

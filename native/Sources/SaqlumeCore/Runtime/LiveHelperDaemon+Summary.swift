@@ -151,9 +151,12 @@ extension LiveHelperDaemon {
     /// of the turn this message starts: the notice of it waits for the stop
     /// guard (`SummaryStopGuard`) until `setSummary` takes it away. A session
     /// that never said one may have no tool to say it with, and owes nothing.
-    func noteOwnersMessage(_ prompt: String, whole: String? = nil, vendor: AgentVendor, sessionID: String) async {
+    /// [answering]: it is the owner's answer to the session's picker.
+    func noteOwnersMessage(
+        _ prompt: String, whole: String? = nil, answering: Bool = false, vendor: AgentVendor, sessionID: String
+    ) async {
         let summary = sessionSummaries.setAsk(
-            vendor: vendor, sessionID: sessionID, ask: prompt, at: dependencies.clock()
+            vendor: vendor, sessionID: sessionID, ask: prompt, at: dependencies.clock(), answering: answering
         )
         if vendor != .agy, summary.overallAt != nil || summary.nowAt != nil {
             try? summaryDueBox?.put("due", vendor: vendor, sessionID: sessionID)

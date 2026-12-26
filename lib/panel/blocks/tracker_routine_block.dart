@@ -737,7 +737,9 @@ RoutineRowState _stateOf(
 
 /// How many of [tasks] in the tracker of [project], a console's folder, stand
 /// till the owner presses something: the number on the button of the Routines
-/// tab (task 522).
+/// tab (task 522). One paused or going counts too when its command waits for
+/// their Allow or a session's edit for their answer, though its row says the
+/// pause or the run.
 int routinesWaitingForOwner(
   TrackerBook tracker,
   Iterable<RoutineTaskSummary> tasks,
@@ -750,11 +752,9 @@ int routinesWaitingForOwner(
       .where(
         (task) =>
             task.project == main &&
-            switch (_stateOf(tracker, task, now)) {
-              RoutineRowState.waitingForYou ||
-              RoutineRowState.commandChanged => true,
-              _ => false,
-            },
+            (task.commandChanged ||
+                task.editsOpen > 0 ||
+                _stateOf(tracker, task, now) == RoutineRowState.waitingForYou),
       )
       .length;
 }

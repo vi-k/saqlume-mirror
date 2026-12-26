@@ -644,8 +644,14 @@ final class SessionSummaryBook: @unchecked Sendable {
     /// The latest is `ask`, the ones before it `askBefore`, apart by
     /// `SessionSummary.askSeparator`;
     /// past `SessionSummary.longestAsk` their oldest words go.
+    ///
+    /// [answering]: the owner's answer to a question of the session's own,
+    /// not a message that takes it up again. One that is ending goes on
+    /// ending, and says anew that it may be ended (task 530).
     @discardableResult
-    func setAsk(vendor: AgentVendor, sessionID: String, ask: String, at moment: Date) -> SessionSummary {
+    func setAsk(
+        vendor: AgentVendor, sessionID: String, ask: String, at moment: Date, answering: Bool = false
+    ) -> SessionSummary {
         let (summary, snapshot) = lock.withLock { () -> (SessionSummary, File) in
             let key = Self.key(vendor, sessionID)
             let before = entries[key]
@@ -662,6 +668,7 @@ final class SessionSummaryBook: @unchecked Sendable {
                 )
             }
             asked.insert(key)
+            takenBack[key] = nil
             // His message clears the answers to the ones before it: he has
             // read them, and the next stand on their own. And the ways the
             // session offered to go on: they answered the turn he ended. And
@@ -669,7 +676,8 @@ final class SessionSummaryBook: @unchecked Sendable {
             let summary = SessionSummary(
                 overall: before?.overall, now: before?.now, ask: ask, askBefore: earlier, askBeforeAt: earlierAt,
                 at: moment,
-                overallAt: before?.overallAt, nowAt: before?.nowAt, askAt: moment
+                overallAt: before?.overallAt, nowAt: before?.nowAt, askAt: moment,
+                ending: answering ? before?.ending?.with(seen: false) : nil
             )
             entries[key] = summary
             return (summary, fileLocked())

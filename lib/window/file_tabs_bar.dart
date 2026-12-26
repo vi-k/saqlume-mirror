@@ -325,9 +325,45 @@ class FileTabsBar extends StatelessWidget {
         : item != null
         ? _itemColours(context, item)
         : null;
-    final first = _Tab(
+    // The looks of the file shown, as the switch at the bar's right names
+    // them.
+    final looks = [
+      if (shown != null &&
+          !consoleLinkIsImage(shown) &&
+          !isTrackerTab(shown) &&
+          (!_oneLook(shown) || changes != null)) ...[
+        if (!_oneLook(shown))
+          (
+            key: 'file-look-text',
+            label: consoleLinkIsTabPage(shown)
+                ? words.fileLookPage
+                : consoleLinkIsPlain(shown)
+                ? words.codeLookSymbols
+                : words.markdownLookText,
+            shown: changes != true && !tabs.sources.contains(shown),
+            look: MdLook.text,
+          ),
+        (
+          key: 'file-look-source',
+          label: words.markdownLookSource,
+          shown:
+              changes != true &&
+              (tabs.sources.contains(shown) || _oneLook(shown)),
+          look: MdLook.source,
+        ),
+        if (changes != null)
+          (
+            key: 'file-look-changes',
+            label: words.fileLookChanges,
+            shown: changes == true,
+            look: MdLook.changes,
+          ),
+      ],
+    ];
+    Widget first(double? longest) => _Tab(
       key: ValueKey(page == null ? 'file-tab-console' : 'file-tab-page'),
       label: page ?? words.fileTabConsole,
+      longest: longest,
       shown: consoleShown,
       colours: pageColours,
       menu: page == null
@@ -357,26 +393,32 @@ class FileTabsBar extends StatelessWidget {
     );
     // The whole width, the tabs from its left edge: the owner's word of
     // 2026-11-10 «табы прижми влево».
-    final bar = Container(
-      height: FileTabsBar.height,
-      width: double.infinity,
-      alignment: Alignment.centerLeft,
-      color: scheme.surfaceContainer,
-      child: Row(
+    Widget row(double? longest) {
+      // A page's tab cut says its whole name in a tooltip.
+      Widget named(String label, Widget tab) =>
+          longest == null ? tab : Tooltip(message: label, child: tab);
+      return Row(
         children: [
           if (item == null)
-            first
+            named(page ?? words.fileTabConsole, first(longest))
           else
-            Tooltip(message: trackerTabTip(words, tracker, item), child: first),
+            Tooltip(
+              message: trackerTabTip(words, tracker, item),
+              child: first(longest),
+            ),
           for (final page in pages)
-            _Tab(
-              key: page.key,
-              label: page.label,
-              shown: shown == null && page.shown,
-              onPressed: () {
-                act(Act(OwnerAction.tabOpen, what: page.what));
-                page.onShow();
-              },
+            named(
+              page.label,
+              _Tab(
+                key: page.key,
+                label: page.label,
+                longest: longest,
+                shown: shown == null && page.shown,
+                onPressed: () {
+                  act(Act(OwnerAction.tabOpen, what: page.what));
+                  page.onShow();
+                },
+              ),
             ),
           if (conversation)
             _Tab(
@@ -411,43 +453,36 @@ class FileTabsBar extends StatelessWidget {
           // файлов». A text file with changes since its last commit has
           // the look of them too, last (task 27). An html file's are its
           // page, as a browser draws it, and its source (task 394).
-          if (shown != null &&
-              !consoleLinkIsImage(shown) &&
-              !isTrackerTab(shown) &&
-              (!_oneLook(shown) || changes != null)) ...[
+          if (looks.isNotEmpty)
             const SizedBox(
               key: ValueKey('file-tabs-look-apart'),
               width: FileTabsBar.apart,
             ),
-            if (!_oneLook(shown))
-              _Tab(
-                key: const ValueKey('file-look-text'),
-                label: consoleLinkIsTabPage(shown)
-                    ? words.fileLookPage
-                    : consoleLinkIsPlain(shown)
-                    ? words.codeLookSymbols
-                    : words.markdownLookText,
-                shown: changes != true && !tabs.sources.contains(shown),
-                onPressed: look(MdLook.text),
-              ),
+          for (final each in looks)
             _Tab(
-              key: const ValueKey('file-look-source'),
-              label: words.markdownLookSource,
-              shown:
-                  changes != true &&
-                  (tabs.sources.contains(shown) || _oneLook(shown)),
-              onPressed: look(MdLook.source),
+              key: ValueKey(each.key),
+              label: each.label,
+              shown: each.shown,
+              onPressed: look(each.look),
             ),
-            if (changes != null)
-              _Tab(
-                key: const ValueKey('file-look-changes'),
-                label: words.fileLookChanges,
-                shown: changes == true,
-                onPressed: look(MdLook.changes),
-              ),
-          ],
         ],
-      ),
+      );
+    }
+
+    final bar = Container(
+      height: FileTabsBar.height,
+      width: double.infinity,
+      alignment: Alignment.centerLeft,
+      color: scheme.surfaceContainer,
+      child: pages.isEmpty
+          ? row(null)
+          : LayoutBuilder(
+              builder: (context, box) => row(
+                _pagesCap(context, box.maxWidth, [
+                  for (final each in looks) each.label,
+                ]),
+              ),
+            ),
     );
     // The colours of the tab shown, the line's under the bar.
     final DrawerLineColours? shownColours = switch (shown) {
@@ -468,6 +503,50 @@ class FileTabsBar extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  /// The widest the names of the page's own tabs stand in a bar [width]
+  /// wide, in points; null where they stand whole. They are never fewer, so
+  /// in a narrow centre they are cut to leave the tab of a file its least
+  /// room, and the [looks] of the one shown the whole of theirs.
+  double? _pagesCap(BuildContext context, double width, List<String> looks) {
+    final measure = _measurer(context);
+    TabWidth own(String label) => (cut: measure(label), kept: _Tab.padding * 2);
+    var room = width;
+    if (looks.isNotEmpty) {
+      room -= FileTabsBar.apart;
+      for (final label in looks) {
+        room -= measure(label) + _Tab.padding * 2;
+      }
+    }
+    // The button of the page's tab, with the room round it.
+    if (pageAction != null && tabs.shown == null) {
+      room -= BlockAction.size.width + 16;
+    }
+    final files = [
+      for (final path in tabs.files)
+        if (!isTrackerTab(path)) path,
+    ];
+    if (files.isNotEmpty) {
+      // Two files and more go into one tab, whose count is never cut.
+      final count =
+          _Tab.padding * 2 +
+          measure(
+            '${AppLocalizations.of(context)!.fileTabsFiles(files.length)}'
+            ': ',
+          );
+      room -=
+          FileTabsBar.apart +
+          (files.length == 1 ? TabsFit.least : math.max(TabsFit.least, count));
+    }
+    // The tracker's items, which scroll.
+    if (tabs.files.length > files.length) {
+      room -= FileTabsBar.apart + TabsFit.least;
+    }
+    return TabsFit.capOf(room, [
+      own(page ?? AppLocalizations.of(context)!.fileTabConsole),
+      for (final each in pages) own(each.label),
+    ]);
   }
 
   /// The colours of the tracker's item [path]'s tab: its block's

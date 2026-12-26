@@ -283,7 +283,7 @@
   "lib/tracker/tracker_rows.dart": [
     "MenuItemButton.onPressed: () => unawaited( _change( TrackerSetMode( number: epic.number, mode: e…",
     "MenuItemButton.onPressed: () => unawaited(_change(TrackerLetGo(epic: epic.number)))",
-    "MenuItemButton.onPressed: () => _book.endSession(list.project, epic.number, words: words)",
+    "MenuItemButton.onPressed: () => _book.endSession(list.project, epic.number)",
     "RowAction.sign.onPressed: () => menu.isOpen ? menu.close() : menu.open()",
     "RowAction.sign.onPressed: onPressed",
     "RowAction.sign.onPressed: isOpen && going + waiting + deferred > 0 ? null : () => unawaited( isO…",
@@ -337,6 +337,10 @@
   "lib/tracker/tracker_workflow_view.dart": [
     "TextButton.onPressed: () => Navigator.of(dialog).pop()"
   ],
+  "lib/tracker/tracker_working_view.dart": [
+    "HeldSection.onPressed: item.isRelease ? keyed.task.open : null",
+    "HeldSection.onPressed: keyed.task.open"
+  ],
   "lib/window/centre.dart": [
     "TextButton.onPressed: onPressed"
   ],
@@ -352,9 +356,7 @@
     "Checkbox.onChanged: (_) => flip()"
   ],
   "lib/window/file_tabs_bar.dart": [
-    "_Tab.onPressed: look(MdLook.text)",
-    "_Tab.onPressed: look(MdLook.source)",
-    "_Tab.onPressed: look(MdLook.changes)",
+    "_Tab.onPressed: look(each.look)",
     "_Tab.onPressed: _open",
     "DrawerMenuArea.onPressed: onPressed",
     "InkWell.onTap: onPressed"

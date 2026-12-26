@@ -100,6 +100,16 @@ void main() {
     expect(edit.text, isNull);
   });
 
+  // The helper refuses an edit of the place without the Allow (task 522).
+  test('An edit of where the command goes alone touches the command', () {
+    for (final change in ['null → "terminal"', '"bottom" → null']) {
+      final edit = trackerRoutineEditOf(
+        'edit 1 by s: it asks for input\nbase: ab\nset place: $change\n',
+      )!;
+      expect(edit.touchesCommand, isTrue, reason: change);
+    }
+  });
+
   // A key the window does not know leaves the whole edit with no card: the
   // owner is asked and has nothing to press (review of the pause of task
   // 152).

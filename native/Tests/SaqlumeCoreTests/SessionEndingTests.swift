@@ -185,6 +185,31 @@ final class SessionEndingTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// A session wrapping up asks what to clean up with a picker, and the
+    /// answer came as the owner's message: every end was called off (the
+    /// trial of 2026-12-26, the sessions of tasks 535 and 536).
+    func testAnAnswerToItsQuestionKeepsTheEndAndTakesTheWordBack() async throws {
+        let (project, fixture, running) = try await Stand.heldByLiveJob()
+        defer { Stand.removeProject(project); fixture.remove() }
+        try await Stand.owner(project, running, Self.close(1))
+        try await Self.event("PostToolUse", running, fixture, prompt: "Уборка → всё")
+        var summary = try await Self.summary(running)
+        XCTAssertNotNil(summary?.ending)
+        XCTAssertEqual(summary?.ask, "Уборка → всё")
+        _ = try await running.daemon.handle(.readyToEnd, context: Stand.sessionCaller)
+        try await Self.event("Stop", running, fixture, answer: "Убрал.")
+        summary = try await Self.summary(running)
+        XCTAssertNotNil(summary?.readyToEndAt)
+
+        try await Self.event("UserPromptSubmit", running, fixture)
+        try await Self.event("PostToolUse", running, fixture, prompt: "Отправка → нет")
+        try await Self.event("Stop", running, fixture)
+        summary = try await Self.summary(running)
+        XCTAssertNotNil(summary?.ending)
+        XCTAssertNil(summary?.readyToEndAt, "said before the answer, it is not about it")
+        await running.runtime.shutdown()
+    }
+
     func testTheGuardAsksForTheWordAgainAfterATurnThatSaidSomething() async throws {
         let (project, fixture, running) = try await Stand.heldByLiveJob()
         defer { Stand.removeProject(project); fixture.remove() }

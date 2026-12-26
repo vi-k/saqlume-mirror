@@ -67,16 +67,17 @@ Widget trackerStageWords(
   if (hover == null) return child;
   return MouseRegion(
     onEnter: (_) => hover._enterWords(cut: cut),
-    child: child,
+    child: KeyedSubtree(key: hover._words, child: child),
   );
 }
 
 /// One owner of the pointer over a strip of stages, [child]: the card of
 /// the stage under the pointer over its plate, the first after the wait of
 /// the panel's cards, a neighbour's at once as the pointer goes on to it,
-/// so that the dense cells do not blink. A strip with no plates of its own
-/// ([trackerStagePlate]), the stage now alone, is the card of the stage
-/// the item stands at.
+/// so that the dense cells do not blink. Beside its plates
+/// ([trackerStagePlate]) and the words after its cells
+/// ([trackerStageWords]) the strip has no card: it is as wide as the plate
+/// it stands on (task 542).
 ///
 /// What the card says is [task]'s, read already in the task's tab; or, in
 /// the Conversation, read by [read] as the card opens — a pointer crossing
@@ -125,12 +126,24 @@ final class _TrackerStageHoverState extends State<TrackerStageHover> {
   final _tipped = ValueNotifier<bool>(false);
   late final _refresh = Listenable.merge([_under, _said, _tipped]);
   final _keys = <String, GlobalKey>{};
+  final _words = GlobalKey();
   TrackerTask? _read;
   Object? _readFresh;
   bool _reading = false;
   int _reads = 0;
 
   GlobalKey _keyOf(String id) => _keys.putIfAbsent(id, GlobalKey.new);
+
+  /// Whether [position] is over a stage's plate or the words that name the
+  /// stage now.
+  bool _over(Offset position) => [..._keys.values, _words].any(
+    (key) => switch (key.currentContext?.findRenderObject()) {
+      final RenderBox box when box.hasSize => (Offset.zero & box.size).contains(
+        box.globalToLocal(position),
+      ),
+      _ => false,
+    },
+  );
 
   void _enter(String id) {
     _under.value = id;
@@ -201,6 +214,7 @@ final class _TrackerStageHoverState extends State<TrackerStageHover> {
         final id? => _keys[id],
         null => null,
       },
+      over: _over,
       refresh: _refresh,
       onShow: _opening,
       fitsWords: true,
@@ -212,6 +226,7 @@ final class _TrackerStageHoverState extends State<TrackerStageHover> {
 
   Widget? _card(BuildContext context) {
     if (_tipped.value) return null;
+    // None under the pointer: it is over the words, which name the stage now.
     final id = _under.value ?? trackerStageNow(widget.cycle, widget.item)?.id;
     if (id == null) return null;
     final task = widget.task ?? (_readFresh == widget.fresh ? _read : null);

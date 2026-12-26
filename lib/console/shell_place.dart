@@ -182,9 +182,10 @@ _saqlume_prompt() {
   PS1=$_saqlume_a$PS1$_saqlume_b
   printf '\e]7702;%s;%s\a' $_saqlume_token "$(printf %s "$PWD" | /usr/bin/base64)"
 }
-# The line itself, not what the screen shows after the prompt.
+# The line itself, not what the screen shows after the prompt; on a
+# continuation line, after the lines of the command given before it.
 _saqlume_report_line() {
-  print -rn -- $'\e]7701;'$_saqlume_token\;${(V)BUFFER}$'\a'
+  print -rn -- $'\e]7701;'$_saqlume_token\;${(V)PREBUFFER}${(V)BUFFER}$'\a'
 }
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget line-pre-redraw _saqlume_report_line

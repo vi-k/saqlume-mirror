@@ -278,7 +278,8 @@ extension TrackerDesk {
         // A manual one waits for no absence: the condition and the way of a
         // return go, said or not (task 522).
         let manual = rule?.isManual == true
-        return [
+        // Added one by one: Swift 6.1 gives up on the sum as one expression.
+        var fields: [(String, String?)] = [
             ("rule", rule?.text ?? settings.rule), ("zone", rule?.zone),
             ("runner", settings.runner.rawValue),
             ("command", settings.runner == .agent ? nil : settings.command),
@@ -286,11 +287,13 @@ extension TrackerDesk {
             ("login", settings.runner == .command ? nil : settings.login),
             ("model", settings.runner == .command ? nil : settings.model),
             ("limit", RoutineFormat.limitText(settings.limit)),
-        ] + (settings.setsWhen || manual ? [("when", manual ? nil : settings.when)] : [])
-            + (settings.setsOnReturn || manual ? [("on_return", manual ? nil : settings.onReturn)] : [])
-            // A schedule and a session run in no terminal (task 522).
-            + (settings.setsPlace || !settings.takesPlace
-                ? [("place", settings.takesPlace ? settings.place : nil)] : [])
+        ]
+        if settings.setsWhen || manual { fields.append(("when", manual ? nil : settings.when)) }
+        if settings.setsOnReturn || manual { fields.append(("on_return", manual ? nil : settings.onReturn)) }
+        // A schedule and a session run in no terminal (task 522).
+        let takesPlace = settings.takesPlace
+        if settings.setsPlace || !takesPlace { fields.append(("place", takesPlace ? settings.place : nil)) }
+        return fields
     }
 
     /// Writes [settings] into the header [doc] of a periodic task in

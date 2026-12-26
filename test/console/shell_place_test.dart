@@ -539,6 +539,30 @@ void main() {
       return '${result.stdout}';
     }
 
+    /// Codex review of task 522, round 1, finding 2: `for i in 1`, Return,
+    /// a character typed and taken back was reported as no line at all.
+    test(
+      'zsh: a continuation line is reported with the lines before it',
+      () async {
+        Future<String> reported(String before, String line) => shellSays(
+          ShellKind.zsh,
+          '/bin/zsh',
+          "PREBUFFER=\$'$before'; BUFFER='$line'; _saqlume_report_line",
+        );
+
+        expect(
+          await reported(r'for i in 1\n', ''),
+          endsWith(';for i in 1\\n\x07'),
+        );
+        expect(
+          await reported(r'for i in 1\n', 'do'),
+          endsWith(';for i in 1\\ndo\x07'),
+        );
+        expect(await reported('', 'ls'), endsWith(';ls\x07'));
+      },
+      tags: 'macos',
+    );
+
     /// `codex resume x` in [kind]'s shell: what codex was given, by name.
     Future<Map<String, String>> codexIn(
       ShellKind kind,

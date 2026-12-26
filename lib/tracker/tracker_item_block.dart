@@ -27,7 +27,11 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
   if (book == null) return null;
   if (trackerNewTabOf(path) case final made?) {
     // A new routine stands where it will (task 323).
-    if (made.routine case final kind?) return routineBlockOf(kind);
+    if (made.routine case final kind?) {
+      // A draft of a build whose form chose any rule is of its rule's kind.
+      final draft = book.newDraft(path)?.routine;
+      return routineBlockOf(draft == null ? kind : RoutineKind.of(draft.rule));
+    }
     if (made.epic case final epic?) {
       final block = trackerItemBlock(
         book,

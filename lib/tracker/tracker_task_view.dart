@@ -2087,8 +2087,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// The owner's [decision] on edit [edit] of periodic task [task], from
   /// its card in the feed (task 334). Accepting one of the runner, the
-  /// command or the script is the owner's Allow: the dialog shows the
-  /// command and the script as they will be, and the print the helper sent
+  /// command, its place or the script is the owner's Allow: the dialog shows
+  /// them as they will be, and the print the helper sent
   /// goes back with it; left, nothing goes. A refusal is said as [_change]
   /// says it.
   Future<void> _decideEdit(
@@ -2136,9 +2136,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// Asks the owner to allow what [edit] of periodic task [task] runs once
   /// accepted: the command, the one of now above it when the edit changes
-  /// it, and the script, `run.sh` or the edit's own, marked against
-  /// `run.sh` when the edit proposes one. A runner that runs no command
-  /// asks nothing.
+  /// it, where it goes, and the script, `run.sh` or the edit's own, marked
+  /// against `run.sh` when the edit proposes one. A runner that runs no
+  /// command asks nothing.
   Future<bool> _allowEdit(
     TrackerTask task,
     TrackerRoutineEdit edit,
@@ -2151,6 +2151,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     };
     if (runner == RoutineRunner.agent) return true;
     final command = edit.settings['command'];
+    final place = edit.settings['place'];
     // What lies in the folder and runs once it is accepted, as the helper
     // reads it: the print Allow sends is of this text. A run.sh an agent's
     // task kept shows too (codex review of task 334, round 1, finding 1).
@@ -2160,6 +2161,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       context,
       command: (command == null ? routine?.command : command.now) ?? '',
       commandWas: command == null ? null : command.was ?? '',
+      place: place == null
+          ? routine?.place ?? RoutinePlace.background
+          : RoutinePlace.fromWire(place.now),
+      placeWas: place == null ? null : RoutinePlace.fromWire(place.was),
       script: proposed,
       scriptWas: proposed == shown ? null : shown,
     );
@@ -4484,6 +4489,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final allowed = await trackerAskAllowScript(
       context,
       command: settings.command ?? '',
+      place: settings.place ?? RoutinePlace.background,
       script: script,
     );
     return allowed ? (print: task.scriptPrint) : null;

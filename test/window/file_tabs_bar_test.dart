@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/action_log.dart' show ActOf;
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_palette.dart';
@@ -56,6 +57,7 @@ void main() {
     TrackerBook? tracker,
     Set<String> fleeting = const {},
     String? page,
+    List<FileTabsPage> pages = const [],
     String? item,
     bool pageCloses = false,
     Map<DrawerKind, DrawerColour>? chosen,
@@ -92,6 +94,7 @@ void main() {
               child: FileTabsBar(
                 tabs: tabs,
                 page: page,
+                pages: pages,
                 item: item,
                 tracker: tracker,
                 fleeting: fleeting,
@@ -369,6 +372,54 @@ void main() {
 
   // «Мимолётная вкладка остаётся курсивом и в списке» (the design of task
   // 74).
+  // The review of task 532, finding 1: the page's three tabs and the look's
+  // three left a file of a project's page no room at all.
+  for (final count in [1, 3]) {
+    testWidgets("a project's own tabs give way in the narrowest centre: the "
+        'file shown keeps its tab, its looks stand whole ($count)', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        FileTabs(files: files.take(count).toList(), shown: files.first),
+        width: WindowLayout.centreMinimum,
+        // The test's letters are squares; about as wide as the panel's.
+        textScale: 0.6,
+        page: 'Project',
+        pages: [
+          for (final label in ['In progress · 3 waiting', 'Analytics'])
+            (
+              key: ValueKey('page-$label'),
+              label: label,
+              shown: false,
+              what: ActOf.page,
+              onShow: () {},
+            ),
+        ],
+        changes: false,
+      );
+
+      expect(tester.takeException(), isNull);
+      final file = tester.getRect(
+        find.byKey(
+          count == 1
+              ? ValueKey(files.first)
+              : const ValueKey('file-tabs-files'),
+        ),
+      );
+      final look = tester.getRect(find.byKey(const ValueKey('file-look-text')));
+      final last = tester.getRect(
+        find.byKey(const ValueKey('file-look-changes')),
+      );
+      final own = tester.getRect(find.byKey(const ValueKey('page-Analytics')));
+      expect(file.width, greaterThanOrEqualTo(56));
+      expect(file.left, greaterThanOrEqualTo(own.right));
+      expect(file.right, lessThanOrEqualTo(look.left));
+      expect(last.right, lessThanOrEqualTo(WindowLayout.centreMinimum));
+      expect(find.byTooltip('In progress · 3 waiting'), findsOneWidget);
+    });
+  }
+
   testWidgets("a fleeting tab stays slanted in its group's list", (
     tester,
   ) async {

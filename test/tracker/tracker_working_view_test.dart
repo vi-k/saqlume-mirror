@@ -14,6 +14,7 @@ import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/block_colour.dart';
+import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart' show TrackerEpicGroup;
@@ -33,6 +34,12 @@ const _epicCycle = [
   {'id': 'plan', 'name': 'Plan', 'gate': true},
   {'id': 'work', 'name': 'Work', 'gate': false},
 ];
+
+const _releaseCycle = [
+  {'id': 'compose', 'name': 'Compose', 'gate': true},
+];
+
+const _atGate = {'at_gate': 'compose'};
 
 /// The tab «In Progress» of a project's page (task 532).
 void main() {
@@ -135,7 +142,11 @@ void main() {
       'workflow': {
         'origin': 'standard',
         'problems': <Object?>[],
-        'cycles': {'task': _cycle, 'epic': _epicCycle},
+        'cycles': {
+          'task': _cycle,
+          'epic': _epicCycle,
+          'release': _releaseCycle,
+        },
       },
     });
     final controller = AppController(
@@ -296,13 +307,13 @@ void main() {
     expect(acts.last, containsPair('item', 10));
     expect(acts.last, containsPair('what', 'pending'));
 
-    await tester.tap(find.text(words.trackerClosedFold(1)));
+    await tester.tap(find.text(words.projectPageDone(1)));
     await tester.pumpAndSettle();
     expect(drawn(tester), [10]);
     expect(page.doneFolded, isTrue);
 
     await tester.tap(find.text(words.trackerPendingFold(1)));
-    await tester.tap(find.text(words.trackerClosedFold(1)));
+    await tester.tap(find.text(words.projectPageDone(1)));
     await tester.pumpAndSettle();
     expect(drawn(tester), [10, 11, 30]);
     expect(page, const ProjectPageLayout(tab: ProjectPageTab.working));
@@ -319,6 +330,97 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(opened, [11, 10, 30]);
+  });
+
+  // The review of task 532, finding 4: only the number and the title did.
+  testWidgets('a press anywhere on a plate or a heading opens its item once', (
+    tester,
+  ) async {
+    final items = [
+      item(3, isRelease: true, stage: 'compose', more: _atGate),
+      item(
+        7,
+        more: {
+          'offers': [
+            {'number': 1, 'state': 'ask'},
+          ],
+        },
+      ),
+      item(10, isEpic: true),
+      item(11, epic: 10),
+    ];
+    final archive = [row(30), row(40, kind: 'epic')];
+    Finder key(String key) => find.byKey(ValueKey(key));
+    Future<void> press(Offset at) async {
+      await tester.tapAt(at);
+      await tester.pumpAndSettle();
+    }
+
+    for (final view in [HeldView.full, HeldView.compact]) {
+      page = page.copyWith(view: view);
+      await show(
+        tester,
+        items: items,
+        archive: archive,
+        steps: const {7: 'Runs the tests'},
+      );
+      opened.clear();
+      for (final n in [7, 11, 30]) {
+        final plate = tester.getRect(key('held-$n-plate'));
+        await press(plate.topLeft + const Offset(3, 3));
+        await press(plate.bottomRight - const Offset(3, 3));
+        await press(tester.getCenter(key('held-$n')));
+      }
+      await press(tester.getCenter(key('tracker-working-decide-7')));
+      expect(opened, [7, 7, 7, 11, 11, 11, 30, 30, 30, 7], reason: view.name);
+
+      opened.clear();
+      for (final n in [3, 10, 40]) {
+        await press(tester.getCenter(key('held-$n-state')));
+        final band = tester.getRect(key('held-$n-band'));
+        await press(band.centerRight - const Offset(2, 0));
+      }
+      expect(opened, [3, 3, 10, 10, 40, 40], reason: view.name);
+      // A section of no tasks opens by all of it, an epic at work by its
+      // heading: between its tasks nothing is pressed.
+      opened.clear();
+      for (final n in [3, 40, 10]) {
+        await press(
+          tester.getRect(key('held-$n-section')).bottomCenter -
+              const Offset(0, 2),
+        );
+      }
+      expect(opened, [3, 40], reason: view.name);
+    }
+
+    page = page.copyWith(view: HeldView.line);
+    await show(tester, items: items, archive: archive);
+    opened.clear();
+    await press(tester.getCenter(key('tracker-working-decide-7')));
+    await press(tester.getCenter(key('held-7-line')));
+    expect(opened, [7, 7]);
+  });
+
+  // Its finding 6: a release had none.
+  testWidgets('a release and an epic wear their signs before the number', (
+    tester,
+  ) async {
+    for (final view in HeldView.values) {
+      page = page.copyWith(view: view);
+      await show(
+        tester,
+        items: [
+          item(3, isRelease: true, stage: 'compose', more: _atGate),
+          item(10, isEpic: true),
+        ],
+      );
+      for (final (n, sign) in [(3, AgentSign.tag), (10, AgentSign.peak)]) {
+        final mark = tester.widget<AgentMark>(
+          find.byKey(ValueKey('held-$n-band-sign')),
+        );
+        expect(mark.sign, sign, reason: '${view.name} $n');
+      }
+    }
   });
 
   testWidgets('what the session does now stands in the full view alone', (

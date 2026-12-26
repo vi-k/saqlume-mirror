@@ -30,10 +30,20 @@ final class TestTerminal: @unchecked Sendable {
     }
 
     init?(_ path: String, _ arguments: [String], environment: [String: String], folder: String) {
-        master = posix_openpt(O_RDWR | O_NOCTTY)
-        guard master >= 0, grantpt(master) == 0, unlockpt(master) == 0, let name = ptsname(master).map({ String(cString: $0) })
-        else { return nil }
-        _ = fcntl(master, F_SETFD, FD_CLOEXEC)
+        // Not `posix_openpt` and `ptsname`: Swift's Glibc module, built
+        // without `_GNU_SOURCE`, does not have them.
+        var size = winsize(ws_row: 24, ws_col: 200, ws_xpixel: 0, ws_ypixel: 0)
+        var ours: Int32 = -1
+        var theirs: Int32 = -1
+        guard openpty(&ours, &theirs, nil, nil, &size) == 0 else { return nil }
+        master = ours
+        for descriptor in [ours, theirs] { _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC) }
+        let terminal = ttyname(theirs).map { String(cString: $0) }
+        Libc.close(theirs)
+        guard let name = terminal else {
+            Libc.close(ours)
+            return nil
+        }
         #if canImport(Darwin)
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
@@ -49,12 +59,21 @@ final class TestTerminal: @unchecked Sendable {
         }
         // The first terminal a session's leader opens is the session's: `sh`
         // opens it, since one opened by the spawn itself is not on macOS.
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+        #if canImport(Darwin)
+        let ownSession = Int16(POSIX_SPAWN_SETSID)
+        #else
+        // glibc's and musl's `POSIX_SPAWN_SETSID`, which the first hides
+        // behind `_GNU_SOURCE`.
+        let ownSession: Int16 = 0x80
+        #endif
+        guard posix_spawnattr_setflags(&attributes, ownSession) == 0 else {
+            Libc.close(master)
+            return nil
+        }
         for descriptor in [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO] {
             posix_spawn_file_actions_addopen(&actions, descriptor, "/dev/null", O_RDWR, 0)
         }
         posix_spawn_file_actions_addchdir_np(&actions, folder)
-        var size = winsize(ws_row: 24, ws_col: 200, ws_xpixel: 0, ws_ypixel: 0)
         var pid: pid_t = 0
         var all = ProcessInfo.processInfo.environment
         all["TERM"] = "xterm-256color"
@@ -70,7 +89,6 @@ final class TestTerminal: @unchecked Sendable {
             return nil
         }
         shell = pid
-        _ = ioctl(master, UInt(TIOCSWINSZ), &size)
         let master = self.master
         Thread.detachNewThread { [weak self] in
             var buffer = [UInt8](repeating: 0, count: 1 << 14)

@@ -59,9 +59,15 @@ void main() {
   Map<int, String> steps(
     List<Map<String, Object?>> items, [
     List<AgentSession>? rows,
+    List<Map<String, Object?>> elsewhere = const [],
   ]) => trackerSteps(
     TrackerList.fromJson({'project': '/p', 'items': items}),
     rows ?? [session()],
+    others: [
+      // As the window gives them, this project's own list among them.
+      TrackerList.fromJson({'project': '/p', 'items': items}),
+      TrackerList.fromJson({'project': '/other', 'items': elsewhere}),
+    ],
   );
   const step = 'Runs the tests';
 
@@ -105,6 +111,18 @@ void main() {
     expect(steps([item(5), item(9, isRelease: true)]), isEmpty);
     expect(steps([item(9, isRelease: true)]), isEmpty);
     expect(steps([item(5, duplicate: true)]), isEmpty);
+  });
+
+  // The review of task 532, finding 3: one line stood under a task of each.
+  test('a session holding a task of another project too has none', () {
+    expect(steps([item(5)], null, [item(7)]), isEmpty);
+    expect(steps([item(10, isEpic: true)], null, [item(7)]), isEmpty);
+    expect(steps([item(5)], null, [item(7, status: 'done')]), {
+      5: step,
+    }, reason: 'a closed one is held no more');
+    expect(steps([item(5)], null, [item(7, session: 'claude other')]), {
+      5: step,
+    }, reason: "another session's");
   });
 
   test('a task the owner has on review has none, a closed one is not held', () {

@@ -202,19 +202,26 @@ Iterable<AgentSession> trackerHolderRows(
 /// session holding one task, under it; one leading an epic in progress or
 /// holding several of its tasks, once under the epic. None where the line
 /// has no one place, its things standing apart; none under a task the owner
-/// has on review, and none of a session not at work ([_works]).
-Map<int, String> trackerSteps(TrackerList list, List<AgentSession> rows) {
+/// has on review, and none of a session not at work ([_works]). A session
+/// may hold things of several projects: one that holds something in one of
+/// [others], the lists of the others, has none either.
+Map<int, String> trackerSteps(
+  TrackerList list,
+  List<AgentSession> rows, {
+  Iterable<TrackerList> others = const [],
+}) {
   final placing = TrackerPlacing.of(list);
   // What each session holds, by its row, with the epic whose section it
   // stands in: its own for an epic, none for a thing standing alone.
   final held = <String, List<({TrackerItem item, TrackerItem? epic})>>{};
   final sessions = <String, AgentSession>{};
+  AgentSession? holderOf(TrackerItem item) => switch (item.session) {
+    final holder? when item.closed == null && !trackerTaskClosed(item) =>
+      _rowOf(holder, rows, process: item.sessionProcess),
+    _ => null,
+  };
   for (final item in list.items) {
-    final holder = item.session;
-    if (holder == null || item.closed != null || trackerTaskClosed(item)) {
-      continue;
-    }
-    final row = _rowOf(holder, rows, process: item.sessionProcess);
+    final row = holderOf(item);
     if (row == null) continue;
     sessions[row.id] = row;
     final epic = item.isEpic ? item : placing.epicOf(item);
@@ -223,8 +230,14 @@ Map<int, String> trackerSteps(TrackerList list, List<AgentSession> rows) {
       epic: epic != null && trackerEpicShelf(epic) == null ? epic : null,
     ));
   }
+  final elsewhere = {
+    for (final other in others)
+      if (other.project != list.project)
+        for (final item in other.items) ?holderOf(item)?.id,
+  };
   final steps = <int, String>{};
   for (final MapEntry(key: id, value: things) in held.entries) {
+    if (elsewhere.contains(id)) continue;
     final session = sessions[id]!;
     final step = session.summary?.now?.trim() ?? '';
     if (step.isEmpty || !_works(session)) continue;

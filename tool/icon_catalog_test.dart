@@ -40,6 +40,7 @@ const materialGlyphs = <(String, IconData)>[
   ('Здоровье', Icons.monitor_heart_outlined),
   ('Source Control', Icons.call_split),
   ('To Do', Icons.checklist),
+  ('Сценарии', Icons.play_circle_outline),
   ('Мир', Icons.public),
   ('Изменения', Icons.difference_outlined),
   ('Другая копия', Icons.warning_amber_rounded),

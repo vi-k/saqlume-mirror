@@ -332,19 +332,14 @@ class TrackerStagePills extends StatelessWidget {
               tip: words.trackerStageMissedTip,
               dashed: true,
             ),
-            TrackerStageState.current => trackerStagePlate(
-              context,
-              stage.id,
-              null,
-              TrackerStageNow(
-                key: ValueKey('$keyPrefix-${stage.id}'),
-                cycle: cycle,
-                item: item,
-                paint: paint,
-                plate: plate,
-                calling: calling,
-                counts: true,
-              ),
+            TrackerStageState.current => TrackerStageNow(
+              key: ValueKey('$keyPrefix-${stage.id}'),
+              cycle: cycle,
+              item: item,
+              paint: paint,
+              plate: plate,
+              calling: calling,
+              counts: true,
             ),
             TrackerStageState.ahead => contour(stage.id, stage.name),
           },
@@ -357,7 +352,8 @@ class TrackerStagePills extends StatelessWidget {
 /// words or, while it waits for the owner ([calling]), in the calling
 /// colour, its name bold, with its [counts] after it in plain type and
 /// quieter ([countsAlpha]): the stage now of the full view, and the one on
-/// an epic's band in the other two. Nothing when it stands at none.
+/// an epic's band in the other two, a plate of its stage in both
+/// ([trackerStagePlate]). Nothing when it stands at none.
 class TrackerStageNow extends StatelessWidget {
   const TrackerStageNow({
     super.key,
@@ -393,32 +389,37 @@ class TrackerStageNow extends StatelessWidget {
     final said = counts
         ? trackerLimitCounts(AppLocalizations.of(context)!, stage, item)
         : null;
-    return Container(
-      padding: _pillPadding,
-      decoration: BoxDecoration(
-        color: inks.fillNow(calling: calling),
-        borderRadius: _radius,
-        border: Border.all(color: _unseen),
-      ),
-      child: Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(
-              text: stage.name,
-              style: style.copyWith(color: ink, fontWeight: FontWeight.w600),
-            ),
-            if (said != null)
-              TextSpan(
-                text: ' · $said',
-                style: style.copyWith(
-                  color: ink.withValues(alpha: countsAlpha),
-                ),
-              ),
-          ],
+    return trackerStagePlate(
+      context,
+      stage.id,
+      null,
+      Container(
+        padding: _pillPadding,
+        decoration: BoxDecoration(
+          color: inks.fillNow(calling: calling),
+          borderRadius: _radius,
+          border: Border.all(color: _unseen),
         ),
-        maxLines: 1,
-        softWrap: false,
-        overflow: TextOverflow.ellipsis,
+        child: Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: stage.name,
+                style: style.copyWith(color: ink, fontWeight: FontWeight.w600),
+              ),
+              if (said != null)
+                TextSpan(
+                  text: ' · $said',
+                  style: style.copyWith(
+                    color: ink.withValues(alpha: countsAlpha),
+                  ),
+                ),
+            ],
+          ),
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
     );
   }

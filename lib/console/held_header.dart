@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_colour.dart' show blockPaint;
+import '../panel/blocks/agent_marks.dart' show AgentSign;
 import '../panel/compact_block.dart' show HoverGround;
 import '../todo/todo_row_parts.dart' show todoMarkWidth;
 import '../tracker/tracker_stage_pills.dart';
@@ -321,7 +322,9 @@ class _EpicSection extends StatelessWidget {
                         words: words,
                         text: words,
                         wraps: false,
-                        epic: section.kind == HeldKind.epic,
+                        sign: section.kind == HeldKind.epic
+                            ? AgentSign.peak
+                            : null,
                       ),
                     ),
                   ),

@@ -60,6 +60,27 @@ final class TabsFit {
   double widthOf(TabWidth tab) =>
       tab.kept + math.min(tab.cut, widest(tab) ?? double.infinity);
 
+  /// The widest the words of the [tabs] stand, in whole points, for them all
+  /// to fit in [room], the longest cut to one width; null where they fit
+  /// whole. For the tabs of a page's own, a project's, which never go into
+  /// a group (task 532).
+  static double? capOf(double room, List<TabWidth> tabs) {
+    var left = room;
+    for (final tab in tabs) {
+      left -= tab.kept;
+    }
+    final cuts = [for (final tab in tabs) tab.cut]..sort();
+    if (cuts.fold(0.0, (sum, cut) => sum + cut) <= left) return null;
+    // The shortest stand whole while each fits its even share of what is
+    // left.
+    for (final (index, cut) in cuts.indexed) {
+      final share = left / (cuts.length - index);
+      if (cut > share) return math.max(0, share.floorToDouble());
+      left -= cut;
+    }
+    return null;
+  }
+
   /// Fits [tabs] of each part in [room], the files going into
   /// [filesGroup] when there is one and they are two at least.
   static TabsFit of({
