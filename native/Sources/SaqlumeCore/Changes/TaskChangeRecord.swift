@@ -37,6 +37,9 @@ struct ChangeBoundary: Codable, Equatable, Sendable {
     var isShared = false
     /// What was not committed then is not known.
     var isBare = false
+    /// It is the last look at a copy gone since: what was done after it is
+    /// not here. Nil in a record of before it was kept.
+    var isCut: Bool?
     /// Why there is no state here.
     var failed: String?
 

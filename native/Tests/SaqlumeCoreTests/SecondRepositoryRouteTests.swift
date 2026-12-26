@@ -318,12 +318,77 @@ final class SecondRepositoryRouteTests: XCTestCase {
         try await take(1, app.project)
     }
 
+    /// Named by mistake where another task is done, the copy has that task's
+    /// commits: they hold this one no more than what lies there uncommitted.
+    func testAnotherTasksCommitsDoNotHoldATask() async throws {
+        let theirs = app.worktree("t")
+        await stand(at: app.project, second: theirs)
+        try await take(2, theirs, Self.secondCaller)
+        try await take(1, theirs)
+        app.write("theirs\n", "x", in: theirs)
+        app.commit("work of task 2", in: theirs)
+        try await take(1, copy)
+        let shown = try await files(2)
+        XCTAssertEqual(shown, ["x"])
+    }
+
     /// The other session in the copy may have left what is not committed.
     func testWhatAnotherSessionLeftDoesNotHoldATask() async throws {
         await stand(at: app.project, second: copy)
         try await take(1, copy)
         api.write("theirs\n", "o", in: copy)
         try await take(1, app.project)
+    }
+
+    // MARK: A copy gone
+
+    /// The copy of a task at work is gone, and others work in the main clone
+    /// of its repository: the tab stays with what was seen of the task last,
+    /// says a part may be missing, and the session is asked for the copy.
+    func testACopyGoneShowsNobodyElsesWork() async throws {
+        try await take(1, copy)
+        try await step("build")
+        api.write("price\n", "p", in: copy)
+        api.commit("the price", in: copy)
+        var shown = try await files()
+        XCTAssertEqual(shown, ["p"])
+        api.git(["worktree", "remove", "--force", copy])
+        api.write("theirs\n", "theirs-committed")
+        api.commit("theirs")
+        api.write("theirs\n", "theirs-uncommitted")
+        shown = try await files()
+        XCTAssertEqual(shown, ["p"])
+        let told = try await changes()
+        guard case let .object(total)? = told["total"] else { return XCTFail("no total") }
+        XCTAssertEqual(total["cut"], .bool(true))
+        XCTAssertNil(told["unnamed"])
+
+        let refused = await refusal { try await self.step("review") }
+        XCTAssertEqual(refused?.code, "tracker_copy_unnamed")
+        XCTAssertTrue(refused?.said.contains(copy) ?? false, refused?.said ?? "")
+        let taken = try await take()
+        XCTAssertNil(taken["working_copy"])
+
+        let second = api.worktree("w2", from: "w")
+        try await step("review", second)
+        api.write("more\n", "q", in: second)
+        shown = try await files()
+        XCTAssertEqual(shown, ["p", "q"])
+    }
+
+    /// Closed with its copy gone, a task is told as it was seen last.
+    func testATaskClosedAfterItsCopyIsToldAsItWasSeen() async throws {
+        try await take(1, copy)
+        try await step("build")
+        api.write("price\n", "p", in: copy)
+        api.commit("the price", in: copy)
+        _ = try await files()
+        api.git(["worktree", "remove", "--force", copy])
+        api.write("theirs\n", "o")
+        api.commit("theirs")
+        try await owner(["kind": .string("set_status"), "number": .number(1), "status": .string("dropped")])
+        let shown = try await files()
+        XCTAssertEqual(shown, ["p"])
     }
 
     // MARK: Refusals
@@ -381,6 +446,18 @@ final class SecondRepositoryRouteTests: XCTestCase {
             let shared = try await isShared(number)
             XCTAssertFalse(shared, "\(number)")
         }
+        // One whose copy is not named yet has no work to mix in.
+        try await owner(["kind": .string("add_task"), "title": .string("Say the price")])
+        try await take(3, nil)
+        let besideUnnamed = try await isShared(1)
+        XCTAssertFalse(besideUnnamed)
+        let unnamed = try await changes(3)
+        guard case let .array(stretches)? = unnamed["stretches"] else { return XCTFail("no stretches") }
+        XCTAssertEqual(unnamed["unnamed"], .bool(true))
+        XCTAssertFalse(
+            ([unnamed["total"] ?? .null] + stretches).contains { one in
+                if case let .object(one) = one { one["shared"] == .bool(true) } else { false }
+            }, "\(unnamed)")
         // In one copy they do, as ever.
         app.git(["clean", "-fdq"], in: mine)
         try await take(2, copy)

@@ -142,7 +142,7 @@ struct TaskChangeDesk: Sendable {
     /// Git over the copy [root] with the store of task [number]; nil when
     /// the copy is gone or in no repository.
     private func codeGit(_ number: Int, root: String?) -> ChangeGit? {
-        guard let made = try? store(number).git(root: root), made.hasCode else { return nil }
+        guard let root, Self.hasGit(root), let made = try? store(number).git(root: root), made.hasCode else { return nil }
         return made.git
     }
 
@@ -154,8 +154,11 @@ struct TaskChangeDesk: Sendable {
         /// The session named it, now or before.
         var isNamed = false
         /// Only the folder the session stands in says so, and it is the
-        /// main copy; in a project of several repositories, nobody said it.
+        /// main copy; in a project of several repositories, nobody said it,
+        /// or the one named is gone.
         var isGuess = false
+        /// Named and gone since: there is nothing at [root] to work in.
+        var isGone = false
     }
 
     /// The copy the work of a task goes on in. [named] is the one its
@@ -164,9 +167,11 @@ struct TaskChangeDesk: Sendable {
     /// another session than the one that named a copy.
     func copy(_ number: Int, named: String?, kept: String?, cwd: String?, isStart: Bool) -> Copy {
         if let named { return Copy(root: named, isNamed: true) }
-        if repositories.hasOthers { return saidCopy(number, kept: kept) }
-        guard ProjectGit.root(of: project) != nil else { return Copy(root: project) }
         let record = store(number).load()
+        // A task named to be done in another repository is no less so while
+        // the list cannot be read, or no more names it.
+        if repositories.hasOthers || record?.repository != nil { return saidCopy(record, kept: kept) }
+        guard ProjectGit.root(of: project) != nil else { return Copy(root: project) }
         func there(_ path: String?) -> String? {
             path.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
         }
@@ -182,15 +187,50 @@ struct TaskChangeDesk: Sendable {
     /// The copy of a task in a project of several repositories: the one
     /// named, else whatever its record has. The session's folder says
     /// nothing there: it is often a copy of another repository. The copy
-    /// named and gone since is told by its repository's main clone.
-    private func saidCopy(_ number: Int, kept: String?) -> Copy {
-        func isThere(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
-        let record = store(number).load()
+    /// named and gone since stays the task's till another is named: in its
+    /// repository's main clone others work.
+    private func saidCopy(_ record: TaskChangeRecord?, kept: String?) -> Copy {
         if let said = kept ?? record.flatMap({ $0.isNamed ? $0.root : nil }) {
-            if isThere(said) { return Copy(root: said, isNamed: true) }
-            return Copy(root: record.map { repository($0).folder } ?? project, isGuess: true)
+            return isThere(said, record) ? Copy(root: said, isNamed: true) : Copy(root: said, isGuess: true, isGone: true)
         }
-        return Copy(root: record?.root.flatMap { isThere($0) ? $0 : nil }, isGuess: true)
+        return Copy(root: record?.root.flatMap { isThere($0, record) ? $0 : nil }, isGuess: true)
+    }
+
+    /// Whether [root] is still the copy the task of [record] was done in, or
+    /// for one it does not have, a copy of the project's: a folder may be
+    /// made again where a copy was taken away, by a build that went on.
+    private func isThere(_ root: String, _ record: TaskChangeRecord?) -> Bool {
+        let homes = record.flatMap { $0.root == root ? [repository($0)] : nil } ?? repositories.all
+        let shared = Self.hasGit(root) ? ProjectGit.commonDir(root) : nil
+        return homes.contains { home in
+            guard let its = home.shared ?? ProjectGit.commonDir(home.folder) else {
+                // Outside git the project's folder is its one copy.
+                return root == home.folder && FileManager.default.fileExists(atPath: root)
+            }
+            return its == shared
+        }
+    }
+
+    /// Whether [root] is the root of a working copy, not a mere folder: in
+    /// one git would answer for the copy around it.
+    private static func hasGit(_ root: String) -> Bool { FileManager.default.fileExists(atPath: root + "/.git") }
+
+    /// What was seen last of the work in the copy [root] of a task, when the
+    /// copy is gone. Of a task at work it is said to be short of what was
+    /// done since; one let go was looked at as it was.
+    private func lastSeen(_ record: TaskChangeRecord, in root: String?) -> ChangeBoundary? {
+        guard let root, root == record.root, !isThere(root, record), var last = Self.lately(record) else { return nil }
+        if record.isOpen { last.isCut = true }
+        return last
+    }
+
+    /// The state of [record] whose world was worked out of [capture] itself,
+    /// for one taken of a copy that is gone: nothing can be worked out there
+    /// any more.
+    private func workedOut(_ capture: ChangeCapture?, in record: TaskChangeRecord, root: String?) -> ChangeBoundary? {
+        guard let root, !isThere(root, record), let capture, capture.tree != nil else { return nil }
+        return ([record.live, record.released].compactMap { $0 } + record.boundaries.reversed())
+            .first { $0.world != nil && $0.capture.tree == capture.tree && $0.capture.head == capture.head }
     }
 
     /// The repository the work of a task lies in: as the project lists it
@@ -222,13 +262,15 @@ struct TaskChangeDesk: Sendable {
     /// Whether what is done in the copy [root] of a task may be of the
     /// others [besides] its session is at work on too. In a project of
     /// several repositories work on two is two tasks, each in a copy of its
-    /// own: only one whose copy is the same, or not known, is in the way.
-    /// [named] are the copies named a moment ago.
+    /// own: only one whose copy is the same is in the way. One with none yet
+    /// has no code to mix in, for its work does not begin till one is named;
+    /// one begun before the list stands where it was guessed to. [named] are
+    /// the copies named a moment ago.
     func isShared(_ root: String?, with besides: [Int], named: [Int: String]) -> Bool {
-        guard repositories.hasOthers, let root else { return !besides.isEmpty }
+        guard repositories.hasOthers else { return !besides.isEmpty }
+        guard let root else { return false }
         return besides.contains { number in
-            let said = named[number] ?? store(number).load().flatMap { $0.isNamed ? $0.root : nil }
-            return said == nil || said == root
+            (named[number] ?? store(number).load()?.root) == root
         }
     }
 
@@ -249,9 +291,9 @@ struct TaskChangeDesk: Sendable {
     /// What holds task [number] in the repository of the copy named for it;
     /// nil when nothing does. In the main clone, where all work, whose a
     /// commit is nobody can tell: only what was reviewed from it counts. In
-    /// a copy of its own what lay there before the task does not, nor
-    /// anything not committed while another session, standing in one of
-    /// [others], may have left it.
+    /// a copy of its own what lay there before the task does not, nor what
+    /// may be another's: a commit written for another task, and anything not
+    /// committed while another session stands there, in one of [others].
     func workDone(_ number: Int, others: [String]) throws -> WorkDone? {
         guard let record = store(number).load(), record.isNamed else { return nil }
         let home = repository(record)
@@ -260,23 +302,24 @@ struct TaskChangeDesk: Sendable {
             $0.kind == .review && $0.stage != TrackerDesk.designStage && $0.root == home.folder
         }.compactMap { boundary in boundary.capture.head.map { "reviewed commit \($0.prefix(12))" } }
 
-        var commits: [String] = [], files: [String] = []
+        var commits: [String] = [], files: [String] = [], written: Set<String> = []
         for root in Set(record.spans.compactMap(\.root) + [record.root].compactMap { $0 }).sorted()
         where root != home.folder {
-            guard let copy = codeGit(number, root: root) else {
+            guard isThere(root, record), let copy = codeGit(number, root: root) else {
                 // Gone with its journal: what the record knew of it.
                 commits += try record.own.filter { try Self.isKept($0, git: git) }
                 continue
             }
             let trunks = try trunks(copy, root: root, of: home)
-            let made = try TaskOwnership.read(
-                journal: try RefJournal.read("HEAD", git: copy), spans: spans(record, root: root), trunks: trunks,
-                git: copy)
+            let journal = try RefJournal.read("HEAD", git: copy), spans = spans(record, root: root)
+            let made = try TaskOwnership.read(journal: journal, spans: spans, trunks: trunks, git: copy)
+            written.formUnion(TaskOwnership.written(journal, spans: spans))
             commits += try made.own.filter { try Self.isKept($0, git: copy) }
             if !isShared(root, by: others) { files += try left(in: root, of: record, git: copy) }
         }
         var seen: Set<String> = []
-        commits = commits.filter { seen.insert($0).inserted }
+        let theirs = try othersWritten(besides: number, among: Set(commits), mine: written, git: git, in: home)
+        commits = commits.filter { !theirs.contains($0) && seen.insert($0).inserted }
         if !commits.isEmpty {
             found += try git.lines(["log", "--no-walk=unsorted", "--format=commit %h %s"] + commits)
         }
@@ -284,6 +327,33 @@ struct TaskChangeDesk: Sendable {
         guard !found.isEmpty else { return nil }
         return WorkDone(
             repository: home.folder, found: Array(found.prefix(Self.shownWork)), more: max(0, found.count - Self.shownWork))
+    }
+
+    /// Those of [commits] another task has too that were written for it, or
+    /// may have been: its copy's journal says so, and where that is gone,
+    /// one not [mine], written in the copy of task [number], may be its.
+    private func othersWritten(
+        besides number: Int, among commits: Set<String>, mine: Set<String>, git: ChangeGit, in home: WorkRepository
+    ) throws -> Set<String> {
+        guard !commits.isEmpty else { return [] }
+        let trunks = try trunks(git, root: home.folder, of: home)
+        var out: Set<String> = []
+        for record in records(besides: [number], in: home) {
+            let shared = found(record, trunks: trunks, in: home).intersection(commits)
+            guard !shared.isEmpty else { continue }
+            var written: Set<String> = [], isTold = true
+            for root in Set(record.spans.compactMap(\.root) + [record.root].compactMap { $0 }) {
+                guard isThere(root, record), let copy = codeGit(record.number, root: root),
+                    let journal = try? RefJournal.read("HEAD", git: copy), !journal.entries.isEmpty
+                else {
+                    isTold = false
+                    continue
+                }
+                written.formUnion(TaskOwnership.written(journal, spans: spans(record, root: root)))
+            }
+            out.formUnion(shared.filter { written.contains($0) || !isTold && !mine.contains($0) })
+        }
+        return out
     }
 
     /// Whether some branch or tag, or the copy's own `HEAD`, still has
@@ -315,7 +385,8 @@ struct TaskChangeDesk: Sendable {
         -> (capture: ChangeCapture?, failed: String?)
     {
         do {
-            let (git, hasCode) = try store(number).git(root: root, seconds: seconds)
+            let (git, hasCode) = try store(number).git(
+                root: root.flatMap { Self.hasGit($0) ? $0 : nil }, seconds: seconds)
             var made = hasCode ? try ChangeCapture.take(git) : ChangeCapture()
             made.documents = try ChangeCapture.documents(documents, git: git)
             return (made, nil)
@@ -344,6 +415,13 @@ struct TaskChangeDesk: Sendable {
         }
         if moment.root != record.root { try move(&record, to: moment.root, isNamed: moment.isNamed) }
         record.isNamed = record.isNamed || moment.isNamed
+        let seen = lastSeen(record, in: moment.root)
+        if let seen {
+            var capture = seen.capture
+            capture.documents = moment.capture?.documents ?? capture.documents
+            moment.capture = capture
+            moment.isShared = moment.isShared || seen.isShared
+        }
 
         switch moment.move {
         case .copy: return try store(number).save(record)
@@ -351,11 +429,25 @@ struct TaskChangeDesk: Sendable {
             if record.isOpen, let capture = moment.capture {
                 var left = ChangeBoundary(id: Self.liveID, kind: .end, at: moment.at, root: moment.root)
                 left.capture = capture
+                left.isCut = seen?.isCut
+                if let known = workedOut(capture, in: record, root: moment.root) {
+                    left.world = known.world
+                    left.mixed = known.mixed
+                }
                 left.isShared = moment.isShared
                 record.released = left
             }
             close(&record, moment)
-            return try store(number).save(record)
+            try store(number).save(record)
+            // The session may take the copy away now, and the journal the
+            // work is told by with it.
+            do {
+                try look(nil, in: &record)
+                try store(number).save(record)
+            } catch {
+                Self.say("#\(number): what was let go is not worked out: \(error)")
+            }
+            return
         case .boundary(.start):
             // Taken again by whoever holds it: the work goes on.
             if record.isOpen { return try store(number).save(record) }
@@ -365,6 +457,8 @@ struct TaskChangeDesk: Sendable {
                     work: WorkSpan(
                         head: moment.capture?.head ?? "", tree: moment.capture?.tree, start: moment.at)))
             record.released = nil
+            // What others left there meanwhile is not in the last look.
+            record.liveKey = nil
             let awaited = record.awaiting
             record.awaiting = nil
             // Let go and taken up again with nothing parted between, unless
@@ -408,6 +502,13 @@ struct TaskChangeDesk: Sendable {
         boundary.isShared = moment.isShared
         boundary.capture = moment.capture ?? ChangeCapture()
         boundary.failed = moment.capture == nil ? moment.failed ?? "not taken" : nil
+        boundary.isCut = seen?.isCut
+        if let known = workedOut(moment.capture, in: record, root: moment.root) {
+            boundary.world = known.world
+            boundary.mixed = known.mixed
+            boundary.isBare = known.isBare
+            keepSeen(boundary, of: record)
+        }
         record.boundaries.append(boundary)
         record.live = nil
         // Kept before it is worked out: a git that fails now may answer
@@ -416,6 +517,23 @@ struct TaskChangeDesk: Sendable {
         workOut(&record)
         try store(number).save(record)
         if kind == .end { store(number).sweepLoose() }
+    }
+
+    /// Packs what a look at a copy gone since saw, a boundary now: what is
+    /// loose is swept away as the task ends.
+    private func keepSeen(_ boundary: ChangeBoundary, of record: TaskChangeRecord) {
+        do {
+            let home = repository(record)
+            let (git, hasCode) = try store(record.number).git(root: home.folder)
+            guard hasCode else { return }
+            let capture = boundary.capture
+            try store(record.number).pack(
+                trees: [capture.tree, boundary.world, capture.documents].compactMap { $0 },
+                commits: Set([capture.head].compactMap { $0 } + record.own).sorted(),
+                trunks: Self.held(try trunks(git, root: home.folder, of: home)), git: git)
+        } catch {
+            Self.say("#\(record.number): what was seen of a copy gone is not packed: \(error)")
+        }
     }
 
     private func close(_ record: inout TaskChangeRecord, _ moment: ChangeMoment) {
@@ -537,7 +655,7 @@ struct TaskChangeDesk: Sendable {
         _ boundary: inout ChangeBoundary, of record: inout TaskChangeRecord, after left: ChangeBoundary?
     ) throws {
         let store = store(record.number)
-        let (git, hasCode) = try store.git(root: boundary.root)
+        let (git, hasCode) = try store.git(root: boundary.root.flatMap { Self.hasGit($0) ? $0 : nil })
         let documents = boundary.capture.documents.map { [$0] } ?? []
         guard hasCode, let tree = boundary.capture.tree else {
             return try store.pack(trees: documents, commits: [], trunks: [], git: git)
@@ -627,22 +745,28 @@ struct TaskChangeDesk: Sendable {
     }
 
     func claimed(besides numbers: Set<Int>, trunks: Trunks, in home: WorkRepository) -> Set<String> {
+        records(besides: numbers, in: home).reduce(into: []) { $0.formUnion(found($1, trunks: trunks, in: home)) }
+    }
+
+    /// The records of the project's tasks done in [home] but [numbers].
+    private func records(besides numbers: Set<Int>, in home: WorkRepository) -> [TaskChangeRecord] {
         let folder = TaskChangeStore.folder(base: base, project: project)
-        var out: Set<String> = []
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] {
+        return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).compactMap { name in
             guard let other = Int(name), !numbers.contains(other), let record = store(other).load(),
                 record.repository?.folder ?? repositories.own.folder == home.folder
-            else { continue }
-            out.formUnion(record.own)
-            guard record.isOpen, let root = record.root, root != home.folder,
-                let git = codeGit(other, root: root),
-                let found = try? TaskOwnership.read(
-                    journal: try RefJournal.read("HEAD", git: git), spans: spans(record, root: root), trunks: trunks,
-                    known: record.own, git: git)
-            else { continue }
-            out.formUnion(found.own)
+            else { return nil }
+            return record
         }
-        return out
+    }
+
+    /// The commits of the task of [record], as it is now when it is at work.
+    private func found(_ record: TaskChangeRecord, trunks: Trunks, in home: WorkRepository) -> Set<String> {
+        guard record.isOpen, let root = record.root, root != home.folder, let git = codeGit(record.number, root: root),
+            let made = try? TaskOwnership.read(
+                journal: try RefJournal.read("HEAD", git: git), spans: spans(record, root: root), trunks: trunks,
+                known: record.own, git: git)
+        else { return Set(record.own) }
+        return Set(record.own).union(made.own)
     }
 
     // MARK: Old tasks
@@ -802,6 +926,7 @@ struct TaskChangeDesk: Sendable {
         made.mixed = last.mixed
         made.isShared = last.isShared
         made.isBare = last.isBare
+        made.isCut = last.isCut
         return made
     }
 
@@ -831,7 +956,8 @@ struct TaskChangeDesk: Sendable {
                     .init(
                         from: from, to: isLive ? nil : edge,
                         count: try count(from, edge, of: &record, git: git), isJoined: isJoined,
-                        isShared: from.isShared || edge.isShared, isBare: Self.isBare(from, edge)))
+                        isShared: from.isShared || edge.isShared, isBare: Self.isBare(from, edge),
+                        isCut: edge.isCut ?? false))
             }
             from = edge
             isJoined = false
@@ -846,7 +972,7 @@ struct TaskChangeDesk: Sendable {
             made.total = .init(
                 from: first, to: last.id == Self.liveID ? nil : last, count: try count(first, last, of: &record, git: git),
                 isShared: edges.contains(where: \.isShared), isBare: Self.isBare(first, last),
-                isCut: isLiveLost || edges.first?.isWhole == false || edges.last?.isWhole == false)
+                isCut: isLiveLost || last.isCut ?? false || edges.first?.isWhole == false || edges.last?.isWhole == false)
         }
         made.isLost = !record.boundaries.isEmpty && made.stretches.isEmpty && made.total == nil
         made.uncommitted = try uncommitted(record, git: git).map(Self.count)
@@ -863,6 +989,7 @@ struct TaskChangeDesk: Sendable {
     /// no code or nobody at work.
     private func uncommitted(_ record: TaskChangeRecord, git: ChangeGit) throws -> [ChangedFile]? {
         guard let live = record.live, let tree = live.capture.tree else { return nil }
+        if record.isOpen, let root = live.root, !isThere(root, record) { return nil }
         let head = try live.capture.head.map { try git.tree($0) } ?? git.emptyTree()
         return try Self.files(from: head, to: tree, git: git) + Self.large(live.capture.large)
     }
@@ -870,7 +997,7 @@ struct TaskChangeDesk: Sendable {
     /// Git runs in the task's copy while it is there, and in its
     /// repository's main one after it.
     private func gitRoot(_ record: TaskChangeRecord) -> String? {
-        if let root = record.root, FileManager.default.fileExists(atPath: root) { return root }
+        if let root = record.root, isThere(root, record) { return root }
         return record.repository?.folder ?? project
     }
 
@@ -883,6 +1010,9 @@ struct TaskChangeDesk: Sendable {
         var seen: ChangeBoundary?
         if !record.isOpen {
             seen = record.released
+        } else if let live, var last = lastSeen(record, in: live.root) {
+            last.capture.documents = live.capture?.documents ?? last.capture.documents
+            seen = last
         } else if let live, let capture = live.capture {
             seen = ChangeBoundary(id: Self.liveID, kind: .end, at: live.at, root: live.root)
             seen?.capture = capture
@@ -894,7 +1024,7 @@ struct TaskChangeDesk: Sendable {
             return
         }
         let capture = boundary.capture
-        if capture.tree != nil, let git = codeGit(record.number, root: boundary.root) {
+        if capture.tree != nil, let root = boundary.root, isThere(root, record), let git = codeGit(record.number, root: root) {
             let trunks = try trunks(git, root: boundary.root, of: repository(record))
             let journal = try RefJournal.read("HEAD", git: git)
             let key = ([capture.head ?? "", "\(journal.entries.count)", "\(record.boundaries.count)"] + trunks.tips)
@@ -908,6 +1038,10 @@ struct TaskChangeDesk: Sendable {
                 try world(of: &boundary, in: &record, after: left, trunks: trunks, git: git)
                 record.liveKey = key
             }
+        } else if boundary.world == nil, let known = workedOut(capture, in: record, root: boundary.root) {
+            // Let go, and the copy removed after it.
+            boundary.world = known.world
+            boundary.mixed = known.mixed
         }
         record.live = boundary
     }

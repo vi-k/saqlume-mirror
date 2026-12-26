@@ -1119,7 +1119,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// The work of task [0] begins and nothing says which working copy of
     /// project [1] it is in (task 452), nor, with [among], of which of its
     /// repositories (task 469). `tracker_copy_unnamed`.
-    case copyUnnamed(Int, String, among: [String] = [])
+    case copyUnnamed(Int, String, among: [String] = [], gone: String? = nil)
     /// Task [0] is named a copy of repository [2] with work done in another
     /// already (task 469): one task is done in one repository.
     case otherRepository(Int, TaskChangeDesk.WorkDone, String)
@@ -1862,7 +1862,11 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .repositoryBroken(folder, line, problem):
             return "The copy is of \(folder), which the project lists in its .tracker/workflow.md, line \(line), and "
                 + "that line does not do: \(problem) Ask the owner to mend it, then make this call again."
-        case let .copyUnnamed(number, _, among) where !among.isEmpty:
+        case let .copyUnnamed(number, _, _, gone?):
+            return "The working copy task #\(number) was done in, \(gone), is gone. Call take_task "
+                + "{task: \(number), folder} or set_stage with folder, the root of the copy you go on in, a worktree of "
+                + "the same repository on the task's branch, then make this call again."
+        case let .copyUnnamed(number, _, among, _) where !among.isEmpty:
             return "The project has several repositories, \(among.joined(separator: ", ")), and Saqlume does not guess "
                 + "which one task #\(number) is done in, whatever folder your session stands in. Call take_task "
                 + "{task: \(number), folder} or set_stage with folder, the root of the working copy you do its work in, "
@@ -1872,7 +1876,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + done.found.joined(separator: "; ") + (done.more > 0 ? "; and \(done.more) more" : "")
                 + ". Work in \(other) is another task: offer it to the owner. If what is named here is not this "
                 + "task's, take it out of the copy, then make this call again."
-        case let .copyUnnamed(number, project, _):
+        case let .copyUnnamed(number, project, _, _):
             return "Saqlume keeps the changes of task #\(number) for the owner and does not know which working copy you "
                 + "do it in: your session stands in the main one, \(project), and the project has others. Call "
                 + "take_task {task: \(number), folder} with the root of the copy you work in, \(project) itself if "

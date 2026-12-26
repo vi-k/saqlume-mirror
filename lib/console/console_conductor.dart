@@ -205,6 +205,7 @@ final class ConsoleConductor extends ChangeNotifier {
       case BottomIdle() || BottomStarting() || BottomFailed():
         break;
     }
+    _meet();
     notifyListeners();
   }
 
@@ -826,26 +827,82 @@ final class ConsoleConductor extends ChangeNotifier {
   /// The helper alone reads what a viewer shows, from Claude Code's own
   /// files; a console without it keeps the last job it was told of, and its
   /// links are read from that job's folder.
+  ///
+  /// The job the helper said on the tty before the console got it is not
+  /// the console's until the helper says otherwise ([_jobBefore]).
   void follow(List<AgentSession>? rows) {
     if (rows == null) return;
+    // Nothing said before: the first word may be of before the window too,
+    // a console's viewer a moment old.
+    _said ??= rows;
+    _meet();
+    _said = rows;
     for (final console in [..._consoles]) {
       final tty = console.tty;
       if (tty == null || !_isAlive(console)) continue;
+      final before = _jobBefore[console];
+      var stillBefore = false;
       AgentSession? viewer;
       String? job;
       for (final row in rows) {
         if (row.tty != tty) continue;
         if (row.state == AgentSessionState.viewer) {
           viewer = row;
+        } else if (before != null && row.jobId == before) {
+          stillBefore = true;
         } else if (isJobName(row.jobId)) {
           job = row.jobId;
         }
       }
+      if (!stillBefore) _jobBefore[console] = null;
       if (job != null) {
         console.follow(job);
       } else if (viewer != null && !_settles(console)) {
         console.follow(null);
       }
+    }
+  }
+
+  /// The rows the helper said last ([follow]).
+  List<AgentSession>? _said;
+
+  /// The tty each console and terminal was last met on ([_meet]).
+  final _metOn = Expando<String>();
+
+  /// The job the helper said last on a console's tty as the console got it,
+  /// another than the console's own: of the viewer that was there before,
+  /// for a terminal let go is the next one's by the same name, and the
+  /// helper takes seconds to see it. Believed, the new session's
+  /// Conversation was the other's, and what the owner wrote there went into
+  /// the other's draft: «при создании новой сессии, если быстро
+  /// переключиться на Беседу и начать писать, через какое-то время промпт
+  /// стирается» (the owner's task 528). None once the helper says anything
+  /// else of the tty: from then on it is believed, of that job too.
+  final _jobBefore = Expando<String>();
+
+  /// Notes, for each console and terminal that has got its tty since, whom
+  /// the helper said on it before ([_jobBefore], [ShellTerminal.gone]).
+  void _meet() {
+    final said = _said;
+    for (final console in _consoles) {
+      final tty = console.tty;
+      if (said == null || tty == null || _metOn[console] == tty) continue;
+      _metOn[console] = tty;
+      _jobBefore[console] = said
+          .where((row) => row.tty == tty && row.viewer == null)
+          .map((row) => row.jobId)
+          .where((job) => isJobName(job) && job != console.job)
+          .firstOrNull;
+    }
+    for (final terminal in _terminals) {
+      final tty = terminal.shell.tty;
+      if (_metOn[terminal] == tty) continue;
+      _metOn[terminal] = tty;
+      terminal.gone = {
+        if (tty != null)
+          for (final row in said ?? const <AgentSession>[])
+            if (row.tty == tty && row.vendor == AgentVendor.codex) row.id,
+      };
     }
   }
 
@@ -1008,6 +1065,7 @@ final class ConsoleConductor extends ChangeNotifier {
   }
 
   void _changed() {
+    _meet();
     _letViewersGo();
     _dropClosedOutOfSight();
     notifyListeners();

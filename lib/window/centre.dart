@@ -2812,17 +2812,8 @@ AgentSession? consoleRow(ConsoleSession console, List<AgentSession> rows) {
 /// The row of the codex in [terminal]: its window's, or its conversation's
 /// before the helper tells the window's.
 AgentSession? codexRowOn(ShellTerminal terminal, List<AgentSession> rows) {
-  final tty = terminal.shell.tty;
   final thread = codexThreadOn(terminal, rows);
-  return rows
-          .where(
-            (row) =>
-                row.vendor == AgentVendor.codex &&
-                !row.isThreadRow &&
-                tty != null &&
-                row.tty == tty,
-          )
-          .firstOrNull ??
+  return rows.where(terminal.holdsCodex).firstOrNull ??
       rows
           .where(
             (row) =>
@@ -2843,17 +2834,7 @@ AgentSession? codexRowOn(ShellTerminal terminal, List<AgentSession> rows) {
   required List<AgentSession> rows,
   required Map<String, String> names,
 }) {
-  final tty = terminal.shell.tty;
-  final codex = tty == null
-      ? null
-      : rows
-            .where(
-              (row) =>
-                  row.vendor == AgentVendor.codex &&
-                  !row.isThreadRow &&
-                  row.tty == tty,
-            )
-            .firstOrNull;
+  final codex = rows.where(terminal.holdsCodex).firstOrNull;
   final name = names[terminal.id] ?? terminal.id;
   // A conversation of codex's server outlives its window, as a job of
   // Claude's daemon outlives its console. The owner's word of 2026-10-23:
@@ -2869,17 +2850,8 @@ AgentSession? codexRowOn(ShellTerminal terminal, List<AgentSession> rows) {
 
 /// Whether codex runs in [terminal]: one it was opened for that codex has
 /// not left yet, or one whose tty a codex window's row stands on.
-bool runsCodex(ShellTerminal terminal, List<AgentSession> rows) {
-  if (terminal.forCodex) return true;
-  final tty = terminal.shell.tty;
-  return tty != null &&
-      rows.any(
-        (row) =>
-            row.vendor == AgentVendor.codex &&
-            !row.isThreadRow &&
-            row.tty == tty,
-      );
-}
+bool runsCodex(ShellTerminal terminal, List<AgentSession> rows) =>
+    terminal.forCodex || rows.any(terminal.holdsCodex);
 
 /// The codex window in [terminal] as a question names it: by its row, or by
 /// its conversation's row before the helper tells the window's, or by the
@@ -2889,13 +2861,9 @@ String codexWindowName(
   List<AgentSession> rows, {
   required Map<String, String> names,
 }) {
-  final tty = terminal.shell.tty;
   final thread = codexThreadOn(terminal, rows);
-  for (final row in rows) {
-    if (row.vendor != AgentVendor.codex) continue;
-    if (!row.isThreadRow && tty != null && row.tty == tty) {
-      return panelLabel(row);
-    }
+  if (rows.where(terminal.holdsCodex).firstOrNull case final row?) {
+    return panelLabel(row);
   }
   for (final row in rows) {
     if (row.isThreadRow && thread != null && row.threadId == thread) {
@@ -2917,19 +2885,8 @@ String? codexThreadOn(ShellTerminal terminal, List<AgentSession> rows) =>
 
 /// The thread the helper's row of the codex window on [terminal]'s tty
 /// names, if any.
-String? codexWindowThread(ShellTerminal terminal, List<AgentSession> rows) {
-  final tty = terminal.shell.tty;
-  if (tty == null) return null;
-  return rows
-      .where(
-        (row) =>
-            row.vendor == AgentVendor.codex &&
-            !row.isThreadRow &&
-            row.tty == tty,
-      )
-      .firstOrNull
-      ?.threadId;
-}
+String? codexWindowThread(ShellTerminal terminal, List<AgentSession> rows) =>
+    rows.where(terminal.holdsCodex).firstOrNull?.threadId;
 
 String? _lastPart(String? path) =>
     path?.split('/').where((part) => part.isNotEmpty).lastOrNull;

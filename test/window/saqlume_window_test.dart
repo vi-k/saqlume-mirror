@@ -8544,6 +8544,74 @@ void main() {
     });
   }
 
+  /// «при создании новой сессии, если быстро переключиться на Беседу
+  /// и начать писать, через какое-то время промпт стирается» (the owner,
+  /// 2026-12-26, task 528): the console of a new session gets the terminal
+  /// of one just let go, and the helper still says that one's session is
+  /// there. The new session's Conversation is its own all along, and the
+  /// other's has nothing of what is written in it.
+  testWidgets("what is written in a new session's Conversation stays, its "
+      "terminal another session's a moment before", (tester) async {
+    conversationPromptDrafts.clear();
+    addTearDown(conversationPromptDrafts.clear);
+    const theirs = 'eeeeeeee-0000-4000-8000-000000000001';
+    // The launch's own pty is the first, its viewer's the second.
+    const tty = 'ttys011';
+    Map<String, Object?> other({String? tty}) => agentSessionJson(
+      id: 'other',
+      name: 'other',
+      vendor: 'claude',
+      tty: tty,
+      jobId: 'eeeeeeee',
+      conversationId: theirs,
+    );
+    final world = FakeConsoleWorld();
+    final opened = await openWindow(
+      tester,
+      helper,
+      snapshot: snapshotJson(agents: [other(tty: tty)]),
+      world: world,
+      launches: await oneLogin(),
+      chooseFolder: picks('/Users/owner/work/panel'),
+    );
+    await hostSays(tester, 'newSession', {});
+    await start(tester);
+    world.ptys.last
+      ..say('backgrounded · ab12cd34')
+      ..leave();
+    await tester.pumpAndSettle();
+    expect(await ttyIn(tester, opened.consoles.conductor.shown!), tty);
+
+    // The helper has not caught up yet.
+    helper.publish(snapshotJson(agents: [other(tty: tty)]));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('file-tab-history')));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('conversation-prompt-field'));
+    await tester.enterText(field, 'half a prompt');
+    await tester.pump();
+
+    helper.publish(
+      snapshotJson(
+        agents: [
+          other(),
+          agentSessionJson(
+            id: 'new',
+            name: 'kj',
+            vendor: 'claude',
+            tty: tty,
+            jobId: 'ab12cd34',
+            conversationId: 'ab12cd34-0000-4000-8000-000000000001',
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<TextField>(field).controller!.text, 'half a prompt');
+    expect(conversationPromptDrafts[theirs], isNull);
+  });
+
   /// The window hides a console no page holds, and a failed launch out of
   /// sight goes like a closed console: nothing leads back to it.
   testWidgets('a failed launch closed is let go', (tester) async {
@@ -8873,6 +8941,7 @@ void main() {
         '~/work/panel',
         sectionId: 'sec-1',
       ),
+      List<Map<String, Object?>> agents = const [],
     }) async {
       final world = FakeConsoleWorld();
       addTearDown(world.cleanUp);
@@ -8897,7 +8966,7 @@ void main() {
       final opened = await openWindow(
         tester,
         helper,
-        snapshot: snapshotJson(),
+        snapshot: snapshotJson(agents: agents),
         world: world,
         launches: launches,
         chooseFolder: ({required hidden, startingAt}) async =>
@@ -9054,6 +9123,60 @@ void main() {
         ['process-codex-502-61-1'],
       );
       expect(find.byKey(Key('launching-$id')), findsNothing);
+      await it.opened.consoles.conductor.releaseAll();
+    });
+
+    /// The terminal of a codex window just closed is the next one's by the
+    /// same name, and the helper still says the window gone is there (task
+    /// 528): it is not taken for the launch's, and what is written in the
+    /// launch's Conversation is not that conversation's.
+    testWidgets('is not the codex window that was on its terminal before', (
+      tester,
+    ) async {
+      conversationPromptDrafts.clear();
+      addTearDown(conversationPromptDrafts.clear);
+      const theirs = '01a164ad-82ff-7c60-b8ab-944bee4e5801';
+      const tty = 'ttys010';
+      Map<String, Object?> codex(String id, String thread) => agentSessionJson(
+        id: id,
+        vendor: 'codex',
+        cwd: '~/work/panel',
+        tty: tty,
+        own: false,
+        threadId: thread,
+      );
+      final gone = codex('process-codex-502-60-1', theirs);
+      final it = await launchCodex(tester, agents: [gone]);
+      expect(it.terminal.shell.tty, tty);
+      helper.publish(snapshotJson(agents: [gone]));
+      await tester.pumpAndSettle();
+
+      Iterable<Object?> marked() => helper.requests
+          .where((request) => request.type == 'set_session_own')
+          .map((request) => request.payload['session_id']);
+      expect(marked(), isEmpty);
+      expect(it.terminal.launching?.marked, isFalse);
+      await tester.tap(find.byKey(const ValueKey('file-tab-history')));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('conversation-prompt-field'));
+      await tester.enterText(field, 'half a prompt');
+      await tester.pump();
+
+      helper.publish(
+        snapshotJson(
+          agents: [
+            codex(
+              'process-codex-502-61-1',
+              '01a164ad-82ff-7c60-b8ab-944bee4e5802',
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<TextField>(field).controller!.text, 'half a prompt');
+      expect(conversationPromptDrafts[theirs], isNull);
+      expect(marked(), ['process-codex-502-61-1']);
       await it.opened.consoles.conductor.releaseAll();
     });
 

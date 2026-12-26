@@ -55,6 +55,16 @@ final class SecondRepositoryDeskTests: XCTestCase {
         return out
     }
 
+    /// Beside a task whose copy is only a guess of before the list: that copy
+    /// has both tasks' work in it, no other has.
+    func testAGuessIsInTheWayOnlyWhereItStands() throws {
+        let guessed = app.worktree("t")
+        XCTAssertFalse(desk.isShared(guessed, with: [7], named: [:]), "nothing kept")
+        try made(listed: false).keep(moment(.boundary(.start), guessed), of: 7)
+        XCTAssertFalse(desk.isShared(api.worktree("w"), with: [7], named: [:]))
+        XCTAssertTrue(desk.isShared(guessed, with: [7], named: [:]))
+    }
+
     /// Kept with its documents alone, a task has no copy till one is named.
     func testATaskWithNoCopyIsKeptByItsDocuments() throws {
         XCTAssertEqual(desk.copy(7, named: nil, kept: nil, cwd: app.worktree("t"), isStart: true), .init(root: nil, isGuess: true))
@@ -152,15 +162,183 @@ final class SecondRepositoryDeskTests: XCTestCase {
         XCTAssertNotNil(desk.store(7).load()?.boundaries.first?.failed)
     }
 
-    /// The copy named and gone is told by the main clone of its repository.
-    func testACopyGoneIsToldByItsMainClone() throws {
+    /// The copy named and gone is nobody's guess to replace: the session is
+    /// asked for another, after the tab was looked at and a new start of the
+    /// helper too.
+    func testACopyGoneIsAskedFor() throws {
         let copy = api.worktree("w")
         try desk.keep(moment(.boundary(.start), copy, named: true), of: 7)
         api.git(["worktree", "remove", "--force", copy])
-        XCTAssertEqual(
-            desk.copy(7, named: nil, kept: nil, cwd: app.project, isStart: false), .init(root: api.project, isGuess: true))
+        for _ in 1...2 {
+            let now = desk.copy(7, named: nil, kept: nil, cwd: app.project, isStart: false)
+            XCTAssertEqual(now, .init(root: copy, isGuess: true, isGone: true))
+            _ = try desk.summary(7, live: moment(.copy, now.root, named: now.isNamed), old: nil)
+        }
         // The list no more names it: the record still does.
         desk = made(listed: false)
         XCTAssertEqual(desk.repository(try XCTUnwrap(desk.store(7).load())).folder, api.project)
+    }
+
+    /// While the list cannot be read the copy named of another repository
+    /// stays the task's, whatever worktree a session takes it from.
+    func testWithNoListTheCopyNamedStays() throws {
+        let copy = api.worktree("w")
+        try desk.keep(moment(.boundary(.start), copy, named: true), of: 7)
+        let unread = made(listed: false)
+        XCTAssertEqual(
+            unread.copy(7, named: nil, kept: nil, cwd: app.worktree("t"), isStart: true), .init(root: copy, isNamed: true))
+    }
+
+    /// Let go, and the copy removed after it: what was seen stays.
+    func testALetGoTaskOutlivesItsCopy() throws {
+        let copy = api.worktree("w")
+        try desk.keep(moment(.boundary(.start), copy, named: true), of: 7)
+        api.write("price\n", "p", in: copy)
+        api.commit("the price", in: copy)
+        XCTAssertEqual(try files(live: copy)["all"], ["p"])
+        try desk.keep(moment(.release, copy, named: true), of: 7)
+        XCTAssertEqual(try files(live: nil)["all"], ["p"])
+        api.git(["worktree", "remove", "--force", copy])
+        XCTAssertEqual(try files(live: nil)["all"], ["p"])
+    }
+
+    /// Closed long after its copy was removed, a task still has what was
+    /// seen of it last, committed or not: the looks themselves are swept away.
+    func testATaskClosedAfterItsCopyKeepsWhatWasSeen() throws {
+        for isLetGo in [false, true] {
+            let name = isLetGo ? "w2" : "w"
+            let copy = api.worktree(name)
+            try desk.keep(moment(.boundary(.start), copy, named: true), of: 7)
+            api.write("price\n", "p", in: copy)
+            api.commit("the price", in: copy)
+            api.write("not committed\n", "u", in: copy)
+            XCTAssertEqual(try files(live: copy)["all"], ["p", "u"])
+            if isLetGo {
+                try desk.keep(moment(.release, copy, named: true), of: 7)
+                _ = try files(live: nil)
+            }
+            api.git(["worktree", "remove", "--force", copy])
+            let objects = desk.store(7).objects
+            let long = Date(timeIntervalSinceNow: -7_200)
+            for case let file as String in try XCTUnwrap(FileManager.default.enumerator(atPath: objects))
+            where !file.hasPrefix("pack") {
+                try FileManager.default.setAttributes([.modificationDate: long], ofItemAtPath: objects + "/" + file)
+            }
+            try desk.keep(moment(.boundary(.end), copy, named: true), of: 7)
+            XCTAssertEqual(try files(live: nil)["all"], ["p", "u"], name)
+            try FileManager.default.removeItem(atPath: desk.store(7).folder)
+        }
+    }
+
+    /// Let go and its copy removed with nobody having looked, a task keeps
+    /// what was done in it, and is held by it.
+    func testALetGoTaskNobodyLookedAtOutlivesItsCopy() throws {
+        let copy = api.worktree("w")
+        try desk.keep(moment(.boundary(.start), copy, named: true), of: 7)
+        api.write("price\n", "p", in: copy)
+        api.commit("the price", in: copy)
+        try desk.keep(moment(.release, copy, named: true), of: 7)
+        api.git(["worktree", "remove", "--force", copy])
+        XCTAssertEqual(try desk.workDone(7, others: [])?.found.count, 1)
+        let told = try desk.summary(7, live: nil, old: nil)
+        XCTAssertFalse(told.isLost)
+        XCTAssertEqual(told.total?.isCut, false)
+        XCTAssertEqual(try files(live: nil)["all"], ["p"])
+    }
+
+    /// Work done after the last look at a copy gone is not in what is told,
+    /// and that is said of every part it is missing from, closed or not.
+    func testWhatWasNotSeenOfACopyGoneIsSaidToBeMissing() throws {
+        let copy = api.worktree("w")
+        try desk.keep(moment(.boundary(.start), copy, named: true), of: 7)
+        api.write("price\n", "p", in: copy)
+        api.commit("the price", in: copy)
+        XCTAssertEqual(try desk.summary(7, live: moment(.copy, copy, named: true), old: nil).total?.isCut, false)
+        api.write("more\n", "q", in: copy)
+        api.commit("more", in: copy)
+        api.git(["worktree", "remove", "--force", copy])
+        var told = try desk.summary(7, live: moment(.copy, copy), old: nil)
+        XCTAssertEqual(told.total?.isCut, true)
+        XCTAssertEqual(told.stretches.last?.isCut, true)
+        try desk.keep(moment(.boundary(.end), copy), of: 7)
+        told = try desk.summary(7, live: nil, old: nil)
+        XCTAssertEqual(told.total?.isCut, true)
+        XCTAssertEqual(told.stretches.last?.isCut, true)
+    }
+
+    /// A folder made again where the copy was, or a copy of another
+    /// repository there, is not the task's copy.
+    func testAnotherFolderInThePlaceOfTheCopyIsNotIt() throws {
+        for isRepository in [false, true] {
+            let name = isRepository ? "w2" : "w"
+            let copy = api.worktree(name)
+            try desk.keep(moment(.boundary(.start), copy, named: true), of: 7)
+            api.write("price\n", "p", in: copy)
+            api.commit("the price", in: copy)
+            XCTAssertEqual(try files(live: copy)["all"], ["p"])
+            api.git(["worktree", "remove", "--force", copy])
+            if isRepository {
+                app.git(["worktree", "add", "-q", "-b", "stranger", copy])
+            } else {
+                try FileManager.default.createDirectory(atPath: copy + "/build", withIntermediateDirectories: true)
+            }
+            let now = desk.copy(7, named: nil, kept: nil, cwd: nil, isStart: false)
+            XCTAssertEqual(now.root, copy, name)
+            XCTAssertTrue(now.isGuess, name)
+            XCTAssertEqual(try files(live: copy, named: false)["all"], ["p"], name)
+            XCTAssertEqual(try desk.workDone(7, others: [])?.found.count, 1, name)
+            // Its worktree put back, the work goes on there.
+            try FileManager.default.removeItem(atPath: copy)
+            app.git(["worktree", "prune"])
+            api.git(["worktree", "add", "-q", copy, name])
+            XCTAssertTrue(desk.copy(7, named: nil, kept: nil, cwd: nil, isStart: false).isNamed, name)
+            api.write("more\n", "q", in: copy)
+            XCTAssertEqual(try files(live: copy)["all"], ["p", "q"], name)
+            try FileManager.default.removeItem(atPath: desk.store(7).folder)
+        }
+    }
+
+    /// Merged into the copy of another task, a commit is still the work of
+    /// the task it was made for, its copy there or gone.
+    func testACommitMergedIntoAnotherTaskHoldsItsOwn() throws {
+        let copy = api.worktree("w"), other = api.worktree("w2")
+        try desk.keep(moment(.boundary(.start), copy, named: true), of: 7)
+        try desk.keep(moment(.boundary(.start), other, named: true), of: 8)
+        api.write("price\n", "p", in: copy)
+        api.commit("the price", in: copy)
+        _ = try files(live: copy)
+        api.now += 60
+        api.git(["merge", "-q", "--ff-only", "w"], in: other)
+        XCTAssertEqual(try desk.workDone(7, others: [])?.found.count, 1)
+        api.git(["worktree", "remove", "--force", copy])
+        XCTAssertEqual(try desk.workDone(7, others: [])?.found.count, 1)
+    }
+
+    /// The other way round: merged from another task's copy, it holds
+    /// nobody but that task, its copy there or gone.
+    func testACommitMergedFromAnotherTaskHoldsNothing() throws {
+        let copy = api.worktree("w"), other = api.worktree("w2")
+        try desk.keep(moment(.boundary(.start), copy, named: true), of: 7)
+        try desk.keep(moment(.boundary(.start), other, named: true), of: 8)
+        api.write("price\n", "p", in: other)
+        api.commit("the price", in: other)
+        _ = try desk.summary(8, live: moment(.copy, other, named: true), old: nil)
+        api.now += 60
+        api.git(["merge", "-q", "--ff-only", "w2"], in: copy)
+        XCTAssertNil(try desk.workDone(7, others: []))
+        api.git(["worktree", "remove", "--force", other])
+        XCTAssertNil(try desk.workDone(7, others: []))
+    }
+
+    /// Let go is looked at once more, and what others leave in the copy
+    /// before it is taken again is still not the task's.
+    func testWhatWasLeftWhileATaskWasLetGoIsNotItsOwn() throws {
+        let copy = api.worktree("w")
+        try desk.keep(moment(.boundary(.start), copy, named: true), of: 7)
+        api.write("price\n", "p", in: copy)
+        try desk.keep(moment(.release, copy, named: true), of: 7)
+        api.write("theirs\n", "o", in: copy)
+        try desk.keep(moment(.boundary(.start), copy, named: true), of: 7)
+        XCTAssertEqual(try files(live: copy)["all"], ["p"])
     }
 }

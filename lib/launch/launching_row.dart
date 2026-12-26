@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show setEquals;
+
 import '../app/formatting.dart';
 import '../core/model/agent_session.dart';
 import 'launch_login.dart';
@@ -22,6 +24,7 @@ final class LaunchingSession {
     this.storage = '',
     this.job,
     this.tty,
+    this.gone = const {},
     this.sectionId,
     this.shown = false,
     this.seen = false,
@@ -51,6 +54,10 @@ final class LaunchingSession {
   /// helper's row of codex's window there takes its place, and the centre
   /// showing the terminal lights it.
   final String? tty;
+
+  /// The rows of the codex windows that were on [tty] before it was this
+  /// terminal's: none of them is the launch's (`ShellTerminal.gone`).
+  final Set<String> gone;
 
   /// The section of the owner's it is going into and is not in yet.
   final String? sectionId;
@@ -95,6 +102,7 @@ final class LaunchingSession {
       other.storage == storage &&
       other.job == job &&
       other.tty == tty &&
+      setEquals(other.gone, gone) &&
       other.sectionId == sectionId &&
       other.shown == shown &&
       other.seen == seen &&
@@ -109,6 +117,7 @@ final class LaunchingSession {
     storage,
     job,
     tty,
+    Object.hashAllUnordered(gone),
     sectionId,
     shown,
     seen,
@@ -169,6 +178,6 @@ String? _rowOf(List<AgentSession> rows, LaunchingSession launch) =>
     switch ((launch.job, launch.tty)) {
       (final job?, _) => launchedRow(rows, job),
       (null, final tty?) when launch.vendor == AgentVendor.codex =>
-        launchedCodexRow(rows, tty),
+        launchedCodexRow(rows, tty, gone: launch.gone),
       _ => null,
     };

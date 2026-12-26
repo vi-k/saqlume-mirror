@@ -238,6 +238,10 @@ void main() {
       async.elapse(const Duration(seconds: 2));
 
       conductor.follow([
+        _jobRow('aaaaaaaa', tty: 'ttys010'),
+        _jobRow('bbbbbbbb'),
+      ]);
+      conductor.follow([
         _jobRow('aaaaaaaa'),
         _jobRow('bbbbbbbb', tty: 'ttys010'),
       ]);
@@ -269,6 +273,62 @@ void main() {
         (console.showing, console.folder),
         (null, '/Users/owner/work/panel'),
       );
+    });
+  });
+
+  // «при создании новой сессии, если быстро переключиться на Беседу и начать
+  // писать, через какое-то время промпт стирается» (the owner, 2026-12-26):
+  // the terminal of a console let go is the next one's by the same name, and
+  // the helper still says who was there.
+  test('a console on a terminal another just left is not taken for it', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld()..leavesOnWrite = {'\x1a'};
+      world.ttys[4243] = 'ttys010';
+      final conductor = _conductor(async, world, limit: 1);
+      _open(async, conductor, 'aaaaaaaa');
+      final before = [_jobRow('aaaaaaaa', tty: 'ttys010')];
+      conductor.follow(before);
+      conductor.hide();
+
+      final next = _open(async, conductor, 'bbbbbbbb');
+      expect(next.tty, 'ttys010', reason: 'the terminal let go');
+      conductor.follow(before);
+      expect(next.showing, 'bbbbbbbb');
+
+      // However long the helper takes, and through a snapshot missed.
+      async.elapse(const Duration(seconds: 30));
+      conductor
+        ..follow(null)
+        ..follow(before);
+      expect(next.showing, 'bbbbbbbb');
+
+      conductor.follow([
+        _jobRow('aaaaaaaa'),
+        _jobRow('bbbbbbbb', tty: 'ttys010'),
+      ]);
+      expect(next.showing, 'bbbbbbbb');
+
+      // Caught up, the helper is believed again, of that job too.
+      conductor.follow(before);
+      expect(next.showing, 'aaaaaaaa');
+    });
+  });
+
+  // The window started again: its consoles get the terminals the ones before
+  // had, and the first snapshot is of those.
+  test('the first snapshot is no word of a console open before it', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld();
+      final conductor = _conductor(async, world);
+      final console = _open(async, conductor, 'bbbbbbbb');
+
+      conductor.follow([_jobRow('aaaaaaaa', tty: 'ttys010')]);
+      expect(console.showing, 'bbbbbbbb');
+
+      conductor
+        ..follow([_jobRow('bbbbbbbb', tty: 'ttys010')])
+        ..follow([_jobRow('aaaaaaaa', tty: 'ttys010')]);
+      expect(console.showing, 'aaaaaaaa');
     });
   });
 

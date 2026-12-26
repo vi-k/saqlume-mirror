@@ -2153,17 +2153,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         _reportShellTerminals();
         continue;
       }
-      final tty = terminal.shell.tty;
-      final row = tty == null
-          ? null
-          : rows
-                .where(
-                  (row) =>
-                      row.vendor == AgentVendor.codex &&
-                      row.tty == tty &&
-                      !row.isThreadRow,
-                )
-                .firstOrNull;
+      final row = rows.where(terminal.holdsCodex).firstOrNull;
       if (row != null && !launch.marked) {
         launch.marked = true;
         carryLaunchPrompt(_codexLaunchId(terminal), row);
@@ -2617,6 +2607,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             name: launch.name,
             vendor: AgentVendor.codex,
             tty: terminal.shell.tty,
+            gone: terminal.gone,
             sectionId: launch.sectionId,
             shown: widget.controller.centreTerminal == terminal.id,
             seen: launch.marked,
@@ -2705,11 +2696,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   void _markResumedOwn() {
     final rows = widget.controller.snapshot?.agentRows ?? const [];
     for (final terminal in widget.consoles.shellTerminals) {
-      final tty = terminal.shell.tty;
-      if (terminal.resuming == null || tty == null) continue;
-      final row = rows
-          .where((row) => row.vendor == AgentVendor.codex && row.tty == tty)
-          .firstOrNull;
+      if (terminal.resuming == null) continue;
+      final row = rows.where(terminal.holdsCodex).firstOrNull;
       if (row == null) continue;
       terminal.resuming = null;
       if (row.own == true) continue;
@@ -2814,13 +2802,14 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     ShellTerminal terminal,
     String thread,
     List<AgentSession> rows,
-  ) {
-    final tty = terminal.shell.tty;
-    if (tty == null) return false;
-    final codex = rows.where((row) => row.vendor == AgentVendor.codex);
-    return codex.any((row) => !row.isThreadRow && row.tty == tty) &&
-        codex.any((row) => row.isThreadRow && row.threadId == thread);
-  }
+  ) =>
+      rows.any(terminal.holdsCodex) &&
+      rows.any(
+        (row) =>
+            row.vendor == AgentVendor.codex &&
+            row.isThreadRow &&
+            row.threadId == thread,
+      );
 
   /// The window's terminals with no agent: their rows for the side, the list
   /// for the window's memory, and the terminals they run on for whose
@@ -2851,14 +2840,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     }
     final names = widget.consoles.shellTerminalNames;
     final folders = widget.consoles.shellTerminalFolders;
-    final codex = {
-      for (final row
-          in widget.controller.snapshot?.agentRows ?? const <AgentSession>[])
-        if (row.vendor == AgentVendor.codex && !row.isThreadRow) ?row.tty,
-    };
     widget.controller.reportTerminalRows([
       for (final terminal in terminals)
-        if (!terminal.forCodex && !codex.contains(terminal.shell.tty))
+        if (!runsCodex(terminal, seen))
           (
             id: terminal.id,
             name: names[terminal.id] ?? terminal.id,

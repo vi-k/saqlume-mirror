@@ -1148,6 +1148,11 @@ and this project uses
 - **A question over running work calls you again.** Claude Code 2.1.358 marks a
   session whose command still runs in another way, and saqlume took its
   question at the end of the turn for work going on.
+- **A new session's prompt is not wiped as you write it.** A new session could
+  get the terminal of a console saqlume had just let go, and for a few seconds
+  its Conversation was the other session's: what you wrote went into that
+  session's draft, and the field came up empty. The Conversation is the new
+  session's own from the first second, for Codex too.
 - **A build daemon is not an orphan.** Gradle leaves its daemon running for the
   next builds, of other sessions too, and the Processes block listed it under
   **Orphans** as `java` and said that nothing waits for it. Gradle and Kotlin

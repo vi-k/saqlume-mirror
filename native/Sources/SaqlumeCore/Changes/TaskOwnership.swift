@@ -77,11 +77,8 @@ struct TaskOwnership: Equatable, Sendable {
         for fact in try facts(of: known, git: git) { made.add(fact) }
         // Asked of git at once: a long work has a hundred entries, and a run
         // for each was most of the wait.
-        let written = journal.entries.filter { entry in
-            action(entry.message).isWritten && entry.new != entry.old && spans.contains { $0.contains(entry.at) }
-        }
         let writtenFacts = Dictionary(
-            try facts(of: Set(written.map(\.new)).sorted(), git: git).map { ($0.hash, $0) }, uniquingKeysWith: { $1 })
+            try facts(of: written(journal, spans: spans).sorted(), git: git).map { ($0.hash, $0) }, uniquingKeysWith: { $1 })
 
         for span in spans {
             if !span.head.isEmpty {
@@ -208,6 +205,14 @@ struct TaskOwnership: Equatable, Sendable {
         case "merge", "pull": return .brought(merge: true)
         default: return .brought(merge: false)
         }
+    }
+
+    /// The commits the journal of a copy says were written in it, not
+    /// brought there, while [spans] went on.
+    static func written(_ journal: RefJournal, spans: [WorkSpan]) -> Set<String> {
+        Set(journal.entries.filter { entry in
+            action(entry.message).isWritten && entry.new != entry.old && spans.contains { $0.contains(entry.at) }
+        }.map(\.new))
     }
 
     // MARK: Facts

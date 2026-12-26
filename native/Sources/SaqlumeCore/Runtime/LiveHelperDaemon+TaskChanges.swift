@@ -221,7 +221,7 @@ extension LiveHelperDaemon {
             let kept = said[step.number]
             let past = Self.past(of: view, item: item, index: after, root: desk.root, zone: desk.zone)
 
-            let (moment, root, old) = await Task.detached { () -> (ChangeMoment, String?, OldTask?) in
+            let (moment, copy, old) = await Task.detached { () -> (ChangeMoment, TaskChangeDesk.Copy, OldTask?) in
                 let changes = Self.changeDesk(base: base, project: project, repositories: repositories)
                 let copy = changes.copy(
                     step.number, named: named, kept: kept, cwd: stands, isStart: step.move == .boundary(.start))
@@ -233,15 +233,15 @@ extension LiveHelperDaemon {
                         move: step.move, stage: step.stage, round: step.round, returned: step.returned,
                         brief: step.brief, packet: step.packet, at: at, root: copy.root, isNamed: copy.isNamed,
                         isShared: changes.isShared(copy.root, with: others, named: said),
-                        capture: taken.capture, failed: taken.failed), copy.root, old
+                        capture: taken.capture, failed: taken.failed), copy, old
                 )
             }.value
-            copies[step.number] = root
+            copies[step.number] = copy.isGone ? nil : copy.root
             let turn = inChangesTurn(of: project) {
                 let changes = Self.changeDesk(base: base, project: project, repositories: repositories)
                 let others = await scanned.value.folders(besides: key)
                 var moment = moment
-                moment.isShared = moment.isShared || changes.isShared(root, by: others)
+                moment.isShared = moment.isShared || changes.isShared(copy.root, by: others)
                 try changes.keep(moment, of: step.number, old: old)
             }
             let done = Task { [weak self] in
@@ -438,14 +438,17 @@ extension LiveHelperDaemon {
         let base = baseDirectory.path
         let folder = place.folder
         let repositories = repositories(of: project)
-        let (isUnknown, among) = await Task.detached { () -> (Bool, [String]) in
+        let refused = await Task.detached { () -> TrackerRefusal? in
             let changes = Self.changeDesk(base: base, project: project, repositories: repositories)
-            guard changes.copy(number, named: nil, kept: kept, cwd: folder, isStart: false).isGuess else {
-                return (false, [])
+            let copy = changes.copy(number, named: nil, kept: kept, cwd: folder, isStart: false)
+            guard copy.isGuess else { return nil }
+            if copy.isGone { return .copyUnnamed(number, project, gone: copy.root) }
+            if repositories.hasOthers {
+                return .copyUnnamed(number, project, among: repositories.all.map(\.folder))
             }
-            return repositories.hasOthers ? (true, repositories.all.map(\.folder)) : (changes.hasOtherCopies, [])
+            return changes.hasOtherCopies ? .copyUnnamed(number, project) : nil
         }.value
-        if isUnknown { throw TrackerRefusal.copyUnnamed(number, project, among: among) }
+        if let refused { throw refused }
     }
 
     /// Whether a step onto stage [key], or a handing over with no stages,
