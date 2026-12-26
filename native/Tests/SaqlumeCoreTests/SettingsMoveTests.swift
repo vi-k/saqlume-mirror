@@ -49,9 +49,10 @@ final class SettingsMoveTests: XCTestCase {
         let changes = SettingsJournal(data: fixture.root).changes
         XCTAssertEqual(Set(changes.map(\.key)), Set(written.keys))
         XCTAssertTrue(changes.allSatisfy { $0.by == .moved })
-        for lock in HelperSettings.ofState {
-            XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains(lock.key), lock.key)
-        }
+        // Those under the lock are shown there too, and set nothing.
+        let shown = SettingsFile.parse(try Data(contentsOf: file), catalog: SettingCatalog()).locked
+        XCTAssertEqual(shown, HelperSettings.locked(in: Self.chosen, catalog: SettingCatalog()))
+        XCTAssertEqual(shown.count, HelperSettings.ofState.count)
 
         let kept = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: state))
         for field in HelperSettings.ofFile { XCTAssertNil(kept[field.stored.rawValue], field.key) }

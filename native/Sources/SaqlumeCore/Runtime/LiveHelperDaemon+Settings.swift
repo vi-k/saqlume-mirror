@@ -21,6 +21,8 @@ struct SettingChangeRequest: Equatable, Sendable {
     var preview = false
     /// The owner's words that ask for it, as the session quotes them.
     var quote: String?
+    /// Why, for the owner who answers it (task 560).
+    var why: String?
 }
 
 extension LiveHelperDaemon {
@@ -30,6 +32,10 @@ extension LiveHelperDaemon {
         guard let desk = foundation?.settings else { return }
         await moveSettings()
         await desk.look()
+        if let foundation {
+            await settleLocks(desk: desk, files: HelperStateFile(data: foundation.paths.baseDirectory))
+            if await refreshSettingAsks(of: desk) { await publishIncidentSnapshot() }
+        }
         await showSettingsProblems(of: desk)
     }
 
@@ -54,8 +60,13 @@ extension LiveHelperDaemon {
     static let changesOfOneShown = 10
 
     func describeSettings(_ asked: SettingsQuestion, context: RequestContext) async throws -> HelperRouteResponse {
-        _ = try await callerSession(context)
+        let caller = try await callerSession(context)
         let desk = try requireFoundation().settings
+        // One with no name of its own yet has asked for nothing.
+        let agent = try? await trackerAgent(context)
+        let waiting: SettingAsk? = if case let .object(session) = caller, case let .string(row)? = session["id"] {
+            settingAsks.waiting(of: row)
+        } else { nil }
         await desk.look(now: true)
         let journal = await desk.journal
         if asked.changes {
@@ -88,9 +99,15 @@ extension LiveHelperDaemon {
             fields["no_effect"] = spec.idle?(values, around).map(JSONValue.string)
             fields["unit"] = spec.unit.map(JSONValue.string)
             fields["effect"] = spec.effect.map { .string($0(value, catalog.host)) }
-            if case let .owner(place) = spec.lock {
-                fields["owner_only"] = .bool(true)
-                fields["where"] = .string("Saqlume's Settings, \(place)")
+            if case let .owner(place, _) = spec.lock {
+                fields["owner_confirms"] = .bool(true)
+                fields["where"] = place.map { .string("Saqlume's Settings, \($0)") }
+                if let waiting, waiting.key == spec.key {
+                    fields["asked"] = Self.wire(waiting.value.json, at: waiting.at)
+                }
+                if let refused = agent.flatMap({ refusal(of: spec.key, to: $0.holder, process: $0.process) }) {
+                    fields["refused"] = Self.wire(refused.value, at: refused.at)
+                }
             }
             if asked.keys != nil {
                 let changes = journal.changes.filter { $0.key == spec.key }.suffix(Self.changesOfOneShown)
@@ -115,11 +132,14 @@ extension LiveHelperDaemon {
     /// Changes one setting on the owner's words, said to this session or in
     /// the feed of what it holds.
     func setSetting(_ asked: SettingChangeRequest, context: RequestContext) async throws -> HelperRouteResponse {
-        _ = try await callerSession(context)
+        // Watching nothing, it knows no session, and this one would hear that
+        // it is none.
+        guard shared.settings().monitoringEnabled else { throw SettingRefusal.monitoringOff }
+        let caller = try await callerSession(context)
         let desk = try requireFoundation().settings
         let catalog = await desk.values.catalog
         guard let spec = catalog[asked.key] else { throw SettingRefusal.unknown(asked.key) }
-        if case let .owner(place) = spec.lock { throw SettingRefusal.ownerOnly(asked.key, place: place) }
+        if spec.lock != .none { return try await askForSetting(asked, spec, by: caller, context: context) }
         let value = try await askedValue(asked)
 
         let outcome: SettingsDesk.Outcome
@@ -176,6 +196,10 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: "setting_set", payload: payload)
     }
 
+    private static func wire(_ value: JSONValue, at moment: Date) -> JSONValue {
+        .object(["value": value, "at": .string(ISO8601DateFormatter().string(from: moment))])
+    }
+
     private static func wire(_ change: SettingChange) -> JSONValue {
         var fields: [String: JSONValue] = [
             "at": .string(ISO8601DateFormatter().string(from: change.at)), "key": .string(change.key),
@@ -187,6 +211,14 @@ extension LiveHelperDaemon {
             fields["session_name"] = name.map(JSONValue.string)
             fields["words"] = .string(words)
         }
+        switch change.askedBy {
+        case nil: break
+        case .file: fields["asked_by"] = .string("file")
+        case let .session(_, name):
+            fields["asked_by"] = .string("session")
+            fields["session_name"] = name.map(JSONValue.string)
+        }
+        fields["refused"] = change.refused?.json
         return .object(fields)
     }
 
@@ -237,7 +269,12 @@ enum SettingRefusal: Error, Equatable, Sendable {
     case noValue
     case notAllowed(String, String)
     case ownerWord(String)
-    case ownerOnly(String, place: String?)
+    case ownerOnly(String)
+    /// Of a setting under the owner's lock (task 560).
+    case noReason(String)
+    case refused(String, Date)
+    case askGone
+    case monitoringOff
     case busy
     case file(String)
 
@@ -246,7 +283,7 @@ enum SettingRefusal: Error, Equatable, Sendable {
         case let .unknown(key): self = .unknown(key)
         case let .notAllowed(key, allowed): self = .notAllowed(key, allowed)
         case let .ownerWord(key): self = .ownerWord(key)
-        case let .ownerOnly(key): self = .ownerOnly(key, place: nil)
+        case let .ownerOnly(key): self = .ownerOnly(key)
         case let .needs(key, _): self = .notAllowed(key, "off until what it needs is there")
         case .file(.busy): self = .busy
         case let .file(failure): self = .file(failure.words)
@@ -262,6 +299,10 @@ extension SettingRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .notAllowed: "setting_not_allowed"
         case .ownerWord: "setting_owner_word"
         case .ownerOnly: "setting_owner_only"
+        case .noReason: "setting_no_reason"
+        case .refused: "setting_refused"
+        case .askGone: "setting_ask_gone"
+        case .monitoringOff: "monitoring_off"
         case .busy: "setting_file_busy"
         case .file: "setting_not_written"
         }
@@ -278,9 +319,20 @@ extension SettingRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case let .ownerWord(key):
             "Nothing changed: a setting is changed on the owner's words alone, and quote is in none they said to "
                 + "this session, or in the feed of what it holds, since \(key) was last changed."
-        case let .ownerOnly(key, place):
-            "Nothing changed: \(key) limits the agents themselves, and only the owner changes it"
-                + (place.map { ", in Saqlume's Settings, \($0)" } ?? "") + "."
+        case let .ownerOnly(key):
+            "Nothing changed: \(key) limits the agents themselves, and only the owner's press changes it."
+        case let .noReason(key):
+            "Nothing changed: \(key) limits the agents themselves, and the owner is asked about it. Say in why, in "
+                + "their language and in one or two sentences, what you need it for: they read it beside the buttons."
+        case let .refused(key, at):
+            "Nothing changed: the owner chose not to change \(key) to this at "
+                + "\(ISO8601DateFormatter().string(from: at)) and has not written to this session since. Do not ask "
+                + "again; if it matters, say so to them in words."
+        case .askGone:
+            "Nothing changed: nobody asks for this any more."
+        case .monitoringOff:
+            "Nothing changed: Saqlume does not watch the agents now, so it cannot tell which session asks. Only the "
+                + "owner turns that on, in Saqlume's Settings, Monitoring."
         case .busy:
             "Nothing changed: somebody keeps writing the settings file."
         case let .file(reason):

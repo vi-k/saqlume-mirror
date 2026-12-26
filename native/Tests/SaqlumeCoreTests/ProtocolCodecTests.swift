@@ -320,6 +320,13 @@ final class ProtocolCodecTests: XCTestCase {
         XCTAssertEqual(problems.line, 4)
         XCTAssertEqual(problems.allowed, .init(.integer(1...14)))
         XCTAssertTrue(problems.announced)
+        // What waits for the owner's press (task 560).
+        let asks = try XCTUnwrap(decodedSnapshot.settingAsks)
+        XCTAssertEqual(asks.map(\.by), ["file", "session"])
+        XCTAssertEqual(asks.map(\.now), [.string("allow"), .string("ask")])
+        XCTAssertEqual(asks.map(\.sessionID), [nil, "codex-42-1755648000"])
+        XCTAssertEqual(asks.last?.sessionCwd, "~/development/my/saqlume")
+        XCTAssertEqual(decodedSnapshot.settingAsksMore, 2)
         // A conversation Claude Code unloaded, beside the rows that are processes.
         XCTAssertEqual(decodedSnapshot.unloadedSessions, [UnloadedSession(
             id: "job-claude-501-bb0b8993",

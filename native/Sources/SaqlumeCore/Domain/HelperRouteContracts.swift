@@ -168,6 +168,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case describeSettings = "describe_settings"
     case setSetting = "set_setting"
     case changeSetting = "change_setting"
+    case answerSettingAsk = "answer_setting_ask"
 
     /// The route a request of this kind is read as: itself, or the route
     /// of a name kept from before.
@@ -1079,6 +1080,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// The owner's press in the window: one setting to one value, or back to
     /// its default (task 559).
     case changeSetting(SettingChangeRequest)
+    /// The owner's press on a plaque about a setting under their lock: to
+    /// change it as asked, or not (task 560).
+    case answerSettingAsk(id: String, change: Bool)
 
     var kind: HelperRouteKind {
         switch self {
@@ -1233,6 +1237,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .describeSettings: .describeSettings
         case .setSetting: .setSetting
         case .changeSetting: .changeSetting
+        case .answerSettingAsk: .answerSettingAsk
         }
     }
 }

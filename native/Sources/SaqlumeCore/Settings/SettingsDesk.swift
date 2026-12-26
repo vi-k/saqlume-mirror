@@ -37,6 +37,10 @@ actor SettingsDesk {
     /// Settings whose value in the file waits for something: the default is in
     /// force meanwhile.
     private var held: [String: SettingNeed] = [:]
+    /// The settings under the owner's lock as the helper has them in force,
+    /// where not the default, and those whose line it has yet to put right.
+    /// Nil till it says: then no line is a proposal.
+    private var confirmed: (changed: [String: SettingValue], owed: Set<String>)?
     private(set) var journal: SettingsJournal
     /// The mistakes in the file a window told the owner of, by their id: kept
     /// beside the file, so a restart of the helper does not call again.
@@ -140,6 +144,11 @@ actor SettingsDesk {
             settled.reading.problems.append(SettingsFile.Problem(
                 line: line, key: key, found: value.literal, kind: .needs(need)))
         }
+        for (key, wrong) in onlyThere() {
+            guard let line = settled.reading.lines[key] else { continue }
+            settled.reading.problems.append(SettingsFile.Problem(
+                line: line, key: key, found: wrong.literal, kind: .ownerOnly))
+        }
         settled.reading.problems.sort { $0.line < $1.line }
         values.changed = settled.changed
         // Put right: the same mistake made anew is told anew.
@@ -158,6 +167,57 @@ actor SettingsDesk {
         }
         held[key] = need
         await settle(since: values)
+    }
+
+    // MARK: - Under the owner's lock
+
+    /// The helper has `changed` in force of the settings under the lock, the
+    /// rest at their defaults, and the lines of `owed` yet to put right.
+    func confirm(_ changed: [String: SettingValue], owed: Set<String>) async {
+        confirmed = (changed, owed)
+        await settle(since: values)
+    }
+
+    /// What the file proposes for the settings under the lock: the value of a
+    /// line that says other than what is in force, and the default where the
+    /// line of a changed one is gone. Nothing while the file does not read.
+    var offered: [String: SettingValue] {
+        proposed().filter { key, value in !isOnlyThere(key, value) }
+    }
+
+    /// The settings whose line was taken out though only the Settings page
+    /// sets what that would make of them: the line is to be put back.
+    var toPutBack: [String] {
+        onlyThere().map(\.0).filter { read.reading.lines[$0] == nil }.sorted()
+    }
+
+    private func onlyThere() -> [(String, SettingValue)] {
+        proposed().filter { isOnlyThere($0.key, $0.value) }.map { ($0.key, $0.value) }
+    }
+
+    private func isOnlyThere(_ key: String, _ value: SettingValue) -> Bool {
+        guard case let .owner(_, only)? = values.catalog[key]?.lock else { return false }
+        return only == value
+    }
+
+    private func proposed() -> [String: SettingValue] {
+        guard let confirmed, read.trouble == nil else { return [:] }
+        let catalog = values.catalog
+        return catalog.specs.reduce(into: [:]) { found, spec in
+            guard spec.lock != .none, !confirmed.owed.contains(spec.key), !read.reading.broken.contains(spec.key)
+            else { return }
+            let byDefault = spec.byDefault(catalog.host)
+            let said = read.reading.locked[spec.key] ?? byDefault
+            if said != confirmed.changed[spec.key] ?? byDefault { found[spec.key] = said }
+        }
+    }
+
+    /// Writes the line of `key` as the helper has it in force, or takes it out
+    /// for the default.
+    func mirror(_ key: String) async throws(SettingsStore.Failure) {
+        let value = confirmed?.changed[key]
+        try store.change { SettingsFile.replacing(key, with: value, in: $0) }
+        await take()
     }
 
     /// What the file says of `key`, held or not; nil when it says nothing.
@@ -181,7 +241,11 @@ actor SettingsDesk {
     // MARK: - What the owner is told
 
     /// What is wrong in the file; nil when nothing is.
-    var problems: SettingsProblems? { SettingsProblems(settled, values: values, announced: announced) }
+    var problems: SettingsProblems? {
+        var inForce = values
+        inForce.changed.merge(confirmed?.changed ?? [:]) { $1 }
+        return SettingsProblems(settled, values: inForce, announced: announced)
+    }
 
     /// A window showed the banner of the mistakes `id`.
     func announce(_ id: String) {
@@ -247,9 +311,13 @@ actor SettingsDesk {
 
     /// Writes into the journal a change made elsewhere: of a setting under the
     /// owner's lock, which the helper keeps with its state.
-    func note(_ key: String, was: SettingValue?, now: SettingValue?, by author: SettingChange.Author) {
+    func note(
+        _ key: String, was: SettingValue?, now: SettingValue?, by author: SettingChange.Author,
+        askedBy: SettingChange.Asker? = nil, refused: SettingValue? = nil
+    ) {
         do {
-            try journal.add(SettingChange(at: clock(), key: key, was: was, now: now, by: author))
+            try journal.add(SettingChange(
+                at: clock(), key: key, was: was, now: now, by: author, askedBy: askedBy, refused: refused))
         } catch { trouble(error) }
     }
 

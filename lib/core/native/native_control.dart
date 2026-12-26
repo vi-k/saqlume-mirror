@@ -1439,6 +1439,7 @@ final class ConsentPanelText {
     this.alsoAsked,
     this.waiting,
     this.allowSession,
+    this.armDelay,
   });
 
   final String sessionId;
@@ -1450,8 +1451,9 @@ final class ConsentPanelText {
   /// The agent's reason, in quotes.
   final String reason;
 
-  /// That the answer covers more commands of this session; none when there
-  /// are none.
+  /// The small line under the reason: that the answer covers more commands of
+  /// this session, or what a setting asked for leads to; none when there is
+  /// nothing to add.
   final String? alsoAsked;
 
   /// «2 more»: the other sessions waiting; none when nobody else waits.
@@ -1475,6 +1477,10 @@ final class ConsentPanelText {
   /// host measures, since only it knows its lines.
   final String tooLong;
 
+  /// How long the buttons take no press after the panel appears; the host's
+  /// own when none is said.
+  final Duration? armDelay;
+
   Map<String, Object?> toWire() => {
     'sessionId': sessionId,
     'title': title,
@@ -1488,6 +1494,7 @@ final class ConsentPanelText {
     'allowSession': ?allowSession,
     'tooltip': tooltip,
     'tooLong': tooLong,
+    'armDelayMs': ?armDelay?.inMilliseconds,
   };
 
   @override
@@ -1504,7 +1511,8 @@ final class ConsentPanelText {
       other.allow == allow &&
       other.allowSession == allowSession &&
       other.tooltip == tooltip &&
-      other.tooLong == tooLong;
+      other.tooLong == tooLong &&
+      other.armDelay == armDelay;
 
   @override
   int get hashCode => Object.hash(
@@ -1520,5 +1528,6 @@ final class ConsentPanelText {
     allowSession,
     tooltip,
     tooLong,
+    armDelay,
   );
 }

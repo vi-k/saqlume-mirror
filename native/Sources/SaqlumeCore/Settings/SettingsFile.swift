@@ -28,7 +28,7 @@ enum SettingsFile {
             case unknown
             /// The key stands again below, and that line counts.
             case repeated
-            /// A setting under the owner's lock: no line of the file moves it.
+            /// A value only the owner's press on the Settings page sets.
             case ownerOnly
             /// The line is right, and what the setting needs is not there yet.
             case needs(SettingNeed)
@@ -45,6 +45,9 @@ enum SettingsFile {
     struct Reading: Equatable, Sendable {
         /// The settings the file sets, each a value it may have.
         var values: [String: SettingValue] = [:]
+        /// What the file says of the settings under the owner's lock: it sets
+        /// none of them, and what differs waits for the owner's press.
+        var locked: [String: SettingValue] = [:]
         /// The settings with a line that is wrong and none that is right:
         /// what was in force before stays.
         var broken: Set<String> = []
@@ -59,17 +62,13 @@ enum SettingsFile {
             let number = index + 1
             guard let line = Line(bytes) else { continue }
             guard let key = line.key else {
-                let named = line.named.flatMap { catalog[$0] }.flatMap { $0.lock == .none ? $0.key : nil }
+                let named = line.named.flatMap { catalog[$0]?.key }
                 reading.problems.append(Problem(line: number, key: named, found: nil, kind: .malformed))
                 if let named { reading.broken.insert(named) }
                 continue
             }
             guard let spec = catalog[key] else {
                 reading.problems.append(Problem(line: number, key: key, found: line.written, kind: .unknown))
-                continue
-            }
-            guard spec.lock == .none else {
-                reading.problems.append(Problem(line: number, key: key, found: line.written, kind: .ownerOnly))
                 continue
             }
             let kind = spec.kind(catalog.host)
@@ -81,12 +80,13 @@ enum SettingsFile {
             }
             if let earlier = reading.lines[key] {
                 reading.problems.append(
-                    Problem(line: earlier, key: key, found: reading.values[key]?.literal, kind: .repeated))
+                    Problem(line: earlier, key: key, found: (reading.values[key] ?? reading.locked[key])?.literal, kind: .repeated))
             }
-            reading.values[key] = taken
+            if spec.lock == .none { reading.values[key] = taken } else { reading.locked[key] = taken }
             reading.lines[key] = number
         }
         reading.broken.subtract(reading.values.keys)
+        reading.broken.subtract(reading.locked.keys)
         reading.problems.sort { $0.line < $1.line }
         return reading
     }

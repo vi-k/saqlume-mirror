@@ -292,6 +292,11 @@ struct Settings: Codable, Equatable, Sendable {
     /// here is only that the number is a number the machine can afford.
     var compactProcessRows: Int
 
+    /// How long the buttons of a plaque take no press after it appears, in
+    /// milliseconds: a click meant for what stood there must not answer it.
+    /// The setting `consent.arm_delay`, under the owner's lock.
+    var consentArmMilliseconds: Int
+
     /// The sections the owner made inside the folders of his sessions, in the
     /// order he made them.
     ///
@@ -357,6 +362,7 @@ struct Settings: Codable, Equatable, Sendable {
         pinnedDevices: [String] = [],
         pinnedFolders: [String] = [],
         compactProcessRows: Int = Settings.defaultCompactProcessRows,
+        consentArmMilliseconds: Int = Settings.defaultConsentArmMilliseconds,
         agentSections: [AgentSectionChoice] = [],
         sessionSections: [String: String] = [:],
         sectionOrder: [String] = [],
@@ -396,6 +402,7 @@ struct Settings: Codable, Equatable, Sendable {
             max(compactProcessRows, 1),
             Settings.maximumCompactProcessRows
         )
+        self.consentArmMilliseconds = Settings.armDelay(consentArmMilliseconds)
         self.agentSections = agentSections
         self.sessionSections = sessionSections
         self.sectionOrder = sectionOrder
@@ -433,6 +440,20 @@ struct Settings: Codable, Equatable, Sendable {
     /// panel offers, so it is a guard against a caller that has lost track of itself
     /// rather than a choice about the list.
     static let maximumCompactProcessRows = 50
+
+    /// Long enough for a click on its way to land and be told from an answer.
+    static let defaultConsentArmMilliseconds = 700
+
+    /// Shorter guards nothing, longer reads as a broken button.
+    static let consentArmMilliseconds = 300...5_000
+
+    /// Outside its bounds a delay is no word of the owner's: the default.
+    private static func armDelay(_ milliseconds: Int?) -> Int {
+        guard let milliseconds, consentArmMilliseconds.contains(milliseconds) else {
+            return defaultConsentArmMilliseconds
+        }
+        return milliseconds
+    }
 
     /// The most sections of his own the helper keeps. Far above what a panel
     /// 620 points tall can show; what it guards is the settings file, which
@@ -736,6 +757,7 @@ struct Settings: Codable, Equatable, Sendable {
         case pinnedDevices
         case pinnedFolders
         case compactProcessRows
+        case consentArmMilliseconds = "consentArmMs"
         case agentSections
         case sessionSections
         case sectionOrder
@@ -841,6 +863,8 @@ struct Settings: Codable, Equatable, Sendable {
             ),
             Settings.maximumCompactProcessRows
         )
+        consentArmMilliseconds = Settings.armDelay(
+            try container.decodeIfPresent(Int.self, forKey: .consentArmMilliseconds))
         // Absent is a settings file written before he could make a section,
         // and every session stood in its folder then.
         agentSections = try container.decodeIfPresent(

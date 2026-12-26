@@ -156,6 +156,7 @@ void main() {
         'allow': words.consentAllow,
         'tooltip': words.consentOpenSession,
         'tooLong': words.consentCommandTooLong,
+        'armDelayMs': 700,
       },
     ]);
 
@@ -421,6 +422,7 @@ void main() {
       'deny': words.privacyPromptGotIt,
       'tooltip': words.consentOpenSession,
       'tooLong': words.consentCommandTooLong,
+      'armDelayMs': 700,
     });
 
     // A press on it opens the session whose command it is.
@@ -438,6 +440,52 @@ void main() {
     expect(plaquesTold().last, containsPair('sessionId', 'session-1'));
     expect(runs.pending, hasLength(1), reason: 'the run is not answered');
     expect(askedForSettings(), isFalse);
+  });
+
+  /// A change of a setting goes to the panel as a request does: its own
+  /// buttons, no tick, the owner's delay, and for an edit of the file no
+  /// session to open.
+  testWidgets('a setting is told to the panel and answered from it', (
+    tester,
+  ) async {
+    await open(tester);
+    helper.publish(
+      snapshotJson(
+        settings: settingsJson(consentArmMilliseconds: 1200),
+        settingAsks: [settingAskJson(id: 'f-1', session: null)],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(plaquesTold().last, {
+      'sessionId': 'setting:f-1',
+      'title': words.consentSettingFile,
+      'command': words.consentSettingMoves(
+        words.settingsAgentPolicy,
+        'ask for each session',
+        'always allow',
+      ),
+      'reason': words.consentSettingFileReason,
+      'alsoAsked': words.consentRunsAllow,
+      'deny': words.consentSettingKeep,
+      'allow': words.consentSettingChange,
+      'tooltip': '',
+      'tooLong': words.consentCommandTooLong,
+      'armDelayMs': 1200,
+    });
+
+    await hostSays(tester, 'answerConsent', {
+      'sessionId': 'setting:f-1',
+      'allow': false,
+      'remember': false,
+    });
+    await tester.pumpAndSettle();
+    expect(
+      helper.requests
+          .singleWhere((request) => request.type == 'answer_setting_ask')
+          .payload,
+      {'id': 'f-1', 'change': false},
+    );
+    expect(plaquesTold().last, isNull);
   });
 
   testWidgets('runs and captures share one queue, oldest first', (
@@ -468,6 +516,7 @@ void main() {
       'allow': words.consentAllow,
       'tooltip': words.consentOpenSession,
       'tooLong': words.consentCommandTooLong,
+      'armDelayMs': 700,
     });
     expect(find.text(words.consentCallerOutside), findsOneWidget);
     expect(picture, isEmpty);

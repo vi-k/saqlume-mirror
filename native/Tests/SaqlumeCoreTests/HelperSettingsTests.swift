@@ -11,7 +11,8 @@ final class HelperSettingsTests: XCTestCase {
             HelperSettings.fields.map(\.key).sorted(),
             SettingCatalog.all.map(\.key).filter { $0 != Setting.runsAtOnce.key }.sorted())
         XCTAssertEqual(
-            HelperSettings.ofState.map(\.key), ["agents.run_commands", "agents.take_pictures", "agents.watch"])
+            HelperSettings.ofState.map(\.key),
+            ["agents.run_commands", "agents.take_pictures", "agents.watch", "consent.arm_delay"])
     }
 
     func testEveryValueASettingMayHaveIsReadBackAsItWasWritten() throws {

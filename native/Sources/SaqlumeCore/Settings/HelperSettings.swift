@@ -16,6 +16,8 @@ struct HelperField: Sendable {
 /// what the settings desk has in force. A new setting has no field here; code
 /// reads it by its handle (`Setting`).
 enum HelperSettings {
+    static let armDelay = "consent.arm_delay"
+
     /// Every one of them.
     static let fields: [HelperField] = [
         choice("sleep.prevent", .sleepMode, \.sleepMode),
@@ -33,10 +35,14 @@ enum HelperSettings {
         choice("agents.run_commands", .agentRunPolicy, \.agentRunPolicy),
         choice("agents.take_pictures", .agentCapturePolicy, \.agentCapturePolicy),
         flag("agents.watch", .monitoringEnabled, \.monitoringEnabled),
+        HelperField(
+            key: armDelay, stored: .consentArmMilliseconds, get: { .integer($0.consentArmMilliseconds) },
+            set: { if case let .integer(delay) = $1 { $0.consentArmMilliseconds = delay } }),
     ] + DefaultRules.all.filter(\.isEnabled).map(rule)
 
     /// Those the settings file sets. The others are under the owner's lock and
-    /// stay with the state, where no line of the file moves them.
+    /// stay with the state: the file shows them, and a line of it that says
+    /// otherwise waits for the owner's press.
     static let ofFile: [HelperField] = {
         let locked = Set(SettingCatalog.all.filter { $0.lock != .none }.map(\.key))
         return fields.filter { !locked.contains($0.key) }
@@ -60,6 +66,15 @@ enum HelperSettings {
     /// The keys whose settings differ between the two.
     static func moved(from before: Settings, to after: Settings) -> [String] {
         fields.filter { $0.get(before) != $0.get(after) }.map(\.key)
+    }
+
+    /// What `settings` say of the settings under the owner's lock, where it is
+    /// not the default.
+    static func locked(in settings: Settings, catalog: SettingCatalog) -> [String: SettingValue] {
+        ofState.reduce(into: [:]) { changed, field in
+            let value = field.get(settings)
+            if value != catalog[field.key]?.byDefault(catalog.host) { changed[field.key] = value }
+        }
     }
 
     static func field(_ key: String) -> HelperField? { byKey[key] }

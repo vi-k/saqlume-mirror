@@ -99,6 +99,12 @@ final class HelperSetting<T extends Object> {
     (settings, value) => settings.copyWith(monitoringEnabled: value),
   );
 
+  static final consentArmDelay = HelperSetting<Duration>._(
+    'consent.arm_delay',
+    (value) => value.inMilliseconds,
+    (settings, value) => settings.copyWith(consentArmDelay: value),
+  );
+
   /// How readily the rule [ruleId] raises an alert.
   static HelperSetting<RuleSensitivity> incident(String ruleId) =>
       HelperSetting._(

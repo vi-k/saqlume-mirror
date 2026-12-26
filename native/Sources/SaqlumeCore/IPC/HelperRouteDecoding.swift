@@ -78,6 +78,8 @@ extension HelperRouteKind {
              // The owner's presses on a periodic task: a field this build
              // cannot name is a run started or an end announced misread.
              .routineRun, .routineAnnounced, .limitCallsAnnounced, .settingsProblemsAnnounced,
+             // A press that takes off a lock of the owner's.
+             .answerSettingAsk,
              // The owner's presses on a review the app runs (task 390).
              .reviewStop, .reviewAgain,
              // The window's taking of a session's notes and giving them back:
@@ -662,12 +664,15 @@ extension HelperRouteRequest {
         case .setSetting:
             // What the setting may not be is refused by the route, in words.
             try requireKeys(
-                payload, kind: kind, required: ["key"], optional: ["value", "reset", "preview", "quote"])
+                payload, kind: kind, required: ["key"], optional: ["value", "reset", "preview", "quote", "why"])
             return .setSetting(SettingChangeRequest(
                 key: try string(payload["key"], maximum: 1_024), value: payload["value"].flatMap { $0 == .null ? nil : $0 },
                 reset: try nullable(payload["reset"], flag) ?? false,
                 preview: try nullable(payload["preview"], flag) ?? false,
-                quote: try nullable(payload["quote"], trackerText)))
+                quote: try nullable(payload["quote"], trackerText), why: try nullable(payload["why"], trackerText)))
+        case .answerSettingAsk:
+            try requireKeys(payload, kind: kind, required: ["id", "change"])
+            return .answerSettingAsk(id: try string(payload["id"], maximum: 128), change: try flag(payload["change"]))
         case .changeSetting:
             try requireKeys(payload, kind: kind, required: ["key"], optional: ["value", "reset"])
             return .changeSetting(SettingChangeRequest(

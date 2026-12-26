@@ -295,6 +295,12 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// banner; nil when nothing is. Set where the snapshot is published.
     private(set) var settingsProblems: SettingsProblems?
 
+    /// The changes of settings under the owner's lock that wait for their
+    /// press (task 560), the oldest first; nil when none does. Beyond the
+    /// first few they are only counted.
+    private(set) var settingAsks: [SettingAskShown]?
+    private(set) var settingAsksMore: Int?
+
     /// The load desk (task 148): who holds the two places of heavy runs, who
     /// waits, which places runs outside the desk hold, whether the owner
     /// holds the queue. Set where the snapshot is published, from the desk
@@ -390,6 +396,14 @@ struct Snapshot: Codable, Equatable, Sendable {
         return shown
     }
 
+    /// The same snapshot with the asks about settings that wait.
+    func showing(settingAsks: [SettingAskShown]?, more: Int?) -> Snapshot {
+        var shown = self
+        shown.settingAsks = settingAsks
+        shown.settingAsksMore = more
+        return shown
+    }
+
     /// The same snapshot showing the load desk as [loadDesk]; nil shows none.
     func showing(loadDesk: LoadDeskState?) -> Snapshot {
         var shown = self
@@ -458,6 +472,8 @@ struct Snapshot: Codable, Equatable, Sendable {
         case codexRateLimits
         case limitCalls
         case settingsProblems
+        case settingAsks
+        case settingAsksMore
         case loadDesk
         case presence
     }
@@ -522,6 +538,8 @@ struct Snapshot: Codable, Equatable, Sendable {
         codexRateLimits = try container.decodeIfPresent(LoginRateLimits.self, forKey: .codexRateLimits)
         limitCalls = try container.decodeIfPresent([LimitCall].self, forKey: .limitCalls) ?? []
         settingsProblems = try? container.decodeIfPresent(SettingsProblems.self, forKey: .settingsProblems)
+        settingAsks = try? container.decodeIfPresent([SettingAskShown].self, forKey: .settingAsks)
+        settingAsksMore = try? container.decodeIfPresent(Int.self, forKey: .settingAsksMore)
         loadDesk = try container.decodeIfPresent(LoadDeskState.self, forKey: .loadDesk)
         presence = try? container.decodeIfPresent(SnapshotPresence.self, forKey: .presence)
     }

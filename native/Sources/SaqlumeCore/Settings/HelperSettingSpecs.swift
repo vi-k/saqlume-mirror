@@ -88,7 +88,7 @@ extension SettingCatalog {
     ]
 
     /// What limits the agents themselves. The helper keeps these with its
-    /// state: a line of the file, which any session can write, moves none.
+    /// state: a line of the file, which any session can write, only proposes.
     static let ofTheOwner: [SettingSpec] = [
         SettingSpec(
             key: "agents.run_commands",
@@ -96,20 +96,44 @@ extension SettingCatalog {
                 + "once for each session, allow or deny for all.",
             unit: nil, applies: .atOnce, lock: .owner(place: "Agent requests"),
             kind: { _ in .choice(AgentRunPolicy.allCases.map(\.rawValue)) },
-            byDefault: { _ in .text(AgentRunPolicy.ask.rawValue) }),
+            byDefault: { _ in .text(AgentRunPolicy.ask.rawValue) },
+            effect: { value, _ in
+                switch value {
+                case .text(AgentRunPolicy.allow.rawValue):
+                    "every session of the owner's has the window run its commands, and they are not asked"
+                case .text(AgentRunPolicy.deny.rawValue): "every session is refused"
+                default: "the owner is asked about each session, but for those they have answered"
+                }
+            },
+            idle: { _, around in around.linux ? "on Linux saqlume runs no commands for sessions" : nil }),
         SettingSpec(
             key: "agents.take_pictures",
             what: "Whether an agent may take pictures of Saqlume's window and the screen (capture_screen): ask the "
                 + "owner once for each session, allow or deny for all.",
             unit: nil, applies: .atOnce, lock: .owner(place: "Agent requests"),
             kind: { _ in .choice(AgentRunPolicy.allCases.map(\.rawValue)) },
-            byDefault: { _ in .text(AgentRunPolicy.ask.rawValue) }),
+            byDefault: { _ in .text(AgentRunPolicy.ask.rawValue) },
+            effect: { value, _ in
+                switch value {
+                case .text(AgentRunPolicy.allow.rawValue):
+                    "every session of the owner's takes pictures, and they are not asked"
+                case .text(AgentRunPolicy.deny.rawValue): "every session is refused"
+                default: "the owner is asked about each session, but for those they have allowed"
+                }
+            }),
         SettingSpec(
             key: "agents.watch",
             what: "Whether Saqlume watches the agents and the computer at all. Off, it knows no session, and nothing "
                 + "that needs one works.",
-            unit: nil, applies: .atOnce, lock: .owner(place: "Monitoring"),
+            unit: nil, applies: .atOnce, lock: .owner(place: "Monitoring", onlyThere: .flag(true)),
             kind: { _ in .flag }, byDefault: { _ in .flag(true) }),
+        SettingSpec(
+            key: HelperSettings.armDelay,
+            what: "How long the buttons of a plaque Saqlume asks the owner on take no press after it appears, so "
+                + "that a click meant for what stood there answers nothing.",
+            unit: "milliseconds", applies: .atOnce, lock: .owner(place: nil),
+            kind: { _ in .integer(Settings.consentArmMilliseconds) },
+            byDefault: { _ in .integer(Settings.defaultConsentArmMilliseconds) }),
     ]
 
     /// A setting for each rule of the incidents.

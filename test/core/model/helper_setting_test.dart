@@ -49,6 +49,7 @@ void main() {
         sent(HelperSetting.agentPictures, policy),
       ],
       sent(HelperSetting.monitoring, false),
+      sent(HelperSetting.consentArmDelay, const Duration(milliseconds: 1200)),
       for (final grade in RuleSensitivity.values)
         sent(HelperSetting.incident('host_cpu_sustained'), grade),
       for (final rule in rules)
@@ -113,6 +114,10 @@ void main() {
       (
         HelperSetting.monitoring.laid(plain, false),
         settingsJson()..['monitoring_enabled'] = false,
+      ),
+      (
+        HelperSetting.consentArmDelay.laid(plain, const Duration(seconds: 1)),
+        settingsJson(consentArmMilliseconds: 1000),
       ),
       (
         HelperSetting.incident('swap_growth').laid(plain, RuleSensitivity.off),

@@ -47,6 +47,7 @@ struct DeviceGuard: Sendable {
     private let notices: LeaseNoticeBox?
     private let grantNotices: LeaseNoticeBox?
     private let placeNotices: LeaseNoticeBox?
+    private let settingNotices: LeaseNoticeBox?
     private let summaryNotices: LeaseNoticeBox?
     private let trackerNotices: LeaseNoticeBox?
     private let commentNotices: LeaseNoticeBox?
@@ -74,6 +75,7 @@ struct DeviceGuard: Sendable {
         notices: LeaseNoticeBox? = nil,
         grantNotices: LeaseNoticeBox? = nil,
         placeNotices: LeaseNoticeBox? = nil,
+        settingNotices: LeaseNoticeBox? = nil,
         summaryNotices: LeaseNoticeBox? = nil,
         trackerNotices: LeaseNoticeBox? = nil,
         commentNotices: LeaseNoticeBox? = nil,
@@ -87,6 +89,7 @@ struct DeviceGuard: Sendable {
         self.notices = notices
         self.grantNotices = grantNotices
         self.placeNotices = placeNotices
+        self.settingNotices = settingNotices
         self.summaryNotices = summaryNotices
         self.trackerNotices = trackerNotices
         self.commentNotices = commentNotices
@@ -168,12 +171,14 @@ struct DeviceGuard: Sendable {
     private func takeNotice(vendor: AgentVendor, call: ToolCall, reader: NoticeReader) -> String? {
         guard let sessionID = call.sessionID else { return nil }
         guard notices != nil || grantNotices != nil || summaryNotices != nil || trackerNotices != nil
-            || commentNotices != nil || placeNotices != nil
+            || commentNotices != nil || placeNotices != nil || settingNotices != nil
         else { return nil }
         let grant =
             call.agentID == nil ? grantNotices?.take(vendor: vendor, sessionID: sessionID, reader: reader) : nil
         let place =
             call.agentID == nil ? placeNotices?.take(vendor: vendor, sessionID: sessionID, reader: reader) : nil
+        let setting =
+            call.agentID == nil ? settingNotices?.take(vendor: vendor, sessionID: sessionID, reader: reader) : nil
         let lease = notices?.take(vendor: vendor, sessionID: sessionID, reader: reader)
         let summary =
             call.agentID == nil ? summaryNotices?.take(vendor: vendor, sessionID: sessionID, reader: reader) : nil
@@ -182,7 +187,7 @@ struct DeviceGuard: Sendable {
         let comments =
             call.agentID == nil
             ? commentNotices?.take(vendor: vendor, sessionID: sessionID, reader: reader, underItsID: true) : nil
-        let all = [grant, place, lease, summary, tracker, comments].compactMap { $0 }
+        let all = [grant, place, setting, lease, summary, tracker, comments].compactMap { $0 }
         return all.isEmpty ? nil : all.joined(separator: "\n\n")
     }
 

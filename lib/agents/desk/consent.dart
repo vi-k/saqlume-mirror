@@ -1,10 +1,11 @@
 import '../../core/model/settings.dart';
 
 /// What the owner is asked about: a command an agent asks the window to run,
-/// or a picture of the window. Both wait on one plaque, one at a time, behind
+/// a picture of the window, or a change of a setting only the owner allows
+/// (`SettingAsk`). They wait on one plaque, one at a time, behind
 /// what the plaque only tells: a prompt macOS shows in Saqlume's name, and
 /// which command made it ask (`PrivacyPrompt`).
-enum ConsentKind { run, capture, privacy }
+enum ConsentKind { run, capture, privacy, setting }
 
 /// What the owner said about one session's commands, or what his setting
 /// says for every session.

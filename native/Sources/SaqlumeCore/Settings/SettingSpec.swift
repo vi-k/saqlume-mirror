@@ -87,10 +87,11 @@ enum SettingApplies: Equatable, Sendable {
 /// Who may change a setting.
 enum SettingLock: Equatable, Sendable {
     case none
-    /// It limits the agents themselves: only the owner's press in the window
-    /// moves it, not a session and not a line of the file (task 560). In the
-    /// section `place` of its Settings page.
-    case owner(place: String)
+    /// It limits the agents themselves: a session or a line of the file only
+    /// proposes a value, and the owner's press in the window moves it (task
+    /// 560). `place` is its section of the Settings page, nil when it has none
+    /// there; `onlyThere` the value nothing but that page sets.
+    case owner(place: String?, onlyThere: SettingValue? = nil)
 }
 
 /// What a setting waits for before its value can take effect.

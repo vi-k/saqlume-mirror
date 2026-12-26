@@ -82,9 +82,14 @@ final class SettingsFileTests: XCTestCase {
     func testALineOfASettingUnderTheLockSetsNothing() {
         let read = parse("agents.watch = false\nagents.watch\n")
         XCTAssertEqual(read.values, [:])
+        XCTAssertEqual(read.locked, ["agents.watch": .flag(false)])
         XCTAssertEqual(read.broken, [])
-        XCTAssertEqual(read.problems.map(\.kind), [.ownerOnly, .malformed])
+        XCTAssertEqual(read.problems.map(\.kind), [.malformed])
         XCTAssertEqual(read.problems.first?.key, "agents.watch")
+        XCTAssertEqual(parse("agents.watch\n").broken, ["agents.watch"])
+        let twice = parse("agents.watch = false\nagents.watch = true\n")
+        XCTAssertEqual(twice.locked, ["agents.watch": .flag(true)])
+        XCTAssertEqual(twice.problems, [.init(line: 1, key: "agents.watch", found: "false", kind: .repeated)])
     }
 
     func testAnUnknownSettingDoesNothingAndIsNamed() {

@@ -514,6 +514,9 @@ final class DaemonFixture: @unchecked Sendable {
             read.monitoringEnabled = settings.monitoringEnabled
             await daemon.shared.set(settings: read)
             try await daemon.persist(settings: read)
+            if settings.monitoringEnabled {
+                try await daemon.forgetBootLine(of: "agents.watch", in: root)
+            }
         }
         // Applying the sleep mode is part of starting, and it lands in the same log
         // the ownership assertions read.
@@ -1819,6 +1822,21 @@ struct NoLocalConnections: LocalConnectionReading {
 /// No process has a file open.
 struct NoOpenFileIDs: OpenFileIDReading {
     func fileIDs(of identity: ProcessIdentity) -> Set<LoadFileID> { [] }
+}
+
+extension LiveHelperDaemon {
+    /// Takes the line of `key`, which the fixture booted with and set back
+    /// behind the helper's back, out of the settings file, and the file with it
+    /// when nothing else is there.
+    func forgetBootLine(of key: String, in data: URL) async throws {
+        let desk = try requireFoundation().settings
+        settingLocks.owed?.insert(key)
+        await payLines(desk: desk, files: HelperStateFile(data: data))
+        let file = data.appendingPathComponent(SettingsFile.name)
+        guard (try? Data(contentsOf: file)) == Data(SettingsFile.header.utf8) else { return }
+        try FileManager.default.removeItem(at: file)
+        await desk.look(now: true)
+    }
 }
 
 extension Settings {

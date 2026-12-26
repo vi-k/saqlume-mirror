@@ -21,6 +21,10 @@ import 'package:saqlume/console/job_login.dart';
 import 'package:saqlume/console/job_removal.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/setting_ask.dart';
+import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/platform_keys.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/launch/launch_login.dart';
 import 'package:saqlume/launch/new_session_rules.dart';
@@ -570,7 +574,7 @@ void main() {
     // error sound, once for each.
     expect(sounds, ['SystemSoundType.alert', 'SystemSoundType.alert']);
 
-    await tester.pump(ConsentPlaque.armDelay);
+    await tester.pump(defaultConsentArmDelay);
     await tester.tap(find.text(words.consentAllow));
     await tester.pump();
     expect(runs.pending, isEmpty);
@@ -601,7 +605,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.pump(ConsentPlaque.armDelay * 3);
+    await tester.pump(defaultConsentArmDelay * 3);
     // The click on a covered window lands before the word that it is in
     // sight again.
     await tester.tap(find.text(words.consentAllow));
@@ -615,16 +619,16 @@ void main() {
     expect(runs.pending, hasLength(1), reason: 'armed while hidden');
 
     // Armed in sight, then out of it and back: it waits once more.
-    await tester.pump(ConsentPlaque.armDelay);
+    await tester.pump(defaultConsentArmDelay);
     inSight.value = false;
-    await tester.pump(ConsentPlaque.armDelay);
+    await tester.pump(defaultConsentArmDelay);
     inSight.value = true;
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(words.consentAllow));
     await tester.pump();
     expect(runs.pending, hasLength(1), reason: 'armed while away');
 
-    await tester.pump(ConsentPlaque.armDelay);
+    await tester.pump(defaultConsentArmDelay);
     await tester.tap(find.text(words.consentAllow));
     await tester.pump();
     expect(runs.pending, isEmpty);
@@ -645,7 +649,7 @@ void main() {
       captures.ask(bench, const ScreenSubject()).then((said) => first = said),
     );
     await tester.pump();
-    await tester.pump(ConsentPlaque.armDelay);
+    await tester.pump(defaultConsentArmDelay);
     await tester.tap(find.text(words.consentAllowSession));
     await tester.pumpAndSettle();
 
@@ -679,7 +683,7 @@ void main() {
             .then((answer) => said = answer),
       );
       await tester.pump();
-      await tester.pump(ConsentPlaque.armDelay);
+      await tester.pump(defaultConsentArmDelay);
 
       expect(plaque(), findsNothing);
       expect(said, isNull, reason: 'it waits for the snapshot');
@@ -726,7 +730,7 @@ void main() {
         const ScreenSubject(),
       );
       await tester.pump();
-      await tester.pump(ConsentPlaque.armDelay);
+      await tester.pump(defaultConsentArmDelay);
       return captures;
     }
 
@@ -1024,7 +1028,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       // Armed, so a key that reached a button would answer.
-      await tester.pump(ConsentPlaque.armDelay);
+      await tester.pump(defaultConsentArmDelay);
 
       final copied = <String?>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -1124,7 +1128,7 @@ void main() {
       );
       expect(screen.command, words.consentCaptureScreen);
       expect(screen.reason, words.consentCaptureReason);
-      expect(screen.alsoAsked, isNull);
+      expect(screen.note, isNull);
       expect(
         capture(const CaptureSession(id: 's', cwd: '~/x')).lines(words).title,
         words.consentCaptureAskIn('~/x'),
@@ -1235,7 +1239,7 @@ void main() {
         words.consentCaptureAppWindowTitled('Simulator', 'iPhone 16'),
       );
       expect(lines.reason, words.consentCaptureNoRecording);
-      expect(lines.recordingMissing, isTrue);
+      expect(lines.remembers, isFalse);
       // Nothing to allow, for this session or for all.
       expect(lines.allowSession, isNull);
       final corner = request.panelText(words).toWire();
@@ -1259,6 +1263,266 @@ void main() {
       expect(corner['command'], words.consentCaptureScreen);
       expect(corner['reason'], words.consentCaptureReason);
       expect(corner.containsKey('alsoAsked'), isFalse);
+    });
+  });
+
+  group('a change of a setting', () {
+    final russian = lookupAppLocalizations(const Locale('ru'));
+    ConsentRequest asking(Map<String, Object?> json) =>
+        ConsentRequest.of(settings: [SettingAsk.tryFromJson(json)!])!;
+    Map<String, Object?> waiting(
+      List<Object?> asks, {
+      String language = 'system',
+    }) => snapshotJson(
+      settings: settingsJson(language: language),
+      agents: [
+        agentSessionJson(id: 'session-1', name: 'bench17', tty: 'ttys001'),
+      ],
+      settingAsks: asks,
+    );
+    List<Map<String, Object?>> answers() => [
+      for (final request in helper.requests)
+        if (request.type == 'answer_setting_ask') request.payload,
+    ];
+
+    test('says what is, what will be and what it leads to', () {
+      final lines = asking(settingAskJson()).lines(russian);
+      expect(
+        lines.title,
+        'Сессия «bench17» (~/development/tez/app) просит изменить настройку:',
+      );
+      expect(
+        lines.command,
+        'Команды агентов\nсейчас: спрашивать для каждой сессии\n'
+        'будет: всегда разрешать',
+      );
+      expect(lines.reason, '«Builds wait for a press each time»');
+      expect(lines.note, russian.consentRunsAllow);
+      expect((lines.deny, lines.allow), ('Не менять', 'Изменить'));
+      expect(lines.remembers, isFalse);
+
+      final file = asking(settingAskJson(session: null)).lines(russian);
+      expect(file.title, russian.consentSettingFile);
+      expect(file.reason, russian.consentSettingFileReason);
+
+      final delay = asking(
+        settingAskJson(key: 'consent.arm_delay', now: 700, asked: 1250),
+      ).lines(russian);
+      expect(
+        delay.command,
+        'Задержка кнопок на плашках\nсейчас: 0.7 с\nбудет: 1.25 с',
+      );
+      final watch = asking(
+        settingAskJson(key: 'agents.watch', now: true, asked: false),
+      ).lines(russian);
+      expect(watch.command, 'Наблюдение\nсейчас: включено\nбудет: выключено');
+      expect(watch.note, russian.consentMonitoringLost);
+    });
+
+    test('leads to what the value does, on Linux to what it does there', () {
+      String? leads(String key, String now, String asked) =>
+          asking(settingAskJson(key: key, now: now, asked: asked))
+              .lines(words)
+              .note;
+      const runs = 'agents.run_commands';
+      const pictures = 'agents.take_pictures';
+      expect(leads(runs, 'allow', 'deny'), words.consentRunsDeny);
+      expect(leads(runs, 'allow', 'ask'), words.consentRunsAsk);
+      expect(leads(pictures, 'ask', 'allow'), words.consentPicturesAllow);
+      expect(leads(pictures, 'ask', 'deny'), words.consentPicturesDeny);
+      expect(leads(pictures, 'deny', 'ask'), words.consentPicturesAsk);
+      expect(leads(pictures, 'allow', 'ask'), words.consentPicturesAskAgain);
+
+      debugKeysSystem = PlacesSystem.linux;
+      addTearDown(() => debugKeysSystem = null);
+      expect(leads(runs, 'ask', 'allow'), words.consentRunsLinux);
+      expect(leads(pictures, 'ask', 'allow'), words.consentPicturesAllowLinux);
+    });
+
+    test('shows the names and the reason with nothing hidden', () {
+      final lines = asking(
+        settingAskJson(
+          name: 'be\u202Ench',
+          folder: '~/x\u200B',
+          why: 'a\u2066b',
+        ),
+      ).lines(words);
+      expect(
+        lines.title,
+        words.consentSettingAskNamedIn(r'be\u{202E}nch', r'~/x\u{200B}'),
+      );
+      expect(lines.reason, words.consentReason(r'a\u{2066}b'));
+    });
+
+    test('this build cannot say is no request', () {
+      for (final unknown in [
+        settingAskJson(key: 'agents.fly'),
+        settingAskJson(asked: 'sometimes'),
+        settingAskJson(key: 'agents.watch', now: 'on', asked: false),
+        settingAskJson()..remove('at'),
+        settingAskJson()..['by'] = 'the moon',
+        {...settingAskJson(session: null), 'by': 'session'},
+      ]) {
+        expect(SettingAsk.tryFromJson(unknown), isNull, reason: '$unknown');
+      }
+    });
+
+    test('waits in one line with the others, the oldest first', () {
+      final at = DateTime.utc(2026, 8, 19, 23, 58);
+      final picture = CaptureAsk(
+        caller: const CaptureOutsider(),
+        subject: const ScreenSubject(),
+        askedAt: at,
+      );
+      final late = SettingAsk.tryFromJson(settingAskJson())!;
+      final early = SettingAsk.tryFromJson(
+        settingAskJson(id: 'f-1', session: null, at: '2026-08-19T23:57:00Z'),
+      )!;
+      final first = ConsentRequest.of(
+        captures: [picture],
+        settings: [late],
+        moreSettings: 2,
+      )!;
+      expect(first.kind, ConsentKind.capture);
+      expect(first.waiting, 3);
+      final second = ConsentRequest.of(
+        captures: [picture],
+        settings: [early, late],
+      )!;
+      expect(second.key, 'setting:f-1');
+      expect(second.waiting, 2);
+    });
+
+    testWidgets('stays until the press, which the helper hears; the plaque '
+        'goes at once', (tester) async {
+      helper.hold('answer_setting_ask');
+      await open(tester, snapshot: waiting([settingAskJson()]));
+      expect(plaque(), findsOneWidget);
+      expect(find.byType(Checkbox), findsNothing);
+
+      await tester.pump(defaultConsentArmDelay);
+      await tester.tap(find.text(words.consentSettingChange));
+      await tester.pump();
+      expect(plaque(), findsNothing);
+      expect(answers(), [
+        {'id': 's0a-1', 'change': true},
+      ]);
+      expect(askedForSettings(), isFalse, reason: 'the helper changes it');
+
+      // A snapshot made before the answer still has it.
+      helper.publish(waiting([settingAskJson()]));
+      await tester.pumpAndSettle();
+      expect(plaque(), findsNothing);
+      helper.letGo('answer_setting_ask');
+      await tester.pumpAndSettle();
+      expect(plaque(), findsNothing);
+
+      // The same line written again is asked about again.
+      helper.publish(waiting([settingAskJson()]));
+      await tester.pumpAndSettle();
+      expect(plaque(), findsOneWidget);
+    });
+
+    testWidgets('comes back when the helper refuses the answer', (
+      tester,
+    ) async {
+      helper.refuse(
+        'answer_setting_ask',
+        code: 'setting_ask_gone',
+        message: '',
+      );
+      final (controller, _, _) = await open(
+        tester,
+        snapshot: waiting([settingAskJson()]),
+      );
+      await tester.pump(defaultConsentArmDelay);
+      await tester.tap(find.text(words.consentSettingKeep));
+      await tester.pumpAndSettle();
+      expect(answers(), [
+        {'id': 's0a-1', 'change': false},
+      ]);
+      expect(plaque(), findsOneWidget);
+      expect(controller.operationError, words.failureSettingAskGone);
+    });
+
+    testWidgets('waits anew when the setting moved under it', (tester) async {
+      await open(tester, snapshot: waiting([settingAskJson(asked: 'deny')]));
+      await tester.pump(defaultConsentArmDelay);
+      helper.publish(waiting([settingAskJson(now: 'allow', asked: 'deny')]));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.textContaining(words.settingsAgentPolicyAllow.toLowerCase()),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(words.consentSettingChange));
+      await tester.pump();
+      expect(answers(), isEmpty, reason: 'the plaque says something else now');
+      await tester.pump(defaultConsentArmDelay);
+      await tester.tap(find.text(words.consentSettingChange));
+      await tester.pump();
+      expect(answers(), hasLength(1));
+    });
+
+    testWidgets('the buttons wait as long as the owner set', (tester) async {
+      await open(
+        tester,
+        snapshot: snapshotJson(
+          settings: settingsJson(consentArmMilliseconds: 3000),
+          settingAsks: [settingAskJson()],
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 1500));
+      await tester.tap(find.text(words.consentSettingChange));
+      await tester.pump();
+      expect(answers(), isEmpty);
+      await tester.pump(const Duration(milliseconds: 1500));
+      await tester.tap(find.text(words.consentSettingChange));
+      await tester.pump();
+      expect(answers(), hasLength(1));
+    });
+
+    testWidgets('a press on it opens the session; an edit of the file has '
+        'none', (tester) async {
+      final (_, _, host) = await open(
+        tester,
+        snapshot: waiting([settingAskJson()]),
+      );
+      await tester.tap(find.text(words.consentRunsAllow));
+      await tester.pumpAndSettle();
+      expect(host.activations, ['ttys001']);
+      expect(find.byTooltip(words.consentOpenSession), findsOneWidget);
+
+      helper.publish(waiting([settingAskJson(id: 'f-1', session: null)]));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(words.consentRunsAllow));
+      await tester.pumpAndSettle();
+      expect(host.activations, ['ttys001']);
+      expect(find.byTooltip(words.consentOpenSession), findsNothing);
+      expect(plaque(), findsOneWidget);
+    });
+
+    testWidgets('fits the narrowest centre in Russian', (tester) async {
+      await open(
+        tester,
+        width: 460,
+        snapshot: waiting([
+          settingAskJson(
+            key: 'agents.watch',
+            now: true,
+            asked: false,
+            name: 'перенос зашитых значений в настройки',
+            why: 'Ты попросил выключить наблюдение на время записи экрана',
+          ),
+        ], language: 'ru'),
+      );
+      expect(tester.takeException(), isNull);
+      // The line that says what the press leads to is never cut.
+      final note = tester.widget<Text>(
+        find.text(russian.consentMonitoringLost),
+      );
+      expect(note.maxLines, isNull);
+      expect(find.text(russian.consentSettingChange), findsOneWidget);
     });
   });
 
@@ -1292,10 +1556,10 @@ void main() {
         lines.reason,
         words.privacyPromptSessionNamedIn('bench17', '~/development/tez/app'),
       );
-      expect(lines.dismiss, words.privacyPromptGotIt);
+      expect(lines.deny, words.privacyPromptGotIt);
       expect(lines.allowSession, isNull);
-      expect(lines.alsoAsked, isNull);
-      expect(lines.recordingMissing, isFalse);
+      expect(lines.note, isNull);
+      expect(lines.allow, isNull);
 
       expect(
         said(prompt(name: null)),
@@ -1392,7 +1656,7 @@ void main() {
       expect(find.byType(Checkbox), findsNothing);
       expect(find.text(words.consentWaiting(1)), findsOneWidget);
 
-      await tester.pump(ConsentPlaque.armDelay);
+      await tester.pump(defaultConsentArmDelay);
       await tester.tap(find.text(words.privacyPromptGotIt));
       await tester.pumpAndSettle();
 

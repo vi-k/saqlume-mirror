@@ -30,6 +30,23 @@ final class SettingsJournalTests: XCTestCase {
             by: .session(id: "claude 1", name: "sq#1", words: "пусть идут три", wordsAt: noon))
     }
 
+    // MARK: - Who asked and what was refused
+
+    func testWhoAskedAndWhatWasRefusedAreKept() throws {
+        var journal = SettingsJournal(data: data)
+        let agreed = SettingChange(
+            at: noon, key: "agents.run_commands", was: nil, now: .text("allow"), by: .window,
+            askedBy: .session(id: "claude 1", name: "sq#1"))
+        let refused = SettingChange(
+            at: noon, key: "agents.watch", was: nil, now: nil, by: .window, askedBy: .file, refused: .flag(false))
+        try journal.add(agreed)
+        try journal.add(refused)
+        XCTAssertEqual(SettingsJournal(data: data).changes, [agreed, refused])
+        // Neither puts a setting under the lock in force.
+        XCTAssertEqual(SettingsJournal(data: data).inForce(catalog), [:])
+        XCTAssertTrue(try text(journal.url).contains(#""refused":false"#))
+    }
+
     // MARK: - The file
 
     func testAFileIsMadeForItsOwnerAlone() throws {

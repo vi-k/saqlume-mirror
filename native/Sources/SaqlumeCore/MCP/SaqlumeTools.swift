@@ -458,8 +458,9 @@ enum SaqlumeTools {
             "saqlume's own settings, all of them, for the owner's whole computer. Each has its key, what it does, the "
                 + "value in force, the default, what is allowed and, where the number alone does not say it, its "
                 + "effect. changed: true stands by one that is not at its default, applies by one that does not apply "
-                + "at once, no_effect says why one does nothing now. owner_only: true is one that limits the agents: "
-                + "tell the owner where they change it. Look here when the owner asks for saqlume to behave "
+                + "at once, no_effect says why one does nothing now. owner_confirms: true is one that limits the agents: "
+                + "you ask with set_setting and the owner's press decides, or they change it themselves in where; "
+                + "asked is your ask that waits, refused what they chose not to change for you. Look here when the owner asks for saqlume to behave "
                 + "otherwise: find the setting by what it does; they need not know its key. problems are lines of the "
                 + "settings file that are wrong; other, keys this version does not know.",
             properties: [
@@ -472,7 +473,8 @@ enum SaqlumeTools {
                     "description": .string(
                         "true for the last twenty changes of all settings instead: when, by whom, on what words of "
                             + "the owner's, was and now; null is the default. By window is the owner's press, file an "
-                            + "edit by hand, helper saqlume itself, moved a value brought from its earlier file."),
+                            + "edit by hand, helper saqlume itself, moved a value brought from its earlier file. asked_by is who "
+                            + "asked for what the owner decided, and refused the value they chose not to set."),
                 ]),
             ]
         ),
@@ -482,9 +484,10 @@ enum SaqlumeTools {
                 + "said to this session, or in the feed of what it holds, since the setting last changed. They need "
                 + "not name it. It is the way to change the settings file: do not edit that yourself. Then tell the "
                 + "owner what it was, what it is, what that does (effect_now) and, if in_effect is false, what it "
-                + "waits for or why it does nothing (no_effect). One marked owner_only is refused: the owner changes "
-                + "it in the window. preview: true changes nothing, needs no quote and says the same, for when the "
-                + "owner may not expect the effect.",
+                + "waits for or why it does nothing (no_effect). One marked owner_confirms needs why instead of quote: "
+                + "the owner is shown both and presses, and you go on meanwhile; their answer comes by itself. "
+                + "preview: true changes nothing, needs neither and says the same, for when the owner may not expect "
+                + "the effect.",
             properties: [
                 "key": .object([
                     "type": .string("string"), "description": .string("As describe_settings names it: runs.at_once."),
@@ -501,6 +504,12 @@ enum SaqlumeTools {
                 "quote": .object([
                     "type": .string("string"),
                     "description": .string("The owner's words that ask for it, as they wrote them."),
+                ]),
+                "why": .object([
+                    "type": .string("string"),
+                    "description": .string(
+                        "For one marked owner_confirms: what you need it for, in the owner's language, one or two "
+                            + "sentences, at most 300 characters. They read it beside the buttons."),
                 ]),
             ],
             required: ["key"]
@@ -2841,6 +2850,8 @@ enum SaqlumeTools {
             "Ask the owner whether to change it, saying what it is now and what it would be, and call set_setting "
                 + "again with their answer in quote."
         case "setting_file_busy": "Try again in a few seconds."
+        case "setting_no_reason": "Call set_setting again with why."
+        case "setting_refused": "Go on without it, and tell the owner what that leaves undone."
         case "no_load_queue": "Run heavy commands as usual; saqlume-run runs them at once."
         case "foreign_session":
             "Ask the owner to make this session saqlume's, and do not try again until they say it is."

@@ -2305,6 +2305,124 @@
   "@consentAllowSession": {
     "description": "Third button of the plaque asking for a screen picture: the session that asks takes this picture and its next ones without being asked, until it ends."
   },
+  "consentSettingAskNamedIn": "Session «{name}» ({folder}) asks to change a setting:",
+  "@consentSettingAskNamedIn": {
+    "description": "First line of the plaque on which a session asks the owner to change a setting only they may change.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "folder": {"type": "String"}
+    }
+  },
+  "consentSettingAskNamed": "Session «{name}» asks to change a setting:",
+  "@consentSettingAskNamed": {
+    "description": "The same for a session with no folder.",
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "consentSettingAskIn": "A session in {folder} asks to change a setting:",
+  "@consentSettingAskIn": {
+    "description": "The same for a session with no name.",
+    "placeholders": {
+      "folder": {"type": "String"}
+    }
+  },
+  "consentSettingAsk": "A session asks to change a setting:",
+  "@consentSettingAsk": {
+    "description": "The same for a session with neither a name nor a folder."
+  },
+  "consentSettingFile": "An edit of settings.conf waits for your answer:",
+  "@consentSettingFile": {
+    "description": "First line of the same plaque when a line of the settings file says another value."
+  },
+  "consentSettingFileReason": "If you keep it as it is, saqlume puts the old value back into the file.",
+  "@consentSettingFileReason": {
+    "description": "Under the change on that plaque: what «Keep as is» does."
+  },
+  "consentSettingMoves": "{setting}\nnow: {now}\nwill be: {asked}",
+  "@consentSettingMoves": {
+    "description": "What the plaque asks to change: the setting's name on the Settings page, its value in force and the one asked for, a line each.",
+    "placeholders": {
+      "setting": {"type": "String"},
+      "now": {"type": "String"},
+      "asked": {"type": "String"}
+    }
+  },
+  "consentSettingKeep": "Keep as is",
+  "@consentSettingKeep": {
+    "description": "Button of that plaque: the setting stays."
+  },
+  "consentSettingChange": "Change",
+  "@consentSettingChange": {
+    "description": "Button of that plaque: the setting changes at once."
+  },
+  "consentMonitoringOn": "on",
+  "@consentMonitoringOn": {
+    "description": "The value of the Monitoring setting on that plaque, after «now:»."
+  },
+  "consentMonitoringOff": "off",
+  "@consentMonitoringOff": {
+    "description": "The value of the Monitoring setting on that plaque, after «now:»."
+  },
+  "consentArmDelay": "Delay of the buttons on plaques",
+  "@consentArmDelay": {
+    "description": "The name on that plaque of the setting that says how long the buttons of a plaque take no press after it appears."
+  },
+  "consentArmDelaySeconds": "{seconds} s",
+  "@consentArmDelaySeconds": {
+    "description": "A value of that setting: seconds, `0.7`.",
+    "placeholders": {
+      "seconds": {"type": "String"}
+    }
+  },
+  "consentRunsAllow": "Your sessions will run commands as saqlume without asking you.",
+  "@consentRunsAllow": {
+    "description": "What «Change» on that plaque leads to: commands from agents, always allow."
+  },
+  "consentRunsDeny": "saqlume will refuse every session that asks to run a command.",
+  "@consentRunsDeny": {
+    "description": "The same: commands from agents, always deny."
+  },
+  "consentRunsAsk": "A plaque will ask you first about the commands of each session, but for the sessions you have already answered.",
+  "@consentRunsAsk": {
+    "description": "The same: commands from agents, ask for each session."
+  },
+  "consentRunsLinux": "On Linux saqlume runs no commands for sessions: this setting does nothing now.",
+  "@consentRunsLinux": {
+    "description": "The same on Linux, whatever the value."
+  },
+  "consentPicturesAllow": "Your sessions will take pictures of the screen and of windows without asking you.",
+  "@consentPicturesAllow": {
+    "description": "The same: screen pictures, always allow."
+  },
+  "consentPicturesAllowLinux": "Your sessions will take pictures of saqlume's window without asking you.",
+  "@consentPicturesAllowLinux": {
+    "description": "The same on Linux, where the system asks about any other picture itself."
+  },
+  "consentPicturesDeny": "saqlume will refuse every session that asks for a picture.",
+  "@consentPicturesDeny": {
+    "description": "The same: screen pictures, always deny."
+  },
+  "consentPicturesAsk": "A plaque will ask you first about each picture.",
+  "@consentPicturesAsk": {
+    "description": "The same: screen pictures, ask each time, after always deny."
+  },
+  "consentPicturesAskAgain": "A plaque will ask you first about each picture, but for the sessions you have already allowed.",
+  "@consentPicturesAskAgain": {
+    "description": "The same: screen pictures, ask each time, after always allow."
+  },
+  "consentMonitoringLost": "saqlume will no longer see sessions and load. Only you can turn monitoring back on, in Settings.",
+  "@consentMonitoringLost": {
+    "description": "The same: monitoring turned off."
+  },
+  "consentArmDelayGuards": "For so long after it appears a plaque takes no press: it guards against a stray click.",
+  "@consentArmDelayGuards": {
+    "description": "The same: the delay of the buttons."
+  },
+  "failureSettingAskGone": "That request is no longer waiting: nothing was changed.",
+  "@failureSettingAskGone": {
+    "description": "The answer on the plaque came after the request had gone: the session left, or the line of the file was changed."
+  },
   "consentOpenSession": "Open session",
   "@consentOpenSession": {
     "description": "Tooltip of the consent plaque: a press on it shows the session that asks."

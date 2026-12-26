@@ -38,6 +38,7 @@ import '../core/model/own_rules.dart';
 import '../core/model/pending_picker.dart';
 import '../core/model/release_status.dart';
 import '../core/model/rule_catalogue.dart';
+import '../core/model/setting_ask.dart';
 import '../core/model/settings.dart';
 import '../core/model/settings_problems.dart';
 import '../core/model/snapshot.dart';
@@ -2316,6 +2317,40 @@ final class AppController extends ChangeNotifier {
       }
     });
   }
+
+  /// The changes of the settings under the owner's lock that wait for their
+  /// press, without those just answered.
+  List<SettingAsk> get settingAsks => [
+    for (final ask in _snapshot?.settingAsks ?? const <SettingAsk>[])
+      if (!_settingAsksAnswered.containsKey(ask.id)) ask,
+  ];
+
+  /// How many more wait than the snapshot carries.
+  int get settingAsksMore => _snapshot?.settingAsksMore ?? 0;
+
+  /// The owner's answer to the ask [id]: the setting changes, or stays as it
+  /// is. The plaque goes at the press; a refusal brings it back.
+  Future<bool> answerSettingAsk(String id, {required bool change}) {
+    _settingAsksAnswered[id] = false;
+    _notify();
+    return _command(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'answer_setting_ask',
+          payload: {'id': id, 'change': change},
+        );
+        _settingAsksAnswered[id] = true;
+      } catch (_) {
+        _settingAsksAnswered.remove(id);
+        rethrow;
+      }
+    });
+  }
+
+  /// The asks the owner has answered, until a snapshot says what came of it:
+  /// whether the helper has taken the answer. The same line written into the
+  /// file again is an ask under the same id, and shows again.
+  final _settingAsksAnswered = <String, bool>{};
 
   /// The settings asked of the helper and not shown yet, by key: the last ask
   /// of each.
@@ -5337,6 +5372,9 @@ final class AppController extends ChangeNotifier {
   void _acceptSnapshot(Snapshot sent) {
     final snapshot = sent.onTerminals(_ttyLeaders);
     _settleSettingsAsked(snapshot.settings);
+    _settingAsksAnswered.removeWhere(
+      (id, taken) => taken || !snapshot.settingAsks.any((ask) => ask.id == id),
+    );
     final departed = _snapshot?.incidents
         .map((incident) => incident.id)
         .toSet()
@@ -6688,6 +6726,7 @@ final class AppController extends ChangeNotifier {
         // request, so the sentence says what to do about that.
         'invalid_request' => words.failureInvalidRequest,
         'runtime_unavailable' => words.failureRuntimeUnavailable,
+        'setting_ask_gone' => words.failureSettingAskGone,
         'snapshot_unavailable' => words.failureSnapshotUnavailable,
         'snapshot_too_large' => words.failureSnapshotTooLarge,
         // The words adb said cannot travel over the wire — a route failure's

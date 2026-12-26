@@ -8,6 +8,7 @@ import '../agents/desk/run_journal.dart';
 import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../core/model/helper_setting.dart';
+import '../core/model/setting_ask.dart';
 import '../core/model/settings.dart';
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
@@ -15,14 +16,15 @@ import '../panel/compact_panel.dart' show openSession;
 import '../panel/panel_host.dart';
 import 'consent_plaque.dart';
 
-/// The request the plaque shows, one at a time, of the runs and the pictures
-/// waiting for the owner: the window's plaque and the panel in a corner of
+/// The request the plaque shows, one at a time, of the runs, the pictures and
+/// the changes of settings waiting for the owner: the window's plaque and the panel in a corner of
 /// the screen both read it from here, so the two never show different
 /// requests.
 ///
 /// Every run of one session is one request: [RunBook.settle] decides them
 /// together, so a session that asks twice does not stand in line twice. A
-/// picture is a request of its own, one per caller ([CaptureBook]). The
+/// picture is a request of its own, one per caller ([CaptureBook]), and so is
+/// a change of a setting ([AppController.settingAsks]). The
 /// oldest request comes first, whichever kind it is; the others are a count
 /// on the plaque, and the next of them comes up once this one is answered.
 ///
@@ -37,6 +39,7 @@ final class ConsentRequest {
     this.run,
     this.capture,
     this.privacy,
+    this.setting,
     this.alsoAsked = 0,
   });
 
@@ -45,6 +48,8 @@ final class ConsentRequest {
     List<PrivacyPrompt> privacy = const [],
     List<RunRecord> runs = const [],
     List<CaptureAsk> captures = const [],
+    List<SettingAsk> settings = const [],
+    int moreSettings = 0,
   }) {
     final firstRuns = <String, RunRecord>{};
     for (final record in runs) {
@@ -53,6 +58,7 @@ final class ConsentRequest {
     // The oldest of all; a run before a picture asked the same moment.
     RunRecord? run;
     CaptureAsk? capture;
+    SettingAsk? setting;
     DateTime? oldest;
     for (final record in firstRuns.values) {
       if (oldest == null || record.askedAt.isBefore(oldest)) {
@@ -64,7 +70,18 @@ final class ConsentRequest {
         (run, capture, oldest) = (null, ask, ask.askedAt);
       }
     }
-    final waiting = privacy.length + firstRuns.length + captures.length - 1;
+    for (final ask in settings) {
+      if (oldest == null || ask.askedAt.isBefore(oldest)) {
+        (run, capture, setting, oldest) = (null, null, ask, ask.askedAt);
+      }
+    }
+    final waiting =
+        privacy.length +
+        firstRuns.length +
+        captures.length +
+        settings.length +
+        moreSettings -
+        1;
     if (privacy.firstOrNull case final prompt?) {
       return ConsentRequest._(
         kind: ConsentKind.privacy,
@@ -78,6 +95,14 @@ final class ConsentRequest {
         kind: ConsentKind.capture,
         key: '$_capture${capture.key}',
         capture: capture,
+        waiting: waiting,
+      );
+    }
+    if (setting != null) {
+      return ConsentRequest._(
+        kind: ConsentKind.setting,
+        key: '$_setting${setting.id}',
+        setting: setting,
         waiting: waiting,
       );
     }
@@ -100,12 +125,22 @@ final class ConsentRequest {
   /// What a prompt's key starts with, and [PrivacyPrompt.request] after it.
   static const _privacy = 'privacy:';
 
+  /// What a setting's key starts with, and [SettingAsk.id] after it.
+  static const _setting = 'setting:';
+
   final ConsentKind kind;
 
   /// Whose request it is, as the plaque and the panel in the corner send it
   /// back with the owner's answer: the session's id for a run,
   /// `capture:` and [CaptureAsk.key] for a picture.
   final String key;
+
+  /// What the buttons wait anew for: another request, or the setting asked
+  /// for having moved meanwhile, the plaque saying another «now».
+  String get armKey => switch (setting) {
+    final setting? => '$key ${setting.change}',
+    null => key,
+  };
 
   /// The oldest run its session waits with, for a run.
   final RunRecord? run;
@@ -115,6 +150,9 @@ final class ConsentRequest {
 
   /// The prompt macOS shows, for a privacy prompt.
   final PrivacyPrompt? privacy;
+
+  /// The change asked for, for a setting.
+  final SettingAsk? setting;
 
   /// How many other requests wait after this one.
   final int waiting;
@@ -128,7 +166,12 @@ final class ConsentRequest {
     ConsentKind.run => run!.sessionId,
     ConsentKind.capture => _sessionOfKey(key),
     ConsentKind.privacy => privacy!.sessionId,
+    ConsentKind.setting => setting!.sessionId,
   };
+
+  /// Whether a press on the plaque leads anywhere: an edit of the settings
+  /// file is nobody's session.
+  bool get opens => kind != ConsentKind.setting || sessionId != null;
 
   ConsentLines lines(AppLocalizations words) => switch (kind) {
     ConsentKind.run => ConsentLines.of(
@@ -147,44 +190,44 @@ final class ConsentRequest {
       ask: privacy!,
       waiting: waiting,
     ),
+    ConsentKind.setting => ConsentLines.ofSetting(
+      words,
+      ask: setting!,
+      waiting: waiting,
+    ),
   };
 
   /// What the panel in the corner says while the window is hidden: the
   /// plaque's lines, its tick, its buttons and its tooltip. A plaque that
   /// asks nothing has its one button where «Deny» stands, and no «Allow».
-  ConsentPanelText panelText(AppLocalizations words) {
+  ConsentPanelText panelText(AppLocalizations words, {Duration? armDelay}) {
     final said = lines(words);
-    final dismiss = said.dismiss;
     return ConsentPanelText(
       sessionId: key,
       title: said.title,
       command: said.command,
       reason: said.reason,
-      alsoAsked: said.alsoAsked,
+      alsoAsked: said.note,
       waiting: said.waiting,
-      remember: said.recordingMissing || dismiss != null
-          ? null
-          : words.consentRemember,
-      deny:
-          dismiss ??
-          (said.recordingMissing ? words.consentClose : words.consentDeny),
-      allow: dismiss != null
-          ? null
-          : said.recordingMissing
-          ? words.consentOpenSettings
-          : words.consentAllow,
+      remember: said.remembers ? words.consentRemember : null,
+      deny: said.deny,
+      allow: said.allow,
       allowSession: said.allowSession,
-      tooltip: words.consentOpenSession,
+      tooltip: opens ? words.consentOpenSession : '',
       tooLong: said.tooLong,
+      armDelay: armDelay,
     );
   }
 }
 
 /// The session a request's [key] names, or nothing for a program outside
-/// every session. A prompt's session is the prompt's, which its key does not
-/// carry: see [_sessionOf].
+/// every session. The session of a prompt or of a setting is not in its key:
+/// see [_sessionOf].
 String? _sessionOfKey(String key) {
-  if (key.startsWith(ConsentRequest._privacy)) return null;
+  if (key.startsWith(ConsentRequest._privacy) ||
+      key.startsWith(ConsentRequest._setting)) {
+    return null;
+  }
   if (!key.startsWith(ConsentRequest._capture)) return key;
   final caller = key.substring(ConsentRequest._capture.length);
   return caller.startsWith('session:')
@@ -208,6 +251,8 @@ ConsentRequest? consentRequestOf(AppController controller) =>
         privacy: controller.privacyPrompts?.pending ?? const [],
         runs: controller.runs?.pending ?? const [],
         captures: controller.captures?.pending ?? const [],
+        settings: controller.settingAsks,
+        moreSettings: controller.settingAsksMore,
       );
 
 /// The owner's answer to the request under [key], from the window's plaque or
@@ -262,6 +307,10 @@ void answerConsent(
       // Nothing to allow: macOS's prompt takes the answer. The one button
       // puts the plaque away, the prompt still up or not.
       controller.privacyPrompts?.remove(request.privacy!.request);
+    case ConsentKind.setting:
+      unawaited(
+        controller.answerSettingAsk(request.setting!.id, change: allow),
+      );
     case ConsentKind.capture:
       final captures = controller.captures;
       captures?.settle(
@@ -312,6 +361,13 @@ void openConsentSession(
 /// panel's press carries only the key, and may come after the plaque moved
 /// on to another request.
 String? _sessionOf(AppController controller, String key) {
+  if (key.startsWith(ConsentRequest._setting)) {
+    final id = key.substring(ConsentRequest._setting.length);
+    for (final ask in controller.settingAsks) {
+      if (ask.id == id) return ask.sessionId;
+    }
+    return null;
+  }
   if (!key.startsWith(ConsentRequest._privacy)) return _sessionOfKey(key);
   final request = key.substring(ConsentRequest._privacy.length);
   for (final prompt in controller.privacyPrompts?.pending ?? const []) {

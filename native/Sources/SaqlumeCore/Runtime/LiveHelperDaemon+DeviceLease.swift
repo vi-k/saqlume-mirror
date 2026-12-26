@@ -1811,9 +1811,11 @@ extension LiveHelperDaemon {
         leaseNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
         grantNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
         // A Codex run stays with its thread, not with the window that went on
-        // to another (`nameRuns`): so does the note about its place.
+        // to another (`nameRuns`): so do the note about its place and the
+        // answer about a setting it asked for.
         if vendor != .codex {
             placeNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
+            settingNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
         }
         trackerNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
         // An event the window has not said it printed waits under the id the

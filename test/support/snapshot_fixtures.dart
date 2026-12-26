@@ -185,6 +185,7 @@ Map<String, Object?> settingsJson({
   List<String>? pinnedDevices,
   List<String>? pinnedFolders,
   int? compactProcessRows,
+  int? consentArmMilliseconds,
   List<Map<String, Object?>>? agentSections,
   Map<String, String>? sessionSections,
   List<String>? sectionOrder,
@@ -211,6 +212,7 @@ Map<String, Object?> settingsJson({
   'pinned_devices': ?pinnedDevices,
   'pinned_folders': ?pinnedFolders,
   'compact_process_rows': ?compactProcessRows,
+  'consent_arm_ms': ?consentArmMilliseconds,
   'agent_sections': ?agentSections,
   'session_sections': ?sessionSections,
   'section_order': ?sectionOrder,
@@ -296,6 +298,7 @@ Map<String, Object?> snapshotJson({
   Map<String, Object?>? codexRateLimits,
   List<Object?>? limitCalls,
   Map<String, Object?>? settingsProblems,
+  List<Object?>? settingAsks,
   Map<String, Object?>? loadDesk,
 }) => {
   'captured_at': capturedAt,
@@ -320,7 +323,35 @@ Map<String, Object?> snapshotJson({
   'codex_rate_limits': ?codexRateLimits,
   'limit_calls': ?limitCalls,
   'settings_problems': ?settingsProblems,
+  'setting_asks': ?settingAsks,
   'load_desk': ?loadDesk,
+};
+
+/// A change of a setting only the owner allows, waiting for their press: a
+/// session's, or with no [session] a line's of the settings file.
+Map<String, Object?> settingAskJson({
+  String id = 's0a-1',
+  String key = 'agents.run_commands',
+  Object now = 'ask',
+  Object asked = 'allow',
+  String? session = 'session-1',
+  String? name = 'bench17',
+  String? folder = '~/development/tez/app',
+  String? why = 'Builds wait for a press each time',
+  String at = '2026-08-19T23:59:00Z',
+}) => {
+  'id': id,
+  'key': key,
+  'now': now,
+  'asked': asked,
+  'by': session == null ? 'file' : 'session',
+  if (session != null) ...{
+    'session_id': session,
+    'session_name': ?name,
+    'session_cwd': ?folder,
+    'why': ?why,
+  },
+  'at': at,
 };
 
 /// A tab that shows Claude Code's background conversations, as the helper

@@ -43,10 +43,20 @@ struct HelperStateFile: Sendable {
         try Self.bytes(of: formerURL).map { try JSONDecoder().decode(Settings.self, from: $0) }
     }
 
-    /// Writes `settings` without what the settings file says.
-    func write(_ settings: Settings) throws {
+    /// What is kept beside the settings under the owner's lock; nothing when
+    /// it does not read.
+    func readLocks() -> SettingLocks {
+        guard let data = try? Self.bytes(of: url),
+              let locks = try? JSONDecoder().decode(SettingLocks.self, from: data) else { return SettingLocks() }
+        return locks
+    }
+
+    /// Writes `settings` without what the settings file says, and `locks`
+    /// beside them.
+    func write(_ settings: Settings, locks: SettingLocks) throws {
         var fields = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(settings))
         for field in HelperSettings.ofFile { fields[field.stored.rawValue] = nil }
+        fields.merge(try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(locks))) { $1 }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         try Self.write(encoder.encode(fields), to: url, atMost: Self.maximumBytes)

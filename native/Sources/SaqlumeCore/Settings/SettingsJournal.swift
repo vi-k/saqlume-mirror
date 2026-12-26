@@ -15,6 +15,12 @@ struct SettingChange: Equatable, Sendable {
         case moved
     }
 
+    /// Who proposed what the owner then decided on the plaque (task 560).
+    enum Asker: Equatable, Sendable {
+        case file
+        case session(id: String, name: String?)
+    }
+
     /// The longest a message of the owner's is kept; of a longer one, the part
     /// with the quote (`SettingPermission.kept`).
     static let longestWords = 500
@@ -25,14 +31,23 @@ struct SettingChange: Equatable, Sendable {
     let was: SettingValue?
     let now: SettingValue?
     let by: Author
+    let askedBy: Asker?
+    /// What was proposed and did not come to be: then `was` and `now` are the
+    /// value that stayed.
+    let refused: SettingValue?
 
     /// Times are kept to the second, as the file writes them, so the change
     /// reads the same before a restart of the helper and after it.
-    init(at: Date, key: String, was: SettingValue?, now: SettingValue?, by: Author) {
+    init(
+        at: Date, key: String, was: SettingValue?, now: SettingValue?, by: Author, askedBy: Asker? = nil,
+        refused: SettingValue? = nil
+    ) {
         self.at = Self.whole(at)
         self.key = key
         self.was = was
         self.now = now
+        self.askedBy = askedBy
+        self.refused = refused
         switch by {
         case .file, .window, .helper, .moved: self.by = by
         case let .session(id, name, words, wordsAt):
@@ -48,7 +63,8 @@ struct SettingChange: Equatable, Sendable {
 
 extension SettingChange: Codable {
     private enum CodingKeys: String, CodingKey {
-        case at, key, was, now, by, session
+        case at, key, was, now, by, session, refused
+        case askedBy = "asked_by"
         case sessionName = "session_name"
         case words
         case wordsAt = "words_at"
@@ -75,9 +91,17 @@ extension SettingChange: Codable {
         case "moved": .moved
         default: .file
         }
+        let askedBy: Asker? = switch try fields.decodeIfPresent(String.self, forKey: .askedBy) {
+        case "session"?:
+            .session(
+                id: try fields.decode(String.self, forKey: .session),
+                name: try fields.decodeIfPresent(String.self, forKey: .sessionName))
+        case "file"?: .file
+        default: nil
+        }
         self.init(
             at: try fields.decode(Date.self, forKey: .at), key: try fields.decode(String.self, forKey: .key),
-            was: try value(.was), now: try value(.now), by: by)
+            was: try value(.was), now: try value(.now), by: by, askedBy: askedBy, refused: try value(.refused))
     }
 
     func encode(to encoder: Encoder) throws {
@@ -86,6 +110,15 @@ extension SettingChange: Codable {
         try fields.encode(key, forKey: .key)
         try fields.encode(was?.json ?? .null, forKey: .was)
         try fields.encode(now?.json ?? .null, forKey: .now)
+        try fields.encodeIfPresent(refused?.json, forKey: .refused)
+        switch askedBy {
+        case .file?: try fields.encode("file", forKey: .askedBy)
+        case let .session(id, name)?:
+            try fields.encode("session", forKey: .askedBy)
+            try fields.encode(id, forKey: .session)
+            try fields.encodeIfPresent(name, forKey: .sessionName)
+        case nil: break
+        }
         switch by {
         case .file, .window, .helper, .moved: try fields.encode(by.name, forKey: .by)
         case let .session(id, name, words, wordsAt):

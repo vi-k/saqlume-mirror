@@ -13,6 +13,7 @@ import 'package:saqlume/core/model/incident.dart';
 import 'package:saqlume/core/model/limit_call.dart';
 import 'package:saqlume/core/model/load_desk.dart';
 import 'package:saqlume/core/model/rate_limits.dart';
+import 'package:saqlume/core/model/setting_ask.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/snapshot.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
@@ -49,7 +50,7 @@ void main() {
         .whereType<File>()
         .where((file) => file.path.endsWith('.jsonl'))
         .toList();
-    expect(files.length, 157);
+    expect(files.length, 158);
 
     // A route whose payload has several shapes (`tracker_change`) has a line
     // for each.
@@ -135,6 +136,35 @@ void main() {
       'settings.conf, строка 4: runs.at_once — целое от 1 до 14, а стоит 40. '
       'Действует прежнее: 3. Других ошибок: 1.',
     );
+
+    // Two changes of settings under the owner's lock (task 560): a line of the
+    // settings file and what a session asks for.
+    expect(snapshot.settingAsksMore, 2);
+    final [line, asked] = snapshot.settingAsks;
+    expect(line.id, 'f-0f1e2d3c4b5a6978');
+    expect(line.sessionId, isNull);
+    expect(
+      line.change,
+      isA<AgentPicturesChange>()
+          .having((change) => change.now, 'now', AgentRunPolicy.allow)
+          .having((change) => change.asked, 'asked', AgentRunPolicy.deny),
+    );
+    expect(
+      asked.change,
+      isA<AgentRunsChange>()
+          .having((change) => change.now, 'now', AgentRunPolicy.ask)
+          .having((change) => change.asked, 'asked', AgentRunPolicy.allow),
+    );
+    expect(
+      (asked.sessionId, asked.sessionName, asked.sessionCwd, asked.why),
+      (
+        'codex-42-1755648000',
+        'TT-2356 team_logger',
+        '~/development/my/saqlume',
+        'Builds wait for a press each time.',
+      ),
+    );
+    expect(asked.askedAt, DateTime.utc(2026, 8, 19, 23, 59));
 
     // The limits of two logins: the shared one heard only the week, and `c1`
     // both windows.

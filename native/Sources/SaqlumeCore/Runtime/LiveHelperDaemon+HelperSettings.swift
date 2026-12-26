@@ -11,12 +11,15 @@ extension LiveHelperDaemon {
     func loadSettings(desk: SettingsDesk, files: HelperStateFile, logger: DiagnosticsLogger) async throws {
         if let state = try files.read() {
             shared.set(settings: state.taking(await desk.values))
+            settingLocks = files.readLocks()
+            await settleLocks(desk: desk, files: files)
             return
         }
         guard let former = try files.readFormer() else {
             let settings = shared.settings().taking(await desk.values)
             shared.set(settings: settings)
-            try files.write(settings)
+            try files.write(settings, locks: settingLocks)
+            await settleLocks(desk: desk, files: files)
             return
         }
         shared.set(settings: former)
@@ -46,10 +49,11 @@ extension LiveHelperDaemon {
             // Another call may have done it meanwhile.
             guard settingsStayBehind else { return }
             let settings = shared.settings().taking(values)
-            try files.write(settings)
+            try files.write(settings, locks: settingLocks)
             shared.set(settings: settings)
             settingsStayBehind = false
             settingsMoveTrouble = nil
+            await settleLocks(desk: desk, files: files)
             try? logger.log(level: .info, event: "runtime.settings.moved", fields: [
                 "component": .string("settings"), "status": .string("moved"),
             ])
@@ -68,11 +72,12 @@ extension LiveHelperDaemon {
     /// Changes one setting, for the window and for a session alike, and
     /// answers once what follows from it is done. By whom `author` says, as
     /// `SettingsDesk.change` asks it. A setting under the owner's lock is
-    /// changed here only for the window: whoever calls for a session refuses
-    /// it first.
+    /// changed here only for the window: whoever calls for a session asks the
+    /// owner first, and `askedBy` is who proposed what they then agreed to.
     @discardableResult
     func changeSetting(
-        _ key: String, to value: SettingValue?, by author: @Sendable (SettingChange?) -> SettingChange.Author?
+        _ key: String, to value: SettingValue?, askedBy: SettingChange.Asker? = nil,
+        by author: @Sendable (SettingChange?) -> SettingChange.Author?
     ) async throws -> SettingsDesk.Outcome {
         let desk = try requireFoundation().settings
         let catalog = await desk.values.catalog
@@ -83,7 +88,7 @@ extension LiveHelperDaemon {
         }
         let outcome: SettingsDesk.Outcome
         if let field = HelperSettings.ofState.first(where: { $0.key == key }) {
-            outcome = try await changeLocked(field, of: spec, to: value, by: author, host: catalog.host, desk: desk)
+            outcome = try await changeLocked(field, of: spec, to: value, askedBy: askedBy, by: author, host: catalog.host, desk: desk)
         } else {
             do {
                 outcome = try await desk.change(key, to: value, by: author)
@@ -100,15 +105,17 @@ extension LiveHelperDaemon {
 
     @discardableResult
     func changeSetting(
-        _ key: String, to value: SettingValue?, by author: SettingChange.Author
+        _ key: String, to value: SettingValue?, by author: SettingChange.Author, askedBy: SettingChange.Asker? = nil
     ) async throws -> SettingsDesk.Outcome {
-        try await changeSetting(key, to: value) { _ in author }
+        try await changeSetting(key, to: value, askedBy: askedBy) { _ in author }
     }
 
     /// The helper keeps these with its state: a line of the settings file,
-    /// which any session can write, moves none of them.
+    /// which any session can write, moves none of them. In force as soon as the
+    /// state is written, whether or not the file can be: what the owner forbids
+    /// holds on a full disk too, once the state took it.
     private func changeLocked(
-        _ field: HelperField, of spec: SettingSpec, to value: SettingValue?,
+        _ field: HelperField, of spec: SettingSpec, to value: SettingValue?, askedBy: SettingChange.Asker?,
         by author: @Sendable (SettingChange?) -> SettingChange.Author?, host: SettingHost, desk: SettingsDesk
     ) async throws -> SettingsDesk.Outcome {
         let byDefault = spec.byDefault(host)
@@ -121,11 +128,19 @@ extension LiveHelperDaemon {
         let was = field.get(settings)
         guard was != wanted else { return SettingsDesk.Outcome(was: was, now: wanted, changed: false) }
         field.set(&settings, wanted)
-        try persist(settings: settings)
+        let before = settingLocks
+        settingLocks.owed = (settingLocks.owed ?? []).union([spec.key])
+        do { try persist(settings: settings) } catch {
+            settingLocks = before
+            throw error
+        }
         shared.set(settings: settings)
         followUp([spec.key])
         await desk.note(
-            spec.key, was: was == byDefault ? nil : was, now: wanted == byDefault ? nil : wanted, by: author)
+            spec.key, was: was == byDefault ? nil : was, now: wanted == byDefault ? nil : wanted, by: author,
+            askedBy: askedBy)
+        await payLines(desk: desk, files: HelperStateFile(data: try requireFoundation().paths.baseDirectory))
+        if await refreshSettingAsks(of: desk) { await publishIncidentSnapshot() }
         return SettingsDesk.Outcome(was: was, now: wanted, changed: true)
     }
 
@@ -216,7 +231,10 @@ extension LiveHelperDaemon {
         var failure: (any Error)?
         // What follows a change goes out with a snapshot, the state in it.
         var published = false
-        for field in HelperSettings.fields where field.get(sent) != field.get(previous) {
+        // The builds that send the settings whole know no delay of the buttons:
+        // the default they send is not the owner's word.
+        for field in HelperSettings.fields
+        where field.key != HelperSettings.armDelay && field.get(sent) != field.get(previous) {
             do {
                 if try await changeSetting(field.key, to: field.get(sent), by: .window).changed { published = true }
             } catch { failure = failure ?? error }

@@ -182,23 +182,6 @@ final class SetSettingTests: XCTestCase {
         try await refused("setting_owner_word") { try await self.set(4, quote: "пусть идут три") }
     }
 
-    /// What limits the agents is shown and not theirs to change.
-    func testASettingUnderTheLockIsShownAndRefused() async throws {
-        try await hear("разреши команды")
-        try await running.daemon.changeSetting("agents.run_commands", to: .text("deny"), by: .window)
-        try await refused("setting_owner_only") {
-            try await self.ask(SettingChangeRequest(
-                key: "agents.run_commands", value: .string("allow"), quote: "разреши команды"))
-        }
-        let read = try await describe(SettingsQuestion(keys: ["agents.run_commands"]))
-        guard case let .array(rows)? = read.payload["settings"], case let .object(row)? = rows.first
-        else { return XCTFail("\(read.payload)") }
-        XCTAssertEqual(row["value"], .string("deny"))
-        XCTAssertEqual(row["changed"], .bool(true))
-        XCTAssertEqual(row["owner_only"], .bool(true))
-        XCTAssertEqual(row["where"], .string("Saqlume's Settings, Agent requests"))
-    }
-
     func testAChangeThatDoesNothingSaysWhy() async throws {
         try await hear("пусть будет так")
         func ask(_ key: String, _ value: String) async throws -> [String: JSONValue] {

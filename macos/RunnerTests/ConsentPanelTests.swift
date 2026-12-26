@@ -597,6 +597,38 @@ final class ConsentPanelTests: XCTestCase {
     XCTAssertEqual(answers.count, 2)
   }
 
+  /// The owner's own delay, in place of the panel's. A change of it leaves a
+  /// request already up as it was: the next one waits by it.
+  func testTheButtonsWaitAsLongAsTheOwnerSet() throws {
+    var now: TimeInterval = 100
+    let panel = panel(armDelay: ConsentPanel.armDelay, clock: { now })
+    var answers: [String] = []
+    panel.onAnswer = { session, _, _, _ in answers.append(session) }
+    func waiting(_ delay: TimeInterval, _ command: String) -> ConsentPlaqueText {
+      ConsentPlaqueText(
+        sessionId: "session-1", title: plaque.title, command: command, reason: plaque.reason,
+        alsoAsked: nil, waiting: nil, remember: plaque.remember, deny: plaque.deny,
+        allow: plaque.allow, tooltip: plaque.tooltip, tooLong: plaque.tooLong, armDelay: delay)
+    }
+
+    panel.show(waiting(2, "sh run.sh"))
+    now += 1.9
+    try click(panel.allowButton, of: panel)
+    XCTAssertEqual(answers, [])
+    panel.show(waiting(5, "sh run.sh"))
+    now += 0.2
+    try click(panel.allowButton, of: panel)
+    XCTAssertEqual(answers, ["session-1"])
+
+    panel.show(waiting(0.3, "sh next.sh"))
+    now += 0.2
+    try click(panel.allowButton, of: panel)
+    XCTAssertEqual(answers.count, 1)
+    now += 0.2
+    try click(panel.allowButton, of: panel)
+    XCTAssertEqual(answers.count, 2)
+  }
+
   /// Another session's request in place of the last is a panel that just
   /// appeared: a press aimed at the old one does not answer the new one.
   func testAPressJustAfterTheSessionChangesAnswersNothing() throws {
@@ -679,6 +711,10 @@ final class ConsentPanelTests: XCTestCase {
     XCTAssertNil(ConsentPlaqueText(wire: wire)?.allowSession)
     wire["allowSession"] = "Allow this session"
     XCTAssertEqual(ConsentPlaqueText(wire: wire)?.allowSession, "Allow this session")
+
+    XCTAssertNil(ConsentPlaqueText(wire: wire)?.armDelay)
+    wire["armDelayMs"] = 1200
+    XCTAssertEqual(ConsentPlaqueText(wire: wire)?.armDelay, 1.2)
 
     // A plaque with nothing to allow has no tick.
     wire["remember"] = nil

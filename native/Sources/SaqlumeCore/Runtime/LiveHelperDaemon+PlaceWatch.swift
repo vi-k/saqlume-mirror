@@ -14,9 +14,8 @@ struct PlaceWatchState: Sendable {
 }
 
 extension LiveHelperDaemon {
-    /// How long after a refusal the window is asked again, and how often a
-    /// growing `excluded` alone is written.
-    static let placeAskAgain: TimeInterval = 60
+    /// How often a growing `excluded` alone is written.
+    static let placeWritten: TimeInterval = 60
 
     /// One look at the places held in every queue (task 552): the session of
     /// one held for nothing is told so once. At work it is left a note, which
@@ -52,7 +51,7 @@ extension LiveHelperDaemon {
                   case let .session(vendor, id) = addressee.holder
             else { continue }
             let holder = "\(vendor.rawValue) \(id)"
-            var note: PlaceWatch.Boxed?
+            var note: SessionNote?
             switch book.words(of: place.token) {
             case .sending, .said: continue
             case .none: break
@@ -68,18 +67,17 @@ extension LiveHelperDaemon {
                 }
                 note = boxed
             }
-            switch session.state {
-            // Those the window takes for a turn that goes (`_rowResting`).
-            case .working, .activeInferred, .possiblyStuck:
+            switch session.state.ear {
+            case .note:
                 guard note == nil else { continue }
                 let text = PlaceNotices.text(place, at: now, in: language)
                 if Self.tell(addressee.holder, text, in: box, process: addressee.process) {
                     book.set(
                         .boxed(.init(text: text, holder: holder, process: addressee.process)), of: place.token)
                 }
-            case .waitingPermission, .ended:
+            case .shut:
                 continue
-            case .waitingInput, .runningSubagents, .backgroundJob, .idleInferred:
+            case .console:
                 if let note {
                     guard takeBack(note, from: box) else {
                         book.set(.said, of: place.token)
@@ -88,7 +86,7 @@ extension LiveHelperDaemon {
                     book.set(.none, of: place.token)
                 }
                 if let refused = placeWatch.refusedAt[place.token],
-                   now.timeIntervalSince(refused) < Self.placeAskAgain { continue }
+                   now.timeIntervalSince(refused) < Self.sessionAskAgain { continue }
                 book.set(.sending, of: place.token)
                 toSay.append((
                     place.token, holder, session.ownProcess, PlaceNotices.text(place, at: now, in: language)))
@@ -112,14 +110,7 @@ extension LiveHelperDaemon {
         placeWatch.refusedAt = placeWatch.refusedAt.filter { tokens.contains($0.key) }
     }
 
-    enum PlaceSaying: Equatable, Sendable {
-        case went
-        case refused
-        /// No answer: the words may have gone.
-        case unknown
-    }
-
-    private func placeSaid(_ token: String, _ answer: PlaceSaying) {
+    private func placeSaid(_ token: String, _ answer: SessionSaying) {
         placeWatch.saying[token] = nil
         if answer == .refused {
             placeWatch.refusedAt[token] = dependencies.clock()
@@ -130,41 +121,12 @@ extension LiveHelperDaemon {
         if let file = placeWatchFile { savePlaces(to: file, at: dependencies.clock(), must: true) }
     }
 
-    /// `app_call session_say`: the window types [text] into the console of
-    /// [holder]'s session, its turn over; a job under it does not stand in the
-    /// way, as it does for `routine_say`.
-    private func askWindowToTell(_ holder: String, process: ProcessIdentity?, _ text: String) async -> PlaceSaying {
-        guard let appCalls = socket?.appCalls else { return .refused }
-        var arguments: [String: JSONValue] = ["holder": .string(holder), "text": .string(text)]
-        if let process { arguments["process"] = Self.processObject(process) }
-        do {
-            _ = try await appCalls.call("session_say", arguments: arguments, timeout: Self.routineCallTimeout)
-            return .went
-        } catch let failure as AppCallFailure {
-            return failure == .timedOut ? .unknown : .refused
-        } catch {
-            return .unknown
-        }
-    }
-
     // MARK: - The box
 
     /// The box of the notes about places held for nothing, taken by the
     /// session's own calls only; nil before the helper has its folders.
     var placeNoticeBox: LeaseNoticeBox? {
         foundation.map { LeaseNoticeBox(boxes: $0.paths.runURL, folder: LeaseNoticeBox.placeFolder) }
-    }
-
-    /// Whether the note was still there to take out: the session read it
-    /// otherwise.
-    private func takeBack(_ note: PlaceWatch.Boxed, from box: LeaseNoticeBox?) -> Bool {
-        guard let box, case let .session(vendor, id)? = Self.trackerHolder(note.holder) else { return false }
-        return box.withdraw(note.text, vendor: vendor, sessionID: id, process: note.process)
-    }
-
-    private func isWaiting(_ note: PlaceWatch.Boxed, in box: LeaseNoticeBox?) -> Bool {
-        guard let box, case let .session(vendor, id)? = Self.trackerHolder(note.holder) else { return false }
-        return box.read(vendor: vendor, sessionID: id)?.contains(note.text) == true
     }
 
     // MARK: - The file
@@ -195,7 +157,7 @@ extension LiveHelperDaemon {
         func said(_ saved: [String: PlaceWatch.Saved]) -> [String: PlaceWatch.Saved] {
             saved.mapValues { .init(heldSince: $0.heldSince, excluded: 0, seen: $0.heldSince, boxed: $0.boxed, told: $0.told) }
         }
-        let isDue = placeWatch.savedAt.map { now.timeIntervalSince($0) >= Self.placeAskAgain } ?? true
+        let isDue = placeWatch.savedAt.map { now.timeIntervalSince($0) >= Self.placeWritten } ?? true
         guard saved != placeWatch.written, must || isDue || said(saved) != said(placeWatch.written) else { return true }
         do {
             try file.write(saved)

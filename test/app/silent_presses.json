@@ -350,13 +350,10 @@
     "TextButton.onPressed: onPressed"
   ],
   "lib/window/consent_plaque.dart": [
-    "GestureDetector.onTap: plaque.onOpen",
-    "OutlinedButton.onPressed: () => _answer(false)",
+    "GestureDetector.onTap: open",
     "OutlinedButton.onPressed: () => _answer(false)",
     "FilledButton.onPressed: () => _answer(true)",
     "FilledButton.onPressed: () => _answer(true, forSession: true)",
-    "OutlinedButton.onPressed: () => _answer(false)",
-    "FilledButton.onPressed: () => _answer(true)",
     "GestureDetector.onTap: flip",
     "Checkbox.onChanged: (_) => flip()"
   ],

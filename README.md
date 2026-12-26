@@ -2339,15 +2339,22 @@ theme, the check for updates, the length of the panel's list of
 processes and how readily each incident calls. All but the first you can change
 in the window too. The other settings of the window are only there so far.
 
-Three settings only you change, in the window: whether agents may run commands,
-whether they may take pictures, and monitoring. A session asked for one of them
-tells you where it is.
+Four settings change only at your press: whether agents may run commands,
+whether they may take pictures, monitoring, and how long the buttons of a
+plaque wait before they take a press. A session can ask for one of them.
+saqlume then shows a plaque that says which session asks and why, what the
+setting is now, what it will be and what that leads to. Until you press
+**Change**, the setting stays as it is; after **Keep as is** the session is
+refused the same request until you write to it. The session does not wait: it
+goes on working and is told your answer. The plaque is the one described in
+**Agent requests** below. Monitoring a session can only ask to turn off; you
+turn it back on in **Settings → Monitoring**.
 
 A session changes a setting only on your words. It quotes them, and saqlume
 checks that you wrote them to this session, or in the feed of the task it
 holds, and that the setting has not changed since; otherwise nothing changes.
 Ask a session what was changed lately, and it says when, by which session and
-on what words of yours.
+on what words of yours, and what you chose not to change.
 
 What you changed is in `~/Library/Application Support/Saqlume/settings.conf`,
 one setting on a line; what is not there is at its default:
@@ -2359,8 +2366,10 @@ runs.at_once = 3
 You can edit the file yourself, and saqlume takes the change within seconds.
 Remove a line to go back to the default. When a line is wrong, a notification
 names it and says what the setting may be; the value from before stays in
-force, and the other lines work as usual. A line for one of the three settings
-above does nothing, and the notification says so.
+force, and the other lines work as usual. A line for one of the four settings
+above changes nothing by itself: the same plaque asks you, and **Keep as is**
+puts the old value back into the file. A line that turns monitoring on does
+nothing, and the notification says so.
 
 ## Agent requests
 
@@ -2421,20 +2430,21 @@ where a command too long to show has no **Allow**: open the window to read
 it and answer there.
 
 **Settings → Agent requests → Commands from agents** chooses: **Ask for each
-session**, as above, **Always allow** or **Always deny**. saqlume refuses an
-agent that asks it to change this choice or the one for pictures, to turn
-monitoring back on, or to make a session saqlume's; only you change them,
-here in the settings and on the rows. It knows the
-agent by the session the asking process runs in, so this guards against a
-careless agent, not a determined one: a program that left its session, or
-that edits saqlume's own files directly, is not stopped. The **Run journal** under it lists the last 50
-commands: which session asked, what, when, and how it ended. Their output is kept with them, in
-`~/Library/Application Support/Saqlume/runs/`. A command runs in the folder
-the agent named, without a shell, with the `PATH` of your login shell. If
-saqlume quits while a command runs, the journal marks it lost: nothing is left
-to say how it ended. saqlume does not stop its commands when it quits, so a
-lost command may still be running; nothing watches it any more, and you have to
-stop it yourself.
+session**, as above, **Always allow** or **Always deny**. An agent can only ask
+you to change this choice or the one for pictures (see **Settings you ask for**
+above); saqlume refuses one that tries to turn monitoring back on or to make a
+session saqlume's: only you do that, in the settings and on the rows. It knows
+the agent by the session the asking process runs in, so this guards against a
+careless agent, not a determined one: a program that left its session, or that
+edits saqlume's own files directly, is not stopped. The **Run journal** under
+it lists the last 50 commands: which session asked, what, when, and how it
+ended. Their output is kept with them, in
+`~/Library/Application Support/Saqlume/runs/`. A command runs in the folder the
+agent named, without a shell, with the `PATH` of your login shell. If saqlume
+quits while a command runs, the journal marks it lost: nothing is left to say
+how it ended. saqlume does not stop its commands when it quits, so a lost
+command may still be running; nothing watches it any more, and you have to stop
+it yourself.
 
 **When macOS asks in saqlume's name.** A command an agent runs can make macOS
 ask one of its privacy questions, such as “saqlume” would like to access data

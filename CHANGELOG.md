@@ -16,9 +16,12 @@ and this project uses
   heavy runs go at once (two until now, any number up to that of the cores from
   now on), sleep, Telegram, the language, the theme, the check for updates and
   how readily each incident calls. Whether agents may run commands and take
-  pictures, and monitoring, only you change, in the window. What you changed is in `settings.conf` in saqlume's
-  folder, which you can edit by hand too; a wrong line keeps the value from
-  before and calls you with a notification.
+  pictures, monitoring, and how long the buttons of a plaque wait, change only
+  at your press: a session asks, and a plaque says who asks and why, what is
+  now and what will be, with **Change** and **Keep as is**. What you changed,
+  and what you chose not to, a session can tell you. What you changed is in
+  `settings.conf` in saqlume's folder, which you can edit by hand too; a wrong
+  line keeps the value from before and calls you with a notification.
 
 - **A session says what it waits for.** A session whose build, check or
   subagent still runs tells saqlume whether it waits for that or for you.

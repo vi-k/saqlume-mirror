@@ -3,6 +3,7 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/core/model/settings.dart' show defaultConsentArmDelay;
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/window/quit_plaque.dart';
 
@@ -79,7 +80,7 @@ void main() {
       isNot(isA<FilledButton>()),
     );
 
-    await tester.pump(QuitPlaque.armDelay);
+    await tester.pump(defaultConsentArmDelay);
     await tester.tap(find.byKey(const Key('quit-plaque-quit')));
     expect(answers, [true]);
   });
@@ -114,7 +115,7 @@ void main() {
       ),
     );
     field.requestFocus();
-    await tester.pump(QuitPlaque.armDelay);
+    await tester.pump(defaultConsentArmDelay);
     expect(field.hasFocus, isTrue);
 
     await tester.tap(

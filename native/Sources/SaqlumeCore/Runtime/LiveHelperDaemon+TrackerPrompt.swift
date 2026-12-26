@@ -172,6 +172,7 @@ extension LiveHelperDaemon {
         let now = dependencies.clock()
         kept.append(TrackerHeardWords(words: words, at: min(moment ?? now, now)))
         trackerState.ownersPrompts[key] = Array(kept.suffix(Self.ownersPromptsKept))
+        forgetRefusals(of: holder, process: process, before: min(moment ?? now, now))
     }
 
     /// The owner's prompts [holder] of [process] heard: those told it, and

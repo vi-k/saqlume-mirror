@@ -91,6 +91,7 @@ extension LiveHelperDaemon {
         giveBackLentGrants()
         await retryTelegramWhileStoreLocked()
         await sampleOnce()
+        await settleSettingSessions()
         // Monitoring on or off: the first cycle starts the load desk's grace,
         // and a waiter back from the helper before is served after it
         // whether or not sessions are watched.
@@ -2524,6 +2525,7 @@ extension LiveHelperDaemon {
         .showing(codexRateLimits: codexRateLimitBook.entry)
         .showing(limitCalls: limitCallBook.calls)
         .showing(settingsProblems: settingsProblemsShown)
+        .showing(settingAsks: settingAsksShown, more: settingAsksUnshown)
         let generation = shared.set(snapshot: snapshot)
         // The helper keeps the whole snapshot; the window gets what may leave
         // it (on Linux, the owner's own sessions alone).

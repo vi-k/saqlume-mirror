@@ -3534,7 +3534,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   void _tellConsentPlaque() {
     if (widget.controller.runs == null) return;
     final words = lookupAppLocalizations(widget.controller.resolvedLocale);
-    final plaque = consentRequestOf(widget.controller)?.panelText(words);
+    final plaque = consentRequestOf(
+      widget.controller,
+    )?.panelText(words, armDelay: widget.controller.settings.consentArmDelay);
     if (_plaqueTold && plaque == _toldPlaque) return;
     _toldPlaque = plaque;
     _plaqueTold = true;

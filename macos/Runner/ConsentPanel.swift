@@ -11,8 +11,9 @@ struct ConsentPlaqueText: Equatable {
   let command: String
   /// The agent's reason, in quotes.
   let reason: String
-  /// That the answer covers more commands of this session; none when there
-  /// are none.
+  /// The small line under the reason: that the answer covers more commands
+  /// of this session, or what a setting asked for leads to; none when there
+  /// is nothing to add.
   let alsoAsked: String?
   /// «2 more»: the other sessions waiting; none when nobody else waits.
   let waiting: String?
@@ -23,7 +24,8 @@ struct ConsentPlaqueText: Equatable {
   /// None on a plaque that asks nothing — a prompt macOS shows in the app's
   /// name — whose one button, «Got it», stands where «Deny» does.
   let allow: String?
-  /// What a press on the rest of the panel does: «Open session».
+  /// What a press on the rest of the panel does: «Open session»; empty when
+  /// there is no session to open.
   let tooltip: String
   /// Said in place of «Allow» when the command is longer than the panel's
   /// lines: open the window to read it whole.
@@ -31,11 +33,14 @@ struct ConsentPlaqueText: Equatable {
   /// The third button, «Allow this session», on a picture a session asks
   /// for; none on a run and for a program outside every session.
   let allowSession: String?
+  /// How long the buttons wait, by the owner's setting; the panel's own when
+  /// the window says none.
+  let armDelay: TimeInterval?
 
   init(
     sessionId: String, title: String, command: String, reason: String, alsoAsked: String?,
     waiting: String?, remember: String?, deny: String, allow: String?, tooltip: String,
-    tooLong: String, allowSession: String? = nil
+    tooLong: String, allowSession: String? = nil, armDelay: TimeInterval? = nil
   ) {
     self.sessionId = sessionId
     self.title = title
@@ -49,6 +54,7 @@ struct ConsentPlaqueText: Equatable {
     self.tooltip = tooltip
     self.tooLong = tooLong
     self.allowSession = allowSession
+    self.armDelay = armDelay
   }
 
   /// What a press answers: whose request, the command and its reason, what
@@ -73,7 +79,8 @@ struct ConsentPlaqueText: Equatable {
       alsoAsked: wire["alsoAsked"] as? String, waiting: wire["waiting"] as? String,
       remember: wire["remember"] as? String, deny: deny, allow: wire["allow"] as? String,
       tooltip: tooltip,
-      tooLong: tooLong, allowSession: wire["allowSession"] as? String)
+      tooLong: tooLong, allowSession: wire["allowSession"] as? String,
+      armDelay: (wire["armDelayMs"] as? Int).map { TimeInterval($0) / 1000 })
   }
 }
 
@@ -122,7 +129,7 @@ final class ConsentPanel {
   /// The agent's reason in as many lines as the panel gives it; one longer
   /// is told whole in its tooltip, by the owner's word of 2026-11-01.
   let reasonLine = ConsentPanel.label(lines: ConsentPanel.reasonLines)
-  let alsoAskedLine = ConsentPanel.label(lines: 2)
+  let alsoAskedLine = ConsentPanel.label(lines: 3)
   let rememberBox: NSButton = FirstClickButton(checkboxWithTitle: "", target: nil, action: nil)
   let denyButton: NSButton = FirstClickButton(title: "", target: nil, action: nil)
   let allowButton: NSButton = FirstClickButton(title: "", target: nil, action: nil)
@@ -287,7 +294,7 @@ final class ConsentPanel {
       // Coming up, another session's request in place of the last, or
       // another command of the same one: the same request told again
       // (another session waiting, say) keeps its arming.
-      armedAt = clock() + armDelay
+      armedAt = clock() + (plaque.armDelay ?? armDelay)
     }
     shownSession = plaque.sessionId
     shownAsk = plaque.ask
@@ -318,7 +325,7 @@ final class ConsentPanel {
     denyButton.title = plaque.deny
     allowButton.title = plaque.allow ?? ""
     allowSessionButton.title = plaque.allowSession ?? ""
-    words.toolTip = plaque.tooltip
+    words.toolTip = plaque.tooltip.isEmpty ? nil : plaque.tooltip
     place()
     window.orderFrontRegardless()
     window.invalidateShadow()

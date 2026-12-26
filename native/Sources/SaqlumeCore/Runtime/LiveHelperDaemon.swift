@@ -883,6 +883,16 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var settingsStayBehind = false
     /// Why they could not, once told to the journal.
     var settingsMoveTrouble: String?
+    /// What is kept beside the settings under the owner's lock (task 560).
+    var settingLocks = SettingLocks()
+    /// Why the line of one of them could not be written, once told.
+    var settingLinesTrouble: String?
+    /// The changes of them that wait for the owner's press, and what the
+    /// sessions that asked are yet to be told.
+    var settingAsks = SettingAsks(mark: String(UUID().uuidString.prefix(8)).lowercased())
+    var settingWords: [SettingWord] = []
+    /// What the window is asked to type of them now.
+    var settingSaying: [UUID: Task<Void, Never>] = [:]
     /// What follows a change of the settings, one after another
     /// (`followUp`), and the keys that wait for it.
     var followingUp: Task<Void, Never>?
@@ -1303,6 +1313,10 @@ public actor LiveHelperDaemon: HelperRequestHandling {
             // restarts a failed start forever, and the log would stay empty because
             // nothing past this point runs. Fall back to the defaults and say so.
             shared.set(settings: shared.settings().taking(await settings.values))
+            // Nothing is known to be owed, and the file it could not read stays
+            // till there is something to write.
+            settingLocks.owed = []
+            await confirmLocks(to: settings)
             try? logger.log(level: .error, event: "runtime.settings.unreadable", fields: [
                 "component": .string("runtime"),
                 "status": .string("defaulted"),

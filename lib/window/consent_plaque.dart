@@ -10,15 +10,19 @@ import '../agents/desk/command_line.dart';
 import '../agents/desk/privacy_prompt.dart';
 import '../agents/desk/run_journal.dart';
 import '../agents/desk/screen_capture.dart';
-import '../app/formatting.dart' show vendorLabel;
+import '../app/formatting.dart' show formatDecimal, vendorLabel;
+import '../core/model/setting_ask.dart';
+import '../core/model/settings.dart';
+import '../core/platform/platform_keys.dart' show keysAreLinux;
 import '../l10n/app_localizations.dart';
 
 /// The owner's question about a command an agent asked the window to run, or
 /// a picture of the window an agent asked for: who asks, what, where and
 /// why, and the owner's two answers — three for a session's picture, which
-/// can be allowed for the rest of the session. Or no question: what macOS
+/// can be allowed for the rest of the session. Or a change of a setting only
+/// the owner allows ([ConsentLines.ofSetting]). Or no question: what macOS
 /// asks in Saqlume's name, for which command of which session, with one
-/// button that puts it away ([ConsentLines.dismiss]).
+/// button that puts it away ([ConsentLines.ofPrivacy]).
 ///
 /// Of the window's own, not a system banner: a banner is easy to miss, and
 /// this stays until it is answered. Its answers never hold the keyboard —
@@ -39,6 +43,7 @@ class ConsentPlaque extends StatelessWidget {
     required this.onAnswer,
     required this.onOpen,
     this.inSight,
+    this.armDelay = defaultConsentArmDelay,
   });
 
   /// What the plaque says: see [ConsentLines].
@@ -50,7 +55,7 @@ class ConsentPlaque extends StatelessWidget {
 
   /// How long the buttons wait, after the plaque appears, before a press
   /// answers. Final review M4.
-  static const armDelay = Duration(milliseconds: 700);
+  final Duration armDelay;
 
   /// How many lines of the command stand before the rest scrolls.
   static const commandLines = 6;
@@ -58,7 +63,9 @@ class ConsentPlaque extends StatelessWidget {
   /// [remember] is the tick: the answer for every session, which the setting
   /// is to keep. [forSession] is «Allow this session» ([ConsentLines.allowSession]).
   final void Function(bool allow, bool remember, {bool forSession}) onAnswer;
-  final VoidCallback onOpen;
+
+  /// Null when there is no session to open.
+  final VoidCallback? onOpen;
 
   /// Whether the window is in the owner's sight; always, when none is
   /// handed in. The buttons arm only while it is: a plaque that came while
@@ -123,7 +130,7 @@ class _PlaqueState extends State<_Plaque> {
     _arming?.cancel();
     _arming = null;
     if (widget.plaque.inSight?.value ?? true) {
-      _arming = Timer(ConsentPlaque.armDelay, () => _armed = true);
+      _arming = Timer(widget.plaque.armDelay, () => _armed = true);
     }
   }
 
@@ -152,118 +159,95 @@ class _PlaqueState extends State<_Plaque> {
     final foreground = scheme.onSecondaryContainer;
     final lines = plaque.lines;
     final body = theme.textTheme.bodyMedium?.copyWith(color: foreground);
-    return Tooltip(
-      message: words.consentOpenSession,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => _hover(true),
-        onExit: (_) => _hover(false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: plaque.onOpen,
-          child: Material(
-            key: const Key('consent-plaque-ground'),
-            color: _hovered
-                ? Color.alphaBlend(
-                    foreground.withValues(alpha: 0.08),
-                    background,
-                  )
-                : background,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
-              child: DefaultTextStyle.merge(
-                style: body,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            lines.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (lines.waiting case final waiting?)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 12),
-                            child: Text(
-                              waiting,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: foreground,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 0, 4),
-                      child: _WholeCommand(lines.command, style: body),
-                    ),
-                    Text(
-                      lines.reason,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontStyle: FontStyle.italic),
-                    ),
-                    if (lines.alsoAsked case final alsoAsked?)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
+    final open = plaque.onOpen;
+    final ground = MouseRegion(
+      cursor: open == null ? MouseCursor.defer : SystemMouseCursors.click,
+      onEnter: (_) => _hover(open != null),
+      onExit: (_) => _hover(false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: open,
+        child: Material(
+          key: const Key('consent-plaque-ground'),
+          color: _hovered
+              ? Color.alphaBlend(foreground.withValues(alpha: 0.08), background)
+              : background,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
+            child: DefaultTextStyle.merge(
+              style: body,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
                         child: Text(
-                          alsoAsked,
+                          lines.title,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: foreground,
-                          ),
                         ),
                       ),
-                    const SizedBox(height: 6),
-                    // No key of the owner's reaches an answer: see the class.
-                    ExcludeFocus(child: _answering(words, foreground)),
-                  ],
-                ),
+                      if (lines.waiting case final waiting?)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 12),
+                          child: Text(
+                            waiting,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: foreground,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 0, 4),
+                    child: _WholeCommand(lines.command, style: body),
+                  ),
+                  Text(
+                    lines.reason,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontStyle: FontStyle.italic),
+                  ),
+                  if (lines.note case final note?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        note,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: foreground,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  // No key of the owner's reaches an answer: see the class.
+                  ExcludeFocus(child: _answering(words, foreground)),
+                ],
               ),
             ),
           ),
         ),
       ),
     );
+    if (open == null) return ground;
+    return Tooltip(message: words.consentOpenSession, child: ground);
   }
 
   /// The answers and the tick, as many as the plaque has.
   Widget _answering(AppLocalizations words, Color foreground) {
     final lines = widget.plaque.lines;
-    if (lines.dismiss case final dismiss?) {
-      return Align(
-        alignment: Alignment.centerRight,
-        child: OutlinedButton(
-          onPressed: () => _answer(false),
-          style: OutlinedButton.styleFrom(foregroundColor: foreground),
-          child: Text(dismiss),
-        ),
-      );
-    }
-    if (lines.recordingMissing) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          OutlinedButton(
-            onPressed: () => _answer(false),
-            style: OutlinedButton.styleFrom(foregroundColor: foreground),
-            child: Text(words.consentClose),
-          ),
-          const SizedBox(width: 8),
-          FilledButton(
-            onPressed: () => _answer(true),
-            child: Text(words.consentOpenSettings),
-          ),
-        ],
-      );
-    }
+    final answers = [
+      OutlinedButton(
+        onPressed: () => _answer(false),
+        style: OutlinedButton.styleFrom(foregroundColor: foreground),
+        child: Text(lines.deny),
+      ),
+      if (lines.allow case final allow?)
+        FilledButton(onPressed: () => _answer(true), child: Text(allow)),
+    ];
     if (lines.allowSession case final allowSession?) {
       // Three buttons and the tick do not fit one line of the narrowest
       // centre: the tick stands above them.
@@ -279,7 +263,7 @@ class _PlaqueState extends State<_Plaque> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                ..._answers(words, foreground),
+                ...answers,
                 FilledButton(
                   onPressed: () => _answer(true, forSession: true),
                   child: Text(allowSession),
@@ -291,34 +275,21 @@ class _PlaqueState extends State<_Plaque> {
       );
     }
     return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
       children: [
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: _remembering(words, foreground),
+        if (lines.remembers) ...[
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _remembering(words, foreground),
+            ),
           ),
-        ),
-        const SizedBox(width: 12),
-        ..._answers(
-          words,
-          foreground,
-        ).expand((button) => [const SizedBox(width: 8), button]),
+          const SizedBox(width: 12),
+        ],
+        ...answers.expand((button) => [const SizedBox(width: 8), button]),
       ],
     );
   }
-
-  /// «Deny» and «Allow», the answers for this one request.
-  List<Widget> _answers(AppLocalizations words, Color foreground) => [
-    OutlinedButton(
-      onPressed: () => _answer(false),
-      style: OutlinedButton.styleFrom(foregroundColor: foreground),
-      child: Text(words.consentDeny),
-    ),
-    FilledButton(
-      onPressed: () => _answer(true),
-      child: Text(words.consentAllow),
-    ),
-  ];
 
   /// The tick and its words, pressed as one: a press on the words is not a
   /// press on the plaque.
@@ -437,14 +408,17 @@ final class ConsentLines {
        reason = words.consentReason(visibleText(ask.reason)),
        tooLong = words.consentCommandTooLong,
        waiting = waiting > 0 ? words.consentWaiting(waiting) : null,
-       alsoAsked = alsoAsked > 0 ? words.consentAlsoAsked(alsoAsked) : null,
+       note = alsoAsked > 0 ? words.consentAlsoAsked(alsoAsked) : null,
        allowSession = null,
-       recordingMissing = false,
-       dismiss = null;
+       deny = words.consentDeny,
+       allow = words.consentAllow,
+       remembers = true;
 
   /// A picture asked for: what it is of stands where a run's command does,
   /// and what it is for where the agent's reason does. A capture names no
-  /// command, so nothing is too long to show.
+  /// command, so nothing is too long to show. One that cannot be taken, with
+  /// no right to record the screen, has nothing to allow: no tick, «Close»
+  /// and «Open Settings».
   ConsentLines.ofCapture(
     AppLocalizations words, {
     required CaptureAsk ask,
@@ -479,12 +453,15 @@ final class ConsentLines {
            : words.consentCaptureReason,
        tooLong = words.consentCommandTooLong,
        waiting = waiting > 0 ? words.consentWaiting(waiting) : null,
-       alsoAsked = null,
+       note = null,
        allowSession = ask.caller is CaptureSession && !ask.recordingMissing
            ? words.consentAllowSession
            : null,
-       recordingMissing = ask.recordingMissing,
-       dismiss = null;
+       deny = ask.recordingMissing ? words.consentClose : words.consentDeny,
+       allow = ask.recordingMissing
+           ? words.consentOpenSettings
+           : words.consentAllow,
+       remembers = !ask.recordingMissing;
 
   /// A prompt macOS shows in Saqlume's name: what it asks for stands in the
   /// title, the command that made it ask where a run's command does, and
@@ -518,10 +495,45 @@ final class ConsentLines {
        },
        tooLong = words.consentCommandTooLong,
        waiting = waiting > 0 ? words.consentWaiting(waiting) : null,
-       alsoAsked = null,
+       note = null,
        allowSession = null,
-       recordingMissing = false,
-       dismiss = words.privacyPromptGotIt;
+       deny = words.privacyPromptGotIt,
+       allow = null,
+       remembers = false;
+
+  /// A change of a setting under the owner's lock: what is and what will be
+  /// stand where a run's command does, and under the reason what it leads to.
+  ConsentLines.ofSetting(
+    AppLocalizations words, {
+    required SettingAsk ask,
+    required int waiting,
+  }) : title = switch ((ask.sessionId, ask.sessionName, ask.sessionCwd)) {
+         (null, _, _) => words.consentSettingFile,
+         (_, final name?, final folder?) => words.consentSettingAskNamedIn(
+           visibleText(name),
+           visibleText(folder),
+         ),
+         (_, final name?, null) => words.consentSettingAskNamed(
+           visibleText(name),
+         ),
+         (_, null, final folder?) => words.consentSettingAskIn(
+           visibleText(folder),
+         ),
+         (_, null, null) => words.consentSettingAsk,
+       },
+       command = _settingMoves(words, ask.change),
+       reason = switch (ask.why) {
+         final why? => words.consentReason(visibleText(why)),
+         null when ask.sessionId == null => words.consentSettingFileReason,
+         null => '',
+       },
+       tooLong = words.consentCommandTooLong,
+       waiting = waiting > 0 ? words.consentWaiting(waiting) : null,
+       note = _settingLeadsTo(words, ask.change),
+       allowSession = null,
+       deny = words.consentSettingKeep,
+       allow = words.consentSettingChange,
+       remembers = false;
 
   /// Who asks, and from which folder, as far as the snapshot can say.
   final String title;
@@ -537,20 +549,87 @@ final class ConsentLines {
   /// «2 more»: the other sessions waiting, or nothing when none does.
   final String? waiting;
 
-  /// That one answer decides more commands of this session, or nothing when
-  /// it decides only this one.
-  final String? alsoAsked;
+  /// The small line under the reason: that one answer decides more commands
+  /// of this session, or what the setting asked for leads to.
+  final String? note;
 
   /// The third button, «Allow this session», on a picture a session asks
   /// for; nothing on a run, whose answer covers its session already, and on
   /// a program outside every session.
   final String? allowSession;
 
-  /// The picture cannot be taken: Saqlume has no right to record the screen.
-  /// The plaque has nothing to allow — no tick, «Close» and «Open Settings».
-  final bool recordingMissing;
+  /// «Deny», or the button that puts away a plaque that asks nothing.
+  final String deny;
 
-  /// The one button of a plaque that asks nothing, «Got it», on a prompt
-  /// macOS shows; nothing on a request, which has its answers.
-  final String? dismiss;
+  /// «Allow»; nothing on a plaque that asks nothing.
+  final String? allow;
+
+  /// Whether the plaque has the tick: the answer for every session.
+  final bool remembers;
 }
+
+/// The setting by its name on the Settings page, the value in force and the
+/// one asked for.
+String _settingMoves(AppLocalizations words, LockedChange change) {
+  String runs(AgentRunPolicy policy) => switch (policy) {
+    AgentRunPolicy.ask => words.settingsAgentPolicyAsk,
+    AgentRunPolicy.allow => words.settingsAgentPolicyAllow,
+    AgentRunPolicy.deny => words.settingsAgentPolicyDeny,
+  };
+  String pictures(AgentRunPolicy policy) => switch (policy) {
+    AgentRunPolicy.ask => words.settingsAgentCapturePolicyAsk,
+    AgentRunPolicy.allow => words.settingsAgentCapturePolicyAllow,
+    AgentRunPolicy.deny => words.settingsAgentCapturePolicyDeny,
+  };
+  String watched(bool on) =>
+      on ? words.consentMonitoringOn : words.consentMonitoringOff;
+  String delay(Duration delay) => words.consentArmDelaySeconds(
+    formatDecimal(delay.inMilliseconds / 1000, digits: 3),
+  );
+  final (name, now, asked) = switch (change) {
+    AgentRunsChange(:final now, :final asked) => (
+      words.settingsAgentPolicy,
+      runs(now),
+      runs(asked),
+    ),
+    AgentPicturesChange(:final now, :final asked) => (
+      words.settingsAgentCapturePolicy,
+      pictures(now),
+      pictures(asked),
+    ),
+    MonitoringChange(:final now, :final asked) => (
+      words.settingsMonitoringTitle,
+      watched(now),
+      watched(asked),
+    ),
+    ArmDelayChange(:final now, :final asked) => (
+      words.consentArmDelay,
+      delay(now),
+      delay(asked),
+    ),
+  };
+  // A value of the page starts a line there and follows a colon here.
+  String low(String value) => value[0].toLowerCase() + value.substring(1);
+  return words.consentSettingMoves(name, low(now), low(asked));
+}
+
+/// What the owner's «Change» leads to.
+String _settingLeadsTo(
+  AppLocalizations words,
+  LockedChange change,
+) => switch (change) {
+  AgentRunsChange() when keysAreLinux => words.consentRunsLinux,
+  AgentRunsChange(asked: AgentRunPolicy.allow) => words.consentRunsAllow,
+  AgentRunsChange(asked: AgentRunPolicy.deny) => words.consentRunsDeny,
+  AgentRunsChange(asked: AgentRunPolicy.ask) => words.consentRunsAsk,
+  AgentPicturesChange(asked: AgentRunPolicy.allow) =>
+    keysAreLinux ? words.consentPicturesAllowLinux : words.consentPicturesAllow,
+  AgentPicturesChange(asked: AgentRunPolicy.deny) => words.consentPicturesDeny,
+  // «Always deny» has taken back what sessions were allowed, «Always
+  // allow» has not (`CaptureBook.followPolicy`).
+  AgentPicturesChange(now: AgentRunPolicy.allow) =>
+    words.consentPicturesAskAgain,
+  AgentPicturesChange() => words.consentPicturesAsk,
+  MonitoringChange() => words.consentMonitoringLost,
+  ArmDelayChange() => words.consentArmDelayGuards,
+};

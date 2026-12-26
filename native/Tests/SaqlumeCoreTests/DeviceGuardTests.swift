@@ -662,6 +662,23 @@ final class DeviceGuardTests: XCTestCase {
         XCTAssertNil(try told(guardian, .claude, bash("ls")))
     }
 
+    /// So is the owner's answer about a setting the session asked to change
+    /// (task 560).
+    func testTheAnswerAboutASettingRidesOnlyOnTheSessionsOwnCall() throws {
+        let socket = try temporaryFolder().appendingPathComponent("run/helper.sock")
+        let settings = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.settingFolder)
+        XCTAssertEqual(LeaseNoticeBox.settingFolder, "setting-notices")
+        try settings.post("agreed", vendor: .claude, sessionID: session)
+        let guardian = DeviceGuard(
+            line: StubDeviceGuardLine(answer: nil), environment: [:], settingNotices: settings)
+        var subagent = try XCTUnwrap(try JSONSerialization.jsonObject(with: bash("ls")) as? [String: Any])
+        subagent["agent_id"] = "a1b2c3"
+
+        XCTAssertNil(try told(guardian, .claude, JSONSerialization.data(withJSONObject: subagent)))
+        XCTAssertEqual(try told(guardian, .claude, bash("ls")), "agreed")
+        XCTAssertNil(try told(guardian, .claude, bash("ls")))
+    }
+
     /// The boxes of a session, in the order their notices are told.
     private func everyBox() throws -> [LeaseNoticeBox] {
         let socket = try temporaryFolder().appendingPathComponent("run/helper.sock")

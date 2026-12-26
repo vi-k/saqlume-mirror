@@ -8,6 +8,7 @@ import 'load_desk.dart';
 import 'protocol_values.dart';
 import 'rate_limits.dart';
 import 'routine_task.dart';
+import 'setting_ask.dart';
 import 'settings.dart';
 import 'settings_problems.dart';
 import 'sleep_state.dart';
@@ -357,6 +358,8 @@ class Snapshot {
     this.codexRateLimits,
     this.limitCalls = const [],
     this.settingsProblems,
+    this.settingAsks = const [],
+    this.settingAsksMore = 0,
     this.loadDesk,
     this.presence,
   });
@@ -513,6 +516,11 @@ class Snapshot {
   /// is, and from a helper that keeps none.
   final SettingsProblems? settingsProblems;
 
+  /// The changes of the settings under the owner's lock that wait for their
+  /// press, the oldest first, and how many more there are.
+  final List<SettingAsk> settingAsks;
+  final int settingAsksMore;
+
   /// The heavy runs' desk: who holds its places, who waits, whether the
   /// owner holds the queue. None from a helper that keeps no desk, before
   /// the desk is up, and when this build cannot read it. See [LoadDesk].
@@ -590,6 +598,8 @@ class Snapshot {
       codexRateLimits: codexRateLimits,
       limitCalls: limitCalls,
       settingsProblems: settingsProblems,
+      settingAsks: settingAsks,
+      settingAsksMore: settingAsksMore,
       loadDesk: loadDesk,
       presence: presence,
     );
@@ -759,6 +769,14 @@ class Snapshot {
         ?LimitCall.tryFromJson(item),
     ]),
     settingsProblems: SettingsProblems.tryFromJson(json['settings_problems']),
+    settingAsks: List.unmodifiable([
+      if (json['setting_asks'] case final List<Object?> asks)
+        for (final ask in asks) ?SettingAsk.tryFromJson(ask),
+    ]),
+    settingAsksMore: switch (json['setting_asks_more']) {
+      final int more when more > 0 => more,
+      _ => 0,
+    },
     loadDesk: LoadDesk.tryFromJson(json['load_desk']),
     presence: OwnerPresence.tryFromJson(json['presence']),
   );

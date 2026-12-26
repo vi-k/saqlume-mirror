@@ -198,6 +198,7 @@ class Settings {
     this.pinnedDevices = const [],
     this.pinnedFolders = const [],
     this.compactProcessRows = defaultCompactProcessRows,
+    this.consentArmDelay = defaultConsentArmDelay,
     this.agentSections = const [],
     this.sessionSections = const {},
     this.sectionOrder = const [],
@@ -313,6 +314,10 @@ class Settings {
   /// `processRowChoices`.
   final int compactProcessRows;
 
+  /// How long the buttons of a plaque take no press after it appears: a click
+  /// meant for what stood there must not answer it.
+  final Duration consentArmDelay;
+
   /// The sections the owner made, in the order he made them.
   ///
   /// The helper writes these three on their own narrow routes.
@@ -366,6 +371,7 @@ class Settings {
     pinnedDevices: _pinnedDevices(json),
     pinnedFolders: _pinnedFolders(json),
     compactProcessRows: _compactProcessRows(json),
+    consentArmDelay: _consentArmDelay(json),
     agentSections: _agentSections(json),
     sessionSections: _sessionSections(json),
     sectionOrder: _sectionOrder(json),
@@ -396,6 +402,7 @@ class Settings {
     List<String>? pinnedDevices,
     List<String>? pinnedFolders,
     int? compactProcessRows,
+    Duration? consentArmDelay,
     List<AgentSectionChoice>? agentSections,
     Map<String, String>? sessionSections,
     List<String>? sectionOrder,
@@ -423,6 +430,7 @@ class Settings {
     pinnedDevices: pinnedDevices ?? this.pinnedDevices,
     pinnedFolders: pinnedFolders ?? this.pinnedFolders,
     compactProcessRows: compactProcessRows ?? this.compactProcessRows,
+    consentArmDelay: consentArmDelay ?? this.consentArmDelay,
     agentSections: agentSections ?? this.agentSections,
     sessionSections: sessionSections ?? this.sessionSections,
     sectionOrder: sectionOrder ?? this.sectionOrder,
@@ -463,6 +471,7 @@ class Settings {
       _sameIdentifiers(other.pinnedDevices, pinnedDevices) &&
       _sameIdentifiers(other.pinnedFolders, pinnedFolders) &&
       other.compactProcessRows == compactProcessRows &&
+      other.consentArmDelay == consentArmDelay &&
       _sameSections(other.agentSections, agentSections) &&
       _sameSensitivities(other.sessionSections, sessionSections) &&
       _sameIdentifiers(other.sectionOrder, sectionOrder) &&
@@ -500,7 +509,7 @@ class Settings {
       Object.hashAll(pinnedDevices),
       Object.hashAll(pinnedFolders),
     ),
-    compactProcessRows,
+    Object.hash(compactProcessRows, consentArmDelay),
     Object.hashAll(agentSections),
     Object.hashAllUnordered(
       sessionSections.entries.map((e) => Object.hash(e.key, e.value)),
@@ -675,6 +684,18 @@ int _compactProcessRows(Map<String, Object?> json) {
   if (value is! int || value < 1) return defaultCompactProcessRows;
   return value;
 }
+
+/// The helper's default (`Settings.defaultConsentArmMilliseconds`).
+const defaultConsentArmDelay = Duration(milliseconds: 700);
+
+/// Absent is a helper of the build before; the helper keeps it in its bounds.
+Duration _consentArmDelay(Map<String, Object?> json) =>
+    switch (json['consent_arm_ms']) {
+      final int milliseconds when milliseconds > 0 => Duration(
+        milliseconds: milliseconds,
+      ),
+      _ => defaultConsentArmDelay,
+    };
 
 /// Absent is nothing folded, by the same rule as the muted sessions: anything
 /// that is not a string is not a name, and a list that is not a list is no folds

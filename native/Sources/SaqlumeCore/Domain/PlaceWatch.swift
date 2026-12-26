@@ -48,17 +48,10 @@ struct PlaceWatch: Equatable, Sendable {
     /// back at a new helper yet.
     static let keptFor: TimeInterval = 24 * 3_600
 
-    /// A note in the session's box: its words, and whose box it is.
-    struct Boxed: Codable, Equatable, Sendable {
-        let text: String
-        let holder: String
-        let process: ProcessIdentity?
-    }
-
     /// What became of the words about a place.
     enum Words: Equatable, Sendable {
         case none
-        case boxed(Boxed)
+        case boxed(SessionNote)
         /// The window was asked to type them and has not answered.
         case sending
         /// The session read them, or they may have reached it.
@@ -70,7 +63,7 @@ struct PlaceWatch: Equatable, Sendable {
         let heldSince: Date
         let excluded: TimeInterval
         let seen: Date
-        let boxed: Boxed?
+        let boxed: SessionNote?
         /// `sending` is among them: words that may have gone are not said again.
         let told: Bool
     }
@@ -103,7 +96,7 @@ struct PlaceWatch: Equatable, Sendable {
     var saved: [String: Saved] {
         records.compactMapValues { record in
             guard record.excluded > 0 || record.words != .none else { return nil }
-            var boxed: Boxed?
+            var boxed: SessionNote?
             if case let .boxed(note) = record.words { boxed = note }
             return Saved(
                 heldSince: record.heldSince, excluded: record.excluded, seen: record.seen, boxed: boxed,
@@ -115,7 +108,7 @@ struct PlaceWatch: Equatable, Sendable {
 
     mutating func set(_ words: Words, of token: String) { records[token]?.words = words }
 
-    var boxed: [String: Boxed] {
+    var boxed: [String: SessionNote] {
         records.compactMapValues {
             guard case let .boxed(note) = $0.words else { return nil }
             return note

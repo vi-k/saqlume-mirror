@@ -2026,6 +2026,7 @@ class _CentrePagesState extends State<CentrePages> {
                   onAnswer: asking.answer,
                   onGo: (place) => widget.onQuitGo?.call(place),
                   inSight: widget.windowInSight,
+                  armDelay: controller.settings.consentArmDelay,
                 ),
                 null => const SizedBox.shrink(),
               },
@@ -2865,7 +2866,7 @@ class _ConsentRequest extends StatelessWidget {
         // not carried over to the next.
         key: ValueKey(request.run?.runId ?? key),
         lines: request.lines(AppLocalizations.of(context)!),
-        requestKey: key,
+        requestKey: request.armKey,
         onAnswer: (allow, remember, {forSession = false}) => answerConsent(
           controller,
           key,
@@ -2873,8 +2874,11 @@ class _ConsentRequest extends StatelessWidget {
           remember: remember,
           forSession: forSession,
         ),
-        onOpen: () => openConsentSession(controller, host, key),
+        onOpen: request.opens
+            ? () => openConsentSession(controller, host, key)
+            : null,
         inSight: inSight,
+        armDelay: controller.settings.consentArmDelay,
       );
     },
   );

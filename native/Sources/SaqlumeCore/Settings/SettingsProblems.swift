@@ -85,7 +85,7 @@ struct SettingsProblems: Codable, Equatable, Sendable {
         text.count <= longestShown ? text : text.prefix(longestShown - 1) + "…"
     }
 
-    private static func digest(_ parts: [String]) -> String {
+    static func digest(_ parts: [String]) -> String {
         SHA256.hash(data: Data(parts.joined(separator: "\n").utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 }

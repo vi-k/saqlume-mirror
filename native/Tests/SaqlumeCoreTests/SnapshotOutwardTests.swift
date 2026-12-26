@@ -187,6 +187,19 @@ final class SnapshotOutwardTests: XCTestCase {
         XCTAssertEqual(fields, Set(Snapshot.outwardFields.keys))
     }
 
+    /// On Linux the window itself lives by this snapshot: an ask that did not
+    /// come through would wait for ever.
+    func testAnAskAboutASettingReachesTheWindow() throws {
+        let ask = SettingAskShown(
+            SettingAsk(
+                id: "f-1", key: "agents.watch", value: .flag(false), asker: .file, why: nil,
+                at: Date(timeIntervalSince1970: 1)),
+            now: .flag(true))
+        let shown = try snapshot().showing(settingAsks: [ask], more: 3).ownSessionsOnly()
+        XCTAssertEqual(shown.settingAsks, [ask])
+        XCTAssertEqual(shown.settingAsksMore, 3)
+    }
+
     func testTheMacShowsEverything() throws {
         #if os(Linux)
         XCTAssertEqual(try snapshot().outward(), try snapshot().ownSessionsOnly())

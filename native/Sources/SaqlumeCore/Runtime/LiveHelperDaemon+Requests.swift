@@ -362,6 +362,8 @@ extension LiveHelperDaemon {
             return try await updateSettings(sent, context: context)
         case let .changeSetting(asked):
             return try await changeSetting(asked, context: context)
+        case let .answerSettingAsk(id, change):
+            return try await answerSettingAsk(id, change: change, context: context)
         case let .queryHistory(query):
             let persistence = try requireStore().persistence
             let page = try await persistence.query(from: query.from, to: query.to)
@@ -1153,7 +1155,7 @@ extension LiveHelperDaemon {
     /// but where they still lie with the state in the former file.
     func persist(settings: Settings) throws {
         let files = HelperStateFile(data: try requireFoundation().paths.baseDirectory)
-        if settingsStayBehind { try files.writeFormer(settings) } else { try files.write(settings) }
+        if settingsStayBehind { try files.writeFormer(settings) } else { try files.write(settings, locks: settingLocks) }
     }
 }
 

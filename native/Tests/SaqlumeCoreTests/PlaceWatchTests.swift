@@ -110,7 +110,7 @@ final class PlaceWatchTests: XCTestCase {
     func testWordsThatMayHaveGoneAreSaidAtANewHelper() {
         _ = go(1, asking: 0)
         XCTAssertEqual(watch.saved, [:], "a place there is nothing to say of is not kept")
-        let note = PlaceWatch.Boxed(text: "w", holder: "claude a", process: nil)
+        let note = SessionNote(text: "w", holder: "claude a", process: nil)
         for (words, back) in [
             (PlaceWatch.Words.boxed(note), PlaceWatch.Words.boxed(note)), (.sending, .said), (.said, .said),
         ] {

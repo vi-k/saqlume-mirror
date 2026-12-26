@@ -76,34 +76,6 @@ final class ChangeSettingTests: XCTestCase {
         XCTAssertEqual(keys, Set(HelperSettings.fields.map(\.key)))
     }
 
-    func testAPressUnderTheLockStaysOutOfTheFile() async throws {
-        try await start()
-        _ = try await press("agents.run_commands", .string("deny"))
-        _ = try await press("agents.watch", .bool(false))
-        let now = await settings()
-        XCTAssertEqual(now.agentRunPolicy, .deny)
-        XCTAssertFalse(now.monitoringEnabled)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        XCTAssertEqual(try Settings.kept(in: fixture.root), now)
-
-        // And no line of the file undoes it, in this helper or the next.
-        try edit("agents.run_commands = \"allow\"\nagents.watch = true\n")
-        await running.daemon.runSamplingCycle()
-        var after = await settings()
-        XCTAssertEqual(after, now)
-        let problems = try await desk().problems
-        XCTAssertEqual(problems?.kind, "owner_only")
-        XCTAssertEqual(problems?.key, "agents.run_commands")
-        XCTAssertEqual(problems?.count, 2)
-        await running.runtime.shutdown()
-        running = try await fixture.start()
-        after = await settings()
-        XCTAssertEqual(after.agentRunPolicy, .deny)
-        let changes = try await desk().journal.changes
-        XCTAssertEqual(changes.map(\.by), [.window, .window])
-        XCTAssertEqual(changes.map(\.now), [.text("deny"), .flag(false)])
-    }
-
     func testWhatMayNotBeIsRefused() async throws {
         try await start()
         for (key, value, code) in [

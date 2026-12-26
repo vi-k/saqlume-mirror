@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../console/console_session.dart';
+import '../core/model/settings.dart' show defaultConsentArmDelay;
 import '../l10n/app_localizations.dart';
 
 /// A place where a command runs that the quit would end: a console's bottom
@@ -118,6 +119,7 @@ class QuitPlaque extends StatefulWidget {
     required this.onAnswer,
     required this.onGo,
     this.inSight,
+    this.armDelay = defaultConsentArmDelay,
   });
 
   final QuitAsk ask;
@@ -133,7 +135,7 @@ class QuitPlaque extends StatefulWidget {
   /// How long the answers wait before a press answers: the plaque pushes
   /// the centre down as it comes, and a click meant for what stood there
   /// must not land on «Quit».
-  static const armDelay = Duration(milliseconds: 700);
+  final Duration armDelay;
 
   @override
   State<QuitPlaque> createState() => _QuitPlaqueState();
@@ -172,7 +174,7 @@ class _QuitPlaqueState extends State<QuitPlaque> {
     _arming?.cancel();
     _arming = null;
     if (widget.inSight?.value ?? true) {
-      _arming = Timer(QuitPlaque.armDelay, () => _armed = true);
+      _arming = Timer(widget.armDelay, () => _armed = true);
     }
   }
 

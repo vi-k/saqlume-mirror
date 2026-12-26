@@ -24,6 +24,7 @@
 {"protocol_version":1,"request_id":"req-559-24","type":"change_setting","payload":{"key":"agents.take_pictures","value":"allow"}}
 {"protocol_version":1,"request_id":"req-559-25","type":"change_setting","payload":{"key":"agents.take_pictures","value":"deny"}}
 {"protocol_version":1,"request_id":"req-559-26","type":"change_setting","payload":{"key":"agents.watch","value":false}}
+{"protocol_version":1,"request_id":"req-560-1","type":"change_setting","payload":{"key":"consent.arm_delay","value":1200}}
 {"protocol_version":1,"request_id":"req-559-27","type":"change_setting","payload":{"key":"incidents.host_cpu_sustained","value":"low"}}
 {"protocol_version":1,"request_id":"req-559-28","type":"change_setting","payload":{"key":"incidents.host_cpu_sustained","value":"medium"}}
 {"protocol_version":1,"request_id":"req-559-29","type":"change_setting","payload":{"key":"incidents.host_cpu_sustained","value":"high"}}

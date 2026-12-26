@@ -364,6 +364,9 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Requests.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Sampling.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SessionChanges.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SessionComments.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SessionWords.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SettingAsks.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SettingLocks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Settings.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Summary.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TaskChanges.swift
@@ -433,7 +436,9 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerWorkflowSource.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperSettingSpecs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperSettings.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperStateFile.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingAsks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingCatalog.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingLocks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingSpec.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsFile.swift

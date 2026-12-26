@@ -38,6 +38,10 @@ public struct LeaseNoticeBox: Sendable {
     /// (task 552): apart for the same reason, as the run is the session's.
     public static let placeFolder = "place-notices"
 
+    /// The box of the owner's answers about a setting the session asked to
+    /// change (task 560).
+    public static let settingFolder = "setting-notices"
+
     /// The folder of the reminders of a session's line: apart from the
     /// lease's, as the guard takes them from the session itself only, not
     /// from a subagent of it.
