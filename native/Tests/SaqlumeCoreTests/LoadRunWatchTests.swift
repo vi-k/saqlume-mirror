@@ -574,14 +574,21 @@ final class LoadRunWatchTests: XCTestCase {
                 threadServers: shape.threadServers, rootByThread: shape.rootByThread, environments: environments)
         }
         let shape = machine.shape(0)
-        func runs(desk: Set<ProcessIdentity>) -> [LoadRunCandidate] {
+        func runs(desk: Set<ProcessIdentity>, line: [String] = []) -> [LoadRunCandidate] {
             LoadRunWatch.runs(
                 processes: machine.table(0), sessions: machine.sessions, sessionRoots: [Self.window.identity],
-                shape: shape, deskRoots: desk, environment: { _ in .unread }, commandLine: { _ in [] })
+                shape: shape, deskRoots: desk, environment: { _ in .unread },
+                commandLine: { $0.identity == wrapper.identity ? line : [] })
         }
 
         XCTAssertEqual(runs(desk: [wrapper.identity]), [])
         XCTAssertEqual(runs(desk: []).map(\.why), [.notQueued])
+        // In a project's queue it asked for no place among the runs (task 543).
+        let landing = runs(desk: [], line: ["saqlume-run", "--queue", "landing", "--", "swift", "test"])
+        XCTAssertEqual(landing.map(\.why), [.noWrapper])
+        XCTAssertEqual(landing.map(\.queuesItself), [false])
+        let queued = runs(desk: [], line: ["saqlume-run", "--", "tool", "--queue", "landing"])
+        XCTAssertEqual(queued.map(\.queuesItself), [true])
         XCTAssertEqual(runs(desk: []).first?.naming, LoadRunNaming(session: "codex-200", thread: "thread-w"))
     }
 

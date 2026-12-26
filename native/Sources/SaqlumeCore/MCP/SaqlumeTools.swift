@@ -23,7 +23,11 @@ enum SaqlumeTools {
     /// The tools every session the helper can place is listed: the lease, the
     /// project's tracker to read and to write, the summary the field under
     /// its console shows, and its word that it may be ended.
-    static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
+    static let everyoneNames: [String] = leaseNames + queueNames + trackerNames + ["set_summary", "ready_to_end"]
+
+    /// The project's queues (task 543), like the tracker of the project the
+    /// session stands in.
+    static let queueNames: [String] = ["describe_queues", "set_queue"]
 
     /// The tracker's tools: one to read, twenty-seven to write; `review_brief`
     /// and `judge_brief` only beside a helper from before task 390
@@ -384,11 +388,64 @@ enum SaqlumeTools {
                 + "saqlume-run with no arguments prints its usage.",
             properties: [:]
         ),
-    ] + leaseTools + trackerTools + [summaryTool, readyTool]
+    ] + leaseTools + queueTools + trackerTools + [summaryTool, readyTool]
 
     /// The lease tools, the tracker, the summary and the word that the
     /// session may be ended, as a foreign session lists them.
-    static var leaseList: [JSONValue] { leaseTools + trackerTools + [summaryTool, readyTool] }
+    static var leaseList: [JSONValue] { leaseTools + queueTools + trackerTools + [summaryTool, readyTool] }
+
+    private static let queueTools: [JSONValue] = [
+        tool(
+            "describe_queues",
+            "The queues of this project: each with its name, its places (how many commands run in it at once), its "
+                + "purpose, the owner's words that allowed it, who holds its places and who waits, in order, and in "
+                + "you your own commands there. Every working copy of the project shares them, and no other "
+                + "project does. A command stands in a queue as \(QueueWords.command("<name>")) and runs in its "
+                + "turn: run it as a long command, it may wait minutes; its exit code is the command's. The "
+                + "queue of heavy runs is \(HostWords.current.thisMachine)'s, not a project's: describe_load.",
+            properties: [:]
+        ),
+        tool(
+            "set_queue",
+            "Makes a queue of this project, changes its places or purpose, or removes it (remove: true), only on "
+                + "the owner's words, which quote repeats. They count when they name the queue, or answer your "
+                + "proposal. To propose, call it without quote: it is refused with queue_owner_word and "
+                + "remembered; tell the owner the name, the places and the purpose, wait for their answer, and call "
+                + "it again the same with their words. Do not make a queue nobody needs. Only an empty queue is "
+                + "changed or removed.",
+            properties: [
+                "name": .object([
+                    "type": .string("string"), "pattern": .string("^[a-z][a-z0-9-]{0,39}$"),
+                    "description": .string("The queue's name, as in --queue: landing, stand."),
+                ]),
+                "places": .object([
+                    "type": .string("integer"), "minimum": .number(1),
+                    "maximum": .number(Double(QueueDescription.maximumPlaces)),
+                    "description": .string("How many commands run in it at once: 1 for one at a time. Not with remove."),
+                ]),
+                "purpose": .object([
+                    "type": .string("string"), "maxLength": .number(Double(QueueDescription.maximumPurpose)),
+                    "description": .string(
+                        "What the queue is for, in the owner's language: every session of the project is told it. "
+                            + "Not with remove."),
+                ]),
+                "remove": .object([
+                    "type": .string("boolean"), "description": .string("true to remove the queue."),
+                ]),
+                "quote": .object([
+                    "type": .string("string"),
+                    "description": .string("The owner's words that allow it, as they wrote them to this session."),
+                ]),
+            ],
+            required: ["name"]
+        ),
+    ]
+
+    /// [tools] for a helper from before task 543 (`TrackerFields.queues`): no
+    /// tools of the project's queues.
+    static func withoutQueues(_ tools: [JSONValue]) -> [JSONValue] {
+        queueNames.reduce(tools) { without($1, fields: [:], in: $0) }
+    }
 
     /// The tracker is read by every session: it is the project's, not the
     /// owner's window's. The project is the one the session stands in.
@@ -2705,6 +2762,10 @@ enum SaqlumeTools {
     static func advice(for code: String) -> String? {
         switch code {
         case "awaiting_owner": "Tell the owner you are waiting and ask again later."
+        case "queue_owner_word":
+            "Tell the owner the queue's name, its places and what it is for, wait for their answer, then call "
+                + "set_queue again the same with their words in quote."
+        case "queue_busy": "Try again once describe_queues shows it empty; stop nobody's command for it."
         case "no_load_queue": "Run heavy commands as usual; saqlume-run runs them at once."
         case "foreign_session":
             "Ask the owner to make this session saqlume's, and do not try again until they say it is."

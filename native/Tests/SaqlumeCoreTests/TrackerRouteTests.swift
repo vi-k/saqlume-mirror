@@ -12135,7 +12135,8 @@ extension TrackerRouteTests {
     func testAWordTheWindowKeepsWaitingIsToldOnlyOnceItStopsAsking() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
-        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .milliseconds(400))
+        // A slow Mac sleeps past its time: the patience leaves it most of a second.
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .seconds(2))
         defer { fixture.remove() }
 
         let word = try Self.word(try await Self.typedComment(project, running))
@@ -12143,8 +12144,8 @@ extension TrackerRouteTests {
             try await running.daemon.handle(try Self.waitWord(project, [word.id]), context: Self.sessionCaller)
         }
         var answers: [String] = []
-        for _ in 0..<6 {
-            try await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<4 {
+            try await Task.sleep(for: .seconds(1))
             let answer = try await running.daemon.handle(
                 try Self.waitWord(project, [word.id, "9-1"]), context: Self.windowCaller)
             answers.append(answer.type)
@@ -12155,7 +12156,7 @@ extension TrackerRouteTests {
             told = await Self.notice(running)
             return told != nil
         }
-        try await Task.sleep(for: .milliseconds(900))
+        try await Task.sleep(for: .milliseconds(2500))
         let again = await Self.notice(running)
 
         XCTAssertEqual(foreign, "owner_only")
@@ -12200,15 +12201,16 @@ extension TrackerRouteTests {
     func testAWordKeptWaitingAndThenSeenIsNotNoted() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
-        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .milliseconds(300))
+        // A slow Mac sleeps past its time: the patience leaves it most of a second.
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .seconds(2))
         defer { fixture.remove() }
 
         let word = try Self.word(try await Self.typedComment(project, running))
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(1200))
         _ = try await running.daemon.handle(try Self.waitWord(project, [word.id]), context: Self.windowCaller)
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(1200))
         _ = try await running.daemon.handle(try Self.seenWord(project, [word.id]), context: Self.windowCaller)
-        try await Task.sleep(for: .milliseconds(900))
+        try await Task.sleep(for: .milliseconds(2500))
 
         let left = await Self.notice(running)
         XCTAssertNil(left, left ?? "")

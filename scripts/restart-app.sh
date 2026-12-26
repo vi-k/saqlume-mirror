@@ -48,6 +48,9 @@
 # errors of a debug build among it, goes to that file; `open` drops it
 # otherwise.
 #
+# A restart waits for the show under way and for another restart
+# (`scripts/landing.sh`); 6 is the exit code when they did not end in time.
+#
 # Usage: [SAQLUME_APP_LOG=<file>] scripts/restart-app.sh [<bundle>]
 set -euo pipefail
 
@@ -55,6 +58,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUNDLE="${1:-${ROOT}/build/macos/Build/Products/Debug/saqlume.app}"
 # shellcheck source=scripts/window_lock.sh
 source "${ROOT}/scripts/window_lock.sh"
+# shellcheck source=scripts/landing.sh
+source "${ROOT}/scripts/landing.sh"
 # How long the quit waits for the owner's answer. AppleScript's own default is
 # two minutes, and an answer given after it still quits the window.
 PATIENCE=3600
@@ -136,14 +141,13 @@ copies() {
   done
 }
 
-# The pids from this script up to launchd.
-ancestors() {
-  local pid=$$
-  while [[ -n "${pid}" && "${pid}" -gt 1 ]]; do
-    echo "${pid}"
-    pid="$(ps -o ppid= -p "${pid}" | tr -d ' ')"
-  done
-}
+# One restart at a time, and none while a show builds the bundle. A show calls
+# this script with the lock its own; one of a copy not rebased yet holds only
+# the lock of `main`, and waiting here for a newer show, which waits for that
+# lock, would stand both.
+if ! held_above "${WINDOW_LOCK}" && ! held_above "${MAIN_LOCK}"; then
+  take_lock "${WINDOW_LOCK}" "${WINDOW_WAIT}" restart
+fi
 
 window="$(holder)"
 # Read before the quit, while it runs: what the waits below know it by.

@@ -2,125 +2,150 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// `scripts/show.sh` on a repository of the case's own (tasks 348 and 350).
+import 'landing_repo.dart';
+
+/// `scripts/show.sh` on a repository of the case's own (tasks 348, 350
+/// and 537).
 /// The build and the two restarts are stand-ins that write down that they were
 /// called and say the code the case gives them: nothing of the owner's window,
 /// helper or `main` is reached.
 void main() {
-  const list = 'macos/Flutter/NativeInputs.xcfilelist';
-  late Directory root;
-  late Directory copy;
-
-  String read(String path) => File('${root.path}/$path').readAsStringSync();
-
-  void write(String path, String text, {Directory? into}) {
-    final file = File('${(into ?? copy).path}/$path')
-      ..createSync(recursive: true)
-      ..writeAsStringSync(text);
-    if (text.startsWith('#!')) Process.runSync('chmod', ['+x', file.path]);
-  }
-
-  String git(List<String> arguments) {
-    final result = Process.runSync('git', [
-      '-C',
-      copy.path,
-      '-c',
-      'user.name=case',
-      '-c',
-      'user.email=case@example.invalid',
-      '-c',
-      'core.hooksPath=/dev/null',
-      ...arguments,
-    ]);
-    expect(result.exitCode, 0, reason: '${result.stderr}');
-    return (result.stdout as String).trim();
-  }
-
-  /// Commits [files] on [branch], made from `main`, and goes back to `main`.
-  void branch(String branch, Map<String, String> files) {
-    git(['checkout', '-q', '-b', branch, 'main']);
-    files.forEach(write);
-    git(['add', '-A']);
-    git(['commit', '-q', '-m', branch]);
-    git(['checkout', '-q', 'main']);
-  }
+  const list = LandingRepo.list;
+  const shown = ['build', 'helper', 'window', 'helper --register'];
+  late LandingRepo repo;
 
   setUp(() {
-    root = Directory.systemTemp.createTempSync('show-');
-    addTearDown(() => root.deleteSync(recursive: true));
-    copy = Directory('${root.path}/copy')..createSync();
-    write('calls', '', into: root);
-    const bash = '#!/bin/bash';
-    // The build: what is on PATH first.
-    write(
-      'bin/flutter',
-      '$bash\necho "build" >>"${root.path}/calls"\n',
-      into: root,
-    );
-    // The code of each call is a line of `helper` or `window`, taken in turn,
-    // 0 once they run out.
-    String standIn(String name) =>
-        '''
-$bash
-echo "$name\${*:+ \$*}" >>"${root.path}/calls"
-code="\$(sed -n 1p "${root.path}/$name" 2>/dev/null)"
-sed 1d "${root.path}/$name" >"${root.path}/$name.rest" 2>/dev/null &&
-  mv "${root.path}/$name.rest" "${root.path}/$name"
-echo "log \${SAQLUME_APP_LOG:-none}" >>"${root.path}/$name.env"
-exit "\${code:-0}"
-''';
-    write('bin/getconf', '$bash\necho "${root.path}/tmp/"\n', into: root);
-    write('scripts/restart-helper.sh', standIn('helper'));
-    write('scripts/restart-app.sh', standIn('window'));
-    for (final script in ['show.sh', 'native_inputs.sh']) {
-      final file = File('scripts/$script');
-      if (file.existsSync()) write('scripts/$script', file.readAsStringSync());
-    }
-    const inputs = {
-      'native/Package.swift': r'$(SRCROOT)/../native/Package.swift',
-      'native/Sources/One.swift': r'$(SRCROOT)/../native/Sources/One.swift',
-      'scripts/build_native.sh': r'$(SRCROOT)/../scripts/build_native.sh',
-      'scripts/install-lid-grant.sh':
-          r'$(SRCROOT)/../scripts/install-lid-grant.sh',
-      'scripts/agent-versions.sh': r'$(SRCROOT)/../scripts/agent-versions.sh',
-      'macos/Runner/LaunchAgents/com.saqlume.Saqlume.helper.plist':
-          r'$(SRCROOT)/Runner/LaunchAgents/com.saqlume.Saqlume.helper.plist',
-    };
-    for (final path in inputs.keys) {
-      write(path, '');
-    }
-    write(list, '${inputs.values.join('\n')}\n');
-    git(['init', '-q', '-b', 'main']);
-    git(['add', '-A']);
-    git(['commit', '-q', '-m', 'start']);
+    repo = LandingRepo();
+    addTearDown(repo.dispose);
   });
 
-  ProcessResult show([List<String> arguments = const []]) => Process.runSync(
-    '/bin/bash',
-    ['${copy.path}/scripts/show.sh', ...arguments],
-    workingDirectory: copy.path,
-    environment: {
-      'PATH': '${root.path}/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-      'SAQLUME_SHOW_WAIT': '0',
-      'SAQLUME_APP_LOG': '',
-    },
-  );
-
-  List<String> calls() =>
-      read('calls').split('\n').where((line) => line.isNotEmpty).toList();
+  ProcessResult show([List<String> arguments = const []]) =>
+      repo.run('show.sh', arguments);
 
   test('a branch is merged, built and shown', () {
-    branch('whole', {'lib/new.dart': 'new'});
+    repo
+      ..branch('whole', {'lib/new.dart': 'new'})
+      ..commit('neighbour', {'lib/other.dart': 'other'});
     final result = show(['whole']);
     expect(result.exitCode, 0, reason: '${result.stderr}');
-    expect(calls(), ['build', 'helper', 'window', 'helper --register']);
-    expect(git(['rev-parse', 'main']), git(['rev-parse', 'whole']));
+    expect(repo.calls, ['pub', 'analyze', ...shown]);
+    expect(repo.at('main'), repo.at('whole'));
+    expect(repo.locks, isEmpty);
+  });
+
+  test('a red check stops the show before the merge', () {
+    repo
+      ..branch('red', {'lib/new.dart': 'new'})
+      ..during('analyze', 'exit 1');
+    final before = repo.at('main');
+    final result = show(['red']);
+    expect(result.exitCode, 10);
+    expect(result.stderr, contains('red is neither merged nor built'));
+    expect(repo.at('main'), before);
+    expect(repo.calls, ['pub', 'analyze']);
+    expect(repo.locks, isEmpty);
+  });
+
+  // Task 537: one lock over every landing and the build.
+  group('main during a show', () {
+    test('a failed build is code 1, once', () {
+      repo.during('build', 'exit 65');
+      expect(show().exitCode, 1);
+      expect(repo.calls, ['build']);
+      expect(repo.locks, isEmpty);
+    });
+
+    for (final (name, code) in [('that went well', 0), ('it broke', 65)]) {
+      test('a merge past the lock has a build $name made again', () {
+        repo.during('build', repo.mergePast('lib/past.dart', code: code));
+        final result = show();
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(repo.calls, ['build', ...shown]);
+      });
+    }
+
+    test('a landing waits for the build and not for the restart', () async {
+      repo
+        ..branch('one', {'docs/one.md': 'one'})
+        ..during('build', repo.gate('build'))
+        ..during('window', repo.gate('window'));
+      final run = await repo.start('show.sh', []);
+      await repo.reached('build');
+      expect(repo.run('land.sh', ['one']).exitCode, 6);
+      repo.open('build');
+      await repo.reached('window');
+      final landed = repo.run('land.sh', ['one']);
+      expect(landed.exitCode, 0, reason: '${landed.stderr}');
+      // Another show would build over the bundle being started.
+      expect(show().exitCode, 6);
+      repo.open('window');
+      expect(await run.process.exitCode, 0, reason: run.output);
+      expect(repo.calls, shown);
+      expect(repo.locks, isEmpty);
+    });
+  });
+
+  // The lines of `scripts/restart-app.sh` that take the lock, without the rest
+  // of it, which would quit the owner's window.
+  group('a restart', () {
+    setUp(() {
+      final script = File('scripts/restart-app.sh').readAsStringSync();
+      final start = script.indexOf('if ! held_above');
+      final lines = script.substring(
+        start,
+        script.indexOf('\nfi\n', start) + 4,
+      );
+      repo.commit('restart', {
+        'scripts/restart-app.sh':
+            '''
+#!/bin/bash
+set -euo pipefail
+source "\$(dirname "\$0")/landing.sh"
+$lines
+echo window >>"${repo.root.path}/calls"
+''',
+      });
+    });
+
+    test('of its own waits for the show under way', () async {
+      repo.during('build', repo.gate('build'));
+      final run = await repo.start('show.sh', []);
+      await repo.reached('build');
+      expect(repo.run('restart-app.sh', []).exitCode, 6);
+      repo.open('build');
+      expect(await run.process.exitCode, 0, reason: run.output);
+      expect(repo.calls, shown);
+      expect(repo.run('restart-app.sh', []).exitCode, 0);
+      expect(repo.locks, isEmpty);
+    });
+
+    // A copy not rebased yet: its show holds the lock of `main` alone, to the
+    // end of the restart.
+    test('of an old show goes on while a new show waits for it', () async {
+      repo.write('scripts/old-show.sh', '''
+#!/bin/bash
+lock="${repo.copy.path}/.git/saqlume-show.lock"
+mkdir "\$lock" && echo "\$\$ old" >"\$lock/holder"
+trap 'rm -rf "\$lock"' EXIT
+${repo.gate('old')}
+"\$(dirname "\$0")/restart-app.sh"
+''');
+      final old = await repo.start('old-show.sh', []);
+      await repo.reached('old');
+      final show = await repo.start('show.sh', []);
+      await show.says('waiting for saqlume-show.lock');
+      expect(repo.locks, hasLength(2));
+      repo.open('old');
+      expect(await old.process.exitCode, 0, reason: old.output);
+      expect(await show.process.exitCode, 0, reason: show.output);
+      expect(repo.calls, ['window', ...shown]);
+    });
   });
 
   group('the list of the helper inputs (task 350)', () {
     test('a file missing from it stops the show before the merge', () {
-      branch('forgot', {'native/Sources/New.swift': 'new'});
-      final before = git(['rev-parse', 'main']);
+      repo.branch('forgot', {'native/Sources/New.swift': 'new'});
+      final before = repo.at('main');
       final result = show(['forgot']);
       expect(result.exitCode, 8, reason: '${result.stderr}');
       expect(
@@ -131,36 +156,32 @@ exit "\${code:-0}"
           contains('not shown: forgot is neither merged nor built'),
         ),
       );
-      expect(git(['rev-parse', 'main']), before);
-      expect(calls(), isEmpty);
+      expect(repo.at('main'), before);
+      expect(repo.calls, isEmpty);
       // The next show does not wait for this one.
-      expect(
-        Directory('${copy.path}/.git/saqlume-show.lock').existsSync(),
-        isFalse,
-      );
+      expect(repo.locks, isEmpty);
     });
 
     test('a file it names that is gone stops the show too', () {
-      git(['checkout', '-q', '-b', 'removed', 'main']);
-      git(['rm', '-q', 'native/Sources/One.swift']);
-      git(['commit', '-q', '-m', 'removed']);
-      git(['checkout', '-q', 'main']);
+      repo.branch('removed', {'docs/why.md': 'why'});
+      final copy = repo.copyOf('removed');
+      repo
+        ..git(['rm', '-q', 'native/Sources/One.swift'], into: copy)
+        ..git(['commit', '-q', '-m', 'removed'], into: copy);
       final result = show(['removed']);
       expect(result.exitCode, 8, reason: '${result.stderr}');
       expect(
         result.stderr,
         contains('gone: native/Sources/One.swift is not there; remove line 2'),
       );
-      expect(calls(), isEmpty);
+      expect(repo.calls, isEmpty);
     });
 
     // What is built is `main`, not the tree the branch had when it was merged.
     test('a branch merged before is judged by the main that is built', () {
-      branch('merged', {'lib/new.dart': 'new'});
-      git(['merge', '-q', '--ff-only', 'merged']);
-      write('native/Sources/New.swift', 'new');
-      git(['add', '-A']);
-      git(['commit', '-q', '-m', 'forgot']);
+      repo.branch('merged', {'lib/new.dart': 'new'});
+      repo.git(['merge', '-q', '--ff-only', 'merged']);
+      repo.commit('forgot', {'native/Sources/New.swift': 'new'});
       final result = show(['merged']);
       expect(result.exitCode, 8, reason: '${result.stderr}');
       expect(
@@ -171,25 +192,23 @@ exit "\${code:-0}"
           contains('not shown: main, which already has merged, is not built'),
         ),
       );
-      expect(calls(), isEmpty);
+      expect(repo.calls, isEmpty);
     });
 
     test('a branch that mends the list of main is shown', () {
-      write('native/Sources/New.swift', 'new');
-      git(['add', '-A']);
-      git(['commit', '-q', '-m', 'forgot']);
+      repo.commit('forgot', {'native/Sources/New.swift': 'new'});
       // `main` itself is not built while its list is short.
       expect(show().exitCode, 8);
-      expect(calls(), isEmpty);
+      expect(repo.calls, isEmpty);
 
-      branch('mended', {
+      repo.branch('mended', {
         list:
-            '${File('${copy.path}/$list').readAsStringSync()}'
+            '${File('${repo.copy.path}/$list').readAsStringSync()}'
             r'$(SRCROOT)/../native/Sources/New.swift',
       });
       final result = show(['mended']);
       expect(result.exitCode, 0, reason: '${result.stderr}');
-      expect(calls(), ['build', 'helper', 'window', 'helper --register']);
+      expect(repo.calls, ['pub', 'analyze', ...shown]);
     });
   });
 
@@ -198,37 +217,37 @@ exit "\${code:-0}"
   group('the helper of the build shown', () {
     test('the window output goes to a file the registration reads', () {
       expect(show().exitCode, 0);
-      final log = 'log ${root.path}/tmp/com.saqlume.Saqlume.window.log';
-      expect(read('window.env').trim(), log);
-      expect(read('helper.env').trim().split('\n'), [log, log]);
+      final log = 'log ${repo.root.path}/tmp/com.saqlume.Saqlume.window.log';
+      expect(repo.read('window.env').trim(), log);
+      expect(repo.read('helper.env').trim().split('\n'), [log, log]);
     });
 
     // 2 and 4 were passed over in silence: none runs, or another copy's.
     for (final code in [1, 2, 3, 4]) {
       test('a helper that is not right ($code) is mended by the window', () {
-        write('helper', '$code\n0\n', into: root);
+        repo.write('helper', '$code\n0\n', into: repo.root);
         final result = show();
         expect(result.exitCode, 0, reason: '${result.stderr}');
-        expect(calls(), ['build', 'helper', 'window', 'helper --register']);
+        expect(repo.calls, shown);
       });
 
       test('a helper that stays not right ($code) is code 7', () {
-        write('helper', '$code\n$code\n', into: root);
+        repo.write('helper', '$code\n$code\n', into: repo.root);
         expect(show().exitCode, 7);
       });
     }
 
     test('a window the owner kept is asked to register it too', () {
-      write('helper', '2\n0\n', into: root);
-      write('window', '3\n', into: root);
+      repo.write('helper', '2\n0\n', into: repo.root);
+      repo.write('window', '3\n', into: repo.root);
       expect(show().exitCode, 3);
-      expect(calls(), ['build', 'helper', 'window', 'helper --register']);
+      expect(repo.calls, shown);
     });
 
     test('a window the owner kept is let be when the helper is right', () {
-      write('window', '3\n', into: root);
+      repo.write('window', '3\n', into: repo.root);
       expect(show().exitCode, 3);
-      expect(calls(), ['build', 'helper', 'window']);
+      expect(repo.calls, ['build', 'helper', 'window']);
     });
   });
 }

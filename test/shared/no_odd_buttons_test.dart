@@ -17,6 +17,8 @@ void main() {
   /// Circles that are not buttons.
   const circles = <String, String>{
     'lib/todo/todo_pane.dart': 'the dots of a handle',
+    'lib/tracker/tracker_epic_tasks.dart':
+        'the dot of a tab whose epic waits for the owner',
   };
 
   /// Who sets the buttons' theme; `button_shape_test.dart` looks at each.

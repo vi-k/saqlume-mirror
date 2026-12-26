@@ -220,6 +220,48 @@ List<TrackerRowEntry> _epicInside({
   ];
 }
 
+/// The rows of the tasks of the live [epic] by group, wherever the epic
+/// itself stands, on its own page (task 539): every live task of it in
+/// [list] and its rows of [archive], as [trackerWorkingPlaces] lays an epic
+/// in progress, no group folded.
+List<TrackerRowEntry> trackerEpicEntries(
+  TrackerList list,
+  TrackerItem epic, {
+  List<TrackerArchiveRow> archive = const [],
+}) {
+  final placing = TrackerPlacing.of(list);
+  final live = {
+    for (final item in list.items)
+      if (item.isTask) item.number,
+  };
+  return _epicInside(
+    epic: epic,
+    items: [
+      for (final item in list.items)
+        if (placing.epicOf(item)?.folder == epic.folder) item,
+    ],
+    archived: [
+      for (final row in archive)
+        if (!live.contains(row.number) &&
+            placing.epicOfArchived(row)?.folder == epic.folder)
+          row,
+    ],
+    folds: const TrackerEpicFolds.none(),
+    here: const {},
+    found: false,
+    byDay: null,
+  );
+}
+
+/// The rows of the tasks of an epic of the archive, [rows] of its snapshot
+/// (task 539).
+List<TrackerRowEntry> trackerEpicSnapshotEntries(
+  List<TrackerArchiveRow> rows,
+) => [
+  for (final row in rows)
+    TrackerArchivedTaskEntry(row, inEpic: true, under: TrackerEpicGroup.closed),
+];
+
 int _byNumber(_Placed a, _Placed b) {
   final byNumber = a.number.compareTo(b.number);
   return byNumber != 0 ? byNumber : a.key.compareTo(b.key);

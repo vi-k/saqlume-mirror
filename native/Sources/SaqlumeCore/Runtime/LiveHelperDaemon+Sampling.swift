@@ -94,6 +94,7 @@ extension LiveHelperDaemon {
         // and a waiter back from the helper before is served after it
         // whether or not sessions are watched.
         await loadDeskWiring.desk?.cycle()
+        await loadDeskWiring.hall?.cycle()
         // A child born to a paused run since, a wrapper that died.
         await settleFreeze()
     }

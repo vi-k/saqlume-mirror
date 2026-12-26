@@ -452,7 +452,7 @@ git, Java, jar TLC или файла — мир идёт. Переменные J
   Забытый файл собирается через SwiftPM и проходит все тесты, но фаза сборки
   Xcode о нём не знает, поэтому пересборка бандла может его не подхватить.
   Сверяет список `scripts/native_inputs.sh`: его зовут `BundleWiringTests`
-  и `scripts/show.sh` до вливания.
+  и `scripts/landing.sh` до вливания.
 - Общие опоры нативных тестов лежат в `native/Tests/SaqlumeCoreTests/Support/`:
   `DaemonFixture.swift` (собранный демон; `makeDaemon()` отдаёт его без
   запущенных стадий), `PersistentBackendDouble.swift` (двойник базы, умеет

@@ -839,6 +839,43 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   });
 
+  // The stage changes while the pointer rests on its plate, which stays
+  // where it was: the card is of the stage the plate names now.
+  testWidgets('a stage that changes under the pointer changes the card', (
+    tester,
+  ) async {
+    final strip = GlobalKey();
+    Future<void> show(TrackerItem item) => _pump(
+      tester,
+      TrackerStageHover(
+        key: strip,
+        cycle: _cycle,
+        item: item,
+        task: _task(item, visits: _build),
+        child: TrackerStageNow(
+          cycle: _cycle,
+          item: item,
+          paint: _yellow,
+          plate: Colors.black,
+        ),
+      ),
+      alignment: const Alignment(0, 0.9),
+    );
+    await show(_item(stage: 'build', entered: const ['requirements']));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.byType(TrackerStageNow)));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(_says('The card under the pointer.'), findsOneWidget);
+
+    await show(_item());
+    await tester.pump();
+    expect(_says('Review  now'), findsOneWidget);
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
   // The heads of the rounds table in the window's face, in Russian, the
   // severities in words: each breaks between its words only, never inside
   // one («кру г», «критичны е» on the sheet after «бери

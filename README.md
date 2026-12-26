@@ -242,13 +242,15 @@ the tags, the kind, the epic, the release, **Found in**, the mode of work as a
 person and a robot, and at the right the buttons of its card, ▶ to run it in a
 session and delete. A sign's tip says its value; a press opens the same menu
 the card has. A title you change offers the folder its name right under the
-bar. An epic's tab shows its tasks under its bar, and the button of the
-Conversation's views at the right of its band turns them in full, compact or in
-a line; each epic keeps its view. An archived task only shows its bar. The
-request is the feed's first entry, yours, which you answer and change as you do
-an entry of yours but never delete, its words going into the field at the
-bottom to be changed, and the folder's files stand under it. Your entries come
-with ❯, a session's with ⏺ and the tracker's own notes with ◇, read as Markdown
+bar. An epic's tab has two tabs of its own under its heading: **Tasks**, its
+tasks as **In Progress** of the project's page shows them, with the same view
+and the same folds, and **Conversation**, its feed. An epic that waits for you
+opens on **Conversation**, which has a dot while it waits; any other opens on
+the tab you left it on. An archived task only shows its bar. The request is the
+feed's first entry, yours, which you answer and change as you do an entry of
+yours but never delete, its words going into the field at the bottom to be
+changed, and the folder's files stand under it. Your entries come with ❯, a
+session's with ⏺ and the tracker's own notes with ◇, read as Markdown
 with links to files, and the pointer over an entry shows reply, edit and delete
 in the blank line under it. A task's number, such as #12, begins its title in
 the panel, a second line of the title starting under it; here and in a
@@ -403,7 +405,7 @@ works on to wait on its own, one on review only on your word, and an epic's
 lead an open task of its epic. A waiting task keeps its stage and stands in the
 Backlog, no session takes or moves it, and its epic does not close while it
 waits. Its card and tab name what it waits on, each number a link to its task,
-the tab as plates in a line with their stage or state, and a press on its pill
+the tab as small plates with their stage or state, and a press on its pill
 opens the first. Once the last of them closes or is
 removed, it is open again on its stage: the epic's lead hears of it, and with
 no lead to hear it the task stands in In Progress as **MAY GO ON** until a
@@ -893,8 +895,9 @@ shows the same tasks and epics as the block of that name, over the whole
 centre, with their stages and, under the title, what the session does now. They
 stand by number; the tab itself says how many wait for you. Under an epic,
 **Pending** and **Done** fold by a click. Tasks done and epics closed stay at
-the foot of the tab for a day. The button at the right of the bar of tabs turns
-the view of them all: full, compact or in a line.
+the foot of the tab for a day. A click on a plate opens its own tab at once,
+not its session's Conversation. The button at the right of the bar of tabs
+turns the view of them all, compact or in full.
 
 **How the work goes.** The **Analytics** tab of a project's page shows how its
 work went over the last 7 or 30 days or all time, each number with the period
@@ -1348,56 +1351,55 @@ title on its band, an epic's progress at the band's right, its tasks under the
 band. A task in an epic's section stands as a section inside another on the
 Agents panel: in its epic's colour a step on, as a nested section takes its
 parent's, with a line of that colour round it, which the panel does not draw;
-one of no epic stands on a plate of that colour, as a section at the top. Their
-words lean toward the colour they stand on, as a row's in a section of the
-Agents panel. On it stand its kind sign, which a press turns to the next kind,
-its number and title, which a click opens the tab of, and on the right the pill
-of its state, solid in the state's colour. Under the title its stages stand a
-pill each: a stage passed with a green tick, one skipped with a red cross and
-the pointer on it saying why, the stage now solid, those ahead in a contour; a
-task that waits for you has its stage now in the calling colour. Tasks of no
-epic stand under the sections. A button at the right end of the first band, or
-right of the first line when there is no epic, goes round three views: **In
-full**, as above; **Compact**, each task in one line: the stages as small cells
-after the title with the stage now named, and a pill only when it says more
-than that the task is at work, a title too long for the line cut and the
-pointer on it showing the whole of it; and **In a line**, each task its number
-and its stage now, the pointer on it showing its title. Each session keeps its
-view, and a new one starts in full. The tasks the session held when they closed
-stand among them, each in a contour of the Archive's colour, in the order they
-closed: `✓ #89  ✓ #196  ✗ #118`, a tick before a task done and a cross before
-one dropped. Those of an epic shown stand in its section, before its tasks at
-work; the others stand over everything. The pointer on one shows its title, and
-a click opens its tab. A task the session let go of and another closed is not
-among them. A file the Conversation names by its name alone is looked for in
-the folders of the tasks the session holds, then of those it let go of and
-those it closed; when several have it, a Command-click on it offers a menu of
-them. From the second answer on, `answers: 3` stands under them, and a click
-takes the Conversation to the first answer since your last message. The summary
-is there whenever the Conversation is shown, even before the session has said
-anything. At the end of a turn the agent may leave suggestions, messages you
-might send it next. Under the console they stand on the **Terminal** strip: a
-click sends one as it is, and a Command-click puts it into the console's prompt
-for you to finish. In the Conversation they stand under the agent's answer: a
-click sends one at once, after what you have written in the Conversation's
-prompt, and a Command-click puts it into that prompt. A draft the session left
-for you to finish (marked ✎ in the Conversation) a click only puts in. A
-command (`/…` or `!…`) goes to the agent alone: while one is in the
-Conversation's prompt or on its way, the other suggestions there take no click,
-and while the prompt holds anything else, the commands take none. A session may
-suggest a command for you to run, written `! command`: a click runs it in the
-agent's console as if you had typed it there, and one that cannot be undone the
-session leaves as a draft. The earlier ones go grey there and take only a
-Command-click, and one you chose goes grey in both places; wipe it from the
-Conversation's prompt unsent and its colour comes back. The ones that take no
-click now are fainter still. When a turn ended on an error and the agent left
-no suggestions after it, the window offers its own, **★ continue** and **try
-again**, under the error in the Conversation and on the **Terminal** strip, and
-they work the same way. A turn Claude Code cut itself, on a refused permission
-or for a reason of its own, leaves the same red entry where it broke off, which
-says why in the window's language. An address or a path in a suggestion opens
-nothing: the click is the suggestion's. A session that keeps working is
-reminded to update its step.
+one of no epic stands on a plate of that colour, as a section at the top. A
+click anywhere on a plate or a band opens its tab. Their words lean toward the
+colour they stand on, as a row's in a section of the Agents panel. On it stand
+its kind sign, which a press turns to the next kind, its number and title, and
+on the right the pill of its state, solid in the state's colour. Under the
+title its stages stand a pill each: a stage passed with a green tick, one
+skipped with a red cross and the pointer on it saying why, the stage now solid,
+those ahead in a contour; a task that waits for you has its stage now in the
+calling colour. Tasks of no epic stand under the sections. A button at the
+right end of the first band, or right of the first line when there is no epic,
+turns between two views: **In full**, as above; and **Compact**, each task in
+one line: the stages as small cells after the title with the stage now named,
+and a pill only when it says more than that the task is at work, a title too
+long for the line cut and the pointer on it showing the whole of it. Each
+session keeps its view, and a new one starts compact. The tasks the session
+held when they closed stand among them, each in a contour of the Archive's
+colour, in the order they closed: `✓ #89  ✓ #196  ✗ #118`, a tick before a task
+done and a cross before one dropped. Those of an epic shown stand in its
+section, before its tasks at work; the others stand over everything. The
+pointer on one shows its title, and a click opens its tab. A task the session
+let go of and another closed is not among them. A file the Conversation names
+by its name alone is looked for in the folders of the tasks the session holds,
+then of those it let go of and those it closed; when several have it, a
+Command-click on it offers a menu of them. From the second answer on,
+`answers: 3` stands under them, and a click takes the Conversation to the first
+answer since your last message. The summary is there whenever the Conversation
+is shown, even before the session has said anything. At the end of a turn the
+agent may leave suggestions, messages you might send it next. Under the console
+they stand on the **Terminal** strip: a click sends one as it is, and a
+Command-click puts it into the console's prompt for you to finish. In the
+Conversation they stand under the agent's answer: a click sends one at once,
+after what you have written in the Conversation's prompt, and a Command-click
+puts it into that prompt. A draft the session left for you to finish (marked ✎
+in the Conversation) a click only puts in. A command (`/…` or `!…`) goes to the
+agent alone: while one is in the Conversation's prompt or on its way, the other
+suggestions there take no click, and while the prompt holds anything else, the
+commands take none. A session may suggest a command for you to run, written
+`! command`: a click runs it in the agent's console as if you had typed it
+there, and one that cannot be undone the session leaves as a draft. The earlier
+ones go grey there and take only a Command-click, and one you chose goes grey
+in both places; wipe it from the Conversation's prompt unsent and its colour
+comes back. The ones that take no click now are fainter still. When a turn
+ended on an error and the agent left no suggestions after it, the window offers
+its own, **★ continue** and **try again**, under the error in the Conversation
+and on the **Terminal** strip, and they work the same way. A turn Claude Code
+cut itself, on a refused permission or for a reason of its own, leaves the same
+red entry where it broke off, which says why in the window's language. An
+address or a path in a suggestion opens nothing: the click is the suggestion's.
+A session that keeps working is reminded to update its step.
 
 To start a new Claude Code session, press **+** in the heading of the
 **Agents** block on the left, or ⌘N (**File → New Session…**), and pick a
@@ -1902,12 +1904,13 @@ server that act on the window. Every Claude Code session starts the server. A
 session that is not saqlume's gets from it only the phone lease (see **Phone
 lease** below), the tracker's twenty-six tools (`describe_tracker`, which reads
 the project's task tracker, and the twenty-five that write to it, see **Task
-tracker** above), `set_summary`, the summary under its console, and
-`ready_to_end`, its word that it has wrapped up, and the agent's `/mcp` there
-shows thirty-one tools. To one of saqlume's own it gives a few lines of
-instructions and thirty-seven tools: `capture_screen`, `describe_app`,
-`run_in_app`, `describe_run`, `stop_run` and `describe_load` (see **Heavy
-runs** below), the three of the lease, the twenty-six of the tracker,
+tracker** above), `describe_queues` and `set_queue` (see **Project queues**
+below), `set_summary`, the summary under its console, and `ready_to_end`, its
+word that it has wrapped up, and the agent's `/mcp` there shows thirty-three
+tools. To one of saqlume's own it gives a few lines of instructions and
+thirty-nine tools: `capture_screen`, `describe_app`, `run_in_app`,
+`describe_run`, `stop_run` and `describe_load` (see **Heavy runs** below), the
+three of the lease, the two of the queues, the twenty-six of the tracker,
 `set_summary` and `ready_to_end`. A session you make saqlume's while it runs is
 told that its list of tools changed; an agent that does not follow such a
 change sees the tools once its session restarts.
@@ -2209,6 +2212,51 @@ routine's command, paused or not, outlives a restart of the helper: the new
 helper takes the run up, and the run's log says so. A restart of the Mac, or
 removing saqlume, stops it. The log also says when the run gave its place up,
 waited for one and went on. An agent's session is never paused.
+
+## Project queues
+
+Some commands of a project must not run at the same time: merges into one
+branch, say, or everything that starts the same test server. A project can have
+queues of its own for this. A queue has a name, a number of places, from 1 to
+16, which is how many commands run in it at once, and a purpose, one line that
+tells the sessions what it is for. A project has no queues until you want one.
+
+A queue is made only on your words. Ask a session for it, "make a queue
+landing, one place, for merges into main", or answer yes when a session
+proposes one. saqlume checks that the words the session quotes are yours, and
+that they name the queue or answer that very proposal; otherwise nothing is
+made. Changing the places or the purpose and removing the queue go the same
+way, and only while nobody stands in it.
+
+A command stands in a queue through the same wrapper as a heavy run:
+
+```
+"$SAQLUME_RUN_BIN" --queue landing --label "merge #12" -- scripts/land.sh
+```
+
+It waits for its turn, says on stderr whom it waits behind, runs, and exits
+with the command's own code. Every worktree of the project shares the queue,
+and no other project does. It works from any session, saqlume's or not, and
+from a terminal, where the variable may not be set and the wrapper goes by its
+path. A command that stands in a queue and calls the same queue inside goes on
+in the place it has.
+
+Unlike a heavy run, a command in a project's queue never goes past it. When its
+place cannot be taken, the wrapper does not start the command, says why in a
+line `saqlume-run: refused: …` and exits with code 75. So it does when the
+project has no such queue, and when waiting would never end because two
+commands wait for each other's queues. When the helper does not answer, the
+command waits a minute for it and then takes a place without it: no more
+commands than places run at once even then, only the order is not kept.
+
+saqlume tells the sessions in Claude Code and Codex which queues their project
+has and how to stand in one, with each message you send them. `describe_queues`
+shows a session who holds the places, who waits, and your words that allowed
+each queue. A project's queue is not the queue of heavy runs: a full test suite
+inside it still takes a place there,
+`… --queue landing -- "$SAQLUME_RUN_BIN" -- <command>`. While a run or a
+routine's command stands in a project's queue, saqlume does not pause it, so
+that the queue does not stop with it.
 
 ## Agent requests
 

@@ -62,7 +62,6 @@ const materialGlyphs = <(String, IconData)>[
   ('Текст', Icons.notes),
   ('Файл', Icons.insert_drive_file_outlined),
   ('Компактно', Icons.format_list_bulleted),
-  ('В строку', Icons.apps),
   ('Полностью', Icons.menu),
   ('Новая сессия', Icons.add),
   ('Ошибка шапки', Icons.error_outline),

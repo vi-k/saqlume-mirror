@@ -253,7 +253,7 @@ enum DeviceCommandParser {
         // The queue of heavy runs sends a command that touches a phone here
         // itself: its refusal says to repeat it under `saqlume-run`.
         LoadRunWatch.wrapperName: Wrapper([
-            "--label", "--class", "--owner", "--ready", "--notes", "--log", "--command",
+            "--label", "--class", "--owner", "--ready", "--notes", "--log", "--command", "--queue",
         ]),
     ]
 
@@ -262,6 +262,16 @@ enum DeviceCommandParser {
     static func isRunWrapper(_ word: String) -> Bool {
         basename(word) == LoadRunWatch.wrapperName || word == "$SAQLUME_RUN_BIN" || word == "${SAQLUME_RUN_BIN}"
             || word.hasPrefix("${SAQLUME_RUN_BIN:")
+    }
+
+    /// Where the command begins in `raw`, words with their quotes left on,
+    /// when they start with `saqlume-run --queue`; nil when they do not.
+    static func queueWrapperEnd(_ raw: [String]) -> Int? {
+        guard let first = raw.first, let word = shellWords(first)?.first, isRunWrapper(word),
+              let end = wrappers[LoadRunWatch.wrapperName]?.end(in: raw, from: 1), end < raw.count,
+              LoadRunWatch.namesAQueue(raw[1..<end])
+        else { return nil }
+        return end
     }
 
     /// The name `word` stands under in ``wrappers``.
@@ -742,7 +752,8 @@ enum DeviceCommandParser {
                 if name == "xargs" {
                     feed = Feed(replace: replaceStrings(Array(words[(index + 1)..<end])) + (feed?.replace ?? []))
                 }
-                if name == LoadRunWatch.wrapperName { queued = true }
+                // In a project's queue it is in no queue of heavy runs.
+                if name == LoadRunWatch.wrapperName, !LoadRunWatch.namesAQueue(words[(index + 1)..<end]) { queued = true }
                 folder(of: name, own: words[(index + 1)..<end]).map { folders.append($0) }
                 index = end
             } else {

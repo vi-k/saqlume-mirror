@@ -80,6 +80,8 @@ actor RoutineDesk {
     /// Why a run's command is being stopped: its end is an interruption,
     /// not a failure.
     private var interrupting: [RunKey: RoutineInterruption] = [:]
+    /// The processes above everyone in the projects' queues (`setBusy`).
+    private var aboveQueues: Set<ProcessIdentity> = []
     /// The seconds each command has worked, on the monotonic clock, with
     /// the waits for a place on the load desk and the time it stood or ran
     /// lowered left out, and where the count last stood.
@@ -1089,6 +1091,10 @@ actor RoutineDesk {
     /// What run [key] does now, by the facts, its way and the owner's word
     /// of it. One that cannot stand is interrupted, as every run was before
     /// a run could.
+    ///
+    /// One busy in a project's queue (`setBusy`) stands and is interrupted for
+    /// no reason of these: they are kept, and it is reviewed again once it is
+    /// busy no more.
     private func review(_ key: RunKey) async {
         guard var command = going(key) else { return }
         command.say.see(away.facts)
@@ -1096,8 +1102,9 @@ actor RoutineDesk {
         // goes, it holds from the next look.
         let way = pointer[key.project]?[command.routineKey]?.routine.onReturn ?? away.way
         let lowers = command.identity.map(commands.canLower) ?? true
-        let plan = command.isAway
+        var plan = command.isAway
             ? AwayPlan.away(way, away.facts, command.say, canLower: lowers) : AwayPlan.hand(command.say)
+        if isBusy(command) { plan.reasons = [] }
         if command.cannotStand, let why = RoutineInterruption(plan.reasons) {
             running[key] = command
             await interrupt(key, why: why)
@@ -1118,6 +1125,15 @@ actor RoutineDesk {
         running[key] = command
         remember(key)
         if plan != was { runsChanged() }
+    }
+
+    private func isBusy(_ command: RunningCommand) -> Bool { command.identity.map(aboveQueues.contains) == true }
+
+    /// The processes above everyone in the projects' queues now (task 543): a
+    /// run whose command is among them would hold the queue up standing.
+    func setBusy(_ processes: Set<ProcessIdentity>) async {
+        aboveQueues = processes
+        for key in running.keys.sorted(by: { ($0.project, $0.run) < ($1.project, $1.run) }) { await review(key) }
     }
 
     private func say(_ command: inout RunningCommand) {
@@ -1153,7 +1169,9 @@ actor RoutineDesk {
     /// The owner pauses run [key] or lets it go on; false when its command
     /// is not going or cannot stand.
     func pause(_ key: RunKey, _ paused: Bool) async -> Bool {
-        guard var command = going(key), command.identity != nil, !(paused && command.cannotStand) else { return false }
+        guard var command = going(key), command.identity != nil,
+              !(paused && (command.cannotStand || isBusy(command)))
+        else { return false }
         if paused { command.say.pause() } else { command.say.goOn(past: command.plan.reasons) }
         running[key] = command
         await review(key)

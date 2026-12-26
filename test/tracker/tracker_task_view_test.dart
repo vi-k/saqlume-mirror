@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/action_log.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/formatting.dart'
     show formatClockTime, formatTimeNear;
@@ -52,8 +53,10 @@ import 'package:saqlume/tracker/tracker_bar.dart'
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart'
     show TrackerTaskCard, trackerOwnersStatusesFrom;
+import 'package:saqlume/tracker/tracker_epic_tasks.dart';
 import 'package:saqlume/tracker/tracker_feed.dart';
-import 'package:saqlume/tracker/tracker_filter.dart' show TrackerShelf;
+import 'package:saqlume/tracker/tracker_filter.dart'
+    show TrackerEpicGroup, TrackerShelf;
 import 'package:saqlume/tracker/tracker_item_block.dart'
     show trackerItemBlock, trackerItemPaint;
 import 'package:saqlume/tracker/tracker_model.dart';
@@ -68,6 +71,7 @@ import 'package:saqlume/tracker/tracker_stage_pills.dart'
     show TrackerStagePills, trackerPlateType;
 import 'package:saqlume/tracker/tracker_task_view.dart';
 import 'package:saqlume/window/file_drop.dart';
+import 'package:saqlume/window/project_page_layout.dart';
 import 'package:saqlume/window/window_controller.dart';
 
 import '../markdown/md_grid_helpers.dart';
@@ -366,7 +370,8 @@ void main() {
   void Function()? duringLayout;
 
   /// The tab of task 13, or of [ref], over [book], shown again after
-  /// [leaveTab].
+  /// [leaveTab]. An epic's opens on its conversation unless [epicTalk] is
+  /// false (task 539).
   Future<void> showTab(
     WidgetTester tester,
     TrackerBook book, {
@@ -379,9 +384,11 @@ void main() {
     ValueListenable<int>? covered,
     TrackerCardsOf? cards,
     ConsoleLinks? links,
-    HeldView epicView = HeldView.full,
-    ValueChanged<HeldView>? onEpicView,
+    bool epicTalk = true,
+    ValueChanged<bool>? onEpicTalk,
+    ValueNotifier<ProjectPageLayout>? epicPage,
   }) async {
+    final page = epicPage ?? ValueNotifier(const ProjectPageLayout());
     await tester.pumpWidget(
       MaterialApp(
         theme: brightness == null ? null : ThemeData(brightness: brightness),
@@ -397,16 +404,21 @@ void main() {
               duringLayout = null;
               final view = TrackerCardsScope(
                 cards: cards,
-                child: TrackerTaskView(
-                  project: _project,
-                  ref: ref,
-                  book: book,
-                  links: links ?? _links,
-                  onOpenFile: onOpenFile,
-                  onOpenTask: onOpenTask,
-                  pasteFolder: pastes,
-                  epicView: epicView,
-                  onEpicView: onEpicView,
+                child: ListenableBuilder(
+                  listenable: page,
+                  builder: (context, _) => TrackerTaskView(
+                    project: _project,
+                    ref: ref,
+                    book: book,
+                    links: links ?? _links,
+                    onOpenFile: onOpenFile,
+                    onOpenTask: onOpenTask,
+                    pasteFolder: pastes,
+                    epicTalk: epicTalk,
+                    onEpicTalk: onEpicTalk,
+                    tasksPage: page.value,
+                    onTasksPage: (change) => page.value = change(page.value),
+                  ),
                 ),
               );
               final shown = covered == null
@@ -458,8 +470,9 @@ void main() {
     TrackerCardsOf? cards,
     ConsoleLinks? links,
     TrackerDrafts? drafts,
-    HeldView epicView = HeldView.full,
-    ValueChanged<HeldView>? onEpicView,
+    bool epicTalk = true,
+    ValueChanged<bool>? onEpicTalk,
+    ValueNotifier<ProjectPageLayout>? epicPage,
   }) async {
     helper.reply('tracker_list', list ?? _list());
     helper.reply('tracker_task', answer ?? task());
@@ -493,8 +506,9 @@ void main() {
       covered: covered,
       cards: cards,
       links: links,
-      epicView: epicView,
-      onEpicView: onEpicView,
+      epicTalk: epicTalk,
+      onEpicTalk: onEpicTalk,
+      epicPage: epicPage,
     );
     return (opened: opened, book: book);
   }
@@ -7059,6 +7073,7 @@ void main() {
       bool lost = false,
       List<Map<String, Object?>> tasks = const [],
       ValueChanged<int>? onOpenTask,
+      bool epicTalk = true,
       String? type,
       Map<String, Object?> rowKeys = const {},
       Map<String, Object?> itemKeys = const {},
@@ -7091,6 +7106,7 @@ void main() {
         locale: locale,
         list: _list(items: items, archive: 'v1', workflow: workflow),
         onOpenTask: onOpenTask,
+        epicTalk: epicTalk,
         blocks: blocks,
       );
       // A change answered with the list as it was: 13 stays archived.
@@ -7537,24 +7553,18 @@ void main() {
         isEpic: true,
         tasks: tasksOf13,
         onOpenTask: opened.add,
+        epicTalk: false,
       );
 
       expect(find.textContaining('Archived · closed Nov 30'), findsOneWidget);
-      // Chips of tasks closed, as the Conversation draws them: the number,
-      // the title over it (task 261).
-      expect(tipOf(tester, 'tracker-archived-task-14'), 'First of the epic');
-      expect(tipOf(tester, 'tracker-archived-task-15'), 'Second of the epic');
-      expect(
-        find.descendant(
-          of: _key('tracker-archived-task-14'),
-          matching: find.textContaining('#14'),
-        ),
-        findsOneWidget,
-      );
-
-      await tester.tap(_key('tracker-archived-task-15'));
+      // Its tasks alone, those done, under the row that folds them; one
+      // dropped is in the Archive alone (task 539).
+      expect(find.byType(TrackerFeed), findsNothing);
+      expect(find.text('Done · 1'), findsOneWidget);
+      expect(_key('held-15-plate'), findsNothing);
+      await tester.tap(_key('held-14-plate'));
       await tester.pumpAndSettle();
-      expect(opened, [15]);
+      expect(opened, [14]);
     });
 
     testWidgets('a lost snapshot says so and keeps delete', (tester) async {
@@ -7896,8 +7906,7 @@ void main() {
 
     // Codex's review of the archive, 2026-12-01, finding 16: in a window of
     // 800×600 the last of the tasks of an archived epic is reached by
-    // scrolling their list, and nothing overflows. Chips since task 261:
-    // 400 of them to pass half the tab.
+    // scrolling their list, and nothing overflows.
     testWidgets('the last task of a large archived epic is reached by '
         'scrolling', (tester) async {
       final opened = <int>[];
@@ -7913,22 +7922,23 @@ void main() {
         isEpic: true,
         tasks: tasks,
         onOpenTask: opened.add,
+        epicTalk: false,
       );
       expect(tester.takeException(), isNull);
-      expect(_key('tracker-archived-task-413').hitTestable(), findsNothing);
+      expect(_key('held-14-plate').hitTestable(), findsNothing);
 
       await tester.scrollUntilVisible(
-        _key('tracker-archived-task-413'),
-        200,
+        _key('held-14-plate'),
+        2000,
         scrollable: find.descendant(
-          of: _key('tracker-archived-tasks'),
+          of: find.byType(TrackerEpicTasks),
           matching: find.byType(Scrollable),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(_key('tracker-archived-task-413'));
+      await tester.tap(_key('held-14-plate'));
       await tester.pumpAndSettle();
-      expect(opened, [413]);
+      expect(opened, [14]);
     });
 
     // The same finding: a long unsent comment scrolls in its block, and
@@ -7995,10 +8005,15 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(_key('tracker-archived-tasks'), findsOneWidget);
       expect(_key('tracker-unsent-discard').hitTestable(), findsOneWidget);
       // The feed keeps its share of the tab.
       expect(tester.getSize(find.byType(TrackerFeed)).height, greaterThan(0));
+
+      await tester.tap(_key('tracker-epic-tab-tasks'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(_key('tracker-epic-tasks'), findsOneWidget);
+      expect(_key('tracker-unsent-discard').hitTestable(), findsOneWidget);
     });
 
     // Codex's review of the archive, 2026-12-01, finding 20: the tags'
@@ -8824,7 +8839,7 @@ void main() {
       final before = taskReads();
       await show(HeldView.full);
       expect(taskReads(), before);
-      for (final view in [HeldView.compact, HeldView.line, HeldView.full]) {
+      for (final view in [HeldView.compact, HeldView.full]) {
         await show(view);
         expect(taskReads(), before, reason: '$view');
       }
@@ -10980,34 +10995,389 @@ void main() {
       expect(opened, [20, 21, 22]);
     });
 
-    /// The tab of epic 13 with its tasks: 20 at work, 21 open, 22 done.
-    Future<({List<HeldView> views, List<int> opened})> pumpEpic(
+    /// The tab of epic 13 with its tasks: 20 at work, 21 open, 22 done; the
+    /// epic with [more], its [entries] in the feed, the owner's choice of its
+    /// tab [talk].
+    Future<
+      ({
+        TrackerBook book,
+        List<bool> talks,
+        List<int> opened,
+        ValueNotifier<ProjectPageLayout> page,
+      })
+    >
+    pumpEpic(
       WidgetTester tester, {
-      HeldView view = HeldView.full,
+      bool talk = false,
+      Map<String, Object?> more = const {},
+      List<Map<String, Object?>>? entries,
+      List<Map<String, Object?>>? tasks,
     }) async {
-      final epic = {..._item(isEpic: true), 'status': null};
-      final views = <HeldView>[];
+      final epic = {..._item(isEpic: true), 'status': null, ...more};
+      final talks = <bool>[];
       final opened = <int>[];
-      await pumpTab(
+      final page = ValueNotifier(const ProjectPageLayout());
+      addTearDown(page.dispose);
+      final tab = await pumpTab(
         tester,
         list: _list(
           workflow: flow,
           items: [
             epic,
-            other(20, 'working', epic: 13, stage: 'build'),
-            other(21, 'open', epic: 13),
-            other(22, 'done', epic: 13),
+            ...tasks ??
+                [
+                  other(20, 'working', epic: 13, stage: 'build'),
+                  other(21, 'open', epic: 13),
+                  other(22, 'done', epic: 13),
+                ],
           ],
         ),
-        answer: {...task(isEpic: true), 'item': epic},
-        epicView: view,
-        onEpicView: views.add,
+        answer: {
+          ...task(isEpic: true, entries: entries),
+          'item': epic,
+        },
+        epicTalk: talk,
+        onEpicTalk: talks.add,
+        epicPage: page,
         onOpenTask: opened.add,
       );
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
-      return (views: views, opened: opened);
+      return (book: tab.book, talks: talks, opened: opened, page: page);
     }
+
+    /// The epic listed and read again with [more].
+    Future<void> epicAgain(
+      WidgetTester tester,
+      int revision,
+      Map<String, Object?> more,
+    ) async {
+      final epic = {
+        ..._item(isEpic: true, stamp: 'r$revision'),
+        'status': null,
+        ...more,
+      };
+      helper.reply('tracker_task', {...task(isEpic: true), 'item': epic});
+      await listAgain(tester, revision, items: [epic]);
+      await tester.pumpAndSettle();
+    }
+
+    /// The tab let go and opened again, as from another one, on the owner's
+    /// choice [talk].
+    Future<void> reopen(
+      WidgetTester tester,
+      TrackerBook book, {
+      bool talk = false,
+    }) async {
+      await leaveTab(tester);
+      await showTab(tester, book, epicTalk: talk);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+    }
+
+    bool onTasks() =>
+        find.byType(TrackerEpicTasks).evaluate().isNotEmpty &&
+        find.byType(TrackerFeed).evaluate().isEmpty;
+    bool onTalk() =>
+        find.byType(TrackerEpicTasks).evaluate().isEmpty &&
+        find.byType(TrackerFeed).evaluate().isNotEmpty;
+
+    const atGate = {'at_gate': 'plan', 'stage': 'plan', 'wait_since': 1};
+    Map<String, Object?> asking(List<int> numbers) => {
+      'offers': [
+        for (final number in numbers) {'number': number, 'state': 'ask'},
+      ],
+    };
+
+    // «сделать две подвкладки под шапкой эпика: одна - выполняемые задачи,
+    // вторая - беседа» (the owner, task 539).
+    testWidgets("an epic's page opens on its tasks, and a press on a tab "
+        'shows it and is the window\'s to keep', (tester) async {
+      final said = actionsHeard();
+      final tab = await pumpEpic(tester);
+      expect(onTasks(), isTrue);
+      expect(_key('tracker-comment'), findsNothing);
+      for (final n in [20, 21, 22]) {
+        expect(_key('held-$n-plate'), findsOneWidget, reason: '#$n');
+      }
+      expect(find.text('Pending · 1'), findsOneWidget);
+      expect(find.text('Done · 1'), findsOneWidget);
+      await tester.tap(_key('held-21-plate'));
+      expect(tab.opened, [21]);
+
+      await tester.tap(_key('tracker-epic-tab-talk'));
+      await tester.pumpAndSettle();
+      expect(onTalk(), isTrue);
+      expect(_key('tracker-comment'), findsOneWidget);
+      expect(_key('tracker-epic-view'), findsNothing);
+      await tester.tap(_key('tracker-epic-tab-tasks'));
+      await tester.pumpAndSettle();
+      expect(onTasks(), isTrue);
+      expect(tab.talks, [true, false]);
+      await actionLog.flush();
+      expect(
+        [
+          for (final line in said)
+            if (line['event'] == 'epic_tab') (line['what'], line['item']),
+        ],
+        [('conversation', 13), ('tasks', 13)],
+      );
+
+      await reopen(tester, tab.book, talk: true);
+      expect(onTalk(), isTrue);
+    });
+
+    testWidgets('speech names the tabs, the one shown and that the epic '
+        'waits', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpEpic(tester, more: atGate);
+      await tester.tap(_key('tracker-epic-tab-tasks'));
+      await tester.pumpAndSettle();
+      expect(
+        find.semantics.byLabel('Tasks').evaluate().single.getSemanticsData(),
+        isSemantics(label: 'Tasks', isButton: true, isSelected: true),
+      );
+      final talk = find.semantics.byLabel('Conversation, Waits for you');
+      expect(talk, findsOne);
+      tester.semantics.tap(talk);
+      await tester.pumpAndSettle();
+      expect(onTalk(), isTrue);
+      handle.dispose();
+    });
+
+    // The view and the groups folded are the page's of the project.
+    testWidgets("an epic's tasks turn their view and fold their groups in "
+        "the layout of the project's page", (tester) async {
+      final tab = await pumpEpic(tester);
+      expect(_key('held-20-cells'), findsOneWidget);
+      // At the end of the tabs' row, over the ends of the plates.
+      expect(
+        tester.getRect(_key('tracker-epic-view')).right,
+        moreOrLessEquals(
+          tester.getRect(_key('held-20-plate')).right,
+          epsilon: 8,
+        ),
+      );
+      await tester.tap(_key('tracker-epic-view'));
+      await tester.pumpAndSettle();
+      expect(tab.page.value.view, HeldView.full);
+      expect(_key('held-20-stages'), findsOneWidget);
+      await tester.tap(find.text('Pending · 1'));
+      await tester.pumpAndSettle();
+      expect(tab.page.value.isFolded(TrackerEpicGroup.pending, 13), isTrue);
+      expect(_key('held-21-plate'), findsNothing);
+    });
+
+    testWidgets('an epic that waits for the owner opens on its conversation, '
+        'till they go from that wait to the tasks', (tester) async {
+      final tab = await pumpEpic(
+        tester,
+        more: {
+          ...atGate,
+          ...asking([1, 2]),
+        },
+      );
+      expect(onTalk(), isTrue);
+      expect(_key('tracker-epic-tab-waits'), findsOneWidget);
+
+      // Left on the tasks while it waits, it stays there for that wait.
+      await tester.tap(_key('tracker-epic-tab-tasks'));
+      await tester.pumpAndSettle();
+      await reopen(tester, tab.book);
+      expect(onTasks(), isTrue);
+      expect(_key('tracker-epic-tab-waits'), findsOneWidget);
+      // One of the questions answered is no new wait.
+      await epicAgain(tester, 2, {
+        ...atGate,
+        ...asking([2]),
+      });
+      await reopen(tester, tab.book);
+      expect(onTasks(), isTrue);
+      // A new question is; it does not turn the tab under the hand.
+      await epicAgain(tester, 3, {
+        ...atGate,
+        ...asking([2, 3]),
+      });
+      expect(onTasks(), isTrue);
+      await reopen(tester, tab.book);
+      expect(onTalk(), isTrue);
+
+      // The gate handed over again is another wait.
+      await tester.tap(_key('tracker-epic-tab-tasks'));
+      await tester.pumpAndSettle();
+      await epicAgain(tester, 4, {
+        ...atGate,
+        ...asking([2]),
+        'wait_since': 9,
+      });
+      await reopen(tester, tab.book);
+      expect(onTalk(), isTrue);
+
+      // It waits no more: the owner's choice.
+      await epicAgain(tester, 5, const {});
+      await reopen(tester, tab.book);
+      expect(onTasks(), isTrue);
+      expect(_key('tracker-epic-tab-waits'), findsNothing);
+    });
+
+    testWidgets('an offer asked for shows the conversation, the choice of '
+        'the tab kept', (tester) async {
+      final tab = await pumpEpic(
+        tester,
+        more: asking([1]),
+        entries: [
+          {
+            'at': '2026-11-19 15:53',
+            'author': 'note',
+            'text':
+                'question 1 by claude: Which one?\noption: One\n'
+                'option: Two',
+          },
+        ],
+      );
+      await tester.tap(_key('tracker-epic-tab-tasks'));
+      await tester.pumpAndSettle();
+      expect(onTasks(), isTrue);
+      expect(tab.talks, [false]);
+
+      // The pill of the heading.
+      await tester.tap(find.byType(TrackerOffersPill).first);
+      await tester.pumpAndSettle();
+      expect(onTalk(), isTrue);
+      expect(
+        tab.book.offersAsked(trackerTabPath(_project, TrackerNumber(13))),
+        isFalse,
+      );
+
+      // A row's or a card's.
+      await tester.tap(_key('tracker-epic-tab-tasks'));
+      await tester.pumpAndSettle();
+      tab.book.askOffers(trackerTabPath(_project, TrackerNumber(13)));
+      await tester.pumpAndSettle();
+      expect(onTalk(), isTrue);
+      expect(tab.talks, [false, false]);
+    });
+
+    testWidgets('a file let go over the tasks waits in the comment, shown', (
+      tester,
+    ) async {
+      final tab = await pumpEpic(tester);
+      final notes = '${scratch.path}/notes.txt';
+      File(notes).writeAsStringSync('x');
+      await tester.runAsync(() async {
+        FileDrop.drop([notes], tester.getCenter(_key('tracker-task-drop')));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      });
+      await tester.pumpAndSettle();
+      expect(onTalk(), isTrue);
+      expect(_key('tracker-file-waiting-0'), findsOneWidget);
+      expect(tab.talks, isEmpty);
+    });
+
+    testWidgets('the words of a comment, where the feed was read and the '
+        'replies listed outlive a look at the tasks', (tester) async {
+      final entries = _entries(30);
+      entries[29] = {
+        'at': '2026-11-19 15:39',
+        'author': 'owner',
+        'text': '> 2026-11-19 15:33 · owner\n> entry 23\n\nanswer',
+      };
+      await pumpEpic(tester, talk: true, entries: entries);
+      await tester.enterText(_key('tracker-comment'), 'half a word');
+      await tester.pumpAndSettle();
+      final feed = tester.state<TrackerFeedState>(find.byType(TrackerFeed));
+      feed.widget.onUnfolded!(('2026-11-19 15:33', 'owner'));
+      feed.goTo(10);
+      await tester.pumpAndSettle();
+      expect(feed.page!.entry(23)!.replyLines, hasLength(1));
+      final at = feed.wordsOf(10)!.top;
+
+      await tester.tap(_key('tracker-epic-tab-tasks'));
+      await tester.pumpAndSettle();
+      expect(onTasks(), isTrue);
+      await tester.tap(_key('tracker-epic-tab-talk'));
+      await tester.pumpAndSettle();
+      expect(find.text('half a word'), findsOneWidget);
+      final back = tester.state<TrackerFeedState>(find.byType(TrackerFeed));
+      expect(back, isNot(same(feed)));
+      expect(back.page!.entry(23)!.replyLines, hasLength(1));
+      expect(back.wordsOf(10)!.top, moreOrLessEquals(at, epsilon: 1));
+    });
+
+    // The review of task 539, finding 1: the button is on the heading of
+    // both tabs, and the tasks have no feed to show the words in.
+    testWidgets("the owner's words asked for from the tasks open the "
+        'conversation with them', (tester) async {
+      final tab = await pumpEpic(
+        tester,
+        entries: [
+          {
+            'at': '2026-11-19 15:50',
+            'author': 'owner',
+            'text': 'make it blue',
+            'typed': true,
+          },
+        ],
+      );
+      expect(onTasks(), isTrue);
+      await tester.tap(_key('tracker-owner-words'));
+      await tester.pumpAndSettle();
+      expect(onTasks(), isFalse);
+      expect(tab.talks, [true]);
+      expect(feedText(tester), contains('make it blue'));
+
+      // Left shown, they are asked for from the tasks again, not hidden.
+      await tester.tap(_key('tracker-epic-tab-tasks'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-owner-words'));
+      await tester.pumpAndSettle();
+      expect(feedText(tester), contains('make it blue'));
+      await tester.tap(_key('tracker-owner-words'));
+      await tester.pumpAndSettle();
+      expect(onTasks(), isFalse);
+      expect(feedText(tester), isNot(contains('make it blue')));
+    });
+
+    testWidgets('a refusal stands in the heading over the tasks', (
+      tester,
+    ) async {
+      final tab = await pumpEpic(tester);
+      helper.refuse('tracker_change', code: 'tracker_failed', message: 'no');
+      await tester.enterText(_key('tracker-task-title'), 'Another title');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(onTasks(), isTrue);
+      expect(_key('tracker-task-problem'), findsOneWidget);
+      expect(tab.talks, isEmpty);
+    });
+
+    testWidgets('an epic with no tasks says so once its archive is read', (
+      tester,
+    ) async {
+      await pumpEpic(tester, tasks: const []);
+      expect(find.text('The epic has no tasks'), findsOneWidget);
+    });
+
+    testWidgets('an epic whose archive cannot be read says why, not that it '
+        'has no tasks', (tester) async {
+      helper.refuse(
+        'tracker_archive',
+        code: 'tracker_archive_failed',
+        message: 'no',
+      );
+      final epic = {..._item(isEpic: true), 'status': null};
+      await pumpTab(
+        tester,
+        list: _list(items: [epic], archive: 'v1'),
+        answer: {...task(isEpic: true), 'item': epic},
+        epicTalk: false,
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(_key('tracker-working-archive-problem'), findsOneWidget);
+      expect(_key('tracker-epic-none'), findsNothing);
+    });
 
     // Task 245: the epic's own page wears its peak before its number, in
     // the number's colour, as its band over the Conversation does; the
@@ -11035,58 +11405,6 @@ void main() {
         tester.widget<AgentMark>(sign).color,
         tester.widget<Text>(number.first).style?.color,
       );
-    });
-
-    // «Свёртка эпика»: the button of the Conversation's views on its band
-    // turns its tasks' view, which the window keeps for each epic.
-    testWidgets("an epic's tasks stand in the view chosen, the button "
-        'turning it', (tester) async {
-      final full = await pumpEpic(tester);
-      expect(_key('held-20-plate'), findsOneWidget);
-      expect(_key('held-21-plate'), findsOneWidget);
-      expect(_key('held-20-stages'), findsOneWidget);
-      expect(_key('tracker-archived-task-22'), findsOneWidget);
-      // The stages and the bar over the tasks, whatever the view.
-      expect(
-        tester.getRect(_key('tracker-task-bar')).bottom,
-        lessThan(tester.getRect(_key('held-20-plate')).top),
-      );
-      await tester.tap(_key('tracker-epic-view'));
-      await tester.pumpAndSettle();
-      expect(full.views, [HeldView.compact]);
-
-      await leaveTab(tester);
-      final compact = await pumpEpic(tester, view: HeldView.compact);
-      expect(_key('held-20-cells'), findsOneWidget);
-      expect(_key('held-20-stages'), findsNothing);
-      await tester.tap(_key('tracker-epic-view'));
-      await tester.pumpAndSettle();
-      expect(compact.views, [HeldView.line]);
-
-      await leaveTab(tester);
-      final line = await pumpEpic(tester, view: HeldView.line);
-      expect(_key('held-20-plate'), findsNothing);
-      expect(
-        find.descendant(
-          of: _key('tracker-epic-tasks-line'),
-          matching: _key('held-20-line-plate'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: _key('tracker-epic-tasks-line'),
-          matching: _key('tracker-archived-task-22'),
-        ),
-        findsOneWidget,
-      );
-      expect(_key('held-21-line-state'), findsOneWidget);
-      await tester.tap(_key('held-21-line'));
-      await tester.pumpAndSettle();
-      expect(line.opened, [21]);
-      await tester.tap(_key('tracker-epic-view'));
-      await tester.pumpAndSettle();
-      expect(line.views, [HeldView.full]);
     });
 
     // «На странице задачи полоса эпика над ней без кнопки»: a task of an
@@ -11161,8 +11479,17 @@ void main() {
             ?.color,
       );
       await tester.tap(_key('tracker-heading-epic-name'));
+      // By all of the band, not its words alone; the task's own plate under
+      // it opens nothing (task 541).
+      await tester.tapAt(band.centerRight - const Offset(2, 0));
       await tester.pumpAndSettle();
-      expect(opened, [7]);
+      expect(opened, [7, 7]);
+      await tester.tapAt(
+        tester.getRect(_key('tracker-heading-plate')).bottomCenter -
+            const Offset(0, 2),
+      );
+      await tester.pumpAndSettle();
+      expect(opened, [7, 7]);
     });
   });
 

@@ -198,6 +198,21 @@ extension TrackerDesk {
         }
     }
 
+    /// The owner's words of `ownersWords(heardBy:)`, each with when it was
+    /// said; one whose time does not read is left out (task 543).
+    func heardWords(heardBy holder: String, process: ProcessIdentity? = nil) -> [TrackerHeardWords] {
+        let caller = TrackerHeld(id: holder, process: process)
+        return current.items.filter { isHeld($0.held, by: caller) && $0.closed == nil }.flatMap { item -> [TrackerHeardWords] in
+            guard let doc = try? readHeader(of: item).doc else { return [] }
+            return doc.entries.indices.compactMap { place in
+                guard let words = Self.ownersWord(at: place, of: doc),
+                      let at = TrackerFormat.moment(doc.entries[place].at, zone: zone)
+                else { return nil }
+                return TrackerHeardWords(words: words, at: at)
+            }
+        }
+    }
+
     private func requireOpenQuestion(_ offer: Int, of item: TrackerItem, _ doc: TrackerDocument) throws {
         guard let state = doc.offers[offer], state.isQuestion else { throw TrackerRefusal.stageStale(item.number) }
         guard state.isOpen else { throw TrackerRefusal.questionEnded(item.number, offer) }

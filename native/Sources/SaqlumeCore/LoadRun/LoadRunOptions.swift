@@ -34,9 +34,13 @@ struct LoadRunOptions: Equatable, Sendable {
     /// every `default` run and gives its place up to one that cannot wait.
     /// Nil asks for none, and then `SAQLUME_RUN_CLASS` may.
     var loadClass: String? = nil
+    /// The project's queue to stand in (`--queue`, task 543); nil is the
+    /// machine's queue of runs.
+    var queue: String? = nil
 
     static let usage = """
         usage: saqlume-run [--label LABEL] [--class idle] -- COMMAND [ARGUMENT ...]
+               saqlume-run --queue NAME [--label LABEL] -- COMMAND [ARGUMENT ...]
                saqlume-run --hold --owner PID --ready FILE --notes FILE [--log FILE] [--class idle] --label LABEL --command WORDS
         """
 
@@ -44,6 +48,7 @@ struct LoadRunOptions: Equatable, Sendable {
     static func parse(_ arguments: [String]) throws(LoadRunUsageError) -> LoadRunOptions {
         var label: String?
         var loadClass: String?
+        var queue: String?
         var hold = false
         var owner: Int32?
         var ready: String?
@@ -59,6 +64,9 @@ struct LoadRunOptions: Equatable, Sendable {
         }
 
         func finish(_ rest: [String]) throws(LoadRunUsageError) -> LoadRunOptions {
+            guard queue == nil || (!hold && loadClass == nil) else {
+                throw LoadRunUsageError("--queue goes with neither --hold nor --class")
+            }
             if hold {
                 guard rest.isEmpty else { throw LoadRunUsageError("a holder runs no command") }
                 guard let owner, let ready, let notes, let label, let command else {
@@ -73,7 +81,7 @@ struct LoadRunOptions: Equatable, Sendable {
                 throw LoadRunUsageError("--owner, --ready, --notes, --log and --command are the holder's")
             }
             guard let first = rest.first, !first.isEmpty else { throw LoadRunUsageError("no command to run") }
-            return LoadRunOptions(label: label, mode: .run(command: rest), loadClass: loadClass)
+            return LoadRunOptions(label: label, mode: .run(command: rest), loadClass: loadClass, queue: queue)
         }
 
         while index < arguments.count {
@@ -84,6 +92,12 @@ struct LoadRunOptions: Equatable, Sendable {
                 return try finish(Array(arguments[index...]))
             case "--label": label = try value(argument)
             case "--class": loadClass = try value(argument)
+            case "--queue":
+                let name = try value(argument)
+                guard QueueDescription.isName(name) else {
+                    throw LoadRunUsageError("--queue is not a queue's name: \(name)")
+                }
+                queue = name
             case "--hold": hold = true
             case "--owner":
                 let word = try value(argument)

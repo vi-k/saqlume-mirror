@@ -129,7 +129,7 @@ final class SessionWordsField extends StatelessWidget {
     this.selection,
     this.onShow,
     this.held,
-    this.heldView = HeldView.full,
+    this.heldView = HeldView.compact,
     this.onHeldView,
     this.frame,
     this.inks,

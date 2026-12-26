@@ -210,9 +210,9 @@ class _CentrePagesState extends State<CentrePages> {
   /// The colours the owner chose for the drawers' handles, the window's.
   late ValueListenable<Map<DrawerKind, DrawerColour>> _drawerColours;
 
-  /// The view of each epic's tasks in its tab, by project
-  /// ([WindowLayout.trackerEpicViewOf], task 261).
-  late ValueListenable<Map<String, Map<int, HeldView>>> _epicViews;
+  /// The epics whose page was left on its conversation, by project
+  /// ([WindowLayout.trackerEpicTalkOf], task 539).
+  late ValueListenable<Map<String, Set<int>>> _epicTalks;
   late ValueListenable<Map<String, ProjectPageLayout>> _projectPages;
   late ValueListenable<bool> _changesListed;
   late ValueListenable<PictureView> _pictureView;
@@ -595,7 +595,7 @@ class _CentrePagesState extends State<CentrePages> {
     _drawer = widget.window.watch((layout) => layout.historyDrawer);
     _panes = widget.window.watch((layout) => layout.sessionPanes);
     _drawerColours = widget.window.watch((layout) => layout.drawerColours);
-    _epicViews = widget.window.watch((layout) => layout.trackerEpicViews);
+    _epicTalks = widget.window.watch((layout) => layout.trackerEpicTalks);
     _projectPages = widget.window.watch((layout) => layout.projectPages);
     _changesListed = widget.window.watch((layout) => layout.showsChangesList);
     _pictureView = widget.window.watch((layout) => layout.pictureView);
@@ -1757,23 +1757,83 @@ class _CentrePagesState extends State<CentrePages> {
     ];
   }
 
+  /// How the tasks of the tracker of the project in [whole] stand, on the
+  /// tab «In progress» of its page and on an epic's page: kept once for the
+  /// tracker, by its own folder, though the page is of a working copy (task
+  /// 539). The tab shown is each folder's own.
+  ProjectPageLayout _tasksPage(TrackerBook tracker, String whole) =>
+      widget.window.layout.projectPageOf(tracker.list(whole)?.project ?? whole);
+
+  void _changeTasksPage(
+    TrackerBook tracker,
+    String whole,
+    ProjectPageLayout Function(ProjectPageLayout page) change,
+  ) => widget.window.changeProjectPage(
+    tracker.list(whole)?.project ?? whole,
+    change,
+  );
+
+  /// What the sessions of the things of the tracker of [whole] do now.
+  Map<int, String> _stepsOf(TrackerBook tracker, String whole) =>
+      switch (tracker.list(whole)) {
+        final list? => trackerSteps(
+          list,
+          controller.agentRows,
+          others: tracker.lists,
+        ),
+        null => const {},
+      };
+
+  /// The page of the item [ref] of the tracker of [project].
+  Widget _itemPage(
+    TrackerBook tracker,
+    String project,
+    TrackerRef ref, {
+    required Key key,
+    required ValueChanged<String> onOpenFile,
+  }) {
+    // Of an epic alone: the rest has no tabs and no tasks on plates.
+    final epic = switch (ref) {
+      TrackerNumber(:final value) => value,
+      TrackerRoutineKey() => null,
+    };
+    final live = tracker.list(project)?.itemOf(ref)?.isEpic ?? false;
+    return TrackerTaskView(
+      key: key,
+      project: project,
+      ref: ref,
+      book: tracker,
+      links: widget.links,
+      onOpenFile: onOpenFile,
+      onOpenTask: (number) => _openNumber(project, number),
+      epicTalk:
+          epic != null && widget.window.layout.trackerEpicTalkOf(project, epic),
+      onEpicTalk: epic == null
+          ? null
+          : (talk) =>
+                widget.window.setTrackerEpicTalk(project, epic, talk: talk),
+      tasksPage: _tasksPage(tracker, project),
+      onTasksPage: (change) => _changeTasksPage(tracker, project, change),
+      steps: live ? _stepsOf(tracker, project) : const {},
+    );
+  }
+
   /// The button of the views of the tasks in progress, on their tab.
   Widget? _projectAction(BuildContext context) {
     final whole = _projectShown;
+    final tracker = widget.tracker;
     final layout = widget.window.layout;
     if (whole == null ||
-        projectTabShown(layout, widget.tracker, whole) !=
-            ProjectPageTab.working) {
+        tracker == null ||
+        projectTabShown(layout, tracker, whole) != ProjectPageTab.working) {
       return null;
     }
     return HeldViewButton(
       key: const ValueKey('project-working-view'),
-      view: layout.projectPageOf(whole).view,
+      view: _tasksPage(tracker, whole).view,
       colour: Theme.of(context).colorScheme.onSurfaceVariant,
-      onView: (view) => widget.window.changeProjectPage(
-        whole,
-        (page) => page.copyWith(view: view),
-      ),
+      onView: (view) =>
+          _changeTasksPage(tracker, whole, (page) => page.copyWith(view: view)),
     );
   }
 
@@ -1855,7 +1915,7 @@ class _CentrePagesState extends State<CentrePages> {
       _drawer,
       _panes,
       _drawerColours,
-      _epicViews,
+      _epicTalks,
       _projectPages,
       // An epic's group of tasks and the items' names on the tabs go by the
       // tracker as read now (the review of task 125).
@@ -1977,7 +2037,7 @@ class _CentrePagesState extends State<CentrePages> {
                                   onPlace: (place) => widget.window
                                       .setHistoryDrawerOf(key, place),
                                   heldView: key == null
-                                      ? HeldView.full
+                                      ? HeldView.compact
                                       : widget.window.layout.heldViewOf(key),
                                   onHeldView: key == null
                                       ? null
@@ -2104,29 +2164,13 @@ class _CentrePagesState extends State<CentrePages> {
                                 tracker,
                                 project: task.project,
                                 tabs: files!,
-                                page: TrackerTaskView(
+                                page: _itemPage(
+                                  tracker,
+                                  task.project,
+                                  task.ref,
                                   key: ValueKey(shown),
-                                  project: task.project,
-                                  ref: task.ref,
-                                  book: tracker,
-                                  links: widget.links,
                                   onOpenFile: (path) =>
                                       _openBeside(files, path),
-                                  onOpenTask: (number) =>
-                                      _openNumber(task.project, number),
-                                  // A routine has no tasks to view: its
-                                  // number 0 is no epic's.
-                                  epicView: widget.window.layout
-                                      .trackerEpicViewOf(
-                                        task.project,
-                                        task.ref.number ?? 0,
-                                      ),
-                                  onEpicView: (view) =>
-                                      widget.window.setTrackerEpicView(
-                                        task.project,
-                                        task.ref.number ?? 0,
-                                        view,
-                                      ),
                                 ),
                               ),
                               null => const SizedBox.shrink(),
@@ -2437,23 +2481,12 @@ class _CentrePagesState extends State<CentrePages> {
         tracker,
         project: item.project,
         tabs: key,
-        page: TrackerTaskView(
+        page: _itemPage(
+          tracker,
+          item.project,
+          item.ref,
           key: ValueKey(key),
-          project: item.project,
-          ref: item.ref,
-          book: tracker,
-          links: widget.links,
           onOpenFile: (file) => _openBeside(key, file),
-          onOpenTask: (number) => _openNumber(item.project, number),
-          epicView: widget.window.layout.trackerEpicViewOf(
-            item.project,
-            item.ref.number ?? 0,
-          ),
-          onEpicView: (view) => widget.window.setTrackerEpicView(
-            item.project,
-            item.ref.number ?? 0,
-            view,
-          ),
         ),
       );
     }
@@ -2469,21 +2502,15 @@ class _CentrePagesState extends State<CentrePages> {
               key: ValueKey('tracker-working:$whole'),
               book: tracker,
               project: whole,
-              page: widget.window.layout.projectPageOf(whole),
-              onPage: (change) =>
-                  widget.window.changeProjectPage(whole, change),
-              onOpen: (number) => widget.links.pressNumber(
-                tracker.list(whole)?.project ?? whole,
-                number,
-              ),
-              steps: switch (tracker.list(whole)) {
-                final list? => trackerSteps(
-                  list,
-                  controller.agentRows,
-                  others: tracker.lists,
-                ),
-                null => const {},
-              },
+              page: _tasksPage(tracker, whole),
+              onPage: (change) => _changeTasksPage(tracker, whole, change),
+              // The item at once, as a plate on an epic's tab opens it, not
+              // its session's Conversation first, as a row of the panel does:
+              // «чтобы нажатие на плашку задачи или эпика во вкладках в любом
+              // месте открывало эпик/задачу» (the owner, 2026-12-26, #541).
+              onOpen: (number) =>
+                  _openNumber(tracker.list(whole)?.project ?? whole, number),
+              steps: _stepsOf(tracker, whole),
             );
           // How the work of the project's tracker goes (task 269).
           case ProjectPageTab.analytics:

@@ -747,7 +747,7 @@ extension LiveHelperDaemon {
             throw TrackerRefusal.reviewByApp(task)
         case let .postReview(task, review):
             return try await postReview(task: task, review: review, context: context)
-        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .setLoadOrder,
+        case .takeLoadPlace, .takeQueuePlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .setLoadOrder,
              .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer, .describeLoad:
             // `handle` sends these past this actor; a call made here goes the
             // same way.
@@ -786,6 +786,10 @@ extension LiveHelperDaemon {
             return try await answerComments(task, answers: answers, context: context)
         case let .answerSessionComments(record, answers):
             return try await answerSessionComments(record, answers: answers, context: context)
+        case let .setQueue(asked):
+            return try await setQueue(asked, context: context)
+        case .describeQueues:
+            return try await describeQueues(context: context)
         case let .setOffer(target, offer, added, quote):
             return try await setOffer(target, offer: offer, added: added, quote: quote, context: context)
         case let .proposeEdit(routine, proposal, unfit):

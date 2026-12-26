@@ -73,7 +73,7 @@ class HistoryDrawer extends StatefulWidget {
     this.onConversationPlace,
     this.trackerTasks,
     this.heldTasks,
-    this.heldView = HeldView.full,
+    this.heldView = HeldView.compact,
     this.onHeldView,
     this.offers,
     this.offersPlace = const OffersPlace(),

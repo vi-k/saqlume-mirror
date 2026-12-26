@@ -307,6 +307,15 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/RunEnvironment.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/RunTimeReading.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SessionTracker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SystemProcessReader.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueCircle.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueHall.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueInside.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueKey.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueuePermission.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueuePlaceFiles.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueRunClient.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueStore.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueWords.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Rules/DefaultRules.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Rules/IncidentCoordinator.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Rules/RuleDefinition.swift
@@ -345,6 +354,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Routine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Permission.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Picker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+PrivacyPrompts.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Queues.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Requests.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Sampling.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SessionChanges.swift

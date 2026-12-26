@@ -18,7 +18,6 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/blocks/agent_marks.dart'
     show AgentMark, AgentSign;
-import 'package:saqlume/tracker/tracker_grid.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
 
@@ -139,94 +138,15 @@ void main() {
     }
   });
 
-  // Task 237, new case 1, requirement 7 of its first round: «в виде 3 при
-  // ширине 480 эпик с шестью задачами, девятью выполненными и задачей вне
-  // эпика — не выше 8 строк консоли». The header of task 182 took 27.
-  testWidgets('in a line, an epic of six tasks, nine closed and a task of no '
-      'epic take no more than eight lines of the console at 480', (
-    tester,
-  ) async {
-    const epic = (project: '/p', number: 207);
-    final header = GlobalKey();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: saqlumeDarkTheme,
-        localizationsDelegates: localizationDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Material(
-          color: panelGround(Brightness.dark),
-          child: DefaultTextStyle(
-            style: const TextStyle(fontFamily: 'Roboto'),
-            child: Align(
-              alignment: Alignment.topLeft,
-              // The centre at 480, less the field's insets of the mock.
-              child: SizedBox(
-                width: 472,
-                child: HeldHeader(
-                  key: header,
-                  view: HeldView.line,
-                  tasks: [
-                    _held(
-                      207,
-                      'Conversation and Task rework',
-                      kind: HeldKind.epic,
-                      stage: 'work',
-                    ),
-                    for (final number in [237, 238, 195, 213, 209, 223])
-                      _held(number, 'the task $number', within: 207),
-                    _held(246, 'check the limits', stage: 'review'),
-                  ],
-                  closedUnder: {
-                    epic: [
-                      for (final number in [
-                        89,
-                        196,
-                        160,
-                        118,
-                        86,
-                        225,
-                        208,
-                        182,
-                        185,
-                      ])
-                        (
-                          project: '/p',
-                          number: number,
-                          done: number != 118,
-                          title: 'the task $number',
-                          open: () {},
-                          epic: epic,
-                        ),
-                    ],
-                  },
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    expect(tester.takeException(), isNull);
-    final line = TrackerGrid.of(consoleTextStyle).cell.height;
-    final high = tester.getSize(find.byKey(header)).height;
-    expect(high, lessThanOrEqualTo(8 * line), reason: '${high / line} lines');
-    for (final number in [237, 238, 195, 213, 209, 223, 246]) {
-      expect(
-        find.byKey(ValueKey('held-$number-line')),
-        findsOneWidget,
-        reason: '#$number',
-      );
-    }
-  });
-
   // Task 237, finding 1 of its review: «название этапа из workflow любой
   // длины. Плашка шире строки обрезается многоточием внутри себя» (risk 3
   // of its design). On an epic's band, which carries its pill, progress
   // and the button too, the stage now ran out of it by 35 points.
-  for (final view in [HeldView.compact, HeldView.line]) {
+  {
     testWidgets('on the band of an epic waiting for the owner, a stage '
-        'named longer than it holds is cut with an ellipsis at 472 '
-        '(${view.name})', (tester) async {
+        'named longer than it holds is cut with an ellipsis at 472', (
+      tester,
+    ) async {
       const name = 'Acceptance of the whole release by the owner';
       expect(name.length, 44);
       await tester.pumpWidget(
@@ -243,7 +163,6 @@ void main() {
                 child: SizedBox(
                   width: 472,
                   child: HeldHeader(
-                    view: view,
                     tasks: [
                       _held(
                         207,

@@ -14,6 +14,12 @@ public enum SaqlumeRunMain {
     /// anywhere else takes no part in the machine's queue.
     static let placesDirectoryVariable = "SAQLUME_LOAD_PLACES_DIR"
 
+    /// Where the places of the projects' queues are, and how many seconds a
+    /// helper that is not there is looked for, for the cases alone; a case
+    /// that says how long has the rest of the waits short too.
+    static let queuePlacesVariable = "SAQLUME_QUEUE_PLACES_DIR"
+    static let queuePatienceVariable = "SAQLUME_QUEUE_HELPER_PATIENCE"
+
     static let keep = "--keep"
     /// `--terminal=<ru|en> <project's digest>/<key>/<run id>`: the keeper of a
     /// routine's command in the owner's terminal (task 522).
@@ -65,6 +71,20 @@ public enum SaqlumeRunMain {
         }
 
         let environment = ProcessInfo.processInfo.environment
+        if let queue = options.queue, case let .run(command) = options.mode {
+            var settings = QueueRunSettings(
+                socketPath: socketPath(), store: QueueStore(data: HelperPlaces.current.data), environment: environment,
+                cwd: FileManager.default.currentDirectoryPath, say: say)
+            if let directory = environment[queuePlacesVariable], !directory.isEmpty { settings.placesRoot = directory }
+            if let seconds = environment[queuePatienceVariable].flatMap(Double.init) {
+                settings.helperFor = seconds
+                settings.retryEvery = 0.05
+                settings.tryEvery = 0.05
+            }
+            settings.watchedSignals = watched
+            settings.defaultSignals = defaults
+            return QueueRunClient(queue: queue, label: options.label, command: command, settings: settings).run()
+        }
         var settings = LoadRunSettings(
             socketPath: socketPath(),
             environment: environment,

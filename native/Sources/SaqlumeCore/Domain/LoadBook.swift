@@ -101,12 +101,18 @@ struct LoadAsk: Equatable, Sendable {
     /// The one run of the command, for its end to say whether it is light
     /// (task 463).
     var heavyRun: HeavyRunFingerprint?
+    /// The tokens of the places the wrapper says it stands inside, and the
+    /// processes above it: whether it is inside one is judged by both
+    /// (task 543).
+    var within: [String]
+    var ancestry: [ProcessIdentity]
 
     init(
         label: String, command: [String] = [], cwd: String = "", session: String? = nil,
         sessionName: String? = nil, root: ProcessIdentity? = nil, loadClass: LoadClass = .default,
         routine: LoadRoutine? = nil, pauses: Bool = false, keeper: ProcessIdentity? = nil,
-        thread: String? = nil, heavyRun: HeavyRunFingerprint? = nil
+        thread: String? = nil, heavyRun: HeavyRunFingerprint? = nil, within: [String] = [],
+        ancestry: [ProcessIdentity] = []
     ) {
         self.label = label
         self.command = command
@@ -120,6 +126,8 @@ struct LoadAsk: Equatable, Sendable {
         self.keeper = keeper
         self.thread = thread
         self.heavyRun = heavyRun
+        self.within = within
+        self.ancestry = ancestry
     }
 }
 
@@ -408,6 +416,11 @@ struct LoadBook: Equatable, Sendable {
     private(set) var firstCycle: Date?
     /// The periodic runs going, as their desk last said it.
     private(set) var runs: [RunKey: LoadRunWord] = [:]
+    /// The processes above everyone who stands in a project's queue (task
+    /// 543): a run among them is not to stand and gives no place up, or the
+    /// place it has inside, or waits for, would stand with it and the whole
+    /// queue behind.
+    private(set) var busy: Set<ProcessIdentity> = []
     /// Those of them that have had a place.
     private var begun: Set<RunKey> = []
     private var nextSeq = 0
@@ -423,6 +436,20 @@ struct LoadBook: Equatable, Sendable {
         self.held = held
         self.turns = turns
         self.nextSeq = (turns.values.map(\.seq).max() ?? -1) + 1
+    }
+
+    func isBusy(_ entry: LoadEntry) -> Bool { entry.ask.root.map(busy.contains) == true }
+
+    /// The runs busy in the projects' queues now; false when it is no news.
+    /// One to stand whose wrapper has not been told yet goes on.
+    @discardableResult
+    mutating func setBusy(_ processes: Set<ProcessIdentity>) -> Bool {
+        guard busy != processes else { return false }
+        busy = processes
+        for entry in entries.values where entry.stands && !entry.frozen && !entry.isWaiting && isBusy(entry) {
+            entries[entry.token]?.goesOn()
+        }
+        return true
     }
 
     /// The waiters in the order they are served: those that may go, then
@@ -702,7 +729,7 @@ struct LoadBook: Equatable, Sendable {
     /// that cannot stand. A periodic run's hand is its desk's (`setRun`).
     @discardableResult
     mutating func pause(_ token: String, _ paused: Bool) -> Bool {
-        guard let entry = entries[token], entry.canPause, entry.stops == 0 else { return false }
+        guard let entry = entries[token], entry.canPause, entry.stops == 0, !(paused && isBusy(entry)) else { return false }
         if paused { entries[token]?.reasons.insert(.owner) } else { entries[token]?.reasons.remove(.owner) }
         dropUntold(token)
         return true
@@ -758,7 +785,7 @@ struct LoadBook: Equatable, Sendable {
             entries[token]?.keptAt = kept ? entry.keptAt ?? now : nil
         }
         for entry in entries.values.sorted(by: { $0.seq < $1.seq })
-        where entry.canPause && !entry.stands && entry.stops == 0 && !reasons(entry).isEmpty {
+        where entry.canPause && !entry.stands && entry.stops == 0 && !reasons(entry).isEmpty && !isBusy(entry) {
             guard case .holding = entry.state else { continue }
             entries[entry.token]?.stands = true
             entries[entry.token]?.stoodAt = now
@@ -816,6 +843,14 @@ struct LoadBook: Equatable, Sendable {
         entry.state = .waiting
         entries[token] = entry
         return true
+    }
+
+    /// The waiter of `token` is given no place and stands here no more (task
+    /// 543); nil for one that has a place, stands, or is told to stop.
+    mutating func turnAway(_ token: String) -> LoadEntry? {
+        guard let entry = entries[token], entry.isWaiting, !entry.stands, entry.stops == 0 else { return nil }
+        entries[token] = nil
+        return entry
     }
 
     /// The connection closed: its waiters, its grants and its holders go,
@@ -879,7 +914,7 @@ struct LoadBook: Equatable, Sendable {
     mutating func yields(now: Date, freePlaces: [Int]) -> [LoadYield] {
         var out: [LoadYield] = []
         for entry in entries.values.sorted(by: { $0.seq < $1.seq })
-        where !entry.yieldKilled && entry.yieldingSince.map({ now.timeIntervalSince($0) >= Self.yieldPatience }) == true {
+        where !entry.yieldKilled && !isBusy(entry) && entry.yieldingSince.map({ now.timeIntervalSince($0) >= Self.yieldPatience }) == true {
             entries[entry.token]?.yieldKilled = true
             entries[entry.token]?.stops += 1
             out.append(LoadYield(token: entry.token, connection: entry.connection, stop: .kill, by: .yield))
@@ -899,7 +934,9 @@ struct LoadBook: Equatable, Sendable {
         let need = max(0, waiting - free) - onTheirWay
         guard need > 0 else { return out }
         let idle = entries.values
-            .filter { !$0.isWaiting && $0.ask.loadClass == .idle && $0.stops == 0 && (!$0.stands || overdue($0)) }
+            .filter {
+                !$0.isWaiting && $0.ask.loadClass == .idle && $0.stops == 0 && (!$0.stands || overdue($0)) && !isBusy($0)
+            }
             .sorted { (placeSince($0), $0.seq) > (placeSince($1), $1.seq) }
         for entry in idle.prefix(need) {
             if entry.ask.pauses, !entry.stands {

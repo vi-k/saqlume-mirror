@@ -118,7 +118,7 @@ final class WindowLayout {
     Map<String, List<String>> todoFolded = const {},
     Map<String, Set<int>> trackerFolded = const {},
     Map<String, Set<int>> trackerGroupsShown = const {},
-    Map<String, Map<int, HeldView>> trackerEpicViews = const {},
+    Map<String, Set<int>> trackerEpicTalks = const {},
     Map<String, ProjectPageLayout> projectPages = const {},
     Map<String, Set<TrackerTypeKey?>> trackerHiddenTypes = const {},
     Map<String, Map<String, Set<TrackerDatePeriod>>> trackerHiddenPeriods =
@@ -179,7 +179,7 @@ final class WindowLayout {
       todoFolded: todoFolded,
       trackerFolded: trackerFolded,
       trackerGroupsShown: trackerGroupsShown,
-      trackerEpicViews: trackerEpicViews,
+      trackerEpicTalks: trackerEpicTalks,
       projectPages: projectPages,
       trackerHiddenTypes: trackerHiddenTypes,
       trackerHiddenPeriods: trackerHiddenPeriods,
@@ -234,7 +234,7 @@ final class WindowLayout {
     required this.todoFolded,
     required this.trackerFolded,
     required this.trackerGroupsShown,
-    required this.trackerEpicViews,
+    required this.trackerEpicTalks,
     required this.projectPages,
     required this.trackerHiddenTypes,
     required this.trackerHiddenPeriods,
@@ -535,12 +535,11 @@ final class WindowLayout {
   /// file calls them closed: only those were kept here before (task 168).
   final Map<String, Set<int>> trackerGroupsShown;
 
-  /// How the tasks of each epic stand at the top of its page, as the owner
-  /// left them with the button of the views ([HeldView], task 261): by the
-  /// project's main checkout, then by the epic's number. The full view is
-  /// not written, and an epic with none, a new one, opens in it, as a new
-  /// session's Conversation does ([SessionPanes.heldView]).
-  final Map<String, Map<int, HeldView>> trackerEpicViews;
+  /// The numbers of the epics whose page the owner left on its tab
+  /// «Conversation» (task 539), by the project's main checkout. Its tab
+  /// «Tasks» is the first and is not written. How the tasks stand there is
+  /// the page of the project's to say ([projectPages]).
+  final Map<String, Set<int>> trackerEpicTalks;
 
   /// How the owner left the page of each project (task 532): the tab shown
   /// and how «In progress» on it stands ([ProjectPageLayout]), by the
@@ -1012,12 +1011,12 @@ final class WindowLayout {
 
   /// How the tasks the session of the row [key] holds are drawn at the top
   /// of its Conversation, as the owner left it ([SessionPanes.heldView]);
-  /// the full view for a row with none, a new session's: «вид 1.
-  /// с остальным согласен» (the owner, 2026-12-09, task 237).
+  /// the compact view for a row with none, a new session's: «по умолчанию
+  /// режим "Компактно"» (the owner, 2026-12-26, task 539).
   HeldView heldViewOf(String key) =>
-      sessionPanes[key]?.heldView ?? HeldView.full;
+      sessionPanes[key]?.heldView ?? HeldView.compact;
 
-  /// [view] as the view of the tasks held by the row [key]; the full one
+  /// [view] as the view of the tasks held by the row [key]; the compact one
   /// written as none, as it is read, and a row at the defaults so not kept.
   WindowLayout withHeldViewOf(String key, HeldView view) {
     final panes = sessionPanes[key] ?? const SessionPanes();
@@ -1026,7 +1025,7 @@ final class WindowLayout {
       SessionPanes(
         historyFilter: panes.historyFilter,
         historyFull: panes.historyFull,
-        heldView: view == HeldView.full ? null : view,
+        heldView: view == HeldView.compact ? null : view,
         offersOpen: panes.offersOpen,
         offersShown: panes.offersShown,
         offersChosen: panes.offersChosen,
@@ -1799,27 +1798,30 @@ final class WindowLayout {
     );
   }
 
-  /// How the tasks of epic [epic] of the tracker of [project] stand at the
-  /// top of its page ([trackerEpicViews]); the full view for one with none.
-  HeldView trackerEpicViewOf(String project, int epic) =>
-      trackerEpicViews[project]?[epic] ?? HeldView.full;
+  /// Whether the page of epic [epic] of the tracker of [project] was left on
+  /// its tab «Conversation» ([trackerEpicTalks]).
+  bool trackerEpicTalkOf(String project, int epic) =>
+      trackerEpicTalks[project]?.contains(epic) ?? false;
 
-  /// [view] as the view of the tasks of epic [epic] of the tracker of
-  /// [project]; the full one written as none, and a project with no epic
-  /// left in another view dropped.
-  WindowLayout withTrackerEpicView(String project, int epic, HeldView view) {
-    if (trackerEpicViewOf(project, epic) == view) return this;
+  /// The page of epic [epic] of the tracker of [project] left on
+  /// «Conversation», or on «Tasks»; a project with no epic left on the first
+  /// is dropped.
+  WindowLayout withTrackerEpicTalk(
+    String project,
+    int epic, {
+    required bool talk,
+  }) {
+    if (trackerEpicTalkOf(project, epic) == talk) return this;
     final now = {
-      for (final MapEntry(:key, :value)
-          in (trackerEpicViews[project] ?? const <int, HeldView>{}).entries)
-        if (key != epic) key: value,
-      if (view != HeldView.full) epic: view,
+      for (final number in trackerEpicTalks[project] ?? const <int>{})
+        if (number != epic) number,
+      if (talk) epic,
     };
     return copyWith(
-      trackerEpicViews: Map.unmodifiable({
-        for (final MapEntry(:key, :value) in trackerEpicViews.entries)
+      trackerEpicTalks: Map.unmodifiable({
+        for (final MapEntry(:key, :value) in trackerEpicTalks.entries)
           if (key != project) key: value,
-        if (now.isNotEmpty) project: Map<int, HeldView>.unmodifiable(now),
+        if (now.isNotEmpty) project: Set<int>.unmodifiable(now),
       }),
     );
   }
@@ -2120,7 +2122,7 @@ final class WindowLayout {
     Map<String, List<String>>? todoFolded,
     Map<String, Set<int>>? trackerFolded,
     Map<String, Set<int>>? trackerGroupsShown,
-    Map<String, Map<int, HeldView>>? trackerEpicViews,
+    Map<String, Set<int>>? trackerEpicTalks,
     Map<String, ProjectPageLayout>? projectPages,
     Map<String, Set<TrackerTypeKey?>>? trackerHiddenTypes,
     Map<String, Map<String, Set<TrackerDatePeriod>>>? trackerHiddenPeriods,
@@ -2184,7 +2186,7 @@ final class WindowLayout {
       todoFolded: todoFolded ?? this.todoFolded,
       trackerFolded: trackerFolded ?? this.trackerFolded,
       trackerGroupsShown: trackerGroupsShown ?? this.trackerGroupsShown,
-      trackerEpicViews: trackerEpicViews ?? this.trackerEpicViews,
+      trackerEpicTalks: trackerEpicTalks ?? this.trackerEpicTalks,
       projectPages: projectPages ?? this.projectPages,
       trackerHiddenTypes: trackerHiddenTypes ?? this.trackerHiddenTypes,
       trackerHiddenPeriods: trackerHiddenPeriods ?? this.trackerHiddenPeriods,
@@ -2266,14 +2268,11 @@ final class WindowLayout {
             in trackerGroupsShown.entries)
           block: [...epics]..sort(),
       },
-    if (trackerEpicViews.isNotEmpty)
-      'tracker_epic_views': {
+    if (trackerEpicTalks.isNotEmpty)
+      'tracker_epic_talks': {
         for (final MapEntry(key: project, value: epics)
-            in trackerEpicViews.entries)
-          project: {
-            for (final MapEntry(key: epic, value: view) in epics.entries)
-              '$epic': view.name,
-          },
+            in trackerEpicTalks.entries)
+          project: [...epics]..sort(),
       },
     if (projectPages.isNotEmpty)
       'project_pages': {
@@ -2663,26 +2662,13 @@ final class WindowLayout {
                   when kept.isNotEmpty)
                 block: Set<int>.unmodifiable(kept),
       }),
-      // A view this build does not know, or the full one, is none.
-      trackerEpicViews: Map.unmodifiable({
-        if (value['tracker_epic_views'] case final Map stored)
+      trackerEpicTalks: Map.unmodifiable({
+        if (value['tracker_epic_talks'] case final Map stored)
           for (final MapEntry(key: project, value: epics) in stored.entries)
-            if (project is String && epics is Map)
-              if (<int, HeldView>{
-                    for (final MapEntry(key: epic, value: view)
-                        in epics.entries)
-                      if ((
-                            epic is String ? int.tryParse(epic) : null,
-                            HeldView.values
-                                .where((known) => known.name == view)
-                                .firstOrNull,
-                          )
-                          case (final number?, final known?)
-                          when known != HeldView.full)
-                        number: known,
-                  }
-                  case final kept when kept.isNotEmpty)
-                project: Map<int, HeldView>.unmodifiable(kept),
+            if (project is String && epics is List)
+              if ({...epics.whereType<int>()} case final kept
+                  when kept.isNotEmpty)
+                project: Set<int>.unmodifiable(kept),
       }),
       projectPages: Map.unmodifiable({
         if (value['project_pages'] case final Map stored)

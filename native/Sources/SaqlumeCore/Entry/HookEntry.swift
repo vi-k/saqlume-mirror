@@ -59,6 +59,7 @@ public enum HookEntry {
                     input: input,
                     transport: UnixSocketHookTransport(socketURL: socketURL),
                     languageIn: places.boxes,
+                    queuesIn: places.data,
                     output: { try? FileHandle.standardOutput.write(contentsOf: $0) }
                 )
             }

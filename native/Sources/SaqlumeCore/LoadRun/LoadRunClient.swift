@@ -379,6 +379,15 @@ final class LoadRunClient {
                 line?.close()
                 line = nil
                 return .nested(share, outer: outer)
+            case "beside":
+                // Inside a project's queue, and whoever holds the places waits
+                // for it (task 543): the run goes at once.
+                guard granted == nil, case let .string(token)? = payload["token"], let share = Self.share(payload["share"])
+                else { return nil }
+                line?.close()
+                line = nil
+                note("beside the queue: the runs in it wait for the place this one is inside")
+                return .nested(share, outer: token)
             case "outside":
                 guard !event else { return nil }
                 if granted != nil { return giveUp("the helper said outside") }
@@ -677,6 +686,8 @@ final class LoadRunClient {
         } else if let outerToken {
             payload["inside"] = .string(outerToken)
         }
+        let within = QueueInside(environment: settings.environment).places
+        if !within.isEmpty { payload["within"] = .array(within.map { .string($0.token) }) }
         if case let .hold(hold) = options.mode { payload["owner"] = .number(Double(hold.owner)) }
         if let asked = options.loadClass ?? settings.environment["SAQLUME_RUN_CLASS"], !asked.isEmpty {
             payload["class"] = .string(String(asked.prefix(64)))
@@ -717,7 +728,7 @@ final class LoadRunClient {
     }
 
     /// `date +%H:%M`, as `check.sh` names the start of its run.
-    private static func clockTime() -> String {
+    static func clockTime() -> String {
         var now = time(nil)
         var parts = tm()
         localtime_r(&now, &parts)
@@ -1197,7 +1208,7 @@ final class LoadRunClient {
         return LoadShare(cpus: cpus, memoryMB: memory)
     }
 
-    private static func integer(_ value: JSONValue?) -> Int? {
+    static func integer(_ value: JSONValue?) -> Int? {
         guard case let .number(number)? = value, number.rounded() == number, abs(number) < 1e15 else { return nil }
         return Int(number)
     }

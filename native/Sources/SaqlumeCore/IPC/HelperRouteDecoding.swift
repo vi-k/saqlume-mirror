@@ -106,7 +106,7 @@ extension HelperRouteKind {
              .setLoadHold, .setLoadOrder, .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer,
              // An agent's read of the queue: a field it cannot name is a
              // question misread.
-             .describeLoad:
+             .describeLoad, .setQueue, .describeQueues:
             false
         case .updateSettings, .queryHistory, .queryHostSeries, .queryIncidents,
              .describeHooks, .installHook, .removeHook,
@@ -117,7 +117,7 @@ extension HelperRouteKind {
              // `saqlume-run` lives in a folder of its own and may outlive a
              // rebuild of the helper (task 148): a newer wrapper's field is
              // passed over, and its run is queued all the same.
-             .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused:
+             .takeLoadPlace, .takeQueuePlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused:
             true
         }
     }
@@ -172,9 +172,11 @@ extension HelperRouteKind {
         case .finishRun, .runRoutine: true
         // A heavy run of a Codex thread under the shared server is that
         // thread's: `saqlume-run` names it from `CODEX_THREAD_ID` (task 148).
-        case .takeLoadPlace: true
+        case .takeLoadPlace, .takeQueuePlace: true
         // And reads the queue its runs stand in (task 149).
         case .describeLoad: true
+        // And its project's queues (task 543).
+        case .setQueue, .describeQueues: true
         default: false
         }
     }
@@ -590,6 +592,8 @@ extension HelperRouteRequest {
             return .describeDevices
         case .takeLoadPlace:
             return .takeLoadPlace(try loadPlaceRequest(payload, kind: kind))
+        case .takeQueuePlace:
+            return .takeQueuePlace(try queuePlaceRequest(payload, kind: kind))
         case .loadPlaceLocked:
             try requireKeys(payload, kind: kind, required: ["token"])
             return .loadPlaceLocked(token: try loadToken(payload["token"]))
@@ -630,6 +634,19 @@ extension HelperRouteRequest {
         case .describeLoad:
             try requireEmpty(payload, kind: kind)
             return .describeLoad
+        case .setQueue:
+            // What does not do for a queue is refused by the route, in words:
+            // an agent reads them.
+            try requireKeys(
+                payload, kind: kind, required: ["name"], optional: ["places", "purpose", "remove", "quote"])
+            return .setQueue(QueueChangeRequest(
+                name: try string(payload["name"], maximum: 1_024), places: try nullable(payload["places"], integer),
+                purpose: try nullable(payload["purpose"]) { try string($0, maximum: 65_536) },
+                remove: try nullable(payload["remove"], flag) ?? false,
+                quote: try nullable(payload["quote"], trackerText)))
+        case .describeQueues:
+            try requireEmpty(payload, kind: kind)
+            return .describeQueues
         case .setSummary:
             try requireKeys(
                 payload, kind: kind, required: [],
@@ -2810,23 +2827,9 @@ extension HelperRouteRequest {
     ) throws -> LoadPlaceRequest {
         try requireKeys(
             payload, kind: kind, required: ["label", "command", "cwd"],
-            optional: ["since", "holding", "parked", "pauses", "inside", "class", "owner"])
-        guard case let .array(words)? = payload["command"] else {
-            throw HelperRouteValidationError.invalidPayload
-        }
-        let command = try words.prefix(LoadPlaceRequest.commandWords).map {
-            loadLine(try string($0, maximum: 65_536))
-        }
-        var holding: LoadTake.Holding?
-        if let value = payload["holding"] {
-            guard case let .object(fields) = value else { throw HelperRouteValidationError.invalidPayload }
-            try requireKeys(fields, kind: kind, required: ["place", "token"], optional: ["held_since"])
-            let place = try integer(fields["place"])
-            guard place > 0 else { throw HelperRouteValidationError.invalidPayload }
-            holding = LoadTake.Holding(
-                place: place, token: try loadToken(fields["token"]),
-                heldSince: try fields["held_since"].map { try moment($0) })
-        }
+            optional: ["since", "holding", "parked", "pauses", "inside", "class", "owner", "within"])
+        let command = try loadCommand(payload["command"])
+        let holding = try payload["holding"].map { try loadHolding($0, kind: kind) }
         var parked: LoadTake.Parked?
         if let value = payload["parked"] {
             guard case let .object(fields) = value, holding == nil else {
@@ -2850,7 +2853,51 @@ extension HelperRouteRequest {
             pauses: try payload["pauses"].map { try flag($0) } ?? false,
             inside: try payload["inside"].map(loadToken),
             loadClass: LoadClass(wire: try payload["class"].map { try string($0, maximum: 64) }),
-            owner: try payload["owner"].map(processIdentifier))
+            owner: try payload["owner"].map(processIdentifier),
+            within: try loadWithin(payload["within"]))
+    }
+
+    private static func queuePlaceRequest(
+        _ payload: [String: JSONValue], kind: HelperRouteKind
+    ) throws -> QueuePlaceRequest {
+        try requireKeys(
+            payload, kind: kind, required: ["project", "queue", "label", "command", "cwd"],
+            optional: ["since", "holding", "inside", "within"])
+        let name = try string(payload["queue"], maximum: 64)
+        guard QueueDescription.isName(name) else { throw HelperRouteValidationError.invalidPayload }
+        return QueuePlaceRequest(
+            project: try projectPath(payload["project"]),
+            queue: name,
+            label: loadLine(try string(payload["label"], maximum: 65_536)),
+            command: try loadCommand(payload["command"]),
+            cwd: try string(payload["cwd"], maximum: 4_096),
+            since: try payload["since"].map { try moment($0) },
+            holding: try payload["holding"].map { try loadHolding($0, kind: kind) },
+            inside: try payload["inside"].map(loadToken),
+            within: try loadWithin(payload["within"]))
+    }
+
+    private static func loadWithin(_ value: JSONValue?) throws -> [String] {
+        guard let value else { return [] }
+        guard case let .array(tokens) = value, tokens.count <= QueuePlaceRequest.mostWithin else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try tokens.map(loadToken)
+    }
+
+    private static func loadCommand(_ value: JSONValue?) throws -> [String] {
+        guard case let .array(words)? = value else { throw HelperRouteValidationError.invalidPayload }
+        return try words.prefix(LoadPlaceRequest.commandWords).map { loadLine(try string($0, maximum: 65_536)) }
+    }
+
+    private static func loadHolding(_ value: JSONValue, kind: HelperRouteKind) throws -> LoadTake.Holding {
+        guard case let .object(fields) = value else { throw HelperRouteValidationError.invalidPayload }
+        try requireKeys(fields, kind: kind, required: ["place", "token"], optional: ["held_since"])
+        let place = try integer(fields["place"])
+        guard place > 0 else { throw HelperRouteValidationError.invalidPayload }
+        return LoadTake.Holding(
+            place: place, token: try loadToken(fields["token"]),
+            heldSince: try fields["held_since"].map { try moment($0) })
     }
 
     /// One line of at most `LoadPlaceRequest.wordCharacters` characters:

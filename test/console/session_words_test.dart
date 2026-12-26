@@ -17,6 +17,8 @@ import 'package:saqlume/console/console_palette.dart'
 import 'package:saqlume/console/conversation_view.dart' show ConversationShow;
 import 'package:saqlume/console/drawer_colour.dart' show DrawerColour;
 import 'package:saqlume/console/held_header.dart';
+import 'package:saqlume/console/held_plates.dart'
+    show HeldLinePlate, heldPlatePaint;
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/console/session_words.dart';
@@ -3305,6 +3307,60 @@ void main() {
       );
     }
 
+    /// The tasks of [tasks] on the small plates a release and a periodic
+    /// task show theirs on, each in the colour of its epic when it is in
+    /// one: what the Conversation's third view, gone since task 539, drew.
+    Future<void> showLine(
+      WidgetTester tester,
+      _Held tasks, {
+      Brightness brightness = Brightness.dark,
+      Map<CompactBlockKind, DrawerColour> colours = const {},
+    }) async {
+      addTearDown(tasks.dispose);
+      final epics = {
+        for (final task in tasks.tasks)
+          if (task.kind == HeldKind.epic) task.number: task,
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: ThemeData(brightness: brightness),
+          home: BlockColoursScope(
+            chosen: colours,
+            onChoose: (_, _) {},
+            session: null,
+            child: Material(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: Builder(
+                  builder: (context) => Wrap(
+                    key: const ValueKey('held-header'),
+                    children: [
+                      for (final task in tasks.tasks)
+                        if (task.kind == HeldKind.task)
+                          HeldLinePlate(
+                            (task: task, stages: GlobalKey()),
+                            on: switch (epics[task.within?.number]) {
+                              final epic? => heldPlatePaint(
+                                context,
+                                epic.block,
+                                null,
+                              ),
+                              null => null,
+                            },
+                          ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
     // Task 237, back from its check: the sixth mock, which the owner took
     // («#237 А, проект принимаю»), over the sizes the first build drew.
     group('as the sixth mock draws it', () {
@@ -3395,7 +3451,7 @@ void main() {
 
       testWidgets('in a line the stage at 12 points, the number at 13 and '
           'bold', (tester) async {
-        await show(tester, epicOfSix(), view: HeldView.line);
+        await showLine(tester, epicOfSix());
         final stage = styleOf(tester, key('held-237-line-stage'));
         expect(stage.fontSize, 12);
         expect(stage.fontWeight, FontWeight.w600);
@@ -3584,10 +3640,10 @@ void main() {
       expect(trackerStageGap, 4);
     });
 
-    // Task 237, new case 5: the button goes round the three views, staying
-    // where it is, with an epic and with none.
+    // Task 237, new case 5: the button goes to the other view and back,
+    // staying where it is, with an epic and with none.
     for (final withEpic in [true, false]) {
-      testWidgets('three presses go round the views, the button standing '
+      testWidgets('two presses go round the views, the button standing '
           'still (${withEpic ? 'an epic' : 'no epic'})', (tester) async {
         var view = HeldView.full;
         final tasks = _Held([
@@ -3610,18 +3666,13 @@ void main() {
         final button = key('held-view-button');
         final at = tester.getRect(button);
         final seen = <HeldView>[view];
-        for (var press = 0; press < 3; press++) {
+        for (var press = 0; press < 2; press++) {
           await tester.tapAt(at.center, kind: PointerDeviceKind.mouse);
           await again();
           seen.add(view);
           expect(tester.getRect(button), at, reason: '$view');
         }
-        expect(seen, [
-          HeldView.full,
-          HeldView.compact,
-          HeldView.line,
-          HeldView.full,
-        ]);
+        expect(seen, [HeldView.full, HeldView.compact, HeldView.full]);
         if (withEpic) {
           expect(
             find.descendant(of: key('held-207-band'), matching: button),
@@ -3634,7 +3685,7 @@ void main() {
     // Task 237, finding 2 of its review: each view drew an item's stages in
     // another place, and each turn of it built them anew, the task read
     // again for why a stage was skipped. The epic, a task of it and one of
-    // no epic, round the three views.
+    // no epic, round the views.
     testWidgets("a turn of the view keeps each item's stages where they "
         'were read', (tester) async {
       final built = <String>[];
@@ -3674,12 +3725,7 @@ void main() {
         counted(held(246, 'check the limits')),
       ]);
       addTearDown(tasks.dispose);
-      for (final view in [
-        HeldView.full,
-        HeldView.compact,
-        HeldView.line,
-        HeldView.full,
-      ]) {
+      for (final view in [HeldView.full, HeldView.compact, HeldView.full]) {
         await pump(
           tester,
           session(
@@ -3714,7 +3760,6 @@ void main() {
       );
       for (final (tip, next) in [
         ('Compact', HeldView.compact),
-        ('In a line', HeldView.line),
         ('In full', HeldView.full),
       ]) {
         await again();
@@ -3733,8 +3778,8 @@ void main() {
     testWidgets("the button's sign and tip name the view it goes to, in "
         'English and in Russian', (tester) async {
       for (final (locale, tips) in [
-        (const Locale('en'), ['Compact', 'In a line', 'In full']),
-        (const Locale('ru'), ['Компактно', 'В строку', 'Полностью']),
+        (const Locale('en'), ['Compact', 'In full']),
+        (const Locale('ru'), ['Компактно', 'Полностью']),
       ]) {
         for (final (index, view) in HeldView.values.indexed) {
           await show(
@@ -3754,7 +3799,7 @@ void main() {
                   find.descendant(of: button, matching: find.byType(Icon)),
                 )
                 .icon,
-            [Icons.format_list_bulleted, Icons.apps, Icons.menu][index],
+            [Icons.format_list_bulleted, Icons.menu][index],
           );
         }
       }
@@ -3936,11 +3981,7 @@ void main() {
     // и плашкой самой задачи убери паддинг» (the owner, 2026-12-09 20:50).
     testWidgets('in a line the stage stands flush in its plate, the plate '
         'naming it', (tester) async {
-      await show(
-        tester,
-        _Held([held(80, 'the header', stage: 'review')]),
-        view: HeldView.line,
-      );
+      await showLine(tester, _Held([held(80, 'the header', stage: 'review')]));
       final plate = tester.getRect(key('held-80-line'));
       // Its fill itself, not the box round it.
       final stage = tester.getRect(
@@ -3962,12 +4003,20 @@ void main() {
         ),
         findsOneWidget,
       );
-      final tip = tester.widget<Tooltip>(
-        find
-            .ancestor(of: key('held-80-line'), matching: find.byType(Tooltip))
-            .first,
+      // On its number alone: over the stage its card opens, and nothing
+      // beside it (the review of task 539, finding 4).
+      final tip = find.ancestor(
+        of: key('held-80-number'),
+        matching: find.byType(Tooltip),
       );
-      expect(tip.message, '#80 the header · Review');
+      expect(tester.widget<Tooltip>(tip).message, '#80 the header');
+      expect(
+        find.ancestor(
+          of: key('held-80-line-stage'),
+          matching: find.byType(Tooltip),
+        ),
+        findsNothing,
+      );
 
       await tester.tapAt(plate.center, kind: PointerDeviceKind.mouse);
       expect(opened, ['#80']);
@@ -3996,9 +4045,7 @@ void main() {
         );
         final section = tester.getRect(key('held-207-section'));
         Rect at(String of) => tester.getRect(key(of));
-        Rect plate(int number) => at(
-          view == HeldView.line ? 'held-$number-line' : 'held-$number-plate',
-        );
+        Rect plate(int number) => at('held-$number-plate');
         Rect chip(int number) => at('session-words-closed-$project#$number');
         // Those of no epic held, over everything.
         expect(chip(100).bottom, lessThan(section.top));
@@ -4217,10 +4264,9 @@ void main() {
         }
 
         testWidgets('in a line, ${brightness.name}', (tester) async {
-          await show(
+          await showLine(
             tester,
             epicAndOne(),
-            view: HeldView.line,
             brightness: brightness,
             colours: colours,
           );
@@ -4335,16 +4381,9 @@ void main() {
             final inside = paint.colour(brightness);
             final violet = epic.colour(brightness);
             expect(inside, isNot(violet));
-            final line = view == HeldView.line;
-            final plate = lineOf(
-              tester,
-              line ? 'held-80-line-plate' : 'held-80-plate',
-            );
+            final plate = lineOf(tester, 'held-80-plate');
             final ground = tintedGround(theme, inside, depth: 1);
-            expect(
-              fill(tester, line ? 'held-80-line-plate' : 'held-80-plate'),
-              ground,
-            );
+            expect(fill(tester, 'held-80-plate'), ground);
             expect(plate!.border, sectionLine(inside));
             expect(
               wordsColour(tester, 'held-80-number'),
@@ -4355,22 +4394,20 @@ void main() {
               wordsColour(tester, 'held-81-number'),
               epic.words(brightness),
             );
-            if (!line) {
-              expect(
-                wordsColour(tester, 'held-80'),
-                loudIn(theme, theme.textTheme.bodySmall, inside)!.color,
-              );
-              expect(
-                view == HeldView.full
-                    ? tester
-                          .widget<TrackerStagePills>(key('held-80-stages'))
-                          .paint
-                    : tester
-                          .widget<TrackerStageCells>(key('held-80-cells'))
-                          .paint,
-                paint,
-              );
-            }
+            expect(
+              wordsColour(tester, 'held-80'),
+              loudIn(theme, theme.textTheme.bodySmall, inside)!.color,
+            );
+            expect(
+              view == HeldView.full
+                  ? tester
+                        .widget<TrackerStagePills>(key('held-80-stages'))
+                        .paint
+                  : tester
+                        .widget<TrackerStageCells>(key('held-80-cells'))
+                        .paint,
+              paint,
+            );
           });
         }
       }
@@ -4380,22 +4417,16 @@ void main() {
       testWidgets('as large as a solid plate, in every view', (tester) async {
         for (final view in HeldView.values) {
           await show(tester, epicAndOne(), view: view, colours: colours);
-          final line = view == HeldView.line;
-          Rect plate(int n) =>
-              tester.getRect(key(line ? 'held-$n-line' : 'held-$n-plate'));
+          Rect plate(int n) => tester.getRect(key('held-$n-plate'));
           final inside = plate(80);
           final solid = plate(81);
-          if (line) {
-            expect(inside.size, solid.size, reason: '$view');
-          } else {
-            // A section's four points either side narrow the plate in it.
-            expect(inside.height, solid.height, reason: '$view');
-            expect(
-              inside.width,
-              solid.width - 2 * HeldHeader.gap,
-              reason: '$view',
-            );
-          }
+          // A section's four points either side narrow the plate in it.
+          expect(inside.height, solid.height, reason: '$view');
+          expect(
+            inside.width,
+            solid.width - 2 * HeldHeader.gap,
+            reason: '$view',
+          );
           // The number from the left, the state's pill from the right; the
           // compact view shows no pill of a task plainly at work.
           Rect at(String of) => tester.getRect(key(of));
@@ -4427,7 +4458,7 @@ void main() {
       testWidgets('in a line, its line goes under the stage and the state', (
         tester,
       ) async {
-        await show(
+        await showLine(
           tester,
           _Held([
             held(
@@ -4441,7 +4472,6 @@ void main() {
             held(82, 'no stage', within: 207, stage: null, state: 'OPEN'),
             held(81, 'the plate'),
           ]),
-          view: HeldView.line,
           colours: colours,
         );
         Rect at(String of) => tester.getRect(key(of));
@@ -4480,10 +4510,8 @@ void main() {
       });
     });
 
-    // Task 237, new case 15: «вид 1. с остальным согласен» (the owner,
-    // 2026-12-09 22:03) — a session no view was chosen for has the full
-    // one.
-    testWidgets('a session no view was chosen for has the full one', (
+    // «по умолчанию режим "Компактно"» (the owner, 2026-12-26, task 539).
+    testWidgets('a session no view was chosen for has the compact one', (
       tester,
     ) async {
       final tasks = _Held([held(80, 'the header')]);
@@ -4506,11 +4534,12 @@ void main() {
           ),
         );
       });
-      for (final stage in cycle) {
-        expect(key('held-80-stage-${stage.id}'), findsOneWidget);
-      }
-      expect(key('held-80-cells'), findsNothing);
-      expect(tester.widget<HeldHeader>(key('held-header')).view, HeldView.full);
+      expect(key('held-80-cells'), findsOneWidget);
+      expect(key('held-80-stages'), findsNothing);
+      expect(
+        tester.widget<HeldHeader>(key('held-header')).view,
+        HeldView.compact,
+      );
     });
 
     testWidgets("a held task shows its kind's sign and a press turns its "
@@ -4630,7 +4659,6 @@ void main() {
         final of = switch (view) {
           HeldView.full => 'held-80-stage-build',
           HeldView.compact => 'held-80-cell-build',
-          HeldView.line => 'held-80-line-stage',
         };
         expect(fill(tester, of), markCalling(brightness), reason: '$view');
       }
@@ -4706,13 +4734,111 @@ void main() {
       );
       expect(opened, ['#81', '#80']);
       expect(turned, isEmpty, reason: 'the title turns no kind');
+    });
 
-      // Its state is no link.
+    // Task 541: «хочу чтобы нажатие на плашку задачи или эпика во вкладках в
+    // любом месте открывало эпик/задачу» (the owner, 2026-12-26).
+    testWidgets('a press anywhere on a plate or a heading opens its item '
+        'once', (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      Future<void> press(Offset at) =>
+          tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      final views = <HeldView>[];
+      for (final view in HeldView.values) {
+        await show(
+          tester,
+          epicOfSix(long: true),
+          view: view,
+          onView: views.add,
+        );
+        for (final n in [246, 237]) {
+          opened.clear();
+          final plate = tester.getRect(key('held-$n-plate'));
+          await press(plate.topLeft + const Offset(3, 3));
+          await press(plate.bottomRight - const Offset(3, 3));
+          await press(tester.getCenter(key('held-$n')));
+          await press(
+            tester.getCenter(
+              key(view == HeldView.full ? 'held-$n-stages' : 'held-$n-cells'),
+            ),
+          );
+          expect(opened, List.filled(4, '#$n'), reason: view.name);
+        }
+
+        opened.clear();
+        final band = tester.getRect(key('held-207-band'));
+        await press(band.topLeft + const Offset(3, 3));
+        await press(tester.getCenter(key('held-207-state')));
+        await press(tester.getCenter(key('held-207-count')));
+        await press(
+          tester.getCenter(
+            key(view == HeldView.full ? 'held-207-stages' : 'held-207-now'),
+          ),
+        );
+        expect(opened, List.filled(4, '#207'), reason: view.name);
+
+        // Between its tasks nothing is pressed; the sign and the button of
+        // the views have presses of their own.
+        opened.clear();
+        final first = tester.getRect(key('held-237-plate'));
+        final next = tester.getRect(key('held-238-plate'));
+        await press(Offset(first.center.dx, (first.bottom + next.top) / 2));
+        expect(turned, isEmpty);
+        await press(tester.getCenter(key('held-237-sign')));
+        expect(turned, ['#237'], reason: view.name);
+        turned.clear();
+        await press(tester.getCenter(key('held-view-button')));
+        expect(views, [view.next]);
+        views.clear();
+        expect(opened, isEmpty, reason: view.name);
+      }
+    });
+
+    testWidgets('an epic with nothing under its heading opens by all of it', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        _Held([held(207, 'alone', kind: HeldKind.epic, stage: 'work')]),
+      );
+      final section = tester.getRect(key('held-207-section'));
       await tester.tapAt(
-        tester.getCenter(key('held-80-state')),
+        section.bottomCenter - const Offset(0, 2),
         kind: PointerDeviceKind.mouse,
       );
-      expect(opened, ['#81', '#80']);
+      expect(opened, ['#207']);
+    });
+
+    testWidgets('words dragged over on a plate are chosen, and open '
+        'nothing', (tester) async {
+      final tasks = _Held([held(80, 'the header')]);
+      addTearDown(tasks.dispose);
+      final selection = WordsSelection(onChosen: () {});
+      await pump(
+        tester,
+        session(
+          project,
+          summary: SessionSummary(overall: 'the console field', at: now),
+        ),
+        held: tasks,
+        selection: selection,
+      );
+      final title = tester.getRect(key('held-80'));
+      final mouse = await tester.startGesture(
+        title.centerLeft + const Offset(1, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await mouse.moveTo(title.center);
+      await tester.pump();
+      await mouse.moveTo(title.centerRight - const Offset(1, 0));
+      await tester.pump();
+      await mouse.up();
+      await tester.pump();
+      expect(selection.text, 'the header');
+      expect(opened, isEmpty);
     });
 
     testWidgets('its title reads as written, not as markdown', (tester) async {

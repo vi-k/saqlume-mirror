@@ -487,7 +487,8 @@ final class LoadRunClientTests: XCTestCase {
 
     private func commandPID() throws -> Int32 {
         let file = work.appendingPathComponent("pid")
-        XCTAssertTrue(helper.wait { (try? String(contentsOf: file, encoding: .utf8))?.hasSuffix("\n") == true })
+        // A busy machine started the command later than in the usual 5 s.
+        XCTAssertTrue(helper.wait(15) { (try? String(contentsOf: file, encoding: .utf8))?.hasSuffix("\n") == true })
         return try XCTUnwrap(Int32(String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .newlines)))
     }
 

@@ -351,9 +351,10 @@ class TrackerStagePills extends StatelessWidget {
 /// The pill of the stage [item] stands at in [cycle], solid in its block's
 /// words or, while it waits for the owner ([calling]), in the calling
 /// colour, its name bold, with its [counts] after it in plain type and
-/// quieter ([countsAlpha]): the stage now of the full view, and the one on
-/// an epic's band in the other two, a plate of its stage in both
-/// ([trackerStagePlate]). Nothing when it stands at none.
+/// quieter ([countsAlpha]): the stage now of the full view, a plate among
+/// the others' ([trackerStagePlate]), and the one on an epic's band in the
+/// other two, alone there ([trackerStageWords]). Nothing when it stands at
+/// none.
 class TrackerStageNow extends StatelessWidget {
   const TrackerStageNow({
     super.key,
@@ -371,7 +372,8 @@ class TrackerStageNow extends StatelessWidget {
   final Color plate;
   final bool calling;
 
-  /// Whether its counts of rounds and time follow its name.
+  /// Whether its counts of rounds and time follow its name, as they do
+  /// among the other stages of the full view; alone it has none.
   final bool counts;
 
   /// How much of its words' ink its counts wear: the mock's 72 %, so that
@@ -389,39 +391,37 @@ class TrackerStageNow extends StatelessWidget {
     final said = counts
         ? trackerLimitCounts(AppLocalizations.of(context)!, stage, item)
         : null;
-    return trackerStagePlate(
-      context,
-      stage.id,
-      null,
-      Container(
-        padding: _pillPadding,
-        decoration: BoxDecoration(
-          color: inks.fillNow(calling: calling),
-          borderRadius: _radius,
-          border: Border.all(color: _unseen),
-        ),
-        child: Text.rich(
-          TextSpan(
-            children: [
+    final pill = Container(
+      padding: _pillPadding,
+      decoration: BoxDecoration(
+        color: inks.fillNow(calling: calling),
+        borderRadius: _radius,
+        border: Border.all(color: _unseen),
+      ),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: stage.name,
+              style: style.copyWith(color: ink, fontWeight: FontWeight.w600),
+            ),
+            if (said != null)
               TextSpan(
-                text: stage.name,
-                style: style.copyWith(color: ink, fontWeight: FontWeight.w600),
-              ),
-              if (said != null)
-                TextSpan(
-                  text: ' · $said',
-                  style: style.copyWith(
-                    color: ink.withValues(alpha: countsAlpha),
-                  ),
+                text: ' · $said',
+                style: style.copyWith(
+                  color: ink.withValues(alpha: countsAlpha),
                 ),
-            ],
-          ),
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
+              ),
+          ],
         ),
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
       ),
     );
+    return counts
+        ? trackerStagePlate(context, stage.id, null, pill)
+        : trackerStageWords(context, pill, cut: false);
   }
 }
 

@@ -138,6 +138,11 @@ enum TrackerFields {
     /// The mark of the thirteenth group.
     static let waitingMarkKey = "knows_waiting"
 
+    /// The fourteenth group (task 543): the project's queues, the tools
+    /// `set_queue` and `describe_queues`. A server shows them only when the
+    /// helper names it: an older helper knows no such routes.
+    static let queues = ["project_queues"]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

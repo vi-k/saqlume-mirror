@@ -105,6 +105,11 @@ public actor MCPServer {
     /// And the thirteenth, of task 529 (`TrackerFields.waits`): what a
     /// session waits for.
     private var waitsKnown = false
+    /// And the fourteenth, of task 543 (`TrackerFields.queues`): the
+    /// project's queues.
+    private var queuesKnown = false
+    /// What the helper says of the queues of the session's project.
+    private var queues: String?
     private var initialized = false
 
     /// The question `initialize` asked, until it is answered: a `tools/list`
@@ -174,6 +179,7 @@ public actor MCPServer {
         lineCommentsKnown = heard.lineCommentsKnown
         sessionFoldersKnown = heard.sessionFoldersKnown
         waitsKnown = heard.waitsKnown
+        queuesKnown = heard.queuesKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -214,7 +220,8 @@ public actor MCPServer {
         let copied = taskFoldersKnown ? worded : SaqlumeTools.withoutTaskFolders(worded)
         let commented = lineCommentsKnown ? copied : SaqlumeTools.withoutLineComments(copied)
         let placed = sessionFoldersKnown ? commented : SaqlumeTools.withoutSessionFolders(commented)
-        return waitsKnown ? placed : SaqlumeTools.withoutWaits(placed)
+        let waited = waitsKnown ? placed : SaqlumeTools.withoutWaits(placed)
+        return queuesKnown ? waited : SaqlumeTools.withoutQueues(waited)
     }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
@@ -272,6 +279,15 @@ public actor MCPServer {
                         "The helper running now does not know the owner's comments on the changes. Ask the owner "
                             + "to restart Saqlume's helper, then call again."))
             }
+            // Nor one that keeps no queues of projects (task 543).
+            if !queuesKnown, SaqlumeTools.queueNames.contains(name) {
+                return MCPFrame.result(
+                    id: id,
+                    failure(
+                        "queues_unsupported",
+                        "The helper running now does not know the project's queues. Ask the owner to restart "
+                            + "Saqlume's helper, then call again."))
+            }
             var arguments = SaqlumeTools.releaseArguments(
                 of: name,
                 SaqlumeTools.briefArguments(
@@ -315,6 +331,11 @@ public actor MCPServer {
         } else if foreign || unheard || settling {
             result["instructions"] = .string(SaqlumeTools.foreignInstructions)
         }
+        // Past the limit of the rest: only a project that has queues is told,
+        // and the instructions outlive a compaction (task 543).
+        if let queues, !forThreads, case let .string(told)? = result["instructions"] {
+            result["instructions"] = .string(told + "\n\n" + queues)
+        }
         return result
     }
 
@@ -348,6 +369,8 @@ public actor MCPServer {
         lineCommentsKnown = heard?.lineCommentsKnown ?? false
         sessionFoldersKnown = heard?.sessionFoldersKnown ?? false
         waitsKnown = heard?.waitsKnown ?? false
+        queuesKnown = heard?.queuesKnown ?? false
+        queues = heard?.queues
     }
 
     /// Whether the helper says the caller is in an own session, whether it
@@ -358,7 +381,7 @@ public actor MCPServer {
         own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool, briefsKnown: Bool,
         judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool, releaseSetsKnown: Bool,
         typeFieldsKnown: Bool, ownersWordsKnown: Bool, taskFoldersKnown: Bool,
-        lineCommentsKnown: Bool, sessionFoldersKnown: Bool, waitsKnown: Bool
+        lineCommentsKnown: Bool, sessionFoldersKnown: Bool, waitsKnown: Bool, queuesKnown: Bool, queues: String?
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -383,7 +406,9 @@ public actor MCPServer {
             named.isSuperset(of: TrackerFields.taskFolders),
             named.isSuperset(of: TrackerFields.lineComments),
             named.isSuperset(of: TrackerFields.sessionFolders),
-            named.isSuperset(of: TrackerFields.waits)
+            named.isSuperset(of: TrackerFields.waits),
+            named.isSuperset(of: TrackerFields.queues),
+            { if case let .string(told)? = caller["queues"] { told } else { nil } }()
         )
     }
 

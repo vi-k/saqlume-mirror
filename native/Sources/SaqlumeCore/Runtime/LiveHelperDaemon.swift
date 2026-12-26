@@ -274,6 +274,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// (`/tmp/check-slots-<uid>`). Named here so that no case looks at the
     /// queue of the machine running it, where a real check may hold a file.
     let loadPlaceFiles: any LoadPlaceFiles
+    /// The folder the places of the projects' queues are under (task 543).
+    let queuePlacesRoot: String
     /// The processor times of the members of heavy runs and the desk's
     /// holders (task 150): the kernel's by default. Named here so that no
     /// case asks the kernel about its made-up processes.
@@ -461,6 +463,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
             return StopProcessGroupResult(groupID: groupID, errorCode: errno)
         },
         loadPlaceFiles: any LoadPlaceFiles = DirectoryLoadPlaceFiles(),
+        queuePlacesRoot: String = QueuePlaceFiles.defaultRoot,
         runTimes: any RunTimeReading = SystemServices.runTimes(),
         openFileIDs: any OpenFileIDReading = SystemServices.openFileIDs(),
         localConnections: any LocalConnectionReading = SystemServices.localConnections(),
@@ -537,6 +540,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.stopSleeper = stopSleeper
         self.stopProcessGroup = stopProcessGroup
         self.loadPlaceFiles = loadPlaceFiles
+        self.queuePlacesRoot = queuePlacesRoot
         self.runTimes = runTimes
         self.openFileIDs = openFileIDs
         self.localConnections = localConnections

@@ -225,6 +225,10 @@ enum OwnerAction {
   /// The status of an item was changed: `to` is the new one.
   itemStatus,
 
+  /// A tab of an epic's page was pressed (task 539): `what` is its tasks or
+  /// its conversation.
+  epicTab,
+
   /// A stage of a task was accepted, sent back, let go on or turned: `what`.
   itemStage,
 
@@ -579,6 +583,7 @@ enum ActOf {
   takeFile,
   takeOutside,
   task,
+  tasks,
   telegram,
   telegramLink,
   telegramRepeat,

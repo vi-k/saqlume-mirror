@@ -111,6 +111,9 @@ final class DaemonFixture: @unchecked Sendable {
     /// default, never the file queue of the machine running it.
     var loadPlaceFiles: (any LoadPlaceFiles)?
 
+    /// The folder of the projects' queues' places: the case's own by default.
+    var queuePlacesRoot: String?
+
     /// The processor times of heavy runs and the desk's holders: none unless
     /// a case says otherwise, so no case asks the kernel about its made-up
     /// pids, which belong to whoever holds them on the machine running it.
@@ -126,6 +129,8 @@ final class DaemonFixture: @unchecked Sendable {
 
     /// The signals of paused runs (task 152), over the made-up processes.
     let runHands: FixtureRunHands
+    /// The kernel's signals instead: for a case whose commands are real.
+    var liveRunHands = false
 
     /// The app's binary, by which the helper knows a caller as the window.
     var windowExecutable: String? = DaemonFixture.windowPath
@@ -444,10 +449,11 @@ final class DaemonFixture: @unchecked Sendable {
             },
             loadPlaceFiles: loadPlaceFiles ?? DirectoryLoadPlaceFiles(
                 directory: root.appendingPathComponent("check-slots").path),
+            queuePlacesRoot: queuePlacesRoot ?? root.appendingPathComponent("queue-places").path,
             runTimes: runTimes ?? NoRunTimes(),
             openFileIDs: openFileIDs ?? NoOpenFileIDs(),
             localConnections: localConnections ?? NoLocalConnections(),
-            runHands: runHands.hands,
+            runHands: liveRunHands ? .live : runHands.hands,
             clock: clock.now,
             timeZone: { [timeZone] in timeZone },
             monotonicClock: clock.monotonic,
@@ -793,6 +799,14 @@ final class FixtureProcessProvider: ProcessProviding, @unchecked Sendable {
         self.processorCount = processorCount
     }
 
+    private var machine: (any ProcessProviding)?
+
+    /// Every later scan finds this machine's own processes: for a case whose
+    /// commands are real.
+    func goLive() {
+        lock.withLock { machine = LibprocProcessProvider() }
+    }
+
     /// Every later scan finds [processes], whatever lists were left: for a
     /// case about a process that starts between two cycles.
     func list(_ processes: [ProcessSnapshot]) {
@@ -854,6 +868,7 @@ final class FixtureProcessProvider: ProcessProviding, @unchecked Sendable {
             held.open.wait()
         }
         if let failure = lock.withLock({ failure }) { throw failure }
+        if let machine = lock.withLock({ machine }) { return try machine.snapshot() }
         return lock.withLock {
             if !remaining.isEmpty { last = remaining.removeFirst() }
             return last.filter { !retired.contains($0.identity) }

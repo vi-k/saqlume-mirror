@@ -60,6 +60,22 @@ enum LoadEvent: Equatable, Sendable {
     /// reason changes. `silent` — its log is written by the desk of
     /// periodic tasks.
     case pause(by: LoadPauseBy, silent: Bool)
+    /// The waiting would never end (task 543): no place is given.
+    case refused(String)
+    /// The same of a heavy run, which goes at once beside the queue: a run
+    /// is never put off for the queue's sake.
+    case beside(token: String, LoadShare)
+}
+
+/// Who has the places and who waits, for the look over all the queues at once
+/// (`QueueHall`).
+struct LoadStandings: Equatable, Sendable {
+    /// Granted or held.
+    let holders: [LoadEntry]
+    let waiting: [LoadEntry]
+    /// Taken past the desk.
+    let outside: [LoadTakenPlace]
+    let free: Bool
 }
 
 /// A stop as the desk took it: TERM or KILL, the connection it told, and the
@@ -188,7 +204,8 @@ actor LoadDesk {
     /// `stateDirectory` holds `load-desk.json`, the owner's hold flag and the
     /// order given to the waiting, read here and written at every change of
     /// them. The machine (`ncpu`, `memsize`) is read from the system by
-    /// default: the share is this Mac's, not a constant.
+    /// default: the share is this Mac's, not a constant. `settled` is for a
+    /// queue that nobody can be back to: it has no grace.
     init(
         files: any LoadPlaceFiles = DirectoryLoadPlaceFiles(),
         stateDirectory: URL,
@@ -197,7 +214,8 @@ actor LoadDesk {
         memsize: UInt64 = ProcessInfo.processInfo.physicalMemory,
         clock: @escaping @Sendable () -> Date = { Date() },
         sleeper: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        makeToken: @escaping @Sendable () -> String = { LoadToken.random() }
+        makeToken: @escaping @Sendable () -> String = { LoadToken.random() },
+        settled: Bool = false
     ) {
         self.files = files
         self.stateFile = stateDirectory.appendingPathComponent(Self.stateFileName)
@@ -211,6 +229,7 @@ actor LoadDesk {
             turns: Dictionary(
                 (stored?.turns ?? []).map { ($0.keeper, LoadTurn(at: $0.at, seq: $0.seq)) },
                 uniquingKeysWith: { first, _ in first }))
+        if settled { book.cycled(now: .distantPast) }
     }
 
     deinit {
@@ -482,7 +501,9 @@ actor LoadDesk {
         for entry in book.entries.values.sorted(by: { $0.seq < $1.seq }) {
             if let keeper = entry.ask.keeper { world.keepers.insert(keeper) }
             guard let root = entry.ask.root else { continue }
-            if entry.stands { world.standing.append(.init(want: .entry(entry.token), root: root)) }
+            // One that stood as a request of its own tree came to a project's
+            // queue goes on, its place given back or not.
+            if entry.stands, !book.isBusy(entry) { world.standing.append(.init(want: .entry(entry.token), root: root)) }
             if entry.cameBack, !entry.isWaiting { world.back[entry.token] = root }
         }
         return world
@@ -573,6 +594,41 @@ actor LoadDesk {
         let (stream, continuation) = AsyncStream<LoadStopping>.makeStream(bufferingPolicy: .unbounded)
         yieldContinuation = continuation
         return stream
+    }
+
+    // MARK: - Beside other queues (task 543)
+
+    /// The processes above everyone in the projects' queues (`LoadBook.busy`).
+    func setBusy(_ processes: Set<ProcessIdentity>) {
+        let before = state()
+        guard book.setBusy(processes) else { return }
+        refresh(now: clock())
+        published(from: before)
+    }
+
+    func standings() -> LoadStandings {
+        let counted = book.counted
+        return LoadStandings(
+            holders: book.holders, waiting: book.queue,
+            outside: lastProbe.taken.filter { !counted.contains($0.place) },
+            free: !lastProbe.available || lastProbe.free.contains { !counted.contains($0) })
+    }
+
+    /// The files of `places`, each by vnode.
+    func fileIDs(ofPlaces places: [Int]) -> [Int: Set<LoadFileID>] {
+        Dictionary(uniqueKeysWithValues: places.map { ($0, files.fileIDs([$0])) })
+    }
+
+    /// The waiter of `token` is given no place, for `reason`; with none it is
+    /// a heavy run, and goes beside the queue. False when it waits no more.
+    @discardableResult
+    func turnAway(_ token: String, reason: String?) -> Bool {
+        let before = state()
+        guard let entry = book.turnAway(token) else { return false }
+        streams[entry.connection]?.yield(reason.map(LoadEvent.refused) ?? .beside(token: token, share))
+        refresh(now: clock())
+        published(from: before)
+        return true
     }
 
     /// The runs whose session is to be looked for (`LoadBook.sought`).

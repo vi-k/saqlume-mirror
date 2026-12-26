@@ -42,12 +42,22 @@ enum LoadPlaceWire {
         case let .granted(given): encoded(Granted(outcome: "granted", given))
         case let .stop(kill, by): encoded(Stop(by: by.rawValue, kill: kill))
         case let .pause(by, silent): encoded(Pause(token: nil, by: by, silent: silent))
+        case let .refused(reason): refused(reason)
+        case let .beside(token, share): encoded(Beside(token: token, share: share))
         }
     }
 
     static func outside(_ reason: OutsideReason) -> [String: JSONValue] {
         ["outcome": .string("outside"), "reason": .string(reason.rawValue)]
     }
+
+    /// No place is given, and none will be (task 543).
+    static func refused(_ reason: String) -> [String: JSONValue] {
+        ["outcome": .string("refused"), "reason": .string(reason)]
+    }
+
+    /// The caller is inside a place of the project's queue it asks for.
+    static let inPlace: [String: JSONValue] = ["outcome": .string("nested")]
 
     static func envelope(_ event: LoadEvent) -> ServerEventEnvelope? {
         try? ServerEventEnvelope(type: type, payload: payload(event))
@@ -106,6 +116,14 @@ enum LoadPlaceWire {
 
     private struct Nested: Encodable {
         let outcome = "nested"
+        let share: LoadShare
+    }
+
+    /// Told only to a wrapper that said what it stands inside (`within`).
+    private struct Beside: Encodable {
+        let outcome = "beside"
+        /// What its command is to show as the place it runs in.
+        let token: String
         let share: LoadShare
     }
 

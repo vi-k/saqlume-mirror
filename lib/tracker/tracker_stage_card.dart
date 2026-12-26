@@ -52,10 +52,12 @@ Widget trackerStagePlate(
   );
 }
 
-/// The words [child] after a strip's cells, which name the stage now: under
-/// a [TrackerStageHover] the card over them is that stage's, whichever cell
-/// the pointer came over; [cut], they have a tooltip of their own with all
-/// they say, and no card opens beside it (the review of task 500).
+/// The words [child] that name the stage now with no plate of another beside
+/// them — after a strip's cells, alone on an epic's band or in a line: under
+/// a [TrackerStageHover] the card over them is that stage's, whichever the
+/// pointer came over before, and goes on to the next stage as they do;
+/// [cut], they have a tooltip of their own with all they say, and no card
+/// opens beside it (the review of task 500).
 Widget trackerStageWords(
   BuildContext context,
   Widget child, {
@@ -75,7 +77,7 @@ Widget trackerStageWords(
 /// the stage under the pointer over its plate, the first after the wait of
 /// the panel's cards, a neighbour's at once as the pointer goes on to it,
 /// so that the dense cells do not blink. Beside its plates
-/// ([trackerStagePlate]) and the words after its cells
+/// ([trackerStagePlate]) and the words that name the stage now
 /// ([trackerStageWords]) the strip has no card: it is as wide as the plate
 /// it stands on (task 542).
 ///

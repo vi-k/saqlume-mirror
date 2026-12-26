@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/action_log.dart';
@@ -18,6 +19,7 @@ import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart' show TrackerEpicGroup;
+import 'package:saqlume/tracker/tracker_stage_card.dart';
 import 'package:saqlume/tracker/tracker_stage_pills.dart';
 import 'package:saqlume/tracker/tracker_working_view.dart';
 import 'package:saqlume/window/window_layout.dart';
@@ -206,19 +208,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// The numbers of the plates and sections drawn, from the top; in the
-  /// line's view from the left within a line.
+  /// The numbers of the plates and sections drawn, from the top.
   List<int> drawn(WidgetTester tester) {
     final found = <(Rect, int)>[];
     for (final element in find.byType(HeldTaskPlate).evaluate()) {
       final plate = element.widget as HeldTaskPlate;
-      found.add((
-        tester.getRect(find.byWidget(plate)),
-        plate.keyed.task.number,
-      ));
-    }
-    for (final element in find.byType(HeldLinePlate).evaluate()) {
-      final plate = element.widget as HeldLinePlate;
       found.add((
         tester.getRect(find.byWidget(plate)),
         plate.keyed.task.number,
@@ -348,6 +342,7 @@ void main() {
       ),
       item(10, isEpic: true),
       item(11, epic: 10),
+      item(12, isEpic: true),
     ];
     final archive = [row(30), row(40, kind: 'epic')];
     Finder key(String key) => find.byKey(ValueKey(key));
@@ -356,7 +351,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    for (final view in [HeldView.full, HeldView.compact]) {
+    for (final view in HeldView.values) {
       page = page.copyWith(view: view);
       await show(
         tester,
@@ -381,24 +376,26 @@ void main() {
         await press(band.centerRight - const Offset(2, 0));
       }
       expect(opened, [3, 3, 10, 10, 40, 40], reason: view.name);
-      // A section of no tasks opens by all of it, an epic at work by its
-      // heading: between its tasks nothing is pressed.
+      // The stages under an epic's heading are of it (task 541).
+      if (view == HeldView.full) {
+        opened.clear();
+        final stages = tester.getRect(key('held-10-stages'));
+        await press(stages.center);
+        await press(stages.centerRight - const Offset(2, 0));
+        expect(opened, [10, 10]);
+      }
+      // A section of no tasks opens by all of it, an epic at work with none
+      // too (the review of task 541); one with tasks by its heading: between
+      // them nothing is pressed.
       opened.clear();
-      for (final n in [3, 40, 10]) {
+      for (final n in [3, 12, 40, 10]) {
         await press(
           tester.getRect(key('held-$n-section')).bottomCenter -
               const Offset(0, 2),
         );
       }
-      expect(opened, [3, 40], reason: view.name);
+      expect(opened, [3, 12, 40], reason: view.name);
     }
-
-    page = page.copyWith(view: HeldView.line);
-    await show(tester, items: items, archive: archive);
-    opened.clear();
-    await press(tester.getCenter(key('tracker-working-decide-7')));
-    await press(tester.getCenter(key('held-7-line')));
-    expect(opened, [7, 7]);
   });
 
   // Its finding 6: a release had none.
@@ -433,19 +430,60 @@ void main() {
     expect(find.text('Leading it'), findsOneWidget);
     expect(find.text('Writing the test'), findsOneWidget);
 
-    for (final view in [HeldView.compact, HeldView.line]) {
-      page = page.copyWith(view: view);
-      await show(tester, items: items, steps: steps);
-      expect(find.text('Leading it'), findsNothing, reason: view.name);
-      expect(find.text('Writing the test'), findsNothing, reason: view.name);
-      // The epic's stage now takes the place of all its stages.
-      expect(
-        find.byKey(const ValueKey('held-10-now')),
-        findsOneWidget,
-        reason: view.name,
-      );
-      expect(find.byKey(const ValueKey('held-10-stages')), findsNothing);
+    page = page.copyWith(view: HeldView.compact);
+    await show(tester, items: items, steps: steps);
+    expect(find.text('Leading it'), findsNothing);
+    expect(find.text('Writing the test'), findsNothing);
+    // The epic's stage now takes the place of all its stages.
+    expect(find.byKey(const ValueKey('held-10-now')), findsOneWidget);
+    expect(find.byKey(const ValueKey('held-10-stages')), findsNothing);
+  });
+
+  // Each view draws the stage now its own way, and the card is of what is
+  // drawn (task 542).
+  testWidgets('the card of a stage opens over the stage now in each view, '
+      'and not over the number', (tester) async {
+    final items = [item(10, isEpic: true), item(11, epic: 10)];
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    Future<void> over(Offset place) async {
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(TrackerStageCard), findsNothing);
+      await mouse.moveTo(place);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
     }
+
+    String shown() =>
+        tester.widget<TrackerStageCard>(find.byType(TrackerStageCard)).stage;
+
+    for (final view in HeldView.values) {
+      page = page.copyWith(view: view);
+      await show(tester, items: items);
+      final task = switch (view) {
+        HeldView.full => 'held-11-stage-build',
+        HeldView.compact => 'held-11-cell-build',
+      };
+      final epic = view == HeldView.full ? 'held-10-stage-work' : 'held-10-now';
+
+      await over(tester.getCenter(find.byKey(ValueKey(task))));
+      expect(shown(), 'build', reason: view.name);
+      await over(tester.getCenter(find.byKey(ValueKey(epic))));
+      expect(shown(), 'work', reason: view.name);
+      await over(
+        tester.getTopLeft(find.textContaining('Item 11').first) +
+            const Offset(4, 4),
+      );
+      expect(
+        find.byType(TrackerStageCard),
+        findsNothing,
+        reason: '${view.name}, over the number',
+      );
+    }
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(milliseconds: 300));
   });
 
   testWidgets('a task whose wait ended says it may go on, in each view', (
@@ -515,6 +553,7 @@ void main() {
 
   testWidgets('a task done stands with the stages it went by, an epic closed '
       'as a section, each with when it closed', (tester) async {
+    page = page.copyWith(view: HeldView.full);
     await show(
       tester,
       archive: [

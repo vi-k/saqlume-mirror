@@ -138,6 +138,11 @@ extension LiveHelperDaemon {
            dependencies.clock().timeIntervalSince(Self.started(caller)) < Self.launchSettles {
             payload["settling"] = .bool(true)
         }
+        // A thread's project is not known to the server it shares.
+        if standing != .outside, !forThreads, let hall = loadDeskWiring.hall, await !hall.all.isEmpty,
+           let project = try? await queueProject(context) {
+            payload["queues"] = QueueWords.paragraph(hall.store.queues(of: project)).map(JSONValue.string)
+        }
         return HelperRouteResponse(type: "caller", payload: payload)
     }
 
@@ -147,7 +152,7 @@ extension LiveHelperDaemon {
         (TrackerFields.known + TrackerFields.briefs + TrackerFields.judges + TrackerFields.reviews
             + TrackerFields.releases + TrackerFields.routines + TrackerFields.releaseSets + TrackerFields.typeFields
             + TrackerFields.ownersWords + TrackerFields.taskFolders + TrackerFields.lineComments
-            + TrackerFields.sessionFolders + TrackerFields.waits)
+            + TrackerFields.sessionFolders + TrackerFields.waits + TrackerFields.queues)
             .map(JSONValue.string))
 
     /// When the process began, from the microseconds its identity holds.

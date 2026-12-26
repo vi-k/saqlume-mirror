@@ -258,6 +258,7 @@ final class DeviceCommandParserTests: XCTestCase {
             (#""$SAQLUME_RUN_BIN" --label "build & test; a|b" -- fvm flutter run"#, touch("flutter run")),
             (#"saqlume-run --class idle --label 'it (a) & "b' -- adb logcat -c"#, touch("adb logcat -c")),
             (#"saqlume-run --label a\ \&\ b -- adb logcat -c"#, touch("adb logcat -c")),
+            ("saqlume-run --queue stand adb logcat -c", touch("adb logcat -c")),
             // What a label runs is still read.
             (#"saqlume-run --label "`adb logcat -c`" -- make"#, touch("adb logcat -c")),
             (#"saqlume-run --label x$(adb logcat -c) -- make"#, touch("adb logcat -c")),

@@ -56,6 +56,7 @@
     "MenuItemButton.onPressed: action.onPressed"
   ],
   "lib/console/held_header.dart": [
+    "HeldSection.onPressed: alone ? section.open : null",
     "Semantics.onTap: press",
     "GestureDetector.onTap: press"
   ],
@@ -338,7 +339,7 @@
     "TextButton.onPressed: () => Navigator.of(dialog).pop()"
   ],
   "lib/tracker/tracker_working_view.dart": [
-    "HeldSection.onPressed: item.isRelease ? keyed.task.open : null",
+    "HeldSection.onPressed: tasks.isEmpty ? keyed.task.open : null",
     "HeldSection.onPressed: keyed.task.open"
   ],
   "lib/window/centre.dart": [

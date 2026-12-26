@@ -28,8 +28,7 @@ import 'session_words.dart';
 /// empty, so that it stays where it is as the views turn. No item at work,
 /// no button.
 ///
-/// Each item's stages are read where they stand in every view, the line's
-/// too, under a key of its own the views share ([_HeldHeaderState]): a
+/// Each item's stages are read where they stand in either view, under a key of its own the views share ([_HeldHeaderState]): a
 /// turn of the view moves the reading and does not read the task again
 /// (finding 2 of the review of task 237).
 class HeldHeader extends StatefulWidget {
@@ -38,7 +37,7 @@ class HeldHeader extends StatefulWidget {
     required this.tasks,
     this.closedOver = const [],
     this.closedUnder = const {},
-    this.view = HeldView.full,
+    this.view = HeldView.compact,
     this.onView,
   });
 
@@ -150,12 +149,8 @@ class _HeldHeaderState extends State<HeldHeader> {
         if (keyed.task.kind == HeldKind.task && !inSection(keyed.task)) keyed,
     ];
     final atWork = tasks.isNotEmpty;
-    // In a line, the tasks closed and those at work share their line when
-    // no section stands between them.
-    final oneLine =
-        view == HeldView.line && sections.isEmpty && outside.isNotEmpty;
     final rows = <Widget>[
-      if (closedOver.isNotEmpty && !oneLine)
+      if (closedOver.isNotEmpty)
         heldClosedRow(closedOver, key: const ValueKey('session-words-closed')),
       for (final (index, section) in sections.indexed)
         _EpicSection(
@@ -180,19 +175,7 @@ class _HeldHeaderState extends State<HeldHeader> {
                 )
               : null,
         ),
-      if (view == HeldView.line && outside.isNotEmpty)
-        Wrap(
-          key: const ValueKey('held-outside'),
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            if (oneLine)
-              for (final task in closedOver) HeldClosedChip(task),
-            for (final keyed in outside) HeldLinePlate(keyed),
-          ],
-        ),
-      if (view != HeldView.line)
-        for (final keyed in outside) HeldTaskPlate(keyed, view: view),
+      for (final keyed in outside) HeldTaskPlate(keyed, view: view),
     ];
     final column = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -228,8 +211,8 @@ class _HeldHeaderState extends State<HeldHeader> {
 
 /// An epic or a release the session holds, as a project of the Agents block
 /// stands: its ground in its block's colour, its band over it from edge to
-/// edge, rounded as a section is. On the band its number and title, which
-/// a press opens it by; in the compact view and the line its stage now
+/// edge, rounded as a section is. On the band, a press on
+/// which opens it, its number and title; in the compact view its stage now
 /// after them; its pill when it says more than that it is at work — an
 /// epic waiting for the owner, one open with no lead, one closed — an
 /// epic's progress, as its heading on the panel has it, and the button of
@@ -265,41 +248,33 @@ class _EpicSection extends StatelessWidget {
     final n = section.number;
     final body = <Widget>[
       if (view == HeldView.full && stages != null)
-        SelectionContainer.disabled(
-          child: heldReadStages(
-            stages,
-            stagesKey,
-            (reasons) => TrackerStagePills(
-              key: ValueKey('held-$n-stages'),
-              cycle: stages.cycle,
-              item: stages.item,
-              paint: paint,
-              plate: ground,
-              keyPrefix: 'held-$n-stage',
-              reasons: reasons,
-              calling: section.calling,
+        // The heading's second line: a press opens the section by it too.
+        heldOpening(
+          section.open,
+          SelectionContainer.disabled(
+            child: heldReadStages(
+              stages,
+              stagesKey,
+              (reasons) => TrackerStagePills(
+                key: ValueKey('held-$n-stages'),
+                cycle: stages.cycle,
+                item: stages.item,
+                paint: paint,
+                plate: ground,
+                keyPrefix: 'held-$n-stage',
+                reasons: reasons,
+                calling: section.calling,
+              ),
             ),
           ),
         ),
-      if (view == HeldView.line && (closed.isNotEmpty || tasks.isNotEmpty))
-        Wrap(
-          key: ValueKey('held-$n-row'),
-          spacing: HeldHeader.gap,
-          runSpacing: HeldHeader.gap,
-          children: [
-            for (final task in closed) HeldClosedChip(task, tint: colour),
-            for (final keyed in tasks) HeldLinePlate(keyed, on: paint),
-          ],
-        ),
-      if (view != HeldView.line) ...[
-        if (closed.isNotEmpty)
-          heldClosedRow(closed, key: ValueKey('held-$n-closed'), tint: colour),
-        for (final keyed in tasks)
-          HeldTaskPlate(keyed, view: view, epic: paint),
-      ],
+      if (closed.isNotEmpty)
+        heldClosedRow(closed, key: ValueKey('held-$n-closed'), tint: colour),
+      for (final keyed in tasks) HeldTaskPlate(keyed, view: view, epic: paint),
     ];
     final progress = section.progress;
     final pressed = button;
+    final alone = tasks.isEmpty && closed.isEmpty;
     // As high in every view, the stage now on it or not: the button on it
     // stays where it is. Its words in the middle of it.
     return HeldSection(
@@ -307,6 +282,12 @@ class _EpicSection extends StatelessWidget {
       bandKey: ValueKey('held-$n-band'),
       paint: paint,
       body: body,
+      // By all of its heading, the button of the views on it keeping its own
+      // press; one with nothing under the heading by all of it. Between its
+      // tasks nothing is pressed: a miss past a task does not open its epic
+      // (task 541).
+      onBand: alone ? null : section.open,
+      onPressed: alone ? section.open : null,
       band: Row(
         children: [
           Expanded(
@@ -314,18 +295,15 @@ class _EpicSection extends StatelessWidget {
               builder: (context, constraints) => Row(
                 children: [
                   Flexible(
-                    child: heldOpening(
-                      section.open,
-                      heldNumbered(
-                        section,
-                        style: title,
-                        words: words,
-                        text: words,
-                        wraps: false,
-                        sign: section.kind == HeldKind.epic
-                            ? AgentSign.peak
-                            : null,
-                      ),
+                    child: heldNumbered(
+                      section,
+                      style: title,
+                      words: words,
+                      text: words,
+                      wraps: false,
+                      sign: section.kind == HeldKind.epic
+                          ? AgentSign.peak
+                          : null,
                     ),
                   ),
                   if (view != HeldView.full && stages != null) ...[
@@ -378,7 +356,7 @@ class _EpicSection extends StatelessWidget {
 
 /// The button of the views of the Conversation's header (task 237): its
 /// sign draws the view it goes to — from the full one a list, from the
-/// compact one a grid, from the line the lines — and the pointer over it
+/// compact one the lines — and the pointer over it
 /// names it; a press goes there ([HeldView.next]). In [colour]: its epic's
 /// words on its band, the quiet text with none. The hand over it, and the
 /// ground the window's small buttons wear under the pointer
@@ -399,8 +377,7 @@ class HeldViewButton extends StatelessWidget {
   /// The sign of the view [view] goes to.
   static IconData signOf(HeldView view) => switch (view) {
     HeldView.full => Icons.format_list_bulleted,
-    HeldView.compact => Icons.apps,
-    HeldView.line => Icons.menu,
+    HeldView.compact => Icons.menu,
   };
 
   /// What the pointer over the button says in [view]: the view it goes to.
@@ -408,7 +385,6 @@ class HeldViewButton extends StatelessWidget {
       switch (view.next) {
         HeldView.full => words.heldViewFull,
         HeldView.compact => words.heldViewCompact,
-        HeldView.line => words.heldViewLine,
       };
 
   @override

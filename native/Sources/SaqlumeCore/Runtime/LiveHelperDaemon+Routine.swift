@@ -747,7 +747,8 @@ extension LiveHelperDaemon {
             standing: { await desk.standing },
             lowered: { await desk.lowered },
             adopted: { await desk.adopted },
-            settled: { await desk.settled($0) }))
+            settled: { await desk.settled($0) },
+            busy: { await desk.setBusy($0) }))
         Task {
             await desk.setRunsChanged { [weak self] in
                 Task { [weak self] in
@@ -762,6 +763,7 @@ extension LiveHelperDaemon {
                 }
             }
             await desk.setTreesStopped { await wiring.desk?.treesStopped($0) }
+            if let hall = wiring.hall { await desk.setBusy(await hall.busy) }
             await desk.setRunBinary(self.foundation?.hookManager.runURL.path)
         }
     }

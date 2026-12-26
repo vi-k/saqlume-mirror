@@ -1005,6 +1005,7 @@ void main() {
               links: links ?? _links,
               onOpenTask: onOpenTask,
               pasteFolder: '/tmp/tracker-offers-paste',
+              epicTalk: true,
             ),
           ),
         ),

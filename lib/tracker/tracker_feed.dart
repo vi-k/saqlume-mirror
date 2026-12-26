@@ -126,6 +126,8 @@ class TrackerFeed extends StatefulWidget {
     this.onSpot,
     this.opened = const {},
     this.onOpened,
+    this.unfolded = const {},
+    this.onUnfolded,
     this.numbers,
     this.directory,
     this.onOpenFile,
@@ -247,6 +249,12 @@ class TrackerFeed extends StatefulWidget {
   final Set<TrackerFoldKey> opened;
   final ValueChanged<TrackerFoldKey>? onOpened;
 
+  /// The entries whose answers are listed under them, by when and by whom
+  /// they were written: one deleted above leaves the others theirs. The
+  /// line of one's answers pressed goes to [onUnfolded].
+  final Set<TrackerFoldKey> unfolded;
+  final ValueChanged<TrackerFoldKey>? onUnfolded;
+
   /// Which `#N` in the feed's words is a link to a task, read by the
   /// page's Markdown: another value draws the same page anew, where it
   /// was ([MdGridView.numbers]).
@@ -314,15 +322,13 @@ class TrackerFeedState extends State<TrackerFeed> {
 
   final _atEnd = ValueNotifier(true);
 
-  /// The entries whose replies are listed under them, by when and by whom
-  /// they were written: one deleted above leaves the others theirs.
-  final _unfolded = <(String, String)>{};
-
-  /// The indices of the entries [_unfolded] names in the task shown.
+  /// The indices of the entries [TrackerFeed.unfolded] names in the task
+  /// shown.
   Set<int> get _unfoldedIndices => {
-    if (_unfolded.contains(_keyOf(trackerRequestEntry))) trackerRequestEntry,
+    if (widget.unfolded.contains(_keyOf(trackerRequestEntry)))
+      trackerRequestEntry,
     for (final (index, entry) in widget.task.entries.indexed)
-      if (_unfolded.contains((entry.at, entry.author))) index,
+      if (widget.unfolded.contains((entry.at, entry.author))) index,
   };
 
   /// Entry [index] by when and by whom it was written, the request by its
@@ -705,11 +711,8 @@ class TrackerFeedState extends State<TrackerFeed> {
         _grid.currentState?.holdNextText();
         widget.onOpened?.call(key);
       case _FoldReplies(:final index):
-        final key = _keyOf(index);
         _grid.currentState?.holdNextText();
-        setState(() {
-          if (!_unfolded.remove(key)) _unfolded.add(key);
-        });
+        widget.onUnfolded?.call(_keyOf(index));
       case _GoTo(:final index):
         goTo(index);
       case _OpenComment(:final id):

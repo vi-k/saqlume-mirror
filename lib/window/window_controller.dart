@@ -204,10 +204,10 @@ final class WindowController extends ChangeNotifier {
   void setTrackerFolded(String block, int epic, {required bool folded}) =>
       _change(_layout.withTrackerFolded(block, epic, folded: folded));
 
-  /// The tasks of epic [epic] of the tracker of [project] drawn in [view]
-  /// at the top of its page, turned by its button (task 261).
-  void setTrackerEpicView(String project, int epic, HeldView view) =>
-      _change(_layout.withTrackerEpicView(project, epic, view));
+  /// The page of epic [epic] of the tracker of [project] left on its tab
+  /// «Conversation», or on «Tasks»: a press on the tab (task 539).
+  void setTrackerEpicTalk(String project, int epic, {required bool talk}) =>
+      _change(_layout.withTrackerEpicTalk(project, epic, talk: talk));
 
   /// The page of the project in [folder], absolute, as [change] leaves it:
   /// its tab, or how its tasks in progress stand (task 532).

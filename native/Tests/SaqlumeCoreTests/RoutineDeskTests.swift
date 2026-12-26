@@ -1554,6 +1554,31 @@ extension RoutineDeskTests {
         XCTAssertFalse(nobody)
     }
 
+    /// A command with somebody of its tree in a project's queue (task 543) is
+    /// neither paused nor interrupted till they leave it, and then it is.
+    func testARunBusyInAQueueStandsOnlyOnceItIsNotBusy() async throws {
+        let (desk, key) = try await awayRun()
+        await desk.gate(world(here: false), facts: closed)
+        await desk.setBusy([Self.root])
+        let pressed = await desk.pause(key, true)
+        XCTAssertFalse(pressed)
+        await desk.gate(world(here: false, hot: true), facts: closed)
+        var words = await desk.words
+        var standing = await desk.standing
+        XCTAssertEqual(words[key]?.reasons, [])
+        XCTAssertEqual(standing, [])
+
+        await desk.setBusy([])
+        words = await desk.words
+        standing = await desk.standing
+        XCTAssertEqual(words[key]?.reasons, [.hot])
+        XCTAssertEqual(standing.map(\.root), [Self.root])
+
+        await desk.setBusy([Self.root])
+        standing = await desk.standing
+        XCTAssertEqual(standing, [], "one that stood as its request came goes on")
+    }
+
     /// A run of any task is the owner's to pause; nothing else stops one
     /// that does not wait for them to be away.
     func testARunOfAnyTaskIsPausedOnlyByHand() async throws {

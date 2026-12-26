@@ -1493,7 +1493,7 @@ final class MCPServerTests: XCTestCase {
             .string("add_release"), .string("release_moves"), .string("composition"),
             .string("routine_key"), .string("release_sets"), .string("type_fields"), .string("owner_words"),
             .string("task_folder"), .string("line_comments"), .string("session_folder"),
-            .string("session_waiting"),
+            .string("session_waiting"), .string("project_queues"),
         ]))
     }
 
@@ -1648,6 +1648,57 @@ final class MCPServerTests: XCTestCase {
             } else {
                 XCTAssertTrue(text(of: result).contains("tracker_fields_unsupported"), text(of: result))
                 XCTAssertEqual(helper.asked.count, asked)
+            }
+        }
+    }
+
+    /// The fourteenth group (task 543): the tools of the project's queues are
+    /// listed, to a foreign session too, and passed on only when the helper
+    /// keeps queues.
+    func testQueuesAreShownOnlyByAHelperThatKeepsThem() async throws {
+        for standing in ["own", "foreign"] {
+            for known in [false, true] {
+                let helper = FakeHelperLine()
+                guard case var .object(caller) = typeFieldsCaller(ownCaller, typeFields: true),
+                    case let .array(named)? = caller["tracker_fields"]
+                else { return XCTFail("no fields") }
+                caller["standing"] = .string(standing)
+                caller["tracker_fields"] = .array(named + (known ? TrackerFields.queues : []).map(JSONValue.string))
+                helper.answer("describe_caller", .object(caller))
+                helper.answer("set_queue", .object(["queue": .string("landing")]))
+                let server = MCPServer(helper: helper, clock: StillClock())
+                _ = await server.handle(initialize())
+                let listed = try await resultOf(server.handle(request(2, "tools/list")))
+                let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
+                let queues = tools.filter { ($0["name"] as? String)?.hasSuffix("_queue") == true
+                    || $0["name"] as? String == "describe_queues" }
+                XCTAssertEqual(
+                    queues.map { $0["name"] as? String }, known ? ["describe_queues", "set_queue"] : [], standing)
+                XCTAssertEqual(
+                    queues.map { ($0["inputSchema"] as? [String: Any])?["required"] as? [String] ?? [] },
+                    known ? [[], ["name"]] : [])
+                let result = try await resultOf(server.handle(call(3, "set_queue", ["name": .string("landing")])))
+                XCTAssertEqual(text(of: result).contains("queues_unsupported"), !known, text(of: result))
+                XCTAssertEqual(helper.asked.last?.route == "set_queue", known)
+            }
+        }
+    }
+
+    /// The queues of the project stand after all the session is told, and a
+    /// project with none adds no word (task 543).
+    func testTheInstructionsEndWithTheProjectsQueues() async throws {
+        for (standing, base) in [
+            ("own", SaqlumeTools.instructions), ("foreign", SaqlumeTools.foreignInstructions),
+        ] {
+            for queues in [nil, "Saqlume: this project's queues"] {
+                let helper = FakeHelperLine()
+                guard case var .object(caller) = ownCaller else { return XCTFail("no caller") }
+                caller["standing"] = .string(standing)
+                caller["queues"] = queues.map(JSONValue.string)
+                helper.answer("describe_caller", .object(caller))
+                let server = MCPServer(helper: helper, clock: StillClock())
+                let result = try await resultOf(server.handle(initialize()))
+                XCTAssertEqual(result["instructions"] as? String, base + (queues.map { "\n\n" + $0 } ?? ""))
             }
         }
     }

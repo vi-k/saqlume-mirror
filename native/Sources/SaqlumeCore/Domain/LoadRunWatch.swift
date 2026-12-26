@@ -121,6 +121,14 @@ enum LoadRunWatch {
     static let codexServices: Set<String> = ["codex-code-mode-host", "saqlume-mcp"]
     /// The wrapper's own name.
     static let wrapperName = "saqlume-run"
+
+    /// Whether the wrapper's `own` words, those before its command, send it to
+    /// a queue of a project (`--queue`, task 543): the heavy run it wraps
+    /// stands in no queue of runs for that.
+    static func namesAQueue(_ own: some Sequence<String>) -> Bool {
+        own.prefix { $0 != "--" }.contains { $0 == "--queue" || $0.hasPrefix("--queue=") }
+    }
+
     /// How many words of a command and how long each, as the desk cuts one.
     static let commandWords = 20
     static let wordLength = 200
@@ -174,15 +182,19 @@ enum LoadRunWatch {
         var found: [LoadRunCandidate] = []
         var seen = Set<ProcessIdentity>()
 
+        func isRunsWrapper(_ process: ProcessSnapshot) -> Bool {
+            process.basename == wrapperName && !namesAQueue(commandLine(process).dropFirst())
+        }
+
         func add(_ root: ProcessSnapshot, naming: LoadRunNaming?) {
             guard !excluded.contains(root.identity), seen.insert(root.identity).inserted else { return }
             let members = tree(of: root.identity, in: kernel, byIdentity: byIdentity, excluded: excluded)
             found.append(LoadRunCandidate(
                 root: root, members: members.map(\.identity), naming: naming,
-                why: why(of: members, in: kernel, byIdentity: byIdentity, excluded: excluded, read: read),
+                why: why(of: members, in: kernel, byIdentity: byIdentity, excluded: excluded, read: read, isWrapper: isRunsWrapper),
                 command: command(of: commandLine(root)),
                 queuesItself: members.contains { member in
-                    member.basename == wrapperName
+                    isRunsWrapper(member)
                         || kernel.children(of: member.identity).contains(where: deskRoots.contains)
                 }))
         }
@@ -275,9 +287,9 @@ enum LoadRunWatch {
     private static func why(
         of members: [ProcessSnapshot], in kernel: ProcessTreeBuilder,
         byIdentity: [ProcessIdentity: ProcessSnapshot], excluded: Set<ProcessIdentity>,
-        read: (ProcessSnapshot) -> RunEnvironment
+        read: (ProcessSnapshot) -> RunEnvironment, isWrapper: (ProcessSnapshot) -> Bool
     ) -> LoadRunWhy {
-        guard let wrapper = members.first(where: { $0.basename == wrapperName }) else { return .noWrapper }
+        guard let wrapper = members.first(where: isWrapper) else { return .noWrapper }
         let under = tree(of: wrapper.identity, in: kernel, byIdentity: byIdentity, excluded: excluded).dropFirst()
         for process in under {
             let environment = read(process)

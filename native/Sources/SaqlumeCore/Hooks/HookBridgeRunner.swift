@@ -344,12 +344,14 @@ public struct HookBridgeRunner {
         input: Data,
         transport: any HookBridgeTransport,
         languageIn boxes: URL,
+        queuesIn data: URL? = nil,
         output: (Data) -> Void = { _ in }
     ) -> Int32 {
         run(
             arguments: arguments, input: input, transport: transport,
             language: AgentNotices.read(boxes: boxes),
-            comments: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.commentFolder), output: output
+            comments: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.commentFolder),
+            queues: data.map(QueueStore.init(data:)), output: output
         )
     }
 
@@ -360,6 +362,7 @@ public struct HookBridgeRunner {
         transport: any HookBridgeTransport,
         language: AppLanguage.Resolved,
         comments: LeaseNoticeBox? = nil,
+        queues: QueueStore? = nil,
         output: (Data) -> Void
     ) -> Int32 {
         guard let invocation = Self.invocation(arguments: arguments),
@@ -393,6 +396,7 @@ public struct HookBridgeRunner {
             if event.event == "UserPromptSubmit", event.prompt != nil {
                 output(Self.beside(
                     AgentNotices.summaryReminder(in: language),
+                    queues.flatMap { Self.queues(of: input, in: $0, language) },
                     comments?.takeAtHand(vendor: event.vendor, sessionID: event.sessionID, reader: noticeReader)))
             }
         } catch {
@@ -417,15 +421,25 @@ public struct HookBridgeRunner {
     /// The shape is the one Claude Code and Codex 0.167 both read for
     /// `UserPromptSubmit` (`user-prompt-submit.command.output`), and a newline.
     static func summaryReminder(in language: AppLanguage.Resolved = .en) -> Data {
-        beside(AgentNotices.summaryReminder(in: language), nil)
+        beside(AgentNotices.summaryReminder(in: language), nil, nil)
     }
 
-    /// [reminder] and, when there are any the window did not type, the
-    /// owner's [comments] on the session's changes (task 453).
-    private static func beside(_ reminder: String, _ comments: String?) -> Data {
+    /// What the agent is told of the queues of the project it stands in (task
+    /// 543), by the folder the hook's [input] names. The only way it reaches
+    /// a Codex thread, and a session begun before the queue was made.
+    private static func queues(of input: Data, in store: QueueStore, _ language: AppLanguage.Resolved) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
+              let cwd = object["cwd"] as? String, cwd.hasPrefix("/")
+        else { return nil }
+        return QueueWords.paragraph(store.queues(of: QueueProject.root(of: cwd)), in: language)
+    }
+
+    /// [reminder], the project's [queues], and, when there are any the window
+    /// did not type, the owner's [comments] on the session's changes (task 453).
+    private static func beside(_ reminder: String, _ queues: String?, _ comments: String?) -> Data {
         Data((
             #"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"#
-                + DeviceGuard.jsonString([reminder, comments].compactMap { $0 }.joined(separator: "\n\n"))
+                + DeviceGuard.jsonString([reminder, queues, comments].compactMap { $0 }.joined(separator: "\n\n"))
                 + "}}\n"
         ).utf8)
     }

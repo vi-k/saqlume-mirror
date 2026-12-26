@@ -43,6 +43,10 @@ extension LiveHelperDaemon {
         let wiring = loadDeskWiring
         let openFiles = dependencies.openFileIDs
         loadDeskShown = await desk.state()
+        let hall = QueueHall(
+            store: QueueStore(data: foundation.paths.baseDirectory), placesRoot: dependencies.queuePlacesRoot,
+            runs: desk, clock: dependencies.clock, holding: Self.holding(scans: processScans, openFiles: openFiles))
+        await hall.watch { await wiring.routine?.busy($0) }
         loadDeskWiring.set(
             desk: desk,
             freezer: dependencies.runHands.freezer(holdsPlace: { process in
@@ -50,7 +54,8 @@ extension LiveHelperDaemon {
                 return !places.isEmpty && !openFiles.fileIDs(of: process).isDisjoint(with: places)
             }),
             priority: dependencies.runHands.priority,
-            ledger: HeavyRunLedger(boxes: foundation.paths.runURL))
+            ledger: HeavyRunLedger(boxes: foundation.paths.runURL),
+            hall: hall)
         loadDeskWatch = Task { [weak self] in
             for await _ in changes {
                 let state = await desk.state()
@@ -69,6 +74,24 @@ extension LiveHelperDaemon {
                 guard let self else { return }
                 await self.settleFreeze()
             }
+        }
+    }
+
+    /// Which of the files each process has open, itself or a child of it: how
+    /// a run of the file queue holds its place, in a perl its script started.
+    private nonisolated static func holding(
+        scans: FreshScans<[ProcessSnapshot]>, openFiles: any OpenFileIDReading
+    ) -> QueueHall.HoldersReading {
+        { asked, files in
+            guard let processes = try? await scans.fresh() else { return [:] }
+            let pids = Dictionary(asked.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
+            var found: [ProcessIdentity: Set<LoadFileID>] = [:]
+            for process in processes {
+                let of = asked.contains(process.identity) ? process.identity : pids[process.parentPID]
+                guard let of, process.identity.startTime >= of.startTime else { continue }
+                found[of, default: []].formUnion(openFiles.fileIDs(of: process.identity).intersection(files))
+            }
+            return found
         }
     }
 
@@ -119,7 +142,8 @@ extension LiveHelperDaemon {
     /// Everything the connection held at the desk goes: its requests, its
     /// places, its stream. Only a connection that asked the desk calls it.
     nonisolated func connectionClosed(_ connection: UInt64) async {
-        guard loadDeskWiring.closed(connection), let desk = loadDeskWiring.desk else { return }
+        let desk = loadDeskWiring.desk(of: connection)
+        guard loadDeskWiring.closed(connection), let desk else { return }
         await desk.leave(LoadConnection(connection))
     }
 
@@ -137,6 +161,8 @@ extension LiveHelperDaemon {
         switch request {
         case let .takeLoadPlace(place):
             return try await takeLoadPlace(place, context: context)
+        case let .takeQueuePlace(place):
+            return try await takeQueuePlace(place, context: context)
         case let .loadPlaceLocked(token):
             let (desk, connection) = try loadDeskAndConnection(context)
             let counted = await desk.locked(token, connection: connection)
@@ -185,7 +211,9 @@ extension LiveHelperDaemon {
     private nonisolated func loadDeskAndConnection(
         _ context: RequestContext
     ) throws -> (LoadDesk, LoadConnection) {
-        guard let desk = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
+        guard let desk = context.connection.flatMap(loadDeskWiring.desk(of:)) ?? loadDeskWiring.desk else {
+            throw LiveHelperDaemonError.stageUnavailable
+        }
         guard let connection = context.connection else { throw LoadDeskRefusal.noConnection }
         return (desk, LoadConnection(connection))
     }
@@ -213,9 +241,71 @@ extension LiveHelperDaemon {
             if !loadDeskWiring.keep(connection.raw, events: events) {
                 await desk.leave(connection)
             }
+            await loadDeskWiring.hall?.unwind()
             answer = LoadPlaceWire.payload(first)
         }
         return HelperRouteResponse(type: LoadPlaceWire.type, payload: answer)
+    }
+
+    /// A place in a project's queue (task 543), for any process of this
+    /// user's: a session of the window's or another's, a terminal, watched or
+    /// not. Where it stands and what follows is the desk's of that queue.
+    private nonisolated func takeQueuePlace(
+        _ place: QueuePlaceRequest, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard let hall = loadDeskWiring.hall else { throw LiveHelperDaemonError.stageUnavailable }
+        guard let connection = context.connection else { throw LoadDeskRefusal.noConnection }
+        let key = QueueKey.project(root: place.project, name: place.queue)
+        guard let desk = await hall.desk(key) else {
+            return HelperRouteResponse(
+                type: LoadPlaceWire.type,
+                payload: LoadPlaceWire.refused("\(place.project) has no queue \(place.queue)"))
+        }
+        guard loadDeskWiring.begin(connection, peer: context.callerIdentity, desk: desk) else {
+            throw LoadDeskRefusal.noConnection
+        }
+        var ancestry: [ProcessIdentity] = []
+        var routine: RoutineRunOwner?
+        let wired = loadDeskWiring.routine
+        let routineRuns = await wired?.runs() == true
+        // Always: a run of the file queue names itself to nobody, and is
+        // found above a waiter by its processes alone.
+        if let caller = context.callerIdentity {
+            ancestry = Self.ancestry(of: caller, in: try await processScans.fresh())
+            if routineRuns { routine = await wired?.owning([caller] + ancestry) }
+        }
+        if let inside = place.inside {
+            // Taken, but its command is not written yet, or the file is gone:
+            // the wrapper asks again rather than wait for itself.
+            guard let command = hall.files(project: place.project, name: place.queue)
+                .taken(under: inside, places: QueueDescription.maximumPlaces)?.command
+            else { throw LiveHelperDaemonError.stageUnavailable }
+            if ancestry.contains(command) {
+                return HelperRouteResponse(type: LoadPlaceWire.type, payload: LoadPlaceWire.inPlace)
+            }
+        }
+        var found: JSONValue?
+        if routine == nil, case let (kind, known?)? = try? await standing(of: context), kind != .outside {
+            found = known
+        }
+        let take = LoadTake(
+            ask: LoadAsk(
+                label: place.label, command: place.command, cwd: place.cwd,
+                session: found.flatMap(Self.sessionID),
+                sessionName: routine.map { "@\($0.routineKey) \($0.title)" } ?? found.flatMap(sessionName),
+                root: context.callerIdentity, keeper: context.callerIdentity, thread: context.thread,
+                within: place.within, ancestry: ancestry),
+            since: place.since, holding: place.holding)
+        switch await hall.take(take, in: key, desk: desk, connection: LoadConnection(connection)) {
+        case .changing:
+            throw LiveHelperDaemonError.stageUnavailable
+        case let .taken(answer, events):
+            if !loadDeskWiring.keep(connection, events: events) {
+                await desk.leave(LoadConnection(connection))
+            }
+            await hall.unwind()
+            return HelperRouteResponse(type: LoadPlaceWire.type, payload: LoadPlaceWire.payload(answer))
+        }
     }
 
     private enum PlaceTake {
@@ -247,10 +337,20 @@ extension LiveHelperDaemon {
             processes = try await processScans.fresh()
             routine = await wired.owning([caller] + Self.ancestry(of: caller, in: processes))
         }
+        // Inside a project's queue a run is let in whoever asks it (task 543):
+        // past the desk it would wait for the files where nobody sees that
+        // those who hold them wait for it.
+        var ancestry: [ProcessIdentity] = []
+        var isWithin = false
+        if !place.within.isEmpty {
+            if processes.isEmpty { processes = try await processScans.fresh() }
+            ancestry = Self.ancestry(of: caller, in: processes)
+            isWithin = await loadDeskWiring.hall?.stands(within: place.within, lineage: Set([caller] + ancestry)) == true
+        }
         var found: JSONValue?
         if routine != nil {
             found = nil
-        } else if place.holding == nil, place.parked == nil, place.since == nil {
+        } else if !isWithin, place.holding == nil, place.parked == nil, place.since == nil {
             guard shared.settings().monitoringEnabled else { return .outside(.monitoringOff) }
             // `stageUnavailable` before the first cycle and `sessionUnsettled`
             // for an agent the last cycle did not see are thrown: the wrapper
@@ -281,7 +381,8 @@ extension LiveHelperDaemon {
                         project: $0.project, key: $0.routineKey, title: $0.title, run: $0.run, away: $0.isAway)
                 },
                 pauses: place.pauses, keeper: caller, thread: context.thread,
-                heavyRun: routine == nil && place.owner == nil ? heavyRun(ofWrapper: caller, cwd: place.cwd) : nil),
+                heavyRun: routine == nil && place.owner == nil ? heavyRun(ofWrapper: caller, cwd: place.cwd) : nil,
+                within: place.within, ancestry: ancestry),
             since: place.since,
             holding: place.holding,
             parked: place.parked,
@@ -342,7 +443,7 @@ extension LiveHelperDaemon {
         Self.sessionID(session).flatMap { Self.rowName($0, in: shared.snapshot()?.agents ?? []) }
     }
 
-    private nonisolated static func rowName(_ id: String, in rows: [AgentSession]) -> String? {
+    nonisolated static func rowName(_ id: String, in rows: [AgentSession]) -> String? {
         guard let row = rows.first(where: { $0.id == id }) else { return nil }
         if let name = row.name, !name.isEmpty { return name }
         return row.pid.map { "\(row.vendor.rawValue) \($0)" }
@@ -378,7 +479,7 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: LoadDeskReading.type, payload: payload)
     }
 
-    private nonisolated static func sessionID(_ session: JSONValue) -> String? {
+    nonisolated static func sessionID(_ session: JSONValue) -> String? {
         guard case let .object(fields) = session, case let .string(id)? = fields["id"] else { return nil }
         return id
     }
@@ -657,12 +758,15 @@ final class LoadDeskWiring: @unchecked Sendable {
     private var heldFreezer: RunFreezer?
     private var heldPriority: RunTreePriority?
     private var heldLedger: HeavyRunLedger?
+    private var heldHall: QueueHall?
     private var heldPlaceFiles: Set<LoadFileID> = []
     /// The connections the socket has opened and not yet closed.
     private var open: Set<UInt64> = []
     /// The connections that asked the desk, with their peers: the process a
     /// stop spares.
     private var asked: [UInt64: ProcessIdentity?] = [:]
+    /// The desk each of them asked: one to a connection (task 543).
+    private var asking: [UInt64: LoadDesk] = [:]
     /// The streams made and not yet taken by the socket.
     private var pending: [UInt64: AsyncStream<LoadEvent>] = [:]
     /// How many `stop` events each connection was given, and how many the
@@ -683,15 +787,23 @@ final class LoadDeskWiring: @unchecked Sendable {
     }
 
     func set(
-        desk: LoadDesk?, freezer: RunFreezer? = nil, priority: RunTreePriority? = nil, ledger: HeavyRunLedger? = nil
+        desk: LoadDesk?, freezer: RunFreezer? = nil, priority: RunTreePriority? = nil, ledger: HeavyRunLedger? = nil,
+        hall: QueueHall? = nil
     ) {
         lock.withLock {
             heldDesk = desk
             heldFreezer = freezer
             heldPriority = priority
             heldLedger = ledger
+            heldHall = hall
         }
     }
+
+    /// The projects' queues (task 543).
+    var hall: QueueHall? { lock.withLock { heldHall } }
+
+    /// The desk the connection stands at; nil for one that asked none.
+    func desk(of connection: UInt64) -> LoadDesk? { lock.withLock { asking[connection] } }
 
     /// What was measured of runs, heavy and light (task 463).
     var ledger: HeavyRunLedger? { lock.withLock { heldLedger } }
@@ -715,11 +827,15 @@ final class LoadDeskWiring: @unchecked Sendable {
     }
 
     /// A request of `connection` begins; false when the connection has
-    /// already ended, which the request must not outlive.
-    func begin(_ connection: UInt64, peer: ProcessIdentity?) -> Bool {
+    /// already ended, which the request must not outlive, or stands at
+    /// another desk, whose places it would leave behind. The desk is that of
+    /// the machine's runs unless another is `given`.
+    func begin(_ connection: UInt64, peer: ProcessIdentity?, desk given: LoadDesk? = nil) -> Bool {
         lock.withLock {
-            guard open.contains(connection) else { return false }
+            let desk = given ?? heldDesk
+            guard open.contains(connection), asking[connection] == nil || asking[connection] === desk else { return false }
             asked[connection] = peer
+            asking[connection] = desk
             return true
         }
     }
@@ -748,6 +864,7 @@ final class LoadDeskWiring: @unchecked Sendable {
         let (wasAsked, gone) = lock.withLock {
             open.remove(connection)
             pending[connection] = nil
+            asking[connection] = nil
             stopsTold[connection] = nil
             stopsWritten[connection] = nil
             let gone = waiters.removeValue(forKey: connection).map { Array($0.values) } ?? []
@@ -833,6 +950,8 @@ struct RoutineOnLoadDesk: Sendable {
     /// The commands of the helper before (task 357).
     var adopted: @Sendable () async -> [RunKey: AdoptedTree] = { [:] }
     var settled: @Sendable (FreezeOutcome) async -> Void = { _ in }
+    /// The processes above everyone in the projects' queues (task 543).
+    var busy: @Sendable (Set<ProcessIdentity>) async -> Void = { _ in }
 }
 
 /// A load route refused.
@@ -884,8 +1003,8 @@ extension HelperRouteRequest {
     /// The load desk's routes, which the daemon answers outside its actor.
     var isTheLoadDesks: Bool {
         switch self {
-        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .setLoadOrder,
-             .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer, .describeLoad, .checkHeavyRun: true
+        case .takeLoadPlace, .takeQueuePlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold,
+             .setLoadOrder, .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer, .describeLoad, .checkHeavyRun: true
         default: false
         }
     }

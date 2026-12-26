@@ -9,22 +9,26 @@
 # grants of anew. The owner's word of 2026-11-04: «как организовать работу,
 # чтобы сессии не мешали друг другу вливать?», and then «да, делай».
 #
+# The branch gets into `main` the way scripts/land.sh lands it: under the lock
+# of every landing it is rebased, checked quickly and merged, so no rebase is
+# due before a show. The lock is held to the end of the build, and `main`
+# stands still under it. A merge past the lock can still move it: the build is
+# then made again, whether it failed or not. The locks and the landing are in
+# scripts/landing.sh.
+#
 # One show at a time: two builds in one `build/` break each other, as four
-# `flutter` copies once recreated `macos/Flutter/ephemeral` at once. The lock
-# is a directory in the repository's common git dir; a second show waits for
-# the first, up to SAQLUME_SHOW_WAIT seconds (30 minutes by default), and a
-# lock whose holder is gone is taken over. The restart can wait for the owner
-# up to an hour (`scripts/restart-app.sh`), and the lock is held meanwhile.
+# `flutter` copies once recreated `macos/Flutter/ephemeral` at once. A second
+# show waits for the first and for its restart, which can wait for the owner up
+# to an hour (`scripts/restart-app.sh`); landings go on meanwhile.
 #
 # The main checkout holds no edits of its own: nobody works there. Tracked
-# changes in it stop the show before the merge, and so does a branch that is
-# not a fast-forward of `main`: rebase it first.
+# changes in it stop the show before the merge.
 #
 # A file of the helper that the build does not know of stops the show before
 # the merge too (`scripts/native_inputs.sh`): Xcode would leave the helper of
 # the build before in the bundle, and the owner would look at the code before.
-# The tree that will be built is asked: the branch's own, or `main`'s when
-# `main` already has the branch and may have gone on since.
+# `main` is asked again before every build: it may have the branch already and
+# have gone on since.
 #
 # The helper is built with the window, and restarting the window leaves the
 # old helper running: `scripts/restart-helper.sh` brings up the new one first,
@@ -37,15 +41,17 @@
 # window registers it again, which only a window can do. So the window's output
 # always goes to a file: the address it is asked at is there.
 #
-# Exit codes: 0 shown; 1 the build or the restart failed; 2 `main` could not
-# take the branch (edits in the main checkout, another branch checked out
-# there, not a fast-forward); 3, 4 and 5 are `scripts/restart-app.sh`'s, the
-# build being done; 6 the lock was not free in time; 7 the window is shown,
+# Exit codes: 0 shown; 1 the build or the restart failed, or `main` kept
+# moving past the lock; 2 the branch, its copy or the main checkout cannot be
+# taken, the words say why; 3, 4 and 5 are `scripts/restart-app.sh`'s, the
+# build being done; 6 a lock was not free in time; 7 the window is shown,
 # but the helper of this build does not work, and registering it again did not
 # help or could not be done: the last lines say what runs instead — the build
 # before, another copy's helper or none — and what to press; 8 the
 # macos/Flutter/NativeInputs.xcfilelist does not match the helper's
-# files, or could not be read: nothing is merged or built.
+# files, or could not be read: nothing is merged or built; 9 a conflict with
+# `main`, the branch is as it was; 10 the quick check is red, the branch stays
+# rebased, nothing is merged.
 #
 # Usage: [SAQLUME_APP_LOG=<file>] scripts/show.sh [<branch>]
 # With no branch, `main` as it is is built and shown. Without SAQLUME_APP_LOG
@@ -55,49 +61,14 @@ set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BRANCH="${1:-main}"
-COMMON="$(git rev-parse --path-format=absolute --git-common-dir)"
-MAIN="$(dirname "${COMMON}")"
-LOCK="${COMMON}/saqlume-show.lock"
-WAIT="${SAQLUME_SHOW_WAIT:-1800}"
+# shellcheck source=scripts/landing.sh
+source "${SCRIPTS}/landing.sh"
+stop_on_signals
 
-held=0
-release() {
-  if ((held)); then rm -rf "${LOCK}"; fi
-}
-trap release EXIT
+take_lock "${WINDOW_LOCK}" "${WINDOW_WAIT}" "${BRANCH}"
+take_lock "${MAIN_LOCK}" "${MAIN_WAIT}" "${BRANCH}"
 
-said=0
-waited=0
-until mkdir "${LOCK}" 2>/dev/null; do
-  holder="$(cat "${LOCK}/holder" 2>/dev/null || true)"
-  pid="${holder%% *}"
-  # A holder gone without letting go: a lock just made has no holder yet,
-  # and is waited for like any other.
-  if [[ -n "${pid}" ]] && ! kill -0 "${pid}" 2>/dev/null; then
-    echo "the show lock's holder (${holder}) is gone; taking the lock over"
-    rm -rf "${LOCK}"
-    continue
-  fi
-  if ((!said)); then
-    echo "waiting for the show under way: ${holder:-just started}"
-    said=1
-  fi
-  if ((waited >= WAIT)); then
-    echo "the show lock was not free in ${WAIT} s: ${holder}" >&2
-    exit 6
-  fi
-  sleep 5
-  waited=$((waited + 5))
-done
-held=1
-echo "$$ ${BRANCH} $(date '+%Y-%m-%d %H:%M:%S')" >"${LOCK}/holder"
-
-checked_out="$(git -C "${MAIN}" symbolic-ref --short -q HEAD || true)"
-if [[ "${checked_out}" != main ]]; then
-  echo "the main checkout ${MAIN} is on '${checked_out:-a detached HEAD}'," \
-    "not main" >&2
-  exit 2
-fi
+main_checked_out || exit 2
 edits="$(git -C "${MAIN}" status --porcelain --untracked-files=no)"
 if [[ -n "${edits}" ]]; then
   echo "the main checkout ${MAIN} has edits; nobody works there, so they" \
@@ -105,28 +76,42 @@ if [[ -n "${edits}" ]]; then
   echo "${edits}" >&2
   exit 2
 fi
-built="${BRANCH}"
-refusal="not shown: ${BRANCH} is neither merged nor built"
-if git -C "${MAIN}" merge-base --is-ancestor "${BRANCH}" main 2>/dev/null; then
-  built=main
-  refusal="not shown: main is not built"
-  if [[ "${BRANCH}" != main ]]; then
-    refusal="not shown: main, which already has ${BRANCH}, is not built"
-  fi
-fi
-if ! "${SCRIPTS}/native_inputs.sh" "${built}"; then
-  echo "${refusal}" >&2
-  exit 8
-fi
+refusal="not shown: main is not built"
 if [[ "${BRANCH}" != main ]]; then
-  if ! git -C "${MAIN}" merge --ff-only -q "${BRANCH}"; then
-    echo "main does not fast-forward to ${BRANCH}: rebase it on main" >&2
-    exit 2
+  landed=0
+  land_branch "${BRANCH}" || landed=$?
+  if ((landed)); then
+    echo "not shown: ${BRANCH} is neither merged nor built" >&2
+    exit "${landed}"
   fi
+  refusal="not shown: main, which already has ${BRANCH}, is not built"
 fi
-echo "main at $(git -C "${MAIN}" log -1 --format='%h %s')"
 
-(cd "${MAIN}" && flutter build macos --debug)
+built=""
+for _ in 1 2 3; do
+  main_checked_out || exit 2
+  before="$(git -C "${MAIN}" rev-parse HEAD)"
+  if ! "${SCRIPTS}/native_inputs.sh" main; then
+    echo "${refusal}" >&2
+    exit 8
+  fi
+  echo "building main at $(git -C "${MAIN}" log -1 --format='%h %s')"
+  failed=0
+  run_child_in "${MAIN}" flutter build macos --debug || failed=$?
+  # Asked whatever the build said: a merge under it may be what broke it.
+  if [[ "$(git -C "${MAIN}" rev-parse HEAD)" == "${before}" ]]; then
+    ((!failed)) || exit 1
+    built=1
+    break
+  fi
+  echo "main moved past the lock during the build; building again"
+done
+if [[ -z "${built}" ]]; then
+  echo "main kept moving past the lock: nothing is shown" >&2
+  exit 1
+fi
+# The bundle is this show's while it has the window's lock.
+drop_lock "${MAIN_LOCK}"
 
 export SAQLUME_APP_LOG="${SAQLUME_APP_LOG:-$(getconf DARWIN_USER_TEMP_DIR)com.saqlume.Saqlume.window.log}"
 helper=0

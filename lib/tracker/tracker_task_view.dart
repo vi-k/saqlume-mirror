@@ -22,9 +22,8 @@ import '../console/console_palette.dart';
 import '../console/conversation_view.dart' show historyStepWords;
 import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
-import '../console/held_header.dart' show HeldHeader, HeldViewButton;
+import '../console/held_header.dart' show HeldHeader;
 import '../console/held_plates.dart';
-import '../console/held_view.dart';
 import '../console/prompt_rule.dart';
 import '../console/session_words.dart'
     show ClosedTask, HeldKind, HeldStages, HeldTask, heldTaskWords;
@@ -50,6 +49,7 @@ import '../shared/waiting_pictures.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import '../window/edit_menu.dart';
 import '../window/file_drop.dart';
+import '../window/project_page_layout.dart';
 import '../window/window_controller.dart';
 import 'tracker_answer.dart' show TrackerAnswerTyped;
 import 'tracker_bar.dart';
@@ -59,6 +59,7 @@ import 'tracker_card.dart'
 import 'tracker_comments_first.dart';
 import 'tracker_directory.dart' show TrackerDirectory;
 import 'tracker_edits.dart';
+import 'tracker_epic_tasks.dart';
 import 'tracker_feed.dart';
 import 'tracker_field_bar.dart';
 import 'tracker_filter.dart'
@@ -92,6 +93,7 @@ import 'tracker_release_parts.dart';
 import 'tracker_review_bar.dart' show TrackerReviewBar;
 import 'tracker_routine_tab.dart';
 import 'tracker_routine_words.dart' show routineRunNote;
+import 'tracker_row_entries.dart' show trackerWaitsForOwner;
 import 'tracker_row_parts.dart'
     show
         TrackerEpicChoice,
@@ -1163,8 +1165,11 @@ class TrackerTaskView extends StatefulWidget {
     this.onOpenFile,
     this.onOpenTask,
     this.pasteFolder,
-    this.epicView = HeldView.full,
-    this.onEpicView,
+    this.epicTalk = false,
+    this.onEpicTalk,
+    this.tasksPage = const ProjectPageLayout(),
+    this.onTasksPage,
+    this.steps = const {},
   });
 
   final String project;
@@ -1177,11 +1182,23 @@ class TrackerTaskView extends StatefulWidget {
   /// presses that name a number are not on a routine's tab.
   int get number => ref.number ?? 0;
 
-  /// The view of an epic's tasks under its heading, as the window keeps it
-  /// for each epic (`WindowLayout.trackerEpicViewOf`, task 261); a turn of
-  /// it pressed goes to [onEpicView].
-  final HeldView epicView;
-  final ValueChanged<HeldView>? onEpicView;
+  /// Whether the owner left the page of an epic on its conversation, not on
+  /// its tasks, as the window keeps it for each epic
+  /// (`WindowLayout.trackerEpicTalkOf`, task 539); a press on either tab goes
+  /// to [onEpicTalk].
+  final bool epicTalk;
+  final ValueChanged<bool>? onEpicTalk;
+
+  /// How the tasks of an epic stand on its page, the view and the groups
+  /// folded: as the page of its project keeps it for its tab «In progress»,
+  /// a change of it, [onTasksPage], too.
+  final ProjectPageLayout tasksPage;
+  final void Function(ProjectPageLayout Function(ProjectPageLayout page))?
+  onTasksPage;
+
+  /// What the session of each task of an epic does now, by the task's number
+  /// (`trackerSteps`).
+  final Map<int, String> steps;
 
   final TrackerBook book;
 
@@ -1271,13 +1288,12 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// A read keeps it, for the decision itself makes the tab read again.
   var _fixStays = false;
 
-  /// The scroll of the unsent comment's words, pictures and files, and of
-  /// an archived epic's tasks: each stands a quarter of the tab high at
+  /// The scroll of the unsent comment's words, pictures and files, of a
+  /// periodic task's tasks and of a release's: each stands a quarter of the tab high at
   /// most ([_quarterOf]). Unbounded, 100 lines unsent or an epic of 80
   /// tasks pushed «Discard» and the feed past the tab's bottom (codex's
   /// review of the archive, 2026-12-01, finding 16).
   final _unsentScroll = ScrollController();
-  final _epicTasksScroll = ScrollController();
   final _routineTasksScroll = ScrollController();
   final _releaseTasksScroll = ScrollController();
 
@@ -1670,6 +1686,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     // The tab moved with the comment in hand (task 234): back in it, the
     // cursor where the draft has it.
     if (widget.book.takeRefocus(_tab) == _commentKeys) {
+      _epicTab = TrackerEpicTab.talk;
       SchedulerBinding.instance.addPostFrameCallback((_) {
         if (mounted) _commentFocus.requestFocus();
       });
@@ -1733,6 +1750,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       // 115, finding 3).
       old.book.saveDraft(trackerTabPath(old.project, old.ref));
       _task = null;
+      _epicTab = null;
       _pressedType = null;
       _where = _whereNow();
       // The other task's draft stays under its tab.
@@ -1778,7 +1796,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       SchedulerBinding.instance.removeTimingsCallback(_timed);
     }
     _unsentScroll.dispose();
-    _epicTasksScroll.dispose();
     _routineTasksScroll.dispose();
     _releaseTasksScroll.dispose();
     super.dispose();
@@ -1821,7 +1838,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   void _bookChanged() {
     // An offers pill pressed on a row or a card while the tab is up: drawn
     // again, the feed goes to the offer ([_offersAsked]).
-    if (widget.book.offersAsked(_tab) && mounted) setState(() {});
+    if (widget.book.offersAsked(_tab) && mounted) setState(_toTalk);
     final tags = _shownTags();
     if (!setEquals(tags, _tagsShown) && mounted) {
       setState(() => _tagsShown = tags);
@@ -1965,6 +1982,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       }
       setState(() {
         _task = task;
+        _epicTab ??= _epicTabAtFirst(task);
         if (task.item.type == _pressedType) _pressedType = null;
         _refused = null;
         _titleHeld = _fieldTitleOf(task.item);
@@ -1983,6 +2001,46 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _source = null;
       setState(() => _refused = _said(error));
     }
+  }
+
+  /// The tab of an epic's page shown (task 539); none until its record is
+  /// read. The window keeps the owner's choice alone
+  /// ([TrackerTaskView.onEpicTalk]): what goes to the conversation by itself
+  /// leaves it as it is.
+  TrackerEpicTab? _epicTab;
+
+  /// The tab the page of the epic [task] opens on: its conversation when the
+  /// owner is asked for something there, unless they went from that very
+  /// wait to the tasks ([TrackerBook.waitSeen]); else the one they left it
+  /// on.
+  TrackerEpicTab _epicTabAtFirst(TrackerTask task) =>
+      widget.epicTalk ||
+          widget.book.offersAsked(_tab) ||
+          _waitsHere(task) && !widget.book.waitSeen(_tab, task.item)
+      ? TrackerEpicTab.talk
+      : TrackerEpicTab.tasks;
+
+  /// Whether the epic [task] waits for the owner, at a gate, with a question
+  /// or with a finding to decide.
+  bool _waitsHere(TrackerTask task) =>
+      !task.archived &&
+      (trackerWaitsForOwner(task.item, _workflow) ||
+          task.item.waitingOffers.isNotEmpty);
+
+  /// Whether an epic's tasks stand where the feed does.
+  bool _onTasks(TrackerTask task) =>
+      task.item.isEpic && _epicTab == TrackerEpicTab.tasks;
+
+  /// An epic's page to its conversation, by itself: in [setState].
+  void _toTalk() => _epicTab = TrackerEpicTab.talk;
+
+  /// A tab of an epic's page pressed.
+  void _pressEpicTab(TrackerTask task, TrackerEpicTab tab) {
+    if (tab == TrackerEpicTab.tasks && _waitsHere(task)) {
+      widget.book.seeWait(_tab, task.item);
+    }
+    setState(() => _epicTab = tab);
+    widget.onEpicTalk?.call(tab == TrackerEpicTab.talk);
   }
 
   String _said(Object error) => trackerRefusalSaid(_words, error);
@@ -2333,6 +2391,12 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// найти их самостоятельно не просто», task 167). Open offers whose
   /// notes are gone from the feed are decided in a dialog.
   void _toOffers(TrackerItem item) {
+    // No feed stands on an epic's tasks: the conversation, then the offer
+    // once its feed is up ([_offersAsked]).
+    if (item.isEpic && _epicTab == TrackerEpicTab.tasks) {
+      widget.book.askOffers(_tab);
+      return;
+    }
     if (_feed.currentState?.goToOpenOffer() ?? false) return;
     unawaited(
       trackerDecideOffersOf(
@@ -2996,6 +3060,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// takes no comment takes none.
   Future<void> _dropped(List<String> paths) async {
     if (!_writable || _editsRequest) return;
+    // They wait in the comment's field, which an epic's tasks do not have.
+    setState(_toTalk);
     final taken = await _intake.files(paths);
     if (!mounted) {
       taken.pictures.forEach(deletePicture);
@@ -3415,6 +3481,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             opened: widget.book.opened(_tab),
             onOpened: (key) =>
                 setState(() => widget.book.toggleOpened(_tab, key)),
+            unfolded: widget.book.unfolded(_tab),
+            onUnfolded: (key) =>
+                setState(() => widget.book.toggleUnfolded(_tab, key)),
             numbers: switch (widget.book.list(widget.project)) {
               final list? => trackerKnownNumbers(
                 list,
@@ -3552,18 +3621,22 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 _banner(context, words, grid, archived, lost: false),
               ?unsent,
               _heading(context, words, task, inks, tab),
-              ?routine?.runs,
-              ...placed,
-              ?_stageLine(context, words, task, grid, inks),
-              if (!readOnly)
-                _commentField(
-                  context,
-                  words,
-                  task,
-                  grid,
-                  inks,
-                  tab: constraints.maxHeight,
-                ),
+              if (_onTasks(task))
+                Expanded(child: _epicTasks(context, task))
+              else ...[
+                ?routine?.runs,
+                ...placed,
+                ?_stageLine(context, words, task, grid, inks),
+                if (!readOnly)
+                  _commentField(
+                    context,
+                    words,
+                    task,
+                    grid,
+                    inks,
+                    tab: constraints.maxHeight,
+                  ),
+              ],
             ],
           );
         },
@@ -3987,7 +4060,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// console's grid, in the colour of the item's block. A task on a plate
   /// ([_taskPlate]), in its epic's section under the epic's band when it is
   /// in one; an epic or a release a section with its band
-  /// ([_sectionPage]), an epic's tasks under it in the view chosen for it.
+  /// ([_sectionPage]), an epic's tabs under it ([TrackerEpicTabs]).
   /// «Выбран В · Полоса» (the owner, 2026-12-11 08:53, task 261). The
   /// request and the files stand in the feed, its first entry (the owner's
   /// task 115, 2026-12-05).
@@ -4026,6 +4099,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         sectionKey: const ValueKey('tracker-heading-epic'),
         bandKey: const ValueKey('tracker-heading-epic-band'),
         paint: over,
+        // By all of the band, its progress too (task 541).
+        onBand: () => widget.onOpenTask?.call(epic.number),
         band: _epicOverBand(context, epic, over),
         body: [_taskPlate(context, words, task, over)],
       );
@@ -4039,8 +4114,29 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       children: [
         Container(
           color: panelGround(theme.brightness),
-          padding: HeldHeader.inset,
-          child: content,
+          // An epic's tabs stand on the rule.
+          padding: item.isEpic
+              ? HeldHeader.inset.copyWith(bottom: 0)
+              : HeldHeader.inset,
+          child: item.isEpic
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    content,
+                    TrackerEpicTabs(
+                      number: item.number,
+                      paint: paint,
+                      shown: _epicTab ?? TrackerEpicTab.tasks,
+                      waits: _waitsHere(task),
+                      view: widget.tasksPage.view,
+                      onTab: (tab) => _pressEpicTab(task, tab),
+                      onView: (view) => widget.onTasksPage?.call(
+                        (page) => page.copyWith(view: view),
+                      ),
+                    ),
+                  ],
+                )
+              : content,
         ),
         SizedBox(
           key: const ValueKey('tracker-heading-rule'),
@@ -5721,7 +5817,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// The button that shows the owner's words to the session's console among
   /// the feed's entries, with their number; none for an item with none (task
-  /// 447).
+  /// 447). An epic's tasks have no feed: there it opens the conversation with
+  /// the words in it.
   Widget? _wordsButton(
     AppLocalizations words,
     TrackerTask task,
@@ -5729,13 +5826,18 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   ) {
     final count = task.entries.where((entry) => entry.typed).length;
     if (count == 0) return null;
+    final noFeed = task.item.isEpic && _epicTab != TrackerEpicTab.talk;
+    final shown = _typedShown && !noFeed;
     return TrackerBarButton(
       key: const ValueKey('tracker-owner-words'),
-      tip: _typedShown ? words.trackerWordsHideTip : words.trackerWordsShowTip,
-      lit: _typedShown,
+      tip: shown ? words.trackerWordsHideTip : words.trackerWordsShowTip,
+      lit: shown,
       onTap: acted(
-        Act(OwnerAction.trackerView, what: ActOf.words, on: !_typedShown),
-        () => setState(() => widget.book.showWords(_tab, shown: !_typedShown)),
+        Act(OwnerAction.trackerView, what: ActOf.words, on: !shown),
+        () {
+          setState(() => widget.book.showWords(_tab, shown: !shown));
+          if (noFeed) _pressEpicTab(task, TrackerEpicTab.talk);
+        },
       ),
       children: [
         Text(
@@ -5883,8 +5985,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     ];
   }
 
-  /// The band of the epic a task is in, over the task's plate: its number
-  /// and title, which a press opens it by, and its progress, as the
+  /// The band of the epic a task is in, over the task's plate, a press on
+  /// which opens it: its number and title, and its progress, as the
   /// Conversation's section of an epic has them.
   Widget _epicOverBand(
     BuildContext context,
@@ -5900,42 +6002,39 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         Expanded(
           child: Align(
             alignment: Alignment.centerLeft,
-            child: heldOpening(
-              () => widget.onOpenTask?.call(epic.number),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    // The epic's peak, as its band over the Conversation
-                    // has it (task 245).
-                    WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 5),
-                        child: AgentMark(
-                          AgentSign.peak,
-                          key: const ValueKey('tracker-heading-epic-sign'),
-                          size: 11,
-                          color: colours.words,
-                        ),
-                      ),
-                    ),
-                    TextSpan(
-                      text: '#${epic.number}  ',
-                      style: style.copyWith(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  // The epic's peak, as its band over the Conversation
+                  // has it (task 245).
+                  WidgetSpan(
+                    alignment: PlaceholderAlignment.middle,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 5),
+                      child: AgentMark(
+                        AgentSign.peak,
+                        key: const ValueKey('tracker-heading-epic-sign'),
+                        size: 11,
                         color: colours.words,
-                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    TextSpan(
-                      text: epic.title,
-                      style: style.copyWith(color: colours.words),
+                  ),
+                  TextSpan(
+                    text: '#${epic.number}  ',
+                    style: style.copyWith(
+                      color: colours.words,
+                      fontWeight: FontWeight.w700,
                     ),
-                  ],
-                ),
-                key: const ValueKey('tracker-heading-epic-name'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                  ),
+                  TextSpan(
+                    text: epic.title,
+                    style: style.copyWith(color: colours.words),
+                  ),
+                ],
               ),
+              key: const ValueKey('tracker-heading-epic-name'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
         ),
@@ -5955,10 +6054,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// An epic's or a release's heading: its section, as the Conversation
   /// draws one, its band 30 high with its number, its title edited in
-  /// place, its pills, an epic's progress and the button of the views of
-  /// its tasks; under the band its stages and its bar, which stay where they
-  /// are whatever the view, then an epic's tasks in the view chosen for it
-  /// ([_epicTasks]), a release's ([_releaseTasks]).
+  /// place, its pills and an epic's progress; under the band its stages and
+  /// its bar, then a release's tasks ([_releaseTasks]). An epic's stand on
+  /// their own tab ([_epicTasks]).
   Widget _sectionPage(
     BuildContext context,
     AppLocalizations words,
@@ -5974,8 +6072,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final progress = item.isEpic
         ? widget.book.list(widget.project)?.epicCount(item.number)
         : null;
-    final live = item.isEpic && !task.archived;
-    final view = live ? widget.epicView : HeldView.full;
     final title = trackerPlateType(
       theme,
       15,
@@ -6050,15 +6146,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 words: colours.words,
               ),
             ],
-            if (live) ...[
-              const SizedBox(width: 6),
-              HeldViewButton(
-                key: const ValueKey('tracker-epic-view'),
-                view: view,
-                colour: colours.words,
-                onView: widget.onEpicView,
-              ),
-            ],
           ],
         ),
         body: [
@@ -6071,8 +6158,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             narrow: constraints.maxWidth < _narrowPlate,
           ),
           ..._underBar(context, words, item, look),
-          if (item.isEpic)
-            ...?_epicTasks(words, task, paint, look, view, grid, tab),
           if (item.isRelease)
             ?_releaseTasks(context, words, task, grid, tab, look),
         ],
@@ -6080,96 +6165,24 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
   }
 
-  /// The tasks of the epic shown, in [view]: those closed as chips, the
-  /// list's and the archive's; those open as the Conversation draws the
-  /// tasks of an epic it holds — plates in the full view and the compact
-  /// one, plates of the line with the chips in the line ([HeldView]).
-  /// An archived epic's are its archive's rows, chips all. They scroll, half
-  /// the tab high at most. None when it has none.
-  List<Widget>? _epicTasks(
-    AppLocalizations words,
-    TrackerTask task,
-    SectionPaint paint,
-    TrackerBarLook look,
-    HeldView view,
-    TrackerGrid grid,
-    double tab,
-  ) {
-    final n = task.item.number;
-    final list = widget.book.list(widget.project);
-    final closed = <ClosedTask>[];
-    final open = <HeldKeyed>[];
-    if (task.archived) {
-      for (final row in task.tasks) {
-        closed.add(_closedOf(row.toItem()));
-      }
-    } else {
-      final seen = <int>{};
-      for (final item in list?.items ?? const <TrackerItem>[]) {
-        if (item.isEpic || item.isRelease || item.epic != n) continue;
-        seen.add(item.number);
-        if (trackerIsClosedItem(item)) {
-          closed.add(_closedOf(item));
-        } else if (_heldOf(words, item.number) case final held?) {
-          open.add((task: held, stages: _stagesKey(item.number)));
-        }
-      }
-      for (final row
-          in widget.book.archive(widget.project)?.rows ??
-              const <TrackerArchiveRow>[]) {
-        if (row.isEpic || row.isRelease || row.epic != n) continue;
-        if (seen.add(row.number)) closed.add(_closedOf(row.toItem()));
-      }
-      closed.sort((a, b) => a.number.compareTo(b.number));
-    }
-    if (closed.isEmpty && open.isEmpty) return null;
-    // Keyed as the archive's tasks were: a press opens the task's tab.
-    Widget chip(ClosedTask task) => HeldClosedChip(
-      task,
-      tint: look.colour,
-      chipKey: ValueKey('tracker-archived-task-${task.number}'),
-    );
-    final rows = <Widget>[
-      if (view == HeldView.line)
-        Wrap(
-          key: const ValueKey('tracker-epic-tasks-line'),
-          spacing: HeldHeader.gap,
-          runSpacing: HeldHeader.gap,
-          children: [
-            for (final task in closed) chip(task),
-            for (final keyed in open) HeldLinePlate(keyed, on: paint),
-          ],
-        )
-      else ...[
-        if (closed.isNotEmpty)
-          Wrap(
-            key: const ValueKey('tracker-epic-tasks-closed'),
-            spacing: HeldHeader.gap,
-            runSpacing: HeldHeader.gap,
-            children: [for (final task in closed) chip(task)],
-          ),
-        for (final keyed in open) HeldTaskPlate(keyed, view: view, epic: paint),
-      ],
-    ];
-    return [
-      KeyedSubtree(
-        key: const ValueKey('tracker-archived-tasks'),
-        child: _scrolling(
-          _epicTasksScroll,
-          tab.isFinite ? math.max(tab / 2, grid.down(2)) : double.infinity,
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final (index, row) in rows.indexed) ...[
-                if (index > 0) const SizedBox(height: HeldHeader.gap),
-                row,
-              ],
-            ],
-          ),
-        ),
+  /// The tasks of the epic shown, on their tab: as the tab «In progress» of
+  /// the project's page has them ([TrackerEpicTasks]).
+  Widget _epicTasks(BuildContext context, TrackerTask task) {
+    final epic = widget.book.list(widget.project)?.itemOf(widget.ref);
+    return ColoredBox(
+      color: panelGround(Theme.of(context).brightness),
+      child: TrackerEpicTasks(
+        book: widget.book,
+        project: widget.project,
+        epic: epic ?? task.item,
+        archived: task.archived ? task.tasks : null,
+        paint: trackerItemPaint(context, widget.book, _tab),
+        page: widget.tasksPage,
+        onPage: (change) => widget.onTasksPage?.call(change),
+        onOpen: (number) => widget.onOpenTask?.call(number),
+        steps: widget.steps,
       ),
-    ];
+    );
   }
 
   /// A folder's name: its number, and [slug] after a dash when it has one.

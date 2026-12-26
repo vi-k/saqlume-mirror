@@ -46,7 +46,8 @@ final class SessionPanes {
   final bool historyFull;
 
   /// The view of the tasks held at the top of the Conversation
-  /// (`WindowLayout.heldViewOf`); none, or [HeldView.full], the full one.
+  /// (`WindowLayout.heldViewOf`); none, or [HeldView.compact], the compact
+  /// one.
   final HeldView? heldView;
 
   /// Whether the offers under the Conversation's prompt are open
@@ -66,7 +67,7 @@ final class SessionPanes {
   bool get isDefault =>
       historyFilter == null &&
       !historyFull &&
-      (heldView == null || heldView == HeldView.full) &&
+      (heldView == null || heldView == HeldView.compact) &&
       !offersOpen &&
       offersShown == null &&
       offersChosen == null &&
@@ -89,7 +90,7 @@ final class SessionPanes {
   Map<String, Object?> toJson() => {
     'history_filter': ?historyFilter?.name,
     if (historyFull) 'history_full': true,
-    if (heldView case final view? when view != HeldView.full)
+    if (heldView case final view? when view != HeldView.compact)
       'held_view': view.name,
     if (offersOpen) 'offers_open': true,
     if (offersShown case final shown?)

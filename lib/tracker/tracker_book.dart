@@ -184,6 +184,15 @@ final class TrackerBook extends ChangeNotifier {
   /// What is open in each tab's feed, by tab: see [opened].
   final Map<String, Set<TrackerFoldKey>> _opened = {};
 
+  /// The entries whose answers are listed in each tab's feed, by tab: see
+  /// [unfolded].
+  final Map<String, Set<TrackerFoldKey>> _unfolded = {};
+
+  /// The wait of each epic the owner went from to its tasks, by tab: see
+  /// [waitSeen].
+  final Map<String, ({String? gate, int? since, Set<int> offers})> _waitsSeen =
+      {};
+
   /// The tags each project's tracker block is narrowed to, by project: see
   /// [tags].
   final Map<String, Set<String>> _tags = {};
@@ -1078,6 +1087,43 @@ final class TrackerBook extends ChangeNotifier {
     now.isEmpty ? _opened.remove(tab) : _opened[tab] = now;
   }
 
+  /// The entries of [tab]'s feed whose answers are listed under them, by when
+  /// and by whom they were written: kept beside where it was read, which may
+  /// be among those answers, while an epic's page shows its tasks (task 539).
+  Set<TrackerFoldKey> unfolded(String tab) => _unfolded[tab] ?? const {};
+
+  /// Lists the answers of the entry [key] in [tab]'s feed, or folds them.
+  void toggleUnfolded(String tab, TrackerFoldKey key) {
+    if (_disposed) return;
+    final now = {...unfolded(tab)};
+    if (!now.remove(key)) now.add(key);
+    now.isEmpty ? _unfolded.remove(tab) : _unfolded[tab] = now;
+  }
+
+  /// The owner went to the tasks of the epic [item] on its page [tab] while
+  /// it waits for them ([waitSeen]).
+  void seeWait(String tab, TrackerItem item) {
+    if (_disposed) return;
+    _waitsSeen[tab] = (
+      gate: item.atGate,
+      since: item.waitSince,
+      offers: {...item.waitingOffers},
+    );
+  }
+
+  /// Whether the owner went from the wait the epic [item] is in now to its
+  /// tasks: its page [tab] does not open on its conversation for that wait
+  /// again. A gate handed over again, a new question and a new finding are
+  /// waits not seen; one of those seen decided is not a new one.
+  bool waitSeen(String tab, TrackerItem item) {
+    final seen = _waitsSeen[tab];
+    if (seen == null) return false;
+    final gate = item.atGate;
+    return (gate == null ||
+            gate == seen.gate && item.waitSince == seen.since) &&
+        seen.offers.containsAll(item.waitingOffers);
+  }
+
   /// Forgets where every tab [open] does not name was read and what was
   /// open there ([opened]), unless [read] names it, and the draft of a new
   /// task or epic there, on the disk too. A task's draft is not thrown
@@ -1090,6 +1136,7 @@ final class TrackerBook extends ChangeNotifier {
     _spots.removeWhere((tab, _) => gone(tab));
     _wordsShown.removeWhere(gone);
     _opened.removeWhere((tab, _) => gone(tab));
+    _unfolded.removeWhere((tab, _) => gone(tab));
     for (final tab in {..._newDrafts.keys, ..._newChanged}) {
       if (!open(tab)) dropNewDraft(tab);
     }

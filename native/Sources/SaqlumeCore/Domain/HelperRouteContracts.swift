@@ -149,6 +149,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case reviewBrief = "review_brief"
     case judgeBrief = "judge_brief"
     case takeLoadPlace = "take_load_place"
+    case takeQueuePlace = "take_queue_place"
     case loadPlaceLocked = "load_place_locked"
     case loadPlaceMissed = "load_place_missed"
     case setLoadHold = "set_load_hold"
@@ -161,6 +162,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case finishRun = "finish_run"
     case runRoutine = "run_routine"
     case describeLoad = "describe_load"
+    case setQueue = "set_queue"
+    case describeQueues = "describe_queues"
 
     /// The route a request of this kind is read as: itself, or the route
     /// of a name kept from before.
@@ -236,7 +239,9 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .pauseLoadRun, .routinePauseRun, .routineReturnAnswer,
              // An agent's read of the queue: it finds its caller in the
              // process table, as the lease does (task 149).
-             .describeLoad:
+             .describeLoad,
+             // And of its project's queues; a change locks their files too.
+             .setQueue, .describeQueues:
             true
         // The wrapper's own connection carries nothing but its request, its
         // word about the lock and its events, in that order: they keep the
@@ -331,6 +336,30 @@ struct LoadPlaceRequest: Equatable, Sendable {
     /// The holder's `--owner`: the script whose run this is. Taken only if
     /// it is the caller's parent.
     var owner: Int32?
+    /// The tokens of the places in projects' queues the caller says it
+    /// stands inside (task 543).
+    var within: [String] = []
+}
+
+/// What `saqlume-run --queue` sends for a place in a project's queue (task
+/// 543). The answers, the events and what follows them are the load desk's.
+struct QueuePlaceRequest: Equatable, Sendable {
+    /// The most places one says it stands inside.
+    static let mostWithin = QueueInside.most + 1
+
+    /// `QueueProject.root(of:)` of the folder the wrapper was started in.
+    let project: String
+    let queue: String
+    let label: String
+    let command: [String]
+    let cwd: String
+    var since: Date?
+    var holding: LoadTake.Holding?
+    /// The token of a place of this queue the wrapper may be inside: it
+    /// could not read the processes above it, and the helper is to.
+    var inside: String?
+    /// The tokens of the places it says it stands inside.
+    var within: [String] = []
 }
 
 /// What an agent sends to take a phone, as it sent it. The durations stay
@@ -1003,6 +1032,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A heavy run asks the load desk for a place, and keeps its connection
     /// for the events that follow (`take_load_place`, task 148).
     case takeLoadPlace(LoadPlaceRequest)
+    /// `saqlume-run --queue` asks for a place in a project's queue
+    /// (task 543).
+    case takeQueuePlace(QueuePlaceRequest)
     /// The run took the lock of the file it was granted.
     case loadPlaceLocked(token: String)
     /// The run could not take that lock: a run outside the desk took it.
@@ -1028,6 +1060,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// An agent reads the queue, and where its own runs stand in it
     /// (`describe_load`, task 149).
     case describeLoad
+    /// A session makes, changes or removes a queue of its project on the
+    /// owner's words, and reads who stands in its queues (task 543).
+    case setQueue(QueueChangeRequest)
+    case describeQueues
 
     var kind: HelperRouteKind {
         switch self {
@@ -1165,6 +1201,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .setRequest: .setRequest
         case .setFields: .setFields
         case .takeLoadPlace: .takeLoadPlace
+        case .takeQueuePlace: .takeQueuePlace
         case .loadPlaceLocked: .loadPlaceLocked
         case .loadPlaceMissed: .loadPlaceMissed
         case .setLoadHold: .setLoadHold
@@ -1175,6 +1212,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .routineReturnAnswer: .routineReturnAnswer
         case .loadPlacePaused: .loadPlacePaused
         case .describeLoad: .describeLoad
+        case .setQueue: .setQueue
+        case .describeQueues: .describeQueues
         }
     }
 }

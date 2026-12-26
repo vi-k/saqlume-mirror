@@ -1425,4 +1425,87 @@ void main() {
       });
     });
   });
+
+  // Task 539: «выполняемые задачи показывать ровно так, как на странице "В
+  // работе" проекта» (the owner, 2026-12-26).
+  group("the tasks of an epic's own page", () {
+    final archive = [
+      _row(14, epic: 10),
+      _row(12, epic: 10),
+      _row(31, epic: 30),
+      _row(50),
+    ];
+    final items = [
+      _item(10, isEpic: true, more: _led),
+      _item(11, epic: 10, status: 'working'),
+      _item(16, epic: 10, status: 'review'),
+      _item(13, epic: 10),
+      _item(15, epic: 10, status: 'deferred'),
+      _item(17, epic: 10),
+      _item(18, epic: 10, status: 'done'),
+      _item(30, isEpic: true),
+      _item(32, epic: 30),
+      _item(40),
+    ];
+
+    test('of an epic in progress are what its section there holds', () {
+      final list = _list(items);
+      final section = trackerWorkingPlaces(
+        list,
+        waitingOnly: false,
+        archive: archive,
+        folds: const TrackerEpicFolds.none(),
+      ).firstWhere((place) => place.item.number == 10).entries;
+      final own = trackerEpicEntries(list, items.first, archive: archive);
+      expect(_said(own), _said(section));
+      expect(
+        _said(own),
+        containsAll([
+          'task 11 of 10',
+          'task 15 of 10',
+          'task 18 of 10',
+          'archived 12 of 10',
+        ]),
+      );
+      expect(_said(own).where((said) => said.contains('of 30')), isEmpty);
+    });
+
+    test('are there for one in the Backlog too, which has no section '
+        'there', () {
+      final list = _list(items);
+      expect(
+        trackerWorkingPlaces(
+          list,
+          waitingOnly: false,
+          archive: archive,
+        ).where((place) => place.item.number == 30),
+        isEmpty,
+      );
+      final epic = items.firstWhere((item) => item.number == 30);
+      expect(_said(trackerEpicEntries(list, epic, archive: archive)), [
+        'pending 1 of 30',
+        'task 32 of 30',
+        'closed 1 of 30',
+        'archived 31 of 30',
+      ]);
+    });
+
+    test('a task live again is not its row of the archive too', () {
+      final list = _list(items);
+      final said = _said(
+        trackerEpicEntries(list, items.first, archive: [_row(11, epic: 10)]),
+      );
+      expect(said, contains('task 11 of 10'));
+      expect(said, isNot(contains('archived 11 of 10')));
+    });
+
+    test('of an epic of the archive are its snapshot, all closed', () {
+      final entries = trackerEpicSnapshotEntries(archive.take(2).toList());
+      expect(_said(entries), ['archived 14 of 10', 'archived 12 of 10']);
+      expect(
+        entries.whereType<TrackerArchivedTaskEntry>().map((it) => it.under),
+        everyElement(TrackerEpicGroup.closed),
+      );
+    });
+  });
 }

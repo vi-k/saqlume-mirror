@@ -62,6 +62,10 @@ extension LiveHelperDaemon {
         }
         await nameRuns(on: desk, sessions: sessions, rows: rows, processes: processes, shape: shape)
         await desk.forgetTurns(butOf: Set(processes.map(\.identity)))
+        for queue in await loadDeskWiring.hall?.all.values.map({ $0 }) ?? [] {
+            await nameRuns(on: queue, sessions: sessions, rows: rows, processes: processes, shape: shape)
+            await queue.forgetTurns(butOf: Set(processes.map(\.identity)))
+        }
         let roots = await desk.roots()
         let placeFiles = await desk.placeFileIDs()
         let holderTokens = await desk.state().holders.map(\.token)

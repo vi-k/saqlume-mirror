@@ -27,7 +27,7 @@ enum ProjectPageTab {
 final class ProjectPageLayout {
   const ProjectPageLayout({
     this.tab = ProjectPageTab.project,
-    this.view = HeldView.full,
+    this.view = HeldView.compact,
     this.folded = const {},
     this.doneFolded = false,
   });
@@ -93,7 +93,7 @@ final class ProjectPageLayout {
 
   Map<String, Object?> toJson() => {
     if (tab != ProjectPageTab.project) 'tab': tab.name,
-    if (view != HeldView.full) 'view': view.name,
+    if (view != HeldView.compact) 'view': view.name,
     if (folded.isNotEmpty)
       'folded': {
         for (final group in TrackerEpicGroup.values)
@@ -109,7 +109,7 @@ final class ProjectPageLayout {
       tab:
           ProjectPageTab.values.asNameMap()[value['tab']] ??
           ProjectPageTab.project,
-      view: HeldView.values.asNameMap()[value['view']] ?? HeldView.full,
+      view: HeldView.of(value['view']),
       folded: Map.unmodifiable({
         if (value['folded'] case final Map stored)
           for (final group in TrackerEpicGroup.values)

@@ -688,6 +688,13 @@ and this project uses
 
 ### Changed
 
+- **A click anywhere on a plate opens its task.** Over a session's
+  Conversation a click anywhere on a task's plate or on the band of an epic or
+  a release opens its tab, not one on the number and title alone, and so does
+  a click anywhere on an epic's band over its task's tab. The sign of the kind
+  and the button of the views keep clicks of their own. In a project's **In
+  progress** tab a click opens the task itself, not its session's Conversation
+  first.
 - **A suggested command goes on its own.** In a session's Conversation, while a
   command (`/…` or `!…`) stands in the prompt or is on its way, the other
   suggestions take no click, and while the prompt holds anything else, the
@@ -794,12 +801,11 @@ and this project uses
   tags, the kind, the epic, the release, **Found in** and the mode, as a
   person and a robot, with the card's buttons at the right; the value and
   **click to choose** are in a sign's tip, and the menus are those of
-  before. What a task waits on stands as plates **In a line**, a click on one
-  opening its task. An epic shows its tasks under its bar, and its button of
-  the Conversation's views turns them **In full**, **Compact** or **In a
-  line**; each epic keeps its view over a restart. An archived task only
-  shows its bar, with no menus. **In a line** in the Conversation's header
-  a task with no stage now shows its state where the stage stands.
+  before. What a task waits on stands as small plates, a click on one opening
+  its task. An epic has two tabs under its heading: **Tasks**, its tasks as
+  **In Progress** of the project's page shows them, with the same view and
+  folds, and **Conversation**, its feed, where an epic that waits for you
+  opens. An archived task only shows its bar, with no menus.
 - **Every offer is judged before it reaches you.** A session that finds
   something beyond its task first gives it to a fresh agent, which decides by
   the project's bar whether it is a defect, and offers it only if that judge
@@ -910,10 +916,10 @@ and this project uses
   cross, the stage now solid, those ahead in a contour. The pill of a task's
   state on its plate is solid in the state's colour, so **IN PROGRESS** and
   **WAITS FOR YOU** read on any colour. A button at the right of the first band
-  goes round three views: **In full**, **Compact**, with the stages as small
-  cells, and **In a line**, a task's number and its stage now. Each session
-  keeps its view; a new one starts in full. The tasks the session closed stand
-  in a contour of the Archive's colour, those of an epic in its section.
+  turns between two views: **Compact**, with the stages as small cells, and
+  **In full**. Each session keeps its view; a new one starts compact. The tasks
+  the session closed stand in a contour of the Archive's colour, those of an
+  epic in its section.
 - **No grey on a coloured plate of the tracker.** At the top of the
   Conversation, in a task's tab and in To Do, everything quiet on a plate in
   a block's colour leans to that colour: the pills **OPEN**, **WAITS**,

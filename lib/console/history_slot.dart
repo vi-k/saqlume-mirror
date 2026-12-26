@@ -25,7 +25,7 @@ final class HistorySlot extends InheritedWidget {
     this.prompt,
     this.offers,
     this.held,
-    this.heldView = HeldView.full,
+    this.heldView = HeldView.compact,
     this.onHeldView,
     this.page,
     this.header,

@@ -86,6 +86,22 @@ final class HeavyRunParserTests: XCTestCase {
         }
     }
 
+    /// A place in a project's queue is none among the runs of the Mac (task
+    /// 543), and the one among the runs is asked for inside it.
+    func testARunInAProjectsQueueIsARunStill() {
+        for wrapper in [
+            "saqlume-run --queue landing --label show --", #""$SAQLUME_RUN_BIN" --label "a b" --queue=landing --"#,
+            QueueWords.command("landing", ""),
+        ] {
+            let wrapper = wrapper.trimmingCharacters(in: .whitespaces)
+            let found = runs(wrapper + " flutter test")
+            XCTAssertEqual(found.count, 1, wrapper)
+            XCTAssertEqual(found.first?.written, HeavyRun.Written(lead: wrapper + " ", command: "flutter test"))
+            XCTAssertEqual(runs(wrapper + " saqlume-run -- flutter test"), [], wrapper)
+        }
+        XCTAssertEqual(runs("saqlume-run -- tool/x --queue landing"), [])
+    }
+
     func testAnotherRunBesideTheWrappedOneIsSeen() {
         XCTAssertEqual(listed(#""$SAQLUME_RUN_BIN" -- swift test; flutter test"#), ["flutter test"])
     }

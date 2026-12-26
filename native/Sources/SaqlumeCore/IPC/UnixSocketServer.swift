@@ -588,7 +588,7 @@ actor UnixSocketServer {
                 // it told the stream before this answer is written waits in
                 // the stream's buffer and goes after the answer, in order.
                 let load = request.protocolVersion == SaqlumeCore.protocolVersion
-                    && request.type == HelperRouteKind.takeLoadPlace.rawValue
+                    && [HelperRouteKind.takeLoadPlace, .takeQueuePlace].contains { $0.rawValue == request.type }
                     && response.error == nil
                     ? router.loadEvents(connection: connectionID)
                     : nil

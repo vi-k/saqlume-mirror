@@ -586,6 +586,12 @@ enum HeavyRunParser {
             }
             words = words.dropFirst()
         }
+        // The place among the runs is asked for inside the project's queue:
+        // outside it, the run would hold it while it waits there.
+        while let end = DeviceCommandParser.queueWrapperEnd(Array(words)) {
+            lead += words.prefix(end).joined(separator: " ") + " "
+            words = words.dropFirst(end)
+        }
         let command = words.joined(separator: " ")
         guard !command.isEmpty, !(lead + command).contains(where: \.isNewline) else { return nil }
         return HeavyRun.Written(lead: lead, command: command)

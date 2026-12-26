@@ -491,12 +491,12 @@ void main() {
     final window = WindowController(memory: memory);
     addTearDown(window.dispose);
     const key = 'job:0123abcd';
-    window.setHeldViewOf(key, HeldView.line);
-    expect(window.layout.heldViewOf(key), HeldView.line);
+    window.setHeldViewOf(key, HeldView.full);
+    expect(window.layout.heldViewOf(key), HeldView.full);
     await pumpEventQueue();
     expect(
       WindowLayout.decode(memory.writes.last)!.heldViewOf(key),
-      HeldView.line,
+      HeldView.full,
     );
   });
 }

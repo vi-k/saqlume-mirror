@@ -1,0 +1,624 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app/action_log.dart';
+import '../console/held_header.dart' show HeldHeader, HeldViewButton;
+import '../console/held_plates.dart';
+import '../console/held_view.dart';
+import '../console/session_words.dart' show HeldTask;
+import '../l10n/app_localizations.dart';
+import '../panel/block_arrangement.dart' show CompactBlockKind;
+import '../panel/block_colour.dart' show blockPaint;
+import '../panel/blocks/agents_block.dart' show markCalling;
+import '../panel/blocks/section_colours.dart';
+import '../panel/compact_block.dart' show BlockFoldMark;
+import '../shared/app_buttons.dart' show HoverGround, PlainPress;
+import '../window/project_page_layout.dart';
+import 'tracker_book.dart';
+import 'tracker_done.dart';
+import 'tracker_filter.dart';
+import 'tracker_model.dart';
+import 'tracker_offers.dart' show trackerRefusalReason;
+import 'tracker_pill.dart';
+import 'tracker_row_entries.dart';
+import 'tracker_row_parts.dart' show trackerQuiet;
+import 'tracker_sessions.dart' show trackerHeardLive;
+import 'tracker_stage_actions.dart' show trackerToDecide;
+import 'tracker_stage_pills.dart';
+import 'tracker_task_view.dart' show TrackerHeld, trackerItemHeld;
+
+/// The plates the tasks of the tracker of [project] stand on in the centre,
+/// drawn for one build: the tab «In progress» of a project's page (task
+/// 532) and the tab «Tasks» of an epic's (task 539) draw through it, so
+/// that a change of one is a change of the other: «выполняемые задачи
+/// показывать ровно так, как на странице "В работе" проекта, т.е.
+/// последующие правки одной из них сразу переходят на другую» (the owner,
+/// 2026-12-26).
+class TrackerPlates {
+  TrackerPlates(
+    this.context, {
+    required this.book,
+    required this.project,
+    required this.list,
+    required this.page,
+    required this.onPage,
+    required this.onOpen,
+    required this.steps,
+    required this.stages,
+  }) : words = AppLocalizations.of(context)!,
+       theme = Theme.of(context);
+
+  final BuildContext context;
+  final AppLocalizations words;
+  final ThemeData theme;
+  final TrackerBook book;
+
+  /// The project's folder, absolute, and its tracker as read.
+  final String project;
+  final TrackerList list;
+
+  /// The view of the plates and the groups folded; the two tabs share them.
+  final ProjectPageLayout page;
+  final void Function(ProjectPageLayout Function(ProjectPageLayout page))
+  onPage;
+
+  /// Shows the item of the number.
+  final ValueChanged<int> onOpen;
+
+  /// What the session of an item does now, by the item's number
+  /// (`trackerSteps`).
+  final Map<int, String> steps;
+
+  /// The key each item's stages are read under, by its folder: the tab's
+  /// own, kept while the item stands there, so that a turn of the view does
+  /// not read it again.
+  final Map<String, GlobalKey> stages;
+
+  /// The folders of the items drawn.
+  final _drawn = <String>{};
+
+  /// Lets go the keys of the items not drawn, once all are.
+  void settle() => stages.removeWhere((folder, _) => !_drawn.contains(folder));
+
+  /// [item] as a plate draws it, or [row] of the archive, on a
+  /// plate of the colour of [block]. One the owner may go on with says so in
+  /// place of «open», as its row of the block does ([trackerMayGoOn]).
+  HeldKeyed held(
+    TrackerItem item, {
+    required CompactBlockKind block,
+    TrackerArchiveRow? row,
+  }) {
+    _drawn.add(item.folder);
+    final TrackerHeld held = trackerItemHeld(
+      words,
+      book,
+      project,
+      item,
+      row: row,
+    );
+    final goesOn = row == null && trackerMayGoOn(item);
+    Widget mayGoOn({bool flush = false}) => TrackerPill(
+      words: words.trackerMayGoOnPill,
+      colour: markCalling(Theme.of(context).brightness),
+      onPlate: true,
+      flush: flush,
+    );
+    final HeldTask task = (
+      kind: held.kind,
+      type: held.type,
+      workflow: held.workflow,
+      routine: held.routine,
+      routineKind: held.routineKind,
+      number: held.number,
+      title: held.title,
+      label: held.label,
+      state: goesOn ? words.trackerMayGoOnPill.toLowerCase() : held.state,
+      pill: goesOn ? (_) => mayGoOn() : held.pill,
+      lineState: goesOn ? (_) => mayGoOn(flush: true) : held.lineState,
+      calling: held.calling,
+      plainWork: !goesOn && held.plainWork,
+      block: block,
+      open: () => onOpen(item.number),
+      turnType: null,
+      stages: held.stages,
+      progress: held.progress,
+      epic: null,
+      within: null,
+    );
+    return (task: task, stages: stages[item.folder] ??= GlobalKey());
+  }
+
+  /// What stands before the state of [item]: what is wrong with its folder,
+  /// and how much waits for the owner's decision.
+  List<Widget> beside(TrackerItem item) {
+    final decide = trackerToDecide(
+      item,
+      list.workflow,
+      heardLive: trackerHeardLive(item, book.sessions),
+    );
+    return [
+      for (final (wrong, says) in [
+        (item.duplicate, words.todoTrackerTwoFolders),
+        (item.headerBroken, words.todoTrackerHeaderBroken),
+      ])
+        if (wrong)
+          Text(
+            says,
+            style: trackerPlateType(
+              theme,
+              12,
+            ).copyWith(color: theme.colorScheme.error),
+          ),
+      if (decide > 0)
+        TrackerOffersPill(
+          key: ValueKey('tracker-working-decide-${item.number}'),
+          count: decide,
+        ),
+    ];
+  }
+
+  static Widget? _rowOf(List<Widget> beside) => beside.isEmpty
+      ? null
+      : Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (index, each) in beside.indexed) ...[
+              if (index > 0) const SizedBox(width: 6),
+              each,
+            ],
+          ],
+        );
+
+  /// A task on its plate, in its [epic]'s section or in none; one not begun
+  /// ([brief]) in one line in the full view too.
+  Widget plate(
+    TrackerItem item, {
+    required CompactBlockKind block,
+    SectionPaint? epic,
+    bool brief = false,
+  }) {
+    final keyed = held(item, block: block);
+    final beside = _rowOf(this.beside(item));
+    return HeldTaskPlate(
+      keyed,
+      view: brief ? HeldView.compact : page.view,
+      epic: epic,
+      step: brief ? null : steps[item.number],
+      beside: beside,
+    );
+  }
+
+  /// A task done, on a plate of the Archive's colour: «Выполненные
+  /// показывать тоже плашкой с этапами. цвет брать блока "Архив"» (the
+  /// owner, 2026-12-26). [at], when it closed, before its state.
+  Widget donePlate(TrackerDone done, {SectionPaint? epic, String? at}) {
+    final keyed = held(
+      done.item,
+      block: CompactBlockKind.trackerArchive,
+      row: done.row,
+    );
+    final colour = blockPaint(
+      context,
+      CompactBlockKind.trackerArchive,
+    ).colour(theme.brightness);
+    return HeldTaskPlate(
+      keyed,
+      view: page.view,
+      epic: epic,
+      beside: at == null
+          ? null
+          : closedAt(done, at, trackerQuiet(theme, colour)),
+    );
+  }
+
+  /// When [done] closed, [at] in words, in [colour].
+  Widget closedAt(TrackerDone done, String at, Color colour) => Text(
+    at,
+    key: ValueKey('tracker-working-closed-${done.item.number}'),
+    maxLines: 1,
+    softWrap: false,
+    style: trackerPlateType(theme, 12).copyWith(color: colour),
+  );
+
+  /// A row that folds what stands under it.
+  Widget fold(
+    String says,
+    Color colour, {
+    required Key key,
+    required bool folded,
+    required Act act,
+    required VoidCallback onPressed,
+  }) => PlainPress(
+    key: key,
+    act: act,
+    onPressed: onPressed,
+    child: Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Row(
+        children: [
+          BlockFoldMark(folded: folded, color: colour),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              says,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: trackerPlateType(theme, 12).copyWith(color: colour),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  /// Why the archive could not be read whole, under what was; none when it
+  /// was.
+  Widget? archiveProblem() => switch (book.archiveProblem(project)) {
+    final problem? => Text(
+      words.trackerArchiveProblem(trackerRefusalReason(words, problem)),
+      key: const ValueKey('tracker-working-archive-problem'),
+      style: trackerPlateType(
+        theme,
+        12,
+      ).copyWith(color: theme.colorScheme.error),
+    ),
+    null => null,
+  };
+
+  /// The tasks of [epic] by group, as [entries] lay them, on the ground of
+  /// its section in [paint]: those begun, then those not begun and those
+  /// done, each under the row that folds it. One dropped is in the Archive
+  /// alone.
+  List<Widget> epicTasks(
+    TrackerItem epic,
+    List<TrackerRowEntry> entries,
+    SectionPaint paint,
+  ) {
+    final begun = <Widget>[];
+    final pending = <Widget>[];
+    final done = <TrackerDone>[];
+    for (final entry in entries) {
+      switch (entry) {
+        case TrackerEpicTaskEntry(:final item, :final under):
+          switch (under) {
+            case TrackerEpicGroup.closed:
+              if (item.status == TrackerStatus.done) {
+                done.add(TrackerDone.live(item));
+              }
+            case TrackerEpicGroup.pending:
+              pending.add(
+                plate(
+                  item,
+                  // The block it would stand in alone: «"В ожидании" тоже
+                  // хотелось бы другим цветом. поставь пока из
+                  // соответствующих блоков» (the owner, 2026-12-26).
+                  block: item.status == TrackerStatus.deferred
+                      ? CompactBlockKind.trackerDeferred
+                      : CompactBlockKind.todo,
+                  epic: paint,
+                  brief: true,
+                ),
+              );
+            case TrackerEpicGroup.working || null:
+              begun.add(
+                plate(
+                  item,
+                  block: CompactBlockKind.trackerWorking,
+                  epic: paint,
+                ),
+              );
+          }
+        case TrackerArchivedTaskEntry(:final row):
+          if (row.status == TrackerStatus.done) {
+            done.add(TrackerDone.archived(row));
+          }
+        case _:
+      }
+    }
+    done.sort(TrackerDone.latestFirst);
+    final quiet = trackerQuiet(theme, heldSectionColours(theme, paint).colour);
+    final n = epic.number;
+    List<Widget> group(TrackerEpicGroup group, String says, List<Widget> all) {
+      if (all.isEmpty) return const [];
+      final folded = page.isFolded(group, n);
+      return [
+        fold(
+          says,
+          quiet,
+          key: ValueKey('tracker-working-fold-${group.name}-$n'),
+          folded: folded,
+          act: Act(OwnerAction.blockFold, what: group, item: n, on: !folded),
+          onPressed: () =>
+              onPage((page) => page.withFolded(group, n, folded: !folded)),
+        ),
+        if (!folded) ...all,
+      ];
+    }
+
+    return [
+      ...begun,
+      ...group(
+        TrackerEpicGroup.pending,
+        words.trackerPendingFold(pending.length),
+        pending,
+      ),
+      ...group(TrackerEpicGroup.closed, words.trackerClosedFold(done.length), [
+        for (final each in done) donePlate(each, epic: paint),
+      ]),
+    ];
+  }
+}
+
+/// The tabs under the heading of an epic's page (task 539): «сделать две
+/// подвкладки под шапкой эпика: одна - выполняемые задачи, вторая -
+/// беседа» (the owner, 2026-12-26).
+enum TrackerEpicTab { tasks, talk }
+
+/// The row of the tabs of the page of epic [number], [shown] the one shown,
+/// in the colours of its band; on [TrackerEpicTab.tasks] the button of the
+/// views at its end. [waits] is a dot on the conversation: the epic waits
+/// for the owner, and how is said there.
+class TrackerEpicTabs extends StatelessWidget {
+  const TrackerEpicTabs({
+    super.key,
+    required this.number,
+    required this.paint,
+    required this.shown,
+    required this.waits,
+    required this.view,
+    required this.onTab,
+    required this.onView,
+  });
+
+  final int number;
+  final SectionPaint paint;
+  final TrackerEpicTab shown;
+  final bool waits;
+  final HeldView view;
+  final ValueChanged<TrackerEpicTab> onTab;
+  final ValueChanged<HeldView> onView;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final colours = heldSectionColours(Theme.of(context), paint);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: _tab(
+                    context,
+                    TrackerEpicTab.tasks,
+                    words.trackerEpicTabTasks,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: _tab(
+                    context,
+                    TrackerEpicTab.talk,
+                    words.trackerEpicTabTalk,
+                    waits: waits ? words.trackerEpicTabWaits : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (shown == TrackerEpicTab.tasks)
+            HeldViewButton(
+              key: const ValueKey('tracker-epic-view'),
+              view: view,
+              colour: colours.words,
+              onView: onView,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tab(
+    BuildContext context,
+    TrackerEpicTab tab,
+    String says, {
+    String? waits,
+  }) {
+    final theme = Theme.of(context);
+    final colours = heldSectionColours(theme, paint);
+    final on = tab == shown;
+    final act = Act(
+      OwnerAction.epicTab,
+      what: switch (tab) {
+        TrackerEpicTab.tasks => ActOf.tasks,
+        TrackerEpicTab.talk => ActOf.conversation,
+      },
+      item: number,
+    );
+    return Semantics(
+      button: true,
+      selected: on,
+      label: waits == null ? says : '$says, $waits',
+      onTap: acted(act, () => onTab(tab)),
+      excludeSemantics: true,
+      child: PlainPress(
+        key: ValueKey('tracker-epic-tab-${tab.name}'),
+        act: act,
+        onPressed: () => onTab(tab),
+        child: HoverGround(
+          child: Container(
+            height: 26,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  width: 2,
+                  color: on ? colours.words : Colors.transparent,
+                ),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    says,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: trackerPlateType(theme, 13).copyWith(
+                      color: on
+                          ? colours.words
+                          : trackerQuiet(theme, colours.colour),
+                      fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                ),
+                if (waits != null) ...[
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: waits,
+                    child: Container(
+                      key: const ValueKey('tracker-epic-tab-waits'),
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: markCalling(theme.brightness),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The tab «Tasks» of the page of [epic] (task 539): its tasks as its
+/// section on the tab «In progress» of its project's page has them, over the
+/// whole room under the page's heading, on the ground of that section.
+class TrackerEpicTasks extends StatefulWidget {
+  const TrackerEpicTasks({
+    super.key,
+    required this.book,
+    required this.project,
+    required this.epic,
+    required this.paint,
+    this.archived,
+    required this.page,
+    required this.onPage,
+    required this.onOpen,
+    this.steps = const {},
+  });
+
+  final TrackerBook book;
+
+  /// The project's folder, absolute.
+  final String project;
+  final TrackerItem epic;
+
+  /// The colours of the page's heading, those of the epic's block.
+  final SectionPaint paint;
+
+  /// The tasks of an epic of the archive, which its snapshot has; none for a
+  /// live epic, whose tasks the list and the archive have.
+  final List<TrackerArchiveRow>? archived;
+
+  /// See [TrackerPlates].
+  final ProjectPageLayout page;
+  final void Function(ProjectPageLayout Function(ProjectPageLayout page))
+  onPage;
+  final ValueChanged<int> onOpen;
+  final Map<int, String> steps;
+
+  @override
+  State<TrackerEpicTasks> createState() => _TrackerEpicTasksState();
+}
+
+class _TrackerEpicTasksState extends State<TrackerEpicTasks> {
+  final _stages = <String, GlobalKey>{};
+
+  @override
+  Widget build(BuildContext context) {
+    final book = widget.book;
+    final list = book.list(widget.project);
+    if (list == null) return const SizedBox.shrink();
+    final plates = TrackerPlates(
+      context,
+      book: book,
+      project: widget.project,
+      list: list,
+      page: widget.page,
+      onPage: widget.onPage,
+      onOpen: widget.onOpen,
+      steps: widget.steps,
+      stages: _stages,
+    );
+    final epic = widget.epic;
+    final snapshot = widget.archived;
+    final paint = widget.paint;
+    final tasks = plates.epicTasks(
+      epic,
+      snapshot == null
+          ? trackerEpicEntries(
+              list,
+              epic,
+              archive: book.archive(widget.project)?.rows ?? const [],
+            )
+          : trackerEpicSnapshotEntries(snapshot),
+      paint,
+    );
+    plates.settle();
+    // The tasks of a live epic that closed are in the archive, read after
+    // the list: while it is not read, or could not be, that there are none
+    // is not known.
+    final problem = snapshot == null ? plates.archiveProblem() : null;
+    final none =
+        tasks.isEmpty &&
+        problem == null &&
+        (snapshot != null || !book.archiveReading(widget.project));
+    final rows = [
+      ...tasks,
+      ?problem,
+      if (none)
+        Text(
+          plates.words.trackerEpicNoTasks,
+          key: const ValueKey('tracker-epic-none'),
+          style: trackerPlateType(
+            plates.theme,
+            HeldHeader.titleSize,
+          ).copyWith(color: plates.theme.colorScheme.onSurfaceVariant),
+        ),
+    ];
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return SingleChildScrollView(
+      // Where it was left, while the window is open.
+      key: PageStorageKey('tracker-epic:${widget.project}#${epic.number}'),
+      padding: HeldHeader.inset,
+      child: DecoratedBox(
+        key: const ValueKey('tracker-epic-tasks'),
+        decoration: BoxDecoration(
+          color: heldSectionColours(plates.theme, paint).ground,
+          borderRadius: BorderRadius.circular(heldSectionRadius),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(HeldHeader.gap),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (index, row) in rows.indexed) ...[
+                if (index > 0) const SizedBox(height: HeldHeader.gap),
+                row,
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
