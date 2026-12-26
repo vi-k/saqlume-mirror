@@ -1244,6 +1244,7 @@ final class ViewerSessionWireTests: XCTestCase {
             pid: 51_840,
             startedAt: Date(timeIntervalSince1970: 1_792_034_400),
             tty: "ttys012",
+            ttyLeader: 51_102,
             cwd: "~/development/my/saqlume",
             cwdBasename: "saqlume",
             inConversation: true,
@@ -1257,7 +1258,7 @@ final class ViewerSessionWireTests: XCTestCase {
         XCTAssertEqual(
             Set(row.keys),
             [
-                "id", "vendor", "name", "pid", "started_at", "tty", "cwd", "cwd_basename",
+                "id", "vendor", "name", "pid", "started_at", "tty", "tty_leader", "cwd", "cwd_basename",
                 "in_conversation", "stopped", "account_slot",
             ]
         )

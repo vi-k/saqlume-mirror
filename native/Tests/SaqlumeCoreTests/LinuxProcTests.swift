@@ -13,12 +13,13 @@ final class LinuxProcTests: XCTestCase {
     // MARK: - stat
 
     func testTheNameEndsAtTheLastParenthesis() throws {
-        let line = "4242 (a) b (c)) S 1 4242 4242 34817 4242 4194560 1 2 3 4 150 25 7 3 20 0 1 0 98765 1000 200 18446744073709551615"
+        let line = "4242 (a) b (c)) S 1 4242 4240 34817 4242 4194560 1 2 3 4 150 25 7 3 20 0 1 0 98765 1000 200 18446744073709551615"
         let stat = try XCTUnwrap(ProcStat(line))
         XCTAssertEqual(stat.name, "a) b (c)")
         XCTAssertEqual(stat.state, "S")
         XCTAssertEqual(stat.parentPID, 1)
         XCTAssertEqual(stat.processGroupID, 4242)
+        XCTAssertEqual(stat.sessionLeader, 4240)
         XCTAssertEqual(stat.terminal, 34817)
         XCTAssertEqual(stat.userTicks, 150)
         XCTAssertEqual(stat.systemTicks, 25)

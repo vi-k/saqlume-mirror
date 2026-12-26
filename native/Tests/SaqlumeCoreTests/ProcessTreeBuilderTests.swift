@@ -368,6 +368,44 @@ final class ProcessTreeBuilderTests: XCTestCase {
     }
 
     #if os(macOS)
+    /// The terminal and the process it was opened with, both the kernel's:
+    /// `script` opens a terminal and starts the shell that leads it, and what
+    /// the shell runs says that shell (task 528). A process with no terminal
+    /// says neither.
+    func testDarwinLibprocNamesTheLeaderOfATerminal() throws {
+        let script = Process()
+        script.executableURL = URL(fileURLWithPath: "/usr/bin/script")
+        script.arguments = ["-q", "/dev/null", "/bin/sh", "-c", "/bin/sleep 30; true"]
+        script.standardInput = Pipe()
+        script.standardOutput = Pipe()
+        try script.run()
+        defer { script.terminate(); script.waitUntilExit() }
+        let system = DarwinLibprocSystem()
+        func child(of parent: Int32) throws -> LibprocProcessMetadata? {
+            try system.listProcessIDs().lazy
+                .compactMap { try? system.processMetadata(pid: $0) }
+                .first { $0.parentPID == parent }
+        }
+        var shell: LibprocProcessMetadata?
+        var sleeper: LibprocProcessMetadata?
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            shell = try child(of: script.processIdentifier)
+            sleeper = try shell.flatMap { try child(of: $0.identity.pid) }
+            usleep(20_000)
+        } while sleeper?.basename != "sleep" && Date() < deadline
+        defer { if let sleeper { kill(sleeper.identity.pid, SIGTERM) } }
+
+        let leader = try XCTUnwrap(shell)
+        XCTAssertNotNil(leader.tty)
+        XCTAssertEqual(leader.ttyLeader, leader.identity.pid)
+        XCTAssertEqual(sleeper?.tty, leader.tty)
+        XCTAssertEqual(sleeper?.ttyLeader, leader.identity.pid)
+        for process in try system.listProcessIDs().compactMap({ try system.processMetadata(pid: $0) }) {
+            XCTAssertEqual(process.tty == nil, process.ttyLeader == nil, "told together or not at all")
+        }
+    }
+
     /// Ctrl+Z, read where the helper already reads every process: a child
     /// stopped by a signal is stopped in its metadata, and let go on, it is
     /// not. The real call, because the field is the kernel's.

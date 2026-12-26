@@ -1604,6 +1604,7 @@ extension LiveHelperDaemon {
                     parentSessionName: parentSessions[$0.rootIdentity]?.name,
                     parentSessionId: parentSessions[$0.rootIdentity]?.id,
                     tty: $0.tty,
+                    ttyLeader: $0.ttyLeader,
                     ancestorTty: $0.ancestorTTY,
                     jobId: delta.jobs[$0.id],
                     forgottenName: delta.jobs[$0.id]
@@ -1706,6 +1707,7 @@ extension LiveHelperDaemon {
                     pid: $0.rootIdentity.pid,
                     startedAt: $0.rootIdentity.startDate,
                     tty: $0.tty,
+                    ttyLeader: $0.ttyLeader,
                     cwd: Self.homeRelative($0.cwd, home: home),
                     cwdBasename: URL(fileURLWithPath: $0.cwd).lastPathComponent,
                     inConversation: $0.inConversation,

@@ -4035,6 +4035,26 @@ final class SessionTrackerTests: XCTestCase {
         XCTAssertEqual(session.seen().tty, "ttys041")
     }
 
+    /// A window closed stays a row until two scans have missed it, on a
+    /// terminal that may be the next one's by then: the row says whose it was
+    /// to the end, and the window tells the two apart by it (task 528).
+    func testARowAScanMissedKeepsTheLeaderOfItsTerminal() throws {
+        let tracker = makeTracker()
+        let now = Date(timeIntervalSince1970: 1_777_000_400)
+        let closed = agentSnapshot(pid: 42, tty: "ttys041", ttyLeader: 40)
+        _ = tracker.reconcile(processes: [closed], events: [], now: now)
+
+        let rows = tracker.reconcile(
+            processes: [agentSnapshot(pid: 52, startTime: 200, tty: "ttys041", ttyLeader: 50)],
+            events: [], now: now.addingTimeInterval(5)
+        ).sessions
+
+        XCTAssertEqual(rows.map(\.rootIdentity.pid), [42, 52])
+        XCTAssertEqual(rows.map(\.tty), ["ttys041", "ttys041"])
+        XCTAssertEqual(rows.map(\.ttyLeader), [40, 50])
+        XCTAssertEqual(rows.map { $0.seen().ttyLeader }, [40, 50])
+    }
+
     func testBridgeCodecPreservesSameSecondHookTransitionOrder() throws {
         let base = Date(timeIntervalSince1970: 1_777_000_400)
         var receivedTimes = [
@@ -5738,7 +5758,7 @@ final class SessionTrackerTests: XCTestCase {
         ]
         if window {
             processes.append(backgroundProcess(
-                60, parent: 1, start: 100, path: claude, cwd: enarche, tty: "ttys004"
+                60, parent: 1, start: 100, path: claude, cwd: enarche, tty: "ttys004", leader: 60
             ))
         }
         if startsACodex {
@@ -5754,7 +5774,8 @@ final class SessionTrackerTests: XCTestCase {
 
     private func backgroundProcess(
         _ pid: Int32, parent: Int32, start: UInt64, path: String?, cwd: String,
-        percent: Double = 0.1, tty: String? = nil, uid: uid_t = 501, stopped: Bool = false
+        percent: Double = 0.1, tty: String? = nil, leader: Int32? = nil, uid: uid_t = 501,
+        stopped: Bool = false
     ) -> ProcessSnapshot {
         ProcessSnapshot(
             identity: ProcessIdentity(pid: pid, startTime: start, uid: uid),
@@ -5765,6 +5786,7 @@ final class SessionTrackerTests: XCTestCase {
             residentBytes: 1_024,
             basename: path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "2.1.237",
             tty: tty,
+            ttyLeader: leader,
             stopped: stopped
         )
     }
@@ -5772,8 +5794,11 @@ final class SessionTrackerTests: XCTestCase {
     /// `claude agents` in a tab of its own (80, under its shell 81).
     private var agentsInAnotherTab: [ProcessSnapshot] {
         [
-            backgroundProcess(81, parent: 1, start: 500, path: "/bin/zsh", cwd: "/Users/example", tty: "ttys011"),
-            backgroundProcess(80, parent: 81, start: 501, path: Self.backgroundClaude, cwd: "/Users/example", tty: "ttys011"),
+            backgroundProcess(81, parent: 1, start: 500, path: "/bin/zsh", cwd: "/Users/example", tty: "ttys011", leader: 81),
+            backgroundProcess(
+                80, parent: 81, start: 501, path: Self.backgroundClaude, cwd: "/Users/example",
+                tty: "ttys011", leader: 81
+            ),
         ]
     }
 
@@ -6123,6 +6148,7 @@ final class SessionTrackerTests: XCTestCase {
 
         let shown = try row(after: 0)
         XCTAssertEqual(shown.tty, "ttys011")
+        XCTAssertEqual(shown.ttyLeader, 81, "the shell its viewer's tab was opened with, not the job's own")
         tracker.setOwnerTerminal("ttys004", at: now)
         files.set(backgroundFiles(parkedAt: parked, jobSaidAt: now.addingTimeInterval(4)))
         _ = try row(after: 5)
@@ -6133,6 +6159,7 @@ final class SessionTrackerTests: XCTestCase {
         traces.set(records: [trace(of: 60, openedAt: 1_777_000_620_000), trace(of: 80, openedAt: 1_777_000_560_000)])
         let back = try row(after: 35)
         XCTAssertEqual(back.tty, "ttys004", "the window opened it again, and is the later now")
+        XCTAssertEqual(back.ttyLeader, 60)
         XCTAssertEqual(back.id, shown.id)
     }
 
@@ -6570,11 +6597,11 @@ final class SessionTrackerTests: XCTestCase {
             files: MetadataPerProcess(byPID: backgroundFiles(parkedAt: parked)),
             viewers: ViewerTraces(workers: roster())
         )
-        func viewer(_ pid: Int32, start: UInt64, _ name: String, _ tty: String, _ cwd: String) -> TrackedViewer {
+        func viewer(_ pid: Int32, start: UInt64, _ name: String, _ tty: String, leader: Int32? = nil, _ cwd: String) -> TrackedViewer {
             TrackedViewer(
                 id: "viewer-claude-501-\(pid)-\(start)", vendor: .claude,
                 rootIdentity: ProcessIdentity(pid: pid, startTime: start, uid: 501),
-                name: name, tty: tty, cwd: cwd, inConversation: false
+                name: name, tty: tty, ttyLeader: leader, cwd: cwd, inConversation: false
             )
         }
 
@@ -6584,8 +6611,8 @@ final class SessionTrackerTests: XCTestCase {
         )
 
         XCTAssertEqual(delta.viewers, [
-            viewer(60, start: 100, "claude agents", "ttys004", "/Users/example/enarche"),
-            viewer(80, start: 501, "claude agents", "ttys011", "/Users/example"),
+            viewer(60, start: 100, "claude agents", "ttys004", leader: 60, "/Users/example/enarche"),
+            viewer(80, start: 501, "claude agents", "ttys011", leader: 81, "/Users/example"),
             viewer(86, start: 700, "claude attach", "ttys040", "/Users/example"),
         ])
         XCTAssertEqual(delta.sessions.map(\.rootIdentity.pid), [61, 72], "no viewer is a session")
@@ -7348,6 +7375,7 @@ final class SessionTrackerTests: XCTestCase {
         startTime: UInt64 = 100,
         cpuPercent: MachineCPUShare = MachineCPUShare(percent: 3),
         tty: String? = nil,
+        ttyLeader: Int32? = nil,
         parentPID: Int32 = 1
     ) -> ProcessSnapshot {
         ProcessSnapshot(
@@ -7358,7 +7386,8 @@ final class SessionTrackerTests: XCTestCase {
             cpuPercent: cpuPercent,
             residentBytes: 1_024,
             basename: "codex",
-            tty: tty
+            tty: tty,
+            ttyLeader: ttyLeader
         )
     }
 

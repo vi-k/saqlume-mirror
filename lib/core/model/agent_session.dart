@@ -181,6 +181,7 @@ class AgentSession {
     this.parentSessionName,
     this.parentSessionId,
     this.tty,
+    this.ttyLeader,
     this.ancestorTty,
     this.jobId,
     this.threadId,
@@ -451,6 +452,11 @@ class AgentSession {
   /// window shows it is the host's to find out; the panel only asks.
   final String? tty;
 
+  /// The process the terminal [tty] names was opened with: the leader of its
+  /// session. Nothing with no terminal or from a helper too old to say. See
+  /// [Snapshot.onTerminals].
+  final int? ttyLeader;
+
   /// When an event of this session's hooks last reached the helper, and nothing
   /// when none ever has or when the helper is too old to say.
   ///
@@ -599,6 +605,16 @@ class AgentSession {
     unloaded: unloaded,
   );
 
+  /// This session in no terminal: see [Snapshot.onTerminals].
+  AgentSession withoutTty() => _with(
+    forgottenName: forgottenName,
+    accountSlot: accountSlot,
+    attention: attention,
+    own: own,
+    unloaded: unloaded,
+    inTerminal: false,
+  );
+
   /// This session made Saqlume's, or foreign, by the owner's press, until the
   /// helper says the same. Its unloaded conversation, if it is one, too.
   /// Every other field as it was.
@@ -654,6 +670,7 @@ class AgentSession {
     required bool? own,
     required UnloadedSession? unloaded,
     bool measured = true,
+    bool inTerminal = true,
   }) => AgentSession(
     id: id,
     vendor: vendor,
@@ -700,7 +717,8 @@ class AgentSession {
     parentPlugin: parentPlugin,
     parentSessionName: parentSessionName,
     parentSessionId: parentSessionId,
-    tty: tty,
+    tty: inTerminal ? tty : null,
+    ttyLeader: inTerminal ? ttyLeader : null,
     ancestorTty: ancestorTty,
     jobId: jobId,
     threadId: threadId,
@@ -825,6 +843,9 @@ class AgentSession {
     parentSessionName: optionalString(json, 'parent_session_name'),
     parentSessionId: optionalString(json, 'parent_session_id'),
     tty: json['tty'] == null ? null : requiredString(json, 'tty'),
+    ttyLeader: json['tty_leader'] == null
+        ? null
+        : requiredInt(json, 'tty_leader'),
     ancestorTty: json['ancestor_tty'] == null
         ? null
         : requiredString(json, 'ancestor_tty'),
@@ -893,6 +914,7 @@ class AgentSession {
       other.parentSessionName == parentSessionName &&
       other.parentSessionId == parentSessionId &&
       other.tty == tty &&
+      other.ttyLeader == ttyLeader &&
       other.ancestorTty == ancestorTty &&
       other.jobId == jobId &&
       other.threadId == threadId &&
@@ -956,6 +978,7 @@ class AgentSession {
     parentSessionName,
     parentSessionId,
     tty,
+    ttyLeader,
     ancestorTty,
     jobId,
     threadId,
@@ -1817,6 +1840,7 @@ class ViewerSession {
     required this.pid,
     required this.startedAt,
     required this.tty,
+    this.ttyLeader,
     required this.cwd,
     required this.cwdBasename,
     required this.inConversation,
@@ -1836,6 +1860,9 @@ class ViewerSession {
 
   /// The terminal the viewer runs in, which a press on the row goes to.
   final String tty;
+
+  /// The leader of the session [tty] belongs to ([AgentSession.ttyLeader]).
+  final int? ttyLeader;
 
   /// Where the viewer was started, with the owner's home written `~` by the
   /// helper, as a session row's is.
@@ -1869,6 +1896,7 @@ class ViewerSession {
     name: name,
     pid: pid,
     tty: tty,
+    ttyLeader: ttyLeader,
     accountSlot: accountSlot,
     viewer: this,
   );
@@ -1880,6 +1908,9 @@ class ViewerSession {
     pid: requiredInt(json, 'pid'),
     startedAt: requiredDateTime(json, 'started_at'),
     tty: requiredString(json, 'tty'),
+    ttyLeader: json['tty_leader'] == null
+        ? null
+        : requiredInt(json, 'tty_leader'),
     cwd: requiredString(json, 'cwd'),
     cwdBasename: requiredString(json, 'cwd_basename'),
     inConversation: json['in_conversation'] == true,
@@ -1896,6 +1927,7 @@ class ViewerSession {
       other.pid == pid &&
       other.startedAt == startedAt &&
       other.tty == tty &&
+      other.ttyLeader == ttyLeader &&
       other.cwd == cwd &&
       other.cwdBasename == cwdBasename &&
       other.inConversation == inConversation &&
@@ -1910,6 +1942,7 @@ class ViewerSession {
     pid,
     startedAt,
     tty,
+    ttyLeader,
     cwd,
     cwdBasename,
     inConversation,

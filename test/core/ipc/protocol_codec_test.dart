@@ -355,6 +355,7 @@ void main() {
     expect(viewer.pid, 51840);
     expect(viewer.startedAt, DateTime.utc(2026, 10, 15, 3, 20));
     expect(viewer.tty, 'ttys012');
+    expect(viewer.ttyLeader, 51102);
     expect(viewer.cwd, '~/development/my/saqlume');
     expect(viewer.cwdBasename, 'saqlume');
     expect(viewer.inConversation, isTrue);

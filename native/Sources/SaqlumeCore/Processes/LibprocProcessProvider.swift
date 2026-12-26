@@ -17,6 +17,11 @@ struct LibprocProcessMetadata: Equatable, Sendable {
     /// to know; this is the one fact that lets the host find out.
     let tty: String?
 
+    /// The leader of the session `tty` belongs to: the process the terminal
+    /// was opened with. A terminal closed is the next one's by the same name,
+    /// and the leader tells the two apart (task 528).
+    let ttyLeader: Int32?
+
     /// Stopped by a signal and standing until it is let go on: Ctrl+Z in its
     /// terminal, or `kill -STOP`. The kernel says which state, not which
     /// signal.
@@ -31,6 +36,7 @@ struct LibprocProcessMetadata: Equatable, Sendable {
         parentPID: Int32,
         basename: String,
         tty: String? = nil,
+        ttyLeader: Int32? = nil,
         stopped: Bool = false,
         processGroupID: Int32? = nil
     ) {
@@ -38,9 +44,16 @@ struct LibprocProcessMetadata: Equatable, Sendable {
         self.parentPID = parentPID
         self.basename = basename
         self.tty = tty
+        self.ttyLeader = ttyLeader
         self.stopped = stopped
         self.processGroupID = processGroupID
     }
+}
+
+/// The leader of the session `pid` is in, and nothing once it has gone.
+func sessionLeader(of pid: Int32) -> Int32? {
+    let leader = getsid(pid)
+    return leader > 0 ? leader : nil
 }
 
 /// The name of a terminal device, as the kernel names it, or nothing when the
@@ -316,6 +329,7 @@ final class LibprocProcessProvider: ProcessProviding, @unchecked Sendable {
                     residentBytes: details.residentBytes,
                     basename: metadata.basename,
                     tty: metadata.tty,
+                    ttyLeader: metadata.ttyLeader,
                     stopped: metadata.stopped,
                     processGroupID: metadata.processGroupID
                 ))
@@ -445,11 +459,17 @@ struct DarwinLibprocSystem: LibprocSystemCalling {
         var command = info.pbi_comm
         let registeredName = decodeFixedCString(&name)
         let basename = registeredName.isEmpty ? decodeFixedCString(&command) : registeredName
+        // Told together or not at all: a process that has gone since has no
+        // leader to ask of, and its terminal's name alone may be another's.
+        let named = terminalName(device: info.e_tdev)
+        let leader = named == nil ? nil : sessionLeader(of: pid)
+        let tty = leader == nil ? nil : named
         return LibprocProcessMetadata(
             identity: ProcessIdentity(pid: pid, startTime: startTime, uid: info.pbi_uid),
             parentPID: Int32(bitPattern: info.pbi_ppid),
             basename: basename,
-            tty: terminalName(device: info.e_tdev),
+            tty: tty,
+            ttyLeader: leader,
             stopped: info.pbi_status == UInt32(SSTOP),
             processGroupID: Int32(bitPattern: info.pbi_pgid)
         )

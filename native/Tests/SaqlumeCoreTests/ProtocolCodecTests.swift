@@ -335,6 +335,7 @@ final class ProtocolCodecTests: XCTestCase {
             pid: 51840,
             startedAt: Date(timeIntervalSince1970: 1_792_034_400),
             tty: "ttys012",
+            ttyLeader: 51102,
             cwd: "~/development/my/saqlume",
             cwdBasename: "saqlume",
             inConversation: true,

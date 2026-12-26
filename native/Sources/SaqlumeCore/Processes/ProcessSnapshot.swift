@@ -22,6 +22,11 @@ struct ProcessSnapshot: Decodable, Equatable, Sendable {
     /// The controlling terminal, as `ps` names it, and nothing without one.
     let tty: String?
 
+    /// The leader of the session `tty` belongs to: the process the terminal
+    /// was opened with. A terminal closed is the next one's by the same name,
+    /// and the leader tells the two apart (task 528).
+    let ttyLeader: Int32?
+
     /// Stopped by a signal — Ctrl+Z in its terminal, or `kill -STOP`.
     let stopped: Bool
 
@@ -39,6 +44,7 @@ struct ProcessSnapshot: Decodable, Equatable, Sendable {
         residentBytes: UInt64,
         basename: String,
         tty: String? = nil,
+        ttyLeader: Int32? = nil,
         stopped: Bool = false,
         processGroupID: Int32? = nil
     ) {
@@ -50,6 +56,7 @@ struct ProcessSnapshot: Decodable, Equatable, Sendable {
         self.residentBytes = residentBytes
         self.basename = basename
         self.tty = tty
+        self.ttyLeader = ttyLeader
         self.stopped = stopped
         self.processGroupID = processGroupID
     }
@@ -65,6 +72,7 @@ struct ProcessSnapshot: Decodable, Equatable, Sendable {
         case residentBytes
         case basename
         case tty
+        case ttyLeader
         case stopped
         case processGroupID = "pgid"
     }
@@ -87,6 +95,7 @@ struct ProcessSnapshot: Decodable, Equatable, Sendable {
         basename = try container.decode(String.self, forKey: .basename)
         // Fixtures written before the field simply have none.
         tty = try container.decodeIfPresent(String.self, forKey: .tty)
+        ttyLeader = try container.decodeIfPresent(Int32.self, forKey: .ttyLeader)
         stopped = try container.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
         processGroupID = try container.decodeIfPresent(Int32.self, forKey: .processGroupID)
     }

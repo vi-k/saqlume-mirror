@@ -27,6 +27,9 @@ struct ViewerSession: Codable, Equatable, Sendable {
     /// The terminal the viewer runs in, which a press on the row goes to.
     let tty: String
 
+    /// The leader of the session `tty` belongs to: see `AgentSession.ttyLeader`.
+    let ttyLeader: Int32?
+
     /// Where the viewer was started, with the owner's home written `~`, as
     /// a session row's `cwd` is and for the same reason.
     let cwd: String
@@ -51,6 +54,7 @@ struct ViewerSession: Codable, Equatable, Sendable {
         pid: Int32,
         startedAt: Date,
         tty: String,
+        ttyLeader: Int32? = nil,
         cwd: String,
         cwdBasename: String,
         inConversation: Bool,
@@ -63,6 +67,7 @@ struct ViewerSession: Codable, Equatable, Sendable {
         self.pid = pid
         self.startedAt = startedAt
         self.tty = tty
+        self.ttyLeader = ttyLeader
         self.cwd = cwd
         self.cwdBasename = cwdBasename
         self.inConversation = inConversation

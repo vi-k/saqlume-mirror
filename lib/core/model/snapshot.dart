@@ -520,6 +520,66 @@ class Snapshot {
     for (final viewer in viewers) viewer.asRow,
   ];
 
+  /// This snapshot with no row on a terminal it has lost, [leaders] being the
+  /// processes the window's own terminals were opened with, by name.
+  ///
+  /// A terminal closed is the next one's by the same name, and the helper
+  /// names it for the session that had it for a scan or two more: longer when
+  /// a scan fails. The name alone took that session for the one just opened:
+  /// what the owner wrote in its Conversation went into the other's draft and
+  /// the field was empty, «при создании новой сессии, если быстро
+  /// переключиться на Беседу и начать писать, через какое-то время промпт
+  /// стирается» (the owner's task 528). Such a row is in no terminal, and a
+  /// viewer, which is its terminal, is no row. One with no leader is of a
+  /// helper too old to say, and keeps its terminal.
+  Snapshot onTerminals(Map<String, int> leaders) {
+    bool lost(String? tty, int? leader) =>
+        leader != null && (leaders[tty] ?? leader) != leader;
+    if (!agents.any((row) => lost(row.tty, row.ttyLeader)) &&
+        !viewers.any((viewer) => lost(viewer.tty, viewer.ttyLeader))) {
+      return this;
+    }
+    return Snapshot(
+      capturedAt: capturedAt,
+      host: host,
+      agents: List.unmodifiable([
+        for (final row in agents)
+          lost(row.tty, row.ttyLeader) ? row.withoutTty() : row,
+      ]),
+      incidents: incidents,
+      settings: settings,
+      telegram: telegram,
+      sleep: sleep,
+      topConsumers: topConsumers,
+      systemProcessesVisible: systemProcessesVisible,
+      pinnedNotRunning: pinnedNotRunning,
+      pinnedHidden: pinnedHidden,
+      ownerTerminal: ownerTerminal,
+      hookConfigurationStamp: hookConfigurationStamp,
+      unloadedSessions: unloadedSessions,
+      viewers: List.unmodifiable([
+        for (final viewer in viewers)
+          if (!lost(viewer.tty, viewer.ttyLeader)) viewer,
+      ]),
+      deviceLeases: deviceLeases,
+      deviceLeaseJournal: deviceLeaseJournal,
+      trackers: trackers,
+      taskChanges: taskChanges,
+      movedRoutines: movedRoutines,
+      trackerWorkflowMark: trackerWorkflowMark,
+      trackerDirectoryMark: trackerDirectoryMark,
+      liveSessions: liveSessions,
+      sleepingSessions: sleepingSessions,
+      trackerOwed: trackerOwed,
+      routineTasks: routineTasks,
+      rateLimits: rateLimits,
+      codexRateLimits: codexRateLimits,
+      limitCalls: limitCalls,
+      loadDesk: loadDesk,
+      presence: presence,
+    );
+  }
+
   factory Snapshot.fromJson(Map<String, Object?> json) => Snapshot(
     capturedAt: requiredDateTime(json, 'captured_at'),
     host: HostSample.fromJson(requiredObject(json, 'host')),

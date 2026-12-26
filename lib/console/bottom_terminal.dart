@@ -256,6 +256,9 @@ final class BottomTerminal extends ChangeNotifier {
   String? get tty => _tty;
   String? _tty;
 
+  /// The process [tty] was opened with, while it runs.
+  int? get ttyLeader => _tty == null ? null : _pty?.pid;
+
   ConsolePty? _pty;
   StreamSubscription<String>? _output;
   Timer? _poll;

@@ -95,19 +95,16 @@ final class ShellTerminal {
     return asks;
   }
 
-  /// The rows of codex windows the helper said on its tty before it got the
-  /// tty: of a terminal closed by the same name, which the helper takes
-  /// seconds to see gone. A row is its process's, so none of them is ever
-  /// this terminal's ([holdsCodex]; task 528).
-  Set<String> gone = const {};
+  /// The id of the row a codex launched in it stands as until the helper's
+  /// row of its window comes ([launching]).
+  String get launchId => 'launch:$id';
 
-  /// Whether [row] is the row of a codex window in this terminal.
+  /// Whether [row] is the row of a codex window in this terminal, or of the
+  /// launch of one, whose terminal is not known for its first two seconds.
   bool holdsCodex(AgentSession row) =>
       row.vendor == AgentVendor.codex &&
       !row.isThreadRow &&
-      row.tty != null &&
-      row.tty == shell.tty &&
-      !gone.contains(row.id);
+      (row.id == launchId || (row.tty != null && row.tty == shell.tty));
 
   /// The codex conversation this terminal was opened to resume, until the
   /// window has marked the codex window on its terminal Saqlume's: the press

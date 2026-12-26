@@ -221,6 +221,11 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
     /// that is belongs to the host; the tracker only carries the name.
     let tty: String?
 
+    /// The leader of the session that holds `tty`, the process that terminal
+    /// was opened with: of the viewer's terminal where a viewer shows the
+    /// session. Kept with `tty` while a scan misses the process.
+    let ttyLeader: Int32?
+
     /// The terminal of the nearest ancestor that has one, and nothing when the
     /// session has its own or when no ancestor has one either.
     ///
@@ -311,6 +316,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         modelSource: SessionModelSource? = nil,
         login: ClaudeLogin = .unnamed,
         tty: String? = nil,
+        ttyLeader: Int32? = nil,
         ancestorTTY: String? = nil,
         parentSessionID: String? = nil,
         turnFailure: String? = nil,
@@ -346,6 +352,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         self.modelSource = modelSource
         self.login = login
         self.tty = tty
+        self.ttyLeader = ttyLeader
         self.ancestorTTY = ancestorTTY
         self.parentSessionID = parentSessionID
         self.turnFailure = turnFailure
@@ -386,6 +393,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
             modelSource: modelSource,
             login: login,
             tty: tty,
+            ttyLeader: ttyLeader,
             ancestorTTY: ancestorTTY,
             parentSessionID: parentSessionID,
             turnFailure: turnFailure,
@@ -561,6 +569,7 @@ struct TrackedViewer: Equatable, Sendable {
     /// list it goes back to.
     let name: String
     let tty: String
+    var ttyLeader: Int32? = nil
 
     /// The whole path, as the process has it.
     let cwd: String
@@ -1024,12 +1033,19 @@ final class SessionTracker: @unchecked Sendable {
     /// shows the session, when one does, and nothing when none does.
     private struct SupervisedTerminals {
         var held: Set<String> = []
-        var windows: [String: String] = [:]
+        var windows: [String: ShownIn] = [:]
 
         /// The terminal a tab shows this one in.
         func tab(of tty: String?) -> String? {
             guard let tty else { return nil }
-            return held.contains(tty) ? windows[tty] : tty
+            return held.contains(tty) ? windows[tty]?.tab : tty
+        }
+
+        /// The leader of the session that holds the terminal `tab(of:)` names
+        /// for this process.
+        func leader(of process: ProcessSnapshot) -> Int32? {
+            guard let tty = process.tty else { return nil }
+            return held.contains(tty) ? windows[tty]?.leader : process.ttyLeader
         }
     }
 
@@ -1426,13 +1442,17 @@ final class SessionTracker: @unchecked Sendable {
             telling.insert(viewer.identity)
             let inConsole = isInConsole(viewer, among: processesByPID)
             var entry = shown[conversation]
-                ?? ShownIn(tab: tab, openedAt: record.openedAt, inConsole: inConsole, otherTabs: [])
+                ?? ShownIn(
+                    tab: tab, leader: viewer.ttyLeader, openedAt: record.openedAt, inConsole: inConsole,
+                    otherTabs: []
+                )
             let wins = inConsole == entry.inConsole
                 ? record.openedAt > entry.openedAt
                 : inConsole
             if wins {
                 entry.otherTabs.insert(entry.tab)
                 entry.tab = tab
+                entry.leader = viewer.ttyLeader
                 entry.openedAt = record.openedAt
                 entry.inConsole = inConsole
             } else if tab != entry.tab {
@@ -1448,6 +1468,8 @@ final class SessionTracker: @unchecked Sendable {
     /// the viewer that came last, and the tabs of any other that show it still.
     private struct ShownIn {
         var tab: String
+        /// The leader of the session that holds `tab`.
+        var leader: Int32?
         var openedAt: Int64
         /// Whether `tab` is one of the app's own consoles.
         var inConsole: Bool
@@ -2288,6 +2310,7 @@ final class SessionTracker: @unchecked Sendable {
                 rootIdentity: identity,
                 name: viewer.name,
                 tty: tty,
+                ttyLeader: viewer.process.ttyLeader,
                 cwd: cwd,
                 inConversation: shownConversations.traced.contains(identity),
                 stopped: viewer.process.stopped,
@@ -2302,7 +2325,7 @@ final class SessionTracker: @unchecked Sendable {
                   let tty = recognized.process.tty else { continue }
             supervised.held.insert(tty)
             if let shown = tabOfConversation[identity] {
-                supervised.windows[tty] = shown.tab
+                supervised.windows[tty] = shown
             }
         }
         var ended: [TrackedAgentSession] = []
@@ -3278,6 +3301,7 @@ final class SessionTracker: @unchecked Sendable {
                 modelSource: modelSource,
                 login: named.login,
                 tty: tty,
+                ttyLeader: supervised.leader(of: process),
                 // The tab above a host is the host's, and a click on this row
                 // would open a session it did not come out of.
                 ancestorTTY: tty == nil && above != .host

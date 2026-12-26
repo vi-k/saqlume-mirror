@@ -282,18 +282,10 @@ String? launchedRow(List<AgentSession> rows, String job) {
 
 /// The id of the row of codex's window on [tty], the terminal a codex
 /// launch started in, once the helper shows it; null before. A row of a
-/// conversation on the same terminal is not it, nor is one of [gone], the
-/// codex windows that were on the terminal by that name before.
-String? launchedCodexRow(
-  List<AgentSession> rows,
-  String tty, {
-  Set<String> gone = const {},
-}) {
+/// conversation on the same terminal is not it.
+String? launchedCodexRow(List<AgentSession> rows, String tty) {
   for (final row in rows) {
-    if (row.vendor == AgentVendor.codex &&
-        row.tty == tty &&
-        !row.isThreadRow &&
-        !gone.contains(row.id)) {
+    if (row.vendor == AgentVendor.codex && row.tty == tty && !row.isThreadRow) {
       return row.id;
     }
   }

@@ -658,6 +658,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       pages: _itemPagesOpen,
       onPageGone: _closeGonePage,
     );
+    // Before anyone looks for a row on a console's terminal, the tabs too.
+    widget.consoles.addListener(_reportTtyLeaders);
     _heldTabs = TrackerHeldTabs(
       book: _tracker,
       window: widget.window,
@@ -777,7 +779,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.world.removeListener(_followWorldData);
     widget.controller.removeListener(_followController);
     widget.window.removeListener(_followWindow);
-    widget.consoles.removeListener(_followConsoles);
+    widget.consoles
+      ..removeListener(_reportTtyLeaders)
+      ..removeListener(_followConsoles);
     widget.todo.removeListener(_followPlace);
     widget.todo.removeListener(_followCheckout);
     widget.todo.removeListener(_followTodoFile);
@@ -838,6 +842,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       return;
     }
     final controller = widget.controller;
+    _reportTtyLeaders();
     _paintTerminals();
     // Before the console the centre left goes out of sight, with the
     // owner's words in it.
@@ -898,6 +903,16 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _rememberTheme(controller.settings.theme);
   }
 
+  /// Whose the window's terminals are, before a row is looked for on any.
+  /// Not under a build that is running: [_followConsoles] waits for its end.
+  void _reportTtyLeaders() {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      return;
+    }
+    widget.controller.reportTtyLeaders(widget.consoles.ttyLeaders);
+  }
+
   void _followConsoles() {
     _ender.follow();
     if (_starting ||
@@ -910,6 +925,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         ..ensureVisualUpdate();
       return;
     }
+    _reportTtyLeaders();
     // The job a launch found: the centre holds its console from now on, and
     // the layout remembers it.
     if (widget.controller.centreLaunches) {
@@ -2139,7 +2155,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// A press on the row [id] of a launch with no job yet: its console in the
   /// centre again, the centre the launch's before the console shows, as at
   /// [_launch]. A launch out of sight lives on to its job, and this is the
-  /// way back to it (task 278).
+  /// way back to it (task 278). A codex launch's is its terminal.
   void _showLaunch(String id) {
     for (final console in widget.consoles.consoles) {
       if (_launchIds[console] != id || !console.isLaunching) continue;
@@ -2147,6 +2163,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       widget.controller.showLaunching();
       widget.consoles.show(console);
       return;
+    }
+    for (final terminal in widget.consoles.shellTerminals) {
+      if (terminal.launching == null || terminal.launchId != id) continue;
+      return widget.controller.showTerminal(terminal.id);
     }
   }
 
@@ -2306,7 +2326,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       final row = rows.where(terminal.holdsCodex).firstOrNull;
       if (row != null && !launch.marked) {
         launch.marked = true;
-        carryLaunchPrompt(_codexLaunchId(terminal), row);
+        carryLaunchPrompt(terminal.launchId, row);
         if (row.own != true) {
           unawaited(
             widget.controller.setSessionOwn(sessionId: row.id, own: true),
@@ -2769,12 +2789,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       for (final terminal in widget.consoles.shellTerminals)
         if (terminal.launching case final launch?)
           LaunchingSession(
-            id: _codexLaunchId(terminal),
+            id: terminal.launchId,
             folder: terminal.folder,
             name: launch.name,
             vendor: AgentVendor.codex,
             tty: terminal.shell.tty,
-            gone: terminal.gone,
             sectionId: launch.sectionId,
             shown: widget.controller.centreTerminal == terminal.id,
             seen: launch.marked,
@@ -2795,10 +2814,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       }
     }
   }
-
-  /// The id of the launch of codex in [terminal] ([LaunchingSession.id]).
-  static String _codexLaunchId(ShellTerminal terminal) =>
-      'launch:${terminal.id}';
 
   /// A launch closed with «Закрыть» whose `claude --bg` had started its job
   /// all the same: the job is Saqlume's, and goes into the section asked

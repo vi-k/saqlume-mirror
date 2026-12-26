@@ -31,6 +31,7 @@ ProcessTreeBuilderTests.testDarwinLibprocKeepsALiveProcessWhoseExecutableWasDele
 ProcessTreeBuilderTests.testDarwinLibprocMetadataBoundaryThrowsTypedHardErrors — Darwin's libproc boundary through its own calls; Linux's /proc reader has its cases in LinuxProcTests
 ProcessTreeBuilderTests.testDarwinLibprocMetadataBoundaryTreatsDisappearanceAsMissing — Darwin's libproc boundary through its own calls; Linux's /proc reader has its cases in LinuxProcTests
 ProcessTreeBuilderTests.testDarwinLibprocMetadataTreatsAnotherUsersProcessAsInvisible — Darwin's libproc boundary through its own calls; Linux's /proc reader has its cases in LinuxProcTests
+ProcessTreeBuilderTests.testDarwinLibprocNamesTheLeaderOfATerminal — Darwin's libproc boundary through its own calls; Linux's /proc reader has its cases in LinuxProcTests
 ProcessTreeBuilderTests.testDarwinLibprocReadsAProcessStoppedBySignal — Darwin's libproc boundary through its own calls; Linux's /proc reader has its cases in LinuxProcTests
 ProcessTreeBuilderTests.testDarwinLibprocReadsNoProcessesAsAFailure — Darwin's libproc boundary through its own calls; Linux's /proc reader has its cases in LinuxProcTests
 ProcessTreeBuilderTests.testDarwinLibprocScansTheRealProcessTableWithoutRoot — Darwin's libproc boundary through its own calls; Linux's /proc reader has its cases in LinuxProcTests

@@ -8649,6 +8649,7 @@ void main() {
       name: 'other',
       vendor: 'claude',
       tty: tty,
+      ttyLeader: tty == null ? null : 900,
       jobId: 'eeeeeeee',
       conversationId: theirs,
     );
@@ -8678,6 +8679,20 @@ void main() {
     await tester.enterText(field, 'half a prompt');
     await tester.pump();
 
+    // Nor in the next snapshots, however late: a scan that failed says what
+    // the one before it said, under a new date.
+    for (final at in ['09:00:05', '09:01:00']) {
+      helper.publish(
+        snapshotJson(
+          capturedAt: '2026-08-24T$at.000Z',
+          agents: [other(tty: tty)],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).controller!.text, 'half a prompt');
+      expect(opened.consoles.conductor.shown!.showing, 'ab12cd34');
+    }
+
     helper.publish(
       snapshotJson(
         agents: [
@@ -8687,6 +8702,7 @@ void main() {
             name: 'kj',
             vendor: 'claude',
             tty: tty,
+            ttyLeader: 4243,
             jobId: 'ab12cd34',
             conversationId: 'ab12cd34-0000-4000-8000-000000000001',
           ),
@@ -9029,6 +9045,7 @@ void main() {
         sectionId: 'sec-1',
       ),
       List<Map<String, Object?>> agents = const [],
+      bool untilNamed = true,
     }) async {
       final world = FakeConsoleWorld();
       addTearDown(world.cleanUp);
@@ -9064,7 +9081,11 @@ void main() {
       await tester.pumpAndSettle();
       await start(tester);
       final terminal = opened.consoles.conductor.shellTerminals.single;
-      for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+      for (
+        var turn = 0;
+        untilNamed && turn < 10 && terminal.shell.tty == null;
+        turn++
+      ) {
         await tester.pump(const Duration(seconds: 1));
       }
       return (
@@ -9224,15 +9245,17 @@ void main() {
       addTearDown(conversationPromptDrafts.clear);
       const theirs = '01a164ad-82ff-7c60-b8ab-944bee4e5801';
       const tty = 'ttys010';
-      Map<String, Object?> codex(String id, String thread) => agentSessionJson(
-        id: id,
-        vendor: 'codex',
-        cwd: '~/work/panel',
-        tty: tty,
-        own: false,
-        threadId: thread,
-      );
-      final gone = codex('process-codex-502-60-1', theirs);
+      Map<String, Object?> codex(String id, String thread, int leader) =>
+          agentSessionJson(
+            id: id,
+            vendor: 'codex',
+            cwd: '~/work/panel',
+            tty: tty,
+            ttyLeader: leader,
+            own: false,
+            threadId: thread,
+          );
+      final gone = codex('process-codex-502-60-1', theirs, 900);
       final it = await launchCodex(tester, agents: [gone]);
       expect(it.terminal.shell.tty, tty);
       helper.publish(snapshotJson(agents: [gone]));
@@ -9249,14 +9272,24 @@ void main() {
       await tester.enterText(field, 'half a prompt');
       await tester.pump();
 
+      // The helper lets a window go once two scans have missed it: a scan of
+      // after the launch still says the closed one, and may say both.
+      final own = codex(
+        'process-codex-502-61-1',
+        '01a164ad-82ff-7c60-b8ab-944bee4e5802',
+        4242,
+      );
+      helper.publish(
+        snapshotJson(capturedAt: '2026-08-24T09:00:05.000Z', agents: [gone]),
+      );
+      await tester.pumpAndSettle();
+      expect(marked(), isEmpty);
+      expect(tester.widget<TextField>(field).controller!.text, 'half a prompt');
+
       helper.publish(
         snapshotJson(
-          agents: [
-            codex(
-              'process-codex-502-61-1',
-              '01a164ad-82ff-7c60-b8ab-944bee4e5802',
-            ),
-          ],
+          capturedAt: '2026-08-24T09:00:10.000Z',
+          agents: [gone, own],
         ),
       );
       await tester.pumpAndSettle();
@@ -9264,6 +9297,57 @@ void main() {
       expect(tester.widget<TextField>(field).controller!.text, 'half a prompt');
       expect(conversationPromptDrafts[theirs], isNull);
       expect(marked(), ['process-codex-502-61-1']);
+      await it.opened.consoles.conductor.releaseAll();
+    });
+
+    /// The shell is asked its terminal two seconds after it starts: the
+    /// launch has its Conversation and the way back to it by its row before
+    /// that (the third review of task 528).
+    testWidgets('has its Conversation and its row before its terminal is '
+        'known', (tester) async {
+      final it = await launchCodex(tester, untilNamed: false);
+      expect(it.terminal.shell.tty, isNull);
+      await tester.tap(find.byKey(const ValueKey('file-tab-history')));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('conversation-prompt-field')),
+        findsOneWidget,
+      );
+
+      final controller = it.opened.controller;
+      controller.showProject('/Users/owner/work/panel');
+      await tester.pump();
+      expect(controller.centreTerminal, isNull);
+      await tester.tap(find.byKey(Key('launching-launch:${it.terminal.id}')));
+      await tester.pump();
+      expect(it.terminal.shell.tty, isNull);
+      expect(controller.centreTerminal, it.terminal.id);
+      await it.opened.consoles.conductor.releaseAll();
+    });
+
+    /// The helper may see codex before the window learns its terminal, which
+    /// it asks the shell each two seconds: that codex is the launch's own
+    /// (the first review of task 528).
+    testWidgets('is the codex the helper saw before the window knew its '
+        'terminal', (tester) async {
+      const id = 'process-codex-502-61-1';
+      final own = agentSessionJson(
+        id: id,
+        vendor: 'codex',
+        cwd: '~/work/panel',
+        tty: 'ttys010',
+        ttyLeader: 4242,
+        own: false,
+      );
+      final it = await launchCodex(tester, agents: [own]);
+      expect(it.terminal.shell.tty, 'ttys010');
+      helper.publish(snapshotJson(agents: [own]));
+      await tester.pumpAndSettle();
+
+      expect(markedOwn(), [
+        {'session_id': id, 'own': true},
+      ]);
+      expect([for (final row in it.opened.controller.agentRows) row.id], [id]);
       await it.opened.consoles.conductor.releaseAll();
     });
 

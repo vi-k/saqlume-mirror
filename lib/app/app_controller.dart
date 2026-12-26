@@ -765,6 +765,19 @@ final class AppController extends ChangeNotifier {
     _notify();
   }
 
+  /// Said by the window whenever a console or a terminal of its own gets its
+  /// terminal or lets it go: the process each was opened with, by the
+  /// terminal's name. What [snapshot] says of who is on them follows
+  /// ([Snapshot.onTerminals]).
+  void reportTtyLeaders(Map<String, int> leaders) {
+    if (mapEquals(_ttyLeaders, leaders)) return;
+    _ttyLeaders = Map.unmodifiable(leaders);
+    final snapshot = _snapshotSent?.onTerminals(_ttyLeaders);
+    if (identical(snapshot, _snapshot)) return;
+    _snapshot = snapshot;
+    _notify();
+  }
+
   /// The terminals the window's own terminals run on — the section
   /// «Terminals», not the consoles — as the window last said; null before it
   /// has. An agent in one of them is the owner's to make Saqlume's
@@ -958,6 +971,10 @@ final class AppController extends ChangeNotifier {
 
   var _connectionState = HelperConnectionState.reconnecting;
   Snapshot? _snapshot;
+
+  /// [_snapshot] as the helper sent it: see [reportTtyLeaders].
+  Snapshot? _snapshotSent;
+  Map<String, int> _ttyLeaders = const {};
   var _history = HistoryPage.empty;
   var _hostSeries = HostSeries.empty;
   var _incidents = const <Incident>[];
@@ -5410,7 +5427,8 @@ final class AppController extends ChangeNotifier {
     }
   }
 
-  void _acceptSnapshot(Snapshot snapshot) {
+  void _acceptSnapshot(Snapshot sent) {
+    final snapshot = sent.onTerminals(_ttyLeaders);
     if (_settingsAwaitingSnapshot) {
       // The helper republishes as soon as it has written, so the first snapshot
       // after the answer is its own word on the subject.
@@ -5439,6 +5457,7 @@ final class AppController extends ChangeNotifier {
       unawaited(refreshHooks());
     }
     final codexRowsBefore = _codexRowsShown;
+    _snapshotSent = sent;
     _snapshot = snapshot;
     if (_codexRowsShown != codexRowsBefore) {
       if (_hooksAnswered) _announceHooks();

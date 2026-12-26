@@ -43,6 +43,7 @@ struct LinuxProcessSystem: LibprocSystemCalling {
             parentPID: stat.parentPID,
             basename: linuxProcessName(comm: stat.name, arguments: proc.arguments(of: pid)),
             tty: linuxTerminalName(stat.terminal),
+            ttyLeader: stat.terminal == 0 ? nil : stat.sessionLeader,
             stopped: stat.stopped,
             processGroupID: stat.processGroupID
         )

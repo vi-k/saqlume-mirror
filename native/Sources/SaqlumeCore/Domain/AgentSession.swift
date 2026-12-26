@@ -255,6 +255,13 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// host's to find out; the helper knows no terminal by name.
     let tty: String?
 
+    /// The process the terminal [tty] names was opened with: the leader of its
+    /// session. A terminal closed is the next one's by the same name, and a row
+    /// may name it a scan or two after: the window knows its own terminals by
+    /// this and no other row for theirs (task 528). Nothing where it is not
+    /// known.
+    let ttyLeader: Int32?
+
     /// The terminal of the nearest ancestor that has one, and nothing when the
     /// session has its own or when no ancestor has one either.
     ///
@@ -393,6 +400,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         parentSessionName: String? = nil,
         parentSessionId: String? = nil,
         tty: String? = nil,
+        ttyLeader: Int32? = nil,
         ancestorTty: String? = nil,
         jobId: String? = nil,
         forgottenName: String? = nil,
@@ -449,6 +457,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         self.parentSessionName = parentSessionName
         self.parentSessionId = parentSessionId
         self.tty = tty
+        self.ttyLeader = ttyLeader
         self.ancestorTty = ancestorTty
         self.jobId = jobId
         self.forgottenName = forgottenName
@@ -590,6 +599,7 @@ struct AgentSession: Codable, Equatable, Sendable {
             parentSessionName: parentSessionName,
             parentSessionId: parentSessionId,
             tty: tty,
+            ttyLeader: ttyLeader,
             ancestorTty: ancestorTty,
             jobId: jobId,
             forgottenName: forgottenName,

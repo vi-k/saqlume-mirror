@@ -17,6 +17,8 @@ struct ProcStat: Equatable, Sendable {
     let state: Character
     let parentPID: Int32
     let processGroupID: Int32
+    /// `session`: the pid of the session's leader.
+    let sessionLeader: Int32
     /// `tty_nr`: the controlling terminal's device, 0 for none.
     let terminal: UInt32
     let userTicks: UInt64
@@ -38,6 +40,7 @@ struct ProcStat: Equatable, Sendable {
         let fields = text[text.index(after: close)...].split(separator: " ", omittingEmptySubsequences: true)
         guard fields.count >= 20, let state = fields[0].first,
               let parent = Int32(fields[1]), let group = Int32(fields[2]),
+              let leader = Int32(fields[3]),
               let terminal = Int64(fields[4]),
               let user = UInt64(fields[11]), let system = UInt64(fields[12]),
               let reapedUser = Int64(fields[13]), let reapedSystem = Int64(fields[14]),
@@ -46,6 +49,7 @@ struct ProcStat: Equatable, Sendable {
         self.state = state
         parentPID = parent
         processGroupID = group
+        sessionLeader = leader
         self.terminal = UInt32(truncatingIfNeeded: terminal)
         userTicks = user
         systemTicks = system

@@ -495,6 +495,14 @@ final class ConsoleSession extends ChangeNotifier {
   String? get tty => _tty;
   String? _tty;
 
+  /// The process [tty] was opened with, while it runs.
+  int? get ttyLeader => switch (_pty) {
+    // A launch's pty is not its viewer's, whose tty is asked anew.
+    final pty? when !pty.hasExited && pty.pid == _ttyLeader => _ttyLeader,
+    _ => null,
+  };
+  int? _ttyLeader;
+
   ConsoleState get state => _state;
   ConsoleState _state = const ConsoleStarting();
 
@@ -808,6 +816,7 @@ final class ConsoleSession extends ChangeNotifier {
       if (_disposed) return;
       if (tty != null) {
         _tty = tty;
+        _ttyLeader = pty.pid;
         notifyListeners();
         return;
       }
