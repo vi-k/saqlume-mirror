@@ -149,6 +149,15 @@ enum RoutineRunner: String, Sendable, Codable, CaseIterable {
     case commandThenAgent = "command_then_agent"
 }
 
+/// Where the command of a manual routine runs, the header's `place` (task
+/// 522); none — in the background, started by the helper.
+enum RoutinePlace: String, Sendable, Codable, CaseIterable {
+    /// The terminal under the session in the centre.
+    case bottom
+    /// A terminal of its own.
+    case terminal
+}
+
 /// The phase of the run going on.
 enum RoutinePhase: String, Sendable, Codable, CaseIterable {
     /// The command runs.
@@ -296,6 +305,9 @@ enum RoutineTrigger: String, Sendable, Codable, CaseIterable {
 
 /// A line of `runs.jsonl`: a run, or the runs missed together.
 struct RoutineRunLine: Equatable, Sendable, Codable {
+    /// [place] of a run in the owner's terminal, whose output stayed there.
+    static let terminalPlace = "terminal"
+
     var id: String
     var started: String
     var ended: String
@@ -316,11 +328,13 @@ struct RoutineRunLine: Equatable, Sendable, Codable {
     /// How many lines in a row, this one included, were interrupted runs;
     /// nil on any other line (and on lines written before it).
     var interrupted: Int? = nil
+    /// `terminal` for a command that ran in one (task 522): it has no log.
+    var place: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, started, ended, by, outcome, report, why, log, session, next
         case nextReason = "next_reason"
-        case announced, interrupted
+        case announced, interrupted, place
     }
 
     var written: String {
@@ -333,7 +347,7 @@ struct RoutineRunLine: Equatable, Sendable, Codable {
         id: String, started: String, ended: String, by: RoutineTrigger,
         outcome: RoutineOutcome, report: String, why: String? = nil, log: String? = nil,
         session: String? = nil, next: String? = nil, nextReason: String? = nil,
-        announced: Bool = false, interrupted: Int? = nil
+        announced: Bool = false, interrupted: Int? = nil, place: String? = nil
     ) {
         self.id = id
         self.started = started
@@ -348,6 +362,7 @@ struct RoutineRunLine: Equatable, Sendable, Codable {
         self.nextReason = nextReason
         self.announced = announced
         self.interrupted = interrupted
+        self.place = place
     }
 
     init?(written: String) {
@@ -426,11 +441,22 @@ extension TrackerDocument {
         nonEmpty("runner").flatMap(RoutineRunner.init(rawValue:))
     }
     var routineCommand: String? { nonEmpty("command") }
+    /// Where the command runs, as the header has it, a word this build does
+    /// not know too: the print names it. Nil in the background.
+    var routinePlace: String? { nonEmpty("place") }
+    /// The terminal the command runs in, of a manual routine of a command;
+    /// nil in the background, as for a word this build does not know.
+    var routineTerminalPlace: RoutinePlace? {
+        guard routineRule?.isManual == true, routineRunner == .command else { return nil }
+        return routinePlace.flatMap(RoutinePlace.init(rawValue:))
+    }
     /// What the helper's print of the command is taken over: the runner, the
-    /// command and the text of the task's script (`RoutineSettings.print`);
-    /// nil without a runner.
+    /// command, the text of the task's script and the command's place
+    /// (`RoutineSettings.print`); nil without a runner.
     func routinePrint(script: Data?) -> String? {
-        routineRunner.map { RoutineSettings.print(runner: $0, command: routineCommand, script: script) }
+        routineRunner.map {
+            RoutineSettings.print(runner: $0, command: routineCommand, script: script, place: routinePlace)
+        }
     }
     var routineAgent: String? { nonEmpty("agent") }
     var routineLogin: String? { nonEmpty("login") }

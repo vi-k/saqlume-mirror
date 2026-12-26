@@ -264,9 +264,10 @@ void main() {
   // clock, which takes no press: a periodic task has no kind to turn.
   testWidgets('a periodic task\'s sign on a plate is its violet sign of its '
       'rule\'s kind and takes no press', (tester) async {
-    for (final (theme, once) in [
-      (saqlumeDarkTheme, false),
-      (saqlumeTheme, true),
+    for (final (theme, kind, own) in [
+      (saqlumeDarkTheme, RoutineKind.periodic, AgentSign.repeat),
+      (saqlumeTheme, RoutineKind.once, AgentSign.alarm),
+      (saqlumeDarkTheme, RoutineKind.manual, AgentSign.person),
     ]) {
       final turned = <TrackerTypeKey>[];
       await pumpIn(
@@ -277,7 +278,7 @@ void main() {
           workflow: null,
           keyPrefix: 'sign',
           routine: true,
-          once: once,
+          routineKind: kind,
           onChange: turned.add,
         ),
       );
@@ -288,8 +289,8 @@ void main() {
         find.descendant(of: sign, matching: find.byType(AgentMark)),
       );
       // Arrows round for a repeating one, the alarm clock for one of one
-      // run (task 393).
-      expect(mark.sign, once ? AgentSign.alarm : AgentSign.repeat);
+      // run (task 393), the person for one run by hand (task 522).
+      expect(mark.sign, own);
       expect(mark.color, trackerRoutineColour(theme.brightness));
       expect(
         find.descendant(of: sign, matching: find.byType(Opacity)),

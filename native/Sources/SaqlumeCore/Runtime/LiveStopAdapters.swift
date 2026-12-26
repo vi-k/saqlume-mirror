@@ -256,10 +256,14 @@ final class LiveStopProcessProvider: StopControlProcessProviding, @unchecked Sen
 
     func stopSnapshot() throws -> StopControlSnapshot {
         let snapshots = try provider.snapshot()
-        let roots = sessions.rootIdentities()
-        let servers = sessions.sharedServerIdentities()
         let adopters = ProcessAdopters(
             processes: snapshots, userManagers: userManagersAdopt, lookup: adopterLookup
+        )
+        let roles = StopRoles(
+            helperPID: helperPID,
+            sessionRoots: sessions.rootIdentities(),
+            sharedServers: sessions.sharedServerIdentities(),
+            adopters: adopters
         )
         // A process reaped between the scan and this lookup is simply gone, and the
         // scan itself already tolerates that. Any other failure still fails closed.
@@ -272,7 +276,7 @@ final class LiveStopProcessProvider: StopControlProcessProviding, @unchecked Sen
             return StopControlProcess(
                 process: snapshot,
                 processGroupID: group.groupID,
-                role: role(for: snapshot, sessionRoots: roots, sharedServers: servers, adopters: adopters)
+                role: roles.role(of: snapshot)
             )
         }
         let protected = Set(processes.compactMap { process in
@@ -284,27 +288,5 @@ final class LiveStopProcessProvider: StopControlProcessProviding, @unchecked Sen
             callerProcessGroupID: getpgrp(),
             adopters: adopters.pids
         )
-    }
-
-    private func role(
-        for snapshot: ProcessSnapshot,
-        sessionRoots: Set<ProcessIdentity>,
-        sharedServers: Set<ProcessIdentity>,
-        adopters: ProcessAdopters
-    ) -> StopProcessRole {
-        if snapshot.identity.pid == helperPID { return .saqlumeHelper }
-        // Launchd, or on Linux the user's `systemd` too: what adopts an
-        // orphan is never stopped, and a child it took in is still ours to
-        // stop (task 428).
-        if adopters.contains(snapshot.identity.pid) { return .launchd }
-        if sessionRoots.contains(snapshot.identity) { return .agentSession }
-        if sharedServers.contains(snapshot.identity) { return .vendorServer }
-        switch snapshot.basename.lowercased() {
-        case "saqlume", "saqlume.app": return .saqlumeUI
-        case "saqlume-hook": return .saqlumeHook
-        case "terminal", "iterm2", "wezterm", "alacritty", "kitty", "ghostty", "warp":
-            return .externalTerminal
-        default: return .ordinary
-        }
     }
 }

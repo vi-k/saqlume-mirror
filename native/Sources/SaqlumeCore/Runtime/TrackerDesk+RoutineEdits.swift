@@ -31,6 +31,11 @@ extension RoutineSettings {
             rule: rule, zone: doc.nonEmpty("zone"), runner: runner, command: doc.routineCommand,
             agent: doc.routineAgent, login: doc.routineLogin, model: doc.routineModel, limit: doc.routineLimit,
             when: doc.nonEmpty("when"), setsWhen: true, onReturn: doc.nonEmpty("on_return"), setsOnReturn: true)
+        // The place goes with the schedule or the session its header has; a
+        // word this build does not know is left as it is (task 522).
+        let known = doc.routinePlace.flatMap(RoutinePlace.init(rawValue:))
+        place = takesPlace ? known?.rawValue : nil
+        setsPlace = known != nil || doc.routinePlace == nil || !takesPlace
     }
 }
 
@@ -164,12 +169,19 @@ extension TrackerDesk {
                 throw TrackerRefusal.badRoutine("routine_bad_value")
             case "limit" where RoutineFormat.limit(value ?? "") == nil:
                 throw TrackerRefusal.badRoutine("routine_limit_out_of_range")
+            case "place" where value.map { RoutinePlace(rawValue: $0) == nil } ?? false:
+                throw TrackerRefusal.badRoutine("routine_bad_value")
             default:
                 break
             }
             after.set(key, value)
         }
         guard let merged = RoutineSettings(after) else { throw TrackerRefusal.badRoutine("routine_bad_value") }
+        // Asked for in this very edit, a terminal under a schedule or a
+        // session is a mistake; one the header had goes quietly.
+        if after.routinePlace != nil, (named["place"] ?? nil) != nil, !merged.takesPlace {
+            throw TrackerRefusal.badRoutine("routine_place_needs_manual_command")
+        }
         if let refusal = merged.refusal { throw TrackerRefusal.badRoutine(refusal) }
         var changes: [String: RoutineEditChange] = [:]
         guard !named.isEmpty else { return (changes, merged) }

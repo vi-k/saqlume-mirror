@@ -26,12 +26,17 @@ struct RoutineSettings: Equatable, Sendable {
     /// `AwayReturn`, nil for the setting's. Said as `when` is.
     var onReturn: String?
     var setsOnReturn = false
+    /// Where the command of a manual routine runs (task 522), as given: a
+    /// word of `RoutinePlace`, nil for the background. Said as `when` is.
+    var place: String?
+    var setsPlace = false
 
     init(
         rule: String, zone: String? = nil, runner: RoutineRunner, command: String? = nil,
         agent: String? = nil, login: String? = nil, model: String? = nil,
         limit: Int = RoutineFormat.defaultLimit, when: String? = nil, setsWhen: Bool = false,
-        onReturn: String? = nil, setsOnReturn: Bool = false
+        onReturn: String? = nil, setsOnReturn: Bool = false,
+        place: String? = nil, setsPlace: Bool = false
     ) {
         self.rule = rule
         // A time of day, or a moment of a routine of one run, with no zone
@@ -49,6 +54,21 @@ struct RoutineSettings: Equatable, Sendable {
         self.setsWhen = setsWhen || when != nil
         self.onReturn = onReturn
         self.setsOnReturn = setsOnReturn || onReturn != nil
+        self.place = place
+        self.setsPlace = setsPlace || place != nil
+    }
+
+    /// Whether the command may run in a terminal: that of a manual routine
+    /// with no session after it.
+    var takesPlace: Bool {
+        runner == .command && (try? RoutineRule.parse(rule, zone: zone).get())?.isManual == true
+    }
+
+    /// The place a routine has with these settings, [kept] the one its
+    /// header had.
+    func place(keeping kept: String?) -> String? {
+        guard takesPlace else { return nil }
+        return setsPlace ? place : kept
     }
 
     /// The agents a run may be: Claude Code and Codex.
@@ -67,21 +87,31 @@ struct RoutineSettings: Equatable, Sendable {
         }
         if let when, RoutineCondition(rawValue: when) == nil { return "routine_bad_value" }
         if let onReturn, AwayReturn(rawValue: onReturn) == nil { return "routine_bad_value" }
+        if let place {
+            if RoutinePlace(rawValue: place) == nil { return "routine_bad_value" }
+            if !takesPlace { return "routine_place_needs_manual_command" }
+        }
         return nil
     }
 
-    /// The print of what a run executes: the runner, the command and the
-    /// text of the task's script, `run.sh` in its folder, when it has one: a
+    /// The print of what a run executes: the runner, the command, the text
+    /// of the task's script, `run.sh` in its folder, when it has one: a
     /// script changed past the window is a command changed (task 84, the
-    /// owner's answer to question 20).
-    static func print(runner: RoutineRunner, command: String?, script: Data?) -> String {
-        print(runner: runner, command: command, scriptPrint: script.map(scriptPrint))
+    /// owner's answer to question 20); and the command's place.
+    static func print(runner: RoutineRunner, command: String?, script: Data?, place: String?) -> String {
+        print(runner: runner, command: command, scriptPrint: script.map(scriptPrint), place: place)
     }
 
     /// The print as [print]'s with the script's own print [scriptPrint]
-    /// (`scriptPrint(_:)`), as the window sends the one it showed.
-    static func print(runner: RoutineRunner, command: String?, scriptPrint: String?) -> String {
-        runner.rawValue + "\n" + (command ?? "") + (scriptPrint.map { "\nscript " + $0 } ?? "")
+    /// (`scriptPrint(_:)`), as the window sends the one it showed. With no
+    /// [place] it is what it was before task 522, so that an Allow given
+    /// then stays. The two terminals are one to it: a terminal has the
+    /// owner's network and folders, whichever it is. A word this build does
+    /// not know stands as it is and waits for the Allow.
+    static func print(runner: RoutineRunner, command: String?, scriptPrint: String?, place: String?) -> String {
+        let placed = place.map { RoutinePlace(rawValue: $0) == nil ? "\nplace " + $0 : "\nterminal" }
+        return runner.rawValue + "\n" + (command ?? "") + (scriptPrint.map { "\nscript " + $0 } ?? "")
+            + (placed ?? "")
     }
 
     /// The print of the text of a script: its SHA-256, in hex.
@@ -245,6 +275,9 @@ extension TrackerDesk {
 
     static func settingFields(_ settings: RoutineSettings) -> [(String, String?)] {
         let rule = (try? RoutineRule.parse(settings.rule, zone: settings.zone).get())
+        // A manual one waits for no absence: the condition and the way of a
+        // return go, said or not (task 522).
+        let manual = rule?.isManual == true
         return [
             ("rule", rule?.text ?? settings.rule), ("zone", rule?.zone),
             ("runner", settings.runner.rawValue),
@@ -253,8 +286,11 @@ extension TrackerDesk {
             ("login", settings.runner == .command ? nil : settings.login),
             ("model", settings.runner == .command ? nil : settings.model),
             ("limit", RoutineFormat.limitText(settings.limit)),
-        ] + (settings.setsWhen ? [("when", settings.when)] : [])
-            + (settings.setsOnReturn ? [("on_return", settings.onReturn)] : [])
+        ] + (settings.setsWhen || manual ? [("when", manual ? nil : settings.when)] : [])
+            + (settings.setsOnReturn || manual ? [("on_return", manual ? nil : settings.onReturn)] : [])
+            // A schedule and a session run in no terminal (task 522).
+            + (settings.setsPlace || !settings.takesPlace
+                ? [("place", settings.takesPlace ? settings.place : nil)] : [])
     }
 
     /// Writes [settings] into the header [doc] of a periodic task in
@@ -271,6 +307,14 @@ extension TrackerDesk {
         // with no reason too (review round 1). Counted here and not by the
         // next tick, as a new task's is.
         let ruleChanged = before != (doc.nonEmpty("rule"), doc.nonEmpty("zone"))
+        // Run by hand from now on: no next run, and nothing to pause or stop
+        // it for (task 522).
+        if ruleChanged, doc.routineRule?.isManual == true {
+            if status == .paused || status == .stopped { doc.set("status", RoutineStatus.open.rawValue) }
+            doc.set("next", nil)
+            doc.set("next_reason", nil)
+            return
+        }
         // A new rule of one run: its moment is the next run, whatever was
         // set once for the rule before, and a stopped one waits for it again
         // (task 393).
@@ -310,6 +354,12 @@ extension TrackerDesk {
         }
     }
 
+    /// Refuses a change of the schedule of a manual routine [doc]: it has
+    /// none (task 522).
+    private static func refuseManual(_ doc: TrackerDocument) throws {
+        if doc.routineRule?.isManual == true { throw TrackerRefusal.badRoutine("routine_manual") }
+    }
+
     /// Closes the header [doc] as [closed] at [now]: an edit waiting goes
     /// with it (task 334), no next run is left. The owner's Close and a
     /// routine of one run that found nothing (task 393) close alike.
@@ -343,6 +393,7 @@ extension TrackerDesk {
             Self.apply(settings, to: &doc, status: status, now: now, zone: zone)
         case let .nextOnce(next, reason):
             guard status == .open else { throw TrackerRefusal.routineNotOpen(number) }
+            try Self.refuseManual(doc)
             // Its moment is its rule: a new one is a new rule (task 393).
             if doc.routineRule?.isOnce == true { throw TrackerRefusal.badRoutine("routine_once_is_rule") }
             // A run going on sets the next run as it ends: one set once now
@@ -357,6 +408,7 @@ extension TrackerDesk {
             entries.append(entry(note: .nextRunOnce(at: stamp, reason: said)))
         case .pause:
             guard status == .open else { throw TrackerRefusal.routineNotOpen(number) }
+            try Self.refuseManual(doc)
             doc.set("status", RoutineStatus.paused.rawValue)
             doc.set("next", nil)
             doc.set("next_reason", nil)
@@ -365,6 +417,7 @@ extension TrackerDesk {
             if doc.routineRun?.phase == .away { doc.set("run", nil) }
         case let .resume(next):
             guard status == .paused || status == .stopped else { throw TrackerRefusal.routineNotOpen(number) }
+            try Self.refuseManual(doc)
             // A routine of one run that ran goes on only at a new moment.
             if status == .stopped, doc.routineRule?.isOnce == true {
                 throw TrackerRefusal.badRoutine("routine_once_needs_time")

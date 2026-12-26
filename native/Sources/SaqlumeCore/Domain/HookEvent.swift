@@ -127,6 +127,9 @@ struct HookEvent: Codable, Equatable, Sendable {
     /// The turn told the owner nothing (`HookSanitizer.isSilent`): what the
     /// session said it waits for before it still stands. True or nil.
     let silent: Bool?
+    /// The `Stop` ends a turn a stop hook had sent back (`stop_hook_active`):
+    /// the turn of the `Stop` before it, not another. True or nil.
+    let resumed: Bool?
 
     /// The process of the session the owner typed into, as its bridge found
     /// it above itself (`NoticeReader.session`), on `UserPromptSubmit`: the
@@ -185,7 +188,8 @@ struct HookEvent: Codable, Equatable, Sendable {
         run: HeavyRunCall? = nil,
         outTasks: [String]? = nil,
         timers: Int? = nil,
-        silent: Bool? = nil
+        silent: Bool? = nil,
+        resumed: Bool? = nil
     ) {
         self.vendor = vendor
         self.event = event
@@ -215,6 +219,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         self.outTasks = outTasks?.isEmpty == true ? nil : outTasks
         self.timers = timers == 0 ? nil : timers
         self.silent = silent == true ? true : nil
+        self.resumed = resumed == true ? true : nil
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -246,6 +251,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         case outTasks
         case timers
         case silent
+        case resumed
         case process
     }
 }
@@ -374,7 +380,7 @@ extension HookEvent.CodingKeys {
         case .run:
             .ignorable
         // A helper before task 529 keeps no waits of sessions.
-        case .outTasks, .timers, .silent:
+        case .outTasks, .timers, .silent, .resumed:
             .ignorable
         }
     }

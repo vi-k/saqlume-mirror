@@ -157,6 +157,8 @@ extension LiveHelperDaemon {
         )
         if vendor != .agy, summary.overallAt != nil || summary.nowAt != nil {
             try? summaryDueBox?.put("due", vendor: vendor, sessionID: sessionID)
+        } else {
+            _ = summaryDueBox?.withdraw(SummaryStopGuard.readyTurnMark, vendor: vendor, sessionID: sessionID)
         }
         // The writing system the owner wrote in, for the stop guard to hold
         // the session's answer to; none when the message does not say one.
@@ -210,6 +212,35 @@ extension LiveHelperDaemon {
               summaryDueBox?.read(vendor: vendor, sessionID: sessionID) == nil
         else { return }
         try? summaryDueBox?.put(SummaryStopGuard.noticeTurnMark, vendor: vendor, sessionID: sessionID)
+    }
+
+    /// A turn of a session that is ending and has said it may be ended
+    /// began, whoever began it: the word was on the turn before (task 530).
+    /// The stop guard asks for it again when the turn told the owner
+    /// something (`SummaryStopGuard.readyTurnMark`). The owner's own message
+    /// takes the end away altogether ([noteOwnersMessage]).
+    func takeBackReadiness(vendor: AgentVendor, sessionID: String) async {
+        guard let summary = sessionSummaries.turnBegan(vendor: vendor, sessionID: sessionID) else { return }
+        if vendor != .agy {
+            try? summaryDueBox?.put(SummaryStopGuard.readyTurnMark, vendor: vendor, sessionID: sessionID)
+        }
+        await showEnding(summary, of: .session(vendor: vendor, sessionID: sessionID))
+    }
+
+    /// The turn [event] ended said something to the owner, at its end or
+    /// before a call, or was cut short, and the word [takeBackReadiness] took
+    /// back stays so; one that said nothing leaves the session as it was
+    /// before it.
+    func settleReadiness(after event: HookEvent) async {
+        let said = event.event != "Stop" || !SummaryStopGuard.saysNothing(event.answer)
+            || sessionConversations.turnSoFar(vendor: event.vendor, sessionID: event.sessionID).contains {
+                [.aside, .interim, .message, .answer].contains($0.kind) && !SummaryStopGuard.saysNothing($0.text)
+            }
+        if said {
+            sessionSummaries.turnEndedWithWords(vendor: event.vendor, sessionID: event.sessionID)
+        } else if let summary = sessionSummaries.turnEndedQuietly(vendor: event.vendor, sessionID: event.sessionID) {
+            await showEnding(summary, of: .session(vendor: event.vendor, sessionID: event.sessionID))
+        }
     }
 
     /// Whether [prompt] is a line the window typed into a session's console:

@@ -22,6 +22,7 @@ import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/console/session_words.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/context_window.dart';
+import 'package:saqlume/core/model/routine_task.dart' show RoutineKind;
 import 'package:saqlume/core/model/settings.dart' show SectionColourEntry;
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_glyphs.dart' show MdFrameInks, MdPaint;
@@ -495,6 +496,7 @@ void main() {
                   (_) => [const Text('a button', key: ValueKey('the-button'))],
                 ),
                 commonRoot: '',
+                finished: false,
               )
             : null,
       ),
@@ -1431,7 +1433,7 @@ void main() {
         open: () {},
         turnType: () {},
         routine: false,
-        once: false,
+        routineKind: RoutineKind.periodic,
         stages: null,
         progress: null,
         epic: null,
@@ -3160,7 +3162,7 @@ void main() {
       open: () => opened.add('#$number'),
       turnType: kind == HeldKind.task ? () => turned.add('#$number') : null,
       routine: false,
-      once: false,
+      routineKind: RoutineKind.periodic,
       stages: stage == null
           ? null
           : stagesOf(
@@ -3652,7 +3654,7 @@ void main() {
         open: task.open,
         turnType: task.turnType,
         routine: task.routine,
-        once: task.once,
+        routineKind: task.routineKind,
         stages: switch (task.stages) {
           final stages? => (
             cycle: stages.cycle,
@@ -5045,7 +5047,7 @@ void main() {
       open: () {},
       turnType: null,
       routine: false,
-      once: false,
+      routineKind: RoutineKind.periodic,
       stages: null,
       progress: null,
       epic: epic ? (project: project, number: number) : null,
@@ -5177,7 +5179,7 @@ void main() {
               open: () {},
               turnType: null,
               routine: false,
-              once: false,
+              routineKind: RoutineKind.periodic,
               stages: null,
               progress: null,
               epic: null,

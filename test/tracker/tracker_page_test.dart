@@ -685,6 +685,40 @@ void main() {
     ], isEmpty);
   });
 
+  // A code span that is a number or a routine's key whole is a link (the
+  // owner, 2026-12-26), but not in the words of a deleted file (codex's
+  // review of it, finding 1).
+  test("a deleted file's words link no number, key or code of one", () {
+    String wordsOf(String label) {
+      final gone = page(task([said('owner', '[$label](gone.md)')]));
+      final doc = MdDoc.parse(
+        gone.text,
+        frames: gone.frames,
+        numbers: MdNumberLinks((_) => 'task', routine: (_) => 'run', key: 1),
+      );
+      final runs = [
+        for (var node = 0; node < doc.nodes.length; node++)
+          ...mdRuns(doc, node),
+      ];
+      expect([
+        for (final run in runs)
+          if (run.target != null) run.text,
+      ], isEmpty, reason: label);
+      return runs.map((run) => run.text).join();
+    }
+
+    for (final (label, shown) in [
+      ('`@mail`', '@mail (deleted)'),
+      ('@mail', '@mail (deleted)'),
+      ('`#12`', '#12 (deleted)'),
+      (r'\#12', '#12 (deleted)'),
+      ('план `tez#41`', 'план tez#41 (deleted)'),
+      ('`a*b*.md`', 'a*b*.md (deleted)'),
+    ]) {
+      expect(wordsOf(label), contains(shown), reason: label);
+    }
+  });
+
   test('each writer has its sign and ink, its time aside', () {
     final shown = page(
       task([

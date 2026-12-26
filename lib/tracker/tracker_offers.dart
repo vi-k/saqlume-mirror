@@ -705,6 +705,10 @@ const trackerRoutineRefusals = {
   'routine_once_is_rule',
   'routine_once_needs_time',
   'routine_not_once',
+  // A routine run by hand, and its command in a terminal (task 522).
+  'routine_manual',
+  'routine_place_needs_manual_command',
+  'tracker_routine_needs_window',
   // A routine's key the owner wrote (task 426).
   'tracker_routine_bad_key',
   'tracker_routine_key_reserved',

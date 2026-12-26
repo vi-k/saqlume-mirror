@@ -8,6 +8,7 @@ import 'package:saqlume/console/bottom_terminal.dart';
 import 'package:saqlume/console/console_launch.dart';
 import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/project_history.dart';
+import 'package:saqlume/console/routine_line.dart';
 import 'package:saqlume/console/saqlume_run_bin.dart';
 import 'package:saqlume/console/shell_place.dart';
 
@@ -847,6 +848,193 @@ void main() {
 
   String folderAt(String token, String folder) =>
       '\x1b]$folderOsc;$token;${base64.encode(utf8.encode(folder))}\x07';
+
+  // Task 522: a routine's command goes only where nothing is typed or runs.
+  group('a terminal free for a command', () {
+    bool? free(FakeAsync async, BottomTerminal terminal) {
+      bool? said;
+      unawaited(terminal.isFree().then((free) => said = free));
+      async.flushMicrotasks();
+      return said;
+    }
+
+    test('is one not started, not one starting nor one with a command to '
+        'come', () {
+      fakeAsync((async) {
+        final terminal = bottom();
+        expect(free(async, terminal), isTrue);
+        terminal.runAtPrompt('make');
+        expect(free(async, terminal), isFalse);
+        terminal.takeBack('another');
+        expect(free(async, terminal), isFalse);
+        terminal.takeBack('make');
+        expect(free(async, terminal), isTrue);
+
+        final pty = started(async, terminal);
+        expect(free(async, terminal), isFalse, reason: 'no prompt yet');
+        final before = pty.written.length;
+        pty.say(prompt);
+        async.flushMicrotasks();
+        expect(pty.written, hasLength(before), reason: 'taken back');
+        expect(free(async, terminal), isTrue);
+        terminal.dispose();
+      });
+    });
+
+    test('zsh with a right prompt is free till a line is typed, and again '
+        'after Ctrl-C', () {
+      fakeAsync((async) {
+        final terminal = bottom();
+        final pty = started(async, terminal);
+        final token = tokenOf(world.spawns.single);
+        final at =
+            '${folderAt(token, project.path)}$prompt\x1b[20CRIGHT'
+            '\r\x1b[2C';
+        pty.say(at);
+        async.flushMicrotasks();
+        expect(free(async, terminal), isTrue);
+
+        pty.say('${line(token, 'git')}git');
+        async.flushMicrotasks();
+        expect(free(async, terminal), isFalse);
+
+        // Ctrl-C: a new prompt, and zsh says no line of it.
+        pty.say('^C\r\n$at');
+        async.flushMicrotasks();
+        expect(free(async, terminal), isTrue);
+
+        // The same prompt drawn again keeps the line.
+        pty.say('${line(token, 'ls')}$prompt');
+        async.flushMicrotasks();
+        expect(free(async, terminal), isFalse);
+        terminal.dispose();
+      });
+    });
+
+    test('what runs is asked at once, not told by the last poll', () {
+      fakeAsync((async) {
+        final terminal = bottom();
+        final pty = started(async, terminal);
+        pty.say(prompt);
+        world.children[pty.pid] = ['flutter'];
+        async.elapse(const Duration(seconds: 2));
+        expect(free(async, terminal), isFalse);
+
+        world.children[pty.pid] = const [];
+        expect(terminal.isBusy, isTrue);
+        expect(free(async, terminal), isTrue);
+
+        world.children[pty.pid] = ['vim'];
+        expect(terminal.isBusy, isFalse);
+        expect(free(async, terminal), isFalse);
+        terminal.dispose();
+      });
+    });
+
+    test('fish is asked for its line, and one that is silent is busy', () {
+      fakeAsync((async) {
+        world.shell = '/opt/homebrew/bin/fish';
+        final terminal = bottom();
+        final pty = started(async, terminal);
+        final token = tokenOf(world.spawns.single);
+        pty.say('$prompt\x1b[20CRIGHT\r\x1b[2C');
+        async.flushMicrotasks();
+
+        bool? said;
+        Future<void> ask() => terminal.isFree().then((free) => said = free);
+        unawaited(ask());
+        async.flushMicrotasks();
+        expect(pty.written.last, askLine);
+        expect(said, isNull);
+        pty.say(line(token, ''));
+        async.flushMicrotasks();
+        expect(said, isTrue);
+
+        said = null;
+        unawaited(ask());
+        async.flushMicrotasks();
+        pty.say(line(token, 'ls'));
+        async.flushMicrotasks();
+        expect(said, isFalse);
+
+        said = null;
+        unawaited(ask());
+        async.elapse(const Duration(seconds: 1));
+        expect(said, isFalse);
+        terminal.dispose();
+      });
+    });
+
+    test('bash is read from the screen; another shell, once started, never '
+        'is', () {
+      fakeAsync((async) {
+        world.shell = '/bin/bash';
+        final terminal = bottom();
+        final pty = started(async, terminal);
+        pty.say(prompt);
+        async.flushMicrotasks();
+        expect(free(async, terminal), isTrue);
+        pty.say('ls');
+        async.flushMicrotasks();
+        expect(free(async, terminal), isFalse);
+        terminal.dispose();
+
+        world.shell = '/bin/tcsh';
+        final other = bottom();
+        expect(free(async, other), isTrue);
+        started(async, other);
+        expect(free(async, other), isFalse);
+        other.dispose();
+      });
+    });
+  });
+
+  test('a waiting command goes though the prompt came while the poll still '
+      'named a program of the startup files', () {
+    fakeAsync((async) {
+      final terminal = bottom()..runAtPrompt('make');
+      final pty = started(async, terminal);
+      world.children[pty.pid] = ['nvm'];
+      async.elapse(const Duration(seconds: 2));
+      expect(terminal.isBusy, isTrue);
+      pty.say(prompt);
+      async.flushMicrotasks();
+      expect(pty.written, isNot(contains('\x05\x15make\r')));
+
+      world.children[pty.pid] = const [];
+      async.elapse(const Duration(seconds: 2));
+      expect(pty.written.last, '\x05\x15make\r');
+      terminal.dispose();
+    });
+  });
+
+  test("a routine's line is kept out of the project's book", () {
+    fakeAsync((async) {
+      final terminal = bottom();
+      final pty = started(async, terminal);
+      final token = tokenOf(world.spawns.single);
+      String ran(String command) =>
+          '\x1b]$historyOsc;$token;${base64.encode(utf8.encode(command))};'
+          '${base64.encode(utf8.encode(project.path))}\x07';
+      pty
+        ..say(
+          ran(
+            routineLine(
+              keeper: '/Users/o/Application Support/Saqlume/bin/saqlume-run',
+              language: 'ru',
+              address: 'abc/watch/r1',
+            ),
+          ),
+        )
+        ..say(ran("'/opt/bin/saqlume-run' --label x -- make"));
+      async.flushMicrotasks();
+
+      expect([
+        for (final entry in terminal.history.read(project.path)) '$entry',
+      ], hasLength(1));
+      terminal.dispose();
+    });
+  });
 
   /// The same word: Command-Up right after `cd my` opened development's
   /// book, as the host's poll had not named my yet.

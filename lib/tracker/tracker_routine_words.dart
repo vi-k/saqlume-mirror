@@ -12,7 +12,7 @@ import 'routine_rule_choice.dart'
 // next time and its last run, as its row and its tab show them.
 
 /// [rule] as its header writes it (`every 30m`, `at 09:00 daily`,
-/// `at 10:00 mon,wed`, `at 10:00 monthly 15`) in the owner's words; a rule
+/// `at 10:00 mon,wed`, `at 10:00 monthly 15`, `manual`) in the owner's words; a rule
 /// this build cannot read as it is written, and none as «on request». A rule
 /// of one run is its moment alone, as near [now] says it, with its year when
 /// another (task 393): the sign beside it says it runs once.
@@ -20,6 +20,8 @@ String routineRuleWords(AppLocalizations words, String? rule, {DateTime? now}) {
   if (rule == null || rule.isEmpty) return words.trackerRoutineOnRequest;
   final parts = rule.trim().split(RegExp(r'\s+'));
   switch (parts) {
+    case [routineManualRule]:
+      return words.trackerRoutineManual;
     case ['every', final interval]:
       final match = RegExp(r'^(\d+)([mhd])$').firstMatch(interval);
       final count = int.tryParse(match?.group(1) ?? '');
@@ -121,6 +123,12 @@ String routineRuleLine(
   if (routineRunNote(words, task) case final note?) {
     return (rule: rule, rest: [note]);
   }
+  if (task.manual) {
+    return (
+      rule: rule,
+      rest: [if (task.inTerminal) words.trackerRoutineInTerminal],
+    );
+  }
   final rest = [if (task.whenAway) words.trackerRoutineWhenAway];
   if (task.awaitingAway) {
     final said = keysAreLinux
@@ -221,6 +229,8 @@ String routineWhyWords(AppLocalizations words, String why) {
     'yielded' => 'yielded',
     'on battery' => 'onBattery',
     'hot' => 'hot',
+    'terminal closed' => 'terminalClosed',
+    'terminal not started' => 'terminalNotStarted',
     _ => null,
   };
   if (code == null) return why;
@@ -229,66 +239,87 @@ String routineWhyWords(AppLocalizations words, String why) {
       : words.trackerRoutineWhy(code);
 }
 
-/// The line of [run]: when it ended and what it found, or why it failed.
+/// The line of [run]: when it ended and what it found, or why it failed. A
+/// quiet end of a routine run by hand ([manual]) is `done`.
 String routineRunWords(
   AppLocalizations words,
   RoutineRunLine run, {
   required DateTime now,
+  bool manual = false,
 }) {
   final when = formatTimeNear(words, run.ended, now: now);
-  return '$when · ${routineOutcomeWords(words, run)}';
+  return '$when · ${routineOutcomeWords(words, run, manual: manual)}';
 }
 
 /// What came of [run]: its report, or why it failed, or its outcome's
-/// word when it said nothing.
-String routineOutcomeWords(AppLocalizations words, RoutineRunLine run) =>
-    switch (run.outcome) {
-      // `folder not trusted`: what to do about it (task 84).
-      RoutineOutcome.failed when run.why == 'folder not trusted' =>
-        run.report.isEmpty
-            ? words.trackerRoutineNotTrusted
-            : '${run.report} · ${words.trackerRoutineNotTrusted}',
-      // A session failing after its command found something keeps what
-      // the command found beside why (review round 3).
-      RoutineOutcome.failed => words.trackerRoutineFailed(switch (run.why) {
-        final String why when run.report.isNotEmpty =>
-          '${run.report} (${routineWhyWords(words, why)})',
-        final String why => routineWhyWords(words, why),
-        null => run.report.isEmpty ? '?' : run.report,
-      }),
-      RoutineOutcome.missed when run.why != null => words.trackerRoutineMissed(
-        routineWhyWords(words, run.why!),
-      ),
-      // The owner pressed Stop on it (task 152).
-      RoutineOutcome.nothing when run.why == 'stopped by owner' =>
-        words.trackerRoutineStoppedByOwner,
-      // Interrupted while the owner was away (task 152): why, and how many
-      // runs in a row were.
-      RoutineOutcome.nothing when run.interrupted != null && run.why != null =>
-        run.interrupted! > 1
-            ? words.trackerRoutineInterruptedTimes(
-                routineWhyWords(words, run.why!),
-                run.interrupted!,
-              )
-            : words.trackerRoutineInterrupted(routineWhyWords(words, run.why!)),
-      _ when run.report.isNotEmpty => run.report,
-      final outcome => words.trackerRoutineOutcome(outcome.name),
-    };
+/// word when it said nothing: of a routine run by hand ([manual]), that it is
+/// done, for its owner looked for nothing new (task 522).
+String routineOutcomeWords(
+  AppLocalizations words,
+  RoutineRunLine run, {
+  bool manual = false,
+}) => switch (run.outcome) {
+  // `folder not trusted`: what to do about it (task 84).
+  RoutineOutcome.failed when run.why == 'folder not trusted' =>
+    run.report.isEmpty
+        ? words.trackerRoutineNotTrusted
+        : '${run.report} · ${words.trackerRoutineNotTrusted}',
+  // A session failing after its command found something keeps what
+  // the command found beside why (review round 3).
+  RoutineOutcome.failed => words.trackerRoutineFailed(switch (run.why) {
+    final String why when run.report.isNotEmpty =>
+      '${run.report} (${routineWhyWords(words, why)})',
+    final String why => routineWhyWords(words, why),
+    null => run.report.isEmpty ? '?' : run.report,
+  }),
+  RoutineOutcome.missed when run.why != null => words.trackerRoutineMissed(
+    routineWhyWords(words, run.why!),
+  ),
+  // The owner pressed Stop on it (task 152).
+  RoutineOutcome.nothing when run.why == 'stopped by owner' =>
+    words.trackerRoutineStoppedByOwner,
+  // The owner closed the terminal its command ran in (task 522).
+  RoutineOutcome.nothing when run.why == 'terminal closed' =>
+    words.trackerRoutineTerminalClosed,
+  // Interrupted while the owner was away (task 152): why, and how many
+  // runs in a row were.
+  RoutineOutcome.nothing when run.interrupted != null && run.why != null =>
+    run.interrupted! > 1
+        ? words.trackerRoutineInterruptedTimes(
+            routineWhyWords(words, run.why!),
+            run.interrupted!,
+          )
+        : words.trackerRoutineInterrupted(routineWhyWords(words, run.why!)),
+  _ when run.report.isNotEmpty => run.report,
+  final outcome => _outcomeWord(words, outcome, manual: manual),
+};
+
+String _outcomeWord(
+  AppLocalizations words,
+  RoutineOutcome outcome, {
+  required bool manual,
+}) => words.trackerRoutineOutcome(
+  manual && outcome == RoutineOutcome.nothing ? 'done' : outcome.name,
+);
 
 /// What came of [run] on its line of the runs: how it ended and its report,
 /// so that a run that found something stands apart from one that found
 /// nothing (the trial of task 84).
-String routineRunOutcomeWords(AppLocalizations words, RoutineRunLine run) =>
-    switch (run.outcome) {
-      RoutineOutcome.failed ||
-      RoutineOutcome.missed => routineOutcomeWords(words, run),
-      RoutineOutcome.nothing when run.why == 'stopped by owner' =>
-        routineOutcomeWords(words, run),
-      RoutineOutcome.nothing when run.interrupted != null && run.why != null =>
-        routineOutcomeWords(words, run),
-      final outcome when run.report.isNotEmpty => words.trackerRoutineSaid(
-        words.trackerRoutineOutcome(outcome.name),
-        run.report,
-      ),
-      final outcome => words.trackerRoutineOutcome(outcome.name),
-    };
+String routineRunOutcomeWords(
+  AppLocalizations words,
+  RoutineRunLine run, {
+  bool manual = false,
+}) => switch (run.outcome) {
+  RoutineOutcome.failed ||
+  RoutineOutcome.missed => routineOutcomeWords(words, run),
+  RoutineOutcome.nothing
+      when run.why == 'stopped by owner' || run.why == 'terminal closed' =>
+    routineOutcomeWords(words, run),
+  RoutineOutcome.nothing when run.interrupted != null && run.why != null =>
+    routineOutcomeWords(words, run),
+  final outcome when run.report.isNotEmpty => words.trackerRoutineSaid(
+    _outcomeWord(words, outcome, manual: manual),
+    run.report,
+  ),
+  final outcome => _outcomeWord(words, outcome, manual: manual),
+};

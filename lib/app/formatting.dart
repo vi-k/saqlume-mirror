@@ -606,49 +606,82 @@ String severityLabel(
   IncidentSeverity.unknown => name,
 };
 
-/// Why the helper left a process out of a stop. An unknown reason is shown as
-/// the helper spelled it rather than hidden: a process nobody can account for
-/// is the one worth reading about.
+/// What a stop is of: a session's whole tree, one process, or the processes
+/// of a gathered row. Its refusal and its report speak of that and of nothing
+/// else (task 535).
+enum StopSubject { session, process, row }
+
 /// Why the helper would not issue a confirmation at all.
 ///
 /// A refusal this build cannot name is still a refusal, and the general
 /// sentence is what the owner can act on: ask again, or look at the log.
-String stopRefusalLabel(AppLocalizations words, StopRefusalReason reason) =>
-    switch (reason) {
-      StopRefusalReason.sessionNotFound => words.stopRefusalSessionNotFound,
-      StopRefusalReason.targetNotFound => words.stopRefusalTargetNotFound,
-      StopRefusalReason.snapshotUnavailable =>
-        words.stopRefusalSnapshotUnavailable,
-      StopRefusalReason.unsafeTarget => words.stopRefusalUnsafeTarget,
-      StopRefusalReason.secureIdentifierUnavailable =>
-        words.stopRefusalSecureIdentifier,
-      StopRefusalReason.noRemainingTargets => words.stopRefusalNoRemaining,
-      StopRefusalReason.previousResultUnavailable =>
-        words.stopRefusalPreviousResult,
-      StopRefusalReason.capacityUnavailable => words.stopRefusalCapacity,
-      StopRefusalReason.unknown => words.stopRefusalGeneric,
-    };
+String stopRefusalLabel(
+  AppLocalizations words,
+  StopRefusalReason reason, {
+  required StopSubject of,
+}) => switch ((reason, of)) {
+  (StopRefusalReason.unsafeTarget, StopSubject.process) =>
+    words.stopProcessUnsafe,
+  (StopRefusalReason.unsafeTarget, StopSubject.row) => words.stopRowUnsafe,
+  (StopRefusalReason.noRemainingTargets, StopSubject.process) =>
+    words.stopProcessEnded,
+  (
+    StopRefusalReason.targetNotFound || StopRefusalReason.noRemainingTargets,
+    StopSubject.row,
+  ) =>
+    words.stopRowEnded,
+  (
+    StopRefusalReason.previousResultUnavailable,
+    StopSubject.process || StopSubject.row,
+  ) =>
+    words.stopProcessPreviousResult,
+  _ => switch (reason) {
+    StopRefusalReason.sessionNotFound => words.stopRefusalSessionNotFound,
+    StopRefusalReason.targetNotFound => words.stopRefusalTargetNotFound,
+    StopRefusalReason.snapshotUnavailable =>
+      words.stopRefusalSnapshotUnavailable,
+    StopRefusalReason.unsafeTarget => words.stopRefusalUnsafeTarget,
+    StopRefusalReason.secureIdentifierUnavailable =>
+      words.stopRefusalSecureIdentifier,
+    StopRefusalReason.noRemainingTargets => words.stopRefusalNoRemaining,
+    StopRefusalReason.previousResultUnavailable =>
+      words.stopRefusalPreviousResult,
+    StopRefusalReason.capacityUnavailable => words.stopRefusalCapacity,
+    StopRefusalReason.unknown => words.stopRefusalGeneric,
+  },
+};
 
 /// Why a confirmed stop did not happen — a different vocabulary from the one
 /// above, and the reason this pair of functions exists at all. Both were read
 /// through the table written for refusals, so seven of these eight words
 /// reached the owner as «the helper refused the request».
-String stopResultReasonLabel(AppLocalizations words, StopResultReason reason) =>
-    switch (reason) {
-      StopResultReason.unknownChallenge => words.stopResultUnknownChallenge,
-      StopResultReason.expired => words.stopResultExpired,
-      StopResultReason.unauthorized => words.stopResultUnauthorized,
-      StopResultReason.invalidated => words.stopResultInvalidated,
-      // The one word the two vocabularies share, and it means the same thing in
-      // both: the helper could not read the process tree just then.
-      StopResultReason.snapshotUnavailable =>
-        words.stopRefusalSnapshotUnavailable,
-      StopResultReason.auditUnavailable => words.stopResultAuditUnavailable,
-      StopResultReason.noVerifiedTargets => words.stopResultNoVerifiedTargets,
-      StopResultReason.cancelled => words.stopResultCancelledReason,
-      StopResultReason.unknown => words.stopRefusalGeneric,
-    };
+String stopResultReasonLabel(
+  AppLocalizations words,
+  StopResultReason reason, {
+  required StopSubject of,
+}) => switch (reason) {
+  StopResultReason.unknownChallenge when of != StopSubject.session =>
+    words.stopProcessUnknownChallenge,
+  StopResultReason.expired when of != StopSubject.session =>
+    words.stopProcessExpired,
+  StopResultReason.noVerifiedTargets when of != StopSubject.session =>
+    words.stopProcessNoVerifiedTargets,
+  StopResultReason.unknownChallenge => words.stopResultUnknownChallenge,
+  StopResultReason.expired => words.stopResultExpired,
+  StopResultReason.unauthorized => words.stopResultUnauthorized,
+  StopResultReason.invalidated => words.stopResultInvalidated,
+  // The one word the two vocabularies share, and it means the same thing in
+  // both: the helper could not read the process tree just then.
+  StopResultReason.snapshotUnavailable => words.stopRefusalSnapshotUnavailable,
+  StopResultReason.auditUnavailable => words.stopResultAuditUnavailable,
+  StopResultReason.noVerifiedTargets => words.stopResultNoVerifiedTargets,
+  StopResultReason.cancelled => words.stopResultCancelledReason,
+  StopResultReason.unknown => words.stopRefusalGeneric,
+};
 
+/// Why the helper left a process out of a stop. An unknown reason is shown as
+/// the helper spelled it rather than hidden: a process nobody can account for
+/// is the one worth reading about.
 String stopExclusionLabel(AppLocalizations words, StopExclusion exclusion) =>
     switch (exclusion.reason) {
       StopExclusionReason.otherUID => words.stopExclusionOtherUID,

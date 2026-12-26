@@ -47,7 +47,7 @@ void main() {
         .whereType<File>()
         .where((file) => file.path.endsWith('.jsonl'))
         .toList();
-    expect(files.length, 149);
+    expect(files.length, 150);
 
     // A route whose payload has several shapes (`tracker_change`) has a line
     // for each.
@@ -209,6 +209,10 @@ void main() {
     expect(snapshot.topConsumers[2].group, ConsumerGroup.buildDaemons);
     expect(snapshot.topConsumers[1].buildDaemon, isNull);
     expect(snapshot.topConsumers[1].group, ConsumerGroup.orphans);
+    // One the helper never stops says why; a row without the key can be asked
+    // about, which is also what a helper too old to know sends.
+    expect(snapshot.topConsumers.last.stopProtection, StopProtection.service);
+    expect(snapshot.topConsumers.first.stopProtection, isNull);
     expect(snapshot.systemProcessesVisible, isTrue);
     expect(snapshot.agents.first.vendor, AgentVendor.codex);
     expect(snapshot.agents.first.state, AgentSessionState.working);

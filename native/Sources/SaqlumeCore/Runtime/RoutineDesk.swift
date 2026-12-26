@@ -145,7 +145,9 @@ actor RoutineDesk {
         for (key, command) in running where key.project == project && entries[command.routineKey] == nil
             && !RoutineScan.holds(command.routineKey, project: project)
         {
-            if let identity = command.identity { commands.stop(identity) }
+            // One made for a terminal and not begun is given up by the next
+            // look at the folders (`dismiss`).
+            stopTree(command)
             running[key] = nil
             runsChanged()
         }
@@ -235,6 +237,12 @@ actor RoutineDesk {
                 continue
             }
             if word == .unread, commands.going(order) == nil { continue }
+            // Made for a terminal by the helper before, its keeper not there
+            // yet: waited for as this one's own (task 522).
+            if let made = order.terminal, !commands.begun(order) {
+                await awaitAgain(order, routineKey, made: made)
+                continue
+            }
             let adoption = commands.adopt(order, ended: { [weak self] result in
                 Task { await self?.commandEnded(key: key, routineKey: routineKey, result: result) }
             })
@@ -257,7 +265,7 @@ actor RoutineDesk {
             case .command: break
             case .other:
                 // Its folder goes by `dismiss` at the next look.
-                if let identity = command.identity { await treesStopped(commands.stop(identity)) }
+                await treesStopped(stopTree(command))
                 drop(key)
                 runsChanged()
             }
@@ -278,7 +286,14 @@ actor RoutineDesk {
     /// header, or the task was closed or removed meanwhile.
     private func dismiss(_ order: RoutineRunOrder) async {
         if let going = commands.going(order) {
-            if let identity = going.identity { await treesStopped(commands.stop(identity)) }
+            if let identity = going.identity {
+                await treesStopped(
+                    order.terminal == nil ? commands.stop(identity) : commands.stopInTerminal(identity))
+            }
+        } else if order.terminal != nil, !commands.begun(order) {
+            // Under the lock: its line may be read yet, and starts nothing
+            // then. Its keeper there this instant, the next look has it.
+            _ = commands.giveUp(order)
         } else {
             commands.forget(project: order.project, owner: order.folderOwner, id: order.id)
         }
@@ -297,6 +312,7 @@ actor RoutineDesk {
             by: memory?.by ?? doc?.routineRun?.by ?? .owner,
             whenAway: memory?.whenAway ?? (doc?.routineWhen == .away), log: start.log)
         command.adopted = true
+        command.inTerminal = order.terminal != nil
         let now = monotonic()
         working[key] = 0
         workedTo[key] = now
@@ -315,14 +331,13 @@ actor RoutineDesk {
             if memory.begun { begun.insert(key) }
             interrupting[key] = memory.interrupting
         }
+        if command.inTerminal { command.cannotStand = true }
         running[key] = command
         if !confirmed { unconfirmed.insert(key) }
         note(command, Self.tookOver)
         // The KILL that was to follow the stop went with the helper that
         // sent it.
-        if command.stopping || interrupting[key] != nil, let identity = command.identity {
-            await treesStopped(commands.stop(identity))
-        }
+        if command.stopping || interrupting[key] != nil { await treesStopped(stopTree(command)) }
         remember(key, whole: true)
         runsChanged()
     }
@@ -349,6 +364,15 @@ actor RoutineDesk {
         commands.remember(memory, project: key.project, owner: command.routineKey.value, id: key.run)
     }
 
+    /// Stops [command]'s tree; in a terminal its keeper stays to write the
+    /// end. The processes told; none for one not begun.
+    @discardableResult
+    private func stopTree(_ command: RunningCommand, grace: TimeInterval = RunTreeStop.grace) -> Set<ProcessIdentity> {
+        guard let identity = command.identity else { return [] }
+        return command.inTerminal
+            ? commands.stopInTerminal(identity, grace: grace) : commands.stop(identity, grace: grace)
+    }
+
     /// Run [key] is no longer this desk's to watch.
     private func drop(_ key: RunKey) {
         running[key] = nil
@@ -365,7 +389,10 @@ actor RoutineDesk {
     /// with the cycle and the socket closed, so that none begins after.
     func stopAll(grace: TimeInterval = 3) async {
         var told: Set<ProcessIdentity> = []
-        for root in running.values.compactMap(\.identity) { told.formUnion(commands.stop(root, grace: grace)) }
+        for command in running.values {
+            if let order = command.awaited { _ = commands.giveUp(order) }
+            told.formUnion(stopTree(command, grace: grace))
+        }
         let until = Date().addingTimeInterval(grace + 1)
         while told.contains(where: commands.running), Date() < until {
             try? await Task.sleep(for: .milliseconds(50))
@@ -453,7 +480,10 @@ actor RoutineDesk {
             let key = RunKey(project: project, run: run.id)
             world.nudgedAt = nudged[key].map(wall)
             world.ownsCommand = running[key] != nil || finishing.contains(key) || unwritten.contains(key)
-            if run.phase == .command { world.commandSeconds = working[key].map { Int($0) } }
+            if run.phase == .command {
+                world.commandSeconds = working[key].map { Int($0) }
+                world.unlimited = running[key]?.inTerminal ?? (doc.routineTerminalPlace != nil)
+            }
             if run.phase == .agent, let holder = doc.session {
                 let seen = facts.session(holder)
                 if seen.busy { busy[key, default: 0] += Int(Self.step) }
@@ -578,6 +608,10 @@ actor RoutineDesk {
                 folder: pointer[project]?[routineKey].map { project + "/" + TrackerScan.folderName + "/" + $0.folder })
             order.idle = doc.routineWhen == .away && Self.isScheduled(begin.run.by)
             order.runBinary = runBinary
+            if let place = doc.routineTerminalPlace {
+                await startInTerminal(begin, order, place, key: key, routineKey: routineKey, doc: doc)
+                return
+            }
             guard let started = commands.start(order, ended: { [weak self] result in
                 Task { await self?.commandEnded(key: key, routineKey: routineKey, result: result) }
             }) else {
@@ -611,6 +645,153 @@ actor RoutineDesk {
             await launch(begin.run, project: project, routineKey: routineKey, doc: doc)
         case .waiting, .agent, .away:
             await write(project, routineKey, .begin(begin, process: nil))
+        }
+    }
+
+    // MARK: - A command in the owner's terminal (task 522)
+
+    /// How long the line typed into a terminal may take to begin: the files
+    /// a shell reads as it starts take seconds.
+    static let terminalPatience: TimeInterval = 30
+
+    /// Makes the run ready, writes its begin, and only then asks the window
+    /// for its terminal, waiting for neither the window nor the command: the
+    /// window's answer comes by the connection its own Run now holds.
+    private func startInTerminal(
+        _ begin: RoutineBegin, _ order: RoutineCommandOrder, _ place: RoutinePlace, key: RunKey,
+        routineKey: RoutineKey, doc: TrackerDocument
+    ) async {
+        guard let ready = commands.prepare(order, now: clock()) else {
+            await failAtOnce(
+                begin, why: RoutineWhy.terminalNotStarted.rawValue, project: key.project, routineKey: routineKey,
+                doc: doc)
+            return
+        }
+        watchForStart(ready.order, routineKey: routineKey, by: begin.run.by)
+        guard await write(key.project, routineKey, .begin(begin, process: nil)) else {
+            _ = commands.giveUp(ready.order)
+            drop(key)
+            return
+        }
+        beginning.remove(key)
+        awaitStart(key, patience: Self.terminalPatience)
+        let ask = RoutineTerminalOrder(
+            project: key.project, routineKey: routineKey, title: order.title, run: key.run, place: place,
+            by: begin.run.by, keeper: ready.keeper, address: ready.address)
+        let window = self.window
+        Task {
+            if await !window.terminal(ask) { await self.terminalRefused(key) }
+        }
+    }
+
+    /// The run of [order], which no process is of yet, is this desk's.
+    private func watchForStart(_ order: RoutineRunOrder, routineKey: RoutineKey, by: RoutineTrigger) {
+        let key = RunKey(project: order.project, run: order.id)
+        var command = RunningCommand(
+            pid: 0, identity: nil, routineKey: routineKey, title: order.title, by: by, whenAway: false,
+            log: order.log)
+        command.inTerminal = true
+        command.awaited = order
+        // A command that stands in the foreground is a terminal that hears
+        // nobody.
+        command.cannotStand = true
+        running[key] = command
+        working[key] = 0
+        workedTo[key] = monotonic()
+    }
+
+    /// Looks for the start of run [key] till it is there or [patience] is
+    /// over.
+    private func awaitStart(_ key: RunKey, patience: TimeInterval) {
+        let until = monotonic() + patience
+        Task { [weak self] in
+            while await self?.lookForStart(key, until: until) == true {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    /// True while there is something to look for.
+    private func lookForStart(_ key: RunKey, until: TimeInterval) async -> Bool {
+        guard running[key]?.awaited != nil else { return false }
+        if takeStart(key) { return false }
+        if monotonic() >= until { await notStarted(key) }
+        return running[key]?.awaited != nil
+    }
+
+    /// The keeper of run [key] as its folder has it now: watched from here
+    /// like any other. False while it has not begun.
+    @discardableResult
+    private func takeStart(_ key: RunKey) -> Bool {
+        guard var command = running[key], let order = command.awaited, commands.begun(order) else { return false }
+        let routineKey = command.routineKey
+        let adoption = commands.adopt(order, ended: { [weak self] result in
+            Task { await self?.commandEnded(key: key, routineKey: routineKey, result: result) }
+        })
+        command.awaited = nil
+        switch adoption {
+        case let .going(start, _):
+            command.pid = start.pid
+            command.identity = start.identity
+            running[key] = command
+            workedTo[key] = monotonic()
+            remember(key)
+            runsChanged()
+        case let .ended(result, _):
+            running[key] = command
+            Task { await self.commandEnded(key: key, routineKey: routineKey, result: result) }
+        }
+        return true
+    }
+
+    /// The window has no terminal for run [key].
+    private func terminalRefused(_ key: RunKey) async {
+        if !takeStart(key) { await notStarted(key) }
+    }
+
+    /// Ends run [key], whose line began nothing; nothing when its keeper is
+    /// there after all.
+    private func notStarted(_ key: RunKey) async {
+        guard let command = running[key], let order = command.awaited, commands.giveUp(order) else { return }
+        running[key]?.awaited = nil
+        forgetLine(key, command.routineKey)
+        await commandEnded(key: key, routineKey: command.routineKey, result: .notStarted(key.run, at: clock()))
+    }
+
+    /// The window takes back the line it has not typed yet.
+    private func forgetLine(_ key: RunKey, _ routineKey: RoutineKey) {
+        let window = self.window
+        Task { await window.terminalEnd(key, routineKey) }
+    }
+
+    /// A helper before this one made the run of [order] ready at [made] and
+    /// went: the window may have its line, and the time it has goes on.
+    private func awaitAgain(_ order: RoutineRunOrder, _ routineKey: RoutineKey, made: Date) async {
+        let key = RunKey(project: order.project, run: order.id)
+        let doc = pointer[order.project]?[routineKey].flatMap { header(order.project, $0) }
+        watchForStart(order, routineKey: routineKey, by: doc?.routineRun?.by ?? .owner)
+        let left = Self.terminalPatience - clock().timeIntervalSince(made)
+        guard left > 0 else {
+            await notStarted(key)
+            // Its keeper took it this instant.
+            if running[key]?.awaited != nil { awaitStart(key, patience: 0) }
+            return
+        }
+        awaitStart(key, patience: min(left, Self.terminalPatience))
+    }
+
+    /// The run of [key], closed by the owner before its command was seen:
+    /// given up, or, its keeper at it already, seen now.
+    private func settleStart(_ key: RunKey) async {
+        for _ in 0..<100 {
+            guard let command = running[key], let order = command.awaited else { return }
+            if takeStart(key) { return }
+            if commands.giveUp(order) {
+                running[key]?.awaited = nil
+                forgetLine(key, command.routineKey)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(20))
         }
     }
 
@@ -705,13 +886,14 @@ actor RoutineDesk {
             // command's memory is not taken, it may be half written.
             let end = RoutineEnd(
                 outcome: .nothing, report: "", why: RoutineWhy.stoppedByOwner.rawValue, log: result.log,
-                at: at, now: world.now)
+                at: at, now: world.now, inTerminal: result.inTerminal)
             guard case let .finish(finish)? = RoutineBook.commandEnded(task, end, world) else { return }
             written = await write(key.project, routineKey, .finish(run: key.run, finish, state: nil, note: nil))
         } else {
             let end = RoutineEnd(
                 outcome: result.outcome, report: result.report, why: result.why, log: result.log,
-                next: result.next, nextReason: result.reason, at: at, now: world.now)
+                next: result.next, nextReason: result.reason, at: at, now: world.now,
+                inTerminal: result.inTerminal)
             switch RoutineBook.commandEnded(task, end, world) {
             case nil:
                 return
@@ -768,15 +950,16 @@ actor RoutineDesk {
         // here: that end is not another.
         guard finishing.insert(key).inserted else { return }
         defer { finishing.remove(key) }
+        let inTerminal = running[key]?.inTerminal
+            ?? (task.run?.phase == .command && doc.routineTerminalPlace != nil)
         if failure.killCommand {
-            if let identity = running[key]?.identity ?? doc.routineRunProcess {
-                // A command this helper started, or one a helper before it
-                // did: its tree, not its group alone (task 152).
-                if running[key] != nil {
-                    commands.stop(identity)
-                } else if commands.running(identity) {
-                    await treesStopped(commands.stop(identity))
-                }
+            await settleStart(key)
+            // A command this helper started, or one a helper before it did:
+            // its tree, not its group alone (task 152).
+            if let command = running[key] {
+                stopTree(command)
+            } else if let identity = doc.routineRunProcess, commands.running(identity) {
+                await treesStopped(commands.stop(identity))
             }
             drop(key)
             runsChanged()
@@ -805,7 +988,8 @@ actor RoutineDesk {
         let handed = doc.routineRunReport
         let end = RoutineEnd(
             outcome: .failed, report: handed?.report ?? "", why: failure.why, session: holder,
-            log: task.run?.phase == .command || handed != nil ? key.run : nil, at: world.now)
+            log: task.run?.phase == .command || handed != nil ? key.run : nil, at: world.now,
+            inTerminal: inTerminal)
         guard let finish = RoutineBook.finish(task, end, zone: world.zone) else { return }
         var note = Self.note(finish, denied: false)
         // A Codex turn lives past its terminal: one its server did not stop
@@ -994,10 +1178,10 @@ actor RoutineDesk {
     /// The owner's stop of a run that stands: the whole command, or the
     /// shell around the request stopped would stand for ever.
     func stop(_ key: RunKey) -> Bool {
-        guard let command = going(key), let identity = command.identity else { return false }
+        guard let command = going(key), command.identity != nil else { return false }
         running[key]?.stopping = true
         remember(key)
-        commands.stop(identity)
+        stopTree(command)
         runsChanged()
         return true
     }
@@ -1077,7 +1261,7 @@ actor RoutineDesk {
         interrupting[key] = why
         remember(key)
         await loadStop(key, why)
-        if let identity = command.identity { commands.stop(identity) }
+        stopTree(command)
         runsChanged()
         return true
     }
@@ -1105,6 +1289,9 @@ actor RoutineDesk {
     /// the header says, which may not hold the run yet.
     func runOwning(ancestry: [ProcessIdentity]) -> RoutineRunOwner? {
         let chain = Set(ancestry)
+        // The first word of a command in a terminal may be to ask for a
+        // place, before the look at its folder saw it begin.
+        for key in running.filter({ $0.value.awaited != nil }).keys { takeStart(key) }
         for (key, command) in running {
             guard let identity = command.identity, chain.contains(identity) else { continue }
             return RoutineRunOwner(
@@ -1160,7 +1347,9 @@ actor RoutineDesk {
         }
         prints.set(
             project: project, routineKey: routineKey,
-            print: RoutineSettings.print(runner: settings.runner, command: settings.command, scriptPrint: allowing))
+            print: RoutineSettings.print(
+                runner: settings.runner, command: settings.command, scriptPrint: allowing,
+                place: settings.place(keeping: pointer[project]?[routineKey]?.routine.place)))
         if waited { allowedAfterWaiting.insert(TaskKey(project: project, routineKey: routineKey)) }
     }
 
@@ -1231,7 +1420,8 @@ actor RoutineDesk {
                         project: project, routineKey: $0.routineKey,
                         print: RoutineSettings.print(
                             runner: $0.routine.runner, command: $0.routine.command,
-                            script: RoutineSettings.script(project: project, folder: $0.folder)))
+                            script: RoutineSettings.script(project: project, folder: $0.folder),
+                            place: $0.routine.place))
                 return row
             }
         }
@@ -1265,8 +1455,9 @@ struct AdoptedTree: Equatable, Sendable {
 }
 
 private struct RunningCommand: Sendable {
-    let pid: pid_t
-    let identity: ProcessIdentity?
+    /// 0 for one in a terminal that has not begun.
+    var pid: pid_t
+    var identity: ProcessIdentity?
     let routineKey: RoutineKey
     /// The task's title, who started the run and whether the task waited
     /// for the owner to be away, as they were at its start.
@@ -1293,6 +1484,11 @@ private struct RunningCommand: Sendable {
     /// The helper before this one started it, and as that one left it: with
     /// the lowered priority, and having had a place on the load desk.
     var adopted = false
+    /// It runs in the owner's terminal, [identity] its keeper there (task
+    /// 522).
+    var inTerminal = false
+    /// The run made ready for a terminal, till its keeper is seen there.
+    var awaited: RoutineRunOrder?
     var wasLowered = false
     var wasBegun = false
 
@@ -1380,6 +1576,15 @@ protocol RoutineCommandPort: Sendable {
     @discardableResult
     func stop(_ identity: ProcessIdentity, grace: TimeInterval) -> Set<ProcessIdentity>
     func running(_ identity: ProcessIdentity) -> Bool
+
+    /// A run in the owner's terminal (task 522): made ready, whether it
+    /// began, taken away before it did, and its command stopped, its
+    /// [keeper] left to write the end.
+    func prepare(_ order: RoutineCommandOrder, now: Date) -> RoutineTerminalReady?
+    func begun(_ order: RoutineRunOrder) -> Bool
+    func giveUp(_ order: RoutineRunOrder) -> Bool
+    @discardableResult
+    func stopInTerminal(_ keeper: ProcessIdentity, grace: TimeInterval) -> Set<ProcessIdentity>
     /// A line of the helper's own in the log of a command going.
     func note(_ line: String, log: String)
 
@@ -1398,11 +1603,25 @@ protocol RoutineCommandPort: Sendable {
     func canLower(_ identity: ProcessIdentity) -> Bool
 }
 
+/// What runs no command in a terminal, as a review's, has none ready.
 extension RoutineCommandPort {
+    func prepare(_ order: RoutineCommandOrder, now: Date) -> RoutineTerminalReady? { nil }
+    func begun(_ order: RoutineRunOrder) -> Bool { false }
+    func giveUp(_ order: RoutineRunOrder) -> Bool { true }
+    @discardableResult
+    func stopInTerminal(_ keeper: ProcessIdentity, grace: TimeInterval) -> Set<ProcessIdentity> {
+        stop(keeper, grace: grace)
+    }
+
     func canLower(_ identity: ProcessIdentity) -> Bool { true }
 
     @discardableResult
     func stop(_ identity: ProcessIdentity) -> Set<ProcessIdentity> { stop(identity, grace: RunTreeStop.grace) }
+
+    @discardableResult
+    func stopInTerminal(_ keeper: ProcessIdentity) -> Set<ProcessIdentity> {
+        stopInTerminal(keeper, grace: RunTreeStop.grace)
+    }
 }
 
 extension RoutineCommandRunner: RoutineCommandPort {
@@ -1432,6 +1651,26 @@ struct RoutineWindowPort: Sendable {
     /// `app_call routine_say`: type into a run's session at rest; false when
     /// the words did not go (task 399).
     var say: @Sendable (RoutineSay) async -> Bool
+    /// `app_call routine_terminal`: type the line of a run into a terminal
+    /// (task 522); false when the window has none for it. No answer is no
+    /// refusal: the run waits for its start.
+    var terminal: @Sendable (RoutineTerminalOrder) async -> Bool = { _ in false }
+    /// `app_call routine_terminal_end`: that run is over before it began, and
+    /// a line not typed yet is not to be.
+    var terminalEnd: @Sendable (RunKey, RoutineKey) async -> Void = { _, _ in }
+}
+
+/// A run made ready, for the window to start in a terminal of its (task 522).
+struct RoutineTerminalOrder: Equatable, Sendable {
+    let project: String
+    let routineKey: RoutineKey
+    let title: String
+    let run: String
+    let place: RoutinePlace
+    let by: RoutineTrigger
+    /// Where `saqlume-run` is, and what its `--terminal` is given.
+    let keeper: String
+    let address: String
 }
 
 struct RoutineSay: Equatable, Sendable {
@@ -1525,10 +1764,15 @@ struct RoutineSummary: Equatable, Sendable, Codable {
     /// Its rule runs once (task 393): the window need not read the rule
     /// for its sign and words. Written only when true.
     var once: Bool?
+    /// It runs only when started (task 522). Written only when true.
+    var manual: Bool?
+    /// The terminal its command runs in, `bottom` or `terminal`; nil in the
+    /// background (task 522).
+    var place: String?
 
     enum CodingKeys: String, CodingKey {
         case project, key, title, status, rule, next, phase, runner, last, unannounced, session, when, due
-        case run, paused, pausable, lowered, asks, once
+        case run, paused, pausable, lowered, asks, once, manual, place
         case onReturn = "on_return"
         case editsOpen = "edits_open"
         case nextReason = "next_reason"
@@ -1559,6 +1803,8 @@ struct RoutineSummary: Equatable, Sendable, Codable {
         onReturn = entry.routine.onReturn?.rawValue
         due = entry.routine.phase == .away ? entry.routine.due : nil
         once = entry.routine.rule?.hasPrefix("once ") == true ? true : nil
+        manual = entry.routine.rule == RoutineRule.manualWord ? true : nil
+        place = entry.routine.terminalPlace?.rawValue
     }
 }
 

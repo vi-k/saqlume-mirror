@@ -162,7 +162,11 @@ void main() {
     final task = trackerNewTabPath(project, 'd1');
     final inEpic = trackerNewTabPath(project, 'd2', epic: 8);
     final epic = trackerNewTabPath(project, 'd3', isEpic: true);
-    final routine = trackerNewTabPath(project, 'd4', routine: true);
+    final routine = trackerNewTabPath(
+      project,
+      'd4',
+      routine: RoutineKind.periodic,
+    );
     open = (
       files: [task, inEpic, epic, routine],
       shown: task,

@@ -18,11 +18,14 @@ import '../panel/blocks/agents_block.dart' show panelLabel;
 import '../panel/panel_host.dart';
 import '../panel/session_presses.dart' show SessionPresses;
 import '../tracker/tracker_book.dart';
+import '../tracker/tracker_filter.dart'
+    show TrackerPlacing, trackerEpicShelf, trackerTaskClosed;
 import '../tracker/tracker_holding.dart';
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_pill.dart' show trackerReleaseTitled;
 import '../tracker/tracker_sessions.dart';
-import '../tracker/tracker_stage_actions.dart' show trackerStageName;
+import '../tracker/tracker_stage_actions.dart'
+    show trackerAcceptedLast, trackerStageName;
 import 'centre.dart';
 import 'tracker_held_tabs.dart' show rowTabsKey;
 
@@ -60,10 +63,7 @@ TrackerSessions windowTrackerSessions(
           rows(),
         ).where((row) => row.unloaded?.own == true).firstOrNull
       : null;
-  void alert(String line) {
-    unawaited(SystemSound.play(SystemSoundType.alert));
-    unawaited(native.consoleNote(line));
-  }
+  void alert(String line) => _alert(native, line);
 
   return TrackerSessions(
     console: (holder) =>
@@ -196,6 +196,71 @@ Iterable<AgentSession> trackerHolderRows(
   );
 }
 
+/// What the sessions at work on [list] do now, in their own words
+/// ([SessionSummary.now]), by the number of the task or the epic its line
+/// stands under on the tab «In progress» of a project's page (task 532): a
+/// session holding one task, under it; one leading an epic in progress or
+/// holding several of its tasks, once under the epic. None where the line
+/// has no one place, its things standing apart; none under a task the owner
+/// has on review, and none of a session not at work ([_works]).
+Map<int, String> trackerSteps(TrackerList list, List<AgentSession> rows) {
+  final placing = TrackerPlacing.of(list);
+  // What each session holds, by its row, with the epic whose section it
+  // stands in: its own for an epic, none for a thing standing alone.
+  final held = <String, List<({TrackerItem item, TrackerItem? epic})>>{};
+  final sessions = <String, AgentSession>{};
+  for (final item in list.items) {
+    final holder = item.session;
+    if (holder == null || item.closed != null || trackerTaskClosed(item)) {
+      continue;
+    }
+    final row = _rowOf(holder, rows, process: item.sessionProcess);
+    if (row == null) continue;
+    sessions[row.id] = row;
+    final epic = item.isEpic ? item : placing.epicOf(item);
+    (held[row.id] ??= []).add((
+      item: item,
+      epic: epic != null && trackerEpicShelf(epic) == null ? epic : null,
+    ));
+  }
+  final steps = <int, String>{};
+  for (final MapEntry(key: id, value: things) in held.entries) {
+    final session = sessions[id]!;
+    final step = session.summary?.now?.trim() ?? '';
+    if (step.isEmpty || !_works(session)) continue;
+    final TrackerItem under;
+    if (things.length == 1) {
+      under = things.single.item;
+      if (under.isRelease ||
+          under.status == TrackerStatus.review &&
+              !trackerAcceptedLast(under, list.workflow)) {
+        continue;
+      }
+    } else {
+      final epics = {for (final thing in things) thing.epic?.folder};
+      final epic = things.first.epic;
+      if (epics.length > 1 || epic == null) continue;
+      under = epic;
+    }
+    // Two folders of one number: the line cannot say whose it is.
+    if (!under.duplicate) steps[under.number] = step;
+  }
+  return steps;
+}
+
+/// Whether what [session] last said it does now still goes: its turn, its
+/// subagents, a review or a job it left running, such as the full check. One
+/// waiting for the owner, idle, stuck or ended does it no more.
+bool _works(AgentSession session) =>
+    session.reviewing ||
+    switch (session.state) {
+      AgentSessionState.working ||
+      AgentSessionState.runningSubagents ||
+      AgentSessionState.activeInferred ||
+      AgentSessionState.backgroundJob => true,
+      _ => false,
+    };
+
 TrackerSessionInput? _input(
   String holder,
   List<AgentSession> rows,
@@ -207,6 +272,52 @@ TrackerSessionInput? _input(
 }) {
   final row = _rowOf(holder, rows, process: process);
   if (row == null) return null;
+  return _inputOf(
+    row,
+    trackerHolderOf(holder)!.id,
+    rows,
+    consoles,
+    host,
+    alert,
+    showConversation,
+  );
+}
+
+/// The way the window has into the session of [row] itself, whatever names
+/// it, an unloaded job of Claude Code's among them: `claude rm` takes one
+/// as it takes a running one (`SessionEnder`, task 530).
+TrackerSessionInput? windowRowInput(
+  AgentSession row,
+  AppController controller,
+  ConsoleConductor consoles,
+  PanelHost host,
+  NativeControl native,
+) => _inputOf(
+  row,
+  row.threadId ?? row.conversationId ?? '',
+  controller.agentRows,
+  consoles,
+  host,
+  (line) => _alert(native, line),
+  _noKey,
+);
+
+/// Sounds the alert and writes [line] to the app's log.
+void _alert(NativeControl native, String line) {
+  unawaited(SystemSound.play(SystemSoundType.alert));
+  unawaited(native.consoleNote(line));
+}
+
+/// The input of [row], codex's by its thread [id].
+TrackerSessionInput? _inputOf(
+  AgentSession row,
+  String id,
+  List<AgentSession> rows,
+  ConsoleConductor consoles,
+  PanelHost host,
+  void Function(String line) alert,
+  void Function(String key) showConversation,
+) {
   // The session comes up on its Conversation: «кнопка открыть задачу пусть
   // переводит в Беседу» (the owner, task 157). A row with no console of the
   // window's, Claude Code in a terminal, has none and shows its terminal.
@@ -232,7 +343,9 @@ TrackerSessionInput? _input(
     }
     return null;
   }
-  final thread = trackerHolderOf(holder)!.id.toLowerCase();
+  // An unloaded thread has no terminal, and codex keeps it itself.
+  if (row.unloaded != null) return null;
+  final thread = id.toLowerCase();
   final terminals = consoles.shellTerminals;
   // The terminal of the row first: another terminal showing the thread is
   // another process's (the sixth review of task 179). One that shows the
@@ -384,7 +497,10 @@ final class _ClaudeInput implements TrackerSessionInput {
   void end() => unawaited(_host.unloadJob(_job));
 
   @override
-  DateTime? get readyToEndAt => _row.summary?.readyToEndAt;
+  DateTime? get readyToEndAt => _row.readyToEndAt;
+
+  @override
+  SessionEnding? get ending => _row.ending;
 
   @override
   DateTime? get heardAt => _row.lastHookEventAt;
@@ -394,14 +510,12 @@ final class _ClaudeInput implements TrackerSessionInput {
   /// console in the centre leaves the page of its project there, as the
   /// row's «Удалить» does (task 342).
   @override
-  void remove() => unawaited(_remove());
-
-  Future<void> _remove() async {
+  Future<bool> remove() async {
     final removal = await _host.removeJob(
       _job,
       project: SessionPresses.projectOf(_row),
     );
-    if (removal is JobRemoved) return;
+    if (removal is JobRemoved) return true;
     await _host.unloadJob(_job);
     final why = switch (removal) {
       JobNotRemoved(:final said) => said,
@@ -412,6 +526,7 @@ final class _ClaudeInput implements TrackerSessionInput {
       'tracker: Claude Code kept job $_job the tracker removed, '
       'and it was unloaded instead: $why',
     );
+    return false;
   }
 }
 
@@ -545,14 +660,20 @@ final class _CodexInput implements TrackerSessionInput {
   void end() => _host.closeTerminal(_terminal.id);
 
   @override
-  DateTime? get readyToEndAt => _row.summary?.readyToEndAt;
+  DateTime? get readyToEndAt => _row.readyToEndAt;
+
+  @override
+  SessionEnding? get ending => _row.ending;
 
   @override
   DateTime? get heardAt => _row.lastHookEventAt;
 
   /// As [end]: the thread stays in codex's own history.
   @override
-  void remove() => end();
+  Future<bool> remove() async {
+    end();
+    return true;
+  }
 }
 
 /// Claude Code in a terminal of the window, with no job of its daemon:
@@ -619,13 +740,16 @@ final class _ClaudeTerminal implements TrackerSessionInput {
   void end() {}
 
   @override
-  DateTime? get readyToEndAt => _row.summary?.readyToEndAt;
+  DateTime? get readyToEndAt => _row.readyToEndAt;
+
+  @override
+  SessionEnding? get ending => _row.ending;
 
   @override
   DateTime? get heardAt => _row.lastHookEventAt;
 
   @override
-  void remove() {}
+  Future<bool> remove() async => false;
 }
 
 /// A conversation of codex's server the window can resume: opened by ▶,
@@ -696,13 +820,16 @@ final class _ResumedThread implements TrackerSessionInput {
   void end() {}
 
   @override
-  DateTime? get readyToEndAt => _row.summary?.readyToEndAt;
+  DateTime? get readyToEndAt => _row.readyToEndAt;
+
+  @override
+  SessionEnding? get ending => _row.ending;
 
   @override
   DateTime? get heardAt => _row.lastHookEventAt;
 
   @override
-  void remove() {}
+  Future<bool> remove() async => false;
 }
 
 /// What [row] holds among [lists]: each item whose holder names it as

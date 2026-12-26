@@ -102,6 +102,7 @@ void main() {
     ValueNotifier<bool>? fold,
     TrackerShelf shelf = TrackerShelf.backlog,
     bool working = false,
+    PanelTab? tab = PanelTab.todo,
   }) async {
     Widget plain() => working
         ? TrackerWorkingBlock(
@@ -147,25 +148,28 @@ void main() {
         localizationsDelegates: localizationDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Material(
-          child: BlockNamesProject(
-            names: namesProject,
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: 300,
-                // A side of the window: a list, as tall as its blocks.
-                child: around(
-                  ListView(
-                    shrinkWrap: true,
-                    children: [
-                      if (withMenu)
-                        BlockMenuSlot(
-                          button: const SizedBox.shrink(),
-                          child: block(),
-                        )
-                      else
-                        block(),
-                    ],
+          child: BlockTab(
+            tab: tab,
+            child: BlockNamesProject(
+              names: namesProject,
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 300,
+                  // A side of the window: a list, as tall as its blocks.
+                  child: around(
+                    ListView(
+                      shrinkWrap: true,
+                      children: [
+                        if (withMenu)
+                          BlockMenuSlot(
+                            button: const SizedBox.shrink(),
+                            child: block(),
+                          )
+                        else
+                          block(),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1438,6 +1442,35 @@ void main() {
       );
       expect(find.byKey(const ValueKey('tracker-add@archive')), findsNothing);
       expect(key('tracker-filter@archive'), findsOneWidget);
+    });
+
+    // «при переезде на другую вкладку - Архив задач» (the owner, task 522).
+    blockTest('the Archive out of the To Do tab says whose it is', (
+      tester,
+    ) async {
+      await trackerShown(
+        tester,
+        items,
+        archived: archived,
+        shelf: TrackerShelf.archive,
+      );
+      final tracker = bookOf(tester);
+      for (final (tab, name) in [
+        (PanelTab.todo, 'Archive · 2'),
+        (PanelTab.routines, 'Task Archive · 2'),
+        (null, 'Task Archive · 2'),
+      ]) {
+        await pumpBlock(
+          tester,
+          tracker: tracker,
+          shelf: TrackerShelf.archive,
+          tab: tab,
+          namesProject: false,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(name), findsOneWidget, reason: '$tab');
+      }
+      expect(ru.trackerShelfBlock('archiveAway'), 'Архив задач');
     });
 
     blockTest('without a session, a helper or a tracker a block says so as '

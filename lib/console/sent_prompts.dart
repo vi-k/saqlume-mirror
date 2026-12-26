@@ -5,6 +5,7 @@ import '../core/model/agent_session.dart';
 import '../core/model/conversation.dart';
 import '../core/model/picker_questions.dart';
 import '../shared/fnv.dart';
+import 'owner_sends.dart';
 
 /// The prompts the window sent its sessions as the owner's, which the
 /// conversation the helper keeps has not brought yet: its page shows them
@@ -234,6 +235,7 @@ final class SentPrompts extends ChangeNotifier {
   }) {
     final said = sentText(text);
     if (said == null) return null;
+    if (!ConversationEntry.isWindowsLine(said)) ownerSends.said(key);
     final sent = SentPrompt._(
       ConversationEntry(
         kind: ConversationEntryKind.prompt,

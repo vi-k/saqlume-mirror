@@ -19,7 +19,7 @@ final List<CompactBlockKind> movableBlocks = List.unmodifiable([
 
 /// The blocks of each tab before the owner moves any: the machine's in
 /// Health, the incidents first, the console's project's checkouts in Source
-/// Control, its tasks in To Do.
+/// Control, its tasks in To Do, its routines in Routines.
 const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
   PanelTab.health: [
     CompactBlockKind.alerts,
@@ -42,13 +42,18 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
   // owner's task 125).
   PanelTab.todo: [
     CompactBlockKind.trackerReleases,
-    // Task 326, «блок периодических задач разместить по умолчанию над "В
-    // работе"»: over In progress, not under it as task 84 had it.
-    CompactBlockKind.trackerRoutine,
     CompactBlockKind.trackerWorking,
     CompactBlockKind.todo,
     CompactBlockKind.trackerDeferred,
     CompactBlockKind.trackerArchive,
+  ],
+  // «разовые выше периодических», «для закрытых отдельный блок - Архив» (the
+  // owner's task 522).
+  PanelTab.routines: [
+    CompactBlockKind.trackerRoutineManual,
+    CompactBlockKind.trackerRoutineOnce,
+    CompactBlockKind.trackerRoutine,
+    CompactBlockKind.trackerRoutineArchive,
   ],
 };
 
@@ -76,9 +81,9 @@ typedef TabBlocks = ({
 /// written before 2026-11-30, over the session's. The In progress block,
 /// new to every layout written before 2026-12-04, stands over the tracker
 /// block wherever it is: a short block under the long one would not be seen
-/// till the tracker is scrolled through. The Periodic, new to every layout
-/// written before task 84, stands over In progress wherever it is (task
-/// 326), over the tracker block without it. The Deferred and the Archive, new
+/// till the tracker is scrolled through. The routines by hand and those of one
+/// run, new to every layout written before task 522, stand over the periodic
+/// ones wherever those are, their archive under them. The Deferred and the Archive, new
 /// to every layout written before task 125, stand under the Backlog (the
 /// tracker block, [CompactBlockKind.todo]) wherever it is; such a layout
 /// also has its Releases and In progress put in the order of task 125 over
@@ -116,6 +121,9 @@ TabBlocks arrangedBlocks(
           CompactBlockKind.trackerDeferred,
           CompactBlockKind.todo,
         ],
+        CompactBlockKind.trackerRoutineArchive => [
+          CompactBlockKind.trackerRoutine,
+        ],
         _ => const <CompactBlockKind>[],
       };
       final atop = [
@@ -128,16 +136,14 @@ TabBlocks arrangedBlocks(
         continue;
       }
       // Over the session's files, wherever they stand; over the tracker
-      // block, wherever it stands; the periodic tasks, new to every layout
-      // written before task 84, over In progress wherever it stands, and
-      // over the tracker block without it.
+      // block, wherever it stands; the other routines over the periodic ones.
       final over = switch (kind) {
         CompactBlockKind.mainFiles => [CompactBlockKind.files],
         CompactBlockKind.trackerWorking ||
         CompactBlockKind.trackerReleases => [CompactBlockKind.todo],
-        CompactBlockKind.trackerRoutine => [
-          CompactBlockKind.trackerWorking,
-          CompactBlockKind.todo,
+        CompactBlockKind.trackerRoutineManual ||
+        CompactBlockKind.trackerRoutineOnce => [
+          CompactBlockKind.trackerRoutine,
         ],
         _ => const <CompactBlockKind>[],
       };
@@ -189,23 +195,20 @@ void _trackerInNewOrder(List<List<CompactBlockKind>> sides) {
   }
 }
 
-/// [side] with the periodic tasks over In progress where they stand right
-/// under it: where a layout of before task 326 put them on its own, as
-/// task 84 had them, and moved once ([WindowLayout.fromJson]) by the
-/// owner's word «сдвинь и в моей сохранённой раскладке». Anywhere else they
-/// stay where they stood.
-List<CompactBlockKind> routineOverWorking(Iterable<CompactBlockKind> side) {
-  final blocks = [...side];
-  final at = blocks.indexOf(CompactBlockKind.trackerWorking);
-  if (at >= 0 &&
-      at + 1 < blocks.length &&
-      blocks[at + 1] == CompactBlockKind.trackerRoutine) {
-    blocks
-      ..[at] = CompactBlockKind.trackerRoutine
-      ..[at + 1] = CompactBlockKind.trackerWorking;
-  }
-  return blocks;
-}
+/// [tabs] of a layout written before task 522 with the routines out of the To
+/// Do tab, for the tab of their own: once ([WindowLayout.fromJson]), by the
+/// owner's «сделай отдельную вкладку для сценариев». On the left or in any
+/// other tab they were put by the owner and stay.
+Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> routinesOutOfTodo(
+  Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs,
+) => [
+  for (final MapEntry(key: tab, value: blocks) in tabs)
+    MapEntry(tab, [
+      for (final kind in blocks)
+        if (tab != PanelTab.todo || kind != CompactBlockKind.trackerRoutine)
+          kind,
+    ]),
+];
 
 /// Each pair of [blockPartner] in [sides] side by side: the second of it,
 /// wherever it stands, taken to the first, on the side of it it stood on.
@@ -267,9 +270,8 @@ Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>>? tabsFromJson(
 }
 
 /// The block a side holds named [name], or null for any other name.
-CompactBlockKind? movableNamed(Object? name) => switch (compactBlockNamed(
-  name,
-)) {
-  final kind? when movableBlocks.contains(kind) => kind,
-  _ => null,
-};
+CompactBlockKind? movableNamed(Object? name) =>
+    switch (compactBlockNamed(name)) {
+      final kind? when movableBlocks.contains(kind) => kind,
+      _ => null,
+    };

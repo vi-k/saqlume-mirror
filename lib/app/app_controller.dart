@@ -233,6 +233,10 @@ final class AppController extends ChangeNotifier {
   /// (task 84): the window sets it while it is up.
   RoutineCalls? routineCalls;
 
+  /// Whether the terminal a run of a project's routine goes in, or went, is
+  /// before the owner now (task 522): the window sets it while it is up.
+  bool Function(String project, String routine, String run)? routineRunSeen;
+
   /// Saqlume's MCP server in Claude Code's own list, which only Claude Code
   /// writes; nothing where the window runs no `claude` (the app's tests).
   final ClaudeMcpRegistration? _claudeMcp;
@@ -2039,6 +2043,27 @@ final class AppController extends ChangeNotifier {
       final List<Object?> gone => {...gone.whereType<String>()},
       _ => const {},
     };
+  }
+
+  /// Tells the helper of the end of the session of item [number] of
+  /// [project]'s tracker (`tracker_end_session`, task 530): [ask] marks an
+  /// epic's lead as ending and asks it to wrap up, else the end is called
+  /// off. Whether anything changed; refusals reach the caller as
+  /// [HelperProtocolException].
+  Future<bool> trackerEndSession(
+    String project,
+    int number, {
+    required bool ask,
+  }) async {
+    final answer = await _client.request<Map<String, Object?>>(
+      type: 'tracker_end_session',
+      payload: {
+        'project': project,
+        'number': number,
+        'action': ask ? 'ask' : 'cancel',
+      },
+    );
+    return answer['changed'] == true;
   }
 
   /// Borrows every note of the tracker's box of the sleeping [holder]
@@ -6070,18 +6095,32 @@ final class AppController extends ChangeNotifier {
         final id = '$_routinePrefix$tab@${end.id}';
         if (_announcedRoutine.add(id)) {
           final others = task.unannouncedOthers;
-          post(
-            id,
-            [
-              routineOutcomeWords(words, end),
-              if (others > 0) words.trackerRoutineAndOthers(others),
-            ].join(' '),
-            then: () => unawaited(
-              routineAnnounced(task.project, task.key, [
-                end.id,
-              ], through: task.unannouncedThrough).catchError((Object _) {}),
-            ),
-          );
+          // A failure in the terminal on the screen is seen there. That end
+          // alone is told of: another may wait behind it.
+          if (end.outcome == RoutineOutcome.failed &&
+              (routineRunSeen?.call(task.project, task.key, end.id) ?? false)) {
+            unawaited(
+              routineAnnounced(task.project, task.key, [end.id]).catchError((
+                Object _,
+              ) {
+                // The next snapshot tries again.
+                _announcedRoutine.remove(id);
+              }),
+            );
+          } else {
+            post(
+              id,
+              [
+                routineOutcomeWords(words, end),
+                if (others > 0) words.trackerRoutineAndOthers(others),
+              ].join(' '),
+              then: () => unawaited(
+                routineAnnounced(task.project, task.key, [
+                  end.id,
+                ], through: task.unannouncedThrough).catchError((Object _) {}),
+              ),
+            );
+          }
         }
       }
       if (task.run case final run?) {
@@ -6581,6 +6620,7 @@ final class AppController extends ChangeNotifier {
               explorer: words.tabExplorer,
               source: words.tabSourceControl,
               todo: words.tabTodo,
+              routines: words.tabRoutines,
               worldTab: words.tabWorld,
               changesTab: words.tabChanges,
               panels: words.viewPanels,

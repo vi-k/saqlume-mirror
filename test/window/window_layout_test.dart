@@ -39,6 +39,17 @@ const agents = CompactBlockKind.agents;
 const todo = CompactBlockKind.todo;
 const trackerWorking = CompactBlockKind.trackerWorking;
 const trackerRoutine = CompactBlockKind.trackerRoutine;
+const trackerRoutineManual = CompactBlockKind.trackerRoutineManual;
+const trackerRoutineOnce = CompactBlockKind.trackerRoutineOnce;
+const trackerRoutineArchive = CompactBlockKind.trackerRoutineArchive;
+
+/// The Routines tab's blocks before the owner moves any (task 522).
+const routineBlocks = [
+  trackerRoutineManual,
+  trackerRoutineOnce,
+  trackerRoutine,
+  trackerRoutineArchive,
+];
 const trackerReleases = CompactBlockKind.trackerReleases;
 const trackerDeferred = CompactBlockKind.trackerDeferred;
 const trackerArchive = CompactBlockKind.trackerArchive;
@@ -157,12 +168,12 @@ void main() {
       expect(first.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(first.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
       ]);
+      expect(first.blocksOf(PanelTab.routines), routineBlocks);
       expect(first.arranged, isFalse);
       expect(first.centre, DashboardSection.overview);
       expect(first.leftWidth, 300);
@@ -195,7 +206,7 @@ void main() {
         files,
         openFiles,
         mainFiles,
-        trackerRoutine,
+        ...routineBlocks,
         trackerWorking,
         trackerReleases,
         trackerDeferred,
@@ -212,7 +223,6 @@ void main() {
       expect(there.tabOf(todo), isNull);
       expect(there.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         trackerDeferred,
         trackerArchive,
@@ -582,7 +592,6 @@ void main() {
       expect(seeded.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(seeded.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -697,7 +706,6 @@ void main() {
       expect(read.left, [devices]);
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         processes,
         todo,
@@ -961,6 +969,95 @@ void main() {
       )!;
       expect(odd.trackerEpicViews, {
         '/dev/a': {4: HeldView.line},
+      });
+    });
+
+    test('the page of each project is kept as it was left (task 532)', () {
+      const working = ProjectPageLayout(
+        tab: ProjectPageTab.working,
+        view: HeldView.line,
+        doneFolded: true,
+      );
+      final left = layout()
+          .withProjectPage(
+            '/dev/a',
+            working
+                .withFolded(TrackerEpicGroup.pending, 7, folded: true)
+                .withFolded(TrackerEpicGroup.pending, 3, folded: true)
+                .withFolded(TrackerEpicGroup.closed, 7, folded: true),
+          )
+          .withProjectPage(
+            '/dev/b',
+            const ProjectPageLayout(tab: ProjectPageTab.analytics),
+          );
+      expect(left.toJson()['project_pages'], {
+        '/dev/a': {
+          'tab': 'working',
+          'view': 'line',
+          'folded': {
+            'pending': [3, 7],
+            'closed': [7],
+          },
+          'done_folded': true,
+        },
+        '/dev/b': {'tab': 'analytics'},
+      });
+      final read = WindowLayout.decode(left.encode())!;
+      expect(read.projectPages, left.projectPages);
+      expect(read.projectPageOf('/dev/c'), const ProjectPageLayout());
+      final page = read.projectPageOf('/dev/a');
+      expect(page.isFolded(TrackerEpicGroup.pending, 3), isTrue);
+      expect(page.isFolded(TrackerEpicGroup.closed, 3), isFalse);
+      expect(identical(read.withProjectPage('/dev/a', page), read), isTrue);
+    });
+
+    test('a page as it starts is not written, those at work do not fold', () {
+      final back = layout()
+          .withProjectPage(
+            '/dev/a',
+            const ProjectPageLayout(tab: ProjectPageTab.working),
+          )
+          .withProjectPage('/dev/a', const ProjectPageLayout());
+      expect(back.toJson(), isNot(contains('project_pages')));
+      const start = ProjectPageLayout();
+      expect(
+        start.withFolded(TrackerEpicGroup.working, 7, folded: true),
+        start,
+      );
+      expect(
+        start
+            .withFolded(TrackerEpicGroup.closed, 7, folded: true)
+            .withFolded(TrackerEpicGroup.closed, 7, folded: false)
+            .isDefault,
+        isTrue,
+      );
+    });
+
+    test('of a page only what this build knows is read', () {
+      final odd = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'project_pages': {
+            '/dev/a': {
+              'tab': 'later',
+              'view': 'odd',
+              'folded': {
+                'working': [1],
+                'pending': ['x', 4],
+                'closed': 'no',
+              },
+            },
+            '/dev/b': 'no',
+            '/dev/c': {'tab': 'later'},
+          },
+        }),
+      )!;
+      expect(odd.projectPages, {
+        '/dev/a': const ProjectPageLayout(
+          folded: {
+            TrackerEpicGroup.pending: {4},
+          },
+        ),
       });
     });
 
@@ -1237,7 +1334,9 @@ void main() {
       final changed = still
           .foldedRight()
           .showing(DashboardSection.alerts)
-          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .withTerminals(const [
+            (id: 'a1b2c3d4', folder: '/tmp', routine: null),
+          ])
           .seeded(null);
       expect(changed.signsMove, isFalse);
     });
@@ -1264,7 +1363,9 @@ void main() {
       final changed = cups
           .foldedRight()
           .showing(DashboardSection.alerts)
-          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .withTerminals(const [
+            (id: 'a1b2c3d4', folder: '/tmp', routine: null),
+          ])
           .withSignsMove(false)
           .withCodeEditor('vscode')
           .seeded(null);
@@ -1299,7 +1400,9 @@ void main() {
           .withSendDelay(const Duration(seconds: 1))
           .foldedRight()
           .showing(DashboardSection.alerts)
-          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .withTerminals(const [
+            (id: 'a1b2c3d4', folder: '/tmp', routine: null),
+          ])
           .withSignStyle(SignStyle.cups)
           .withCodeEditor('vscode')
           .seeded(null);
@@ -1317,7 +1420,9 @@ void main() {
       final changed = off
           .foldedRight()
           .showing(DashboardSection.alerts)
-          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .withTerminals(const [
+            (id: 'a1b2c3d4', folder: '/tmp', routine: null),
+          ])
           .withSignStyle(SignStyle.cups)
           .withCodeEditor('vscode')
           .withConsoleFont('Menlo')
@@ -1350,7 +1455,9 @@ void main() {
       final changed = set
           .foldedRight()
           .showing(DashboardSection.alerts)
-          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .withTerminals(const [
+            (id: 'a1b2c3d4', folder: '/tmp', routine: null),
+          ])
           .withSignsMove(false)
           .withCodeEditor('vscode')
           .seeded(null);
@@ -1494,7 +1601,9 @@ void main() {
           .withSignsMove(false)
           .foldedRight()
           .showing(DashboardSection.alerts)
-          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .withTerminals(const [
+            (id: 'a1b2c3d4', folder: '/tmp', routine: null),
+          ])
           .seeded(null);
       expect(changed.codeEditor, 'cursor');
       expect(changed.withCodeEditor(null).codeEditor, isNull);
@@ -1563,7 +1672,9 @@ void main() {
           .withSignsMove(false)
           .withCodeEditor('x')
           .showing(DashboardSection.alerts)
-          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .withTerminals(const [
+            (id: 'a1b2c3d4', folder: '/tmp', routine: null),
+          ])
           .foldedRight()
           .seeded(null);
       expect(changed.todoFiles, {'/p': '/p/t.md'});
@@ -1573,7 +1684,6 @@ void main() {
       final read = WindowLayout.decode('{"right":["charts"]}')!;
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -1607,7 +1717,6 @@ void main() {
       )!;
       expect(read.left, [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -1636,7 +1745,6 @@ void main() {
       expect(empty.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(empty.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -2239,7 +2347,6 @@ void main() {
       expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -2392,7 +2499,7 @@ void main() {
 
     test('a console, a terminal or a page takes its place', () {
       final shown = layout()
-          .withTerminals(const [(id: 't0000000a', folder: '/a')])
+          .withTerminals(const [(id: 't0000000a', folder: '/a', routine: null)])
           .showing(DashboardSection.overview, item: item);
       expect(shown.showing(DashboardSection.alerts).centreItem, isNull);
       expect(
@@ -2465,7 +2572,7 @@ void main() {
     test('a console, a terminal, an item or a page takes its place', () {
       final item = trackerTabPath('/Users/owner/dev/app', TrackerNumber(13));
       final shown = layout()
-          .withTerminals(const [(id: 't0000000a', folder: '/a')])
+          .withTerminals(const [(id: 't0000000a', folder: '/a', routine: null)])
           .showing(DashboardSection.overview, project: folder);
       expect(shown.showing(DashboardSection.alerts).centreProject, isNull);
       for (final over in [
@@ -2504,8 +2611,8 @@ void main() {
 
   group('the terminals of the window', () {
     const kept = [
-      (id: 't0000000a', folder: '/a/saqlume'),
-      (id: 't0000000b', folder: '/Users/owner'),
+      (id: 't0000000a', folder: '/a/saqlume', routine: null),
+      (id: 't0000000b', folder: '/Users/owner', routine: null),
     ];
 
     test('are remembered in their order, with the one in the centre', () {
@@ -2516,6 +2623,38 @@ void main() {
       expect(read.terminals, kept);
       expect(read.centreTerminal, 't0000000b');
       expect(read.encode(), written.encode());
+    });
+
+    // Task 522: after the window's restart a routine goes to its terminal of
+    // before.
+    test('keep the routine each was opened for', () {
+      const routine = (project: '/a/saqlume', key: 'watch');
+      final written = layout().withTerminals(const [
+        (id: 't0000000a', folder: '/elsewhere', routine: routine),
+        (id: 't0000000b', folder: '/b', routine: null),
+      ]);
+      final read = WindowLayout.decode(written.encode())!;
+      expect(read.terminals, written.terminals);
+      expect(read.terminals.first.routine, routine);
+
+      for (final wrong in [
+        {'routine': 'watch'},
+        {'routine_project': '/a'},
+        {'routine_project': 'relative', 'routine': 'watch'},
+        {'routine_project': '/a', 'routine': ''},
+        {'routine_project': 1, 'routine': 2},
+      ]) {
+        final read = WindowLayout.decode(
+          jsonEncode({
+            'terminals': [
+              {'id': 't0000000a', 'folder': '/a', ...wrong},
+            ],
+          }),
+        )!;
+        expect(read.terminals, [
+          (id: 't0000000a', folder: '/a', routine: null),
+        ], reason: '$wrong');
+      }
     });
 
     test('a layout with none writes nothing of them', () {
@@ -2583,8 +2722,8 @@ void main() {
         }),
       )!;
       expect(read.terminals, [
-        (id: 't0000000a', folder: '/a'),
-        (id: 't0000000f', folder: '/f'),
+        (id: 't0000000a', folder: '/a', routine: null),
+        (id: 't0000000f', folder: '/f', routine: null),
       ]);
       expect(read.centreTerminal, isNull);
     });
@@ -2636,7 +2775,9 @@ void main() {
       final written = layout().withUnmarkedLaunch('ab12cd34', unmarked: true);
       for (final changed in [
         written.showing(DashboardSection.alerts, job: '975e0f1b'),
-        written.withTerminals(const [(id: 't0000000a', folder: '/a')]),
+        written.withTerminals(const [
+          (id: 't0000000a', folder: '/a', routine: null),
+        ]),
         written.withCodeEditor('vscode'),
         written.foldedRight(),
         written.carriedToLeft(git),
@@ -2675,7 +2816,7 @@ void main() {
   /// The owner's word of 2026-10-23 on codex's windows at quit: «их можно
   /// безопасно закрыть и позже восстановить».
   group('the codex conversation in the centre', () {
-    const kept = [(id: 't0000000a', folder: '/a/saqlume')];
+    const kept = [(id: 't0000000a', folder: '/a/saqlume', routine: null)];
     const thread = (
       folder: '/Users/owner/work/kj',
       thread: '01a163dc-9f7e-7c63-b187-b82275ddc239',
@@ -2851,7 +2992,6 @@ void main() {
         expect(layout.blocksOf(PanelTab.source), [changes, git, worktrees]);
         expect(layout.blocksOf(PanelTab.todo), [
           trackerReleases,
-          trackerRoutine,
           trackerWorking,
           todo,
           trackerDeferred,
@@ -2881,7 +3021,6 @@ void main() {
       expect(layout.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(layout.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -2907,7 +3046,6 @@ void main() {
       expect(layout.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(layout.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -2961,7 +3099,6 @@ void main() {
       expect(read.blocksOf(PanelTab.source), [worktrees, changes]);
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -2997,7 +3134,6 @@ void main() {
       expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -3050,7 +3186,6 @@ void main() {
       );
       expect(made.left, [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -3061,7 +3196,6 @@ void main() {
       expect(PanelTab.homeOf(trackerReleases), PanelTab.todo);
       expect(WindowLayout.initial.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -3079,8 +3213,7 @@ void main() {
             PanelTab.todo: [devices, todo],
           },
         );
-        expect(made.blocksOf(PanelTab.health).take(3), [
-          trackerRoutine,
+        expect(made.blocksOf(PanelTab.health).take(2), [
           trackerWorking,
           alerts,
         ]);
@@ -3099,7 +3232,6 @@ void main() {
         );
         expect(both.blocksOf(PanelTab.todo), [
           trackerReleases,
-          trackerRoutine,
           trackerWorking,
           todo,
           trackerDeferred,
@@ -3120,7 +3252,6 @@ void main() {
       expect(old.blocksOf(PanelTab.todo), [
         devices,
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -3128,11 +3259,9 @@ void main() {
       ]);
       // The owner's own order after it stands.
       final own = old.carriedToTab(trackerWorking, PanelTab.todo, beside: todo);
-      // The periodic tasks stay where they stood: only In progress moved.
       expect(WindowLayout.decode(own.encode())!.blocksOf(PanelTab.todo), [
         devices,
         trackerReleases,
-        trackerRoutine,
         todo,
         trackerWorking,
         trackerDeferred,
@@ -3146,7 +3275,7 @@ void main() {
           PanelTab.todo: [todo, trackerReleases],
         },
       );
-      expect(apart.left, [trackerRoutine, trackerWorking]);
+      expect(apart.left, [trackerWorking]);
       expect(apart.blocksOf(PanelTab.todo), [
         todo,
         trackerDeferred,
@@ -3155,92 +3284,99 @@ void main() {
       ]);
     });
 
-    // Task 326: «блок периодических задач разместить по умолчанию над "В
-    // работе"», and «сдвинь и в моей сохранённой раскладке».
-    test('a layout of version 2 takes the periodic tasks over In progress '
-        'once, where they stood right under it', () {
+    // Task 522: «сделай отдельную вкладку для сценариев».
+    group('the routines go to their tab once', () {
       String stored({
-        Object? version,
+        Object? version = 3,
         List<CompactBlockKind> left = const [],
+        List<CompactBlockKind> health = const [],
         required List<CompactBlockKind> tasks,
       }) => jsonEncode({
         'version': ?version,
         'left': [for (final kind in left) kind.name],
         'tabs': [
           {
+            'id': PanelTab.health.name,
+            'blocks': [for (final kind in health) kind.name],
+          },
+          {
             'id': PanelTab.todo.name,
             'blocks': [for (final kind in tasks) kind.name],
           },
         ],
       });
-      const written = [
+      const tasks = [
         trackerReleases,
-        trackerWorking,
-        trackerRoutine,
-        todo,
-        trackerDeferred,
-        trackerArchive,
-      ];
-      const over = [
-        trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
       ];
-      for (final version in [2, null]) {
-        final read = WindowLayout.decode(
-          stored(version: version, tasks: written),
+
+      test('out of To Do, wherever in it they stood', () {
+        for (final version in [3, 2, null]) {
+          for (var at = 0; at <= tasks.length; at++) {
+            final read = WindowLayout.decode(
+              stored(
+                version: version,
+                tasks: [...tasks]..insert(at, trackerRoutine),
+              ),
+            )!;
+            expect(read.blocksOf(PanelTab.todo), tasks, reason: '$version $at');
+            expect(read.blocksOf(PanelTab.routines), routineBlocks);
+          }
+        }
+      });
+
+      test('a layout of 0.5.0, which knew no routines, gets them in their '
+          'tab', () {
+        final read = WindowLayout.decode(stored(version: 2, tasks: tasks))!;
+        expect(read.blocksOf(PanelTab.todo), tasks);
+        expect(read.blocksOf(PanelTab.routines), routineBlocks);
+      });
+
+      test('put on the left or in another tab, they stay, the new ones '
+          'around them', () {
+        final left = WindowLayout.decode(
+          stored(left: [devices, trackerRoutine, git], tasks: tasks),
         )!;
-        expect(read.blocksOf(PanelTab.todo), over, reason: '$version');
-      }
-      // On the left too.
-      final left = WindowLayout.decode(
-        stored(
-          version: 2,
-          left: [devices, trackerWorking, trackerRoutine],
-          tasks: [todo],
-        ),
-      )!;
-      expect(left.left, [devices, trackerRoutine, trackerWorking]);
-      // Anywhere else they stay where they stood.
-      const apart = [
-        trackerWorking,
-        trackerReleases,
-        todo,
-        trackerRoutine,
-        trackerDeferred,
-        trackerArchive,
-      ];
-      expect(
-        WindowLayout.decode(stored(version: 2, tasks: apart))!
-            .blocksOf(PanelTab.todo),
-        apart,
-      );
-      // Once: what this build writes is the owner's own order, and the
-      // periodic tasks he puts back under In progress stay there.
-      final moved = WindowLayout.decode(stored(version: 2, tasks: written))!;
-      expect(moved.toJson()['version'], 3);
-      expect(
-        WindowLayout.decode(moved.encode())!.blocksOf(PanelTab.todo),
-        over,
-      );
-      final back = moved.carriedToTab(
-        trackerWorking,
-        PanelTab.todo,
-        beside: trackerReleases,
-      );
-      expect(back.blocksOf(PanelTab.todo), written);
-      expect(
-        WindowLayout.decode(back.encode())!.blocksOf(PanelTab.todo),
-        written,
-      );
-      expect(
-        WindowLayout.decode(stored(version: 3, tasks: written))!
-            .blocksOf(PanelTab.todo),
-        written,
-      );
+        expect(left.left, [devices, ...routineBlocks, git]);
+        expect(left.blocksOf(PanelTab.routines), isEmpty);
+        final health = WindowLayout.decode(
+          stored(health: [charts, trackerRoutine], tasks: tasks),
+        )!;
+        expect(health.tabOf(trackerRoutine), PanelTab.health);
+        expect(
+          health.blocksOf(PanelTab.health).where(routineBlocks.contains),
+          routineBlocks,
+        );
+      });
+
+      test('put back into To Do by the owner, they stay there', () {
+        final moved = WindowLayout.decode(
+          stored(tasks: [trackerRoutine, ...tasks]),
+        )!;
+        expect(moved.toJson()['version'], 4);
+        final back = moved.carriedToTab(
+          trackerRoutine,
+          PanelTab.todo,
+          beside: todo,
+        );
+        final read = WindowLayout.decode(back.encode())!;
+        expect(read.blocksOf(PanelTab.todo), [
+          trackerReleases,
+          trackerWorking,
+          todo,
+          trackerRoutine,
+          trackerDeferred,
+          trackerArchive,
+        ]);
+        expect(read.blocksOf(PanelTab.routines), [
+          trackerRoutineManual,
+          trackerRoutineOnce,
+          trackerRoutineArchive,
+        ]);
+      });
     });
 
     test(
@@ -3374,8 +3510,11 @@ void main() {
       expect(read.trackerRoutinePausedShown, {'/a'});
       expect(read.blocksOf(PanelTab.todo).take(2), [
         CompactBlockKind.trackerWorking,
-        CompactBlockKind.trackerRoutine,
+        // Of a layout this build wrote, the owner's own place for it, the
+        // new ones over it.
+        CompactBlockKind.trackerRoutineManual,
       ]);
+      expect(read.tabOf(trackerRoutine), PanelTab.todo);
       final written = read.toJson();
       expect(written['tracker_routine_paused_shown'], ['/a']);
       expect(written.containsKey('tracker_periodic_paused_shown'), isFalse);
@@ -3548,6 +3687,7 @@ void main() {
         PanelTab.explorer,
         PanelTab.source,
         PanelTab.todo,
+        PanelTab.routines,
       ]);
       expect(made.blocksOf(PanelTab.explorer), [openFiles, mainFiles, files]);
       expect(made.blocksOf(PanelTab.health), [
@@ -3559,7 +3699,6 @@ void main() {
       expect(made.blocksOf(PanelTab.source), [worktrees, changes]);
       expect(made.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -3601,7 +3740,6 @@ void main() {
       expect(read.blocksOf(PanelTab.source), [git, worktrees, changes]);
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         trackerDeferred,
         trackerArchive,
@@ -3763,7 +3901,6 @@ void main() {
         layout.carriedToTab(alerts, PanelTab.todo).blocksOf(PanelTab.todo),
         [
           trackerReleases,
-          trackerRoutine,
           trackerWorking,
           todo,
           trackerDeferred,
@@ -3790,7 +3927,6 @@ void main() {
       ]);
       expect(last.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         trackerDeferred,
@@ -3845,7 +3981,6 @@ void main() {
       expect(back.left, isEmpty);
       expect(back.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerRoutine,
         trackerWorking,
         todo,
         git,
@@ -3860,6 +3995,7 @@ void main() {
         PanelTab.explorer,
         PanelTab.source,
         PanelTab.todo,
+        PanelTab.routines,
         PanelTab.world,
         PanelTab.changes,
       ]);
@@ -3869,6 +4005,9 @@ void main() {
       expect(PanelTab.homeOf(worktrees), PanelTab.source);
       expect(PanelTab.homeOf(git), PanelTab.source);
       expect(PanelTab.homeOf(todo), PanelTab.todo);
+      for (final kind in routineBlocks) {
+        expect(PanelTab.homeOf(kind), PanelTab.routines);
+      }
       expect(PanelTab.homeOf(files), PanelTab.explorer);
       expect(PanelTab.homeOf(openFiles), PanelTab.explorer);
       expect(PanelTab.homeOf(mainFiles), PanelTab.explorer);

@@ -104,6 +104,7 @@ class AgentsBlock extends StatefulWidget {
     this.consoleTerminals,
     this.windowTerminals,
     this.fallback = false,
+    this.goesByItself = _staysAll,
     this.onAcknowledge,
     this.onSetTracking,
     this.onMakeOwn,
@@ -293,6 +294,13 @@ class AgentsBlock extends StatefulWidget {
   /// helper's before it has said anything: each row says the word Claude
   /// Code gave its turn, and nothing the helper works out.
   final bool fallback;
+
+  /// Whether a session has finished and goes by itself
+  /// (`PanelHost.goesByItself`): its row says «finished» in place of its
+  /// share of a core.
+  final bool Function(AgentSession session) goesByItself;
+
+  static bool _staysAll(AgentSession session) => false;
 
   /// The owner has seen that this session waits for him.
   final void Function(String sessionId)? onAcknowledge;
@@ -565,6 +573,7 @@ class _SessionHeldCardsState extends State<SessionHeldCards>
     return (
       actions: _handedOver(row),
       commonRoot: commonDirectoryRoot([for (final row in rows) ?row.cwd]),
+      finished: widget.host.goesByItself(row),
     );
   }
 
@@ -1072,7 +1081,9 @@ class _AgentsBlockState extends State<AgentsBlock>
       label: terminal.name,
       // Its name begins with its folder; what follows, the number that tells
       // two in one folder apart, stays quiet.
-      loudPart: folderIn(terminal.folder, tree.namedDepthOf(terminal.folder)),
+      loudPart: namedByFolder(terminal)
+          ? folderIn(terminal.folder, tree.namedDepthOf(terminal.folder))
+          : null,
       here: here,
       tint: tint,
       lit: pointed,
@@ -2670,6 +2681,15 @@ class _AgentsBlockState extends State<AgentsBlock>
               style: quiet,
               overflow: TextOverflow.ellipsis,
             )
+          // One whose work is over, which the window is to remove: the word
+          // tells why its row is about to go (task 530).
+          : widget.goesByItself(session)
+          ? Text(
+              words.sessionFinished,
+              key: Key('row-finished-${session.id}'),
+              style: quiet,
+              overflow: TextOverflow.ellipsis,
+            )
           // A conversation with no process has no number to show and says
           // nothing: «слово "выгружена" не надо. об этом будет говорить
           // отсутствие какого-либо текста» (the owner, 2026-11-09). How long
@@ -2818,9 +2838,9 @@ AgentMark? sessionMark(
       // agent's last word, which no branch below reads as work. The column
       // went empty at such a row, the owner's word of 2026-12-18:
       // «почему-то стали пропадать значки у некоторых сессий».
-      // One that said it waits for something of its own wears it too, till
-      // the limit it set has passed and it calls (task 529).
-      : session.reviewing || (session.waitsOwn && !unseen)
+      // One that said it waits for something of its own wears it too. Either
+      // calls once the limit it set has passed (task 529).
+      : (session.reviewing || session.waitsOwn) && !unseen
       ? _workingMark(session, theme, isMuted: isMuted, still: still)
       // A wait after a turn an API error ended: the calling and the waiting
       // robot in red, their eyes crossed out — the owner's word of

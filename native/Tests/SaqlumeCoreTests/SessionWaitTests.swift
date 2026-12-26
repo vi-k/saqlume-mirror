@@ -26,10 +26,11 @@ final class SessionWaitTests: XCTestCase {
 
     private func stop(
         _ state: inout SessionWaitState, _ moment: TimeInterval, silent: Bool, tasks: [String] = ["build"],
-        timers: Int = 0, others: Set<String> = []
+        timers: Int = 0, others: Set<String> = [], resumed: Bool = false
     ) {
         state.stopped(
-            at: at(moment), silent: silent, tasks: tasks, timers: timers, process: Self.process, others: others)
+            at: at(moment), silent: silent, tasks: tasks, timers: timers, process: Self.process, others: others,
+            resumed: resumed)
     }
 
     func testAWordStandsFromTheEndOfItsTurn() {
@@ -72,6 +73,82 @@ final class SessionWaitTests: XCTestCase {
         var state = waiting()
         state.turnBegan(at: at(30), byOwner: false)
         stop(&state, 40, silent: false)
+        XCTAssertNil(state.word)
+    }
+
+    /// The beginning of the notice's turn was lost: what the turn before it
+    /// said is not its own.
+    func testASilentTurnWithNoStartHeardKeepsTheWord() {
+        var state = waiting()
+        XCTAssertTrue(state.keepsAWord(afterStopAt: at(40), silent: true))
+        stop(&state, 40, silent: true)
+        XCTAssertEqual(state.word?.stands, true)
+        XCTAssertEqual(state.word?.since?.date, at(20))
+        XCTAssertEqual(state.word?.term?.seconds, 3600)
+    }
+
+    /// The beginning of the notice's turn was lost, and the session said the
+    /// same again: one wait still, with its limit and what the owner saw.
+    func testTheSameWaitSaidAgainWithNoStartHeardStaysThatWait() {
+        for whom in [SessionWait.Whom.own, .owner] {
+            var state = waiting(whom)
+            state.word?.seen = true
+            state.say(whom, what: "сборка", overdueIn: nil, at: at(35), uptime: 35, alive: ["build"])
+            XCTAssertEqual(state.word?.stands, true)
+            stop(&state, 40, silent: false)
+            XCTAssertEqual(state.word?.since?.date, at(20))
+            XCTAssertEqual(state.word?.term?.seconds, 3600)
+            XCTAssertEqual(state.word?.seen, true)
+        }
+    }
+
+    /// The beginning of the turn was lost, the session asked something, and
+    /// the guard sent it back: the wait before must not hide the question.
+    func testAQuestionWithNoStartHeardIsNotHiddenByTheGuardsReturn() {
+        for sentBackFirst in [false, true] {
+            var state = waiting()
+            if sentBackFirst { state.sentBack(at: at(40.2)) }
+            stop(&state, 40, silent: false)
+            if !sentBackFirst { state.sentBack(at: at(40.2)) }
+            stop(&state, 50, silent: true, resumed: true)
+            XCTAssertNil(state.word, "\(sentBackFirst)")
+        }
+    }
+
+    /// The work beside a question ended, and the session asks the same again:
+    /// one the owner has seen does not call them twice.
+    func testTheSameQuestionAfterItsWorkIsTheSameWait() {
+        for sentBack in [false, true] {
+            var state = waiting(.owner, overdueIn: nil)
+            state.word?.seen = true
+            state.turnBegan(at: at(30), byOwner: false)
+            if sentBack {
+                stop(&state, 32, silent: false, tasks: [])
+                state.sentBack(at: at(32.1))
+            }
+            state.say(.owner, what: "сборка", overdueIn: nil, at: at(35), uptime: 35, alive: [])
+            stop(&state, 40, silent: false, tasks: [])
+            XCTAssertEqual(state.word?.since?.date, at(20), "\(sentBack)")
+            XCTAssertEqual(state.word?.seen, true, "\(sentBack)")
+        }
+    }
+
+    /// Another program's hook sent the turn back, and the session answered
+    /// it aloud: the word of that turn stands, by the same beginning. A
+    /// message of the owner's or a notice's turn between them is another turn.
+    func testATurnAnotherHookSentBackKeepsItsWord() {
+        for whom in [SessionWait.Whom.own, .owner] {
+            var state = waiting(whom)
+            stop(&state, 40, silent: false, resumed: true)
+            XCTAssertEqual(state.word?.stands, true)
+            XCTAssertEqual(state.word?.since?.date, at(20))
+            state.turnBegan(at: at(50), byOwner: false)
+            stop(&state, 60, silent: false, resumed: true)
+            XCTAssertNil(state.word)
+        }
+        var state = waiting()
+        state.turnBegan(at: at(30), byOwner: true)
+        stop(&state, 40, silent: false, resumed: true)
         XCTAssertNil(state.word)
     }
 

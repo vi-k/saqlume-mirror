@@ -439,8 +439,30 @@
       "mentions": []
     },
     {
-      "why": "a code span",
+      "why": "a code span that is a mention whole",
       "text": "`tez#41` и `tez #41` и `#41`",
+      "mentions": [
+        {
+          "said": "tez#41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        },
+        {
+          "said": "tez #41",
+          "project": "/w/tez-taxi-monorepo",
+          "number": 41
+        },
+        {
+          "said": "#41",
+          "project": "/w/saqlume",
+          "number": 41
+        }
+      ],
+      "helper": []
+    },
+    {
+      "why": "a code span with other words",
+      "text": "`git tez#41` и `см. #41` и `#41 #42`",
       "mentions": []
     },
     {

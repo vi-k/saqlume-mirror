@@ -306,10 +306,14 @@ final class _StampedSvgLoader extends SvgLoader<void> {
 Color trackerRoutineColour(Brightness ground) =>
     sectionHueColour(SectionHue.violet, ground);
 
-/// A periodic task's sign by its rule (task 393): a routine of one run's
-/// alarm clock, a repeating one's two arrows round.
-AgentSign trackerRoutineSign({required bool once}) =>
-    once ? AgentSign.alarm : AgentSign.repeat;
+/// A routine's sign by what starts it: one run by hand wears the person of a
+/// task worked on with its owner (task 522), one of one run the alarm clock,
+/// a repeating one the two arrows round (task 393).
+AgentSign trackerRoutineSign(RoutineKind kind) => switch (kind) {
+  RoutineKind.manual => AgentSign.person,
+  RoutineKind.once => AgentSign.alarm,
+  RoutineKind.periodic => AgentSign.repeat,
+};
 
 /// The sign of what tracker [item] is where it stands by its name with no
 /// column of kinds, as in Ctrl-Tab's list: a periodic task's alarm clock
@@ -324,7 +328,7 @@ Widget? trackerItemMark(
   if (item == null || item.isEpic || item.isRelease) return null;
   if (item.isRoutine) {
     return AgentMark(
-      trackerRoutineSign(once: item.routineOnce),
+      trackerRoutineSign(item.routineKind),
       color: trackerRoutineColour(ground),
     );
   }
@@ -622,7 +626,7 @@ class TrackerNumbered extends StatelessWidget {
     this.tint,
     this.epic,
     this.routine,
-    this.once = false,
+    this.routineKind = RoutineKind.periodic,
   });
 
   final int number;
@@ -656,9 +660,8 @@ class TrackerNumbered extends StatelessWidget {
   /// there whether or not [typed], shows its sign in it (task 324).
   final Color? routine;
 
-  /// A periodic task's rule runs once (task 393): the alarm clock in its
-  /// column, the arrows for a repeating one.
-  final bool once;
+  /// What starts the routine, by which its column's sign is.
+  final RoutineKind routineKind;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -671,7 +674,7 @@ class TrackerNumbered extends StatelessWidget {
           workflow: workflow,
           epic: epic,
           routine: routine,
-          once: once,
+          routineKind: routineKind,
           style: style,
           dim: dim,
         ),
@@ -907,7 +910,7 @@ class TrackerTypeMark extends StatelessWidget {
     this.dim = false,
     this.epic,
     this.routine,
-    this.once = false,
+    this.routineKind = RoutineKind.periodic,
   });
 
   final TrackerTypeKey? type;
@@ -919,9 +922,8 @@ class TrackerTypeMark extends StatelessWidget {
   final Color? epic;
   final Color? routine;
 
-  /// A periodic task's rule runs once: its alarm clock, not the arrows
-  /// (task 393).
-  final bool once;
+  /// What starts the routine, by which its sign is.
+  final RoutineKind routineKind;
 
   @override
   Widget build(BuildContext context) {
@@ -938,7 +940,7 @@ class TrackerTypeMark extends StatelessWidget {
         key: 'tracker-epic-sign',
       ),
       (null, final Color colour) => (
-        sign: trackerRoutineSign(once: once),
+        sign: trackerRoutineSign(routineKind),
         colour: colour,
         tip: words.trackerRoutineSign,
         key: 'tracker-periodic-mark',
@@ -1105,7 +1107,7 @@ class TrackerTypeSign extends StatelessWidget {
     this.size = trackerTypeSignSize,
     this.cell = BlockAction.size,
     this.routine = false,
-    this.once = false,
+    this.routineKind = RoutineKind.periodic,
   });
 
   final TrackerTypeKey? type;
@@ -1119,9 +1121,8 @@ class TrackerTypeSign extends StatelessWidget {
   /// press, for a periodic task has no kind to turn (task 324).
   final bool routine;
 
-  /// A periodic task's rule runs once: its alarm clock, not the arrows
-  /// (task 393).
-  final bool once;
+  /// What starts the routine, by which its sign is.
+  final RoutineKind routineKind;
   final String keyPrefix;
   final double size;
   final Size cell;
@@ -1150,7 +1151,7 @@ class TrackerTypeSign extends StatelessWidget {
         child: Center(
           child: routine
               ? AgentMark(
-                  trackerRoutineSign(once: once),
+                  trackerRoutineSign(routineKind),
                   size: size,
                   color: trackerRoutineColour(brightness),
                 )

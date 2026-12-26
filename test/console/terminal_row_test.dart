@@ -32,6 +32,30 @@ void main() {
     );
   });
 
+  // Task 522: its title may be shorter than the folder, and end in a number.
+  test("one that goes by a routine's title stands in its folder", () {
+    TerminalRow titled(String id, String name) => (
+      id: id,
+      name: name,
+      folder: '~/d/saqlume',
+      running: null,
+      asleep: false,
+      facts: null,
+    );
+    expect(namedByFolder(titled('t1', 'Watch')), isFalse);
+    expect(namedByFolder(_row('t1', '~/d/saqlume', 2)), isTrue);
+    expect(
+      _names([
+        _row('t4', '~/e'),
+        titled('t2', 'Watch the mail 1999'),
+        _row('t3', '~/d/saqlume', 2),
+        titled('t1', 'W'),
+        _row('t0', '~/c'),
+      ]),
+      ['~/c', 'W', 'Watch the mail 1999', '~/d/saqlume 2', '~/e'],
+    );
+  });
+
   test('by the alphabet whatever the case, and a number by its value', () {
     expect(
       _names([
@@ -57,9 +81,10 @@ void main() {
   });
 
   test('home first, the folders outside it after', () {
-    expect(
-      _names([_row('t1', '/opt/x'), _row('t2', '~/d'), _row('t3', '~')]),
-      ['~', '~/d', '/opt/x'],
-    );
+    expect(_names([_row('t1', '/opt/x'), _row('t2', '~/d'), _row('t3', '~')]), [
+      '~',
+      '~/d',
+      '/opt/x',
+    ]);
   });
 }

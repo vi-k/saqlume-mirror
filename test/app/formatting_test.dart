@@ -695,6 +695,36 @@ void main() {
     expect(formatHomePath('/Users/owner/work', home: ''), '/Users/owner/work');
   });
 
+  /// A stop of a process is refused and reported in words about it: none of
+  /// them speaks of a session, in either language, whatever the reason. A
+  /// session's keep their own words (task 535).
+  test('a stop of a process speaks of no session', () {
+    for (final (words, session) in [
+      (en, 'session'),
+      (lookupAppLocalizations(const Locale('ru')), 'сесси'),
+    ]) {
+      for (final of in [StopSubject.process, StopSubject.row]) {
+        for (final said in [
+          for (final reason in StopRefusalReason.values)
+            if (reason != StopRefusalReason.sessionNotFound)
+              stopRefusalLabel(words, reason, of: of),
+          for (final reason in StopResultReason.values)
+            stopResultReasonLabel(words, reason, of: of),
+        ]) {
+          expect(said.toLowerCase(), isNot(contains(session)));
+        }
+      }
+      expect(
+        stopRefusalLabel(
+          words,
+          StopRefusalReason.unsafeTarget,
+          of: StopSubject.session,
+        ).toLowerCase(),
+        contains(session),
+      );
+    }
+  });
+
   test('turns a stop exclusion into a sentence, or shows it unchanged', () {
     expect(
       stopExclusionLabel(en, _excluded('otherUID')),

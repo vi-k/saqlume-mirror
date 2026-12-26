@@ -11,6 +11,7 @@ import 'console_palette.dart';
 import 'console_pty.dart';
 import 'console_session.dart';
 import 'project_history.dart';
+import 'routine_line.dart';
 import 'shell_input.dart';
 import 'shell_place.dart';
 import 'terminal_screen.dart';
@@ -284,6 +285,9 @@ final class BottomTerminal extends ChangeNotifier {
   /// See [runAtPrompt].
   String? _toRun;
 
+  /// The answer to [_askedLine], while fish has not given it.
+  Completer<String>? _lineAsked;
+
   static final _random = Random.secure();
 
   static String _newToken() => [
@@ -342,6 +346,68 @@ final class BottomTerminal extends ChangeNotifier {
       return;
     }
     _toRun = command;
+  }
+
+  /// Takes [command] back, given to [runAtPrompt] and still waiting for its
+  /// prompt; a line typed already is the shell's.
+  void takeBack(String command) {
+    if (_toRun == command) _toRun = null;
+  }
+
+  /// Whether a command may be typed here (task 522): no shell runs, or it
+  /// waits at its prompt with nothing typed and no other command to come.
+  ///
+  /// The shell says what is typed, not the screen: a right prompt stands in
+  /// the same cells. zsh says its line with every redraw, so one that has
+  /// said none since its prompt has none; fish is asked, and one that does
+  /// not answer within a second is taken for busy; bash has no right prompt,
+  /// and its line is read from the screen. Of another shell the window knows
+  /// neither its line nor its command's end: once started, it is never free.
+  ///
+  /// What it runs is asked anew: the poll still names a command that ended
+  /// a moment ago.
+  Future<bool> isFree() async {
+    if (_toRun != null || _leaving || _disposed) return false;
+    switch (_state) {
+      case BottomIdle() || BottomFailed():
+        return true;
+      case BottomStarting():
+        return false;
+      case BottomLive():
+    }
+    if (_kind == ShellKind.other) return false;
+    final pty = _pty;
+    if ((await readBusy()).isNotEmpty) return false;
+    final asked = _kind == ShellKind.fish ? await _askedLine() : null;
+    if (!identical(pty, _pty) || _toRun != null || !atPrompt) return false;
+    final typed = switch (_kind) {
+      ShellKind.zsh => _line ?? '',
+      ShellKind.fish => asked,
+      _ => readShellInput(terminal),
+    };
+    return typed != null && typed.isEmpty;
+  }
+
+  /// fish's line at its prompt now; null when it says none within a second.
+  Future<String?> _askedLine() async {
+    if (!atPrompt) return null;
+    final asked = _lineAsked ??= Completer<String>();
+    _pty?.write(askLineKey);
+    final line = await asked.future
+        .then<String?>((line) => line)
+        .timeout(const Duration(seconds: 1), onTimeout: () => null);
+    if (identical(asked, _lineAsked)) _lineAsked = null;
+    // Not followed, it goes stale with the next key.
+    if (!_following) _line = null;
+    return line;
+  }
+
+  /// The command that waits for the prompt, once the shell is at it.
+  void _runWaiting() {
+    final toRun = _toRun;
+    if (toRun == null || !atPrompt) return;
+    _toRun = null;
+    _send('\x05\x15$toRun\r');
   }
 
   /// Takes what the owner's keys, pastes and pointer send, and the
@@ -430,20 +496,19 @@ final class BottomTerminal extends ChangeNotifier {
       _running = null;
     }
     _marked = state.content;
-    final toRun = _toRun;
-    if (toRun != null &&
-        state.content == TerminalSemanticPromptContent.input &&
-        _state is BottomLive &&
-        !isBusy) {
-      _toRun = null;
-      _send('\x05\x15$toRun\r');
-    }
+    if (state.content == TerminalSemanticPromptContent.input) _runWaiting();
   }
 
   /// The folder the shell's prompt stands in, as its stub says it; the
   /// host's poll would name it up to two seconds later.
   void _toldFolder(List<String> args) {
-    if (!followsFolder || args.length != 2 || args[0] != _token) return;
+    if (args.length != 2 || args[0] != _token) return;
+    // zsh says it once a prompt, before it draws it, and its line only when
+    // it redraws one: the line of the prompt before, left by Ctrl-C, is
+    // not this one's. The prompt's marks would not do: a redraw of the same
+    // prompt has them too.
+    if (_kind == ShellKind.zsh) _line = null;
+    if (!followsFolder) return;
     final String there;
     try {
       there = utf8.decode(base64.decode(args[1]));
@@ -463,7 +528,10 @@ final class BottomTerminal extends ChangeNotifier {
   /// it into more arguments.
   void _privateOsc(String code, List<String> args) {
     if (code == inputOsc && args.length >= 2 && args[0] == _token) {
-      _line = args.skip(1).join(';');
+      final line = _line = args.skip(1).join(';');
+      if (_lineAsked case final asked? when !asked.isCompleted) {
+        asked.complete(line);
+      }
       return;
     }
     if (code == folderOsc) return _toldFolder(args);
@@ -492,6 +560,7 @@ final class BottomTerminal extends ChangeNotifier {
       _lastCommand = (command: command, status: status, endedAt: endedAt);
       notifyListeners();
     }
+    if (isRoutineLine(command)) return;
     final home = _runtime.home;
     try {
       if (!leavesItsFolder(command, folder, home: home)) {
@@ -738,6 +807,9 @@ final class BottomTerminal extends ChangeNotifier {
     _busy = busy;
     if (moved) _standsIn = there;
     if (named) _tty = tty;
+    // The prompt may have come while the last answer still named a command
+    // of the shell's startup files.
+    _runWaiting();
     notifyListeners();
   }
 

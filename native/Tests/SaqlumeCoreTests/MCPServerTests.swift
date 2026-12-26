@@ -166,6 +166,23 @@ final class MCPServerTests: XCTestCase {
         }
     }
 
+    /// A session wrote «№18», which the window links nowhere, or put its
+    /// numbers in backticks: every session is told how a task is written,
+    /// «сказать бы им как-то» (the owner's task 536).
+    func testEverySessionIsToldHowATaskIsWritten() throws {
+        for told in [
+            SaqlumeTools.instructions, SaqlumeTools.threadInstructions, SaqlumeTools.foreignInstructions,
+        ] {
+            XCTAssertTrue(told.contains("Write a task as #12, no № or backticks."), told)
+        }
+        let posting = SaqlumeTools.list.compactMap { tool -> String? in
+            guard case let .object(fields) = tool, fields["name"] == .string("post_task"),
+                  case let .string(description)? = fields["description"] else { return nil }
+            return description
+        }
+        XCTAssertTrue(try XCTUnwrap(posting.first).contains("no № or backticks: the window makes them links"))
+    }
+
     /// `drop_device` with no phone named looks for a lease and leaves a queue
     /// as it was: every session is told to name the phone (review of #56).
     func testEverySessionIsToldToNameThePhoneToLeaveItsQueue() {
@@ -2061,7 +2078,7 @@ final class MCPServerTests: XCTestCase {
             // A lead the owner ends cleans up first, and says so: the tool,
             // listed to every session at its start, tells it.
             "once you have cleaned up after yourself as the project's rules say",
-            "Call it only when the window told you the owner is ending this session",
+            "Call it only when Saqlume told you this session is ending",
             // A lead on its own closes its epic's tasks.
             "set_task done",
         ] {
@@ -2075,8 +2092,8 @@ final class MCPServerTests: XCTestCase {
     /// project too (task 527).
     func testASessionNamesATaskByItsNumberAlone() async throws {
         let phrase = "Name a task or an epic of this project by its number alone, as #12, and one of another "
-            + "project by the project's name and the number, as tez#41, the name again at each number: "
-            + "the window makes them links."
+            + "project by the project's name and the number, as tez#41, the name again at each number, "
+            + "no № or backticks: the window makes them links."
 
         let helper = FakeHelperLine()
         helper.answer("describe_caller", ownCaller)

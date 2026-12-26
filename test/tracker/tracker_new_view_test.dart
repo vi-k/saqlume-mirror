@@ -262,6 +262,7 @@ void main() {
     /// it (task 323), with [title] typed.
     Future<({TrackerBook book, String path, List<String> made})> routineTab(
       WidgetTester tester, {
+      RoutineKind kind = RoutineKind.periodic,
       String title = 'Mail',
       List<LaunchLogin> logins = const [],
       Future<String?> Function(String startingAt)? chooseFile,
@@ -276,7 +277,7 @@ void main() {
       final path = trackerNewTabPath(
         _project,
         book.newDraftId(),
-        routine: true,
+        routine: kind,
       );
       helper.reply('tracker_change', _list(revision: 2)..['made'] = 'mail');
       final made = <String>[];
@@ -308,10 +309,12 @@ void main() {
     const claudeW = LaunchLogin(directory: '/Users/owner/.claude-w');
 
     testWidgets('one run by a command is made with its settings, once at '
-        'the first whole hour an hour on unless chosen else (the trial of '
-        'task 393: «по умолчанию пусть будет «Один раз»»)', (tester) async {
+        'the first whole hour an hour on unless chosen else', (tester) async {
       await withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () async {
-        final (:book, :path, :made) = await routineTab(tester);
+        final (:book, :path, :made) = await routineTab(
+          tester,
+          kind: RoutineKind.once,
+        );
         // Its violet sign where a task's form has its kind (task 324): the
         // alarm clock of the rule chosen, one time (task 393).
         final sign = tester.widget<AgentMark>(
@@ -350,6 +353,71 @@ void main() {
         expect(made, ['mail']);
         expect(book.newDraft(path), isNull);
       });
+    });
+
+    // Task 522: «соответственно, при создании уже нет выбора».
+    for (final (kind, sign, rule) in [
+      (RoutineKind.manual, AgentSign.person, 'manual'),
+      (RoutineKind.once, AgentSign.alarm, 'once 2026-12-20 16:00'),
+      (RoutineKind.periodic, AgentSign.repeat, 'every 30m'),
+    ]) {
+      testWidgets('one of the block «${kind.name}» is of its kind, with no '
+          'other to choose', (tester) async {
+        await withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () async {
+          await routineTab(tester, kind: kind);
+          expect(
+            tester.widget<AgentMark>(_key('tracker-new-periodic-sign')).sign,
+            sign,
+          );
+          for (final offered in RoutineRuleKind.values) {
+            expect(
+              _key('periodic-settings-rule-${offered.name}'),
+              kind == RoutineKind.periodic &&
+                      offered.starts == RoutineKind.periodic
+                  ? findsOneWidget
+                  : findsNothing,
+              reason: offered.name,
+            );
+          }
+          expect(
+            _key('periodic-settings-once-date'),
+            kind == RoutineKind.once ? findsOneWidget : findsNothing,
+          );
+          await tester.enterText(
+            _key('periodic-settings-command'),
+            'tool/x.sh',
+          );
+          await tester.pump();
+          await press(tester, 'tracker-new-create');
+          expect((lastChange()['settings']! as Map)['rule'], rule);
+        });
+      });
+    }
+
+    test('a draft of a build whose form chose any kind starts anew the rule '
+        'of another one, and keeps the rest', () {
+      RoutineSettingsForm of(String rule, RoutineKind made) {
+        final form = RoutineSettingsForm.ofText((
+          runner: RoutineRunner.command,
+          agent: 'claude',
+          rule: rule,
+          command: 'tool/x.sh',
+          login: '',
+          model: '',
+          limit: '',
+          away: false,
+          onReturn: null,
+          place: RoutinePlace.background,
+        ), made: made);
+        addTearDown(form.dispose);
+        return form;
+      }
+
+      final other = of('once 2027-01-05 09:00', RoutineKind.periodic);
+      expect(other.rule.text, 'every 30m');
+      expect(other.command.text, 'tool/x.sh');
+      expect(of('every 2h', RoutineKind.periodic).rule.text, 'every 2h');
+      expect(of('every 2h', RoutineKind.manual).rule.text, 'manual');
     });
 
     // Task 426, Т10: the folder's field is the routine's key.
@@ -638,20 +706,7 @@ void main() {
         'Mac\'s zone; a time of today gone is said, and nothing goes (task '
         '393)', (tester) async {
       await withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () async {
-        await routineTab(tester);
-        // In reading order: a line, then the next, across the chips' wrap.
-        final kinds = <Offset>[
-          for (final kind in ['once', 'every', 'daily', 'at', 'month'])
-            tester.getTopLeft(_key('periodic-settings-rule-$kind')),
-        ];
-        int read(Offset a, Offset b) =>
-            a.dy == b.dy ? a.dx.compareTo(b.dx) : a.dy.compareTo(b.dy);
-        expect(
-          kinds,
-          orderedEquals(List<Offset>.of(kinds)..sort(read)),
-          reason: 'one time is the first choice (the trial of task 393)',
-        );
-        await press(tester, 'periodic-settings-rule-once');
+        await routineTab(tester, kind: RoutineKind.once);
         expect(_key('periodic-settings-once-date'), findsOneWidget);
         expect(
           tester.widget<AgentMark>(_key('tracker-new-periodic-sign')).sign,
@@ -731,6 +786,7 @@ void main() {
           limit: '',
           away: false,
           onReturn: null,
+          place: RoutinePlace.background,
         ));
         addTearDown(form.dispose);
         await tester.pumpWidget(
@@ -960,7 +1016,7 @@ void main() {
       final routine = trackerNewTabPath(
         _project,
         book.newDraftId(),
-        routine: true,
+        routine: RoutineKind.periodic,
       );
       await tester.pumpWidget(app(book, routine));
       await tester.pumpAndSettle();
@@ -2332,7 +2388,7 @@ void main() {
       final path = trackerNewTabPath(
         _project,
         book.newDraftId(),
-        routine: true,
+        routine: RoutineKind.periodic,
       );
       await tester.pumpWidget(
         BlockColoursScope(

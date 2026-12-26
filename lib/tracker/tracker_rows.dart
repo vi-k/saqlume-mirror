@@ -959,8 +959,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
         MenuItemButton(
           key: ValueKey('tracker-epic-end-${epic.number}'),
           style: item,
-          onPressed: () =>
-              _book.endSession(list.project, epic.number, words: words),
+          onPressed: () => _book.endSession(list.project, epic.number),
           child: Text(
             _book.wrappingUp(list.project, epic.number)
                 ? words.trackerEndSessionNow
@@ -4332,7 +4331,7 @@ class _TrackerRowsState extends State<TrackerRows>
           routine: row.isRoutine
               ? trackerRoutineColour(theme.brightness)
               : null,
-          once: row.isOnce,
+          routineKind: row.routineKind,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

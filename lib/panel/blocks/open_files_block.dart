@@ -123,7 +123,7 @@ class _OpenFilesBlockState extends State<OpenFilesBlock> {
       markColumn: false,
       secondMark: routine
           ? AgentMark(
-              trackerRoutineSign(once: item?.routineOnce ?? false),
+              trackerRoutineSign(item?.routineKind ?? RoutineKind.periodic),
               key: ValueKey('open-file-periodic:$path'),
               size: 13,
               color: trackerRoutineColour(Theme.of(context).brightness),

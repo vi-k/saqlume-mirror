@@ -27,6 +27,7 @@ const trackerEditKeys = [
   'limit',
   'when',
   'on_return',
+  'place',
 ];
 
 /// A session's edit of a periodic task as its note in the feed says it
@@ -347,9 +348,14 @@ String? trackerEditPressTip(
 
 /// The value [said] of setting [key] as the owner reads it: none for no
 /// value, a runner by its choice's words, a limit of whole minutes in
-/// minutes, the condition and the way of a return as the settings have them.
+/// minutes, the condition, the way of a return and the place of a command as
+/// the settings have them.
 String trackerEditValue(AppLocalizations words, String key, String? said) =>
     switch ((key, said)) {
+      // None is the background, a place of its own (task 522).
+      ('place', final place) => words.trackerRoutinePlace(
+        RoutinePlace.fromWire(place).name,
+      ),
       (_, null || '') => words.trackerEditNoValue,
       ('runner', final runner?) => words.trackerRoutineRunnerChoice(runner),
       // As the task's bar says them (the trial of task 334).

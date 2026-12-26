@@ -524,6 +524,11 @@ class AgentSession {
   /// `set_summary`, and nothing from one that never said.
   final SessionSummary? summary;
 
+  /// Why the session is ending, and when it said it may be: its summary's
+  /// words, or the unloaded conversation's own (task 530).
+  SessionEnding? get ending => summary?.ending ?? unloaded?.ending;
+  DateTime? get readyToEndAt => summary?.readyToEndAt ?? unloaded?.readyToEndAt;
+
   /// Which conversation of the session's own history this row is, and how
   /// long it is; nothing before its first message, or from a helper too old
   /// to keep them. See [ConversationMark].
@@ -1258,6 +1263,7 @@ class SessionSummary {
     this.askAt,
     this.suggestionsAt,
     this.readyToEndAt,
+    this.ending,
   });
 
   factory SessionSummary.fromJson(Map<String, Object?> json) => SessionSummary(
@@ -1307,6 +1313,7 @@ class SessionSummary {
     readyToEndAt: json['ready_to_end_at'] == null
         ? null
         : requiredDateTime(json, 'ready_to_end_at'),
+    ending: SessionEnding.fromJson(json['ending']),
   );
 
   /// What the session works on as a whole.
@@ -1397,8 +1404,12 @@ class SessionSummary {
 
   /// When the session said, by Saqlume's `ready_to_end`, that it has
   /// wrapped up and may be ended; null when it has not since the owner's
-  /// last message to it. The window ends a lead it told to wrap up on it.
+  /// last message to it. With [ending] it is a word on the turn it was said
+  /// in: a turn begun since takes it back.
   final DateTime? readyToEndAt;
+
+  /// Why the session is ending, if it is (task 530).
+  final SessionEnding? ending;
 
   @override
   bool operator ==(Object other) =>
@@ -1414,6 +1425,7 @@ class SessionSummary {
       other.askAt == askAt &&
       other.suggestionsAt == suggestionsAt &&
       other.readyToEndAt == readyToEndAt &&
+      other.ending == ending &&
       _same(other.suggestions, suggestions) &&
       _same(other.recommended, recommended) &&
       _same(other.drafts, drafts) &&
@@ -1440,12 +1452,88 @@ class SessionSummary {
     askAt,
     suggestionsAt,
     readyToEndAt,
+    ending,
   );
 
   static bool _same<T>(List<T> one, List<T> other) =>
       one.length == other.length &&
       [for (final (index, line) in one.indexed) other[index] == line]
           .every((same) => same);
+}
+
+/// The work whose end ends a session (task 530), as the helper keeps it
+/// (`SessionEnding` in the native core): the last open item it held is
+/// closed, or the owner ends it from the epic's ⋯.
+class SessionEnding {
+  const SessionEnding({
+    required this.project,
+    required this.kind,
+    required this.number,
+    required this.title,
+    required this.outcome,
+    required this.at,
+    this.seen = false,
+  });
+
+  /// Null for none, and for one of a helper this build cannot read: a
+  /// session is not removed on words not understood.
+  static SessionEnding? fromJson(Object? json) => switch (json) {
+    {
+      'project': final String project,
+      'kind': final String kind,
+      'number': final int number,
+      'title': final String title,
+      'outcome': final String outcome,
+      'at': final String at,
+    } =>
+      switch (DateTime.tryParse(at)) {
+        final at? => SessionEnding(
+          project: project,
+          kind: kind,
+          number: number,
+          title: title,
+          outcome: outcome,
+          at: at,
+          seen: json['seen'] == true,
+        ),
+        null => null,
+      },
+    _ => null,
+  };
+
+  /// The main checkout the item's tracker is of.
+  final String project;
+
+  /// `task`, `epic` or `release`.
+  final String kind;
+  final int number;
+  final String title;
+
+  /// `done`, `dropped`, or `asked`: the owner ends an epic's lead,
+  /// whatever it still holds.
+  final String outcome;
+  final DateTime at;
+
+  /// The owner was at the session once its last turn was over, or pressed
+  /// «Seen».
+  final bool seen;
+
+  bool get asked => outcome == 'asked';
+
+  @override
+  bool operator ==(Object other) =>
+      other is SessionEnding &&
+      other.project == project &&
+      other.kind == kind &&
+      other.number == number &&
+      other.title == title &&
+      other.outcome == outcome &&
+      other.at == at &&
+      other.seen == seen;
+
+  @override
+  int get hashCode =>
+      Object.hash(project, kind, number, title, outcome, at, seen);
 }
 
 /// One answer of the agent: what it said at the end of a turn, and when.
@@ -1500,6 +1588,8 @@ class UnloadedSession {
     this.own,
     this.conversation,
     this.changes,
+    this.ending,
+    this.readyToEndAt,
   });
 
   /// Held by the job or the thread rather than by a process, so a place or
@@ -1575,6 +1665,11 @@ class UnloadedSession {
   /// [AgentSession.changes] is.
   final int? changes;
 
+  /// As a session row's summary says them ([SessionSummary.ending]): one
+  /// unloaded after it finished waits for the owner to read its answer.
+  final SessionEnding? ending;
+  final DateTime? readyToEndAt;
+
   /// This conversation going on under the login [slot], as
   /// [AgentSession.withAccountSlot] has it. Every other field as it was.
   UnloadedSession withAccountSlot(String? slot) =>
@@ -1604,6 +1699,8 @@ class UnloadedSession {
         own: own,
         conversation: conversation,
         changes: changes,
+        ending: ending,
+        readyToEndAt: readyToEndAt,
       );
 
   /// The row it stands as in the block of agents, beside the rows that are
@@ -1649,6 +1746,10 @@ class UnloadedSession {
         own: json['own'] is bool ? json['own']! as bool : null,
         conversation: ConversationMark.fromJson(json['conversation']),
         changes: json['changes'] == null ? null : requiredInt(json, 'changes'),
+        ending: SessionEnding.fromJson(json['ending']),
+        readyToEndAt: json['ready_to_end_at'] == null
+            ? null
+            : requiredDateTime(json, 'ready_to_end_at'),
       );
 
   @override
@@ -1670,7 +1771,9 @@ class UnloadedSession {
       other.cliVersion == cliVersion &&
       other.own == own &&
       other.conversation == conversation &&
-      other.changes == changes;
+      other.changes == changes &&
+      other.ending == ending &&
+      other.readyToEndAt == readyToEndAt;
 
   @override
   int get hashCode => Object.hash(
@@ -1691,6 +1794,8 @@ class UnloadedSession {
     own,
     conversation,
     changes,
+    ending,
+    readyToEndAt,
   );
 }
 

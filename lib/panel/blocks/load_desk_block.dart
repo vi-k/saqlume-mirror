@@ -736,16 +736,15 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
           ? AgentMark(
               // Its rule's kind, as the summary of its run says it (task 393).
               trackerRoutineSign(
-                once:
-                    widget.tasks
+                widget.tasks
                         .where(
                           (task) =>
                               task.project == routine.project &&
                               task.key == routine.key,
                         )
                         .firstOrNull
-                        ?.once ??
-                    false,
+                        ?.kind ??
+                    RoutineKind.periodic,
               ),
               size: 10,
               color: trackerRoutineColour(theme.brightness),

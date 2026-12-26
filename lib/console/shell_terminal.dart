@@ -9,8 +9,10 @@ import '../core/model/agent_session.dart';
 import 'bottom_terminal.dart';
 import 'codex_draft.dart';
 import 'console_session.dart';
+import 'owner_sends.dart';
 import 'pasted_paths.dart';
 import 'project_history.dart';
+import 'routine_runs.dart';
 import 'shell_place.dart';
 import 'terminal_reports.dart';
 import 'terminal_row.dart';
@@ -143,6 +145,12 @@ final class ShellTerminal {
   /// conversation by it or leaves: the card of its row offers the
   /// `/rename`, as for a name Claude Code lost.
   String? unnamed;
+
+  /// The routine it was opened for (task 522), kept over the window's restart:
+  /// its next run by ▶ goes here again. [routineTitle] is what the routine is
+  /// called, and with it the terminal; none before a snapshot said.
+  RoutineRef? routine;
+  String? routineTitle;
 
   /// Whether it was opened for codex — «New Session» or a press on a
   /// conversation's row — and codex has not left it yet: while it is, its
@@ -340,12 +348,22 @@ final class ShellTerminal {
   /// the composer, and the owner's Return, which sends the words, and
   /// Ctrl+C, unless keys before them wait.
   bool _holdsKeys(String data) {
+    if (!_pastes && data == '\r' && _ownersWordsStand) {
+      if (shell.tty case final tty?) ownerSends.said(sentKeyOfTerminal(tty));
+    }
     if (_pastes || !taskWaits || isTerminalReport(data)) return false;
     if (_keysHeld.isEmpty && (data == '\r' || isCtrlC(data))) return false;
     if (!_showsTask) return false;
     _keysHeld.add(data);
     return true;
   }
+
+  /// Whether words the owner's Return would send stand in codex's composer
+  /// or in its shell mode.
+  bool get _ownersWordsStand =>
+      shell.commandSince != null &&
+      (showsCodexComposer(shell.terminal) && showsCodexDraft(shell.terminal) ||
+          showsCodexShellDraft(shell.terminal));
 
   /// Whether the line the task was pasted into is on the screen: codex's
   /// composer, or its shell mode with a command pasted.

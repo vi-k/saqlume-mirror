@@ -154,30 +154,33 @@ const _newTab = 'tracker-new:';
 
 /// The path of the tab where a new item of [project] is written before it
 /// is made: draft [id], a task among those out of any epic, a task of
-/// [epic], an epic ([isEpic]), or a periodic task ([routine], task 323:
-/// «добавить кнопку создания периодических задач в блоке периодических
-/// задач»).
+/// [epic], an epic ([isEpic]), or a routine of the kind [routine] says, that
+/// of the block whose + opened it (tasks 323 and 522): a periodic one's path
+/// is the one all routines had.
 String trackerNewTabPath(
   String project,
   String id, {
   int? epic,
   bool isEpic = false,
-  bool routine = false,
+  RoutineKind? routine,
 }) {
   assert(id.isNotEmpty && !id.contains('#') && !id.contains('@'), id);
   assert(epic == null || !isEpic, 'an epic belongs to no epic');
-  assert(!routine || (epic == null && !isEpic), 'a routine is alone');
+  assert(routine == null || (epic == null && !isEpic), 'a routine is alone');
   final under = isEpic
       ? '@epic'
-      : routine
-      ? '@routine'
-      : (epic == null ? '' : '@$epic');
+      : switch (routine) {
+          RoutineKind.manual => '@routine-manual',
+          RoutineKind.once => '@routine-once',
+          RoutineKind.periodic => '@routine',
+          null => epic == null ? '' : '@$epic',
+        };
   return '$_newTab$project#$id$under';
 }
 
 /// The new item a tab's [path] is written in ([trackerNewTabPath]), or
 /// null for any other tab.
-({String project, String id, int? epic, bool isEpic, bool routine})?
+({String project, String id, int? epic, bool isEpic, RoutineKind? routine})?
 trackerNewTabOf(String path) {
   if (!path.startsWith(_newTab)) return null;
   final hash = path.lastIndexOf('#');
@@ -188,19 +191,18 @@ trackerNewTabOf(String path) {
   final id = at < 0 ? rest : rest.substring(0, at);
   if (project.isEmpty || id.isEmpty) return null;
   if (at < 0) {
-    return (
-      project: project,
-      id: id,
-      epic: null,
-      isEpic: false,
-      routine: false,
-    );
+    return (project: project, id: id, epic: null, isEpic: false, routine: null);
   }
   final under = rest.substring(at + 1);
-  // `@periodic`: a routine's tab of a build before task 393, its draft
-  // kept under that path.
-  final routine = under == 'routine' || under == 'periodic';
-  if (under == 'epic' || routine) {
+  final routine = switch (under) {
+    'routine-manual' => RoutineKind.manual,
+    'routine-once' => RoutineKind.once,
+    // `@periodic`: a routine's tab of a build before task 393, its draft
+    // kept under that path.
+    'routine' || 'periodic' => RoutineKind.periodic,
+    _ => null,
+  };
+  if (under == 'epic' || routine != null) {
     return (
       project: project,
       id: id,
@@ -211,7 +213,7 @@ trackerNewTabOf(String path) {
   }
   final epic = int.tryParse(under);
   if (epic == null || epic < 0 || '$epic' != under) return null;
-  return (project: project, id: id, epic: epic, isEpic: false, routine: false);
+  return (project: project, id: id, epic: epic, isEpic: false, routine: null);
 }
 
 const _changesTab = 'tracker-changes:';
@@ -614,7 +616,7 @@ final class TrackerItem {
     this.isRelease = false,
     this.isRoutine = false,
     this.routine,
-    this.archivedOnce = false,
+    this.archivedKind = RoutineKind.periodic,
     this.routineOrigin,
     this.routineKey,
     this.reviewRun,
@@ -840,13 +842,13 @@ final class TrackerItem {
   /// The review the app runs of a task (task 390); none for none.
   final TrackerReviewRun? reviewRun;
 
-  /// A closed routine of one run read from the archive's row, which has no
+  /// What started a closed routine read from the archive's row, which has no
   /// header (task 393).
-  final bool archivedOnce;
+  final RoutineKind archivedKind;
 
-  /// Whether a periodic task's rule runs once (task 393): its header says
-  /// so, or the archive's row of a closed one.
-  bool get routineOnce => routine?.once ?? archivedOnce;
+  /// What starts a routine: its header's rule says so, or the archive's row
+  /// of a closed one.
+  RoutineKind get routineKind => routine?.kind ?? archivedKind;
 
   /// A periodic task's edit waiting for the owner (task 334).
   RoutineEditOpen? get editOpen => routine?.editOpen;
@@ -1981,6 +1983,15 @@ final class TrackerProcess {
 
 /// One row of the archive's index: a task or an epic gone into the archive,
 
+/// What started a closed routine, as its archive's row says: `once` for one of
+/// one run (task 393), `manual` for one run by hand (task 522), neither for a
+/// repeating one.
+RoutineKind _archivedKind(Map<String, Object?> json) => json['manual'] == true
+    ? RoutineKind.manual
+    : json['once'] == true
+    ? RoutineKind.once
+    : RoutineKind.periodic;
+
 /// A closed routine as its own archive keeps it (task 426): by key, apart
 /// from the tasks' archive.
 final class TrackerRoutineArchiveRow {
@@ -1990,7 +2001,7 @@ final class TrackerRoutineArchiveRow {
     required this.status,
     this.created,
     this.closed,
-    this.once = false,
+    this.kind = RoutineKind.periodic,
   });
 
   /// One the helper wrote, null for one this build cannot read.
@@ -2007,7 +2018,7 @@ final class TrackerRoutineArchiveRow {
         },
         created: json['created'] as String?,
         closed: json['closed'] as String?,
-        once: json['once'] == true,
+        kind: _archivedKind(json),
       );
     }
     return null;
@@ -2022,8 +2033,8 @@ final class TrackerRoutineArchiveRow {
   final String? created;
   final String? closed;
 
-  /// Its rule ran once (task 393).
-  final bool once;
+  /// What started it.
+  final RoutineKind kind;
 
   /// The row as an item of a list, for its tab read only: no header was
   /// read, and it has no holder.
@@ -2036,7 +2047,7 @@ final class TrackerRoutineArchiveRow {
     routineKey: key,
     isEpic: false,
     isRoutine: true,
-    isOnce: once,
+    routineKind: kind,
     status: status,
     title: title,
     epic: null,
@@ -2061,7 +2072,7 @@ final class TrackerArchiveRow {
     required this.commit,
     this.isRelease = false,
     this.isRoutine = false,
-    this.isOnce = false,
+    this.routineKind = RoutineKind.periodic,
     this.routineKey,
     this.routineOrigin,
     this.release,
@@ -2087,8 +2098,7 @@ final class TrackerArchiveRow {
       isRelease: isRelease,
       // Task 84: a closed periodic task, and a task one's run added.
       isRoutine: json['kind'] == 'routine',
-      // Task 393: a routine of one run; none says a repeating one.
-      isOnce: json['once'] == true,
+      routineKind: _archivedKind(json),
       routineOrigin: switch (json['routine']) {
         final String key when routineKeyProblem(key) == null => key,
         _ => null,
@@ -2143,8 +2153,8 @@ final class TrackerArchiveRow {
   /// Whether the row is a closed periodic task (task 84).
   final bool isRoutine;
 
-  /// Whether it is a routine of one run (task 393).
-  final bool isOnce;
+  /// What started a closed routine.
+  final RoutineKind routineKind;
 
   /// The key of a closed routine, its row of the routines' archive
   /// ([TrackerRoutineArchiveRow.toRow], task 426), its [number] 0; none for
@@ -2228,7 +2238,7 @@ final class TrackerArchiveRow {
     isEpic: isEpic,
     isRelease: isRelease,
     isRoutine: isRoutine,
-    archivedOnce: isOnce,
+    archivedKind: routineKind,
     routineOrigin: routineOrigin,
     release: release,
     alsoIn: alsoIn,
@@ -3566,7 +3576,7 @@ enum TrackerStageAdvice {
 /// tab's draft (task 84): the runner and agent chosen, the words of the
 /// rule, the command, the login, the model, the limit in minutes, and
 /// whether it runs only while the owner is away and what its run does once
-/// the owner is back (task 152).
+/// the owner is back (task 152), and where its command goes (task 522).
 typedef RoutineFormText = ({
   RoutineRunner runner,
   String agent,
@@ -3577,6 +3587,7 @@ typedef RoutineFormText = ({
   String limit,
   bool away,
   AwayReturn? onReturn,
+  RoutinePlace place,
 });
 
 /// A periodic task's settings as the owner sets them (task 84): its rule
@@ -3594,6 +3605,7 @@ final class RoutineSettingsDraft {
     this.limit,
     this.away,
     this.onReturn,
+    this.place,
   });
 
   /// The settings [routine]'s header has, to change one of them.
@@ -3633,6 +3645,9 @@ final class RoutineSettingsDraft {
   /// leaves it as the header has it.
   final ({AwayReturn? way})? onReturn;
 
+  /// Where its command goes (task 522); null leaves it as the header has it.
+  final RoutinePlace? place;
+
   Map<String, Object?> toJson() => {
     'rule': ?rule,
     'zone': ?zone,
@@ -3644,6 +3659,7 @@ final class RoutineSettingsDraft {
     'limit': ?limit,
     if (away case final away?) 'when': away ? 'away' : null,
     if (onReturn case (:final way)) 'on_return': way?.wire,
+    if (place case final place?) 'place': place.wire,
   };
 }
 

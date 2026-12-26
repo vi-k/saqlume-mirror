@@ -55,6 +55,53 @@ enum RoutineRunner {
   bool get hasAgent => this != command;
 }
 
+/// What starts a routine, as its rule says: its block, its sign and its words
+/// are by it (task 522).
+enum RoutineKind {
+  /// The owner's press, a session or a script: `manual`.
+  manual,
+
+  /// Its moment, once: `once 2026-12-20 09:00` (task 393).
+  once,
+
+  /// Its rule, again and again; a rule this build cannot read among them.
+  periodic;
+
+  static RoutineKind of(String? rule) {
+    final text = rule?.trim() ?? '';
+    if (text == routineManualRule) return manual;
+    return text.startsWith('once ') ? once : periodic;
+  }
+}
+
+/// The rule of a routine that runs only when started (task 522).
+const routineManualRule = 'manual';
+
+/// Where the command of a routine run by hand goes (task 522).
+enum RoutinePlace {
+  /// By the helper, unseen: no `place` in its header.
+  background,
+
+  /// The lower terminal of the project's Conversation in the centre.
+  bottom,
+
+  /// A terminal of the window's of its own.
+  terminal;
+
+  /// In the background for a place this build does not know: the helper runs
+  /// such a command there, once allowed.
+  static RoutinePlace fromWire(Object? value) => switch (value) {
+    'bottom' => bottom,
+    'terminal' => terminal,
+    _ => background,
+  };
+
+  /// The header's word; none for the background.
+  String? get wire => this == background ? null : name;
+
+  bool get inTerminal => this != background;
+}
+
 /// The phase of a run going on.
 enum RoutinePhase {
   command,
@@ -137,6 +184,7 @@ final class RoutineRunLine {
     this.nextReason,
     this.announced = false,
     this.interrupted,
+    this.inTerminal = false,
   });
 
   /// One the helper wrote, or null for a line this build cannot read.
@@ -173,6 +221,7 @@ final class RoutineRunLine {
         nextReason: text('next_reason'),
         announced: json['announced'] == true,
         interrupted: (json['interrupted'] as num?)?.toInt(),
+        inTerminal: json['place'] == 'terminal',
       );
     }
     return null;
@@ -213,6 +262,10 @@ final class RoutineRunLine {
   /// the owner came back, another run needed the place, the Mac went on
   /// battery or got hot.
   final int? interrupted;
+
+  /// Its command ran in a terminal, which kept what it printed: no log
+  /// (task 522).
+  final bool inTerminal;
 }
 
 /// A periodic task's `login` for the shared login of Claude Code, chosen
@@ -244,6 +297,7 @@ final class TrackerRoutine {
     this.when,
     this.due,
     this.onReturn,
+    this.place = RoutinePlace.background,
   });
 
   /// None for a header this build cannot read.
@@ -280,6 +334,7 @@ final class TrackerRoutine {
       when: text('when'),
       due: moment('due'),
       onReturn: AwayReturn.fromWire(json['on_return']),
+      place: RoutinePlace.fromWire(json['place']),
       editOpen: switch (json['edit_open']) {
         {'number': final num number} && final Map<String, Object?> open => (
           number: number.toInt(),
@@ -298,13 +353,16 @@ final class TrackerRoutine {
   final RoutineRunner runner;
 
   /// `every 30m`, `at 09:00 daily`, `at 10:00 mon,wed`,
-  /// `at 10:00 monthly 15`, `once 2026-12-20 09:00`; none for a task that
-  /// runs only when asked.
+  /// `at 10:00 monthly 15`, `once 2026-12-20 09:00`, `manual`; none for a
+  /// header without one, which runs only when asked.
   final String? rule;
   final String? zone;
 
+  /// What starts it, by its rule.
+  RoutineKind get kind => RoutineKind.of(rule);
+
   /// Its rule runs once (task 393).
-  bool get once => routineRuleIsOnce(rule);
+  bool get once => kind == RoutineKind.once;
 
   /// The next run's time; none when there is none.
   final DateTime? next;
@@ -348,11 +406,17 @@ final class TrackerRoutine {
 
   /// What its run does once the owner is back; none as the settings say.
   final AwayReturn? onReturn;
-}
 
-/// Whether [rule] runs once, `once 2026-12-20 09:00` (task 393).
-bool routineRuleIsOnce(String? rule) =>
-    rule?.trimLeft().startsWith('once ') ?? false;
+  /// Where its header says its command goes (task 522).
+  final RoutinePlace place;
+
+  /// Its command runs in a terminal: only one run by hand, by a command
+  /// alone, does.
+  bool get inTerminal =>
+      kind == RoutineKind.manual &&
+      runner == RoutineRunner.command &&
+      place.inTerminal;
+}
 
 /// A periodic task's edit waiting for the owner, as the list carries it.
 typedef RoutineEditOpen = ({int number, String? session, String reason});
@@ -387,6 +451,8 @@ final class RoutineTaskSummary {
     this.lowered = false,
     this.asks = false,
     this.once = false,
+    this.manual = false,
+    this.inTerminal = false,
   });
 
   /// One the helper wrote, or null for an entry this build cannot read.
@@ -432,6 +498,8 @@ final class RoutineTaskSummary {
         lowered: json['lowered'] == true,
         asks: json['asks'] == true,
         once: json['once'] == true,
+        manual: json['manual'] == true,
+        inTerminal: RoutinePlace.fromWire(json['place']).inTerminal,
       );
     }
     return null;
@@ -464,6 +532,8 @@ final class RoutineTaskSummary {
     lowered: lowered,
     asks: asks,
     once: once,
+    manual: manual,
+    inTerminal: inTerminal,
   );
 
   final String project;
@@ -531,6 +601,19 @@ final class RoutineTaskSummary {
   /// Its rule runs once (task 393): its sign, its rule's words and what
   /// its stop means are of a routine of one run.
   final bool once;
+
+  /// It runs only when started (task 522).
+  final bool manual;
+
+  /// Its command runs in a terminal of the window's (task 522).
+  final bool inTerminal;
+
+  /// What starts it.
+  RoutineKind get kind => manual
+      ? RoutineKind.manual
+      : once
+      ? RoutineKind.once
+      : RoutineKind.periodic;
 
   /// It runs only while the owner is away.
   bool get whenAway => when == 'away';

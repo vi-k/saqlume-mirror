@@ -4467,6 +4467,46 @@ void main() {
       expect(_banners(host), hasLength(2));
     });
 
+    // Task 522: only a failure, only of the run whose terminal is seen, and
+    // the ends waiting behind it still have their banner.
+    waitingTest('a failure seen in its terminal is marked with no banner', (
+      time,
+      controller,
+    ) {
+      helper.reply('routine_announced', const <String, Object?>{});
+      final asked = <String>[];
+      controller.routineRunSeen = (project, routine, run) {
+        asked.add('$project $routine $run');
+        return run != 'watch-9';
+      };
+      void says(String id, String outcome) {
+        helper.publish(
+          snapshotJson()
+            ..['routine_tasks'] = [
+              routine(unannounced: end(id, outcome), others: 1, through: id),
+            ],
+        );
+        time.flushMicrotasks();
+      }
+
+      says('watch-7', 'failed');
+      says('watch-7', 'failed');
+      expect(_banners(host), isEmpty);
+      expect(asked, ['/p watch watch-7']);
+      expect(announced(), [
+        {
+          'project': '/p',
+          'routine': 'watch',
+          'ids': ['watch-7'],
+        },
+      ]);
+
+      says('watch-8', 'found');
+      expect(_banners(host), hasLength(1));
+      says('watch-9', 'failed');
+      expect(_banners(host), hasLength(2));
+    });
+
     waitingTest('a periodic task overdue half an hour is said, and taken '
         'back once it runs', (time, _) {
       // fixedCapturedAt is 09:00Z.

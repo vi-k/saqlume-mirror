@@ -229,6 +229,28 @@ final class TrackerAcceptanceTests: XCTestCase {
         XCTAssertFalse(TrackerAcceptance.continues("продолжай?\nбери #143", language: .ru))
     }
 
+    /// Task 530: an order to take the next task after the acceptance is a
+    /// line of its own, as if the owner had broken it there.
+    func testTheNextTaskOnTheSameLine() {
+        for (entry, order) in [
+            ("требования принимаю, бери #143", "бери"), ("Требования принимаю. Возьми задачу #143!", "Возьми задачу"),
+            ("требования принимаю — бери #143 и #144.", "бери и"), ("требования принимаю - beri #143", "beri"),
+            ("accept requirements; take #143, #144", "take"), ("требования принимаю, бери tez #143", "бери tez"),
+        ] { XCTAssertEqual(parse(entry), accepted([order]), entry) }
+        XCTAssertEqual(
+            parse("вариант А, требования принимаю, пропусти план, бери #143"), accepted(["вариант А", "бери"], ["plan"]))
+        XCTAssertEqual(parse("требования принимаю, продолжай, бери #143")?.goesOn, true)
+        for entry in [
+            "требования принимаю, бери #143?", "требования принимаю, бери #143 потом", "требования принимаю, бери",
+            "требования принимаю? бери #143", "требования не принимаю, бери #143", "требования принимаю, смотри #143",
+            "требования принимаю, Б оставь, бери #143",
+        ] { XCTAssertNil(parse(entry), entry) }
+        XCTAssertEqual(
+            TrackerAcceptance.apartFromTheNext("#12 задачу принимаю, бери #15"), ["#12 задачу принимаю", "бери #15"])
+        XCTAssertEqual(
+            TrackerAcceptance.apartFromTheNext("не надо, бери #15"), ["не надо, бери #15"], "no acceptance before it")
+    }
+
     /// The codex review of task 170, round 4: a sample in a fenced block of
     /// code is no word of the owner's, and the same stages skipped in
     /// another order are the same skip.

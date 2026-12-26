@@ -1199,13 +1199,14 @@ final class NativeControlChannelTests: XCTestCase {
       "setMenuWords",
       words.merging([
         "viewExplorer": "Проводник", "viewSource": "Исходники", "viewTodo": "Дела",
-        "viewWorldTab": "Мир", "viewChangesTab": "Изменения",
+        "viewRoutines": "Сценарии", "viewWorldTab": "Мир", "viewChangesTab": "Изменения",
       ]) { $1 })
 
     XCTAssertEqual(world.viewLabels.map(\.explorer), ["Explorer", "Проводник"])
     XCTAssertEqual(world.viewLabels.map(\.health), ["Здоровье", "Здоровье"])
     XCTAssertEqual(world.viewLabels.map(\.source), ["Source Control", "Исходники"])
     XCTAssertEqual(world.viewLabels.map(\.todo), ["To Do", "Дела"])
+    XCTAssertEqual(world.viewLabels.map(\.routines), ["Routines", "Сценарии"])
     XCTAssertEqual(world.viewLabels.map(\.worldTab), ["World", "Мир"])
     XCTAssertEqual(world.viewLabels.map(\.changesTab), ["Changes", "Изменения"])
   }

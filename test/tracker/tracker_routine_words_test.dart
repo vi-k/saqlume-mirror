@@ -361,6 +361,63 @@ void main() {
     );
   });
 
+  test('a routine run by hand says so in its rule\'s place, and where its '
+      'command goes; its next time and condition are not said (task 522)', () {
+    RoutineTaskSummary manual({String? place}) =>
+        RoutineTaskSummary.tryFromJson({
+          'project': '/p',
+          'key': 'apk',
+          'title': 'Build',
+          'status': 'open',
+          'runner': 'command',
+          'rule': 'manual',
+          'manual': true,
+          'place': ?place,
+        })!;
+    expect(manual().kind, RoutineKind.manual);
+    expect(routineRuleLine(words, manual(), now: at), 'by hand');
+    for (final place in ['bottom', 'terminal']) {
+      expect(
+        routineRuleLine(words, manual(place: place), now: at),
+        'by hand · in a terminal',
+      );
+    }
+    expect(manual(place: 'elsewhere').inTerminal, isFalse);
+  });
+
+  test('a quiet run of a routine run by hand is done, not nothing new; a '
+      'closed terminal is no failure (task 522)', () {
+    RoutineRunLine run({String? why, String report = '', String? place}) =>
+        RoutineRunLine.tryFromJson({
+          'id': 'apk-1',
+          'started': '2026-12-14T09:00:00Z',
+          'ended': '2026-12-14T09:01:00Z',
+          'outcome': 'nothing',
+          'report': report,
+          'why': ?why,
+          'place': ?place,
+        })!;
+    for (final said in [routineOutcomeWords, routineRunOutcomeWords]) {
+      expect(said(words, run(), manual: true), 'done');
+      expect(said(words, run()), 'nothing new');
+      expect(
+        said(words, run(why: 'terminal closed'), manual: true),
+        'the terminal was closed',
+      );
+      expect(
+        said(words, run(why: 'stopped by owner'), manual: true),
+        'you stopped it',
+      );
+    }
+    expect(routineOutcomeWords(words, run(report: 'x'), manual: true), 'x');
+    expect(run(place: 'terminal').inTerminal, isTrue);
+    expect(run().inTerminal, isFalse);
+    expect(
+      routineWhyWords(words, 'terminal not started'),
+      'the command did not start in the terminal',
+    );
+  });
+
   test('a run the owner stopped says so on both lists, not a failure '
       '(task 152)', () {
     final stopped = RoutineRunLine(

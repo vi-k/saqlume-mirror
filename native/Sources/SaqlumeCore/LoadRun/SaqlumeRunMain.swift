@@ -15,12 +15,24 @@ public enum SaqlumeRunMain {
     static let placesDirectoryVariable = "SAQLUME_LOAD_PLACES_DIR"
 
     static let keep = "--keep"
+    /// `--terminal=<ru|en> <project's digest>/<key>/<run id>`: the keeper of a
+    /// routine's command in the owner's terminal (task 522).
+    static let terminal = "--terminal="
+    /// Where the runs' folders are, for the cases alone.
+    static let runsDirectoryVariable = "SAQLUME_ROUTINE_RUNS_DIR"
 
     /// Runs the program with the arguments after its name; its exit code.
     public static func run(_ arguments: [String]) -> Int32 {
         // The helper's own: the keeper of a periodic command (task 357). Not
         // in the usage, and no run of the queue.
         if arguments.count == 2, arguments[0] == keep { return RoutineKeeper.run(arguments[1]) }
+        if arguments.count == 2, arguments[0].hasPrefix(terminal) {
+            let named = ProcessInfo.processInfo.environment[runsDirectoryVariable].flatMap { $0.isEmpty ? nil : $0 }
+            return RoutineTerminalKeeper(
+                root: named ?? LiveHelperDaemon.routineLogs(baseDirectory: HelperPlaces.current.data),
+                language: String(arguments[0].dropFirst(terminal.count))
+            ).run(arguments[1])
+        }
         let options: LoadRunOptions
         do {
             options = try LoadRunOptions.parse(arguments)

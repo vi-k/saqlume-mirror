@@ -4,11 +4,14 @@ import Foundation
 /// `docs/records/2026-12-13-periodic-tasks-design.md`): an interval after
 /// a run ended, or a time of day in a zone, on some days of the week or on
 /// a day of every month (task 335); or once, at a moment of a day (task
-/// 393, `docs/records/2026-12-16-routines-design.md`).
+/// 393, `docs/records/2026-12-16-routines-design.md`); or never by itself,
+/// only when started (task 522,
+/// `docs/records/2026-12-26-manual-routine-design.md`).
 ///
 /// Written in a task's header as `rule`, the zone of a time of day as
 /// `zone`: `every 30m`, `every 2h`, `every 1d`; `at 03:00 daily`,
-/// `at 09:30 mon,wed,fri`; `at 09:00 monthly 15`; `once 2026-12-20 09:00`.
+/// `at 09:30 mon,wed,fri`; `at 09:00 monthly 15`; `once 2026-12-20 09:00`;
+/// `manual`.
 enum RoutineRule: Equatable, Sendable {
     /// So many seconds after a run ended; never under [minimumInterval].
     case every(seconds: Int)
@@ -17,6 +20,9 @@ enum RoutineRule: Equatable, Sendable {
     case at(hour: Int, minute: Int, days: RoutineDays, zone: String)
     /// Once, at [moment] by the wall clock of [zone].
     case once(RoutineWallTime, zone: String)
+    /// Only by the owner's press, a session or an outer trigger: no moment
+    /// of its own.
+    case manual
 
     /// The shortest interval: a check more often than this is no cheaper,
     /// and mail every minute is watching.
@@ -62,10 +68,15 @@ enum RoutineRule: Equatable, Sendable {
                     RoutineWallTime(
                         year: day.year, month: day.month, day: day.day, hour: hour, minute: minute),
                     zone: zone))
+        case Self.manualWord:
+            return words.count == 1 ? .success(.manual) : .failure(.unreadable)
         default:
             return .failure(.unreadable)
         }
     }
+
+    /// The whole rule of a routine started by hand, as its header writes it.
+    static let manualWord = "manual"
 
     /// The rule as its header writes it, without the zone.
     var text: String {
@@ -78,8 +89,13 @@ enum RoutineRule: Equatable, Sendable {
             return "at \(String(format: "%02d:%02d", hour, minute)) \(days.text)"
         case .once(let moment, _):
             return "once \(moment.text)"
+        case .manual:
+            return Self.manualWord
         }
     }
+
+    /// Whether the rule never runs by itself.
+    var isManual: Bool { self == .manual }
 
     /// Whether the rule runs once only.
     var isOnce: Bool {
@@ -101,10 +117,10 @@ enum RoutineRule: Equatable, Sendable {
     }
 
     /// The zone the header writes beside the rule: a time of day's, none
-    /// for an interval.
+    /// for an interval or a rule with no moment.
     var zone: String? {
         switch self {
-        case .every: nil
+        case .every, .manual: nil
         case .at(_, _, _, let zone), .once(_, let zone): zone
         }
     }
@@ -114,9 +130,12 @@ enum RoutineRule: Equatable, Sendable {
     /// on one of its days, by the calendar of its zone: an hour said twice in
     /// autumn is taken the first time, an hour the spring skips is the first
     /// moment after the gap, which may be the next day's first. A rule of
-    /// one run has its moment while it is after [end], and none after it.
+    /// one run has its moment while it is after [end], and none after it; a
+    /// manual one has none ever.
     func next(after end: Date) -> Date? {
         switch self {
+        case .manual:
+            return nil
         case .once:
             guard let moment = onceMoment, moment > end else { return nil }
             return moment
@@ -312,7 +331,7 @@ enum RoutineWeekday: String, CaseIterable, Sendable {
 /// by these codes.
 enum RoutineRuleError: String, Error, Equatable, Sendable {
     /// Neither `every N(m|h|d)`, `at HH:MM days`, the days those of the
-    /// week or `monthly N`, nor `once YYYY-MM-DD HH:MM`.
+    /// week or `monthly N`, nor `once YYYY-MM-DD HH:MM`, nor `manual`.
     case unreadable = "routine_rule_unreadable"
     /// An interval under five minutes.
     case tooOften = "routine_rule_too_often"

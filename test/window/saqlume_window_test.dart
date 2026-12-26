@@ -31,8 +31,10 @@ import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/console/session_words.dart' show heldTaskWords;
 import 'package:saqlume/console/shell_terminal.dart';
 import 'package:saqlume/console/shell_view.dart';
+import 'package:saqlume/core/ipc/routine_calls.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/host_sample.dart' show ThermalLevel;
+import 'package:saqlume/core/model/routine_task.dart';
 import 'package:saqlume/core/model/rule_catalogue.dart' show LoadBands;
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
@@ -2024,7 +2026,6 @@ void main() {
       expect(layout.left, isEmpty);
       expect(layout.blocksOf(PanelTab.todo), [
         CompactBlockKind.trackerReleases,
-        CompactBlockKind.trackerRoutine,
         CompactBlockKind.trackerWorking,
         CompactBlockKind.todo,
         CompactBlockKind.trackerDeferred,
@@ -2064,7 +2065,6 @@ void main() {
       final layout = opened.window.layout;
       expect(layout.blocksOf(PanelTab.todo), [
         CompactBlockKind.trackerReleases,
-        CompactBlockKind.trackerRoutine,
         CompactBlockKind.trackerWorking,
         devices,
         CompactBlockKind.todo,
@@ -5456,6 +5456,91 @@ void main() {
     await bottom.release(quitting: true);
   });
 
+  // Task 522: the owner's press shows the terminal its command goes in, and
+  // a failure seen there has no banner.
+  testWidgets('a routine run by the owner goes under the Conversation, out '
+      'from under a tab, and is seen there', (tester) async {
+    final project = Directory.systemTemp.createTempSync('routine_terminal');
+    addTearDown(() => project.deleteSync(recursive: true));
+    final folder = project.resolveSymbolicLinksSync();
+    Directory('$folder/.git').createSync();
+    File('$folder/.git/HEAD').writeAsStringSync('ref: refs/heads/main\n');
+    final notes = File('$folder/notes.md')..writeAsStringSync('# Notes\n');
+    const job = '975e0f1b';
+    const row = 'job:$job';
+    final opened = await openWindow(
+      tester,
+      helper,
+      layout: WindowLayout.initial.showing(DashboardSection.overview, job: job),
+      snapshot: snapshotJson(
+        agents: [
+          {
+            ...agentSessionJson(name: 'a', vendor: 'claude', jobId: job),
+            'cwd': folder,
+          },
+        ],
+      ),
+      world: FakeConsoleWorld()..folders[job] = folder,
+    );
+    final conductor = opened.consoles.conductor;
+    final console = conductor.shown!;
+    await ttyIn(tester, console);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    opened.window.openFileTab(row, notes.path);
+    await tester.pump();
+    expect(opened.window.layout.fileTabs[row]?.shown, notes.path);
+    final calls = opened.controller.routineCalls!;
+    RoutineTerminalOrder order(int count, RoutinePlace place) =>
+        RoutineTerminalOrder(
+          project: folder,
+          routine: 'watch',
+          title: 'Watch',
+          run: 'watch-$count',
+          place: place,
+          by: RoutineTrigger.owner,
+          keeper: '/bin/saqlume-run',
+          address: 'abc/watch/watch-$count',
+        );
+    bool seen(int count) =>
+        opened.controller.routineRunSeen!(folder, 'watch', 'watch-$count');
+
+    expect(await calls.terminal(order(1, RoutinePlace.bottom)), isNull);
+    for (var frame = 0; frame < 3; frame++) {
+      await tester.pump();
+    }
+    expect(conductor.shellTerminals, isEmpty);
+    expect(opened.window.layout.fileTabs[row]?.shown, isNull);
+    expect(opened.consoles.bottoms.of(job).open, isTrue);
+    expect(seen(1), isTrue);
+    expect(seen(2), isFalse, reason: 'another run');
+
+    opened.window.showFileTab(row, notes.path);
+    expect(seen(1), isFalse, reason: 'under a tab');
+    opened.window.showFileTab(row, null);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    expect(seen(1), isFalse, reason: 'another app is at the front');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(seen(1), isTrue);
+    opened.controller.openSection(DashboardSection.settings);
+    await tester.pump();
+    expect(seen(1), isFalse, reason: 'a page is in the centre');
+
+    // A page has no terminal under it: one of the routine's own.
+    expect(await calls.terminal(order(2, RoutinePlace.bottom)), isNull);
+    for (var frame = 0; frame < 3; frame++) {
+      await tester.pump();
+    }
+    final terminal = conductor.shellTerminals.single;
+    expect(opened.controller.centreTerminal, terminal.id);
+    expect(seen(2), isTrue);
+    expect(opened.window.layout.terminals.single.routine, (
+      project: folder,
+      key: 'watch',
+    ));
+    unawaited(conductor.releaseAll());
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   /// Decision 5: the host keeps a mirror of the consoles' terminals and of
   /// the one in the centre. It is told on a change only: the conductor
   /// tells of every turn of every console, and a console still starting has
@@ -7193,7 +7278,9 @@ void main() {
         'saqlume · coding agent console — ~',
       );
       final kept = WindowLayout.decode(opened.memory.writes.last)!;
-      expect(kept.terminals, [(id: terminal.id, folder: '/Users/owner')]);
+      expect(kept.terminals, [
+        (id: terminal.id, folder: '/Users/owner', routine: null),
+      ]);
       expect(kept.centreTerminal, terminal.id);
       await conductor.releaseAll();
     });
@@ -7542,8 +7629,8 @@ void main() {
         helper,
         layout: WindowLayout.initial
             .withTerminals(const [
-              (id: 't0000000a', folder: '/Users/owner'),
-              (id: 't0000000b', folder: '/Users/owner/work/kj'),
+              (id: 't0000000a', folder: '/Users/owner', routine: null),
+              (id: 't0000000b', folder: '/Users/owner/work/kj', routine: null),
             ])
             .showing(DashboardSection.alerts, terminal: 't0000000b'),
         snapshot: snapshotJson(),
@@ -7608,8 +7695,8 @@ void main() {
         helper,
         layout: WindowLayout.initial
             .withTerminals(const [
-              (id: 't0000000a', folder: '/Users/owner'),
-              (id: 't0000000b', folder: '/Users/owner/work/kj'),
+              (id: 't0000000a', folder: '/Users/owner', routine: null),
+              (id: 't0000000b', folder: '/Users/owner/work/kj', routine: null),
             ])
             .showing(DashboardSection.overview, job: '975e0f1b'),
         snapshot: snapshotJson(),
@@ -10318,6 +10405,53 @@ void main() {
     expect(controller.centreProject, folder);
     expect(opened.window.layout.fileTabs[projectPageKey(folder)]?.shown, file);
     await terminals.releaseAll();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  /// Task 532: the tabs of a project's page are stops of their own.
+  testWidgets("Control-Tab goes through the tabs of a project's page", (
+    tester,
+  ) async {
+    final room = Directory.systemTemp.createTempSync('saqlume-project');
+    addTearDown(() => room.deleteSync(recursive: true));
+    Directory('${room.path}/.tracker').createSync();
+    final folder = room.path;
+    helper.reply('tracker_list', {
+      'project': folder,
+      'exists': true,
+      'revision': 1,
+      'items': <Object?>[],
+      'aliases': <String, Object?>{},
+      'notes': null,
+    });
+    final opened = await openWindow(tester, helper, snapshot: snapshotJson());
+    final controller = opened.controller;
+    final window = opened.window;
+    ProjectPageTab tab() => window.layout.projectPageOf(folder).tab;
+    Future<void> show(ProjectPageTab tab) async {
+      window.changeProjectPage(folder, (page) => page.copyWith(tab: tab));
+      await tester.pump();
+    }
+
+    controller.openSection(DashboardSection.settings);
+    await tester.pump();
+    controller.showProject(folder);
+    await tester.pump();
+    await show(ProjectPageTab.analytics);
+    await show(ProjectPageTab.working);
+
+    await controlTab(tester);
+    expect(
+      (controller.centreProject, tab()),
+      (folder, ProjectPageTab.analytics),
+    );
+    await controlTab(tester, presses: 2);
+    expect((controller.centreProject, tab()), (folder, ProjectPageTab.project));
+    await controlTab(tester, presses: 3);
+    expect(controller.centreProject, isNull);
+    expect(controller.section, DashboardSection.settings);
+    // Back to the tab left, not to the page's first.
+    await controlTab(tester);
+    expect((controller.centreProject, tab()), (folder, ProjectPageTab.project));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   /// Task 293: «между вкладками на одной странице переключаться по

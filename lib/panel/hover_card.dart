@@ -330,10 +330,18 @@ class AgentHoverCard extends StatelessWidget {
     this.tint,
     this.ground,
     this.link,
+    this.finished = false,
+    this.here = false,
   });
 
   final AgentSession session;
   final DateTime? now;
+
+  /// Whether the session has finished and goes by itself
+  /// (`PanelHost.goesByItself`), and whether the centre shows it: the card
+  /// says when it goes, and what keeps it.
+  final bool finished;
+  final bool here;
 
   /// The way to the row of the session this one was started from: its name
   /// as [sessionNameSpan] says it.
@@ -540,6 +548,19 @@ class AgentHoverCard extends StatelessWidget {
         if (_where(words) case final where?) ...[
           const SizedBox(height: _factGap),
           Text(where, key: const ValueKey('agent-card-where'), style: quiet),
+        ],
+        // Over what the session says of its work: why its row is about to go
+        // (task 530). An epic's lead the owner ends finished nothing by
+        // number.
+        if (session.ending case final ending? when finished) ...[
+          const SizedBox(height: _groupGap),
+          _SaidFrame(
+            frameKey: 'agent-card-finished',
+            label: ending.asked
+                ? words.sessionFinishedAsked
+                : words.sessionFinishedItem(ending.number),
+            text: here ? words.sessionGoesOnceLeft : words.sessionGoesOnceRead,
+          ),
         ],
         // What the session says of its work, its task and its step, each in
         // a frame of the card's rule colour under its label, the field's
@@ -1294,6 +1315,22 @@ class ConsumerHoverCard extends StatelessWidget {
             style: quiet,
           ),
         ],
+        // Why the row has no stop: one process the helper never stops is
+        // enough, and the row says the first one's reason (task 535).
+        if (processes
+                .where((shown) => !shown.ended)
+                .map((shown) => shown.process.stopProtection)
+                .nonNulls
+                .firstOrNull
+            case final protection?) ...[
+          const SizedBox(height: _factGap),
+          Text(switch (protection) {
+            StopProtection.saqlume => words.processNeverStoppedSaqlume,
+            StopProtection.helper => words.processNeverStoppedHelper,
+            StopProtection.terminal => words.processNeverStoppedTerminal,
+            StopProtection.service => words.processNeverStoppedService,
+          }, style: quiet),
+        ],
         // The numbers are their own group, the way they are in the card of a
         // session: what the process is, where it came from and what it is doing
         // are three answers, and the air says so. The owner's word 2026-09-12.
@@ -1603,6 +1640,14 @@ class TerminalHoverCard extends StatelessWidget {
             maxLines: pathLines,
             overflow: TextOverflow.ellipsis,
           ),
+          // A routine's says its title there.
+          if (!namedByFolder(terminal))
+            Text(
+              terminal.folder,
+              style: quiet,
+              maxLines: pathLines,
+              overflow: TextOverflow.ellipsis,
+            ),
           if (facts != null) ...[
             const SizedBox(height: _groupGap),
             Text.rich(

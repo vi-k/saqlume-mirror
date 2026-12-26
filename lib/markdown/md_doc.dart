@@ -83,8 +83,10 @@ final class MdNode {
 /// Which `#N` written in prose is a link, and its address: [target] gives
 /// one for a number, or null for a number that stays words. Read where
 /// the prose is told from code, links and addresses written bare, so a
-/// number in code or in another link is never one (task 159: «оставить
-/// ссылкой, но выводить только в виде #NNN», and codex's review of it).
+/// number in another link is never one, nor in code with other words (task
+/// 159: «оставить ссылкой, но выводить только в виде #NNN», and codex's
+/// review of it); a code span that is the number whole, `#12` in
+/// backticks, is one.
 /// Only a number whose `#` stands where [at] takes its offset in the text
 /// links, all of them when [at] is null; one written `\#12` is words. Two
 /// are equal when their [key]s are: what [target] and [at] know, as a

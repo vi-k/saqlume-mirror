@@ -15,6 +15,7 @@ import '../app/formatting.dart';
 import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
 import '../core/model/agent_session.dart';
 import '../core/model/picker_questions.dart';
+import '../core/model/routine_task.dart' show RoutineKind;
 import '../core/native/native_control.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
@@ -845,9 +846,8 @@ typedef HeldTask = ({
   TrackerWorkflowRef? workflow,
   bool routine,
 
-  /// A periodic task's rule runs once: its alarm clock, not the arrows
-  /// (task 393).
-  bool once,
+  /// What starts the routine, by which its sign is.
+  RoutineKind routineKind,
   int number,
   String title,
   String label,
@@ -3386,6 +3386,8 @@ final class _NameCard extends StatelessWidget {
           session: session,
           now: clock.now(),
           commonRoot: parts?.commonRoot ?? '',
+          finished: parts?.finished ?? false,
+          here: true,
           tint: tint,
           ground: switch ((tint, section)) {
             (final tint?, final section?) => tintedGround(

@@ -265,6 +265,7 @@ IconData tabSign(PanelTab tab) => switch (tab) {
   PanelTab.health => Icons.monitor_heart_outlined,
   PanelTab.source => Icons.call_split,
   PanelTab.todo => Icons.checklist,
+  PanelTab.routines => Icons.play_circle_outline,
   PanelTab.world => Icons.public,
   PanelTab.changes => Icons.difference_outlined,
 };

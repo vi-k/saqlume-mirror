@@ -4,6 +4,7 @@
 /// `docs/records/2026-11-21-tracker-sessions-design.md`.
 library;
 
+import '../core/model/agent_session.dart' show SessionEnding;
 import '../launch/new_session_rules.dart';
 import 'tracker_model.dart';
 
@@ -127,8 +128,12 @@ abstract interface class TrackerSessionInput {
   /// Claude Code keeps — a worktree with work on no remote — is unloaded
   /// instead, and the window hears what it said. Codex's terminal is
   /// closed, as [end] closes it: its conversation stays in codex's own
-  /// history.
-  void remove();
+  /// history. False when it was not removed, unloaded instead among them.
+  Future<bool> remove();
+
+  /// Why the session is ending, as the helper marks it; null when it is not
+  /// (task 530).
+  SessionEnding? get ending;
 }
 
 /// What the window tells the tracker of its sessions; the window's own is

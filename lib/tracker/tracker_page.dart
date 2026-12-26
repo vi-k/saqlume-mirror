@@ -1005,12 +1005,27 @@ String _goneFilesPlain(
   _fileLink,
   (match) => files.contains(match[2])
       ? match[0]!
-      // Its number stays words, as the link's words were: `\#12`.
-      : words.todoTrackerFileGone(match[1]!.replaceAll(_numberMark, r'\#')),
+      : words.todoTrackerFileGone(_linkingNothing(match[1]!)),
 );
 
-/// The `#` of a number: `#` before a digit.
-final _numberMark = RegExp(r'#(?=[0-9])');
+/// [label], a link's words, with its numbers and routines' keys words when
+/// it is no link: `\#12`, `\@mail`. A code span takes no such mark, and one
+/// that is a number whole would link: its words stand without the backticks.
+String _linkingNothing(String label) => label.splitMapJoin(
+  _codeSpan,
+  onMatch: (match) => _itemMark.hasMatch(match[1]!)
+      ? _marked(_plain(match[1]!))
+      : match[0]!,
+  onNonMatch: _marked,
+);
+
+String _marked(String words) =>
+    words.replaceAllMapped(_itemMark, (match) => '\\${match[0]}');
+
+final _codeSpan = RegExp('`+([^`]+)`+');
+
+/// The `#` of a number or the `@` of a routine's key, not escaped already.
+final _itemMark = RegExp(r'(?<!\\)(?:#(?=[0-9])|@(?=[a-z]))');
 
 /// How many columns an entry's pictures stand across on a page [columns]
 /// wide: from its words' column to the gap before its [aside].

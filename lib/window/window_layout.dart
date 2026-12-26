@@ -10,6 +10,7 @@ import '../console/drawer_colour.dart';
 import '../console/held_sends.dart' show heldSendDelay, heldSends;
 import '../console/held_view.dart';
 import '../console/offers_place.dart';
+import '../console/routine_runs.dart' show RoutineRef;
 import '../console/session_heading.dart';
 import '../console/shell_place.dart' show isTerminalId;
 import '../core/model/conversation.dart' show HistoryFilter;
@@ -33,6 +34,7 @@ import 'file_tabs.dart';
 import 'history_drawer_place.dart';
 import 'kept_blocks.dart';
 import 'panel_tab.dart';
+import 'project_page_layout.dart';
 import 'session_panes.dart';
 import 'tab_blocks.dart';
 import 'todo_sent.dart';
@@ -40,12 +42,13 @@ import 'todo_sent.dart';
 export 'file_tabs.dart'
     show FileTabs, isFileTabsKey, isPagePlace, projectPageKey;
 export 'history_drawer_place.dart';
+export 'project_page_layout.dart';
 export 'session_panes.dart' show SessionPanes;
 export 'todo_sent.dart';
 
-/// A terminal of the window as the layout keeps it: its id, and the folder
-/// its shell stood in last.
-typedef KeptTerminal = ({String id, String folder});
+/// A terminal of the window as the layout keeps it: its id, the folder its
+/// shell stood in last, and the routine it was opened for.
+typedef KeptTerminal = ({String id, String folder, RoutineRef? routine});
 
 /// A codex conversation the centre showed in a terminal opened for it: the
 /// folder that terminal's shell stood in, and the thread. The next launch
@@ -112,11 +115,11 @@ final class WindowLayout {
     Set<String> trackerArchiveByNumber = const {},
     Map<String, String> trackerRowOrder = const {},
     Set<String> trackerRoutinePausedShown = const {},
-    Set<String> trackerRoutineClosedShown = const {},
     Map<String, List<String>> todoFolded = const {},
     Map<String, Set<int>> trackerFolded = const {},
     Map<String, Set<int>> trackerGroupsShown = const {},
     Map<String, Map<int, HeldView>> trackerEpicViews = const {},
+    Map<String, ProjectPageLayout> projectPages = const {},
     Map<String, Set<TrackerTypeKey?>> trackerHiddenTypes = const {},
     Map<String, Map<String, Set<TrackerDatePeriod>>> trackerHiddenPeriods =
         const {},
@@ -173,11 +176,11 @@ final class WindowLayout {
       trackerArchiveByNumber: trackerArchiveByNumber,
       trackerRowOrder: trackerRowOrder,
       trackerRoutinePausedShown: trackerRoutinePausedShown,
-      trackerRoutineClosedShown: trackerRoutineClosedShown,
       todoFolded: todoFolded,
       trackerFolded: trackerFolded,
       trackerGroupsShown: trackerGroupsShown,
       trackerEpicViews: trackerEpicViews,
+      projectPages: projectPages,
       trackerHiddenTypes: trackerHiddenTypes,
       trackerHiddenPeriods: trackerHiddenPeriods,
       todoSent: todoSent,
@@ -228,11 +231,11 @@ final class WindowLayout {
     required this.trackerArchiveByNumber,
     required this.trackerRowOrder,
     required this.trackerRoutinePausedShown,
-    required this.trackerRoutineClosedShown,
     required this.todoFolded,
     required this.trackerFolded,
     required this.trackerGroupsShown,
     required this.trackerEpicViews,
+    required this.projectPages,
     required this.trackerHiddenTypes,
     required this.trackerHiddenPeriods,
     required this.todoSent,
@@ -276,11 +279,11 @@ final class WindowLayout {
   static const defaultRightWidth = 300.0;
 
   /// What this build writes: 2 since the tabs, whose builds write neither
-  /// the sides nor their folds; 3 since task 326, whose builds put the
-  /// periodic tasks over In progress. Read for that alone
-  /// ([routineOverWorking]): a later build that adds a field leaves
+  /// the sides nor their folds; 3 since task 326; 4 since task 522, whose
+  /// builds have a tab for the routines. Read for that alone
+  /// ([routinesOutOfTodo]): a later build that adds a field leaves
   /// everything this one knows where it was.
-  static const version = 3;
+  static const version = 4;
 
   /// The blocks a side can hold ([movableBlocks]).
   static final List<CompactBlockKind> movable = movableBlocks;
@@ -508,15 +511,11 @@ final class WindowLayout {
 
   /// The projects, by their main checkout, whose periodic tasks on pause
   /// stand unfolded under their row «Paused · N» in the block «Periodic»
-  /// (task 325): folded unless here, as an epic's closed tasks are
+  /// (task 325), and with `#once` after it, those of one run in theirs
+  /// (task 522): folded unless here, as an epic's closed tasks are
   /// ([trackerGroupsShown]): «периодические задачи на паузе пусть
   /// отдельной сворачиваемой группой как закрытые в эпике» (the owner).
   final Set<String> trackerRoutinePausedShown;
-
-  /// The projects whose closed routines stand unfolded under their row
-  /// «Closed · N» in the block «Routines», under «Paused · N» (task 426):
-  /// folded unless here.
-  final Set<String> trackerRoutineClosedShown;
 
   /// The words of the folded sections of each task file, by its path: the
   /// owner's word of 2026-10-31, «сделать разделы». A section renamed is
@@ -542,6 +541,11 @@ final class WindowLayout {
   /// not written, and an epic with none, a new one, opens in it, as a new
   /// session's Conversation does ([SessionPanes.heldView]).
   final Map<String, Map<int, HeldView>> trackerEpicViews;
+
+  /// How the owner left the page of each project (task 532): the tab shown
+  /// and how «In progress» on it stands ([ProjectPageLayout]), by the
+  /// project's folder, absolute. A page as it starts is not written.
+  final Map<String, ProjectPageLayout> projectPages;
 
   /// The kinds of task each block of a project's tracker hides from its
   /// rows, by the block's key ([TrackerShelf.keyOf]) of the project's main
@@ -1195,17 +1199,6 @@ final class WindowLayout {
         }),
       );
 
-  /// [project]'s closed routines [shown] under their row or folded
-  /// ([trackerRoutineClosedShown]).
-  WindowLayout withTrackerRoutineClosedShown(String project, bool shown) =>
-      copyWith(
-        trackerRoutineClosedShown: Set.unmodifiable({
-          for (final kept in trackerRoutineClosedShown)
-            if (kept != project) kept,
-          if (shown) project,
-        }),
-      );
-
   /// [project]'s Releases block showing the closed releases too, or not.
   WindowLayout withTrackerAllReleases(String project, bool all) => copyWith(
     trackerAllReleases: Set.unmodifiable({
@@ -1831,6 +1824,23 @@ final class WindowLayout {
     );
   }
 
+  /// How the page of the project in [folder] was left ([projectPages]).
+  ProjectPageLayout projectPageOf(String folder) =>
+      projectPages[folder] ?? const ProjectPageLayout();
+
+  /// [page] as the page of the project in [folder]; one as it starts is
+  /// dropped.
+  WindowLayout withProjectPage(String folder, ProjectPageLayout page) {
+    if (projectPageOf(folder) == page) return this;
+    return copyWith(
+      projectPages: Map.unmodifiable({
+        for (final MapEntry(:key, :value) in projectPages.entries)
+          if (key != folder) key: value,
+        if (!page.isDefault) folder: page,
+      }),
+    );
+  }
+
   /// The tasks of the epic [epic] in the group kept by [slot]
   /// ([trackerGroupKey]) [shown] or folded ([trackerGroupsShown]); a slot
   /// with none shown left is dropped.
@@ -2046,7 +2056,10 @@ final class WindowLayout {
     final overTracker = {
       CompactBlockKind.trackerWorking.name,
       CompactBlockKind.trackerReleases.name,
+      CompactBlockKind.trackerRoutineManual.name,
+      CompactBlockKind.trackerRoutineOnce.name,
       CompactBlockKind.trackerRoutine.name,
+      CompactBlockKind.trackerRoutineArchive.name,
       CompactBlockKind.trackerDeferred.name,
       CompactBlockKind.trackerArchive.name,
     };
@@ -2104,11 +2117,11 @@ final class WindowLayout {
     Set<String>? trackerArchiveByNumber,
     Map<String, String>? trackerRowOrder,
     Set<String>? trackerRoutinePausedShown,
-    Set<String>? trackerRoutineClosedShown,
     Map<String, List<String>>? todoFolded,
     Map<String, Set<int>>? trackerFolded,
     Map<String, Set<int>>? trackerGroupsShown,
     Map<String, Map<int, HeldView>>? trackerEpicViews,
+    Map<String, ProjectPageLayout>? projectPages,
     Map<String, Set<TrackerTypeKey?>>? trackerHiddenTypes,
     Map<String, Map<String, Set<TrackerDatePeriod>>>? trackerHiddenPeriods,
     Map<String, TodoMarks>? todoSent,
@@ -2168,12 +2181,11 @@ final class WindowLayout {
       trackerRowOrder: trackerRowOrder ?? this.trackerRowOrder,
       trackerRoutinePausedShown:
           trackerRoutinePausedShown ?? this.trackerRoutinePausedShown,
-      trackerRoutineClosedShown:
-          trackerRoutineClosedShown ?? this.trackerRoutineClosedShown,
       todoFolded: todoFolded ?? this.todoFolded,
       trackerFolded: trackerFolded ?? this.trackerFolded,
       trackerGroupsShown: trackerGroupsShown ?? this.trackerGroupsShown,
       trackerEpicViews: trackerEpicViews ?? this.trackerEpicViews,
+      projectPages: projectPages ?? this.projectPages,
       trackerHiddenTypes: trackerHiddenTypes ?? this.trackerHiddenTypes,
       trackerHiddenPeriods: trackerHiddenPeriods ?? this.trackerHiddenPeriods,
       todoSent: todoSent ?? this.todoSent,
@@ -2208,7 +2220,15 @@ final class WindowLayout {
     'centre_project': ?centreProject,
     if (terminals.isNotEmpty)
       'terminals': [
-        for (final kept in terminals) {'id': kept.id, 'folder': kept.folder},
+        for (final kept in terminals)
+          {
+            'id': kept.id,
+            'folder': kept.folder,
+            if (kept.routine case final routine?) ...{
+              'routine_project': routine.project,
+              'routine': routine.key,
+            },
+          },
       ],
     if (unmarkedLaunches.isNotEmpty) 'unmarked_launches': unmarkedLaunches,
     'arranged': arranged,
@@ -2233,8 +2253,6 @@ final class WindowLayout {
     if (trackerRowOrder.isNotEmpty) 'tracker_row_order': trackerRowOrder,
     if (trackerRoutinePausedShown.isNotEmpty)
       'tracker_routine_paused_shown': [...trackerRoutinePausedShown]..sort(),
-    if (trackerRoutineClosedShown.isNotEmpty)
-      'tracker_routine_closed_shown': [...trackerRoutineClosedShown]..sort(),
     if (todoFolded.isNotEmpty) 'todo_folded': todoFolded,
     if (trackerFolded.isNotEmpty)
       'tracker_folded': {
@@ -2256,6 +2274,11 @@ final class WindowLayout {
             for (final MapEntry(key: epic, value: view) in epics.entries)
               '$epic': view.name,
           },
+      },
+    if (projectPages.isNotEmpty)
+      'project_pages': {
+        for (final MapEntry(key: project, value: page) in projectPages.entries)
+          project: page.toJson(),
       },
     if (trackerHiddenPeriods.isNotEmpty)
       'tracker_hidden_periods': {
@@ -2366,20 +2389,16 @@ final class WindowLayout {
       return found;
     }
 
-    var left = blocks(value['left']);
+    final left = blocks(value['left']);
     var tabs = tabsFromJson(value['tabs']);
-    // Written before task 326: the periodic tasks right under In progress
-    // are where task 84 put them, not the owner, and go over it, once.
+    // Written before task 522: the routines in To Do go to their own tab,
+    // once.
     if (tabs != null &&
         switch (value['version']) {
-          final int written => written < 3,
+          final int written => written < 4,
           _ => true,
         }) {
-      left = routineOverWorking(left);
-      tabs = [
-        for (final MapEntry(key: tab, value: blocks) in tabs)
-          MapEntry(tab, routineOverWorking(blocks)),
-      ];
+      tabs = routinesOutOfTodo(tabs);
     }
     if (tabs == null) {
       final right = blocks(value['right']);
@@ -2436,7 +2455,19 @@ final class WindowLayout {
             when isTerminalId(id) &&
                 folder.startsWith('/') &&
                 !terminals.any((kept) => kept.id == id)) {
-          terminals.add((id: id, folder: folder));
+          terminals.add((
+            id: id,
+            folder: folder,
+            routine: switch (entry) {
+              {
+                'routine_project': final String project,
+                'routine': final String key,
+              }
+                  when project.startsWith('/') && key.isNotEmpty =>
+                (project: project, key: key),
+              _ => null,
+            },
+          ));
         }
       }
     }
@@ -2608,10 +2639,6 @@ final class WindowLayout {
             case final List stored)
           ...stored.whereType<String>(),
       }),
-      trackerRoutineClosedShown: Set.unmodifiable({
-        if (value['tracker_routine_closed_shown'] case final List stored)
-          ...stored.whereType<String>(),
-      }),
       todoFolded: Map.unmodifiable({
         if (value['todo_folded'] case final Map stored)
           for (final MapEntry(key: file, value: words) in stored.entries)
@@ -2656,6 +2683,14 @@ final class WindowLayout {
                   }
                   case final kept when kept.isNotEmpty)
                 project: Map<int, HeldView>.unmodifiable(kept),
+      }),
+      projectPages: Map.unmodifiable({
+        if (value['project_pages'] case final Map stored)
+          for (final MapEntry(key: project, value: page) in stored.entries)
+            if (project is String)
+              if (ProjectPageLayout.fromJson(page) case final kept
+                  when !kept.isDefault)
+                project: kept,
       }),
       // A kind of no key's shape is not read; `none` is the tasks with no
       // kind. A key of a type the project has not now is kept, for its type

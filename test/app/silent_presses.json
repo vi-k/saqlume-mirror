@@ -117,9 +117,10 @@
     "MenuItemButton.onPressed: tracker.connected ? () => unawaited(_startTracker(project, todo: todo)…"
   ],
   "lib/panel/blocks/tracker_routine_block.dart": [
+    "RowAction.sign.onPressed: () => unawaited(_run(tracker, task))",
     "PlainPress.onPressed: open",
-    "PlainPress.onPressed: open",
-    "TrackerOffersPill.onPressed: open == null ? null : () { widget.tracker?.askOffers( trackerTabPath(p…"
+    "TrackerOffersPill.onPressed: open == null ? null : () { widget.tracker?.askOffers( trackerTabPath(p…",
+    "PlainPress.onPressed: open"
   ],
   "lib/panel/compact_block.dart": [
     "PlainPress.onPressed: fold.turn",
@@ -239,6 +240,7 @@
     "TrackerBarButton.onTap: onSettings",
     "TrackerBarButton.onTap: onSettings",
     "TrackerBarButton.onTap: onSettings",
+    "TrackerBarButton.onTap: onSettings",
     "TrackerBarButton.onTap: onNextOnce",
     "TrackerBarButton.onTap: onTap",
     "MenuItemButton.onPressed: () => close(status)",
@@ -251,6 +253,7 @@
     "FilterChip.onSelected: enabled ? (on) => form.changeChoice( (now) => now.copyWith( days: on ?…",
     "Checkbox.onChanged: enabled ? (on) => form.setAway(on ?? false) : null",
     "TextButton.onPressed: enabled ? () async { final file = await choose( choices.startingAt ?? …",
+    "ChoiceChip.onSelected: enabled ? (_) => form.setPlace(place) : null",
     "ChoiceChip.onSelected: enabled ? (_) => form.setModel('') : null",
     "ChoiceChip.onSelected: enabled ? (_) => form.setModel(model) : null",
     "FilledButton.onPressed: _form.problem(words) == null ? _save : null",

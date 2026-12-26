@@ -66,8 +66,41 @@ void main() {
     }
   });
 
+  // «в TT-3342 номера задач вывелись в Беседу без ссылок» (the owner,
+  // 2026-12-26): that session wrote most of its numbers in backticks.
+  test('a code span that is a number whole is its link, drawn as one', () {
+    expect(links('run `#12` here'), ['#12 → task:12']);
+    expect(shown('run `#12` here'), 'run #12 here');
+    expect(links('**`#12`** (`#3`)'), ['#12 → task:12', '#3 → task:3']);
+    expect(links('| a |\n|---|\n| b |\n\n- `#12`'), ['#12 → task:12']);
+    final run = mdRuns(
+      MdDoc.parse('`#12`', numbers: numbers),
+      0,
+    ).single;
+    expect(run.ink & MdInk.link, isNot(0));
+    expect(run.ink & MdInk.code, 0);
+    // A Markdown copy takes the backticks still.
+    expect(run.wraps, [(start: 0, end: 5)]);
+  });
+
   test('code stays code', () {
-    expect(links('run `#12` here'), isEmpty);
+    for (final text in [
+      '`#7`',
+      '`see #12`',
+      '`#12, #3`',
+      '`#12a`',
+      '`#012`',
+      '` #12  `',
+      '`a#12`',
+    ]) {
+      expect(links(text), isEmpty, reason: text);
+    }
+    expect(
+      mdRuns(MdDoc.parse('`#7`', numbers: numbers), 0).single.ink & MdInk.code,
+      isNot(0),
+    );
+    expect(links('[`#12`](x)'), ['#12 → x']);
+    expect(links('<!-- `#12` -->'), isEmpty);
     expect(links('```\n#12\n```\n\n#12'), ['#12 → task:12']);
     expect(links('~~~\n#12\n~~~'), isEmpty);
     // A bracket in code inside another link's words: the code is shown as
@@ -273,6 +306,7 @@ void main() {
         '@whats-new → routine:whats-new',
       ]);
       expect(links('**@check-mail**'), ['@check-mail → routine:check-mail']);
+      expect(links('`@check-mail`'), ['@check-mail → routine:check-mail']);
     });
 
     test('a key the tracker has not, an @-word, mail and a path stay '
@@ -285,7 +319,8 @@ void main() {
       expect(links('@check-mail.com'), isEmpty);
       expect(links('@check-mailer'), isEmpty);
       expect(links('@check-mail-2'), isEmpty);
-      expect(links('`@check-mail`'), isEmpty);
+      expect(links('`run @check-mail`'), isEmpty);
+      expect(links('`@check-mailer`'), isEmpty);
       expect(links('[x](@check-mail)'), ['x → @check-mail']);
     });
 

@@ -839,6 +839,10 @@ final class SessionTracker: @unchecked Sendable {
     /// moment within milliseconds; the next `Stop` comes after the guard has
     /// answered and the model has spoken again.
     static let sentBackPairing: TimeInterval = 1
+    /// How long the tasks a `Stop` named are believed over a session's file
+    /// not written since: a turn another hook sent back leaves it so until
+    /// the model has thought and called a tool (task 529).
+    static let tasksOfTheStopPatience: TimeInterval = 60
 
     /// Whether the guard's word and a stop stamped [a] and [b] are one pair,
     /// whichever was stamped first.
@@ -1157,6 +1161,26 @@ final class SessionTracker: @unchecked Sendable {
             entry.session = entry.session.seen()
             entries[key] = entry
             return true
+        }
+    }
+
+    /// When the owner was last at each session whose turn is over, if it was
+    /// over by then, by the row's id (task 530): at its console, not only
+    /// taken to have seen the rest, as every rest a tracker finds at its
+    /// start is.
+    func visitsAtRest() -> [String: Date] {
+        lock.withLock {
+            var visits: [String: Date] = [:]
+            for entry in entries.values {
+                let session = entry.session
+                guard let visit = entry.ownerWasHereAt, entry.pendingWaitingSince == nil,
+                      session.state == .waitingInput || session.state == .idleInferred,
+                      let ended = session.waitingSince ?? session.lastHookEventAt ?? entry.fileWaitSaidAt,
+                      visit >= ended
+                else { continue }
+                visits[session.id] = visit
+            }
+            return visits
         }
     }
 
@@ -2355,6 +2379,12 @@ final class SessionTracker: @unchecked Sendable {
                     }
                 } else if let left, left != said.stateReportedAt {
                     continue
+                } else if let word = said.sessionID.flatMap({ waits[Self.waitKey(.claude, $0)]?.word }),
+                          word.stands, !word.seen {
+                    // The book knows of this rest what a first look cannot:
+                    // the session waits, and the owner has not seen it.
+                    restsNobodySaw.insert(session)
+                    continue
                 }
                 quietRests.updateValue(said.stateReportedAt, forKey: session)
             }
@@ -2870,7 +2900,15 @@ final class SessionTracker: @unchecked Sendable {
             // session; with nothing left it is as if it said no word.
             let ownWait: HeardWait? = readWait.flatMap { heard in
                 guard heard.word.whom == .own else { return nil }
-                let wakes = state != .waitingInput || heard.hasWaker
+                // A `Stop` another hook sends back leaves the session's file
+                // as it was before it: for that while the tasks the `Stop`
+                // named are the word of the work.
+                let namedByTheStop = heard.tasksOut && hookBinding?.reportedState == .waitingInput
+                    && (hookBinding?.saidAt).map { stop in
+                        now < stop.addingTimeInterval(Self.tasksOfTheStopPatience)
+                            && published?.stateReportedAt.map { $0 >= stop } != true
+                    } ?? false
+                let wakes = state != .waitingInput || heard.hasWaker || namedByTheStop
                     || heard.timersOf.map { $0 == HookEvent.Process(process.identity) } ?? false
                 return wakes ? heard : nil
             }
@@ -3131,7 +3169,10 @@ final class SessionTracker: @unchecked Sendable {
                 WaitMark(
                     for: word.whom.rawValue, what: word.what, since: since.date, until: ownWait?.until,
                     overdue: overdue ? true : nil)
-            } else if let word = heardWait?.word, word.carriedAt != nil, let since = word.since {
+            } else if let word = heardWait?.word, word.carriedAt != nil || state == .working, let since = word.since {
+                // At work under a word that stands: a `Stop` the guard may
+                // still send back, or a turn another hook did. The wait may
+                // go on, and the window keeps its banner.
                 WaitMark(for: word.whom.rawValue, since: since.date, carried: true)
             } else {
                 nil

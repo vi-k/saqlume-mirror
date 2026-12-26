@@ -344,6 +344,7 @@ Map<String, Object?> _newDraftJson(TrackerNewDraft draft) => {
       'limit': routine.limit,
       'away': routine.away,
       if (routine.onReturn case final way?) 'on_return': way.wire,
+      'place': ?routine.place.wire,
     },
 };
 
@@ -366,6 +367,7 @@ TrackerNewDraft? _newDraftOf(Map<String, Object?> json) {
       limit: text(settings['limit']),
       away: settings['away'] == true,
       onReturn: AwayReturn.fromWire(settings['on_return']),
+      place: RoutinePlace.fromWire(settings['place']),
     ),
     _ => null,
   };

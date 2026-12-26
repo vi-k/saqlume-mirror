@@ -45,6 +45,7 @@ Future<void> runStopFlow(
     context,
     controller,
     claim: sessionID,
+    of: StopSubject.session,
     row: _sessionRow(controller, sessionID),
     prepare: () => controller.prepareStop(sessionID),
     graceful: (ready, _, _) =>
@@ -69,6 +70,7 @@ Future<bool> runAskedStopFlow(
   context,
   controller,
   claim: sessionID,
+  of: StopSubject.session,
   row: _sessionRow(controller, sessionID),
   prepare: () => controller.prepareStop(sessionID),
   silence: silence,
@@ -94,6 +96,7 @@ Future<void> runProcessStopFlow(
     context,
     controller,
     claim: claim,
+    of: StopSubject.process,
     row: (
       show: () => controller.showStoppedProcess(process),
       forget: () => controller.forgetStoppedProcess(process),
@@ -148,6 +151,7 @@ Future<void> runProcessesStopFlow(
     context,
     controller,
     claim: 'row:$key',
+    of: StopSubject.row,
     row: (
       show: () {
         for (final process in members) {
@@ -216,6 +220,7 @@ Future<bool> _runFlow(
   BuildContext context,
   AppController controller, {
   required String claim,
+  required StopSubject of,
   _StoppedRow? row,
   required Future<StopChallenge?> Function() prepare,
   Future<StopCheck?> Function(String id)? check,
@@ -243,6 +248,7 @@ Future<bool> _runFlow(
     return await _runStopFlow(
       navigator,
       controller,
+      of,
       prepare,
       check,
       grow,
@@ -264,6 +270,7 @@ Future<bool> _runFlow(
 Future<bool> _runStopFlow(
   NavigatorState navigator,
   AppController controller,
+  StopSubject of,
   Future<StopChallenge?> Function() prepare,
   Future<StopCheck?> Function(String id)? check,
   _Growth? grow,
@@ -301,7 +308,7 @@ Future<bool> _runStopFlow(
         // the row grew under it.
         ready = agreed;
       case _Refused(:final rejected):
-        if (navigator.mounted) await _showRefusal(navigator, rejected);
+        if (navigator.mounted) await _showRefusal(navigator, rejected, of);
         return false;
       case null:
         return false;
@@ -310,7 +317,7 @@ Future<bool> _runStopFlow(
     final challenge = await pending;
     if (challenge == null || !navigator.mounted) return false;
     if (challenge case final StopChallengeRejected rejected) {
-      await _showRefusal(navigator, rejected);
+      await _showRefusal(navigator, rejected, of);
       return false;
     }
     ready = challenge as StopChallengeReady;
@@ -330,14 +337,14 @@ Future<bool> _runStopFlow(
   final escalateFrom = await showAppDialog<String>(
     dialog: ActOf.sessionStopped,
     context: navigator.context,
-    builder: (context) => _StopResultDialog(result: result),
+    builder: (context) => _StopResultDialog(result: result, of: of),
   );
   if (escalateFrom == null || !navigator.mounted) return false;
 
   final forceChallenge = await controller.prepareForceStop(escalateFrom);
   if (forceChallenge == null || !navigator.mounted) return false;
   if (forceChallenge case final StopChallengeRejected rejected) {
-    await _showRefusal(navigator, rejected);
+    await _showRefusal(navigator, rejected, of);
     return false;
   }
   final forceReady = forceChallenge as StopChallengeReady;
@@ -356,7 +363,7 @@ Future<bool> _runStopFlow(
   await showAppDialog<String>(
     dialog: ActOf.sessionStopped,
     context: navigator.context,
-    builder: (context) => _StopResultDialog(result: forceResult),
+    builder: (context) => _StopResultDialog(result: forceResult, of: of),
   );
   return false;
 }
@@ -378,13 +385,16 @@ bool _isClean(StopResult result) => switch (result) {
 Future<void> _showRefusal(
   NavigatorState navigator,
   StopChallengeRejected challenge,
+  StopSubject of,
 ) => showAppDialog<void>(
   dialog: ActOf.sessionStopRefused,
   context: navigator.context,
   builder: (context) {
     final words = AppLocalizations.of(context)!;
     return AppDialog(
-      title: words.stopRefusedTitle,
+      title: of == StopSubject.session
+          ? words.stopRefusedTitle
+          : words.stopNotStartedTitle,
       actions: [
         TextButton(
           autofocus: true,
@@ -392,7 +402,7 @@ Future<void> _showRefusal(
           child: Text(words.stopClose),
         ),
       ],
-      children: [Text(stopRefusalLabel(words, challenge.reason))],
+      children: [Text(stopRefusalLabel(words, challenge.reason, of: of))],
     );
   },
 );
@@ -807,22 +817,26 @@ class _GracefulRowStopDialog extends StatelessWidget {
 }
 
 class _StopResultDialog extends StatelessWidget {
-  const _StopResultDialog({required this.result});
+  const _StopResultDialog({required this.result, required this.of});
 
   final StopResult result;
+  final StopSubject of;
 
   @override
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final session = of == StopSubject.session;
     return AppDialog(
       title: switch (result) {
         StopCarriedOut(outcome: StopOutcome.completed) =>
-          words.stopResultCompleted,
-        StopCarriedOut(outcome: StopOutcome.partial) => words.stopResultPartial,
+          session ? words.stopResultCompleted : words.stopProcessCompleted,
+        StopCarriedOut(outcome: StopOutcome.partial) =>
+          session ? words.stopResultPartial : words.stopProcessPartial,
         StopCarriedOut(outcome: StopOutcome.cancelled) =>
           words.stopResultCancelled,
-        StopRefused() => words.stopResultRejected,
+        StopRefused() =>
+          session ? words.stopResultRejected : words.stopNotStartedTitle,
       },
       actions: [
         TextButton(
@@ -844,7 +858,7 @@ class _StopResultDialog extends StatelessWidget {
         // helper refused the request».
         if (result case StopRefused(:final reason)) ...[
           const SizedBox(height: 8),
-          Text(stopResultReasonLabel(words, reason)),
+          Text(stopResultReasonLabel(words, reason, of: of)),
         ],
         if (result.remaining.isNotEmpty) ...[
           const SizedBox(height: 12),

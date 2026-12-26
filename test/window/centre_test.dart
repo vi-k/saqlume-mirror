@@ -57,6 +57,7 @@ import 'package:saqlume/tracker/tracker_row_parts.dart'
     show trackerRoutineColour;
 import 'package:saqlume/tracker/tracker_rows.dart' show TrackerHeldCards;
 import 'package:saqlume/tracker/tracker_task_view.dart' show TrackerTaskView;
+import 'package:saqlume/tracker/tracker_working_view.dart';
 import 'package:saqlume/window/centre.dart';
 import 'package:saqlume/window/file_tabs_bar.dart';
 import 'package:saqlume/window/history_drawer.dart';
@@ -5329,22 +5330,54 @@ void main() {
         expect(todo.shownProject, isNull);
       });
 
-      // Task 269: a project that keeps a tracker shows how its work goes
-      // under its folder, asked of the helper by the project's folder.
-      testWidgets('a project with a tracker shows its analytics', (
-        tester,
-      ) async {
-        final room = Directory.systemTemp.createTempSync('saqlume-analytics');
+      /// A folder that keeps a tracker of [items].
+      String withTracker([List<Map<String, Object?>> items = const []]) {
+        final room = Directory.systemTemp.createTempSync('saqlume-project');
         addTearDown(() => room.deleteSync(recursive: true));
         Directory('${room.path}/.tracker').createSync();
-        helper.reply('tracker_analytics', {
-          'from': '2026-11-12T12:00:00Z',
-          'to': '2026-12-12T12:00:00Z',
-          'step': 'week',
-          'figures': <String, Object?>{},
-          'gates': <Object?>[],
-          'stages': <Object?>[],
-        });
+        helper
+          ..reply('tracker_list', {
+            'project': room.path,
+            'exists': true,
+            'revision': 1,
+            'items': items,
+            'aliases': <String, Object?>{},
+            'notes': null,
+          })
+          ..reply('tracker_analytics', {
+            'from': '2026-11-12T12:00:00Z',
+            'to': '2026-12-12T12:00:00Z',
+            'step': 'week',
+            'figures': <String, Object?>{},
+            'gates': <Object?>[],
+            'stages': <Object?>[],
+          });
+        return room.path;
+      }
+
+      Map<String, Object?> task(int number, {String status = 'working'}) => {
+        'number': number,
+        'folder': '$number-x',
+        'is_epic': false,
+        'title': 'Item $number',
+        'status': status,
+        'session': 'claude a',
+      };
+
+      final working = find.byKey(
+        const ValueKey('file-tab-project-tab:working'),
+      );
+      final analytics = find.byKey(
+        const ValueKey('file-tab-project-tab:analytics'),
+      );
+      final pageTab = find.byKey(const ValueKey('file-tab-page'));
+
+      // Tasks 269 and 532: how the work of a project's tracker goes stands
+      // on a tab of its own, asked of the helper once it is shown.
+      testWidgets('a project with a tracker has a tab of its analytics', (
+        tester,
+      ) async {
+        final room = withTracker();
         final consoles = tabConsoles();
         final controller = await open(
           tester,
@@ -5352,22 +5385,103 @@ void main() {
           window: window,
           tracker: TrackerBook.new,
         );
-
-        controller.showProject(room.path);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('tracker-analytics')), findsOneWidget);
-        final asked = [
+        List<Object?> asked() => [
           for (final request in helper.requests)
             if (request.type == 'tracker_analytics') request.payload,
         ];
-        expect(asked, [
-          {'project': room.path, 'days': 30},
-        ]);
 
-        // A project without one shows its page alone.
+        controller.showProject(room);
+        await tester.pumpAndSettle();
+        expect(find.byKey(ValueKey('project-page:$room')), findsOneWidget);
+        expect(find.byKey(const Key('tracker-analytics')), findsNothing);
+        expect(asked(), isEmpty);
+
+        await tester.tap(analytics);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('tracker-analytics')), findsOneWidget);
+        expect(find.byKey(ValueKey('project-page:$room')), findsNothing);
+        expect(asked(), [
+          {'project': room, 'days': 30},
+        ]);
+        expect(
+          find.byKey(const ValueKey('project-working-view')),
+          findsNothing,
+        );
+
+        // A project without one has its page alone, whatever tab the other
+        // was left on, which is there again with it.
         controller.showProject(folder);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('tracker-analytics')), findsNothing);
+        expect(working, findsNothing);
+        expect(analytics, findsNothing);
+        expect(pageTab, findsOneWidget);
+        controller.showProject(room);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('tracker-analytics')), findsOneWidget);
+      });
+
+      // Task 532.
+      testWidgets('the tab in progress says how much waits, turns the view of '
+          'its tasks, and gives way to a file', (tester) async {
+        final room = withTracker([task(1), task(2, status: 'review')]);
+        final consoles = tabConsoles();
+        late final TrackerBook book;
+        final controller = await open(
+          tester,
+          consoles: consoles,
+          window: window,
+          tracker: (controller) => book = TrackerBook(controller),
+        );
+        controller.showProject(room);
+        await tester.runAsync(() async {
+          await book.watch(room);
+          await pumpEventQueue();
+        });
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: working,
+            matching: find.text(
+              '${words.blockTrackerWorking} ${words.trackerWorkingWaiting(1)}',
+            ),
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(working);
+        await tester.pumpAndSettle();
+        expect(find.byType(TrackerWorkingView), findsOneWidget);
+        expect(find.byType(HeldTaskPlate), findsNWidgets(2));
+        expect(window.layout.projectPageOf(room).tab, ProjectPageTab.working);
+
+        final view = find.byKey(const ValueKey('project-working-view'));
+        await tester.tap(view);
+        await tester.pumpAndSettle();
+        expect(window.layout.projectPageOf(room).view, isNot(HeldView.full));
+        expect(
+          tester
+              .widget<TrackerWorkingView>(find.byType(TrackerWorkingView))
+              .page
+              .view,
+          window.layout.projectPageOf(room).view,
+        );
+
+        // A file over the page: its tab is the one shown, the page's button
+        // is not there; a press on the page's tab comes back to it.
+        window.openFileTab(projectPageKey(room), a);
+        await tester.pumpAndSettle();
+        expect(view, findsNothing);
+        expect(find.byType(TrackerWorkingView).hitTestable(), findsNothing);
+        await tester.tap(working);
+        await tester.pumpAndSettle();
+        expect(window.layout.fileTabs[projectPageKey(room)]?.shown, isNull);
+        expect(view, findsOneWidget);
+
+        await tester.tap(pageTab);
+        await tester.pumpAndSettle();
+        expect(window.layout.projectPageOf(room).tab, ProjectPageTab.project);
+        expect(find.byType(TrackerWorkingView), findsNothing);
       });
 
       testWidgets('a file opened over it goes by the page, and stays with it', (

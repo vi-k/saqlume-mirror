@@ -79,12 +79,12 @@ final class ReviewRunTests: XCTestCase {
     func testOnlyATurnThatSimplyEndedWaitsForTheReview() throws {
         func row(
             _ vendor: AgentVendor = .claude, state: String = "waitingInput", thread: String? = nil,
-            asking: Date? = nil, failure: String? = nil
+            asking: Date? = nil, failure: String? = nil, waits whom: String? = nil
         ) -> AgentSession {
             AgentSession(
                 id: "row", vendor: vendor, state: state, cwdBasename: "app", startedAt: .now,
                 conversationId: vendor == .claude ? "ABC" : nil, pid: 1, askingSince: asking, turnFailure: failure,
-                threadId: thread)
+                threadId: thread, waiting: whom.map { WaitMark(for: $0, what: "Ответ", since: .now) })
         }
         let holders: Set<String> = ["claude abc", "codex t1"]
         XCTAssertEqual(row().marked(reviewing: holders).reviewing, true)
@@ -94,6 +94,9 @@ final class ReviewRunTests: XCTestCase {
         XCTAssertNil(row(state: "waitingPermission").marked(reviewing: holders).reviewing)
         XCTAssertNil(row(asking: .now).marked(reviewing: holders).reviewing)
         XCTAssertNil(row(failure: "rate_limit").marked(reviewing: holders).reviewing)
+        // Its own word that it waits for the owner is above the guess.
+        XCTAssertNil(row(waits: "owner").marked(reviewing: holders).reviewing)
+        XCTAssertEqual(row(waits: "own").marked(reviewing: holders).reviewing, true)
         // The mark goes with the review.
         XCTAssertNil(row().marked(reviewing: holders).marked(reviewing: []).reviewing)
     }

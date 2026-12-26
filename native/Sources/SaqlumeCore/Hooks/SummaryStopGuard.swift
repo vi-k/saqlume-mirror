@@ -88,6 +88,10 @@ struct SummaryStopGuard: Sendable {
     /// (`LiveHelperDaemon.noteNoticeTurn`); any other is the owner's message.
     static let noticeTurnMark = "notice"
 
+    /// The notice the helper leaves for a turn that began after its session,
+    /// which is ending, said it may be ended (`takeBackReadiness`, task 530).
+    static let readyTurnMark = "ready"
+
     /// The fewest letters a turn the owner did not start must say before it
     /// owes suggestions: a line such as «the check is still running» is not
     /// a report.
@@ -127,6 +131,10 @@ struct SummaryStopGuard: Sendable {
             if !answered {
                 // Owed an answer as well: it is the turn's last message.
                 summary = AgentNotices.summaryDueWithAnswer(in: language)
+            } else if mark == Self.readyTurnMark {
+                if !Self.saysNothing(stop.lastAssistantMessage) {
+                    summary = AgentNotices.readyAgain(in: language)
+                }
             } else if mark != Self.noticeTurnMark {
                 summary = AgentNotices.summaryDue(in: language)
             } else if !Self.quiet(stop.lastAssistantMessage) {
@@ -180,6 +188,12 @@ struct SummaryStopGuard: Sendable {
     /// start owes suggestions for ([fewestNoticeTurnLetters]).
     static func quiet(_ message: String?) -> Bool {
         letters(in: message) < fewestNoticeTurnLetters
+    }
+
+    /// Whether [message] has not a letter for the owner: a short one may be
+    /// a question to them.
+    static func saysNothing(_ message: String?) -> Bool {
+        letters(in: message) == 0
     }
 
     /// The letters of [message], code and quotes left out as the writing

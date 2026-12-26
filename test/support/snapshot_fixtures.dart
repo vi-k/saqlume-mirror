@@ -409,6 +409,7 @@ Map<String, Object?> topConsumerJson({
   String? sessionName,
   bool orphaned = false,
   String? buildDaemon,
+  String? stopProtection,
 }) => {
   'program_name': programName,
   'cpu_cores': cpuCores,
@@ -427,6 +428,7 @@ Map<String, Object?> topConsumerJson({
   // Sent only when true, the way the helper sends it.
   if (orphaned) 'orphaned': true,
   'build_daemon': ?buildDaemon,
+  'stop_protection': ?stopProtection,
 };
 
 Map<String, Object?> agentSampleJson({

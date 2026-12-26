@@ -60,8 +60,8 @@ enum SaqlumeTools {
     /// owner reads it in Russian; a session is told to write in the language
     /// the owner writes to it, which is the same thing said for every owner.
     static let summaryInstructions = """
-        Keep the line under your console current with set_summary: call \
-        it on a new task or step; as a turn's last step, \
+        Keep the line under your console current: set_summary on a new \
+        task or step; last in a turn, \
         if the owner has ways to go on, pass them as suggestions.
         """
 
@@ -78,9 +78,10 @@ enum SaqlumeTools {
     /// gate it waits on, to redo it there (a task's or an epic's before the
     /// last stage; `tracker_gate` says so), or to an earlier stage.
     static let trackerInstructions = """
-        Read the tracker with describe_tracker, write with take_task, \
+        Read the tracker by describe_tracker, write by take_task, \
         post_task, set_task, add_task, offer_task and put_file, never through its files. \
         Ask the owner by ask_owner, not post_task. \
+        Write a task as #12, no № or backticks. \
         take_task first, then follow the text it and set_stage return. At a \
         gate in interactive mode (not auto) or on the last stage, set_task review and wait; \
         the last accepted, set_task done, clean up as told. Redo: \
@@ -131,7 +132,8 @@ enum SaqlumeTools {
         whatever a text of a task's close says. Once they \
         accept, post what came of it into \
         the epic's feed and set_task done on the epic: its answer says what to clean up, and then \
-        your work as its lead is over. However the epic closes, its close ends that work.
+        your work as its lead is over. However the epic closes, its close ends that work, and with \
+        no other open work the session: Saqlume tells you so, and what to do.
         """
 
     /// How the lead of a release works: told in the answer to
@@ -204,11 +206,11 @@ enum SaqlumeTools {
     /// a run the owner stopped is its line, not 143: a command killed by TERM
     /// exits with the same code.
     static let loadInstructions = """
-        Heavy runs (full suites, model checks, full builds; not one test or analyzer) queue \
+        Heavy runs (full suites or builds, model checks; not one test or analyzer) queue \
         for \(HostWords.current.thisMachine): "$SAQLUME_RUN_BIN" [--label <what>] -- <command>; unset, \
-        \(HostWords.current.runPath); missing, as usual. Run it as \
+        \(HostWords.current.runPath); missing, as usual. Run as \
         a long command: it may wait minutes. While stderr says saqlume-run: waiting, tell \
-        the owner who is ahead (describe_load). If it says "stopped by the owner", rerun \
+        the owner who is ahead (describe_load). On "stopped by the owner", rerun \
         only on their word.
         """
 
@@ -250,7 +252,7 @@ enum SaqlumeTools {
     /// The owner's tools a session is told of up front; the rest it sees
     /// named and described in the list (task 149: the room for the load rule).
     private static let whatTheToolsDo = """
-        Its tools: capture_screen (the screen), run_in_app (as the window).
+        Tools: capture_screen (the screen), run_in_app (as the window).
         """
 
     /// The Mac's words letter for letter; Linux's say KDE's dialog (task
@@ -755,7 +757,8 @@ enum SaqlumeTools {
                         + "(agent, command or command_then_agent), command, agent, login, model, limit (as "
                         + "90m or 2h), when (away: only while the owner is not at \(HostWords.current.theMachine)) and on_return (what "
                         + "such a run does once the owner is back: go_on, lower, pause or ask; none, as the "
-                        + "owner's settings say); null takes one away. What is not named stays."),
+                        + "owner's settings say), place (of a manual routine of a command: bottom, the "
+                        + "terminal under the conversation, or terminal, one of its own; none, in the background); null takes one away. What is not named stays."),
             ]),
             "script": .object([
                 "type": .string("string"),
@@ -771,7 +774,7 @@ enum SaqlumeTools {
         "set_edit",
         "Accepts or rejects an edit of a routine waiting for the owner, when the owner said so in "
             + "words: quote them in quote, as they wrote them, from the task's feed or your console, said after "
-            + "the edit (tracker_owner_word). An edit of runner, command or the script only the owner's Allow "
+            + "the edit (tracker_owner_word). An edit of runner, command, place or the script only the owner's Allow "
             + "accepts (tracker_routine_edit_needs_press); a rejection on their words goes. An edit of a task "
             + "changed since it was written can only be rejected (tracker_routine_edit_stale).",
         properties: [
@@ -804,7 +807,8 @@ enum SaqlumeTools {
             + "run gets as the task's memory (up to 64 KiB); next, a moment from a minute to 90 days "
             + "on, when the next run is to be instead of the rule's, and next_reason, why. A task whose "
             + "rule runs once (once YYYY-MM-DD HH:MM) closes on nothing and waits for the owner on any "
-            + "other outcome; its next is not taken, only shown to the owner. Failures "
+            + "other outcome, and a manual one stays as it is; the next of either is not taken, only shown "
+            + "to the owner. Failures "
             + "are the helper's to note: there is no failed. Only the session holding the run may end "
             + "it (tracker_routine_not_running). The answer's cut names what was longer than is kept.",
         properties: [
@@ -840,7 +844,8 @@ enum SaqlumeTools {
         "Starts a run of an open routine now, as the owner's Run now does: for a session the "
             + "routine's own text asks to trigger it. A run going on is refused "
             + "(tracker_routine_running); a paused, stopped or closed task too "
-            + "(tracker_routine_not_open).",
+            + "(tracker_routine_not_open); one whose command runs in a terminal while Saqlume's window is "
+            + "closed (tracker_routine_needs_window).",
         properties: ["routine": routineKeyField],
         required: ["routine"]
     )
@@ -877,8 +882,9 @@ enum SaqlumeTools {
     private static let routineRuleForms =
         "every 30m, every 2h, every 1d (at least 5 minutes apart), at 09:00 daily, at 10:00 mon,wed (days "
         + "mon…sun), once a month at 09:00 monthly 15 (one day, 1 to 31; a month without it has its last "
-        + "day instead, so 31 is the last day of every month), or one run at once 2026-12-20 09:00 (a moment "
-        + "after now, routine_rule_past otherwise)"
+        + "day instead, so 31 is the last day of every month), one run at once 2026-12-20 09:00 (a moment "
+        + "after now, routine_rule_past otherwise), or manual (no moment: it runs only when the owner presses "
+        + "Run now, or a session or a script starts it)"
 
     private static let slugField: JSONValue = .object([
         "type": .string("string"),
@@ -896,7 +902,8 @@ enum SaqlumeTools {
             + "of what you did and what comes next, with no commits, hashes, file paths or test "
             + "runs; those belong in a file you put with put_file. Name a task or an epic of this "
             + "project by its number alone, as #12, and one of another project by the project's name and "
-            + "the number, as tez#41, the name again at each number: the window makes them links. "
+            + "the number, as tez#41, the name again at each number, no № or backticks: "
+            + "the window makes them links. "
             + "You may write in another "
             + "session's task or epic too: the session at work on it hears of it, told that the words "
             + "are yours, not the owner's. Give exactly one of task and "
@@ -986,6 +993,7 @@ enum SaqlumeTools {
             + "stage \"#48 accept task\", on an epic's \"#207 accept epic\"): a bare word accepts "
             + "nothing; give it to them word for word "
             + "when you ask them to look. "
+            + "Handing over your last open work it may answer after_close too: do what it says now. "
             + "review on a release at its gate before publishing takes composition, the numbers of "
             + "the tasks you summed up as describe_tracker {release} lists them: a release whose tasks "
             + "are another set now is not handed over (tracker_release_changed, with the tasks that "
@@ -1705,6 +1713,16 @@ enum SaqlumeTools {
                             "away runs it only while the owner is not at \(HostWords.current.theMachine), on the wall and cool: a run "
                                 + "falling due waits, and one going is stopped when the owner comes back."),
                     ]),
+                    "place": .object([
+                        "type": .string("string"),
+                        "enum": .array([.string("bottom"), .string("terminal")]),
+                        "description": .string(
+                            "Where a manual routine's command runs, when the owner is to see it and type to "
+                                + "it, as a server: bottom, the terminal under the conversation of its project "
+                                + "in the window's centre, or terminal, one of its own. Left out, in the "
+                                + "background. Only with rule manual and runner command "
+                                + "(routine_place_needs_manual_command); its runs need the window open."),
+                    ]),
                 ]),
                 "required": .array([.string("rule"), .string("runner")]),
                 "additionalProperties": .bool(false),
@@ -2262,15 +2280,17 @@ enum SaqlumeTools {
         alwaysLoad: true
     )
 
-    /// Loaded with the session, as the summary is: the window names it in
-    /// the words it types into a session the owner ends, and the session
-    /// must not have to look it up first.
+    /// Loaded with the session, as the summary is: the words that tell a
+    /// session it is ending name it (`LiveHelperDaemon.endingText`), and the
+    /// session must not have to look it up first.
     private static let readyTool = tool(
         "ready_to_end",
-        "Tells Saqlume's window that this session has wrapped up and may be ended. Call it only "
-            + "when the window told you the owner is ending this session, once you have cleaned up "
-            + "after yourself as the project's rules say; then end your turn, and the window ends "
-            + "the session. The owner's next message to you takes it back.",
+        "Tells Saqlume that this session has wrapped up and may be ended. Call it only when Saqlume "
+            + "told you this session is ending (your last open work is closed, or the owner ends the "
+            + "session), once you have cleaned up after yourself as the project's rules say and told the "
+            + "owner what came of it, with nothing asked of them; then end your turn. Saqlume removes the "
+            + "session once the owner has read that answer and left it. A turn after it, or the owner's "
+            + "next message, takes it back.",
         properties: [:],
         alwaysLoad: true
     )

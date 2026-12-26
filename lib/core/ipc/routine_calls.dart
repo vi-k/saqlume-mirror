@@ -1,4 +1,5 @@
 import '../model/agent_session.dart';
+import '../model/routine_task.dart';
 
 // What the helper asks the window to do for a periodic task's run (task
 // 84): start its session without a dialog, type into it, and end it. See «Запуск сессией
@@ -143,6 +144,95 @@ final class RoutineSayOrder {
   final ({int pid, int startTime})? process;
 }
 
+/// `app_call routine_terminal`: the command of run [run] goes in a terminal
+/// of the window (task 522). The window types the line of its keeper there;
+/// the helper hears of the start from the keeper.
+final class RoutineTerminalOrder {
+  const RoutineTerminalOrder({
+    required this.project,
+    required this.routine,
+    required this.title,
+    required this.run,
+    required this.place,
+    required this.by,
+    required this.keeper,
+    required this.address,
+  });
+
+  /// The order [arguments] give; a [FormatException] for anything else.
+  factory RoutineTerminalOrder.fromCall(Map<String, Object?> arguments) {
+    final place = RoutinePlace.fromWire(arguments['place']);
+    if (!place.inTerminal) {
+      throw const FormatException('A run in a terminal names no place.');
+    }
+    final keeper = _text(arguments, 'keeper');
+    final address = _text(arguments, 'address');
+    // Both go into a line of the shell, and only the keeper's path is
+    // quoted there.
+    if (!keeper.startsWith('/') ||
+        keeper.contains(_control) ||
+        !_address.hasMatch(address)) {
+      throw const FormatException('A run in a terminal names no keeper.');
+    }
+    return RoutineTerminalOrder(
+      project: _text(arguments, 'project'),
+      routine: _text(arguments, 'routine'),
+      title: _optional(arguments, 'title') ?? '',
+      run: _text(arguments, 'run'),
+      place: place,
+      by: RoutineTrigger.fromWire(arguments['by']),
+      keeper: keeper,
+      address: address,
+    );
+  }
+
+  static final _control = RegExp(r'[\x00-\x1f\x7f]');
+  static final _address = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._/-]*$');
+
+  /// The project's folder, from the root.
+  final String project;
+
+  /// The routine's key.
+  final String routine;
+  final String title;
+
+  /// `<key>-<count>`.
+  final String run;
+
+  /// Where the command is to go: `bottom` or `terminal`.
+  final RoutinePlace place;
+
+  /// Who asked: the terminal is shown for the owner alone.
+  final RoutineTrigger by;
+
+  /// Where the helper's `saqlume-run` is, and what its `--terminal` is
+  /// given.
+  final String keeper;
+  final String address;
+}
+
+/// `app_call routine_terminal_end`: run [run], its command to go in a
+/// terminal, did not begin and will not.
+final class RoutineTerminalEndOrder {
+  const RoutineTerminalEndOrder({
+    required this.project,
+    required this.routine,
+    required this.run,
+  });
+
+  /// The order [arguments] give; a [FormatException] for anything else.
+  factory RoutineTerminalEndOrder.fromCall(Map<String, Object?> arguments) =>
+      RoutineTerminalEndOrder(
+        project: _text(arguments, 'project'),
+        routine: _text(arguments, 'routine'),
+        run: _text(arguments, 'run'),
+      );
+
+  final String project;
+  final String routine;
+  final String run;
+}
+
 /// What answers the helper's calls of a periodic run: the window, while it
 /// is up.
 abstract interface class RoutineCalls {
@@ -158,6 +248,13 @@ abstract interface class RoutineCalls {
   /// did not go: a turn going, the owner asked or their words in the
   /// prompt, no console to type into.
   Future<bool> say(RoutineSayOrder order);
+
+  /// Types the line of [order]'s run into a terminal; null once it is there,
+  /// or the word of why not: `no_folder`.
+  Future<String?> terminal(RoutineTerminalOrder order);
+
+  /// Takes back the line of a run that did not begin.
+  void terminalEnd(RoutineTerminalEndOrder order);
 }
 
 ({int pid, int startTime})? _process(Map<String, Object?> arguments) =>

@@ -24,6 +24,7 @@ import '../core/model/incident.dart';
 import '../core/model/ios_facts.dart';
 import '../core/model/load_desk.dart';
 import '../core/model/own_rules.dart';
+import '../core/model/routine_task.dart' show RoutineKind;
 import '../core/model/settings.dart';
 import '../core/model/snapshot.dart';
 import '../core/native/native_control.dart';
@@ -1163,6 +1164,8 @@ class _CompactPanelState extends State<CompactPanel>
                   )
                 : null,
             link: _sessionLink,
+            finished: facts.finished,
+            here: facts.here,
           );
         },
       );
@@ -1229,9 +1232,17 @@ class _CompactPanelState extends State<CompactPanel>
 
   /// What the card of the session with row [id] says of the controller: the
   /// session as the newest snapshot has it ([_cardSession]), the time of that
-  /// snapshot, the folder all the sessions' folders are in, and whether its
-  /// name can be typed into the terminal it runs in.
-  ({AgentSession? session, DateTime? now, String commonRoot, bool types})
+  /// snapshot, the folder all the sessions' folders are in, whether its name
+  /// can be typed into the terminal it runs in, whether it goes by itself
+  /// ([PanelHost.goesByItself]), and whether the centre shows it.
+  ({
+    AgentSession? session,
+    DateTime? now,
+    String commonRoot,
+    bool types,
+    bool finished,
+    bool here,
+  })
   _sessionCardFacts() {
     final controller = widget.controller;
     final session = _cardSession;
@@ -1246,6 +1257,15 @@ class _CompactPanelState extends State<CompactPanel>
           session != null &&
           (typesInConsole(session, controller.consoleTerminals) ||
               typesInTerminal(session, controller.windowTerminals)),
+      finished: session != null && widget.host.goesByItself(session),
+      here:
+          session != null &&
+          showsInCentre(
+            session,
+            job: controller.centreShows.job,
+            row: controller.centreShows.row,
+            tty: controller.centreShows.tty,
+          ),
     );
   }
 
@@ -1695,17 +1715,21 @@ class _CompactPanelState extends State<CompactPanel>
               // console in the centre, and their blocks leave its name to
               // the console, as the Project's panel beside it did: see
               // [BlockNamesProject].
-              child: BlockNamesProject(
-                names:
-                    widget.tab != PanelTab.source &&
-                    widget.tab != PanelTab.todo &&
-                    widget.tab != PanelTab.explorer,
-                child: Opacity(
-                  opacity: side.stale ? _staleOpacity : 1,
-                  child: switch (widget.carry) {
-                    final carry? => BlockEndDrop(carry: carry, builder: list),
-                    null => list(null),
-                  },
+              child: BlockTab(
+                tab: widget.tab,
+                child: BlockNamesProject(
+                  names:
+                      widget.tab != PanelTab.source &&
+                      widget.tab != PanelTab.todo &&
+                      widget.tab != PanelTab.routines &&
+                      widget.tab != PanelTab.explorer,
+                  child: Opacity(
+                    opacity: side.stale ? _staleOpacity : 1,
+                    child: switch (widget.carry) {
+                      final carry? => BlockEndDrop(carry: carry, builder: list),
+                      null => list(null),
+                    },
+                  ),
                 ),
               ),
             ),
@@ -2259,6 +2283,7 @@ class _CompactPanelState extends State<CompactPanel>
           consoleJob: widget.controller.centreShows.job,
           consoleTty: widget.controller.centreShows.tty,
           consoleRow: widget.controller.centreShows.row,
+          goesByItself: widget.host.goesByItself,
           consoleTerminals: widget.controller.consoleTerminals,
           windowTerminals: widget.controller.windowTerminals,
           // The two things the owner does to a row go to the helper.
@@ -2472,17 +2497,34 @@ class _CompactPanelState extends State<CompactPanel>
         ),
         null => const SizedBox.shrink(),
       },
-      // The periodic tasks of the same project, as the helper's summary
-      // says them (task 84).
+      // The routines of the same project, as the helper's summary says them
+      // (task 84), a block for each kind (task 522).
+      CompactBlockKind.trackerRoutineManual ||
+      CompactBlockKind.trackerRoutineOnce ||
       CompactBlockKind.trackerRoutine => switch (widget.todo) {
         final todo? => TrackerRoutineBlock(
+          kind: switch (kind) {
+            CompactBlockKind.trackerRoutineManual => RoutineKind.manual,
+            CompactBlockKind.trackerRoutineOnce => RoutineKind.once,
+            _ => RoutineKind.periodic,
+          },
           book: todo.book,
           tasks: widget.controller.routineTasks,
           awayHold: widget.controller.snapshot?.presence?.hold,
           links: todo.links,
           tracker: todo.tracker,
           window: todo.window,
+          terminals: todo.routineTerminals,
           onCloseCard: _closeCard,
+        ),
+        null => const SizedBox.shrink(),
+      },
+      // Its closed routines (task 522).
+      CompactBlockKind.trackerRoutineArchive => switch (widget.todo) {
+        final todo? => TrackerRoutineArchiveBlock(
+          book: todo.book,
+          links: todo.links,
+          tracker: todo.tracker,
         ),
         null => const SizedBox.shrink(),
       },
@@ -2676,6 +2718,7 @@ class _CompactPanelState extends State<CompactPanel>
             session.unmeasured,
             // Whether its row has a cell for it at all ([AgentsBlock]).
             session.cpuCores == null,
+            widget.host.goesByItself(session),
           ],
           settings.mutedSessions,
           settings.mutedSince,
@@ -2724,6 +2767,8 @@ class _CompactPanelState extends State<CompactPanel>
         ],
         // The helper's summary, and the sessions that may wait for the
         // owner; a minute moves an overdue mark.
+        CompactBlockKind.trackerRoutineManual ||
+        CompactBlockKind.trackerRoutineOnce ||
         CompactBlockKind.trackerRoutine => [
           controller.routineTasks,
           clock.now().minute,

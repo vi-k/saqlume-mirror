@@ -183,6 +183,8 @@
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: login failed", "feed": "shown"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: turn failed", "feed": "shown"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: bad result", "feed": "shown"},
+  {"note": "run", "on": "periodic", "text": "run 84-3 failed: terminal closed", "feed": "shown"},
+  {"note": "run", "on": "periodic", "text": "run 84-3 failed: terminal not started", "feed": "shown"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: exit 2", "feed": "shown"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: signal 9", "feed": "shown"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: 2 письма (timeout)", "feed": "shown"},

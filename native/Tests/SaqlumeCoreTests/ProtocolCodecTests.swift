@@ -533,6 +533,9 @@ final class ProtocolCodecTests: XCTestCase {
         // One the session let go may be a build daemon, and says which.
         XCTAssertEqual(decodedSnapshot.topConsumers[2].buildDaemon, "gradle")
         XCTAssertNil(decodedSnapshot.topConsumers[1].buildDaemon)
+        // One the helper never stops says why; the rest carry no key.
+        XCTAssertEqual(decodedSnapshot.topConsumers.last?.stopProtection, "service")
+        XCTAssertNil(decodedSnapshot.topConsumers.first?.stopProtection)
         // The model and where the word came from, one of each in the fixture: the
         // owner's session names none and falls to the vendor's setting, and the
         // one a program started named its own on the command line. The program
@@ -575,7 +578,7 @@ final class ProtocolCodecTests: XCTestCase {
         XCTAssertEqual(decodedSnapshot.topConsumers.first?.pinned, true)
         XCTAssertEqual(decodedSnapshot.topConsumers.last?.pinned, false)
         XCTAssertEqual(decodedSnapshot.pinned, PinnedPrograms(notRunning: ["cmux"], hidden: 0))
-        XCTAssertEqual(decodedSnapshot.topConsumers.last?.programPath, "~/development/my/saqlume/.dart_tool/dart")
+        XCTAssertEqual(decodedSnapshot.topConsumers[3].programPath, "~/development/my/saqlume/.dart_tool/dart")
         XCTAssertTrue(decodedSnapshot.systemProcessesVisible)
         XCTAssertEqual(decodedSnapshot.agents.first?.vendor, .codex)
         XCTAssertEqual(decodedSnapshot.agents.first?.state, "working")

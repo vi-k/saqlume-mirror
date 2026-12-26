@@ -19,6 +19,11 @@ enum PanelTab {
   source,
   todo,
 
+  /// The routines of the console's project and those closed, a block for each
+  /// kind: the owner's word of 2026-12-26, «сделай отдельную вкладку для
+  /// сценариев» (task 522).
+  routines,
+
   /// The world's chronicle, while a world exists: a tab of its own kind,
   /// which holds no blocks.
   world,
@@ -45,6 +50,7 @@ enum PanelTab {
           health => '⌃⌘H',
           source => '⌃⌘G',
           todo => '⌃⌘T',
+          routines => '⌃⌘S',
           world => '⌃⌘W',
           // ⌃⌘D is the system's, for a word in the dictionary.
           changes => '⌃⌘C',
@@ -69,9 +75,12 @@ enum PanelTab {
     CompactBlockKind.todo ||
     CompactBlockKind.trackerWorking ||
     CompactBlockKind.trackerReleases ||
-    CompactBlockKind.trackerRoutine ||
     CompactBlockKind.trackerDeferred ||
     CompactBlockKind.trackerArchive => todo,
+    CompactBlockKind.trackerRoutineManual ||
+    CompactBlockKind.trackerRoutineOnce ||
+    CompactBlockKind.trackerRoutine ||
+    CompactBlockKind.trackerRoutineArchive => routines,
     CompactBlockKind.files ||
     CompactBlockKind.openFiles ||
     CompactBlockKind.mainFiles => explorer,
@@ -116,6 +125,7 @@ String tabName(AppLocalizations words, PanelTab tab) => switch (tab) {
   PanelTab.health => words.tabHealth,
   PanelTab.source => words.tabSourceControl,
   PanelTab.todo => words.tabTodo,
+  PanelTab.routines => words.tabRoutines,
   PanelTab.world => words.tabWorld,
   PanelTab.changes => words.tabChanges,
 };

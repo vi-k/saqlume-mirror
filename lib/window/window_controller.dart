@@ -179,11 +179,6 @@ final class WindowController extends ChangeNotifier {
   void setTrackerRoutinePausedShown(String project, bool shown) =>
       _change(_layout.withTrackerRoutinePausedShown(project, shown));
 
-  /// Shows [project]'s closed routines under their row «Closed · N», or
-  /// folds them ([WindowLayout.trackerRoutineClosedShown], task 426).
-  void setTrackerRoutineClosedShown(String project, bool shown) =>
-      _change(_layout.withTrackerRoutineClosedShown(project, shown));
-
   /// Whether [project]'s Releases block shows the closed releases too
   /// ([WindowLayout.trackerAllReleases]).
   void setTrackerAllReleases(String project, bool all) =>
@@ -213,6 +208,15 @@ final class WindowController extends ChangeNotifier {
   /// at the top of its page, turned by its button (task 261).
   void setTrackerEpicView(String project, int epic, HeldView view) =>
       _change(_layout.withTrackerEpicView(project, epic, view));
+
+  /// The page of the project in [folder], absolute, as [change] leaves it:
+  /// its tab, or how its tasks in progress stand (task 532).
+  void changeProjectPage(
+    String folder,
+    ProjectPageLayout Function(ProjectPageLayout page) change,
+  ) => _change(
+    _layout.withProjectPage(folder, change(_layout.projectPageOf(folder))),
+  );
 
   /// The [group] of the epic [epic]'s tasks in the block kept by [block]
   /// ([TrackerShelf.keyOf]) folded under its row or shown

@@ -532,7 +532,10 @@ final class _Inline {
     return [
       for (final run in _runs())
         for (final linked in _bareLinks(run, _inHtml))
-          ..._numberLinks(linked, numbers, _kept),
+          if (_codeNumber(linked) case final whole?)
+            whole
+          else
+            ..._numberLinks(linked, numbers, _kept),
     ];
   }
 
@@ -596,6 +599,34 @@ final class _Inline {
         wraps: run.wraps,
       );
     }
+  }
+
+  /// The link a code span becomes that is a task's number or a routine's
+  /// key whole, alone or with its project's name, as [_numberLinks] reads
+  /// one in prose; null for any other run. Drawn as any other such link,
+  /// not as code: sessions write their numbers in backticks too, «в TT-3342
+  /// номера задач вывелись в Беседу без ссылок» (the owner, 2026-12-26). The
+  /// window's alone: to the helper a number in code names no task.
+  MdRun? _codeNumber(MdRun run) {
+    final numbers = this.numbers;
+    if (numbers == null ||
+        run.ink & (MdInk.link | MdInk.code) != MdInk.code ||
+        !(run.text.contains('#') || run.text.contains('@'))) {
+      return null;
+    }
+    final links = _numberLinks(
+      MdRun(
+        run.text,
+        run.sources,
+        ink: run.ink & ~MdInk.code,
+        wraps: run.wraps,
+      ),
+      numbers,
+      _kept,
+    ).toList();
+    return links.length == 1 && links.single.target != null
+        ? links.single
+        : null;
   }
 
   /// Whether the unit of the text at [source] stays as written, a task's

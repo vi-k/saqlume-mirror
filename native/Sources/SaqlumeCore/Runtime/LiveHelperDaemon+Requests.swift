@@ -225,7 +225,11 @@ extension LiveHelperDaemon {
                 forgetTurnAnswer(vendor: event.vendor, sessionID: event.sessionID)
                 if event.event == "UserPromptSubmit" {
                     noteTurnStart(at: event.timestamp, vendor: event.vendor, sessionID: event.sessionID)
+                    await takeBackReadiness(vendor: event.vendor, sessionID: event.sessionID)
                 }
+            }
+            if event.subagentID == nil, ["Stop", "Interrupt", "StopFailure"].contains(event.event) {
+                await settleReadiness(after: event)
             }
             if let answer = event.answer {
                 // The text right before the turn's last, read just now, is
@@ -666,6 +670,8 @@ extension LiveHelperDaemon {
             return try await trackerEventsMissed(project: project, ids: ids, context: context)
         case let .trackerEventsWait(project, ids):
             return try await trackerEventsWait(project: project, ids: ids, context: context)
+        case let .trackerEndSession(project, number, action):
+            return try await trackerEndSession(project: project, number: number, action: action, context: context)
         case let .routineRun(project, routine):
             return try await routineRun(project: project, routine: routine, context: context)
         case let .reviewStop(project, number):
@@ -811,6 +817,7 @@ extension LiveHelperDaemon {
             let changed = sessions?.acknowledgeSession(id: sessionID, since: since) ?? false
             if changed {
                 keepSeenWaits()
+                await noteSeenByPress(sessionID)
                 // Republished now rather than on the next tick: he clicked, and the
                 // row should step down while his hand is still on the mouse.
                 await republishAgents { $0.id == sessionID ? $0.marked(attention: .seen) : $0 }
@@ -838,6 +845,7 @@ extension LiveHelperDaemon {
             } else if moved {
                 await republishAgents { $0 }
             }
+            await noteOwnersVisit()
             return HelperRouteResponse(
                 type: "owner_terminal_set",
                 payload: ["changed": .bool(changed)]

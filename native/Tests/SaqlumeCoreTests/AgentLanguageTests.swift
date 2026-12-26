@@ -138,6 +138,23 @@ final class AgentLanguageTests: XCTestCase {
         XCTAssertTrue(reason.hasPrefix("Saqlume: you have not passed suggestions"), reason)
     }
 
+    /// A turn after an ending session said it may be ended asks for the word
+    /// again when it told the owner anything, a short question too, and not
+    /// for one that said nothing (task 530).
+    func testATurnAfterReadyToEndAsksForTheWordAgain() throws {
+        let run = scratch()
+        for vendor in [AgentVendor.claude, .codex] {
+            try run.due.put(SummaryStopGuard.readyTurnMark, vendor: vendor, sessionID: "session-1")
+            let reason = try XCTUnwrap(try run.stop("Какой взять?", vendor: vendor), "\(vendor)")
+            XCTAssertTrue(reason.hasPrefix("Saqlume: you said this session may be ended"), reason)
+            XCTAssertNil(try run.stop("Какой взять?", vendor: vendor), "once, \(vendor)")
+            for quiet in [nil, "", "…"] {
+                try run.due.put(SummaryStopGuard.readyTurnMark, vendor: vendor, sessionID: "session-1")
+                XCTAssertNil(try run.stop(quiet, vendor: vendor), "\(String(describing: quiet)), \(vendor)")
+            }
+        }
+    }
+
     /// Quotes are someone else's words: a Russian answer that quotes a rule
     /// in English at length is still in Russian (task 57).
     func testQuotesDoNotSayTheAnswersWritingSystem() throws {

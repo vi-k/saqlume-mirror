@@ -13,9 +13,14 @@ typedef SessionSection = ({SectionPaint paint, int depth});
 
 /// What a session's card needs from the Agents block when it opens outside
 /// it: the buttons the session's row hands its card, none where the row has
-/// none, and the folder every session on screen works under, which the card
-/// writes quieter. See [SessionCardsOf].
-typedef SessionCardParts = ({RowCardActions? actions, String commonRoot});
+/// none, the folder every session on screen works under, which the card
+/// writes quieter, and whether the session goes by itself
+/// (`PanelHost.goesByItself`). See [SessionCardsOf].
+typedef SessionCardParts = ({
+  RowCardActions? actions,
+  String commonRoot,
+  bool finished,
+});
 
 /// The section every session stands in, by the session's id, as the Agents
 /// block last laid them out. The block works the sections and their colours

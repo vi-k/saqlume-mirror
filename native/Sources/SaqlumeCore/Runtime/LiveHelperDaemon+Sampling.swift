@@ -1,3 +1,10 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
 import Foundation
 
 // The sampling path: take one look at the machine, turn it into a rule input, and
@@ -314,19 +321,24 @@ extension LiveHelperDaemon {
         membership: inout DescendantMembership,
         processorCount: Int,
         observedAt: Date,
-        adopters: ProcessAdopters? = nil
+        adopters: ProcessAdopters? = nil,
+        sharedServers: Set<ProcessIdentity> = []
     ) -> [DescendantRuleInput] {
         for session in sessions {
             guard let aggregate = aggregatesBySession[session.id] else { continue }
             membership.remember(
                 sessionID: session.id,
                 label: session.rowName,
-                descendants: aggregate.identities.filter { $0 != session.rootIdentity }
+                descendants: aggregate.identities.filter {
+                    $0 != session.rootIdentity && !sharedServers.contains($0)
+                }
             )
         }
+        membership.release(sharedServers)
         let roots = Set(sessions.map(\.rootIdentity))
         membership.claimStrays(
-            among: processes, roots: roots, adopters: adopters ?? ProcessAdopters(processes: processes)
+            among: processes, roots: roots, adopters: adopters ?? ProcessAdopters(processes: processes),
+            servers: sharedServers
         )
         membership.forgetProcessesThatAreGone(alive: Set(processes.map(\.identity)))
 
@@ -659,7 +671,9 @@ extension LiveHelperDaemon {
         membership: DescendantMembership = DescendantMembership(),
         sessionRoots: [ProcessIdentity: (id: String, name: String)] = [:],
         adopters: ProcessAdopters? = nil,
-        buildDaemons: [ProcessIdentity: BuildDaemonKind] = [:]
+        buildDaemons: [ProcessIdentity: BuildDaemonKind] = [:],
+        sharedServers: Set<ProcessIdentity> = [],
+        helperPID: Int32 = getpid()
     ) -> ConsumerComposition {
         // Our own processes are measured as a share of the machine and the
         // machine's own in cores; the list speaks cores, so the conversion happens
@@ -753,6 +767,15 @@ extension LiveHelperDaemon {
         func buildDaemon(_ candidate: ConsumerCandidate) -> BuildDaemonKind? {
             candidate.process.flatMap { buildDaemons[$0.identity] }
         }
+        // The judge the stop itself goes by, so that the window offers no stop
+        // it would be refused (task 535). Another user's process has no stop to
+        // refuse: the helper cannot signal it.
+        let stopRoles = StopRoles(
+            helperPID: helperPID,
+            sessionRoots: Set(sessionRoots.keys),
+            sharedServers: sharedServers,
+            adopters: adopters
+        )
         func row(_ candidate: ConsumerCandidate, named name: String, pinned: Bool) -> TopConsumer {
             // Only our own processes can have been claimed: another user's tree is
             // not ours to walk, and nothing in it descends from an agent of ours.
@@ -780,7 +803,8 @@ extension LiveHelperDaemon {
                 sessionID: session?.id,
                 sessionName: session?.name,
                 orphaned: isOrphan(candidate),
-                buildDaemon: buildDaemon(candidate)
+                buildDaemon: buildDaemon(candidate),
+                stopProtection: candidate.process.flatMap { stopRoles.role(of: $0).protection }
             )
         }
         let byLoad: (ConsumerCandidate, ConsumerCandidate) -> Bool = {
@@ -1250,7 +1274,8 @@ extension LiveHelperDaemon {
             aggregatesBySession: aggregatesBySession,
             membership: &descendantMembership,
             processorCount: processProvider.processorCount,
-            observedAt: host.capturedAt
+            observedAt: host.capturedAt,
+            sharedServers: delta.treeShape.detached
         )
         let agentRuleInputs = delta.sessions.compactMap { session -> AgentRuleInput? in
             guard let aggregate = aggregatesBySession[session.id] else { return nil }
@@ -1391,6 +1416,7 @@ extension LiveHelperDaemon {
                 descendantMembership,
                 sessionRoots,
                 buildDaemons,
+                sharedServers = delta.treeShape.detached,
                 processorCount = processProvider.processorCount,
                 invocations = dependencies.processInvocations
             ] (settings: Settings) in
@@ -1405,7 +1431,8 @@ extension LiveHelperDaemon {
                 invocations: invocations,
                 membership: descendantMembership,
                 sessionRoots: sessionRoots,
-                buildDaemons: buildDaemons
+                buildDaemons: buildDaemons,
+                sharedServers: sharedServers
             )
         }
         let composition = composeConsumers(shared.settings())
@@ -1509,6 +1536,9 @@ extension LiveHelperDaemon {
         let consoleQuestions = readConsoleQuestions(
             of: delta.sessions.prefix(256), jobs: delta.jobs, at: measured.capturedAt
         )
+        // The owner at the console of a session that is ending, before its row
+        // takes its summary (task 530).
+        noteSeenEndings(delta.sessions.prefix(256).map { ($0.id, $0.vendor, spokenIDs(of: $0)) })
         let agentRows = ownershipMarked(delta.sessions.prefix(256).map {
                 AgentSession(
                     id: $0.id,
@@ -1635,7 +1665,7 @@ extension LiveHelperDaemon {
                 // The conversation the job goes on with, as its row
                 // will carry it once a process wakes it.
                 conversation: sessionConversations.mark(vendor: .claude, ids: [$0.job.sessionID])
-            )
+            ).with(endingOf: sessionSummaries.summary(vendor: .claude, ids: [$0.job.sessionID]))
         } + unloadedThreads.map {
             let facts = $0.thread.facts
             return UnloadedSession(
@@ -1651,7 +1681,7 @@ extension LiveHelperDaemon {
                 unloadedAt: facts.updatedAt,
                 own: ownSessionKeys().contains(.thread($0.thread.id)),
                 conversation: sessionConversations.mark(vendor: .codex, ids: [$0.thread.id])
-            )
+            ).with(endingOf: sessionSummaries.summary(vendor: .codex, ids: [$0.thread.id]))
         }
         let snapshot = Snapshot(
             capturedAt: measured.capturedAt,

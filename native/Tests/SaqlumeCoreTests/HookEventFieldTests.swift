@@ -58,12 +58,14 @@ final class HookEventFieldTests: XCTestCase {
         payload["out_tasks"] = .array([.string("b1a2"), .string("c3")])
         payload["timers"] = .number(2)
         payload["silent"] = .bool(true)
+        payload["resumed"] = .bool(true)
         let event = try decoded(payload)
         XCTAssertEqual(event.outTasks, ["b1a2", "c3"])
         XCTAssertEqual(event.timers, 2)
         XCTAssertEqual(event.silent, true)
+        XCTAssertEqual(event.resumed, true)
         XCTAssertEqual(
-            HookEvent.ignorable(in: payload.keys.sorted()), ["out_tasks", "silent", "timers"])
+            HookEvent.ignorable(in: payload.keys.sorted()), ["out_tasks", "resumed", "silent", "timers"])
         let refused: [[String: JSONValue]] = [
             ["out_tasks": .array([.string("a b")])],
             ["out_tasks": .array([.string("a"), .string("a")])],
@@ -79,6 +81,10 @@ final class HookEventFieldTests: XCTestCase {
         codex["vendor"] = .string("codex")
         codex["silent"] = .bool(true)
         XCTAssertEqual(try decoded(codex).silent, true)
+        var prompt = base
+        prompt["event"] = .string("UserPromptSubmit")
+        prompt["resumed"] = .bool(true)
+        XCTAssertThrowsError(try decoded(prompt))
     }
 
     /// The folder of the session is taken as the bridge sends it: whole, of
@@ -175,7 +181,7 @@ final class HookEventFieldTests: XCTestCase {
             HookEvent(
                 vendor: .claude, event: "Stop", sessionID: "session-1", cwdBasename: "saqlume",
                 timestamp: moment, stopReason: "end_turn", answer: "Done", model: "claude-haiku-5-5",
-                outTasks: ["b1a2"], timers: 1, silent: true
+                outTasks: ["b1a2"], timers: 1, silent: true, resumed: true
             ),
             {
                 var event = HookEvent(
@@ -238,7 +244,8 @@ final class HookEventFieldTests: XCTestCase {
             .array([
                 .string("asked_tool"), .string("asked_what"), .string("compaction"), .string("cwd"), .string("failure"),
                 .string("failure_text"), .string("interrupt_source"), .string("model"), .string("out_tasks"),
-                .string("pictures"), .string("process"), .string("run"), .string("silent"), .string("timers"),
+                .string("pictures"), .string("process"), .string("resumed"), .string("run"), .string("silent"),
+                .string("timers"),
             ])
         )
         XCTAssertEqual(Set(payload.keys), HookEvent.wireFields.union([HookEvent.ignorableKey]))
@@ -297,7 +304,8 @@ extension HookEvent {
         run: HeavyRunCall(nil),
         outTasks: ["b1a2"],
         timers: 1,
-        silent: true
+        silent: true,
+        resumed: true
         )
         event.process = HookEvent.Process(ProcessIdentity(pid: 4242, startTime: 7, uid: getuid()))
         return event

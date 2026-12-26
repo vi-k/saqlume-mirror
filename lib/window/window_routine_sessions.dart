@@ -8,6 +8,7 @@ import '../launch/new_session_rules.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart';
 import 'run_session_teller.dart';
+import 'window_routine_terminals.dart';
 
 /// The window's answers to the helper's calls of a periodic run (task 84):
 /// its session started as ▶ starts one, past the dialog and out of sight
@@ -22,6 +23,7 @@ final class WindowRoutineSessions implements RoutineCalls {
     required this._rows,
     required this._launch,
     required this._teller,
+    required this._terminals,
   });
 
   final LaunchController _launches;
@@ -33,6 +35,9 @@ final class WindowRoutineSessions implements RoutineCalls {
   final void Function(NewSessionLaunch launch) _launch;
 
   final RunSessionTeller _teller;
+
+  /// Where the runs of commands go that the owner wants in a terminal.
+  final WindowRoutineTerminals _terminals;
 
   @override
   Future<String?> launch(RoutineLaunchOrder order) async {
@@ -84,6 +89,13 @@ final class WindowRoutineSessions implements RoutineCalls {
 
   @override
   Future<bool> say(RoutineSayOrder order) => _teller.say(order);
+
+  @override
+  Future<String?> terminal(RoutineTerminalOrder order) =>
+      _terminals.start(order);
+
+  @override
+  void terminalEnd(RoutineTerminalEndOrder order) => _terminals.end(order);
 }
 
 /// The login a periodic run's Claude Code session in [folder] starts

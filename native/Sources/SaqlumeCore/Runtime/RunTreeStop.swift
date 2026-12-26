@@ -114,6 +114,16 @@ struct RunTreeStop: Sendable {
         return Set(tree)
     }
 
+    /// The same to the command of a routine in the owner's terminal, whose
+    /// root is its [keeper] (task 522): the keeper has the end to write yet.
+    /// Stopped by Ctrl+Z with its command, it goes on after it.
+    @discardableResult
+    func stopInTerminal(_ keeper: ProcessIdentity, grace: TimeInterval = Self.grace) -> Set<ProcessIdentity> {
+        let told = stop(keeper, grace: grace, sparing: [keeper])
+        if named(keeper) { signal(keeper, SIGCONT) }
+        return told
+    }
+
     /// KILL to [root]'s tree but [sparing], now: the second press.
     func kill(_ root: ProcessIdentity, sparing: Set<ProcessIdentity> = []) {
         guard let processes = Self.read(table) else { return }

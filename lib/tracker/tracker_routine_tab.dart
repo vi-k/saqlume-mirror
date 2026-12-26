@@ -20,6 +20,7 @@ import 'tracker_edits.dart' show trackerLineDiff;
 import 'tracker_model.dart' show RoutineFormText, RoutineSettingsDraft;
 import 'tracker_page.dart' show TrackerRequestLine, TrackerRequestLineFate;
 import 'tracker_routine_words.dart';
+import 'tracker_row_parts.dart' show trackerRoutineSign;
 
 // A periodic task's tab (task 84): the bar of its plate — its rule, who
 // runs it, its limit and next time, the owner's buttons — the runs over
@@ -123,7 +124,9 @@ class TrackerRoutineBar extends StatelessWidget {
     );
 
     final ruleWords = routineRuleWords(words, p.rule);
-    final ruleSaid = words.trackerRoutineBarRule(p.rule ?? ruleWords);
+    final ruleSaid = words.trackerRoutineBarRule(
+      p.kind == RoutineKind.manual ? ruleWords : p.rule ?? ruleWords,
+    );
     final zone = p.zone;
     final timed = (p.rule ?? '').trim();
     final ruleTip =
@@ -153,10 +156,7 @@ class TrackerRoutineBar extends StatelessWidget {
         onTap: onSettings,
         // The rule's own kind (task 393): a sign saying otherwise than the
         // words beside it would mislead.
-        children: [
-          sign(p.once ? AgentSign.alarm : AgentSign.repeat),
-          value(ruleWords),
-        ],
+        children: [sign(trackerRoutineSign(p.kind)), value(ruleWords)],
       ),
       trackerBarSeparator(look.quiet),
       TrackerBarButton(
@@ -170,13 +170,24 @@ class TrackerRoutineBar extends StatelessWidget {
         ],
       ),
       trackerBarSeparator(look.quiet),
-      TrackerBarButton(
-        key: const ValueKey('tracker-periodic-limit'),
-        tip: tip(words.trackerRoutineBarLimit(limit)),
-        quiet: look.quiet,
-        onTap: onSettings,
-        children: [sign(AgentSign.stop), value(limit)],
-      ),
+      // A run in a terminal has no limit: where it goes stands in its place
+      // (task 522).
+      if (p.inTerminal)
+        TrackerBarButton(
+          key: const ValueKey('tracker-periodic-place'),
+          tip: tip(words.trackerRoutinePlace(p.place.name)),
+          quiet: look.quiet,
+          onTap: onSettings,
+          children: [value(words.trackerRoutineInTerminal)],
+        )
+      else
+        TrackerBarButton(
+          key: const ValueKey('tracker-periodic-limit'),
+          tip: tip(words.trackerRoutineBarLimit(limit)),
+          quiet: look.quiet,
+          onTap: onSettings,
+          children: [sign(AgentSign.stop), value(limit)],
+        ),
       // The condition over the rule (task 152).
       if (p.whenAway) ...[
         trackerBarSeparator(look.quiet),
@@ -341,7 +352,7 @@ class TrackerRoutineRuns extends StatelessWidget {
     required this.quiet,
     this.going = false,
     this.stands = false,
-    this.once = false,
+    this.kind = RoutineKind.periodic,
     this.onOpenLog,
     this.consoleOf,
   });
@@ -355,8 +366,9 @@ class TrackerRoutineRuns extends StatelessWidget {
   /// Whether that run stands (task 152).
   final bool stands;
 
-  /// A routine of one run: its one run, not a first of many (task 393).
-  final bool once;
+  /// What starts it: one of one run has its one run, not a first of many
+  /// (task 393), and a quiet end of one run by hand is `done` (task 522).
+  final RoutineKind kind;
 
   /// How many runs it has had, all told.
   final int count;
@@ -375,6 +387,7 @@ class TrackerRoutineRuns extends StatelessWidget {
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
     final now = clock.now();
+    final once = kind == RoutineKind.once;
     final lineHeight = (style.fontSize ?? 12) * (style.height ?? 1.4) + 4;
     final quietStyle = style.copyWith(color: quiet);
     final link = style.copyWith(
@@ -392,10 +405,10 @@ class TrackerRoutineRuns extends StatelessWidget {
         formatTimeNear(words, run.ended, now: now),
         ?took,
         if (by.isNotEmpty) by,
-        routineRunOutcomeWords(words, run),
+        routineRunOutcomeWords(words, run, manual: kind == RoutineKind.manual),
         // A routine of one run takes no next its run asks for: said as an
         // ask, with no reason too (the review of task 393).
-        if (once && next != null)
+        if (kind != RoutineKind.periodic && next != null)
           reason == null
               ? words.trackerRoutineRunAsked(
                   formatTimeNear(words, next, now: now),
@@ -440,6 +453,13 @@ class TrackerRoutineRuns extends StatelessWidget {
                   words.trackerRoutineRunLog,
                   key: ValueKey('tracker-periodic-run-log-${run.id}'),
                   style: link,
+                ),
+              ] else if (run.inTerminal) ...[
+                const SizedBox(width: 8),
+                Text(
+                  words.trackerRoutineInTerminal,
+                  key: ValueKey('tracker-periodic-run-terminal-${run.id}'),
+                  style: quietStyle,
                 ),
               ] else if (run.log != null) ...[
                 const SizedBox(width: 8),
@@ -502,12 +522,17 @@ class TrackerRoutineRuns extends StatelessWidget {
 /// its agent with its login and model, its limit, each chosen rather than
 /// typed where it can be.
 final class RoutineSettingsForm extends ChangeNotifier {
-  RoutineSettingsForm({TrackerRoutine? from})
+  RoutineSettingsForm({TrackerRoutine? from, this.made})
     : runner = from?.runner ?? RoutineRunner.command,
       agent = from?.agent ?? 'claude',
       zone = from?.zone,
       rule = TextEditingController(
-        text: from?.rule ?? RoutineRuleChoice.onceAfter(clock.now()).rule,
+        text:
+            from?.rule ??
+            switch (made) {
+              final made? => _freshRule(made),
+              null => RoutineRuleChoice.fresh.rule,
+            },
       ),
       command = TextEditingController(text: from?.command ?? ''),
       login = from?.login,
@@ -515,33 +540,88 @@ final class RoutineSettingsForm extends ChangeNotifier {
       limit = from == null || from.limit <= 0 ? null : from.limit ~/ 60,
       away = from?.whenAway ?? false,
       onReturn = from?.onReturn,
+      place = from != null && from.inTerminal
+          ? from.place
+          : RoutinePlace.background,
       _hadAway = from?.whenAway ?? false,
       _hadReturn = from?.onReturn,
       _hadRule = from?.rule {
     _choice = RoutineRuleChoice.parse(rule.text);
     _count.text = '${_choice?.count ?? 30}';
-    if (from == null) _freshOnce = rule.text;
   }
 
-  /// The fields as a new periodic task's draft keeps them.
-  RoutineSettingsForm.ofText(RoutineFormText text)
+  /// The fields as a new routine's draft keeps them; a rule of another kind
+  /// than its block's, kept by a build whose form chose any, starts anew.
+  RoutineSettingsForm.ofText(RoutineFormText text, {this.made})
     : runner = text.runner,
       agent = text.agent,
       zone = null,
-      rule = TextEditingController(text: text.rule),
+      rule = TextEditingController(
+        text: made == null || RoutineKind.of(text.rule) == made
+            ? text.rule
+            : _freshRule(made),
+      ),
       command = TextEditingController(text: text.command),
       login = text.login.trim().isEmpty ? null : text.login.trim(),
       model = TextEditingController(text: text.model),
       limit = int.tryParse(text.limit.trim()),
       away = text.away,
       onReturn = text.onReturn,
+      place = text.place,
       _hadRule = null {
     _choice = RoutineRuleChoice.parse(rule.text);
     _count.text = '${_choice?.count ?? 30}';
   }
 
+  static String _freshRule(RoutineKind made) => switch (made) {
+    RoutineKind.manual => routineManualRule,
+    RoutineKind.once => RoutineRuleChoice.onceAfter(clock.now()).rule,
+    RoutineKind.periodic => RoutineRuleChoice.fresh.rule,
+  };
+
+  /// What starts a new routine, by the block it is made in: its form offers
+  /// the rules of that alone (task 522). None for one already made, whose
+  /// rule may become any.
+  final RoutineKind? made;
+
+  /// The kinds of rule the form offers.
+  List<RoutineRuleKind> get kinds => [
+    for (final kind in RoutineRuleKind.values)
+      if (made == null || kind.starts == made) kind,
+  ];
+
+  /// What starts the routine as chosen: its sign.
+  RoutineKind get kind => RoutineKind.of(rule.text);
+
   RoutineRunner runner;
   String agent;
+
+  /// Where its command goes (task 522), asked while [asksPlace].
+  RoutinePlace place;
+
+  /// A terminal was chosen, and then a rule or a runner that has none: the
+  /// form says the command goes in the background again.
+  bool get placeLost => _placeLost;
+  bool _placeLost = false;
+
+  /// Whether the place is asked: of a command run by hand.
+  bool get asksPlace =>
+      _choice?.kind == RoutineRuleKind.manual &&
+      runner == RoutineRunner.command;
+
+  void setPlace(RoutinePlace value) {
+    place = value;
+    notifyListeners();
+  }
+
+  void _settlePlace() {
+    if (asksPlace) {
+      _placeLost = false;
+    } else if (place.inTerminal) {
+      place = RoutinePlace.background;
+      _placeLost = true;
+    }
+  }
 
   /// The fields as chosen, for a new periodic task's draft.
   RoutineFormText get text => (
@@ -554,6 +634,7 @@ final class RoutineSettingsForm extends ChangeNotifier {
     limit: limit == null ? '' : '$limit',
     away: away,
     onReturn: onReturn,
+    place: place,
   );
 
   /// Told when a choice or a field changes.
@@ -600,7 +681,10 @@ final class RoutineSettingsForm extends ChangeNotifier {
 
   /// Whether the way of a return is asked: for a command that runs while
   /// the owner is away; a session's run goes on whatever it says.
-  bool get asksReturn => away && runner.hasCommand;
+  bool get asksReturn => asksAway && away && runner.hasCommand;
+
+  /// Whether the condition is asked: one run by hand waits for no absence.
+  bool get asksAway => _choice?.kind != RoutineRuleKind.manual;
 
   void setAway(bool value) {
     away = value;
@@ -612,11 +696,6 @@ final class RoutineSettingsForm extends ChangeNotifier {
   RoutineRuleChoice? get choice => _choice;
   RoutineRuleChoice? _choice;
 
-  /// A new routine's rule of one run as the form chose it itself; another
-  /// kind chosen over it untouched starts from its own ground, 09:00 or
-  /// every 30 minutes, not from the hour the form happened to pick.
-  String? _freshOnce;
-
   /// The interval's count as typed.
   TextEditingController get count => _count;
   final _count = TextEditingController();
@@ -624,6 +703,7 @@ final class RoutineSettingsForm extends ChangeNotifier {
   void setChoice(RoutineRuleChoice value) {
     _choice = value;
     rule.text = value.rule;
+    _settlePlace();
     notifyListeners();
   }
 
@@ -642,6 +722,7 @@ final class RoutineSettingsForm extends ChangeNotifier {
 
   void setRunner(RoutineRunner value) {
     runner = value;
+    _settlePlace();
     notifyListeners();
   }
 
@@ -689,8 +770,6 @@ final class RoutineSettingsForm extends ChangeNotifier {
   void chooseKind(RoutineRuleKind kind) => changeChoice((now) {
     final chosen = kind == RoutineRuleKind.once && now.kind != kind
         ? RoutineRuleChoice.onceAfter(clock.now(), from: now)
-        : kind != RoutineRuleKind.once && now.rule == _freshOnce
-        ? RoutineRuleChoice.fresh.copyWith(kind: kind)
         : now.copyWith(kind: kind);
     return kind == RoutineRuleKind.at &&
             now.kind != kind &&
@@ -727,8 +806,10 @@ final class RoutineSettingsForm extends ChangeNotifier {
       login: runner.hasAgent && agent == 'claude' ? login : null,
       model: runner.hasAgent ? text(model) : null,
       limit: limit == null ? null : limit! * 60,
-      away: away ? true : (_hadAway ? false : null),
+      // The helper takes both off a rule by hand.
+      away: !asksAway ? null : (away ? true : (_hadAway ? false : null)),
       onReturn: asksReturn && onReturn != _hadReturn ? (way: onReturn) : null,
+      place: asksPlace ? place : null,
     );
   }
 
@@ -894,29 +975,33 @@ class RoutineSettingsFields extends StatelessWidget {
                 : null,
           ),
         );
+        final kinds = form.kinds;
         final rule = <Widget>[
-          heading(words.trackerRoutineWhenLabel),
+          // A new routine run by hand has no «When» (task 522).
+          if (form.made != RoutineKind.manual)
+            heading(words.trackerRoutineWhenLabel),
           // Chips, each as wide as its words, going onto a second line in a
           // narrow form: five kinds as equal segments broke their words there
           // (the owner at the trial of task 393: «не вмещается»).
-          Wrap(
-            key: const ValueKey('periodic-settings-rule-kind'),
-            spacing: 6,
-            runSpacing: 4,
-            children: [
-              for (final kind in RoutineRuleKind.values)
-                ChoiceChip(
-                  label: Text(
-                    words.trackerRoutineRuleKind(kind.name),
-                    key: ValueKey('periodic-settings-rule-${kind.name}'),
-                    softWrap: false,
+          if (kinds.length > 1)
+            Wrap(
+              key: const ValueKey('periodic-settings-rule-kind'),
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final kind in kinds)
+                  ChoiceChip(
+                    label: Text(
+                      words.trackerRoutineRuleKind(kind.name),
+                      key: ValueKey('periodic-settings-rule-${kind.name}'),
+                      softWrap: false,
+                    ),
+                    selected: choice?.kind == kind,
+                    showCheckmark: false,
+                    onSelected: enabled ? (_) => form.chooseKind(kind) : null,
                   ),
-                  selected: choice?.kind == kind,
-                  showCheckmark: false,
-                  onSelected: enabled ? (_) => form.chooseKind(kind) : null,
-                ),
-            ],
-          ),
+              ],
+            ),
           if (choice == null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -964,7 +1049,7 @@ class RoutineSettingsFields extends StatelessWidget {
                 ],
               ),
             )
-          else ...[
+          else if (choice.kind != RoutineRuleKind.manual) ...[
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Row(
@@ -1048,19 +1133,22 @@ class RoutineSettingsFields extends StatelessWidget {
               ),
           ],
           // The condition over the rule (task 152), under «When».
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Row(
-              children: [
-                Checkbox(
-                  key: const ValueKey('periodic-settings-away'),
-                  value: form.away,
-                  onChanged: enabled ? (on) => form.setAway(on ?? false) : null,
-                ),
-                Flexible(child: Text(routineOnlyAwayWords(words))),
-              ],
+          if (form.asksAway)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                children: [
+                  Checkbox(
+                    key: const ValueKey('periodic-settings-away'),
+                    value: form.away,
+                    onChanged: enabled
+                        ? (on) => form.setAway(on ?? false)
+                        : null,
+                  ),
+                  Flexible(child: Text(routineOnlyAwayWords(words))),
+                ],
+              ),
             ),
-          ),
           if (form.asksReturn)
             Padding(
               padding: const EdgeInsets.only(top: 2, left: 8),
@@ -1152,7 +1240,11 @@ class RoutineSettingsFields extends StatelessWidget {
                         enabled: enabled,
                         decoration: InputDecoration(
                           labelText: words.trackerRoutineCommandLabel,
-                          helperText: words.trackerRoutineCommandHint,
+                          // One with a choice of place says there what
+                          // each gives it.
+                          helperText: form.asksPlace
+                              ? null
+                              : words.trackerRoutineCommandHint,
                           helperMaxLines: 3,
                         ),
                       ),
@@ -1177,6 +1269,43 @@ class RoutineSettingsFields extends StatelessWidget {
                       ),
                     ],
                   ],
+                ),
+              ),
+            if (form.asksPlace) ...[
+              heading(words.trackerRoutinePlaceLabel),
+              Wrap(
+                key: const ValueKey('periodic-settings-place'),
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final place in RoutinePlace.values)
+                    ChoiceChip(
+                      key: ValueKey('periodic-settings-place-${place.name}'),
+                      label: Text(
+                        words.trackerRoutinePlace(place.name),
+                        softWrap: false,
+                      ),
+                      selected: form.place == place,
+                      showCheckmark: false,
+                      onSelected: enabled ? (_) => form.setPlace(place) : null,
+                    ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  words.trackerRoutinePlaceHint(form.place.name),
+                  key: const ValueKey('periodic-settings-place-hint'),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            ] else if (form.placeLost)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  words.trackerRoutinePlaceLost,
+                  key: const ValueKey('periodic-settings-place-lost'),
+                  style: theme.textTheme.bodySmall,
                 ),
               ),
             if (runner.hasAgent) ...[
@@ -1258,30 +1387,33 @@ class RoutineSettingsFields extends StatelessWidget {
                 ),
               ),
             ],
-            heading(words.trackerRoutineLimitLabel),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: DropdownButton<int?>(
-                key: const ValueKey('periodic-settings-limit'),
-                value: form.limit,
-                onChanged: enabled ? form.setLimit : null,
-                items: [
-                  DropdownMenuItem<int?>(
-                    key: const ValueKey('periodic-settings-limit-default'),
-                    value: null,
-                    child: Text(words.trackerRoutineLimitDefault),
-                  ),
-                  for (final minutes in limits)
+            // A run in a terminal has no limit (task 522).
+            if (!form.place.inTerminal) ...[
+              heading(words.trackerRoutineLimitLabel),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: DropdownButton<int?>(
+                  key: const ValueKey('periodic-settings-limit'),
+                  value: form.limit,
+                  onChanged: enabled ? form.setLimit : null,
+                  items: [
                     DropdownMenuItem<int?>(
-                      key: ValueKey('periodic-settings-limit-$minutes'),
-                      value: minutes,
-                      child: Text(
-                        formatDuration(words, Duration(minutes: minutes)),
-                      ),
+                      key: const ValueKey('periodic-settings-limit-default'),
+                      value: null,
+                      child: Text(words.trackerRoutineLimitDefault),
                     ),
-                ],
+                    for (final minutes in limits)
+                      DropdownMenuItem<int?>(
+                        key: ValueKey('periodic-settings-limit-$minutes'),
+                        value: minutes,
+                        child: Text(
+                          formatDuration(words, Duration(minutes: minutes)),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
+            ],
             if (choice?.kind != RoutineRuleKind.once)
               ?_routineProblem(form, words, theme),
           ],

@@ -131,25 +131,11 @@ final class RoutineCommandRunner: Sendable {
 
         var environment = ProcessInfo.processInfo.environment
         if let terminal = path.path() { environment["PATH"] = terminal }
-        // Each under its name and its name before task 393, the same: a
-        // script of before reads the old.
-        // A routine's command is told its key (task 426), a review's its
-        // task: a routine's number is gone.
-        var said = ["RUN": order.id, "STATE": work.state, "RESULT": work.result]
-        switch order.owner {
-        case let .routine(key): said["KEY"] = key.value
-        case let .task(number): said["TASK"] = String(number)
-        }
-        if let folder = order.folder { said["FOLDER"] = folder }
-        for (name, value) in said {
-            for family in families { environment[family + name] = value }
-        }
-        for (name, value) in order.environment { environment[name] = value }
+        for (name, value) in told(order, work) { environment[name] = value }
         // A run for while the owner is away asks the load desk for the idle
         // class, and so do the scripts it starts that ask for none; any
         // other run asks for what it says (task 152).
         if order.idle { environment["SAQLUME_RUN_CLASS"] = "idle" } else { environment["SAQLUME_RUN_CLASS"] = nil }
-        if let bin = order.runBinary { environment["SAQLUME_RUN_BIN"] = bin }
 
         guard work.write(kept), let pid = startKeeper(keeper, of: work, environment: environment) else {
             work.remove()
@@ -165,6 +151,72 @@ final class RoutineCommandRunner: Sendable {
         }
         watch(work, kept, started, keeper: pid, ended: ended)
         return RoutineCommandStart(pid: started.pid, identity: started.identity, log: logPath)
+    }
+
+    /// The variables the command of [order], its run's folder [work], is told
+    /// its run by.
+    private func told(_ order: RoutineCommandOrder, _ work: RoutineRunFolder) -> [String: String] {
+        var environment: [String: String] = [:]
+        // Each under its name and its name before task 393, the same: a
+        // script of before reads the old.
+        // A routine's command is told its key (task 426), a review's its
+        // task: a routine's number is gone.
+        var said = ["RUN": order.id, "STATE": work.state, "RESULT": work.result]
+        switch order.owner {
+        case let .routine(key): said["KEY"] = key.value
+        case let .task(number): said["TASK"] = String(number)
+        }
+        if let folder = order.folder { said["FOLDER"] = folder }
+        for (name, value) in said {
+            for family in families { environment[family + name] = value }
+        }
+        for (name, value) in order.environment { environment[name] = value }
+        if let bin = order.runBinary { environment["SAQLUME_RUN_BIN"] = bin }
+        return environment
+    }
+
+    // MARK: - A run in the owner's terminal (task 522)
+
+    /// Makes [order] ready to be started in a terminal by the line the window
+    /// types there: its folder and nothing more. [now] is when. Nil when it
+    /// could not.
+    func prepare(_ order: RoutineCommandOrder, now: Date) -> RoutineTerminalReady? {
+        let work = work(project: order.project, owner: order.folderOwner, id: order.id)
+        work.remove()
+        guard let keeper = keeper(), (try? FileManager.default.createDirectory(
+            atPath: work.path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
+        else { return nil }
+        if let data = order.state { FileManager.default.createFile(atPath: work.state, contents: data) }
+        let kept = RoutineRunOrder(
+            project: order.project, owner: order.owner, title: order.title, id: order.id, shell: shell,
+            command: order.command, log: folder(project: order.project, owner: order.folderOwner) + "/\(order.id).log",
+            boot: boot(), environment: told(order, work), terminal: now)
+        guard work.write(kept) else {
+            work.remove()
+            return nil
+        }
+        return RoutineTerminalReady(
+            order: kept, keeper: keeper,
+            address: "\(Self.projectDigest(order.project))/\(order.folderOwner)/\(order.id)")
+    }
+
+    /// Whether the keeper of [order] began in its terminal, or is over.
+    func begun(_ order: RoutineRunOrder) -> Bool {
+        let work = work(project: order.project, owner: order.folderOwner, id: order.id)
+        return work.started != nil || work.end != nil
+    }
+
+    /// Takes the folder of [order] away before its keeper comes; false when
+    /// it is there, or was.
+    func giveUp(_ order: RoutineRunOrder) -> Bool {
+        work(project: order.project, owner: order.folderOwner, id: order.id).giveUp()
+    }
+
+    /// Stops the command whose keeper in a terminal is [keeper], the keeper
+    /// left to write its end.
+    @discardableResult
+    func stopInTerminal(_ keeper: ProcessIdentity, grace: TimeInterval = RunTreeStop.grace) -> Set<ProcessIdentity> {
+        stopper.stopInTerminal(keeper, grace: grace)
     }
 
     /// Starts the keeper of [work] and waits till it said its command runs,
@@ -208,11 +260,22 @@ final class RoutineCommandRunner: Sendable {
         of work: RoutineRunFolder, _ order: RoutineRunOrder, _ started: RoutineRunStarted?, lostAt: Date
     ) -> RoutineCommandResult {
         guard let end = work.end else {
+            if order.terminal != nil, started == nil { return .notStarted(order.id, at: lostAt) }
             let sameBoot = order.boot == nil || order.boot == boot()
-            if sameBoot, let identity = started?.identity { stop(identity) }
+            // In a terminal the keeper killed is the root: what is left is
+            // the command.
+            if sameBoot, let identity = started?.command ?? started?.identity { stop(identity) }
             return RoutineCommandResult(
                 outcome: .failed, report: "", why: (sameBoot ? RoutineWhy.commandGone : .macRestarted).rawValue,
-                log: order.id, at: lostAt)
+                log: order.id, at: lostAt, inTerminal: order.terminal != nil)
+        }
+        // The owner's hand ended it: a quiet end, and no memory of a command
+        // cut short, which may be half written.
+        if end.hungUp == true || end.interrupted == true {
+            return RoutineCommandResult(
+                outcome: .nothing, report: "",
+                why: (end.hungUp == true ? RoutineWhy.terminalClosed : .stoppedByOwner).rawValue,
+                log: order.id, at: end.at, code: end.code, inTerminal: true)
         }
         if end.code == 127 { path.forget() }
         var result = Self.result(
@@ -220,6 +283,7 @@ final class RoutineCommandRunner: Sendable {
             denied: end.denied, log: order.id, now: end.at)
         result.at = end.at
         result.code = end.code
+        result.inTerminal = order.terminal != nil
         return result
     }
 
@@ -474,6 +538,24 @@ struct RoutineCommandResult: Equatable, Sendable {
     var at: Date? = nil
     /// Its exit as a shell says it; nil for a run lost (task 390).
     var code: Int32? = nil
+    /// It ran in the owner's terminal: no log (task 522).
+    var inTerminal = false
+
+    /// The end of run [id] made for a terminal, whose command never began.
+    static func notStarted(_ id: String, at: Date) -> RoutineCommandResult {
+        RoutineCommandResult(
+            outcome: .failed, report: "", why: RoutineWhy.terminalNotStarted.rawValue, log: id, at: at,
+            inTerminal: true)
+    }
+}
+
+/// A run made ready for the owner's terminal (task 522).
+struct RoutineTerminalReady: Equatable, Sendable {
+    let order: RoutineRunOrder
+    /// Where `saqlume-run` is.
+    let keeper: String
+    /// Its run for `saqlume-run --terminal` (`RoutineTerminalKeeper.folder`).
+    let address: String
 }
 
 /// A run of the helper before as the next one finds it.

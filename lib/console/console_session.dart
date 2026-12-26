@@ -13,6 +13,7 @@ import 'console_pty.dart';
 import 'console_title.dart';
 import 'job_removal.dart';
 import 'launch_reader.dart';
+import 'owner_sends.dart';
 import 'pasted_paths.dart';
 import 'saqlume_run_bin.dart';
 import 'sent_prompts.dart';
@@ -1136,6 +1137,9 @@ final class ConsoleSession extends ChangeNotifier {
   /// Enter not sent after it, and a way put in before a text waiting is
   /// told the book as sent on its own, the text waiting alone.
   void _lineSent() {
+    if ((_hasDraft, _showing ?? _job) case (true, final job?)) {
+      ownerSends.said(sentKeyOfJob(job));
+    }
     // The text waiting for the window's Enter went with the owner's: sent.
     final sent = _entering ? _onSent : null;
     if (_entering) _dropTyping();

@@ -28,6 +28,7 @@ import '../block_arrangement.dart';
 import '../block_fold.dart';
 import '../block_menu.dart';
 import '../compact_block.dart';
+import 'tracker_routine_block.dart' show RoutineTerminals;
 import 'tracker_shelf_block.dart';
 
 /// What the To Do block reads and changes: the window's task files, the
@@ -45,6 +46,9 @@ typedef TodoBlockSources = ({
 
   /// The window's task trackers; null where there are none.
   TrackerBook? tracker,
+
+  /// The window's terminals the routines' commands go in (task 522).
+  RoutineTerminals? routineTerminals,
 });
 
 /// The node of «New task» of the To Do block under it, or of the offer of

@@ -1,0 +1,489 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:clock/clock.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/action_log.dart';
+import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/drawer_colour.dart';
+import 'package:saqlume/console/held_plates.dart';
+import 'package:saqlume/console/held_view.dart';
+import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
+import 'package:saqlume/panel/block_colour.dart';
+import 'package:saqlume/panel/blocks/section_colours.dart';
+import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_filter.dart' show TrackerEpicGroup;
+import 'package:saqlume/tracker/tracker_stage_pills.dart';
+import 'package:saqlume/tracker/tracker_working_view.dart';
+import 'package:saqlume/window/window_layout.dart';
+
+import '../support/fake_helper.dart';
+import '../support/hand_ticker.dart';
+
+const _cycle = [
+  {'id': 'design', 'name': 'Design', 'gate': true},
+  {'id': 'build', 'name': 'Build', 'gate': false},
+  {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+];
+const _epicCycle = [
+  {'id': 'plan', 'name': 'Plan', 'gate': true},
+  {'id': 'work', 'name': 'Work', 'gate': false},
+];
+
+/// The tab «In Progress» of a project's page (task 532).
+void main() {
+  late FakeHelper helper;
+  late DateTime now;
+  late ProjectPageLayout page;
+  late List<int> opened;
+  late List<Map<String, Object?>> acts;
+  final words = lookupAppLocalizations(const Locale('en'));
+
+  setUp(() {
+    helper = FakeHelper();
+    now = DateTime(2026, 12, 26, 12);
+    page = const ProjectPageLayout(tab: ProjectPageTab.working);
+    opened = [];
+    acts = [];
+    actionLog.writeTo(
+      (line) => acts.add(jsonDecode(line) as Map<String, Object?>),
+    );
+  });
+  tearDown(() => actionLog.writeTo(null));
+
+  Map<String, Object?> item(
+    int number, {
+    String status = 'working',
+    int? epic,
+    bool isEpic = false,
+    bool isRelease = false,
+    String? folder,
+    String? stage = 'build',
+    Map<String, Object?> more = const {},
+  }) => {
+    'number': number,
+    'folder': folder ?? (epic == null ? '$number-x' : '$epic-x/$number-x'),
+    'is_epic': isEpic,
+    'is_release': isRelease,
+    'epic': ?epic,
+    'title': 'Item $number',
+    'status': isEpic || isRelease ? null : status,
+    'order': number * 1024,
+    if (status == 'working' || isEpic) 'session': 'claude $number',
+    'stage': ?(isEpic ? 'work' : stage),
+    ...more,
+  };
+
+  Map<String, Object?> row(
+    int number, {
+    String kind = 'task',
+    String status = 'done',
+    Duration ago = const Duration(hours: 1),
+    int? epic,
+  }) => {
+    'number': number,
+    'kind': kind,
+    'status': status,
+    'title': 'Old $number',
+    'epic': ?epic,
+    'path': '$number-old',
+    'closed':
+        '${now.subtract(ago).toUtc().toIso8601String().substring(0, 19)}Z',
+    'cycle': kind == 'epic' ? _epicCycle : _cycle,
+    'stage': kind == 'epic' ? 'work' : 'acceptance',
+    'entered': kind == 'epic' ? ['plan', 'work'] : ['design', 'build'],
+  };
+
+  Future<void> show(
+    WidgetTester tester, {
+    List<Map<String, Object?>> items = const [],
+    List<Map<String, Object?>> archive = const [],
+    Map<int, String> steps = const {},
+    bool archiveFails = false,
+    Size size = const Size(900, 3000),
+  }) async {
+    final root = Directory.systemTemp.createTempSync('saqlume-working');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final project = root.resolveSymbolicLinksSync();
+    Directory('$project/.git').createSync();
+    Directory('$project/.tracker').createSync();
+    if (archiveFails) {
+      helper.refuse(
+        'tracker_archive',
+        code: 'tracker_archive_failed',
+        message: 'no',
+      );
+    } else {
+      helper.reply('tracker_archive', {
+        'version': 'v1',
+        'rows': archive,
+        'next': null,
+      });
+    }
+    helper.reply('tracker_list', {
+      'project': project,
+      'exists': true,
+      'revision': 1,
+      'items': items,
+      'aliases': <String, Object?>{},
+      'notes': null,
+      'archive': {'version': 'v1', 'epics': <String, Object?>{}},
+      'workflow': {
+        'origin': 'standard',
+        'problems': <Object?>[],
+        'cycles': {'task': _cycle, 'epic': _epicCycle},
+      },
+    });
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => now,
+      ticker: noTicker,
+    );
+    addTearDown(controller.dispose);
+    final book = TrackerBook(controller);
+    addTearDown(book.dispose);
+    await tester.runAsync(() async {
+      await controller.start();
+      await book.watch(project);
+      await pumpEventQueue();
+    });
+    tester.view
+      ..physicalSize = size
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: BlockColoursScope(
+          chosen: const {
+            CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.sky),
+            CompactBlockKind.todo: DrawerColour.hue(SectionHue.violet),
+            CompactBlockKind.trackerDeferred: DrawerColour.hue(
+              SectionHue.yellow,
+            ),
+          },
+          onChoose: (_, _) {},
+          session: null,
+          child: Material(
+            child: StatefulBuilder(
+              builder: (context, setState) => ListenableBuilder(
+                listenable: book,
+                builder: (context, _) => TrackerWorkingView(
+                  book: book,
+                  project: project,
+                  page: page,
+                  onPage: (change) => setState(() => page = change(page)),
+                  onOpen: opened.add,
+                  steps: steps,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(pumpEventQueue);
+    await tester.pumpAndSettle();
+  }
+
+  /// The numbers of the plates and sections drawn, from the top; in the
+  /// line's view from the left within a line.
+  List<int> drawn(WidgetTester tester) {
+    final found = <(Rect, int)>[];
+    for (final element in find.byType(HeldTaskPlate).evaluate()) {
+      final plate = element.widget as HeldTaskPlate;
+      found.add((
+        tester.getRect(find.byWidget(plate)),
+        plate.keyed.task.number,
+      ));
+    }
+    for (final element in find.byType(HeldLinePlate).evaluate()) {
+      final plate = element.widget as HeldLinePlate;
+      found.add((
+        tester.getRect(find.byWidget(plate)),
+        plate.keyed.task.number,
+      ));
+    }
+    for (final element in find.byType(HeldSection).evaluate()) {
+      final section = element.widget as HeldSection;
+      found.add((
+        tester.getRect(find.byWidget(section)),
+        int.parse('${section.sectionKey}'.replaceAll(RegExp('[^0-9]'), '')),
+      ));
+    }
+    found.sort((a, b) {
+      final byTop = a.$1.top.compareTo(b.$1.top);
+      return byTop != 0 ? byTop : a.$1.left.compareTo(b.$1.left);
+    });
+    return [for (final (_, number) in found) number];
+  }
+
+  HeldTaskPlate plate(WidgetTester tester, int number) => tester
+      .widgetList<HeldTaskPlate>(find.byType(HeldTaskPlate))
+      .singleWhere((plate) => plate.keyed.task.number == number);
+
+  testWidgets('by number, an epic whole: its tasks at work, those pending, '
+      'the deferred last, and those done but not dropped', (tester) async {
+    await show(
+      tester,
+      items: [
+        item(40),
+        item(10, isEpic: true),
+        item(12, epic: 10),
+        item(11, epic: 10),
+        item(13, epic: 10, status: 'deferred', stage: null),
+        item(15, epic: 10, status: 'open', stage: null),
+        item(5, status: 'review', stage: 'design'),
+        item(6, status: 'open', stage: null),
+      ],
+      archive: [
+        row(20, epic: 10, ago: const Duration(days: 9)),
+        row(21, epic: 10, ago: const Duration(days: 3)),
+        row(22, epic: 10, status: 'dropped'),
+      ],
+    );
+
+    expect(drawn(tester), [5, 10, 11, 12, 15, 13, 21, 20, 40]);
+    expect(find.text(words.trackerPendingFold(2)), findsOneWidget);
+    expect(find.text(words.trackerClosedFold(2)), findsOneWidget);
+  });
+
+  testWidgets('each group stands in the colour of its block', (tester) async {
+    await show(
+      tester,
+      items: [
+        item(10, isEpic: true),
+        item(11, epic: 10),
+        item(12, epic: 10, status: 'open', stage: null),
+        item(13, epic: 10, status: 'deferred', stage: null),
+      ],
+      archive: [row(20, epic: 10), row(30)],
+    );
+
+    CompactBlockKind? of(int number) => plate(tester, number).keyed.task.block;
+    expect(of(11), CompactBlockKind.trackerWorking);
+    expect(of(12), CompactBlockKind.todo);
+    expect(of(13), CompactBlockKind.trackerDeferred);
+    expect(of(20), CompactBlockKind.trackerArchive);
+    expect(of(30), CompactBlockKind.trackerArchive);
+  });
+
+  testWidgets('a group folds by a press, kept in the layout and told to the '
+      'journal', (tester) async {
+    await show(
+      tester,
+      items: [
+        item(10, isEpic: true),
+        item(11, epic: 10, status: 'open', stage: null),
+      ],
+      archive: [row(30)],
+    );
+    expect(drawn(tester), [10, 11, 30]);
+
+    await tester.tap(find.text(words.trackerPendingFold(1)));
+    await tester.pumpAndSettle();
+    expect(drawn(tester), [10, 30]);
+    expect(page.isFolded(TrackerEpicGroup.pending, 10), isTrue);
+    expect(acts.last, containsPair('item', 10));
+    expect(acts.last, containsPair('what', 'pending'));
+
+    await tester.tap(find.text(words.trackerClosedFold(1)));
+    await tester.pumpAndSettle();
+    expect(drawn(tester), [10]);
+    expect(page.doneFolded, isTrue);
+
+    await tester.tap(find.text(words.trackerPendingFold(1)));
+    await tester.tap(find.text(words.trackerClosedFold(1)));
+    await tester.pumpAndSettle();
+    expect(drawn(tester), [10, 11, 30]);
+    expect(page, const ProjectPageLayout(tab: ProjectPageTab.working));
+  });
+
+  testWidgets('a press on a number opens its item', (tester) async {
+    await show(
+      tester,
+      items: [item(10, isEpic: true), item(11, epic: 10)],
+      archive: [row(30)],
+    );
+    for (final title in ['Item 11', 'Item 10', 'Old 30']) {
+      await tester.tap(find.textContaining(title).first);
+      await tester.pumpAndSettle();
+    }
+    expect(opened, [11, 10, 30]);
+  });
+
+  testWidgets('what the session does now stands in the full view alone', (
+    tester,
+  ) async {
+    page = page.copyWith(view: HeldView.full);
+    const steps = {10: 'Leading it', 11: 'Writing the test'};
+    final items = [item(10, isEpic: true), item(11, epic: 10)];
+    await show(tester, items: items, steps: steps);
+    expect(find.text('Leading it'), findsOneWidget);
+    expect(find.text('Writing the test'), findsOneWidget);
+
+    for (final view in [HeldView.compact, HeldView.line]) {
+      page = page.copyWith(view: view);
+      await show(tester, items: items, steps: steps);
+      expect(find.text('Leading it'), findsNothing, reason: view.name);
+      expect(find.text('Writing the test'), findsNothing, reason: view.name);
+      // The epic's stage now takes the place of all its stages.
+      expect(
+        find.byKey(const ValueKey('held-10-now')),
+        findsOneWidget,
+        reason: view.name,
+      );
+      expect(find.byKey(const ValueKey('held-10-stages')), findsNothing);
+    }
+  });
+
+  testWidgets('a task whose wait ended says it may go on, in each view', (
+    tester,
+  ) async {
+    final items = [
+      item(7, status: 'open', stage: null, more: {'woke': '2026-12-26 11:00'}),
+    ];
+    for (final view in HeldView.values) {
+      page = page.copyWith(view: view);
+      await show(tester, items: items);
+      expect(drawn(tester), [7], reason: view.name);
+      expect(
+        find.text(words.trackerMayGoOnPill, findRichText: true),
+        findsOneWidget,
+        reason: view.name,
+      );
+    }
+  });
+
+  testWidgets('how much waits for the owner stands by its task', (
+    tester,
+  ) async {
+    final items = [
+      item(
+        7,
+        status: 'working',
+        more: {
+          'offers': [
+            {'number': 1, 'state': 'ask'},
+            {'number': 2, 'state': 'ask'},
+          ],
+        },
+      ),
+      item(8),
+    ];
+    for (final view in HeldView.values) {
+      page = page.copyWith(view: view);
+      await show(tester, items: items);
+      expect(
+        find.byKey(const ValueKey('tracker-working-decide-7')),
+        findsOneWidget,
+        reason: view.name,
+      );
+      expect(
+        find.byKey(const ValueKey('tracker-working-decide-8')),
+        findsNothing,
+        reason: view.name,
+      );
+    }
+  });
+
+  testWidgets('two folders of one number both stand, each saying so', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      items: [
+        item(7, folder: '7-a', more: {'duplicate': true}),
+        item(7, folder: '7-b', more: {'duplicate': true}),
+      ],
+    );
+    expect(drawn(tester), [7, 7]);
+    expect(find.text(words.todoTrackerTwoFolders), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a task done stands with the stages it went by, an epic closed '
+      'as a section, each with when it closed', (tester) async {
+    await show(
+      tester,
+      archive: [
+        row(30, ago: const Duration(minutes: 75)),
+        row(31, kind: 'epic', ago: const Duration(hours: 13)),
+        row(32, epic: 31, ago: const Duration(hours: 14)),
+      ],
+    );
+    expect(find.text(words.projectPageNothingWorking), findsOneWidget);
+    expect(drawn(tester), [30, 31]);
+    expect(find.byType(TrackerStagePills), findsNWidgets(2));
+    expect(find.text('10:45'), findsOneWidget);
+    expect(find.text(words.yesterdayAt('23:00')), findsOneWidget);
+  });
+
+  testWidgets('what is done goes when its day is over, by itself', (
+    tester,
+  ) async {
+    var at = now;
+    await withClock(Clock(() => at), () async {
+      await show(
+        tester,
+        archive: [
+          row(30, ago: const Duration(hours: 23, minutes: 50)),
+          row(31, ago: const Duration(hours: 1)),
+        ],
+      );
+      expect(drawn(tester), [31, 30]);
+      at = at.add(const Duration(minutes: 10));
+      await tester.pump(const Duration(minutes: 10));
+      await tester.pump();
+      expect(drawn(tester), [31]);
+    });
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an archive that cannot be read says why', (tester) async {
+    await show(tester, items: [item(7)], archiveFails: true);
+    expect(
+      find.byKey(const ValueKey('tracker-working-archive-problem')),
+      findsOneWidget,
+    );
+    expect(drawn(tester), [7]);
+  });
+
+  testWidgets('in the narrowest centre nothing overflows', (tester) async {
+    for (final view in HeldView.values) {
+      page = page.copyWith(view: view);
+      await show(
+        tester,
+        size: const Size(WindowLayout.centreMinimum, 3000),
+        items: [
+          item(10, isEpic: true, more: {'title': 'A long title ' * 8}),
+          item(
+            11,
+            epic: 10,
+            more: {
+              'title': 'A long title ' * 8,
+              'offers': [
+                {'number': 1, 'state': 'ask'},
+              ],
+            },
+          ),
+        ],
+        archive: [
+          row(30),
+          row(31, kind: 'epic'),
+        ],
+        steps: {10: 'A long step ' * 10, 11: 'A long step ' * 10},
+      );
+      expect(tester.takeException(), isNull, reason: view.name);
+    }
+  });
+}

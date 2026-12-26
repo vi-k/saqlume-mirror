@@ -665,6 +665,9 @@ class _Host implements PanelHost {
   TrackerHolding? get trackerHolding => null;
 
   @override
+  bool goesByItself(Object session) => false;
+
+  @override
   Future<JobRemoval> removeJob(String jobId, {String? project}) async =>
       const JobRemoved();
 

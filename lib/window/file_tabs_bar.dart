@@ -40,6 +40,16 @@ import 'file_tabs.dart';
 import 'tab_act.dart';
 import 'tabs_fit.dart';
 
+/// A tab of a page's own after its first ([FileTabsBar.pages]): [what] it is
+/// for the journal of the owner's actions.
+typedef FileTabsPage = ({
+  Key key,
+  String label,
+  bool shown,
+  Enum what,
+  VoidCallback onShow,
+});
+
 /// The tabs over the centre: the console's first, or over a page the
 /// page's ([page]), then, beside a session's console, its History's
 /// ([conversation]), then the tracker's items open and each file by its
@@ -81,6 +91,8 @@ class FileTabsBar extends StatelessWidget {
     super.key,
     required this.tabs,
     this.page,
+    this.pages = const [],
+    this.pageAction,
     this.item,
     this.fleeting = const {},
     this.tracker,
@@ -109,6 +121,16 @@ class FileTabsBar extends StatelessWidget {
   /// tabs of its own: task 77, «делай просмотр файлов порядка работы во
   /// вкладке окна» (the owner, 2026-12-03).
   final String? page;
+
+  /// The tabs of the page's own after its first, a project's (task 532):
+  /// always there, with no close. The one shown gives way to a file shown
+  /// over the page.
+  final List<FileTabsPage> pages;
+
+  /// What the tab of the page shown has at the bar's right, where a file's
+  /// look stands: the button of the views of the tasks in progress (task
+  /// 532). Not under a file.
+  final Widget? pageAction;
 
   /// The tab's path of the tracker's item whose [page] it is (task 125):
   /// its first tab wears the item's block's colour, names it in its
@@ -281,7 +303,8 @@ class FileTabsBar extends StatelessWidget {
     // The file over the console.
     final shown = tabs.shown;
     final conversationShown = conversation && this.conversationShown;
-    final consoleShown = shown == null && !conversationShown;
+    final consoleShown =
+        shown == null && !conversationShown && !pages.any((page) => page.shown);
     final console = drawerLineColours(
       brightness,
       drawerPaint(context, DrawerKind.consoleTab, byDefault: consolePaint),
@@ -345,6 +368,16 @@ class FileTabsBar extends StatelessWidget {
             first
           else
             Tooltip(message: trackerTabTip(words, tracker, item), child: first),
+          for (final page in pages)
+            _Tab(
+              key: page.key,
+              label: page.label,
+              shown: shown == null && page.shown,
+              onPressed: () {
+                act(Act(OwnerAction.tabOpen, what: page.what));
+                page.onShow();
+              },
+            ),
           if (conversation)
             _Tab(
               key: const ValueKey('file-tab-history'),
@@ -363,6 +396,11 @@ class FileTabsBar extends StatelessWidget {
               builder: (context, box) => _parts(context, box.maxWidth),
             ),
           ),
+          if (pageAction case final action? when shown == null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: action,
+            ),
           // How the file shown is drawn, at the bar's right: its text, the
           // look a tab opens in, or its source, the design's «переключатель
           // у полосы вкладок».

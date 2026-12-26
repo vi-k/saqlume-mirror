@@ -110,7 +110,7 @@ HeldTask _held(
     open: () {},
     turnType: null,
     routine: false,
-    once: false,
+    routineKind: RoutineKind.periodic,
     stages: (cycle: of, item: item, read: (build) => build(const {})),
     progress: kind == HeldKind.epic ? (done: 9, total: 15) : null,
     epic: kind == HeldKind.epic ? (project: '/p', number: number) : null,

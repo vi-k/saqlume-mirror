@@ -162,6 +162,9 @@ extension LiveHelperDaemon {
                         workflow: workflow, language: language))
             }
         }
+        if status == .review, await isLastHandover(of: written.item, by: agent, desk: place.desk, workflow: workflow) {
+            payload["after_close"] = .string(Self.afterCloseText)
+        }
         // Set to wait: on what, as the desk took the list (task 135).
         if written.item.status == .waiting {
             payload["waits"] = .array(written.item.waits.map { .number(Double($0)) })
@@ -192,6 +195,25 @@ extension LiveHelperDaemon {
             payload["event_text"] = .string(own.text)
         }
         return HelperRouteResponse(type: "tracker_task_status", payload: payload)
+    }
+
+    /// Whether [item], handed over by [agent], waits for the acceptance that
+    /// closes it and is all the open work of a session of the owner's here:
+    /// what the session does then is still in its context, and nowhere else
+    /// (task 530).
+    private func isLastHandover(
+        of item: TrackerItem, by agent: TrackerAgent, desk: TrackerDesk, workflow: TrackerWorkflowChoice
+    ) async -> Bool {
+        guard let holder = Self.trackerHolder(agent.holder), isOwnersSession(holder) else { return false }
+        if item.isEpic || item.isRelease {
+            guard TrackerDesk.waitsOnWords(item, in: workflow),
+                  item.isRelease || item.atGate == TrackerDesk.cycle(of: item, in: workflow)?.last.id
+            else { return false }
+        } else {
+            guard item.status == .review else { return false }
+            if let stage = item.stage, stage != TrackerDesk.cycle(of: item, in: workflow)?.last.id { return false }
+        }
+        return await desk.openWork(of: agent.held).allSatisfy { $0.number == item.number || $0.epic == item.number }
     }
 
     /// `set_stage`: the item moves onto stage `stage` of the workflow that
@@ -528,11 +550,12 @@ extension LiveHelperDaemon {
         case .close:
             change = .closeRelease(number: number, by: agent, workflow: workflow)
         }
-        let written = try await agentWrite(change, number: number, place: place, by: agent)
+        let written = try await agentWrite(change, number: number, place: place, by: agent, answering: agent)
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
             "title": .string(written.item.title),
         ]
+        if let own = written.answer { payload["event_text"] = .string(own.text) }
         // Closed, it went into the archive with its folder.
         if written.archived {
             payload["archived"] = .bool(true)
@@ -1481,7 +1504,7 @@ extension LiveHelperDaemon {
         standing: ((_ before: TrackerIndex, _ after: TrackerIndex) -> Void)? = nil
     ) async throws -> TrackerAgentWrite {
         await trackerState.beforeAgentWrite?()
-        let (outcome, events, before, after) = await place.desk.attemptingForAgent(
+        let (outcome, made, before, after) = await place.desk.attemptingForAgent(
             change, number: number, routine: routine)
         standing?(before, after)
         forgetAnswersDue(before: before, after: after)
@@ -1491,12 +1514,15 @@ extension LiveHelperDaemon {
         } catch {
             // A change git did not commit stands on the disk: its events are
             // told all the same, the caller's own too, for it hears a refusal.
-            tellTrackerEvents(events)
+            let endings = await noteEndings(before: before, after: after)
+            tellTrackerEvents(adding(endings, to: made).events)
             throw error
         }
         var answered = written
         // The copies as they are, before the session goes on (task 452).
         noteHeldTasks(before: before, after: written.index)
+        let endings = await noteEndings(before: before, after: written.index)
+        let (events, worded) = adding(endings, to: written.events)
         if let copy { nameCopy(copy, of: Self.trackerHolder(agent.holder)) }
         let copies = await keepChanges(
             Self.changeSteps(before: before, after: written.index, change: change, doc: written.doc), before: before,
@@ -1509,10 +1535,22 @@ extension LiveHelperDaemon {
         let registry = sessionRegistry
         answered.answer = answering.flatMap { caller in
             Self.answer(
-                among: written.events, to: caller, about: number, running: { registry.running($0) },
+                among: events, to: caller, about: number, running: { registry.running($0) },
                 oneSession: { oneSession($0, $1) })
         }
-        tellTrackerEvents(written.events.filter { $0.id != answered.answer?.id })
+        // A session this one ended by its close, waiting for the owner, calls
+        // no tool to hear it by: the window prints the word into its console
+        // (task 530).
+        let project = Self.trackerProject(of: written.index.project) ?? written.index.project
+        for event in events where event.id != answered.answer?.id {
+            if worded.contains(event.id), let session = event.session {
+                holdSessionWord(
+                    event.text, for: TrackerHeld(id: session, process: event.process), project: project,
+                    about: event.number)
+            } else {
+                tellTrackerEvents([event])
+            }
+        }
         // What the owner said is in the tracker by the session's own word
         // (task 447); an answer they wait for in a feed, by its entry there.
         if let holder = Self.trackerHolder(agent.holder) {

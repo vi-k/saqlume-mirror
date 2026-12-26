@@ -10,6 +10,7 @@ import '../console/console_link.dart';
 import '../console/job_login.dart';
 import '../console/job_removal.dart';
 import '../console/shell_terminal.dart';
+import '../core/model/agent_session.dart' show AgentSession;
 import '../core/native/native_control.dart';
 import '../launch/launch_login.dart';
 import '../launch/new_session_rules.dart';
@@ -100,6 +101,11 @@ abstract interface class PanelHost {
   /// name what it holds, and for «Удалить» to let that go (task 193); none
   /// where there are none.
   TrackerHolding? get trackerHolding;
+
+  /// Whether [session] has finished and goes by itself once the owner has
+  /// read its answer and left it (`SessionEnder`, task 530): its row and its
+  /// card say so.
+  bool goesByItself(AgentSession session);
 
   /// «Выгрузить» on a row at work: Claude Code stops the job and keeps its
   /// conversation.
@@ -213,6 +219,7 @@ final class WindowPanelHost implements PanelHost {
     this._trackerHolding,
     this._showLaunch = _showsNoLaunch,
     this._rowLeft = _takesNoTabs,
+    this._goesByItself = _staysAll,
   ]);
 
   final AppController _controller;
@@ -231,6 +238,13 @@ final class WindowPanelHost implements PanelHost {
   /// places, and the centre on one with it (task 234). Says whether the
   /// centre went.
   final bool Function(String key) _rowLeft;
+
+  final bool Function(AgentSession session) _goesByItself;
+
+  static bool _staysAll(AgentSession session) => false;
+
+  @override
+  bool goesByItself(AgentSession session) => _goesByItself(session);
 
   @override
   void showLaunch(String id) => _showLaunch(id);
@@ -260,7 +274,10 @@ final class WindowPanelHost implements PanelHost {
 
   @override
   Future<List<String>> busyCommandsOfTerminal(String id) async =>
-      await _consoles.terminal(id)?.shell.readBusy() ?? const [];
+      switch (_consoles.terminal(id)?.shell) {
+        final shell? => await _consoles.readBusyOf(shell),
+        null => const [],
+      };
 
   @override
   bool terminalKeepsOutput(String id) =>
@@ -494,7 +511,8 @@ final class WindowPanelHost implements PanelHost {
   Future<List<String>> busyCommandsOn(String tty) async {
     final console = _consoles.consoleOf(tty);
     if (console == null) return const [];
-    return await _consoles.existingBottomOf(console)?.readBusy() ?? const [];
+    final bottom = _consoles.existingBottomOf(console);
+    return bottom == null ? const [] : await _consoles.readBusyOf(bottom);
   }
 
   @override

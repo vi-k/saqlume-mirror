@@ -49,6 +49,7 @@ extension TrackerDesk {
             key: key, title: item.title, status: routine.status == .dropped ? .dropped : .done,
             created: item.created, closed: item.closed, commit: snapshot, path: item.folder)
         row.once = routine.rule?.hasPrefix("once ") == true
+        row.manual = routine.rule == RoutineRule.manualWord
         let updated = archive.adding([row])
         try writeRoutineArchive(updated)
         do {

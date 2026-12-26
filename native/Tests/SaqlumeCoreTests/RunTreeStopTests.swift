@@ -232,6 +232,22 @@ final class RunTreeStopTests: XCTestCase {
         XCTAssertEqual(recorder.signals.map(\.1), [SIGKILL])
     }
 
+    /// The keeper of a command in the owner's terminal has the end to write:
+    /// it hears neither signal, and goes on if Ctrl+Z stopped it, after its
+    /// command does (task 522).
+    func testTheKeeperInATerminalIsSparedAndGoesOnLast() {
+        let recorder = Recorder()
+        let keeper = process(100, parent: 1, stopped: true)
+        recorder.table = [keeper, process(101, parent: 100, stopped: true)]
+        XCTAssertEqual(stop(recorder).stopInTerminal(keeper.identity).map(\.pid), [101])
+        XCTAssertEqual(recorder.signals.map(\.0), [101, 101, 100])
+        XCTAssertEqual(recorder.signals.map(\.1), [SIGTERM, SIGCONT, SIGCONT])
+        recorder.signals = []
+        recorder.later.first?()
+        XCTAssertEqual(recorder.signals.map(\.0), [101])
+        XCTAssertEqual(recorder.signals.map(\.1), [SIGKILL])
+    }
+
     func testKillAtOnceWaitsForNoGrace() {
         let recorder = Recorder()
         let root = process(100, parent: 1, stopped: true)

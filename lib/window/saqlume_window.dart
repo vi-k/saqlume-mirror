@@ -12,6 +12,7 @@ import 'package:xterm2/xterm.dart' show TerminalView;
 import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../app/app_dialog.dart';
+import '../app/app_scope.dart' show AppScope, AppSelector;
 import '../app/dashboard_section.dart';
 import '../app/error_log.dart';
 import '../app/formatting.dart';
@@ -74,6 +75,8 @@ import '../panel/blocks/agents_block.dart'
 import '../panel/blocks/git_block.dart' show gitFolderOf;
 import '../panel/blocks/session_sections.dart';
 import '../panel/blocks/todo_block.dart';
+import '../panel/blocks/tracker_routine_block.dart'
+    show routinesWaitingForOwner;
 import '../panel/compact_block.dart' show quietedFurther;
 import '../panel/compact_panel.dart';
 import '../panel/panel_host.dart';
@@ -87,6 +90,7 @@ import '../todo/todo_text.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart'
     show
+        TrackerProcess,
         isChangesTab,
         isTrackerTab,
         trackerChangesTabOf,
@@ -117,6 +121,7 @@ import 'panel_tab.dart';
 import 'quit_plaque.dart';
 import 'recent_stops.dart';
 import 'run_session_teller.dart';
+import 'session_ender.dart';
 import 'sleeper_waker.dart';
 import 'status_bar.dart';
 import 'stop_switcher.dart';
@@ -125,6 +130,7 @@ import 'tracker_held_tabs.dart';
 import 'window_controller.dart';
 import 'window_layout.dart';
 import 'window_routine_sessions.dart';
+import 'window_routine_terminals.dart';
 import 'window_tracker_sessions.dart';
 
 /// The app's one window: the agents and the blocks moved beside them on the
@@ -244,6 +250,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     BookTrackerHolding(_tracker, rows: () => widget.controller.agentRows),
     _showLaunch,
     _rowLeaves,
+    (session) => _ender.of(session) != SessionLeaving.no,
   );
 
   /// Follows the checkout of the console the centre shows, for the number on
@@ -279,7 +286,61 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     rows: _rows,
     launch: launchUnasked,
     teller: RunSessionTeller(sessions: () => _tracker.sessions, wake: _wakeRun),
+    terminals: _routineTerminals,
   );
+
+  /// Where the commands of routines go in the terminals here (task 522).
+  late final WindowRoutineTerminals _routineTerminals = WindowRoutineTerminals(
+    consoles: widget.consoles,
+    centre: () => (
+      console: widget.controller.centreHoldsConsole
+          ? widget.consoles.shown
+          : null,
+      codex: codexInCentre(widget.controller, widget.consoles),
+    ),
+    projectShown: () {
+      final shown = widget.todo.shownProject;
+      if (shown == null) return null;
+      // The tracker's project, as the block's.
+      return _tracker.list(shown)?.project ?? projectOf(shown);
+    },
+    show: _showShell,
+    folderExists: widget.launches.folderExists,
+    language: () =>
+        AppLocalizations.of(context)?.localeName.split('_').first == 'ru'
+        ? 'ru'
+        : 'en',
+  );
+
+  /// Whether the terminal run [run] of a routine goes in, or went, is before
+  /// the owner now: in the active window's centre, under no tab. Its failure
+  /// is seen there, and has no banner (task 522).
+  bool _routineRunSeen(String project, String routine, String run) {
+    // Resumed is the app at the front, on the Mac and on Linux alike.
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        !_windowInSight.value) {
+      return false;
+    }
+    final here = widget.consoles.routineRuns.of((
+      project: project,
+      key: routine,
+    ));
+    final shell = here != null && here.run == run ? here.shell : null;
+    if (shell == null) return false;
+    final (:job, :bottom) = switch (widget.consoles.spotOf(shell)) {
+      ConsoleBottomSpot(:final console)
+          when widget.controller.centreHoldsConsole &&
+              identical(widget.consoles.shown, console) =>
+        (job: console.job, bottom: true),
+      TerminalSpot(:final terminal, :final bottom)
+          when widget.controller.centreTerminal == terminal.id =>
+        (job: terminal.id, bottom: bottom),
+      _ => (job: null, bottom: false),
+    };
+    if (job == null || (bottom && !widget.bottoms.of(job).open)) return false;
+    final key = centreTabsKey(widget.controller, widget.consoles);
+    return key == null || widget.window.layout.fileTabs[key]?.shown == null;
+  }
 
   /// Claude Code's console on the job of [holder], brought up unseen if it
   /// is not there, and held ([RunSessionTeller]). Codex's terminal
@@ -343,6 +404,29 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     take: widget.controller.trackerNotesTake,
     done: widget.controller.trackerNotesDone,
     giveBack: widget.controller.trackerNotesReturn,
+  );
+
+  /// Removes the sessions whose work is over once the owner has read their
+  /// last answer and left them (task 530).
+  late final SessionEnder _ender = SessionEnder(
+    rows: () => widget.controller.agentRows,
+    inputOf: (row) => windowRowInput(
+      row,
+      widget.controller,
+      widget.consoles,
+      _host,
+      widget.native,
+    ),
+    holds: (row) => _host.trackerHolding?.heldBy(row).isNotEmpty ?? false,
+    centre: () => widget.controller.centreShows,
+    cancel: (project, number) =>
+        widget.controller.trackerEndSession(project, number, ask: false),
+    finished: (row) {
+      final process = TrackerProcess.ofRow(row.pid, row.startedAt);
+      for (final holder in trackerHoldersOf(row)) {
+        _tracker.sessions?.finished(holder, process);
+      }
+    },
   );
 
   /// The projects whose tracker the window has started keeping current, by
@@ -613,7 +697,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _tracker
       ..addListener(_tellTrackerMenu)
       ..addListener(_announceStageStops)
-      ..addListener(_keepStops);
+      ..addListener(_keepStops)
+      ..addListener(_ender.follow);
     _todoFiles.addListener(_followTodoFile);
     _todoDocument.value = _shownTodoDocument();
     widget.launches.addListener(_tellRecentFolders);
@@ -626,7 +711,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
     widget.controller.captures?.addListener(_tellConsentPlaque);
     widget.controller.privacyPrompts?.addListener(_tellConsentPlaque);
-    widget.controller.routineCalls = _routineSessions;
+    widget.controller
+      ..routineCalls = _routineSessions
+      ..routineRunSeen = _routineRunSeen;
     _windowInSight.addListener(_tellLimits);
     _fromHost.setMethodCallHandler(_answerTheHost);
     // After the handler, so a change told meanwhile is heard: the answer is
@@ -680,6 +767,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     if (actionLog.scene == _scene) actionLog.scene = null;
     _sections.dispose();
     _sleepers.close();
+    _ender.close();
     _grants.close();
     _codexWatch?.cancel();
     _fromHost.setMethodCallHandler(null);
@@ -698,7 +786,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _tracker
       ..removeListener(_tellTrackerMenu)
       ..removeListener(_announceStageStops)
-      ..removeListener(_keepStops);
+      ..removeListener(_keepStops)
+      ..removeListener(_ender.follow);
     _todoFiles.removeListener(_followTodoFile);
     _todoDocument.dispose();
     _trackerTabs.dispose();
@@ -721,7 +810,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.controller.captures?.removeListener(_tellConsentPlaque);
     widget.controller.privacyPrompts?.removeListener(_tellConsentPlaque);
     if (identical(widget.controller.routineCalls, _routineSessions)) {
-      widget.controller.routineCalls = null;
+      widget.controller
+        ..routineCalls = null
+        ..routineRunSeen = null;
     }
     super.dispose();
   }
@@ -748,6 +839,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     }
     final controller = widget.controller;
     _paintTerminals();
+    // Before the console the centre left goes out of sight, with the
+    // owner's words in it.
+    _ender.follow();
     // Once the centre has settled: a press shows the place, then its tab
     // (the review of task 293).
     _noteSoon();
@@ -768,7 +862,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           if (row.unloaded != null) row,
         ...again,
       ];
-      widget.consoles.follow(snapshot.agentRows);
+      widget.consoles
+        ..follow(snapshot.agentRows)
+        ..followRoutines(snapshot.routineTasks);
       unawaited(_grants.follow(snapshot.deviceLeases, snapshot.agentRows));
       _sleepers.follow(snapshot.trackerOwed);
       _placeLaunched();
@@ -803,6 +899,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   void _followConsoles() {
+    _ender.follow();
     if (_starting ||
         SchedulerBinding.instance.schedulerPhase ==
             SchedulerPhase.persistentCallbacks) {
@@ -900,12 +997,23 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
               TodoReady() || TodoConflict() => todoItems(document!.text),
               _ => null,
             };
-            return build({
-              PanelTab.source: _git.facts.status?.length ?? 0,
-              PanelTab.todo: project != null && _tracker.hasFolder(project)
-                  ? _tracker.list(project)?.openCount() ?? 0
-                  : items?.where((item) => !item.done).length ?? 0,
-            });
+            return AppScope.over(
+              widget.controller,
+              builder: (context) => AppSelector(
+                select: (controller) => routinesWaitingForOwner(
+                  _tracker,
+                  controller.routineTasks,
+                  project,
+                ),
+                builder: (context, routines) => build({
+                  PanelTab.source: _git.facts.status?.length ?? 0,
+                  PanelTab.todo: project != null && _tracker.hasFolder(project)
+                      ? _tracker.list(project)?.openCount() ?? 0
+                      : items?.where((item) => !item.done).length ?? 0,
+                  PanelTab.routines: routines,
+                }),
+              ),
+            );
           }
 
           return document == null
@@ -1013,10 +1121,25 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final layout = widget.window.layout;
     final key = _tabsKeyOf(place);
     if (layout.fileTabs[key]?.shown case final path?) return path;
+    if (place case ProjectStop(:final folder)) {
+      return projectTabShown(layout, _tracker, _wholeOf(folder)).stop;
+    }
     return _talks(place) && layout.historyDrawerOf(key).full
         ? conversationTab
         : null;
   }
+
+  /// The folder of a project's page, absolute, as the layout keeps the page
+  /// by and the tracker's book knows the project.
+  String? _wholeOf(String folder) =>
+      absoluteFolder(folder, home: widget.launches.home);
+
+  /// Whether the page of the project in [folder] has tabs of its own: its
+  /// tracker's (task 532).
+  bool _hasProjectTabs(String folder) => switch (_wholeOf(folder)) {
+    final whole? => _tracker.hasFolder(whole),
+    null => false,
+  };
 
   /// Whether [place] has a Conversation's tab, as its bar draws one: while
   /// the helper lists the session of a conversation's console, or codex in
@@ -1073,9 +1196,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           (path == null ? null : trackerChangesTabOf(path)?.number) ??
           item,
       tab: path == null
-          ? _tabShown(place) == null
-                ? null
-                : ActOf.conversation
+          ? _ownTabAct(_tabShown(place))
           : opened != null
           ? ActOf.item
           : isChangesTab(path)
@@ -1086,6 +1207,18 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       file: path != null && !isTrackerTab(path) ? path : null,
     );
   }
+
+  /// What the tab [stop] is for the journal, when it is one of its place's
+  /// own ([CentreStop.tab]): the Conversation, or a project's page's.
+  static ActOf? _ownTabAct(String? stop) => switch (stop) {
+    null => null,
+    conversationTab => ActOf.conversation,
+    _ => switch (ProjectPageTab.ofStop(stop)) {
+      ProjectPageTab.working => ActOf.working,
+      ProjectPageTab.analytics => ActOf.analytics,
+      ProjectPageTab.project || null => null,
+    },
+  };
 
   /// [_sceneNow] as the round of Control-Tab in hand began; none with no
   /// round.
@@ -1112,13 +1245,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           },
           to: path == null
               ? null
-              : path == conversationTab
-              ? ActOf.conversation
-              : isChangesTab(path)
-              ? ActOf.changes
-              : isTrackerTab(path)
-              ? ActOf.item
-              : ActOf.file,
+              : _ownTabAct(path) ??
+                    (isChangesTab(path)
+                        ? ActOf.changes
+                        : isTrackerTab(path)
+                        ? ActOf.item
+                        : ActOf.file),
           session: row,
           row: switch (to) {
             ConsoleStop(:final job) => job,
@@ -1165,7 +1297,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   };
 
   /// The stops of [place], one on each of its tabs in the bar's order: its
-  /// own, the Conversation where it has one, the items' and the files'
+  /// own, the Conversation where it has one, those of a project's page, the
+  /// items' and the files'
   /// ([FileTabsBar.orderOf]). «Ctrl-Tab должен включать в себя все
   /// открываемые вкладки» (the owner, task 293).
   List<CentreStop> _tabsOf(CentreStop place) {
@@ -1174,6 +1307,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     return [
       place,
       if (_talks(place)) place.withTab(conversationTab),
+      if (place case ProjectStop(:final folder) when _hasProjectTabs(folder))
+        for (final tab in ProjectPageTab.values)
+          if (tab.stop case final stop?) place.withTab(stop),
       if (tabs != null)
         for (final path in FileTabsBar.orderOf(tabs, _tracker))
           place.withTab(path),
@@ -1393,6 +1529,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         words.fileTabConsole,
       null => null,
       conversationTab => words.viewHistory,
+      final tab when tab == ProjectPageTab.working.stop =>
+        words.blockTrackerWorking,
+      final tab when tab == ProjectPageTab.analytics.stop =>
+        words.projectPageAnalytics,
       final path when isTrackerTab(path) => trackerTabLabel(
         words,
         _tracker,
@@ -1547,7 +1687,17 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         window.setHistoryDrawerOf(key, drawer.copyWith(full: full));
       }
     }
-    final path = tab == conversationTab ? null : tab;
+    final own = ProjectPageTab.ofStop(tab);
+    // With no tracker the page has its first tab alone, and the one the
+    // owner left waits for it ([projectTabShown]).
+    if (stop case ProjectStop(:final folder)
+        when own != null && _hasProjectTabs(folder)) {
+      window.changeProjectPage(
+        _wholeOf(folder)!,
+        (page) => page.copyWith(tab: own),
+      );
+    }
+    final path = tab == conversationTab || own != null ? null : tab;
     if (window.layout.fileTabs[key]?.shown != path) {
       window.showFileTab(key, path);
     }
@@ -2404,18 +2554,31 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// or terminal, a file over it put aside, and the keys go to the terminal
   /// the command runs in — the bottom one opened when it is there.
   void _goToQuitPlace(QuitPlace place) {
+    switch (place) {
+      case ConsoleBottomPlace(:final console):
+        _showShell(ConsoleBottomSpot(console));
+      case TerminalPlace(:final id, :final bottom):
+        if (widget.consoles.terminal(id) case final terminal?) {
+          _showShell(TerminalSpot(terminal, bottom: bottom));
+        }
+    }
+  }
+
+  /// The centre shows the shell at [spot], a tab over it put aside, and the
+  /// keys go there, its bottom terminal opened when it is one.
+  void _showShell(ShellSpot spot) {
     final consoles = widget.consoles;
-    final bottom = switch (place) {
-      ConsoleBottomPlace(:final console) => () {
+    final bottom = switch (spot) {
+      ConsoleBottomSpot(:final console) => () {
         final job = console.job;
         if (job == null || !consoles.consoles.contains(console)) return null;
         widget.controller.showConsole(job);
         consoles.show(console);
         return true;
       }(),
-      TerminalPlace(:final id, :final bottom) => () {
-        if (consoles.terminal(id) == null) return null;
-        widget.controller.showTerminal(id);
+      TerminalSpot(:final terminal, :final bottom) => () {
+        if (consoles.terminal(terminal.id) == null) return null;
+        widget.controller.showTerminal(terminal.id);
         return bottom;
       }(),
     };
@@ -2430,7 +2593,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         if (!mounted) return;
         (bottom ? consoles.bottomShow : consoles.focusShown)?.call();
       });
+      WidgetsBinding.instance.ensureVisualUpdate();
     });
+    // The centre may show it already, and the helper's call, unlike a press,
+    // draws nothing.
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// Cmd-Q, before the question: the draft of every codex window of the
@@ -2847,9 +3014,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             id: terminal.id,
             name: names[terminal.id] ?? terminal.id,
             folder: folders[terminal.id] ?? terminal.folder,
-            running: terminal.shell.isBusy
-                ? terminal.shell.busy.join(', ')
-                : null,
+            running: switch (widget.consoles.busyOf(terminal.shell)) {
+              [] => null,
+              final programs => programs.join(', '),
+            },
             asleep: terminal.shell.asleep,
             facts: terminal.facts,
           ),
@@ -2862,7 +3030,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.window.keepTerminals(
       [
         for (final terminal in terminals)
-          if (!terminal.forCodex) (id: terminal.id, folder: terminal.folder),
+          if (!terminal.forCodex)
+            (
+              id: terminal.id,
+              folder: terminal.folder,
+              routine: terminal.routine,
+            ),
       ],
       centreThread: centre != null && centre.forCodex
           ? switch (codexThreadOn(
@@ -4523,6 +4696,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         links: widget.links,
         git: _git,
         tracker: _tracker,
+        routineTerminals: _routineTerminals,
       ),
     );
     // The blocks' colours, the session whose colour a block may wear: the

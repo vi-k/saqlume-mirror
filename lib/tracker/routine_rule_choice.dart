@@ -4,12 +4,15 @@
 // the owner at the trial).
 
 import '../core/model/load_pause.dart';
+import '../core/model/routine_task.dart' show RoutineKind, routineManualRule;
 import '../launch/launch_login.dart';
 
-/// How a routine's rule runs it, in the order the form offers them: once
-/// first (the owner at the trial of task 393: «при создании "Один раз"
-/// пусть идёт первым пунктом»).
+/// How a routine's rule runs it, in the order the form offers them: by hand,
+/// then once (task 522).
 enum RoutineRuleKind {
+  /// Only when started: `manual` (task 522).
+  manual,
+
   /// Once, at a moment: `once 2026-12-20 09:00` (task 393).
   once,
 
@@ -27,7 +30,14 @@ enum RoutineRuleKind {
 
   /// At a time of day on a day of every month: `at 10:00 monthly 15` (task
   /// 335).
-  month,
+  month;
+
+  /// What starts a routine of such a rule.
+  RoutineKind get starts => switch (this) {
+    manual => RoutineKind.manual,
+    once => RoutineKind.once,
+    every || daily || at || month => RoutineKind.periodic,
+  };
 }
 
 /// The unit of an interval, as its rule writes it.
@@ -131,6 +141,8 @@ final class RoutineRuleChoice {
     if (text.isEmpty) return fresh;
     final parts = text.split(RegExp(r'\s+'));
     switch (parts) {
+      case [routineManualRule]:
+        return fresh.copyWith(kind: RoutineRuleKind.manual);
       case ['every', final interval]:
         final match = RegExp(r'^(\d{1,4})([mhd])$').firstMatch(interval);
         final count = int.tryParse(match?.group(1) ?? '');
@@ -197,6 +209,7 @@ final class RoutineRuleChoice {
   /// The rule its header writes. A time of day on no day is no rule the
   /// helper takes: [complete] says so.
   String get rule => switch (kind) {
+    RoutineRuleKind.manual => routineManualRule,
     RoutineRuleKind.every => 'every $count${unit.name}',
     RoutineRuleKind.daily => 'at $time daily',
     RoutineRuleKind.at when days.length == routineWeekdays.length =>
@@ -226,6 +239,7 @@ final class RoutineRuleChoice {
   bool get complete => switch (kind) {
     RoutineRuleKind.every => count >= 1,
     RoutineRuleKind.at => days.isNotEmpty,
+    RoutineRuleKind.manual ||
     RoutineRuleKind.daily ||
     RoutineRuleKind.month ||
     RoutineRuleKind.once => true,

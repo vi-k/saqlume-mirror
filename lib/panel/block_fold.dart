@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../app/action_log.dart';
+import '../window/panel_tab.dart';
 import 'block_arrangement.dart' show CompactBlockKind;
 import 'blocks/agent_marks.dart';
 
@@ -158,4 +159,24 @@ class BlockNamesProject extends InheritedWidget {
   @override
   bool updateShouldNotify(BlockNamesProject oldWidget) =>
       names != oldWidget.names;
+}
+
+/// The tab of the right panel a block under it stands in, none on the left:
+/// a block at home goes by its short name, «Archive», and by its full one,
+/// «Task Archive», anywhere else, where its neighbours do not say whose it is
+/// (task 522).
+class BlockTab extends InheritedWidget {
+  const BlockTab({super.key, required this.tab, required super.child});
+
+  final PanelTab? tab;
+
+  /// Whether the block of [kind] under [context] stands in its own tab; yes
+  /// outside any panel.
+  static bool isHome(BuildContext context, CompactBlockKind kind) {
+    final here = context.dependOnInheritedWidgetOfExactType<BlockTab>();
+    return here == null || here.tab == PanelTab.homeOf(kind);
+  }
+
+  @override
+  bool updateShouldNotify(BlockTab oldWidget) => tab != oldWidget.tab;
 }

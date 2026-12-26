@@ -6840,6 +6840,30 @@ final class SessionTrackerTests: XCTestCase {
         }
     }
 
+    /// But a session whose word in the book says it waits for the owner, who
+    /// has not seen it, calls them still (task 529).
+    func testABackgroundSessionFirstSeenAtRestCallsForAWaitNotSeen() throws {
+        let parked = Date(timeIntervalSince1970: 1_777_000_400)
+        let now = parked.addingTimeInterval(86_400)
+        for seen in [false, true] {
+            let tracker = backgroundTracker(files: MetadataPerProcess(byPID: backgroundFiles(parkedAt: parked)))
+            let since = parked.addingTimeInterval(600)
+            let word = SessionWait(
+                whom: .owner, what: "Ответ", saidAt: ExactMoment(since.addingTimeInterval(-1)),
+                since: ExactMoment(since), carriedAt: nil, term: nil, renewal: nil, basis: [], seen: seen)
+            tracker.setWaits([SessionTracker.waitKey(.claude, "job-session"): HeardWait(
+                word: word, until: nil, hasWaker: false, timersOf: nil)])
+            for seconds in [0.0, 5, 10] {
+                let delta = tracker.reconcile(
+                    processes: backgroundMachine(window: false), events: [], now: now.addingTimeInterval(seconds))
+                let row = try XCTUnwrap(delta.sessions.first { $0.rootIdentity.pid == 72 })
+                XCTAssertEqual(row.state, .waitingInput, "\(seconds)")
+                XCTAssertEqual(row.attention, seen ? .seen : .unseen, "\(seconds)")
+                XCTAssertEqual(row.waitingSince, since, "\(seconds)")
+            }
+        }
+    }
+
     /// Left at work, it is a row: something is running on his machine and on
     /// his limits with no window to say so. The end of that turn is one he has
     /// not seen, so the row waits and calls him like any other — and once he
@@ -8185,7 +8209,8 @@ extension SessionTrackerTests {
 extension SessionTrackerTests {
     private func said(
         _ whom: SessionWait.Whom, in world: BlockedWorld, at stop: TimeInterval = 10, until: TimeInterval? = nil,
-        seen: Bool = false, carriedAt: TimeInterval? = nil, waker: Bool = false, timers: Bool = false
+        seen: Bool = false, carriedAt: TimeInterval? = nil, waker: Bool = false, timers: Bool = false,
+        tasksOut: Bool = false
     ) -> [String: HeardWait] {
         var word = SessionWait(
             whom: whom, what: "Чего жду", saidAt: ExactMoment(world.at(stop - 1)), since: ExactMoment(world.at(stop)),
@@ -8193,7 +8218,7 @@ extension SessionTrackerTests {
         word.seen = seen
         return [SessionTracker.waitKey(.codex, "S"): HeardWait(
             word: word, until: until.map(world.at), hasWaker: waker,
-            timersOf: timers ? HookEvent.Process(world.process.identity) : nil)]
+            timersOf: timers ? HookEvent.Process(world.process.identity) : nil, tasksOut: tasksOut)]
     }
 
     /// `own` over work that goes on calls nobody: neither by the job's
@@ -8261,6 +8286,34 @@ extension SessionTrackerTests {
         }
     }
 
+    /// A turn another hook sent back leaves the session's file as it was: the
+    /// tasks its `Stop` named hold the quiet for a minute, no longer, and a
+    /// file written since is believed over them.
+    func testTheTasksOfAStopHoldTheQuietUntilTheFileSpeaks() throws {
+        let world = blockedWorld()
+        _ = try world.tick(0, [world.event("PreToolUse", 0)])
+        world.tracker.setWaits(said(.own, in: world, tasksOut: true))
+        let quiet = try world.tick(12, [world.event("Stop", 10)])
+        XCTAssertEqual(quiet.state, .waitingInput)
+        XCTAssertNil(quiet.attention)
+        XCTAssertEqual(quiet.waiting?.isOwn, true)
+        XCTAssertNil(try world.tick(69).attention)
+        let calling = try world.tick(71)
+        XCTAssertEqual(calling.attention, .unseen)
+        XCTAssertNil(calling.waiting)
+
+        let reader = ScriptedSessionMetadataReader()
+        let idle = BlockedWorld(
+            tracker: makeTracker(metadataReader: reader), jobs: FixtureClaudeJobReader(), process: agentSnapshot())
+        reader.metadata = AgentSessionMetadata(
+            name: nil, reportedState: .working, stateReportedAt: idle.at(-5), sessionIDs: [])
+        _ = try idle.tick(0, [idle.event("PreToolUse", 0)])
+        reader.metadata = AgentSessionMetadata(
+            name: nil, reportedState: .waitingInput, stateReportedAt: idle.at(10.02), sessionIDs: [])
+        idle.tracker.setWaits(said(.own, in: idle, tasksOut: true))
+        XCTAssertEqual(try idle.tick(12, [idle.event("Stop", 10)]).attention, .unseen)
+    }
+
     func testAnOwnWaitWithNothingToWakeItIsNoWord() throws {
         let world = blockedWorld()
         _ = try world.tick(0, [world.event("PreToolUse", 0)])
@@ -8314,6 +8367,33 @@ extension SessionTrackerTests {
         XCTAssertEqual(again.attention, .seen)
     }
 
+    /// A cycle that falls into the second a silent turn's `Stop` is held for
+    /// the guard says the wait is carried still, or the window would drop its
+    /// banner and ring again. So does a turn another hook sent back.
+    func testAStandingWaitIsCarriedWhileTheRowWorks() throws {
+        let world = blockedWorld()
+        _ = try world.tick(0, [world.event("PreToolUse", 0)])
+        world.tracker.setWaits(said(.owner, in: world))
+        XCTAssertEqual(try world.tick(12, [world.event("Stop", 10)]).attention, .unseen)
+        world.tracker.setWaits(said(.owner, in: world, carriedAt: 30))
+        _ = try world.tick(32, [world.event("UserPromptSubmit", 30)])
+        let carried = WaitMark(for: "owner", since: world.at(10), carried: true)
+
+        world.tracker.setWaits(said(.owner, in: world))
+        let held = try world.tick(40.2, [world.event("Stop", 40)])
+        XCTAssertEqual(held.state, .working)
+        XCTAssertEqual(held.waiting, carried)
+        XCTAssertNil(held.attention)
+        XCTAssertEqual(try world.tick(45.2).waiting?.what, "Чего жду")
+
+        let back = try world.tick(50, [world.event("PreToolUse", 48)])
+        XCTAssertEqual(back.state, .working)
+        XCTAssertEqual(back.waiting, carried)
+        let again = try world.tick(60, [world.event("Stop", 55)])
+        XCTAssertEqual(again.waitingSince, world.at(10))
+        XCTAssertEqual(again.waiting?.what, "Чего жду")
+    }
+
     /// Codex's files say nothing of a stop: after the helper's restart the
     /// word is all that tells a rest from a silence, and the row waits.
     func testAWordTellsTheStopAfterTheHelpersRestart() throws {
@@ -8334,7 +8414,7 @@ extension SessionTrackerTests {
     }
 
     /// At work, at a question of permission and after a turn an error ended
-    /// the word is not read.
+    /// the word is not read. At work the row says only that it is carried.
     func testAWordIsReadOnlyAtRest() throws {
         for (event, state) in [("PreToolUse", AgentSessionState.working), ("PermissionRequest", .waitingPermission)] {
             let world = blockedWorld()
@@ -8344,7 +8424,9 @@ extension SessionTrackerTests {
             _ = try world.tick(22, [world.event(event, 20)])
             let row = try world.tick(40)
             XCTAssertEqual(row.state, state)
-            XCTAssertNil(row.waiting, event)
+            if state == .working { XCTAssertNil(row.attention) }
+            XCTAssertEqual(
+                row.waiting, state == .working ? WaitMark(for: "own", since: world.at(10), carried: true) : nil, event)
         }
     }
 

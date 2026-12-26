@@ -116,6 +116,7 @@ void main() {
                     shrinkWrap: true,
                     children: [
                       TrackerRoutineBlock(
+                        kind: tasks.first.kind,
                         book: book,
                         tasks: tasks,
                         tracker: tracker,

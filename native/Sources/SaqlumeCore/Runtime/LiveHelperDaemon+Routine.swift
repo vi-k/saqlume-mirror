@@ -65,7 +65,11 @@ extension LiveHelperDaemon {
                 isOpen: { [weak self] in await self?.routineWindowOpen() ?? false },
                 launch: { [weak self] order in await self?.askWindowToLaunch(order) },
                 end: { [weak self] order in await self?.endRoutineSession(order) ?? false },
-                say: { [weak self] order in await self?.askWindowToSay(order) ?? false }),
+                say: { [weak self] order in await self?.askWindowToSay(order) ?? false },
+                terminal: { [weak self] order in await self?.askWindowForTerminal(order) ?? false },
+                terminalEnd: { [weak self] key, routineKey in
+                    await self?.tellWindowTerminalEnd(key, routineKey)
+                }),
             prints: routinePrints(),
             clock: dependencies.clock, monotonic: dependencies.monotonicClock,
             zone: dependencies.timeZone, ready: { [weak self] in await self?.initialHookSetup?.value })
@@ -269,6 +273,37 @@ extension LiveHelperDaemon {
         }
     }
 
+    /// `app_call routine_terminal`: the window types the line of a run into a
+    /// terminal (task 522). False when it says it has none, and when there
+    /// is no window to ask; one that does not answer may have typed it.
+    func askWindowForTerminal(_ order: RoutineTerminalOrder) async -> Bool {
+        guard let appCalls = socket?.appCalls, await routineWindowOpen() else { return false }
+        let answer = try? await appCalls.call(
+            "routine_terminal",
+            arguments: [
+                "project": .string(order.project), "routine": .string(order.routineKey.value),
+                "title": .string(order.title), "run": .string(order.run), "place": .string(order.place.rawValue),
+                "by": .string(order.by.rawValue), "keeper": .string(order.keeper),
+                "address": .string(order.address),
+            ],
+            timeout: Self.routineCallTimeout)
+        switch answer?["refused"] {
+        case nil, .null?: return true
+        default: return false
+        }
+    }
+
+    /// `app_call routine_terminal_end`: the run did not begin and will not.
+    func tellWindowTerminalEnd(_ key: RunKey, _ routineKey: RoutineKey) async {
+        guard let appCalls = socket?.appCalls, await routineWindowOpen() else { return }
+        _ = try? await appCalls.call(
+            "routine_terminal_end",
+            arguments: [
+                "project": .string(key.project), "routine": .string(routineKey.value), "run": .string(key.run),
+            ],
+            timeout: Self.routineCallTimeout)
+    }
+
     /// `app_call routine_say`: the window types [order]'s words into the
     /// run's session (task 399); false when they did not go, or it did not
     /// answer.
@@ -370,8 +405,10 @@ extension LiveHelperDaemon {
         await routine.refresh(project: key)
         guard !state.isRunning else { throw TrackerRefusal.routineRunning(number) }
         guard owner || state.status == .open else { throw TrackerRefusal.routineNotOpen(number) }
+        let windowOpen = await routineWindowOpen()
+        guard windowOpen || state.terminalPlace == nil else { throw TrackerRefusal.routineNeedsWindow(number) }
         guard await routine.startNow(
-            project: key, routineKey: number, by: owner ? .owner : .trigger, windowOpen: await routineWindowOpen())
+            project: key, routineKey: number, by: owner ? .owner : .trigger, windowOpen: windowOpen)
         else { throw owner ? TrackerRefusal.routineClosed(number) : TrackerRefusal.routineNotOpen(number) }
         await noteRoutineSummary()
         return HelperRouteResponse(type: "routine_run", payload: [:])
@@ -565,8 +602,10 @@ extension LiveHelperDaemon {
         guard let desk = routineDesk() else { throw LiveHelperDaemonError.stageUnavailable }
         let project = place.index.project
         await desk.refresh(project: project)
+        let windowOpen = await routineWindowOpen()
+        guard windowOpen || routine.terminalPlace == nil else { throw TrackerRefusal.routineNeedsWindow(number) }
         guard await desk.startNow(
-            project: project, routineKey: number, by: .trigger, windowOpen: await routineWindowOpen())
+            project: project, routineKey: number, by: .trigger, windowOpen: windowOpen)
         else { throw TrackerRefusal.routineRunning(number) }
         await noteRoutineSummary()
         return HelperRouteResponse(type: "routine_run", payload: ["routine": .string(number.value)])

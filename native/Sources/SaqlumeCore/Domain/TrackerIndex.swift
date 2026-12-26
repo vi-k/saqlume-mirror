@@ -204,6 +204,9 @@ struct TrackerItemRoutine: Equatable, Sendable, Codable {
     var nextReason: String?
     var runner: RoutineRunner
     var command: String?
+    /// Where the command runs, as the header has it (task 522); nil in the
+    /// background.
+    var place: String?
     var agent: String?
     var login: String?
     var model: String?
@@ -231,6 +234,15 @@ struct TrackerItemRoutine: Equatable, Sendable, Codable {
     /// and Run now starts it rather than being refused (task 152).
     var isRunning: Bool { run != nil && phase != .away }
 
+    /// The terminal its command runs in (`TrackerDocument.routineTerminalPlace`);
+    /// nil in the background.
+    var terminalPlace: RoutinePlace? {
+        guard runner == .command, let rule, case let .success(read) = RoutineRule.parse(rule, zone: zone),
+            read.isManual
+        else { return nil }
+        return place.flatMap(RoutinePlace.init(rawValue:))
+    }
+
     init?(_ doc: TrackerDocument, zone writing: TimeZone = .current) {
         guard let status = doc.routineStatus, let runner = doc.routineRunner else { return nil }
         self.status = status
@@ -240,6 +252,7 @@ struct TrackerItemRoutine: Equatable, Sendable, Codable {
         nextReason = doc.routineNextReason
         self.runner = runner
         command = doc.routineCommand
+        place = doc.routinePlace
         agent = doc.routineAgent
         login = doc.routineLogin
         model = doc.routineModel

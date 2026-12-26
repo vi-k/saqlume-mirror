@@ -28,6 +28,7 @@ import '../console/conversation_prompt.dart' show ConsoleQuestion;
 import '../console/conversation_view.dart' show ConversationTasks;
 import '../console/drawer_colour.dart';
 import '../console/drawer_menu.dart';
+import '../console/held_header.dart' show HeldViewButton;
 import '../console/held_view.dart';
 import '../console/offers_place.dart';
 import '../console/session_words.dart'
@@ -65,6 +66,7 @@ import '../tracker/tracker_new_view.dart';
 import '../tracker/tracker_numbers.dart'
     show TrackerKnownNumbers, trackerKnownNumbers;
 import '../tracker/tracker_offers.dart' show trackerRefusalSaid;
+import '../tracker/tracker_row_entries.dart' show trackerWorkingItems;
 import '../tracker/tracker_row_parts.dart' show trackerNextType;
 import '../tracker/tracker_rows.dart' show TrackerHeldCards;
 import '../tracker/tracker_session_offers.dart';
@@ -73,6 +75,7 @@ import '../tracker/tracker_sessions.dart'
 import '../tracker/tracker_stage_actions.dart'
     show trackerStageActions, trackerStageNameOf;
 import '../tracker/tracker_task_view.dart';
+import '../tracker/tracker_working_view.dart';
 import '../world/view/world_page.dart';
 import '../world/world_runner.dart';
 import 'consent_plaque.dart';
@@ -94,6 +97,7 @@ import 'tracker_held_tabs.dart'
         trackerTasksHeldBefore;
 import 'window_controller.dart';
 import 'window_layout.dart';
+import 'window_tracker_sessions.dart' show trackerSteps;
 
 /// The centre of the window: the page the owner opened, or the console of a
 /// background job over it, under the notices that have to be read before any
@@ -209,6 +213,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// The view of each epic's tasks in its tab, by project
   /// ([WindowLayout.trackerEpicViewOf], task 261).
   late ValueListenable<Map<String, Map<int, HeldView>>> _epicViews;
+  late ValueListenable<Map<String, ProjectPageLayout>> _projectPages;
   late ValueListenable<bool> _changesListed;
   late ValueListenable<PictureView> _pictureView;
 
@@ -591,6 +596,7 @@ class _CentrePagesState extends State<CentrePages> {
     _panes = widget.window.watch((layout) => layout.sessionPanes);
     _drawerColours = widget.window.watch((layout) => layout.drawerColours);
     _epicViews = widget.window.watch((layout) => layout.trackerEpicViews);
+    _projectPages = widget.window.watch((layout) => layout.projectPages);
     _changesListed = widget.window.watch((layout) => layout.showsChangesList);
     _pictureView = widget.window.watch((layout) => layout.pictureView);
   }
@@ -1658,6 +1664,8 @@ class _CentrePagesState extends State<CentrePages> {
           conductor,
         )?.label(AppLocalizations.of(context)!),
       },
+      pages: _projectTabs(context, key),
+      pageAction: _projectAction(context),
       item: centreItemShown(controller, conductor),
       tracker: widget.tracker,
       fleeting: _fleeting(key),
@@ -1671,7 +1679,15 @@ class _CentrePagesState extends State<CentrePages> {
               filter: drawer.filter,
               onFilter: (filter) => _showConversation(key, filter: filter),
             ),
-      onShow: (path) => path == null ? _showConsole(key) : _pressTab(key, path),
+      onShow: (path) => switch ((path, _projectShown)) {
+        (final path?, _) => _pressTab(key, path),
+        (null, final whole?) => _showProjectTab(
+          key,
+          whole,
+          ProjectPageTab.project,
+        ),
+        (null, null) => _showConsole(key),
+      },
       onMove: (path, to) => widget.window.moveFileTab(key, path, to),
       onClose: (path) => _closeTab(key, path),
       // An item's page closes with its first tab; a project's does not:
@@ -1699,6 +1715,73 @@ class _CentrePagesState extends State<CentrePages> {
         if (shown != null) widget.window.setFileLook(key, shown, look);
       },
     );
+  }
+
+  /// The project with a tracker whose page the centre shows, by its folder,
+  /// absolute: its page has tabs of its own (task 532). None otherwise, and
+  /// for a project with no tracker, whose page has its first tab alone.
+  String? get _projectShown {
+    final whole = absoluteFolder(
+      centreProjectShown(controller, conductor),
+      home: widget.links.home,
+    );
+    final tracker = widget.tracker;
+    return whole != null && tracker != null && tracker.hasFolder(whole)
+        ? whole
+        : null;
+  }
+
+  /// The tabs of the project's page after its first: what is in progress,
+  /// with how much of it waits for the owner, and the analytics.
+  List<FileTabsPage> _projectTabs(BuildContext context, String key) {
+    final whole = _projectShown;
+    if (whole == null) return const [];
+    final words = AppLocalizations.of(context)!;
+    final now = projectTabShown(widget.window.layout, widget.tracker, whole);
+    return [
+      for (final (tab, label, what) in [
+        (
+          ProjectPageTab.working,
+          projectWorkingLabel(words, widget.tracker, whole),
+          ActOf.working,
+        ),
+        (ProjectPageTab.analytics, words.projectPageAnalytics, ActOf.analytics),
+      ])
+        (
+          key: ValueKey('file-tab-${tab.stop}'),
+          label: label,
+          shown: tab == now,
+          what: what,
+          onShow: () => _showProjectTab(key, whole, tab),
+        ),
+    ];
+  }
+
+  /// The button of the views of the tasks in progress, on their tab.
+  Widget? _projectAction(BuildContext context) {
+    final whole = _projectShown;
+    final layout = widget.window.layout;
+    if (whole == null ||
+        projectTabShown(layout, widget.tracker, whole) !=
+            ProjectPageTab.working) {
+      return null;
+    }
+    return HeldViewButton(
+      key: const ValueKey('project-working-view'),
+      view: layout.projectPageOf(whole).view,
+      colour: Theme.of(context).colorScheme.onSurfaceVariant,
+      onView: (view) => widget.window.changeProjectPage(
+        whole,
+        (page) => page.copyWith(view: view),
+      ),
+    );
+  }
+
+  /// [tab] of the page of the project in [whole], over no file: a press on
+  /// it.
+  void _showProjectTab(String key, String whole, ProjectPageTab tab) {
+    widget.window.changeProjectPage(whole, (page) => page.copyWith(tab: tab));
+    _pressTab(key, null);
   }
 
   /// History over the whole console of the row [key], its tab shown, with
@@ -1773,6 +1856,7 @@ class _CentrePagesState extends State<CentrePages> {
       _panes,
       _drawerColours,
       _epicViews,
+      _projectPages,
       // An epic's group of tasks and the items' names on the tabs go by the
       // tracker as read now (the review of task 125).
       ?widget.tracker,
@@ -2376,50 +2460,66 @@ class _CentrePagesState extends State<CentrePages> {
     if (controller.centreProject case final folder?) {
       final tracker = widget.tracker;
       final whole = absoluteFolder(folder, home: widget.links.home);
+      if (tracker != null && whole != null) {
+        switch (projectTabShown(widget.window.layout, tracker, whole)) {
+          case ProjectPageTab.project:
+            break;
+          case ProjectPageTab.working:
+            return TrackerWorkingView(
+              key: ValueKey('tracker-working:$whole'),
+              book: tracker,
+              project: whole,
+              page: widget.window.layout.projectPageOf(whole),
+              onPage: (change) =>
+                  widget.window.changeProjectPage(whole, change),
+              onOpen: (number) => widget.links.pressNumber(
+                tracker.list(whole)?.project ?? whole,
+                number,
+              ),
+              steps: switch (tracker.list(whole)) {
+                final list? => trackerSteps(list, controller.agentRows),
+                null => const {},
+              },
+            );
+          // How the work of the project's tracker goes (task 269).
+          case ProjectPageTab.analytics:
+            return SingleChildScrollView(
+              key: PageStorageKey('project-analytics:$whole'),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+              child: TrackerAnalyticsView(
+                key: ValueKey('tracker-analytics:$whole'),
+                call: (ask) => tracker.analytics(whole, ask),
+                note:
+                    (
+                      action, {
+                      required stage,
+                      required task,
+                      required at,
+                      nth = 1,
+                      text,
+                    }) => tracker.stageNote(
+                      whole,
+                      action,
+                      stage: stage,
+                      task: task,
+                      at: at,
+                      nth: nth,
+                      text: text,
+                    ),
+                onOpenTask: (number) =>
+                    _openNumber(tracker.list(whole)?.project ?? whole, number),
+                changes: tracker,
+                mark: () =>
+                    (tracker.workflowMark, tracker.list(whole)?.revision),
+                workflow: tracker.list(whole)?.workflow,
+              ),
+            );
+        }
+      }
       return ProjectPage(
         name: _lastPart(folder) ?? folder,
         folder: folder,
         onNewSession: () => widget.host.newSession(NewSessionInFolder(folder)),
-        // How the work of the project's tracker goes (task 269), once it
-        // has one: the book tells when its folder comes.
-        analytics: tracker == null || whole == null
-            ? null
-            : ListenableBuilder(
-                listenable: tracker,
-                builder: (context, _) => !tracker.hasFolder(whole)
-                    ? const SizedBox.shrink()
-                    : TrackerAnalyticsView(
-                        key: ValueKey('tracker-analytics:$whole'),
-                        call: (ask) => tracker.analytics(whole, ask),
-                        note:
-                            (
-                              action, {
-                              required stage,
-                              required task,
-                              required at,
-                              nth = 1,
-                              text,
-                            }) => tracker.stageNote(
-                              whole,
-                              action,
-                              stage: stage,
-                              task: task,
-                              at: at,
-                              nth: nth,
-                              text: text,
-                            ),
-                        onOpenTask: (number) => _openNumber(
-                          tracker.list(whole)?.project ?? whole,
-                          number,
-                        ),
-                        changes: tracker,
-                        mark: () => (
-                          tracker.workflowMark,
-                          tracker.list(whole)?.revision,
-                        ),
-                        workflow: tracker.list(whole)?.workflow,
-                      ),
-              ),
       );
     }
     return switch (controller.section) {
@@ -2525,6 +2625,38 @@ String? centreProjectShown(
         _consoleShown(controller, conductor) == null
     ? controller.centreProject
     : null;
+
+/// The tab shown of the page of the project in [folder], absolute (task
+/// 532): the one the owner left; the first with no tracker, which has no
+/// other, the owner's kept for when it comes.
+ProjectPageTab projectTabShown(
+  WindowLayout layout,
+  TrackerBook? tracker,
+  String? folder,
+) => folder != null && tracker != null && tracker.hasFolder(folder)
+    ? layout.projectPageOf(folder).tab
+    : ProjectPageTab.project;
+
+/// The words of the tab «In Progress» of the page of the project in
+/// [folder], how much of it waits for the owner among them, counted as the
+/// heading of the panel's block counts it.
+String projectWorkingLabel(
+  AppLocalizations words,
+  TrackerBook? tracker,
+  String folder,
+) {
+  final list = tracker?.list(folder);
+  final waiting = list == null
+      ? 0
+      : trackerWorkingItems(
+          list,
+          waitingOnly: true,
+          heardLive: (item) => trackerHeardLive(item, tracker?.sessions),
+        ).length;
+  return waiting == 0
+      ? words.blockTrackerWorking
+      : '${words.blockTrackerWorking} ${words.trackerWorkingWaiting(waiting)}';
+}
 
 /// The key the files open over [section]'s page go by ([centreFilesKey]).
 String pageFilesKey(DashboardSection section) => 'page:${section.name}';
@@ -3197,7 +3329,7 @@ final class _SessionHeld implements HeldTasks {
           type: held.type,
           workflow: held.workflow,
           routine: held.routine,
-          once: held.once,
+          routineKind: held.routineKind,
           number: held.number,
           title: held.title,
           label: held.label,

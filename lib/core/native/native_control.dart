@@ -254,6 +254,7 @@ final class NativeControl {
       'viewExplorer': view.explorer,
       'viewSource': view.source,
       'viewTodo': view.todo,
+      'viewRoutines': view.routines,
       'viewWorldTab': view.worldTab,
       'viewChangesTab': view.changesTab,
       'viewPanels': view.panels,
@@ -1272,6 +1273,7 @@ class ViewMenuLabels {
     required this.explorer,
     required this.source,
     required this.todo,
+    required this.routines,
     required this.worldTab,
     required this.changesTab,
     required this.panels,
@@ -1300,6 +1302,7 @@ class ViewMenuLabels {
   final String health;
   final String source;
   final String todo;
+  final String routines;
   final String worldTab;
   final String changesTab;
 
@@ -1337,7 +1340,7 @@ class ViewMenuLabels {
   final String revealInFinder;
 
   /// The item whose submenu holds the right panel's tabs, [explorer],
-  /// [health], [source], [todo], [worldTab] and [changesTab].
+  /// [health], [source], [todo], [routines], [worldTab] and [changesTab].
   final String panels;
 
   /// The «Tools» menu the host puts after «View», and its item that runs

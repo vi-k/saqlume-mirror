@@ -196,6 +196,50 @@ void main() {
       },
     );
 
+    test('a command that goes in a terminal is given to the window '
+        '(task 522)', () async {
+      final window = _Routine();
+      deskWith(routine: window);
+      const call = {
+        'project': '/Users/me/mail',
+        'routine': 'check-mail',
+        'title': 'Check mail',
+        'run': 'check-mail-3',
+        'place': 'bottom',
+        'by': 'owner',
+        'keeper': '/Applications/Saqlume.app/saqlume-run',
+        'address': 'abc/check-mail/check-mail-3',
+      };
+      expect(await helper.callTheWindow('routine_terminal', call), {});
+      expect(window.terminals.single.run, 'check-mail-3');
+
+      window.refusal = 'no_folder';
+      expect(await helper.callTheWindow('routine_terminal', call), {
+        'refused': 'no_folder',
+      });
+      expect(
+        await helper.callTheWindow('routine_terminal', {
+          ...call,
+          'address': r'$(id)',
+        }),
+        {'refused': 'unread'},
+      );
+      expect(window.terminals, hasLength(2));
+
+      expect(
+        await helper.callTheWindow('routine_terminal_end', {
+          'project': '/Users/me/mail',
+          'routine': 'check-mail',
+          'run': 'check-mail-3',
+        }),
+        {},
+      );
+      expect(window.terminalEnds.single.run, 'check-mail-3');
+      expect(await helper.callTheWindow('routine_terminal_end', const {}), {
+        'error': 'request_failed',
+      });
+    });
+
     test('words for its session are said once the window typed them '
         '(task 399)', () async {
       final window = _Routine();
@@ -983,4 +1027,16 @@ final class _Routine implements RoutineCalls {
     said.add(order);
     return saying;
   }
+
+  final terminals = <RoutineTerminalOrder>[];
+  final terminalEnds = <RoutineTerminalEndOrder>[];
+
+  @override
+  Future<String?> terminal(RoutineTerminalOrder order) async {
+    terminals.add(order);
+    return refusal;
+  }
+
+  @override
+  void terminalEnd(RoutineTerminalEndOrder order) => terminalEnds.add(order);
 }

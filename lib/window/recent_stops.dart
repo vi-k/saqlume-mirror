@@ -15,6 +15,7 @@ sealed class CentreStop {
 
   /// The tab of the place shown: null for the place's own, the console or
   /// the page itself; [conversationTab] for a session's Conversation;
+  /// `ProjectPageTab.stop` for a tab of a project's page (task 532);
   /// otherwise the path of a file's or a tracker item's tab, as
   /// `FileTabs.files` holds it.
   final String? tab;

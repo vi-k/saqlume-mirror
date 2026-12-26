@@ -593,7 +593,7 @@ void main() {
       final routine = trackerNewTabPath(
         project,
         kept.newDraftId(),
-        routine: true,
+        routine: RoutineKind.periodic,
       );
       final empty = trackerNewTabPath(project, kept.newDraftId());
       const settings = (
@@ -606,6 +606,7 @@ void main() {
         limit: '30',
         away: true,
         onReturn: AwayReturn.lower,
+        place: RoutinePlace.terminal,
       );
       kept
         ..keepNewDraft(
@@ -732,6 +733,7 @@ void main() {
         limit: '',
         away: false,
         onReturn: null,
+        place: RoutinePlace.background,
       );
       kept
         ..keepNewDraft(tab, title: 'Nightly', body: '', routine: settings)
@@ -2997,463 +2999,117 @@ void main() {
       expect(lead.sent, [told(en.trackerToldRelease(1, 'Icons'))]);
     });
 
-    group('the lead of a closed epic', () {
-      // The owner's word of 2026-11-23: «да, выгружай ведущую при закрытии
-      // эпика / но и сделай возможность закрыть сессию из меню эпика».
-      Map<String, Object?> epic({bool closed = false}) => itemJson(
+    // The end of a lead is the helper's (task 530): it marks the session,
+    // tells it to wrap up and says when it has; the window removes it
+    // (`SessionEnder`, `session_ender_test.dart`).
+    group("an epic's lead that ends", () {
+      Map<String, Object?> epic() => itemJson(
         1,
         title: 'Icons',
         isEpic: true,
         status: null,
         session: 'claude l1',
-      )..['closed'] = closed ? '2026-11-23 12:00' : null;
-
-      final finished = <String>[];
-      setUp(finished.clear);
-
-      Future<TrackerBook> closing(FakeSessionInput lead) => over(
-        [epic(), itemJson(2, epic: 1, status: 'review', session: 'claude l1')],
-        fakeSessions(inputs: {'claude l1': lead}, finished: finished),
-        after: [
-          epic(closed: true),
-          itemJson(2, epic: 1, status: 'done'),
-        ],
       );
 
-      // The owner's word of 2026-11-27: «как сделать так, чтобы сессия
-      // чистила за собой в конце?», then «делай завершение с уборкой», and
-      // «да, делай сигнал от сессии, и удаляй после него».
-      test('idle, is told to wrap up, and removed once it says it has and '
-          'its turn is over; the helper leaves its note', () async {
+      SessionEnding asked() => SessionEnding(
+        project: project,
+        kind: 'epic',
+        number: 1,
+        title: 'Icons',
+        outcome: 'asked',
+        at: DateTime(2026, 12, 26, 9),
+      );
+
+      List<Object?> ends() => [
+        for (final request in helper.requests)
+          if (request.type == 'tracker_end_session') request.payload['action'],
+      ];
+
+      test('closed by the owner, hears the words of the helper alone, which '
+          'say to wrap up too', () async {
         final lead = FakeSessionInput();
-        final book = await closing(lead);
-
-        await book.change(
-          project,
-          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
-          words: en,
-        );
-
-        expect(lastChange()['delivered'], isFalse);
-        expect(lead.sent, [told(en.trackerToldEnd('closed', 1, 'Icons'))]);
-        expect(book.wrappingUp(project, 1), isTrue);
-
-        // At work on it, and says it has wrapped up before its turn is over.
-        lead.atWork = true;
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-        lead.readyToEndAt = DateTime.now();
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-        expect(lead.removed, 0, reason: 'its turn goes on');
-
-        lead.atWork = false;
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-        expect(lead.removed, 1);
-        expect(finished, ['claude l1'], reason: 'out of the queues (task 480)');
-        expect(lead.ended, 0, reason: 'removed, not unloaded');
-        expect(lead.sent, hasLength(1));
-        expect(book.wrappingUp(project, 1), isFalse);
-
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-        expect(lead.removed, 1);
-      });
-
-      // Task 233, requirement 6: «Закрытие эпика, кто бы его ни закрыл,
-      // заканчивает работу лида: уборка, затем выход сессии». The lead
-      // closes its epic itself on the owner's verdict (`set_task done`):
-      // the window sees it in the list it reads at the snapshot, the epic
-      // gone into the archive.
-      group('closed by the lead itself', () {
-        Future<(TrackerBook, FakeSessionInput)> closedByLead({
-          required bool archived,
-        }) async {
-          final lead = FakeSessionInput();
-          final book = await over([
-            epic(),
-            itemJson(2, epic: 1, status: 'review'),
-          ], fakeSessions(inputs: {'claude l1': lead}));
-          helper
-            ..reply(
-              'tracker_list',
-              listJson(project, revision: 2, archive: archiveJson('v2')),
-            )
-            ..replyBy(
-              'tracker_archive',
-              (_) => {
-                'version': 'v2',
-                'rows': [
-                  if (archived) rowJson(1, title: 'Icons', kind: 'epic'),
-                  rowJson(2, epic: 1),
-                ],
-                'next': null,
-              },
-            );
-          helper.publish(snapshotWith({project: 2}));
-          await pumpEventQueue();
-          return (book, lead);
-        }
-
-        test('is told to wrap up, and removed once it says it has and its '
-            'turn is over', () async {
-          final (book, lead) = await closedByLead(archived: true);
-
-          expect(lead.sent, [
-            told(en.trackerToldEnd('led', 1, 'Icons')),
-          ], reason: 'the window tells it to wrap up');
-          expect(lead.removed, 0);
-
-          lead.readyToEndAt = DateTime.now();
-          helper.publish(snapshotWith({project: 2}));
-          await pumpEventQueue();
-          expect(lead.removed, 1);
-          expect(lead.ended, 0, reason: 'removed, not unloaded');
-          expect(lead.sent, hasLength(1));
-          expect(book.wrappingUp(project, 1), isFalse);
-        });
-
-        // The first review of task 233: the list the answer to another
-        // change of the owner's brings is the first to show the epic gone.
-        test(
-          'seen first in the answer to another change, is told once',
-          () async {
-            final lead = FakeSessionInput();
-            final book = await over([
-              epic(),
-              itemJson(2, epic: 1, status: 'review'),
-              itemJson(4, title: 'Other'),
-            ], fakeSessions(inputs: {'claude l1': lead}));
-            final gone = listJson(
-              project,
-              revision: 2,
-              items: [itemJson(4, title: 'Other')],
-              archive: archiveJson('v2'),
-            );
-            helper
-              ..reply('tracker_list', gone)
-              ..reply('tracker_change', gone)
-              ..replyBy(
-                'tracker_archive',
-                (_) => {
-                  'version': 'v2',
-                  'rows': [
-                    rowJson(1, title: 'Icons', kind: 'epic'),
-                    rowJson(2, epic: 1),
-                  ],
-                  'next': null,
-                },
-              );
-
-            await book.change(
-              project,
-              const TrackerComment(ref: TrackerNumber(4), text: 'Later.'),
-              words: en,
-            );
-            await pumpEventQueue();
-            helper.publish(snapshotWith({project: 2}));
-            await pumpEventQueue();
-
-            expect(lead.sent, [told(en.trackerToldEnd('led', 1, 'Icons'))]);
-          },
-        );
-
-        // The owner's close read back in a list before its own answer comes
-        // is the owner's: told once, as the owner's close tells it.
-        test('the owner closing it is not taken for its close', () async {
-          final lead = FakeSessionInput();
-          final book = await over([
-            epic(),
-            itemJson(2, epic: 1, status: 'review'),
-          ], fakeSessions(inputs: {'claude l1': lead}));
-          final gone = listJson(
-            project,
-            revision: 2,
-            archive: archiveJson('v2'),
-          );
-          helper
-            ..reply('tracker_list', gone)
-            ..reply('tracker_change', {
-              ...gone,
-              'archived': [1, 2],
-            })
-            ..replyBy(
-              'tracker_archive',
-              (_) => {
-                'version': 'v2',
-                'rows': [
-                  rowJson(1, title: 'Icons', kind: 'epic'),
-                  rowJson(2, epic: 1),
-                ],
-                'next': null,
-              },
-            )
-            ..hold('tracker_change');
-          final closing = book.change(
-            project,
-            const TrackerSetStatus(number: 1, status: TrackerStatus.done),
-            words: en,
-          );
-          await pumpEventQueue();
-          helper.publish(snapshotWith({project: 2}));
-          await pumpEventQueue();
-          helper.letGo('tracker_change');
-          await closing;
-          await pumpEventQueue();
-
-          expect(lead.sent, [told(en.trackerToldEnd('closed', 1, 'Icons'))]);
-        });
-
-        // Out of the list and not in the archive: taken away by other
-        // means (deleted, deferred), not closed, and its lead goes on.
-        test('an epic gone but not into the archive leaves it going', () async {
-          final (_, lead) = await closedByLead(archived: false);
-
-          lead.readyToEndAt = DateTime.now();
-          helper.publish(snapshotWith({project: 2}));
-          await pumpEventQueue();
-          expect(lead.sent, isEmpty);
-          expect(lead.removed, 0);
-          expect(lead.ended, 0);
-        });
-      });
-
-      // The tracker's probe of 2026-11-27: the snapshot `ready_to_end` went
-      // out in still had the row of the turn before the window's words, a
-      // turn over, and the lead was removed 0.6 s after its word, before it
-      // had said a line.
-      test('a row the helper has not heard the session in since its word '
-          'is the turn before, and leaves it going', () async {
-        final lead = FakeSessionInput();
-        final book = await closing(lead);
-        await book.change(
-          project,
-          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
-          words: en,
-        );
-        expect(lead.sent, hasLength(1));
-
-        final word = DateTime.now();
-        lead.readyToEndAt = word;
-        lead.heardAt = word.subtract(const Duration(seconds: 4));
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-        expect(lead.removed, 0, reason: 'the stop before the words');
-
-        lead.heardAt = word.add(const Duration(seconds: 2));
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-        expect(lead.removed, 1);
-      });
-
-      test('a turn over without its word leaves it going', () async {
-        final lead = FakeSessionInput(
-          // Said before it was told: of another ending, not this one.
-          readyToEndAt: DateTime.now().subtract(const Duration(hours: 1)),
-        );
-        final book = await closing(lead);
-        await book.change(
-          project,
-          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
-          words: en,
-        );
-
-        lead.atWork = true;
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-        lead.atWork = false;
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-
-        expect(lead.removed, 0);
-        expect(lead.ended, 0);
-        expect(book.wrappingUp(project, 1), isTrue);
-      });
-
-      test('at work, is told once its turn is over', () async {
-        final lead = FakeSessionInput(atWork: true);
-        final book = await closing(lead);
-
-        await book.change(
-          project,
-          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
-          words: en,
-        );
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-        expect(lead.sent, isEmpty);
-        expect(lead.ended, 0);
-
-        lead.atWork = false;
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-        expect(lead.sent, [told(en.trackerToldEnd('closed', 1, 'Icons'))]);
-        expect(lead.ended, 0);
-        expect(lead.removed, 0);
-      });
-
-      test('words its console gave up on leave it going, and the window '
-          'hears of it', () async {
-        final missed = <String>[];
-        final lead = FakeSessionInput();
-        final book = await over(
-          [
-            epic(),
-            itemJson(2, epic: 1, status: 'review', session: 'claude l1'),
+        final book = await over([
+          epic(),
+        ], fakeSessions(inputs: {'claude l1': lead}));
+        const words = '[event 0-7] Saqlume: epic 1 "Icons" is closed. Wrap up.';
+        helper.reply('tracker_change', {
+          ...listJson(project, revision: 2),
+          'archived': [1],
+          'events': [
+            {'id': '0-7', 'number': 1, 'session': 'claude l1', 'text': words},
           ],
-          fakeSessions(inputs: {'claude l1': lead}, missed: missed),
-          after: [
-            epic(closed: true),
-            itemJson(2, epic: 1, status: 'done'),
-          ],
-        );
+        });
+
         await book.change(
           project,
           const TrackerSetStatus(number: 1, status: TrackerStatus.done),
           words: en,
         );
 
-        lead.dropAll();
-        lead.atWork = true;
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-        lead.atWork = false;
-        lead.readyToEndAt = DateTime.now();
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-
-        expect(lead.ended, 0);
-        expect(lead.removed, 0);
-        expect(missed.single, contains('claude l1'));
-      });
-
-      test(
-        'without words, is ended when its turn is over, as before',
-        () async {
-          final lead = FakeSessionInput(atWork: true);
-          final book = await closing(lead);
-
-          await book.change(
-            project,
-            const TrackerSetStatus(number: 1, status: TrackerStatus.done),
-          );
-          helper.publish(snapshotJson());
-          await pumpEventQueue();
-          expect(lead.ended, 0);
-
-          lead.atWork = false;
-          helper.publish(snapshotJson());
-          await pumpEventQueue();
-          expect(lead.sent, isEmpty);
-          expect(lead.ended, 1);
-          expect(finished, ['claude l1']);
-          expect(lead.removed, 0, reason: 'its conversation kept');
-        },
-      );
-
-      test('at work, is kept when the owner opens the epic again', () async {
-        final lead = FakeSessionInput(atWork: true);
-        final book = await closing(lead);
-        await book.change(
-          project,
-          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
-          words: en,
-        );
-
-        helper.reply('tracker_change', listJson(project, items: [epic()]));
-        await book.change(
-          project,
-          const TrackerSetStatus(number: 1, status: TrackerStatus.open),
-          words: en,
-        );
-        lead.atWork = false;
-        lead.readyToEndAt = DateTime.now();
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-
+        expect(lead.sent, [words]);
         expect(lead.ended, 0);
         expect(lead.removed, 0);
       });
 
-      test('the window cannot end hears of the close as before', () async {
-        final lead = FakeSessionInput(canEnd: false);
-        final book = await closing(lead);
-
-        await book.change(
-          project,
-          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
-          words: en,
-        );
-
-        expect(lastChange()['delivered'], isNull);
-        expect(lead.sent, [told(en.trackerToldEpicStatus('done', 1, 'Icons'))]);
-        expect(lead.ended, 0);
-      });
-
-      // A close sends the epic into the archive: the list the helper
-      // answers no longer has it, nor its holder.
-      test(
-        'closing an epic ends its lead even though it left the list',
-        () async {
-          final lead = FakeSessionInput();
-          final book = await closing(lead);
-          helper.reply(
-            'tracker_change',
-            listJson(project, revision: 2)..['archived'] = [1, 2],
-          );
-
-          await book.change(
-            project,
-            const TrackerSetStatus(number: 1, status: TrackerStatus.done),
-            words: en,
-          );
-
-          expect(lastChange()['delivered'], isFalse);
-          expect(lead.sent, [told(en.trackerToldEnd('closed', 1, 'Icons'))]);
-
-          lead.readyToEndAt = DateTime.now();
-          helper.publish(snapshotJson());
-          await pumpEventQueue();
-          expect(lead.removed, 1);
-          expect(lead.ended, 0);
-        },
-      );
-
-      test('End the session tells it to wrap up after its turn, then '
-          'removes it once it says it has; the epic stays open', () async {
+      test('End the session asks the helper; pressed again while it wraps up, '
+          'ends it at once and calls the end off', () async {
         final lead = FakeSessionInput(atWork: true);
+        final finished = <String>[];
         final book = await over([
           epic(),
           itemJson(3, isEpic: true, status: null),
-        ], fakeSessions(inputs: {'claude l1': lead}));
+        ], fakeSessions(inputs: {'claude l1': lead}, finished: finished));
+        helper.reply('tracker_end_session', {'changed': true});
 
         expect(book.canEnd(project, 1), isTrue);
         expect(book.canEnd(project, 3), isFalse, reason: 'no lead');
         expect(book.wrappingUp(project, 1), isFalse);
-        book.endSession(project, 1, words: en);
-        expect(book.wrappingUp(project, 1), isTrue);
-        expect(lead.sent, isEmpty, reason: 'its turn goes on');
-
-        lead.atWork = false;
-        helper.publish(snapshotJson());
+        book.endSession(project, 1);
         await pumpEventQueue();
-        expect(lead.sent, [told(en.trackerToldEnd('asked', 1, 'Icons'))]);
-
-        lead.readyToEndAt = DateTime.now();
-        helper.publish(snapshotJson());
-        await pumpEventQueue();
-        expect(lead.removed, 1);
+        expect(ends(), ['ask']);
         expect(lead.ended, 0);
-        expect(lead.sent, hasLength(1));
+        expect(lead.sent, isEmpty, reason: 'the helper tells it');
+
+        lead.ending = asked();
+        expect(book.wrappingUp(project, 1), isTrue);
+        book.endSession(project, 1);
+        await pumpEventQueue();
+        expect(lead.ended, 1, reason: 'a turn going cut off');
+        expect(finished, ['claude l1']);
+        expect(ends(), ['ask', 'cancel']);
+
+        lead.canEnd = false;
+        expect(book.canEnd(project, 1), isFalse);
+        book.endSession(project, 1);
+        await pumpEventQueue();
+        expect(lead.ended, 1);
+        expect(ends(), hasLength(2));
       });
 
-      test('End the session ends the console of the epic\'s process, not '
-          'another row of its conversation (task 179)', () async {
-        final resumed = FakeSessionInput();
+      test('ending for another item is not wrapping up for this one', () async {
+        final lead = FakeSessionInput()
+          ..ending = SessionEnding(
+            project: project,
+            kind: 'task',
+            number: 9,
+            title: 'Other',
+            outcome: 'done',
+            at: DateTime(2026, 12, 26, 9),
+          );
+        final book = await over([
+          epic(),
+        ], fakeSessions(inputs: {'claude l1': lead}));
+
+        expect(book.wrappingUp(project, 1), isFalse);
+      });
+
+      test("the console of the epic's process is ended, not another row of "
+          'its conversation (task 179)', () async {
+        final resumed = FakeSessionInput()..ending = asked();
         final own = FakeSessionInput();
         Map<String, Object?> led() =>
             epic()..['session_process'] = {'pid': 7, 'start_time': 1};
+        helper.reply('tracker_end_session', {'changed': true});
 
         final away = await over([
           led(),
@@ -3463,8 +3119,9 @@ void main() {
           isFalse,
           reason: 'its process has no row',
         );
-        away.endSession(project, 1, words: en);
-        expect(resumed.sent, isEmpty);
+        away.endSession(project, 1);
+        await pumpEventQueue();
+        expect(ends(), isEmpty);
 
         final book = await over(
           [led()],
@@ -3474,151 +3131,13 @@ void main() {
             byProcessOnly: true,
           ),
         );
-        expect(book.canEnd(project, 1), isTrue);
-        book.endSession(project, 1, words: en);
-        expect(own.sent, [told(en.trackerToldEnd('asked', 1, 'Icons'))]);
-        expect(resumed.sent, isEmpty);
-      });
-
-      test('the lead of another process under the same id is no lead '
-          'wrapping up: End the session asks it, and cuts no turn of it '
-          '(the fifth review of task 179)', () async {
-        final first = FakeSessionInput();
-        final second = FakeSessionInput(atWork: true);
-        Map<String, Object?> led(int pid) =>
-            epic()..['session_process'] = {'pid': pid, 'start_time': 1};
-        final book = await over(
-          [led(7)],
-          fakeSessions(
-            byProcess: {('claude l1', 7): first, ('claude l1', 8): second},
-            byProcessOnly: true,
-          ),
-        );
-        book.endSession(project, 1, words: en);
-        expect(first.sent, hasLength(1));
-
-        helper.reply(
-          'tracker_list',
-          listJson(project, revision: 2, items: [led(8)]),
-        );
-        await book.watch(project);
-        final wrapping = book.wrappingUp(project, 1);
-        book.endSession(project, 1, words: en);
-
-        expect(wrapping, isFalse);
-        expect(second.ended, 0);
-        expect(book.wrappingUp(project, 1), isTrue);
-      });
-
-      test('an epic naming no process: the lead asked is its row\'s, and '
-          'another process taking the epic is no lead wrapping up (the sixth '
-          'review of task 179)', () async {
-        final first = FakeSessionInput();
-        final second = FakeSessionInput(atWork: true);
-        final book = await over(
-          [epic()],
-          fakeSessions(
-            inputs: {'claude l1': first},
-            byProcess: {('claude l1', 8): second},
-            holderPids: {'claude l1': 7},
-          ),
-        );
-        book.endSession(project, 1, words: en);
-        expect(first.sent, hasLength(1));
-
-        helper.reply(
-          'tracker_list',
-          listJson(
-            project,
-            revision: 2,
-            items: [
-              epic()..['session_process'] = {'pid': 8, 'start_time': 1},
-            ],
-          ),
-        );
-        await book.watch(project);
-        final wrapping = book.wrappingUp(project, 1);
-        book.endSession(project, 1, words: en);
-
-        expect(wrapping, isFalse);
-        expect(second.ended, 0);
-      });
-
-      test('an epic naming no process: its lead asked goes on with /clear '
-          'and the conversation is opened again in another process, which is '
-          'neither asked to wrap up nor ended (the seventh review of task '
-          '179)', () async {
-        final first = FakeSessionInput(atWork: true);
-        final second = FakeSessionInput();
-        final pids = {'claude l1': 7};
-        final book = await over(
-          [epic()],
-          fakeSessions(
-            inputs: {'claude l1': second},
-            byProcess: {('claude l1', 7): first, ('claude l1', 8): second},
-            holderPids: pids,
-          ),
-        );
-        book.endSession(project, 1, words: en);
-        expect(first.sent, isEmpty);
-
-        pids['claude l1'] = 8;
-        first.atWork = false;
-        helper.reply(
-          'tracker_list',
-          listJson(project, revision: 2, items: [epic()]),
-        );
-        await book.watch(project);
-        // A snapshot asks the leads again, P1's turn over.
-        helper.publish(snapshotWith({project: 2}));
-        await pumpEventQueue();
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        final wrapping = book.wrappingUp(project, 1);
-        book.endSession(project, 1, words: en);
-
-        expect(first.sent, isEmpty);
-        expect(wrapping, isFalse);
-        expect(second.ended, 0);
-        expect(first.ended, 0);
-      });
-
-      test('End the session pressed again while it wraps up ends it at '
-          'once', () async {
-        final lead = FakeSessionInput();
-        final book = await over([
-          epic(),
-        ], fakeSessions(inputs: {'claude l1': lead}));
-
-        book.endSession(project, 1, words: en);
-        expect(lead.sent, [told(en.trackerToldEnd('asked', 1, 'Icons'))]);
-        lead.atWork = true;
-        book.endSession(project, 1, words: en);
-        expect(lead.ended, 1, reason: 'a turn going cut off');
         expect(book.wrappingUp(project, 1), isFalse);
-
-        lead.atWork = false;
-        lead.readyToEndAt = DateTime.now();
-        helper.publish(snapshotJson());
+        own.ending = asked();
+        expect(book.wrappingUp(project, 1), isTrue);
+        book.endSession(project, 1);
         await pumpEventQueue();
-        expect(lead.removed, 0, reason: 'forgotten once ended');
-        expect(lead.sent, hasLength(1));
-      });
-
-      test('End the session without words ends it at once', () async {
-        final lead = FakeSessionInput(atWork: true);
-        final finished = <String>[];
-        final book = await over([
-          epic(),
-        ], fakeSessions(inputs: {'claude l1': lead}, finished: finished));
-
-        book.endSession(project, 1);
-        expect(lead.ended, 1);
-        expect(finished, ['claude l1']);
-
-        lead.canEnd = false;
-        expect(book.canEnd(project, 1), isFalse);
-        book.endSession(project, 1);
-        expect(lead.ended, 1);
+        expect(own.ended, 1);
+        expect(resumed.ended, 0);
       });
     });
 

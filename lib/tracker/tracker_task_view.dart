@@ -169,7 +169,7 @@ String? trackerTabStage(TrackerBook? book, String path) {
 String trackerTabLabel(AppLocalizations words, TrackerBook? book, String path) {
   if (trackerNewTabOf(path) case final made?) {
     if (made.isEpic) return words.trackerNewEpicTab;
-    if (made.routine) return words.trackerNewRoutineTab;
+    if (made.routine != null) return words.trackerNewRoutineTab;
     return switch (made.epic) {
       final epic? => words.trackerNewTaskInEpicTab(epic),
       null => words.trackerNewTaskTab,
@@ -261,12 +261,12 @@ String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
 /// 115, 2026-12-05). The pill has no stage, the stages say it: «плашка -
 /// вариант 1» (the same day). Null before its list is read and for a tab
 /// of no item.
-({
+typedef TrackerHeld = ({
   HeldKind kind,
   TrackerTypeKey? type,
   TrackerWorkflowRef? workflow,
   bool routine,
-  bool once,
+  RoutineKind routineKind,
   bool turns,
   int number,
   String title,
@@ -280,16 +280,38 @@ String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
   ({int done, int total})? progress,
   ({String project, int number})? within,
   HeldStages? stages,
-})?
-trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
+});
+
+/// What a plate draws of the item the tab [path] shows, live in the list;
+/// none for one gone from it.
+TrackerHeld? trackerTabHeld(
+  AppLocalizations words,
+  TrackerBook? book,
+  String path,
+) {
   final item = trackerTabItem(book, path);
   final tab = trackerTabOf(path);
   if (item == null || tab == null || book == null) return null;
+  return trackerItemHeld(words, book, tab.project, item);
+}
+
+/// What a plate draws of [item] of [project]. [row], for one closed and
+/// gone from the list, is its row of the archive (task 532): its stages are
+/// those it went by, whatever the project's workflow says now, and its task
+/// is read from the archive.
+TrackerHeld trackerItemHeld(
+  AppLocalizations words,
+  TrackerBook book,
+  String project,
+  TrackerItem item, {
+  TrackerArchiveRow? row,
+}) {
+  final path = trackerTabPath(project, item.ref);
   final String state;
   var accepted = false;
   final status = item.status;
   final task = !item.isEpic && !item.isRelease;
-  final list = book.list(tab.project);
+  final list = book.list(project);
   if (!task) {
     state = trackerEpicPillText(words, item);
   } else if (status == null) {
@@ -319,7 +341,7 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
     type: task ? item.type : null,
     workflow: list?.workflow,
     routine: task && item.isRoutine,
-    once: task && item.isRoutine && item.routineOnce,
+    routineKind: item.routineKind,
     // A periodic task has no kind (task 324): its sign takes no press.
     turns: task && !item.isRoutine && !item.duplicate && !item.headerBroken,
     number: item.number,
@@ -350,18 +372,19 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
     block: trackerItemBlock(book, path),
     progress: progress == null || progress.total == 0 ? null : progress,
     within: switch (item.epic) {
-      final epic? when task => (project: tab.project, number: epic),
+      final epic? when task => (project: project, number: epic),
       _ => null,
     },
-    stages: switch (list?.workflow?.cycleOf(item)) {
+    stages: switch (row == null ? list?.workflow?.cycleOf(item) : row.cycle) {
       final cycle? when cycle.isNotEmpty => (
         cycle: cycle,
         item: item,
         read: (build) => TrackerHeldStages(
           book: book,
-          project: tab.project,
+          project: project,
           cycle: cycle,
           item: item,
+          archived: row != null,
           builder: build,
           card: true,
         ),
@@ -392,7 +415,12 @@ class TrackerHeldStages extends StatefulWidget {
     required this.builder,
     this.onPointer = false,
     this.card = false,
+    this.archived = false,
   });
+
+  /// Whether the item is gone from the list, and read from the archive
+  /// ([TrackerBook.archivedTask]).
+  final bool archived;
 
   /// Whether the read waits for the pointer over the stages.
   final bool onPointer;
@@ -449,11 +477,15 @@ class _TrackerHeldStagesState extends State<TrackerHeldStages> {
     unawaited(_read());
   }
 
+  Future<TrackerTask> _task() => widget.archived
+      ? widget.book.archivedTask(widget.project, widget.item.ref)
+      : widget.book.task(widget.project, widget.item.ref);
+
   Future<void> _read() async {
     final read = ++_reads;
     final TrackerTask task;
     try {
-      task = await widget.book.task(widget.project, widget.item.ref);
+      task = await _task();
     } on Object {
       return;
     }
@@ -482,7 +514,7 @@ class _TrackerHeldStagesState extends State<TrackerHeldStages> {
       return TrackerStageHover(
         cycle: widget.cycle,
         item: widget.item,
-        read: () => widget.book.task(widget.project, widget.item.ref),
+        read: _task,
         fresh: _fresh(),
         onRead: (task) => setState(() => _reasons = task.skipReasons),
         reasons: _reasons,
@@ -4218,7 +4250,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   trackerHeadingSign(
                     theme,
                     AgentMark(
-                      trackerRoutineSign(once: item.routineOnce),
+                      trackerRoutineSign(item.routineKind),
                       key: const ValueKey('tracker-periodic-sign'),
                       size: 11,
                       color: trackerRoutineColour(theme.brightness),
@@ -4364,6 +4396,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final open = changes && status == RoutineStatus.open;
     final idle = open && routine.run == null;
     final once = routine.once;
+    // One run by hand has no time: nothing of it to pause, to let go on or
+    // to move (task 522).
+    final manual = routine.kind == RoutineKind.manual;
     // Run now runs a paused or stopped one once too (task 393).
     final still = changes && routine.run == null;
     // A run waiting for the owner to be away has not begun: it may be run
@@ -4390,16 +4425,19 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       commandChanged: task.commandChanged,
       onSettings: changes ? () => unawaited(_routineSettings(task)) : null,
       // A run going on sets the next run as it ends.
-      onNextOnce: idle && !once ? () => unawaited(_routineNext(task)) : null,
+      onNextOnce: idle && !once && !manual
+          ? () => unawaited(_routineNext(task))
+          : null,
       onOnceAt: still && once ? () => unawaited(_routineOnceAt(task)) : null,
       onRunNow: (still || awaiting) && !task.commandChanged
           ? () => unawaited(_runRoutineNow(key))
           : null,
-      onPause: open
+      onPause: open && !manual
           ? () => unawaited(_change(TrackerRoutinePause(key: key)))
           : null,
       onResume:
           changes &&
+              !manual &&
               (status == RoutineStatus.paused ||
                   status == RoutineStatus.stopped && !once)
           ? () => unawaited(_change(TrackerRoutineResume(key: key)))
@@ -4478,7 +4516,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           routine.phase != RoutinePhase.waiting &&
           routine.phase != RoutinePhase.away,
       stands: _routineSummary(task)?.paused != null,
-      once: routine.once,
+      kind: routine.kind,
       style: trackerPlateType(theme, 12).copyWith(color: look.loud),
       quiet: look.quiet,
       onOpenLog: widget.onOpenFile,
@@ -5071,7 +5109,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       type: held.type,
       workflow: held.workflow,
       routine: held.routine,
-      once: held.once,
+      routineKind: held.routineKind,
       number: held.number,
       title: said == null ? held.title : '$said · ${held.title}',
       label: held.label,

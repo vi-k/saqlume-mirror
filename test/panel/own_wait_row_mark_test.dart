@@ -18,8 +18,9 @@ void main() {
     bool carried = false,
     String? attention,
     String? since = '2026-08-24T08:50:00.000Z',
-  }) => AgentSession.fromJson(
-    agentSessionJson(
+    bool reviewing = false,
+  }) => AgentSession.fromJson({
+    ...agentSessionJson(
       state: state,
       attention: attention,
       waiting: {
@@ -30,7 +31,8 @@ void main() {
         if (carried) 'carried': true,
       },
     ),
-  );
+    if (reviewing) 'reviewing': true,
+  });
 
   test('its state says so, in the colour of work', () {
     final words = AppLocalizationsRu();
@@ -81,6 +83,20 @@ void main() {
         expect(mark(late).sign, sign);
         final seen = row(state, overdue: true, attention: 'seen');
         expect(mark(seen).sign, isNot(sign));
+      }
+      // The review the app runs is what it waits for: it calls the same.
+      expect(mark(row('waitingInput', reviewing: true)).sign, AgentSign.cup);
+      for (final (attention, sign) in [
+        ('unseen', AgentSign.ringing),
+        ('seen', AgentSign.cup),
+      ]) {
+        final late = row(
+          'waitingInput',
+          reviewing: true,
+          overdue: true,
+          attention: attention,
+        );
+        expect(mark(late).sign, sign);
       }
     });
   }

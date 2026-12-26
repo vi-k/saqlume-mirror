@@ -68,6 +68,7 @@ void main() {
     explorer: 'Explorer',
     source: 'Source Control',
     todo: 'To Do',
+    routines: 'Routines',
     worldTab: 'World',
     changesTab: 'Changes',
     panels: 'Panels',

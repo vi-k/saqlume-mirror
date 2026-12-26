@@ -78,6 +78,11 @@ struct TopConsumer: Codable, Equatable, Sendable {
     /// owner's word of 2026-12-26, «но 9280 отмечен сиротой» (task 524).
     let buildDaemon: String?
 
+    /// Why a stop of this process is always refused (`StopProtection`), and
+    /// nothing for one that can be stopped: the window offers no stop for a
+    /// protected process and says why (task 535).
+    let stopProtection: String?
+
     init(
         programName: String,
         cpuCores: CoreEquivalents,
@@ -91,7 +96,8 @@ struct TopConsumer: Codable, Equatable, Sendable {
         sessionID: String? = nil,
         sessionName: String? = nil,
         orphaned: Bool = false,
-        buildDaemon: BuildDaemonKind? = nil
+        buildDaemon: BuildDaemonKind? = nil,
+        stopProtection: StopProtection? = nil
     ) {
         self.programName = programName
         self.cpuCores = cpuCores
@@ -106,6 +112,7 @@ struct TopConsumer: Codable, Equatable, Sendable {
         self.sessionName = sessionName
         self.orphaned = orphaned ? true : nil
         self.buildDaemon = buildDaemon?.wireName
+        self.stopProtection = stopProtection?.rawValue
     }
 
     /// `sessionID` here and `session_id` on the wire: the snake-case strategies
@@ -126,6 +133,7 @@ struct TopConsumer: Codable, Equatable, Sendable {
         case sessionName
         case orphaned
         case buildDaemon
+        case stopProtection
     }
 }
 

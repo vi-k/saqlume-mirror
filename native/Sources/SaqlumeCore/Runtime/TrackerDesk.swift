@@ -942,6 +942,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// A periodic task not open asked for what only an open one does: a
     /// pause, a run once. `tracker_routine_not_open`.
     case routineNotOpen(RoutineKey)
+    /// Its command runs in the window's terminal, and there is no window
+    /// (task 522).
+    case routineNeedsWindow(RoutineKey)
     /// A run is going on already. `tracker_routine_running`.
     case routineRunning(RoutineKey)
     /// No such run is going on, or not in that phase.
@@ -1329,6 +1332,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .routineKeyTaken: "tracker_routine_key_taken"
         case .routineByKey: "tracker_routine_by_key"
         case .routineNotOpen: "tracker_routine_not_open"
+        case .routineNeedsWindow: "tracker_routine_needs_window"
         case .routineRunning: "tracker_routine_running"
         case .routineNotRunning: "tracker_routine_not_running"
         case .isAnEpic: "tracker_no_such_item"
@@ -1606,6 +1610,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "quote what they wrote in its feed or typed into your console since, as they wrote it."
         case let .routineClosed(key):
             return "Routine @\(key) is closed."
+        case let .routineNeedsWindow(key):
+            return "Routine @\(key) runs its command in a terminal of Saqlume's window, and the window is not "
+                + "open: nothing was started. Ask the owner to open Saqlume."
         case let .routineNotOpen(key):
             return "Routine @\(key) is not open: it is paused, stopped or closed."
         case let .routineRunning(key):
@@ -4967,10 +4974,12 @@ actor TrackerDesk {
     /// and pictures, each with the tasks it names: each line is said by
     /// itself (the owner's word of 2026-12-08, task 170): «принимаю» on one
     /// line is said to the task the entry is said to, «бери #143» on the
-    /// next to task 143. A line inside a fenced block of code names none.
+    /// next to task 143. The two on one line are said so too (task 530,
+    /// `TrackerAcceptance.apartFromTheNext`). A line inside a fenced block of
+    /// code names none.
     static func ownersLines(_ words: String, by names: TrackerMentions) -> [OwnersLine] {
         var fence: String?
-        return words.scalarComponents(separatedBy: "\n").map { line in
+        return words.scalarComponents(separatedBy: "\n").flatMap(TrackerAcceptance.apartFromTheNext).map { line in
             let blank = line.replacingOccurrences(of: #"\[Image #\d+\]"#, with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespaces).isEmpty
             let mark = TrackerAcceptance.fenceMark(line)
@@ -8497,6 +8506,11 @@ actor TrackerDesk {
             known[other.id] = same
             return same
         }
+    }
+
+    /// The open items [holder] holds or leads now (`work(in:of:)`).
+    func openWork(of holder: TrackerHeld) -> [TrackerItem] {
+        work(in: current.items, of: holder)
     }
 
     /// The index with the numbers of the open items [holder] holds or leads

@@ -1527,27 +1527,13 @@ final class TrackerBook extends ChangeNotifier {
     // as it takes it. Any change a session hears of the window does not
     // type goes as not typed: the list may lag the helper's, which leaves
     // a note only for a holder it knows live.
-    // An epic closed whose lead the window ends is typed nothing: the lead
-    // goes, and its conversation, opened again, gets the helper's note.
-    final ending = before == null ? null : _leadToEnd(before, change);
-    final typing =
-        about == null || words == null || before == null || ending != null
+    final typing = about == null || words == null || before == null
         ? null
         : _typing(before, about);
     final sent = about != null && typing == null
         ? _undelivered(change)
         : change;
     if (typing != null) _inFlight.add((typing.holder, typing.process));
-    // An epic the owner closes is not one its lead closed, whichever answer
-    // comes first, this change's or a list read meanwhile ([_vanished]).
-    final closes = switch (change) {
-      TrackerSetStatus(:final number, status: TrackerStatus.done) => (
-        key,
-        number,
-      ),
-      _ => null,
-    };
-    if (closes != null) _ownerCloses.add(closes);
     final gone = _removed(key, change);
     // The holder a decision went to instead of [typing]'s, held in flight
     // as it is typed into.
@@ -1565,23 +1551,6 @@ final class TrackerBook extends ChangeNotifier {
       gone.forEach(_forgetLines);
       final after = TrackerList.fromJson(answer);
       _accept(key, after, created: change is TrackerCreate);
-      if (ending != null) {
-        // Named as it was before the close: a closed epic goes into the
-        // archive, out of the list the helper answers.
-        final epic = _numbered(before!, ending.number);
-        _ending[(key, ending.number)] = _Ending(
-          ending.holder,
-          words == null || epic == null
-              ? null
-              : words.trackerToldEnd('closed', ending.number, epic.title),
-          archived: switch (answer['archived']) {
-            final List<Object?> numbers => numbers.contains(ending.number),
-            _ => false,
-          },
-          process: _leadProcess(epic),
-        );
-        _endIdleLeads();
-      }
       // The events of the stages, as the helper wrote them, each into its
       // holder's console; one the window does not print the helper tells.
       final events = TrackerStageEvent.listOf(answer);
@@ -1688,10 +1657,6 @@ final class TrackerBook extends ChangeNotifier {
     } finally {
       if (typing != null) _inFlight.remove((typing.holder, typing.process));
       if (moved != null) _inFlight.remove(moved);
-      if (closes != null) {
-        _ownerCloses.remove(closes);
-        _vanished.remove(closes);
-      }
     }
   }
 
@@ -1773,106 +1738,6 @@ final class TrackerBook extends ChangeNotifier {
     (String, TrackerProcess?) b,
   ) => a.$1 == b.$1 && (a.$2 == null || b.$2 == null || a.$2 == b.$2);
 
-  /// The leads the owner ends, by project and epic: of epics the owner
-  /// closed, and those ⋯ «End the session» ends. Each is told to wrap up
-  /// and removed once it says it has ([_endIdleLeads]). Kept for this run
-  /// of the window only.
-  final Map<(String, int), _Ending> _ending = {};
-
-  /// The epics whose live leads a list the helper sent no longer shows
-  /// open, by project and number: gone out of the list, as the lead's own
-  /// `set_task done` on the owner's verdict sends its epic into the
-  /// archive (task 233), or shown closed. Each waits on the archive: one
-  /// shown closed, or read in the archive as an epic, was closed by its
-  /// lead, and the lead is ended as the owner's close ends it ([_ending],
-  /// [_confirmVanished]); one the archive, read at the version the list
-  /// names now, holds no row of went some other way, and is forgotten.
-  ///
-  /// Task 233, requirement 6: «Закрытие эпика, кто бы его ни закрыл,
-  /// заканчивает работу лида: уборка, затем выход сессии».
-  final Map<(String, int), _Vanished> _vanished = {};
-
-  /// The epics of the owner's closes going ([change]): theirs, not their
-  /// leads', whatever list comes back first.
-  final Set<(String, int)> _ownerCloses = {};
-
-  /// Notes in [_vanished] the open epics of [before] with a lead the
-  /// window can end that [after], the list read next, shows closed or
-  /// does not show; a list of a tracker not there shows nothing of them.
-  void _noteVanished(String key, TrackerList? before, TrackerList after) {
-    if (before == null || !after.exists) return;
-    for (final epic in before.items) {
-      if (!epic.isEpic || epic.closed != null) continue;
-      final place = (key, epic.number);
-      if (_ending.containsKey(place) || _ownerCloses.contains(place)) {
-        continue;
-      }
-      final kept = _numbered(after, epic.number);
-      if (kept != null && kept.closed == null) continue;
-      final holder = _endable(epic);
-      if (holder == null) continue;
-      _vanished[place] = _Vanished(holder, epic.title, _leadProcess(epic));
-    }
-  }
-
-  /// Takes each epic of [key] in [_vanished] on, as its list and archive
-  /// tell now: its lead is ended once the close shows as its lead's
-  /// ([_vanished]), told in the app's language that the epic is closed.
-  void _confirmVanished(String key) {
-    if (_disposed) return;
-    var ends = false;
-    for (final MapEntry(key: place, value: gone) in [..._vanished.entries]) {
-      if (place.$1 != key) continue;
-      final list = _lists[key];
-      final epic = list == null ? null : _numbered(list, place.$2);
-      if (_ending.containsKey(place) ||
-          _ownerCloses.contains(place) ||
-          epic != null && epic.closed == null) {
-        _vanished.remove(place);
-        continue;
-      }
-      final rows = _archives[key];
-      final archived = rows?.row(place.$2)?.isEpic ?? false;
-      if (epic == null && !archived) {
-        final listed = list?.archiveVersion;
-        if (listed == null ||
-            rows != null && rows.complete && rows.version == listed) {
-          _vanished.remove(place);
-        }
-        continue;
-      }
-      _vanished.remove(place);
-      _ending[place] = _Ending(
-        gone.holder,
-        lookupAppLocalizations(_controller.resolvedLocale)
-            .trackerToldEnd('led', place.$2, gone.title),
-        archived: archived,
-        process: gone.process,
-      );
-      ends = true;
-    }
-    if (ends) _endIdleLeads();
-  }
-
-  /// The epic [change] closes and its live lead, when the window can end
-  /// that lead; else null. The owner's word of 2026-11-23: «да, выгружай
-  /// ведущую при закрытии эпика».
-  ({int number, String holder})? _leadToEnd(
-    TrackerList list,
-    TrackerChange change,
-  ) {
-    if (change case TrackerSetStatus(
-      :final number,
-      status: TrackerStatus.done,
-    )) {
-      final epic = _numbered(list, number);
-      if (epic == null || !epic.isEpic) return null;
-      final holder = _endable(epic);
-      if (holder != null) return (number: number, holder: holder);
-    }
-    return null;
-  }
-
   /// The lead of [epic] when it is live and the window can end it.
   String? _endable(TrackerItem epic) {
     final sessions = this.sessions;
@@ -1884,95 +1749,6 @@ final class TrackerBook extends ChangeNotifier {
       return null;
     }
     return sessions.consoleOf(holder, process)?.canEnd == true ? holder : null;
-  }
-
-  /// Takes each lead of [_ending] on: once its turn is over it is told to
-  /// wrap up, cleaning up after itself as its project's rules say, and to
-  /// say so by `ready_to_end`; once it has said so since and its turn is
-  /// over, it is removed ([TrackerSessionInput.remove]). One that never
-  /// says so stays: ⋯ «End the session» pressed again ends it. Without
-  /// words to tell it is ended at its turn's end, its conversation kept.
-  /// Forgets those whose epic was opened again (when the close was what
-  /// ended them) or changed its lead, those the window can no longer end,
-  /// and one whose words its console gave up on: the session stays, and
-  /// the window hears of it. Asked after each change and at every
-  /// snapshot.
-  ///
-  /// The owner's word of 2026-11-27: «как сделать так, чтобы сессия чистила
-  /// за собой в конце? сейчас я вручную запускал /end», then «делай
-  /// завершение с уборкой», and asked whether the session could say itself
-  /// that it may be ended, «да, делай сигнал от сессии, и удаляй после
-  /// него».
-  void _endIdleLeads() {
-    if (_disposed) return;
-    _endIdleRuns();
-    if (_ending.isEmpty) return;
-    final sessions = this.sessions;
-    for (final MapEntry(key: place, value: ending) in [..._ending.entries]) {
-      final holder = ending.holder;
-      final epic = switch (_lists[place.$1]) {
-        final list? => _numbered(list, place.$2),
-        null => null,
-      };
-      final input = sessions?.consoleOf(holder, ending.process);
-      // An epic the close sent into the archive is out of the list: its
-      // lead is still ended. The close lets the holder go, so an epic
-      // closed and not yet archived has none, and is left only when it is
-      // opened again or another session took it.
-      final left = switch (epic) {
-        null => !ending.archived,
-        _ when ending.asked => !ending.isOf(epic.session, _leadProcess(epic)),
-        _ =>
-          epic.closed == null ||
-              epic.session != null &&
-                  !ending.isOf(epic.session, _leadProcess(epic)),
-      };
-      if (left ||
-          sessions == null ||
-          !sessions.liveOf(holder, ending.process) ||
-          input == null ||
-          !input.canEnd) {
-        _ending.remove(place);
-        continue;
-      }
-      final text = ending.text;
-      if (text == null) {
-        if (input.atWork) continue;
-        _ending.remove(place);
-        sessions.finished(holder, ending.process);
-        input.end();
-        continue;
-      }
-      final toldAt = ending.toldAt;
-      if (toldAt == null) {
-        if (input.atWork ||
-            !input.ready ||
-            input.askingOwner ||
-            _busy(holder, ending.process)) {
-          continue;
-        }
-        final at = DateTime.now();
-        final took = input.send(
-          '$trackerToldMark$text',
-          onDropped: () {
-            if (_disposed || !identical(_ending[place], ending)) return;
-            _ending.remove(place);
-            _missed(place.$1, place.$2, holder);
-          },
-        );
-        if (took) ending.toldAt = at;
-        continue;
-      }
-      // Its word that it has wrapped up, said since it was told, and a row
-      // from after it: the snapshot the word went out in still shows the
-      // turn before the words, over (the tracker's probe of 2026-11-27).
-      final ready = input.readyToEndAt;
-      if (ready == null || ready.isBefore(toldAt) || input.atWork) continue;
-      if (input.heardAt?.isBefore(ready) ?? false) continue;
-      _ending.remove(place);
-      sessions.finished(holder, ending.process);
-      input.remove();
-    }
   }
 
   /// The sessions of periodic runs that ended «nothing», by holder, with
@@ -2005,14 +1781,14 @@ final class TrackerBook extends ChangeNotifier {
     return true;
   }
 
-  /// Removes each session of [_endingRuns] whose turn is over, as a lead
-  /// that wrapped up is removed ([_endIdleLeads]): a run that found nothing
+  /// Removes each session of [_endingRuns] whose turn is over, asked after
+  /// each change and at every snapshot: a run that found nothing
   /// leaves no grey row behind, run after run (the owner's word of
   /// 2026-12-16, «так эти сессии и будут копиться?»). Forgets one gone, one
   /// the window can no longer end, and one the owner's words were seen for
   /// ([TrackerSessionInput.ownerWords]): that one stays theirs.
   void _endIdleRuns() {
-    if (_endingRuns.isEmpty) return;
+    if (_disposed || _endingRuns.isEmpty) return;
     final sessions = this.sessions;
     for (final MapEntry(key: holder, value: process) in [
       ..._endingRuns.entries,
@@ -2037,7 +1813,7 @@ final class TrackerBook extends ChangeNotifier {
       if (input.atWork) continue;
       _endingRuns.remove(holder);
       sessions.finished(holder, process);
-      input.remove();
+      unawaited(input.remove());
     }
   }
 
@@ -2049,56 +1825,54 @@ final class TrackerBook extends ChangeNotifier {
     return epic != null && epic.isEpic && _endable(epic) != null;
   }
 
-  /// ⋯ «End the session» of epic [number] of [project]: its lead is told
-  /// in [words] to wrap up once its turn is over, and removed once it says
-  /// it has ([_endIdleLeads]). Pressed again while it wraps up ([wrappingUp])
-  /// or without [words], it is ended now, a turn going cut off, its
-  /// conversation kept: a session that never says it has wrapped up is not
-  /// left going. The epic keeps it as its lead.
-  void endSession(String project, int number, {AppLocalizations? words}) {
+  /// ⋯ «End the session» of epic [number] of [project]: the helper marks
+  /// its lead as ending and asks it to wrap up; the window removes it once
+  /// it says it has and the owner has read its answer (`SessionEnder`, task
+  /// 530). Pressed again while it wraps up ([wrappingUp]), it is ended now,
+  /// a turn going cut off, its conversation kept: a session that never says
+  /// it has wrapped up is not left going. The epic keeps it as its lead.
+  void endSession(String project, int number) {
     act(Act(OwnerAction.itemSession, item: number, what: ActOf.end));
     final key = _keyOf(project);
     final list = _lists[key];
     final epic = list == null ? null : _numbered(list, number);
     final holder = epic == null ? null : _endable(epic);
     if (holder == null) return;
-    final process = _leadProcess(epic);
-    // Pressed again for the lead it wraps up, not for another process
-    // that took the epic under the same id (the fifth review of task 179).
-    if (words == null ||
-        (_ending[(key, number)]?.isOf(holder, process) ?? false)) {
-      _ending.remove((key, number));
+    final now = wrappingUp(project, number);
+    if (now) {
+      final process = _leadProcess(epic);
       sessions!
         ..finished(holder, process)
         ..consoleOf(holder, process)!.end();
-      return;
     }
-    _ending[(key, number)] = _Ending(
-      holder,
-      words.trackerToldEnd('asked', number, epic!.title),
-      asked: true,
-      process: process,
-    );
-    _endIdleLeads();
+    unawaited(_tellEnd(key, number, ask: !now));
   }
 
-  /// Whether the lead of epic [number] of [project] is being ended: told to
-  /// wrap up, or to be told once its turn is over. ⋯ then offers to end it
-  /// at once ([endSession]).
+  Future<void> _tellEnd(String key, int number, {required bool ask}) async {
+    try {
+      await _controller.trackerEndSession(key, number, ask: ask);
+    } on Object catch (error) {
+      // One already ended has nothing to call off that the owner would miss.
+      if (ask) noteRefusal(key, error);
+    }
+  }
+
+  /// Whether the lead of epic [number] of [project] is being ended: the
+  /// helper marks it so ([TrackerSessionInput.ending]). ⋯ then offers to
+  /// end it at once ([endSession]).
   bool wrappingUp(String project, int number) {
     final key = _keyOf(project);
-    final ending = _ending[(key, number)];
     final list = _lists[key];
     final epic = list == null ? null : _numbered(list, number);
-    return ending != null &&
-        epic != null &&
-        ending.isOf(epic.session, _leadProcess(epic));
+    final holder = epic?.session;
+    if (holder == null) return false;
+    final ending = sessions?.consoleOf(holder, _leadProcess(epic))?.ending;
+    return ending != null && ending.number == number && ending.project == key;
   }
 
   /// The process of [epic]'s lead now: as its header names it, else, for
   /// an epic from before task 179 that names none, the process of its
-  /// lead's row. Who is asked to wrap up, who is ended, and whether the
-  /// lead is still the one asked are all told by it: a lead that went on
+  /// lead's row. Who is ended is told by it: a lead that went on
   /// with `/clear`, its conversation opened again in another process, is
   /// another lead under the same id (the sixth and seventh reviews of task
   /// 179).
@@ -2957,19 +2731,15 @@ final class TrackerBook extends ChangeNotifier {
     }
   }
 
-  /// An epic [list] no longer shows open may have been closed by its lead
-  /// ([_vanished]), whether the list was read at a snapshot or answered to
-  /// a change of the window's: the first to show it gone may be either
-  /// (the first review of task 233).
+  /// Takes [list], read at a snapshot or answered to a change of the
+  /// window's.
   void _accept(String key, TrackerList list, {bool created = false}) {
-    _noteVanished(key, _lists[key], list);
     _lists[key] = list;
     _forgetTaken(key);
     if (list.exists) _forgetAnswers(key, list);
     // A folder just made is there, whatever the list says of it.
     _folders[key] = list.exists || created;
     _followArchive(key, list.archiveVersion);
-    _confirmVanished(key);
     // A review nobody is left to run is said out loud (task 390).
     if (list.exists) _controller.announceStuckReviews(list.project, list.items);
     _notify();
@@ -3098,7 +2868,6 @@ final class TrackerBook extends ChangeNotifier {
         complete: complete,
       );
       _archiveProblems.remove(key);
-      _confirmVanished(key);
       _notify();
     } while (cursor != null);
   }
@@ -3137,7 +2906,7 @@ final class TrackerBook extends ChangeNotifier {
   }
 
   void _onController() {
-    _endIdleLeads();
+    _endIdleRuns();
     final connected = _controller.isConnected;
     final returned = connected && !_wasConnected;
     final changed = connected != _wasConnected;
@@ -3237,59 +3006,6 @@ final class TrackerBook extends ChangeNotifier {
 /// window anew with every letter.
 final class _Typed extends ChangeNotifier {
   void tell() => notifyListeners();
-}
-
-/// A lead the owner ends ([TrackerBook._ending]): [text] to tell it, none
-/// when it is ended without a word, and when it was told.
-/// An epic of [TrackerBook._vanished]: its lead, [holder] of [process],
-/// as the list before showed it, and its [title], for the words it is told.
-final class _Vanished {
-  _Vanished(this.holder, this.title, this.process);
-
-  final String holder;
-  final String title;
-  final TrackerProcess? process;
-}
-
-final class _Ending {
-  _Ending(
-    this.holder,
-    this.text, {
-    this.asked = false,
-    this.archived = false,
-    this.process,
-  });
-
-  final String holder;
-  final String? text;
-
-  /// The process of the lead, as the epic named it: its console, not
-  /// another process's row of the same conversation (task 179).
-  final TrackerProcess? process;
-
-  /// Whether this is the ending of [session] of [process], the epic's lead
-  /// now: under the same id, another process is another lead; a process
-  /// unknown on either side compares by the id.
-  bool isOf(String? session, TrackerProcess? process) {
-    final own = this.process;
-    if (session != holder) return false;
-    if (process == null || own == null) return true;
-    // A row's start is known to the millisecond (`TrackerProcess.isRow`).
-    return process.pid == own.pid &&
-        (process.startTime - own.startTime).abs() < 1000;
-  }
-
-  /// The close sent the epic into the archive, as the helper answered: its
-  /// absence from the list is no reason to forget it.
-  final bool archived;
-
-  /// Ended by ⋯ «End the session», not by the epic's close: the epic
-  /// opened again keeps it going.
-  final bool asked;
-
-  /// When [text] was typed into its console: its word that it has wrapped
-  /// up counts from then.
-  DateTime? toldAt;
 }
 
 /// A text [TrackerBook] keeps for a console till its question goes

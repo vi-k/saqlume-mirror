@@ -17,7 +17,8 @@ import 'tracker_task_view.dart' show trackerTabItem;
 /// stands it under its live epic as well: «закрытая задача цвета архива,
 /// полоса эпика остаётся его цвета» (the owner, task 360). A new item's
 /// draft stands where the item will: a task of an epic with its epic, a
-/// periodic task in Periodic, any other in the Backlog. Null for an item
+/// routine in the block of its kind ([routineBlockOf]), any other in the
+/// Backlog. Null for an item
 /// [book] has read nothing of.
 ///
 /// Task 238, requirement 12: «Цвет вкладки и её текста — цвет блока
@@ -25,8 +26,8 @@ import 'tracker_task_view.dart' show trackerTabItem;
 CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
   if (book == null) return null;
   if (trackerNewTabOf(path) case final made?) {
-    // A new periodic task stands where it will (task 323).
-    if (made.routine) return CompactBlockKind.trackerRoutine;
+    // A new routine stands where it will (task 323).
+    if (made.routine case final kind?) return routineBlockOf(kind);
     if (made.epic case final epic?) {
       final block = trackerItemBlock(
         book,
@@ -48,7 +49,7 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
   final list = book.list(tab.project);
   if (trackerTabItem(book, path) case final item? when list != null) {
     if (item.isRelease) return CompactBlockKind.trackerReleases;
-    if (item.isRoutine) return CompactBlockKind.trackerRoutine;
+    if (item.isRoutine) return routineBlockOf(item.routineKind);
     if (item.isEpic) return _blockOf(trackerEpicShelf(item));
     // Before its place: a closed task of an epic in In progress stands there
     // with it.
@@ -58,11 +59,11 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
     return _blockOf(placing.shelfOf(item));
   }
   final number = tab.ref.number;
-  // A closed routine stands in the routines' block, folded (task 426).
+  // A closed routine stands in the routines' archive (task 522).
   if (number == null) {
     return list?.closedRoutine(tab.ref.key!) == null
         ? null
-        : CompactBlockKind.trackerRoutine;
+        : CompactBlockKind.trackerRoutineArchive;
   }
   final row = book.archived(tab.project, number);
   if (row == null) return null;
@@ -84,4 +85,11 @@ CompactBlockKind _blockOf(TrackerShelf? shelf) => switch (shelf) {
   TrackerShelf.backlog => CompactBlockKind.todo,
   TrackerShelf.deferred => CompactBlockKind.trackerDeferred,
   TrackerShelf.archive => CompactBlockKind.trackerArchive,
+};
+
+/// The block a routine that starts as [kind] stands in (task 522).
+CompactBlockKind routineBlockOf(RoutineKind kind) => switch (kind) {
+  RoutineKind.manual => CompactBlockKind.trackerRoutineManual,
+  RoutineKind.once => CompactBlockKind.trackerRoutineOnce,
+  RoutineKind.periodic => CompactBlockKind.trackerRoutine,
 };

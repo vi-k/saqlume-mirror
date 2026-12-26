@@ -72,6 +72,15 @@ void main() {
       'ask_at': '2026-08-24T07:43:00.000Z',
       'suggestions_at': '2026-08-24T07:44:00.000Z',
       'ready_to_end_at': '2026-08-24T07:45:00.000Z',
+      'ending': {
+        'project': '/p/saqlume',
+        'kind': 'epic',
+        'number': 530,
+        'title': 'Icons',
+        'outcome': 'done',
+        'at': '2026-08-24T07:44:30.000Z',
+        'seen': true,
+      },
     },
     'conversation': {'key': 'conversation-key', 'length': 12},
     'context_window': {
@@ -175,6 +184,16 @@ void main() {
     'thread_id': '01a164ad-82ff-7c60-b8ab-944bee4e580a',
     'project': '~/development/my/dartboard-main',
     'changes': 3,
+    'ready_to_end_at': '2026-08-24T07:45:00.000Z',
+    'ending': {
+      'project': '/p/saqlume',
+      'kind': 'epic',
+      'number': 530,
+      'title': 'Icons',
+      'outcome': 'done',
+      'at': '2026-08-24T07:44:30.000Z',
+      'seen': true,
+    },
   };
 
   group('UnloadedSession', () {
@@ -232,9 +251,10 @@ void main() {
         sessionName: 'panel',
         orphaned: true,
         buildDaemon: 'gradle',
+        stopProtection: 'service',
       ),
       TopConsumer.fromJson,
-      alternatives: {'build_daemon': 'kotlin'},
+      alternatives: {'build_daemon': 'kotlin', 'stop_protection': 'helper'},
     );
   });
 

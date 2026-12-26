@@ -470,7 +470,9 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
   ///
   /// The stop is for the row's processes still running, all of them the
   /// owner's: the card of `node ×3` stops the three — the owner's word of
-  /// 2026-11-06, «давай кнопку остановки у собранного ряда».
+  /// 2026-11-06, «давай кнопку остановки у собранного ряда». One among them
+  /// the helper never stops leaves the row without a stop: the helper would
+  /// refuse it whole, and the card says why instead (task 535).
   List<Widget> _cardActions(BuildContext context, String key) {
     final words = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
@@ -487,7 +489,9 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
         running.isNotEmpty &&
         running.every(
           (process) =>
-              process.origin == ProcessOrigin.owner && process.identity != null,
+              process.origin == ProcessOrigin.owner &&
+              process.identity != null &&
+              process.stopProtection == null,
         );
     return [
       if (widget.onSetPin != null)

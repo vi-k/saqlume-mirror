@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/console_launch.dart';
 import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/console_session.dart';
+import 'package:saqlume/console/owner_sends.dart';
 import 'package:saqlume/console/sent_prompts.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:xterm2/xterm.dart' show MouseMode, TerminalKey;
@@ -1324,6 +1325,34 @@ void main() {
           async.flushMicrotasks();
           console.terminal.textInput('x');
           expect(console.hasDraft, isTrue);
+          console.dispose();
+        });
+      });
+
+      // Task 530: the session the owner writes to is not removed, and the
+      // window hears of the Enter before the helper does.
+      test("the owner's Enter with words in the prompt is told, the window's "
+          'and one into an empty prompt are not', () {
+        fakeAsync((async) {
+          final said = <String>[];
+          ownerSends.addListener(said.add);
+          addTearDown(() => ownerSends.removeListener(said.add));
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 2));
+
+          console.type('Saqlume: a word', send: true, alone: true);
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written.last, '\r');
+          console.terminal.keyInput(TerminalKey.enter);
+          expect(said, isEmpty);
+
+          console.terminal.textInput('x');
+          expect(said, isEmpty);
+          console.terminal.keyInput(TerminalKey.enter);
+          expect(said, [sentKeyOfJob(console.job!)]);
           console.dispose();
         });
       });

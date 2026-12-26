@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/conversation_prompt.dart'
     show conversationPromptDrafts;
@@ -359,12 +362,121 @@ void main() {
     await settle(tester);
     expect(opened.controller.centreJob, job);
 
-    lead.remove();
+    unawaited(lead.remove());
     await settle(tester);
     expect(world.removed, [job]);
     expect(opened.controller.centreJob, isNull);
     expect(opened.controller.centreProject, '~/dev/kj');
     await hostAsks(tester, 'beforeQuit');
+  });
+
+  // Task 530: «когда я увидел последний ответ и ушёл с неё» (the owner,
+  // 2026-12-26). The rules are in `session_ender_test.dart`; here the window
+  // asks them of its own centre, consoles and rows.
+  group('a session whose work is over', () {
+    Map<String, Object?> finishing({bool seen = true}) => snapshotJson(
+      agents: [
+        {
+          ...agentSessionJson(
+            id: 'done-row',
+            vendor: 'claude',
+            state: 'waitingInput',
+            name: 'done',
+            conversationId: 'conv-1',
+            jobId: job,
+            cwd: '~/dev/kj',
+            project: '~/dev/kj',
+            own: true,
+          ),
+          'last_hook_event_at': '2026-08-24T08:12:00.000Z',
+          'summary': {
+            'at': '2026-08-24T08:11:00.000Z',
+            'ready_to_end_at': '2026-08-24T08:11:00.000Z',
+            'ending': {
+              'project': '/dev/kj',
+              'kind': 'task',
+              'number': 7,
+              'title': 'Icons',
+              'outcome': 'done',
+              'at': '2026-08-24T08:10:00.000Z',
+              'seen': seen,
+            },
+          },
+        },
+      ],
+    );
+
+    testWidgets('waits for the answer to be read, stays while the centre '
+        'shows it, and goes once the owner leaves it', (tester) async {
+      final world = FakeConsoleWorld();
+      addTearDown(world.cleanUp);
+      helper.reply('tracker_end_session', {'changed': true});
+      final opened = await openWindow(
+        tester,
+        helper,
+        world: world,
+        snapshot: finishing(seen: false),
+      );
+      await settle(tester);
+      expect(world.removed, isEmpty, reason: 'its answer is not read');
+      expect(find.byKey(const Key('row-finished-done-row')), findsOneWidget);
+
+      final sessions = windowTrackerSessions(
+        opened.controller,
+        opened.consoles.conductor,
+        tester.widget<CompactPanel>(find.byType(CompactPanel).first).host,
+        const NativeControl(),
+      );
+      sessions.console('claude conv-1')!.open();
+      await settle(tester);
+      helper.publish(finishing());
+      await settle(tester);
+      expect(opened.controller.centreJob, job);
+      expect(world.removed, isEmpty, reason: 'the owner is in it');
+
+      opened.controller.showProject('~/dev/kj');
+      await settle(tester);
+      expect(world.removed, [job]);
+      await hostAsks(tester, 'beforeQuit');
+    });
+
+    testWidgets("stays with the owner's words left in its prompt", (
+      tester,
+    ) async {
+      final world = FakeConsoleWorld();
+      addTearDown(world.cleanUp);
+      helper.reply('tracker_end_session', {'changed': true});
+      final opened = await openWindow(
+        tester,
+        helper,
+        world: world,
+        snapshot: finishing(seen: false),
+      );
+      final sessions = windowTrackerSessions(
+        opened.controller,
+        opened.consoles.conductor,
+        tester.widget<CompactPanel>(find.byType(CompactPanel).first).host,
+        const NativeControl(),
+      );
+      sessions.console('claude conv-1')!.open();
+      await settle(tester);
+      await ttyIn(tester, opened.consoles.conductor.shown!);
+      world.ptys.last.say(claudePrompt);
+      await tester.pump();
+      opened.consoles.conductor.shown!.terminal.onOutput!('x');
+      helper.publish(finishing());
+      await settle(tester);
+
+      opened.controller.showProject('~/dev/kj');
+      await settle(tester);
+      expect(world.removed, isEmpty);
+      final cancel = helper.requests.lastWhere(
+        (request) => request.type == 'tracker_end_session',
+      );
+      expect(cancel.payload['action'], 'cancel');
+      expect(cancel.payload['number'], 7);
+      await hostAsks(tester, 'beforeQuit');
+    });
   });
 
   // Task 179: the holder's process `/clear`ed, and another process

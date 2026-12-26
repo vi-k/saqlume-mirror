@@ -6702,15 +6702,25 @@ void main() {
     expect(inEpic, 'tracker-new:$_project#d2@8');
     expect(epic, 'tracker-new:$_project#d3@epic');
     // The + of the Periodic block opens a periodic task's (task 323).
-    final routine = trackerNewTabPath(_project, 'd7', routine: true);
+    final routine = trackerNewTabPath(
+      _project,
+      'd7',
+      routine: RoutineKind.periodic,
+    );
     expect(routine, 'tracker-new:$_project#d7@routine');
     expect(trackerNewTabOf(routine), (
       project: _project,
       id: 'd7',
       epic: null,
       isEpic: false,
-      routine: true,
+      routine: RoutineKind.periodic,
     ));
+    // The + of the other two blocks opens a routine's of their kind (task 522).
+    for (final kind in [RoutineKind.manual, RoutineKind.once]) {
+      final path = trackerNewTabPath(_project, 'd9', routine: kind);
+      expect(path, 'tracker-new:$_project#d9@routine-${kind.name}');
+      expect(trackerNewTabOf(path)?.routine, kind);
+    }
     // A build before task 393 wrote a routine's tab as a periodic task's:
     // the tab it left open is still the routine's.
     expect(trackerNewTabOf('tracker-new:$_project#d8@periodic'), (
@@ -6718,28 +6728,28 @@ void main() {
       id: 'd8',
       epic: null,
       isEpic: false,
-      routine: true,
+      routine: RoutineKind.periodic,
     ));
     expect(trackerNewTabOf(task), (
       project: _project,
       id: 'd1',
       epic: null,
       isEpic: false,
-      routine: false,
+      routine: null,
     ));
     expect(trackerNewTabOf(inEpic), (
       project: _project,
       id: 'd2',
       epic: 8,
       isEpic: false,
-      routine: false,
+      routine: null,
     ));
     expect(trackerNewTabOf(epic), (
       project: _project,
       id: 'd3',
       epic: null,
       isEpic: true,
-      routine: false,
+      routine: null,
     ));
     // A project with a # of its own is cut at the last.
     expect(trackerNewTabOf(trackerNewTabPath('/a#b', 'd4'))?.project, '/a#b');
@@ -6749,14 +6759,14 @@ void main() {
       id: 'd5',
       epic: 8,
       isEpic: false,
-      routine: false,
+      routine: null,
     ));
     expect(trackerNewTabOf(trackerNewTabPath('/a@b#c', 'd6')), (
       project: '/a@b#c',
       id: 'd6',
       epic: null,
       isEpic: false,
-      routine: false,
+      routine: null,
     ));
     for (final broken in [
       'tracker-new:$_project#',
@@ -6767,6 +6777,7 @@ void main() {
       'tracker-new:$_project#d1@-8',
       'tracker-new:$_project#d1@periodics',
       'tracker-new:$_project#d1@routines',
+      'tracker-new:$_project#d1@routine-daily',
       'tracker:$_project#13',
       'tracker-archive:$_project',
     ]) {
@@ -8788,7 +8799,7 @@ void main() {
         open: () {},
         turnType: null,
         routine: false,
-        once: false,
+        routineKind: RoutineKind.periodic,
         stages: held.stages,
         progress: held.progress,
         epic: null,
@@ -8862,7 +8873,7 @@ void main() {
         open: () {},
         turnType: null,
         routine: false,
-        once: false,
+        routineKind: RoutineKind.periodic,
         stages: held.stages,
         progress: held.progress,
         epic: null,
@@ -12506,6 +12517,97 @@ void main() {
       expect(form(null, runner: RoutineRunner.agent).asksReturn, isFalse);
     });
 
+    test('a command run by hand is asked where it goes; a time or an agent '
+        'puts it in the background again and says so (task 522)', () {
+      RoutineSettingsForm form(String rule, {String? place}) {
+        final made = RoutineSettingsForm(
+          from: TrackerRoutine.tryFromJson({
+            'status': 'open',
+            'runner': 'command',
+            'rule': rule,
+            'command': 'x',
+            'when': 'away',
+            'place': ?place,
+          }),
+        );
+        addTearDown(made.dispose);
+        return made;
+      }
+
+      final timed = form('every 2h');
+      expect(timed.asksPlace, isFalse);
+      expect(timed.draft().toJson().containsKey('place'), isFalse);
+      timed.chooseKind(RoutineRuleKind.manual);
+      expect(timed.asksPlace, isTrue);
+      expect(timed.asksAway, isFalse);
+      expect(timed.draft().toJson(), {
+        'rule': 'manual',
+        'runner': 'command',
+        'command': 'x',
+        'place': null,
+      });
+
+      for (final leave in <void Function(RoutineSettingsForm)>[
+        (form) => form.chooseKind(RoutineRuleKind.daily),
+        (form) => form.setRunner(RoutineRunner.agent),
+      ]) {
+        final manual = form('manual', place: 'bottom');
+        expect(manual.place, RoutinePlace.bottom);
+        manual.setPlace(RoutinePlace.terminal);
+        expect(manual.draft().toJson(), containsPair('place', 'terminal'));
+        expect(manual.placeLost, isFalse);
+        leave(manual);
+        expect(manual.asksPlace, isFalse);
+        expect(manual.placeLost, isTrue);
+        manual
+          ..setRunner(RoutineRunner.command)
+          ..chooseKind(RoutineRuleKind.manual);
+        expect(manual.place, RoutinePlace.background);
+        expect(manual.placeLost, isFalse);
+      }
+    });
+
+    test('Allow says nothing of the place: the header keeps it (task 522)', () {
+      final routine = TrackerRoutine.tryFromJson(const {
+        'status': 'open',
+        'runner': 'command',
+        'rule': 'manual',
+        'command': 'x',
+        'place': 'terminal',
+      })!;
+      expect(routine.inTerminal, isTrue);
+      expect(
+        RoutineSettingsDraft.of(routine).toJson().containsKey('place'),
+        isFalse,
+      );
+    });
+
+    test('a new routine\'s form offers the rules of its block alone (task '
+        '522)', () {
+      for (final (made, kinds, rule) in [
+        (RoutineKind.manual, [RoutineRuleKind.manual], 'manual'),
+        (RoutineKind.once, [RoutineRuleKind.once], 'once 2026-12-20 16:00'),
+        (
+          RoutineKind.periodic,
+          [
+            RoutineRuleKind.every,
+            RoutineRuleKind.daily,
+            RoutineRuleKind.at,
+            RoutineRuleKind.month,
+          ],
+          'every 30m',
+        ),
+      ]) {
+        withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () {
+          final form = RoutineSettingsForm(made: made);
+          addTearDown(form.dispose);
+          expect(form.kinds, kinds);
+          expect(form.kind, made);
+          expect(form.draft().rule, rule);
+        });
+      }
+    });
+
     test('a time of day keeps the zone its header has, and another rule '
         'says none', () {
       final form = RoutineSettingsForm(
@@ -12640,7 +12742,7 @@ void main() {
                     ),
                   ],
                   count: 1,
-                  once: once,
+                  kind: once ? RoutineKind.once : RoutineKind.periodic,
                   style: const TextStyle(),
                   quiet: const Color(0xff888888),
                 ),
@@ -12682,7 +12784,7 @@ void main() {
                 count: 0,
                 going: going,
                 stands: stands,
-                once: true,
+                kind: RoutineKind.once,
                 style: const TextStyle(),
                 quiet: const Color(0xff888888),
               ),

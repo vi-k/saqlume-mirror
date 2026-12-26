@@ -333,6 +333,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LimitsProbe.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Adb.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+AgentDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+DeviceLease.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ending.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+HeavyRuns.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ios.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Limits.swift
@@ -375,6 +376,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineKeeper.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineRunFolder.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineScan.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineTerminalKeeper.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PickerDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetDisplaySleepCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetSleepDisableCommand.swift

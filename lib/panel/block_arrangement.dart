@@ -151,7 +151,10 @@ bool blockOfProject(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.openFiles ||
   CompactBlockKind.mainFiles ||
   CompactBlockKind.trackerWorking ||
+  CompactBlockKind.trackerRoutineManual ||
+  CompactBlockKind.trackerRoutineOnce ||
   CompactBlockKind.trackerRoutine ||
+  CompactBlockKind.trackerRoutineArchive ||
   CompactBlockKind.trackerReleases ||
   CompactBlockKind.trackerDeferred ||
   CompactBlockKind.trackerArchive => true,
@@ -199,7 +202,11 @@ AgentSign? blockSign(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.openFiles => AgentSign.copy,
   CompactBlockKind.trackerWorking => AgentSign.play,
   CompactBlockKind.trackerReleases => AgentSign.tag,
-  CompactBlockKind.trackerRoutine => AgentSign.alarm,
+  CompactBlockKind.trackerRoutineManual => AgentSign.person,
+  CompactBlockKind.trackerRoutineOnce => AgentSign.alarm,
+  CompactBlockKind.trackerRoutine => AgentSign.repeat,
+  // The tick without the ring of the tasks' archive.
+  CompactBlockKind.trackerRoutineArchive => AgentSign.tick,
   CompactBlockKind.trackerDeferred => AgentSign.pauseRing,
   CompactBlockKind.trackerArchive => AgentSign.tickRing,
   CompactBlockKind.mainFiles => AgentSign.folder,
@@ -274,8 +281,8 @@ enum CompactBlockKind {
   /// See `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`.
   trackerWorking(),
 
-  /// The periodic tasks of the console's project, over In progress in the
-  /// To Do tab (task 84; over it since task 326). See
+  /// The periodic routines of the console's project, in the Routines tab (task
+  /// 84; the other routines stand in blocks of their own since task 522). See
   /// `docs/records/2026-12-13-periodic-tasks-design.md`.
   trackerRoutine(),
 
@@ -295,7 +302,19 @@ enum CompactBlockKind {
   /// The heavy runs the helper's load desk hands places to, under the
   /// devices in Health (task 151): who holds a place, who waits, the hold
   /// and the stop. No page in the big window.
-  loadDesk();
+  loadDesk(),
+
+  /// The routines of the console's project that run only when started, first
+  /// in the Routines tab: the owner's word of 2026-12-26, «сделай отдельными
+  /// блоками. у каждого блока своя кнопка +» (task 522). See
+  /// `docs/records/2026-12-26-manual-routine-design.md`.
+  trackerRoutineManual(),
+
+  /// Its routines of one run, over the periodic ones (task 522).
+  trackerRoutineOnce(),
+
+  /// Its closed routines, last in the Routines tab (task 522).
+  trackerRoutineArchive();
 
   const CompactBlockKind([this.section]);
   final DashboardSection? section;
@@ -328,9 +347,20 @@ enum CompactBlockKind {
     CompactBlockKind.openFiles => words.blockOpenFiles,
     CompactBlockKind.trackerWorking => words.blockTrackerWorking,
     CompactBlockKind.trackerReleases => words.blockTrackerReleases,
-    CompactBlockKind.trackerRoutine => words.blockTrackerRoutine,
+    CompactBlockKind.trackerRoutineManual => words.trackerRoutineBlock(
+      'manualAway',
+    ),
+    CompactBlockKind.trackerRoutineOnce => words.trackerRoutineBlock(
+      'onceAway',
+    ),
+    CompactBlockKind.trackerRoutine => words.trackerRoutineBlock(
+      'periodicAway',
+    ),
+    CompactBlockKind.trackerRoutineArchive => words.trackerRoutineBlock(
+      'archiveAway',
+    ),
     CompactBlockKind.trackerDeferred => words.trackerShelfBlock('deferred'),
-    CompactBlockKind.trackerArchive => words.trackerShelfBlock('archive'),
+    CompactBlockKind.trackerArchive => words.trackerShelfBlock('archiveAway'),
     CompactBlockKind.mainFiles => words.blockMainFiles,
     CompactBlockKind.loadDesk => words.blockLoadDesk,
     _ => words.compactChartsRow(chartRowNumber!),

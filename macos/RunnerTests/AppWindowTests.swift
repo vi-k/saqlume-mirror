@@ -269,7 +269,7 @@ final class ViewMenuTests: XCTestCase {
     XCTAssertEqual(items.prefix(3).map(\.keyEquivalent), ["1", "2", "3"])
     // The right panel's tabs in a submenu of their own, the owner's word of
     // 2026-11-02 «давай выделим отдельный раздел Панели».
-    XCTAssertEqual(items[3].submenu?.items.count, 6)
+    XCTAssertEqual(items[3].submenu?.items.count, 7)
     XCTAssertTrue(items[8].isSeparatorItem)
     XCTAssertEqual(items[9].title, "Enter Full Screen")
     // Under ⌘ alone, the owner's word of 2026-10-28: the pages on ⌘1 to ⌘3
@@ -285,9 +285,9 @@ final class ViewMenuTests: XCTestCase {
 
   /// The right panel's tabs under «Panels», in the order of their buttons,
   /// each on a letter under ⌃⌘: ⌃⌘H Health, first by the owner's task 29,
-  /// ⌃⌘E Explorer, ⌃⌘G Source Control, ⌃⌘T To Do, ⌃⌘W World,
-  /// ⌃⌘C Changes. Letters to remember them by, under two modifiers so that a slip of the hand never
-  /// meets ⌘Q or ⌘W: the owner's word of
+  /// ⌃⌘E Explorer, ⌃⌘G Source Control, ⌃⌘T To Do, ⌃⌘S Routines,
+  /// ⌃⌘W World, ⌃⌘C Changes. Letters to remember them by, under two
+  /// modifiers so that a slip of the hand never meets ⌘Q or ⌘W: the owner's word of
   /// 2026-11-06 «клавиши надо поменять. думаю, сделать буквенные […] опасно
   /// делать с одним Cmd», and of 2026-11-07 «ставь клавиши как
   /// рекомендуешь». No other item of the bar holds one of them.
@@ -299,8 +299,9 @@ final class ViewMenuTests: XCTestCase {
     let panels = try XCTUnwrap(main.items[2].submenu?.items[3].submenu?.items)
 
     XCTAssertEqual(
-      panels.map(\.title), ["Health", "Explorer", "Source Control", "To Do", "World", "Changes"])
-    XCTAssertEqual(panels.map(\.keyEquivalent), ["h", "e", "g", "t", "w", "c"])
+      panels.map(\.title),
+      ["Health", "Explorer", "Source Control", "To Do", "Routines", "World", "Changes"])
+    XCTAssertEqual(panels.map(\.keyEquivalent), ["h", "e", "g", "t", "s", "w", "c"])
     XCTAssertTrue(
       panels.allSatisfy { $0.keyEquivalentModifierMask == [.control, .command] })
     for item in panels {
@@ -329,7 +330,7 @@ final class ViewMenuTests: XCTestCase {
       XCTAssertTrue(menu.validateMenuItem(item), item.title)
       _ = item.target?.perform(item.action, with: item)
     }
-    XCTAssertEqual(toggled, ["health", "explorer", "source", "todo", "world", "changes"])
+    XCTAssertEqual(toggled, ["health", "explorer", "source", "todo", "routines", "world", "changes"])
   }
 
   /// The bottom terminal's item stands after «Panels», on ⌘J as in VS
@@ -666,7 +667,8 @@ final class ViewMenuTests: XCTestCase {
     let items = try XCTUnwrap(main.items[2].submenu?.items)
     let panels = try XCTUnwrap(items[3].submenu?.items)
     XCTAssertEqual(
-      panels.map(\.title), ["Здоровье", "Explorer", "Source Control", "To Do", "Мир", "Changes"])
+      panels.map(\.title),
+      ["Здоровье", "Explorer", "Source Control", "To Do", "Routines", "Мир", "Changes"])
     XCTAssertEqual(items[6].title, "Animation")
     XCTAssertEqual(items[7].title, "Signs")
   }
@@ -950,8 +952,8 @@ final class ViewMenuTests: XCTestCase {
         animation: "Анимация", signs: "Значки",
         robots: "Роботы", cups: "Чашки", world: "Мир",
         openInEditor: "Открыть в редакторе кода", revealInFinder: "Показать в Finder",
-        explorer: "Проводник", source: "Source Control", todo: "To Do", worldTab: "Мир",
-        changesTab: "Изменения", panels: "Панели"))
+        explorer: "Проводник", source: "Source Control", todo: "To Do",
+        routines: "Сценарии", worldTab: "Мир", changesTab: "Изменения", panels: "Панели"))
 
     let items = try XCTUnwrap(main.items[2].submenu?.items)
     XCTAssertEqual(
@@ -960,7 +962,7 @@ final class ViewMenuTests: XCTestCase {
     XCTAssertEqual(items[3].submenu?.title, "Панели")
     XCTAssertEqual(
       items[3].submenu?.items.map(\.title),
-      ["Здоровье", "Проводник", "Source Control", "To Do", "Мир", "Изменения"])
+      ["Здоровье", "Проводник", "Source Control", "To Do", "Сценарии", "Мир", "Изменения"])
     let signs = try XCTUnwrap(items[7])
     XCTAssertEqual(signs.title, "Значки")
     XCTAssertEqual(signs.submenu?.items.map(\.title), ["Роботы", "Чашки"])

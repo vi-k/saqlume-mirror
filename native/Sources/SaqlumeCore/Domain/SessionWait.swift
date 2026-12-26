@@ -114,6 +114,9 @@ struct HeardWait: Equatable, Sendable {
     let hasWaker: Bool
     /// The process whose timers will, if any stand.
     let timersOf: HookEvent.Process?
+    /// The last `Stop` named tasks still out. Trusted only until the agent's
+    /// own file has had time to say so.
+    var tasksOut = false
 }
 
 /// `waiting` of `set_summary` as the session wrote it.
@@ -139,6 +142,10 @@ struct SessionWaitState: Codable, Equatable, Sendable {
     /// The turn told the owner something before the guard sent it back: its
     /// next `Stop`, empty as it is asked to be, is no silent one.
     var spoke = false
+    /// Whether the turn of the last `Stop` told them something: [spoke], once
+    /// the guard takes that `Stop` back. Kept apart, or the next turn, whose
+    /// beginning was not heard, would pass for one that spoke.
+    var stopSpoke: Bool?
     var stopAt: ExactMoment?
     /// The state [stopped] found, for the guard's word that takes the stop
     /// back.
@@ -170,10 +177,11 @@ struct SessionWaitState: Codable, Equatable, Sendable {
         timers > 0 && self.process != nil && self.process == process
     }
 
-    /// The session said what it waits for. The same wait said again in a turn
-    /// that carries it stays that wait: else every notice's turn that wrote
-    /// «the check still runs» would ring again and count its time anew. [alive]
-    /// is what can wake the session now.
+    /// The session said what it waits for. The same wait said again after its
+    /// `Stop` stays that wait, whether the beginning of the notice's turn was
+    /// heard or not: else every such turn that wrote «the check still runs»
+    /// would ring again and count its time anew. [alive] is what can wake the
+    /// session now.
     mutating func say(
         _ whom: SessionWait.Whom, what: String, overdueIn: TimeInterval?, at moment: Date, uptime: TimeInterval,
         alive: Set<String>
@@ -181,7 +189,7 @@ struct SessionWaitState: Codable, Equatable, Sendable {
         let at = ExactMoment(moment)
         touchedAt = max(touchedAt, at)
         let term = overdueIn.map { SessionWait.Term(seconds: $0, from: at, uptime: uptime) }
-        if var same = word, same.carriedAt != nil, same.whom == whom, same.what == what,
+        if var same = word, same.since != nil, same.whom == whom, same.what == what,
            whom == .owner || same.basis.isEmpty || !alive.isDisjoint(with: same.basis) {
             same.saidAt = at
             same.term = same.term ?? term
@@ -214,9 +222,13 @@ struct SessionWaitState: Codable, Equatable, Sendable {
     }
 
     /// The turn ended. [silent] says it told the owner nothing; [others] is
-    /// what may wake the session besides its tasks and timers.
+    /// what may wake the session besides its tasks and timers. [resumed] says
+    /// a hook had sent the turn back: one not of Saqlume leaves the `Stop`
+    /// before it standing, and what the turn then says is said to that hook,
+    /// so the word that `Stop` left stands. The guard asks no second time.
     mutating func stopped(
-        at moment: Date, silent: Bool, tasks: [String], timers: Int, process: HookEvent.Process?, others: Set<String>
+        at moment: Date, silent: Bool, tasks: [String], timers: Int, process: HookEvent.Process?, others: Set<String>,
+        resumed: Bool = false
     ) {
         let at = ExactMoment(moment)
         if let sentBackAt, Self.pairs(sentBackAt, at) {
@@ -230,18 +242,22 @@ struct SessionWaitState: Codable, Equatable, Sendable {
         self.timers = timers
         self.process = process
         let start = turnIsOpen ? turnStartedAt : stopAt
+        let sameTurn = resumed && !turnIsOpen && !spoke && word?.stands == true
         let quiet = silent && !spoke
         stopBefore = stopAt
         wordBefore = word
         stopAt = at
-        spoke = !quiet
+        spoke = false
+        stopSpoke = !quiet
         guard var word else { return }
-        guard quiet || start.map({ word.saidAt > $0 }) ?? true else {
+        guard quiet || sameTurn || start.map({ word.saidAt > $0 }) ?? true else {
             self.word = nil
             return
         }
         let alive = others.union(tasks)
-        let basisIsGone = word.since != nil && !word.basis.isEmpty
+        // The owner is waited for whatever else goes on or ends: the same
+        // words are the same question, and one they saw stays seen.
+        let basisIsGone = word.whom == .own && word.since != nil && !word.basis.isEmpty
             && (timers > 0 ? alive.union([Self.timer]) : alive).isDisjoint(with: word.basis)
         // Said again in this turn over other work: another wait.
         let isAnother = basisIsGone && start.map { word.saidAt > $0 } ?? false
@@ -269,6 +285,8 @@ struct SessionWaitState: Codable, Equatable, Sendable {
         }
         if word.map({ $0.saidAt < stopAt }) ?? true { word = wordBefore }
         self.stopAt = stopBefore
+        spoke = stopSpoke == true
+        stopSpoke = nil
         wordBefore = nil
         stopBefore = nil
     }
@@ -283,6 +301,7 @@ struct SessionWaitState: Codable, Equatable, Sendable {
         stopBefore = nil
         wordBefore = nil
         spoke = false
+        stopSpoke = nil
     }
 
     /// Whether a word is left once the turn ends with the `Stop` of [moment],

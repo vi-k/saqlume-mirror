@@ -37,6 +37,7 @@ class TopConsumer {
     this.sessionName,
     this.orphaned = false,
     this.buildDaemon,
+    this.stopProtection,
   });
 
   final String programName;
@@ -94,6 +95,12 @@ class TopConsumer {
   /// 524).
   final BuildDaemon? buildDaemon;
 
+  /// Why the helper would refuse to stop this process, whatever it does, and
+  /// nothing for one it can stop. The helper's own judge of a stop says it, so
+  /// the row offers no stop that would only be refused (task 535). Nothing
+  /// from a helper too old to say: the stop is offered, and refused in words.
+  final StopProtection? stopProtection;
+
   /// Whether this is a build daemon its session let go of: [sessionName] says
   /// who started it, and not whose it is.
   bool get isDetachedDaemon => orphaned && buildDaemon != null;
@@ -126,6 +133,7 @@ class TopConsumer {
     sessionName: sessionName,
     orphaned: orphaned,
     buildDaemon: buildDaemon,
+    stopProtection: stopProtection,
   );
 
   String? get identity => pid == null || startedAt == null
@@ -180,6 +188,12 @@ class TopConsumer {
     orphaned: json['orphaned'] == true,
     // A kind this build has no case for is a process like any other.
     buildDaemon: enumFromWireName(json['build_daemon'], BuildDaemon.values),
+    // A reason this build has no words for leaves the stop, and the helper's
+    // refusal says the rest.
+    stopProtection: enumFromWireName(
+      json['stop_protection'],
+      StopProtection.values,
+    ),
   );
 
   @override
@@ -197,7 +211,8 @@ class TopConsumer {
       other.sessionId == sessionId &&
       other.sessionName == sessionName &&
       other.orphaned == orphaned &&
-      other.buildDaemon == buildDaemon;
+      other.buildDaemon == buildDaemon &&
+      other.stopProtection == stopProtection;
 
   @override
   int get hashCode => Object.hash(
@@ -214,6 +229,7 @@ class TopConsumer {
     sessionName,
     orphaned,
     buildDaemon,
+    stopProtection,
   );
 }
 
@@ -221,6 +237,12 @@ class TopConsumer {
 /// `native/Sources/SaqlumeCore/Domain/BuildDaemons.swift`), by its name on
 /// the wire.
 enum BuildDaemon { gradle, kotlin }
+
+/// Why a process is never stopped (`StopProtection` in
+/// `native/Sources/SaqlumeCore/Control/StopPlan.swift`), by its name on the
+/// wire: saqlume's own window, its helper, a terminal other sessions may run
+/// in, or a vendor's shared server that all its sessions need.
+enum StopProtection { saqlume, helper, terminal, service }
 
 /// The groups of the list of processes, in the order they stand in.
 enum ConsumerGroup { pinned, busy, buildDaemons, orphans }

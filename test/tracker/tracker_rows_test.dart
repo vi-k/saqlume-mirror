@@ -9,6 +9,7 @@ import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/drawer_colour.dart' show DrawerColour;
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/agent_session.dart' show SessionEnding;
 import 'package:saqlume/core/model/settings.dart' show SectionColourEntry;
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/launch/new_session_rules.dart';
@@ -5345,9 +5346,21 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(words.trackerEndSession));
       await tester.pumpAndSettle();
-      // Told to wrap up once its turn is over, removed once it says it has.
+      // The helper marks it and tells it to wrap up (task 530).
       expect(lead.ended, 0);
-      expect(lead.sent, isEmpty, reason: 'its turn goes on');
+      final asked = helper.requests.lastWhere(
+        (request) => request.type == 'tracker_end_session',
+      );
+      expect(asked.payload['number'], 1);
+      expect(asked.payload['action'], 'ask');
+      lead.ending = SessionEnding(
+        project: asked.payload['project']! as String,
+        kind: 'epic',
+        number: 1,
+        title: 'Epic 1',
+        outcome: 'asked',
+        at: DateTime(2026, 12, 26, 9),
+      );
 
       // While it wraps up, ⋯ ends it at once.
       await mouseOver(tester, _key('tracker-epic-head-1-epic'));

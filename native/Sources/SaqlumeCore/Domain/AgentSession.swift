@@ -467,8 +467,8 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// The same session marked as waiting for the review of a task it holds,
     /// when [holders], the sessions with one, name it: written as a tracker
     /// writes its holder, in lower case. Only a turn that simply ended is
-    /// such a wait: a permission, a question on the screen and a turn cut
-    /// short still call the owner.
+    /// such a wait: a permission, a question on the screen, a turn cut
+    /// short and a session that says it waits for the owner still call them.
     /// With how the [changes] of its conversation grew, by their names in the
     /// store (`ChangeOwner`).
     func marked(reviewing holders: Set<String>, changes marks: [String: Int] = [:]) -> AgentSession {
@@ -483,7 +483,8 @@ struct AgentSession: Codable, Equatable, Sendable {
         var marked = self
         marked.reviewing =
             held && state == AgentSessionState.waitingInput.rawValue && askingSince == nil && picker == nil
-                && permissionAsk == nil && turnFailure == nil ? true : nil
+                && permissionAsk == nil && turnFailure == nil
+                && waiting?.for != SessionWait.Whom.owner.rawValue ? true : nil
         marked.changes = conversation?.changes(in: marks)
         return marked
     }

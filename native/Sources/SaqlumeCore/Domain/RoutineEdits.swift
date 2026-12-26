@@ -51,11 +51,11 @@ struct RoutineEdit: Equatable, Sendable {
     /// The task's text before and after.
     var text: RoutineEditChange? = nil
 
-    /// Whether it changes what a run executes: the runner, the command or
-    /// the script, which only the owner's press where they are shown
+    /// Whether it changes what a run executes: the runner, the command, the
+    /// script or where the command runs (task 522), which only the owner's press where they are shown
     /// accepts (the owner's answer to question 1 of task 334).
     var touchesCommand: Bool {
-        settings["runner"] != nil || settings["command"] != nil || script != nil
+        settings["runner"] != nil || settings["command"] != nil || settings["place"] != nil || script != nil
     }
 
     /// Whether it changes nothing at all.
@@ -90,7 +90,11 @@ struct RoutineEditOutcome: Equatable, Sendable {
 enum RoutineEdits {
     /// The settings an edit may change, in the order its note says them:
     /// the keys of a periodic task's header.
-    static let keys = ["rule", "zone", "runner", "command", "agent", "login", "model", "limit", "when", "on_return"]
+    static let keys = [
+        "rule", "zone", "runner", "command", "agent", "login", "model", "limit", "when", "on_return", "place",
+    ]
+    /// Those a build after the first edits added.
+    private static let laterKeys = ["when", "on_return", "place"]
 
     /// The file in the task's folder that holds edit [number]'s script.
     static func scriptFile(_ number: Int) -> String { "edit-\(number).sh" }
@@ -101,11 +105,11 @@ enum RoutineEdits {
     /// part of it: they change by themselves.
     static func base(_ doc: TrackerDocument, script: Data?) -> String {
         var parts = [doc.title ?? "", TrackerTextDiff.lines(of: doc.body).joined(separator: "\n")]
-        parts += keys.filter { $0 != "when" && $0 != "on_return" }.map { doc.nonEmpty($0) ?? "" }
-        // The condition and the way of a return (task 152) only when set: the
-        // print of every task without them stays what it was, and an edit written before it
-        // still applies.
-        for key in ["when", "on_return"] {
+        parts += keys.filter { !laterKeys.contains($0) }.map { doc.nonEmpty($0) ?? "" }
+        // The condition and the way of a return (task 152) and the command's
+        // place (task 522) only when set: the print of every task without them
+        // stays what it was, and an edit written before still applies.
+        for key in laterKeys {
             if let value = doc.nonEmpty(key) { parts.append(key + " " + value) }
         }
         parts.append(script.map(RoutineSettings.scriptPrint) ?? "")

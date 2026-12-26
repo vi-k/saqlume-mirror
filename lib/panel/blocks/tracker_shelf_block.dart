@@ -15,7 +15,8 @@ import '../../tracker/tracker_filter_menu.dart';
 import '../../tracker/tracker_model.dart';
 import '../../tracker/tracker_rows.dart';
 import '../../window/window_controller.dart';
-import '../block_fold.dart' show BlockFold, BlockNamesProject;
+import '../block_arrangement.dart' show CompactBlockKind;
+import '../block_fold.dart' show BlockFold, BlockNamesProject, BlockTab;
 import '../compact_block.dart';
 import 'agent_marks.dart';
 import 'tracker_new_hidden.dart';
@@ -173,7 +174,7 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
     final count = list == null
         ? null
         : trackerShelfCount(list, archive, _shelf);
-    final shelf = _shelf.name;
+    final shelf = _shelfName(context, _shelf);
     // «Бэклог · N», with the «·» every block of the panel has.
     final named = switch ((BlockNamesProject.of(context), count)) {
       (false, null) => words.trackerShelfBlock(shelf),
@@ -451,7 +452,7 @@ class TrackerShelfPanelBlock extends StatelessWidget {
           : null;
       if (note != null || project == null || tracker == null) {
         return CompactBlock.body(
-          title: words.trackerShelfBlock(shelf.name),
+          title: words.trackerShelfBlock(_shelfName(context, shelf)),
           body: TodoNote(note!),
         );
       }
@@ -470,3 +471,11 @@ class TrackerShelfPanelBlock extends StatelessWidget {
     },
   );
 }
+
+/// [shelf] as the words of its block's heading know it: the Archive out of the
+/// To Do tab says whose it is, «Task Archive» (task 522).
+String _shelfName(BuildContext context, TrackerShelf shelf) =>
+    shelf == TrackerShelf.archive &&
+        !BlockTab.isHome(context, CompactBlockKind.trackerArchive)
+    ? 'archiveAway'
+    : shelf.name;

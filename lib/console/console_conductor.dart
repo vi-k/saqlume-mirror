@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:xterm2/xterm.dart' show TerminalStyle;
 
 import '../core/model/agent_session.dart';
+import '../core/model/routine_task.dart';
 import '../launch/new_session_rules.dart' show absoluteFolder;
 import '../tracker/tracker_drafts.dart';
 import '../tracker/tracker_task_view.dart' show trackerPasteFolder;
@@ -18,8 +19,27 @@ import 'job_removal.dart';
 import 'picker_drafts.dart';
 import 'project_history.dart';
 import 'prompt_drafts.dart';
+import 'routine_runs.dart';
 import 'shell_place.dart';
 import 'shell_terminal.dart';
+
+/// Where a shell of the window stands, see [ConsoleConductor.spotOf].
+sealed class ShellSpot {
+  const ShellSpot();
+}
+
+/// The bottom terminal of [console].
+final class ConsoleBottomSpot extends ShellSpot {
+  const ConsoleBottomSpot(this.console);
+  final ConsoleSession console;
+}
+
+/// [terminal] itself, or its [bottom] terminal, codex being in it.
+final class TerminalSpot extends ShellSpot {
+  const TerminalSpot(this.terminal, {required this.bottom});
+  final ShellTerminal terminal;
+  final bool bottom;
+}
 
 /// The window's consoles: which are there, which one the centre shows, and
 /// how one is let go for the next.
@@ -39,7 +59,9 @@ final class ConsoleConductor extends ChangeNotifier {
     this._settling = const Duration(seconds: 10),
     this._holds,
     this._centre = const Size(720, 600),
-  });
+  }) {
+    routineRuns.addListener(_routineRunsChanged);
+  }
 
   final ConsoleRuntime _runtime;
   final int _limit;
@@ -122,12 +144,93 @@ final class ConsoleConductor extends ChangeNotifier {
   /// goes once its command ends, unless codex is back first.
   final _bottomsAfterCodex = <ShellTerminal>{};
 
-  /// What each terminal goes by, by id: the last part of its shell's
-  /// folder, see [terminalNames].
+  /// The routines' runs in the terminals here (task 522): where each goes.
+  final routineRuns = RoutineRuns();
+
+  void _routineRunsChanged() {
+    // One that held codex's bottom shell may have ended.
+    for (final terminal in [..._bottomsAfterCodex]) {
+      _settleBottom(terminal);
+    }
+    notifyListeners();
+  }
+
+  /// What the helper's snapshot says of the routines: which runs here are
+  /// over, and what the terminals opened for routines are called.
+  void followRoutines(List<RoutineTaskSummary> tasks) {
+    var named = false;
+    for (final terminal in _terminals) {
+      final routine = terminal.routine;
+      if (routine == null) continue;
+      final title = tasks
+          .where(
+            (task) =>
+                task.key == routine.key && task.project == routine.project,
+          )
+          .firstOrNull
+          ?.title;
+      if (title == null || title.isEmpty || title == terminal.routineTitle) {
+        continue;
+      }
+      terminal.routineTitle = title;
+      named = true;
+    }
+    routineRuns.follow(tasks);
+    if (named) notifyListeners();
+  }
+
+  /// What [shell] runs, asked now: the routine whose run goes there, by its
+  /// title and not by the keeper of the run, stopped by Ctrl-Z too.
+  Future<List<String>> readBusyOf(BottomTerminal shell) async =>
+      switch (routineRuns.goingIn(shell)) {
+        final run? => [run.title],
+        null => await shell.readBusy(),
+      };
+
+  /// What [shell] ran when it was last asked, as [readBusyOf] says it.
+  List<String> busyOf(BottomTerminal shell) =>
+      switch (routineRuns.goingIn(shell)) {
+        final run? => [run.title],
+        null => shell.busy,
+      };
+
+  /// Where [shell] stands: the bottom terminal of a console or of a terminal
+  /// of the window, or that terminal itself; null once it is let go.
+  ShellSpot? spotOf(BottomTerminal shell) {
+    for (final MapEntry(key: console, value: bottom) in _bottoms.entries) {
+      if (identical(bottom, shell)) return ConsoleBottomSpot(console);
+    }
+    for (final terminal in _terminals) {
+      if (identical(terminal.shell, shell)) {
+        return TerminalSpot(terminal, bottom: false);
+      }
+      if (identical(_terminalBottoms[terminal], shell)) {
+        return TerminalSpot(terminal, bottom: true);
+      }
+    }
+    return null;
+  }
+
+  /// What each terminal goes by, by id: the routine it was opened for, else
+  /// the last part of its shell's folder, see [terminalNames].
   Map<String, String> get shellTerminalNames => terminalNames([
     for (final terminal in _terminals)
-      (id: terminal.id, folder: terminal.folder),
-  ], home: _runtime.home);
+      if (terminal.routineTitle == null)
+        (id: terminal.id, folder: terminal.folder),
+  ], home: _runtime.home)..addAll(_routineNames);
+
+  /// Two of one title are told apart as two of one folder are.
+  Map<String, String> get _routineNames {
+    final seen = <String, int>{};
+    return {
+      for (final terminal in _terminals)
+        if (terminal.routineTitle case final title?)
+          terminal.id: switch (seen[title] = (seen[title] ?? 0) + 1) {
+            1 => title,
+            final count => '$title $count',
+          },
+    };
+  }
 
   /// The owner's home, which `~` in a folder stands for.
   String get home => _runtime.home;
@@ -172,10 +275,12 @@ final class ConsoleConductor extends ChangeNotifier {
   /// The terminals the window remembered from its last run, at its start:
   /// rows at once, asleep; shells once the owner comes in. An id said twice
   /// is taken once.
-  void restoreTerminals(List<({String id, String folder})> kept) {
-    for (final (:id, :folder) in kept) {
+  void restoreTerminals(
+    List<({String id, String folder, RoutineRef? routine})> kept,
+  ) {
+    for (final (:id, :folder, :routine) in kept) {
       if (!isTerminalId(id) || terminal(id) != null) continue;
-      _addTerminal(id, folder, asleep: true);
+      _addTerminal(id, folder, asleep: true).routine = routine;
     }
   }
 
@@ -220,6 +325,7 @@ final class ConsoleConductor extends ChangeNotifier {
     _runtime.note('terminal $id: closed');
     // A task waiting in codex's composer for its Return goes with it.
     terminal.dropTask();
+    routineRuns.shellGone(terminal.shell);
     unawaited(
       terminal.shell.release().whenComplete(() {
         _terminalsLeaving.remove(terminal);
@@ -235,6 +341,7 @@ final class ConsoleConductor extends ChangeNotifier {
     _bottomsAfterCodex.remove(terminal);
     final bottom = _terminalBottoms.remove(terminal);
     if (bottom == null) return;
+    routineRuns.shellGone(bottom);
     _bottomsLeaving.add(bottom);
     unawaited(
       bottom.release().whenComplete(() {
@@ -285,7 +392,9 @@ final class ConsoleConductor extends ChangeNotifier {
     final bottom = _terminalBottoms[terminal];
     if (bottom != null &&
         bottom.state is BottomLive &&
-        (bottom.isBusy || bottom.commandSince != null)) {
+        (bottom.isBusy ||
+            bottom.commandSince != null ||
+            routineRuns.goingIn(bottom) != null)) {
       return false;
     }
     _runtime.note('terminal ${terminal.id}: bottom let go after codex');
@@ -387,11 +496,9 @@ final class ConsoleConductor extends ChangeNotifier {
             console: console,
             // A shell the host does not answer for [within] is not named.
             programs: within == null
-                ? bottom.readBusy()
-                : bottom.readBusy().timeout(
-                    within,
-                    onTimeout: () => const <String>[],
-                  ),
+                ? readBusyOf(bottom)
+                : readBusyOf(bottom)
+                      .timeout(within, onTimeout: () => const <String>[]),
           ),
     ];
     final found = <({ConsoleSession console, List<String> programs})>[];
@@ -416,11 +523,9 @@ final class ConsoleConductor extends ChangeNotifier {
               terminal: terminal,
               bottom: !identical(shell, terminal.shell),
               programs: within == null
-                  ? shell.readBusy()
-                  : shell.readBusy().timeout(
-                      within,
-                      onTimeout: () => const <String>[],
-                    ),
+                  ? readBusyOf(shell)
+                  : readBusyOf(shell)
+                        .timeout(within, onTimeout: () => const <String>[]),
             ),
     ];
     final found =
@@ -566,10 +671,19 @@ final class ConsoleConductor extends ChangeNotifier {
   /// [wakeTerminal] wakes a thread.
   ShellTerminal openUnseen(String folder, String command) {
     final terminal = openTerminal(folder);
-    terminal.shell.runAtPrompt(command);
     _runtime.note('terminal ${terminal.id}: opened unseen');
-    _startUnseen(terminal);
+    runUnseen(terminal, command);
     return terminal;
+  }
+
+  /// [command] run in [terminal] with the centre and the keys left where
+  /// they are: at its prompt, or at the first one of a shell started for it,
+  /// as a terminal remembered from the window's last run has none.
+  void runUnseen(ShellTerminal terminal, String command) {
+    terminal.shell.runAtPrompt(command);
+    if (terminal.shell.state case BottomIdle() || BottomFailed()) {
+      _startUnseen(terminal);
+    }
   }
 
   void _startUnseen(ShellTerminal terminal) {
@@ -1032,6 +1146,7 @@ final class ConsoleConductor extends ChangeNotifier {
     // Its shell lives as long as the console does.
     final bottom = _bottoms.remove(console);
     if (bottom == null) return;
+    routineRuns.shellGone(bottom);
     _bottomsLeaving.add(bottom);
     unawaited(
       bottom.release().whenComplete(() {
@@ -1041,8 +1156,10 @@ final class ConsoleConductor extends ChangeNotifier {
     );
   }
 
-  bool _heldByItsBottom(ConsoleSession console) =>
-      _bottoms[console]?.isBusy ?? false;
+  bool _heldByItsBottom(ConsoleSession console) => switch (_bottoms[console]) {
+    final bottom? => bottom.isBusy || routineRuns.goingIn(bottom) != null,
+    null => false,
+  };
 
   /// A console whose viewer left by itself or never started stays as its
   /// placeholder while the centre shows it, and goes once it shows another.
@@ -1094,6 +1211,7 @@ final class ConsoleConductor extends ChangeNotifier {
       terminal.dispose();
       _terminalBottoms[terminal]?.dispose();
     }
+    routineRuns.dispose();
     super.dispose();
   }
 }

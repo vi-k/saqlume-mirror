@@ -157,8 +157,8 @@ MenuKey _field(
 }) => MenuKey(physical, logical, shift: shift);
 
 /// The right panel's tabs in the order of their buttons, each with its key
-/// on Linux: Control-Shift with F1 to F6, the tab's number. The Mac keeps
-/// ⌃⌘ with a letter (H, E, G, T, W, C). Control-Alt-Shift with the letter
+/// on Linux: Control-Shift with F1 to F7, the tab's number. The Mac keeps
+/// ⌃⌘ with a letter (H, E, G, T, S, W, C). Control-Alt-Shift with the letter
 /// went: with a layout switched by Alt+Shift (Fedora's for Russian) Plasma
 /// sees Control-Alt with it, and Control-Alt-T opened Konsole; bare F keys
 /// are mc's and htop's (the owner's word of 2026-12-18, task 111, questions
@@ -168,8 +168,9 @@ const panelTabs = [
   ('explorer', PhysicalKeyboardKey.f2, LogicalKeyboardKey.f2),
   ('source', PhysicalKeyboardKey.f3, LogicalKeyboardKey.f3),
   ('todo', PhysicalKeyboardKey.f4, LogicalKeyboardKey.f4),
-  ('world', PhysicalKeyboardKey.f5, LogicalKeyboardKey.f5),
-  ('changes', PhysicalKeyboardKey.f6, LogicalKeyboardKey.f6),
+  ('routines', PhysicalKeyboardKey.f5, LogicalKeyboardKey.f5),
+  ('world', PhysicalKeyboardKey.f6, LogicalKeyboardKey.f6),
+  ('changes', PhysicalKeyboardKey.f7, LogicalKeyboardKey.f7),
 ];
 
 /// The bar on Linux, in the Mac's order: «File», «Edit», «View», «Tools»,
@@ -188,6 +189,7 @@ List<MenuNode> linuxMenus(HostMenuState state, {String? versionsScript}) {
     view.explorer,
     view.source,
     view.todo,
+    view.routines,
     view.worldTab,
     view.changesTab,
   ];

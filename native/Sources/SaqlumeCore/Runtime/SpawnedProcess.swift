@@ -16,6 +16,29 @@ enum SpawnedProcess {
         _ tool: String, _ arguments: [String], folder: String, environment: [String: String],
         input: String = "/dev/null", inputDescriptor: Int32? = nil, output: Int32, errors: Int32
     ) -> pid_t? {
+        spawn(
+            tool, arguments, folder: folder, environment: environment,
+            streams: .given(input: input, inputDescriptor: inputDescriptor, output: output, errors: errors))
+    }
+
+    /// Starts [tool] in this process's own group, on its stdin, stdout and
+    /// stderr: in the foreground of a terminal, where Ctrl+C and Ctrl+Z reach
+    /// both (task 522).
+    static func spawnBeside(
+        _ tool: String, _ arguments: [String], folder: String, environment: [String: String]
+    ) -> pid_t? {
+        spawn(tool, arguments, folder: folder, environment: environment, streams: .own)
+    }
+
+    private enum Streams {
+        case given(input: String, inputDescriptor: Int32?, output: Int32, errors: Int32)
+        /// This process's own, and its group.
+        case own
+    }
+
+    private static func spawn(
+        _ tool: String, _ arguments: [String], folder: String, environment: [String: String], streams: Streams
+    ) -> pid_t? {
         var actions: posix_spawn_file_actions_t?
         guard posix_spawn_file_actions_init(&actions) == 0 else { return nil }
         defer { posix_spawn_file_actions_destroy(&actions) }
@@ -26,18 +49,28 @@ enum SpawnedProcess {
         var allSignals = sigset_t()
         sigemptyset(&noSignals)
         sigfillset(&allSignals)
-        let flags =
-            POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP
-        let configured = [
-            posix_spawn_file_actions_addchdir_np(&actions, folder),
-            inputDescriptor.map { posix_spawn_file_actions_adddup2(&actions, $0, STDIN_FILENO) }
-                ?? posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, input, O_RDONLY, 0),
-            posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO),
-            posix_spawn_file_actions_adddup2(&actions, errors, STDERR_FILENO),
+        var flags = POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
+        var configured = [posix_spawn_file_actions_addchdir_np(&actions, folder)]
+        switch streams {
+        case let .given(input, inputDescriptor, output, errors):
+            flags |= POSIX_SPAWN_SETPGROUP
+            configured += [
+                inputDescriptor.map { posix_spawn_file_actions_adddup2(&actions, $0, STDIN_FILENO) }
+                    ?? posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, input, O_RDONLY, 0),
+                posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO),
+                posix_spawn_file_actions_adddup2(&actions, errors, STDERR_FILENO),
+                posix_spawnattr_setpgroup(&attributes, 0),
+            ]
+        case .own:
+            // Onto itself: the child keeps it past `CLOEXEC_DEFAULT`.
+            configured += [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO].map {
+                posix_spawn_file_actions_adddup2(&actions, $0, $0)
+            }
+        }
+        configured += [
             posix_spawnattr_setflags(&attributes, Int16(flags)),
             posix_spawnattr_setsigmask(&attributes, &noSignals),
             posix_spawnattr_setsigdefault(&attributes, &allSignals),
-            posix_spawnattr_setpgroup(&attributes, 0),
         ]
         guard configured.allSatisfy({ $0 == 0 }) else { return nil }
         #if os(Linux)

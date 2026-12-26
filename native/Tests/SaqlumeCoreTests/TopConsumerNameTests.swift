@@ -430,6 +430,43 @@ final class TopConsumerNameTests: XCTestCase {
         XCTAssertEqual(rows.allSatisfy { $0.orphaned == true }, true)
     }
 
+    // MARK: - Processes never stopped
+
+    /// The list says of a process whose stop is always refused why, by the
+    /// judge the stop itself goes by (task 535). The rest say nothing, a
+    /// session's own process and an orphan among them.
+    func testARowSaysWhyItsProcessIsNeverStopped() {
+        let window = process(pid: 10, basename: "saqlume", path: "/Applications/saqlume", cpu: 0.9)
+        let helper = process(pid: 42, basename: "SaqlumeHelper", path: "/Applications/SaqlumeHelper", cpu: 0.8)
+        let terminal = process(pid: 60, basename: "Terminal", path: "/Applications/Terminal", cpu: 0.7)
+        let server = process(pid: 90_168, basename: "codex", path: "/bin/codex", cpu: 0.6)
+        let session = process(pid: 300, basename: "codex", path: "/bin/codex", cpu: 0.5)
+        let node = process(pid: 400, basename: "node", path: "/bin/node", cpu: 0.4)
+        let orphan = process(pid: 500, basename: "dart", path: "/bin/dart", cpu: 0)
+        var membership = DescendantMembership()
+        membership.remember(sessionID: "session-a", label: "saqlume", descendants: [orphan.identity])
+
+        let rows = LiveHelperDaemon.consumerComposition(
+            processes: [window, helper, terminal, server, session, node, orphan],
+            measuredSystemProcesses: [],
+            systemProcesses: [],
+            processorCount: 10,
+            home: "/Users/owner",
+            pinnedPrograms: ["saqlume"],
+            count: 10,
+            invocations: RecordingArgumentReader(invocations: [:]),
+            membership: membership,
+            sessionRoots: [session.identity: (id: "session-b", name: "codex")],
+            sharedServers: [server.identity],
+            helperPID: 42
+        ).cut(to: 10).rows
+
+        XCTAssertEqual(rows.map(\.pid), [10, 42, 60, 90_168, 300, 400, 500])
+        XCTAssertEqual(
+            rows.map(\.stopProtection),
+            ["saqlume", "helper", "terminal", "service", nil, nil, nil])
+    }
+
     // MARK: - Build daemons
 
     /// A Gradle daemon lets go of the session that started it and works for the

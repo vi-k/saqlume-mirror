@@ -19,6 +19,19 @@ and this project uses
   saqlume guessed by the clock: a session called after ten minutes of its own
   work, and one with a question kept quiet. Sessions open since before the
   update go by the old rules until they are started again.
+- **Routines run by hand.** A routine may have no schedule: **By hand** keeps a
+  command or a session of the project ready, and ▶ on its row runs it, as it
+  runs a routine that repeats. A command run by hand goes in the background,
+  **In the lower terminal** under the project's Conversation, or **In its own
+  terminal**: there it reads what you type, has the local network and every
+  folder your terminals have, and has no limit; the button on its row brings
+  its terminal back while it goes. A session sets it with `place` in `add_task`
+  and `propose_edit`.
+- **A tab for routines.** The right panel has a **Routines** tab (⌃⌘S), and the
+  one block of routines is three: **By Hand**, **One-Time** and **Periodic**,
+  each with a **+** of its own, with the closed ones in an **Archive** apart. A
+  block carried to another tab says there what it is, **Routine Archive** or
+  **Task Archive**.
 - **What a task changed.** **Changes** in the bar of a task's tab opens a tab
   of every file the task changed, each with its lines added and removed, and of
   the stretches of its work: before the review, after each round of it, after
@@ -976,10 +989,10 @@ and this project uses
 - **A task's number without its title.** In a task's conversation and in a
   session's Conversation, #12 stays a link to the task, ⌘-clicked, but shows
   the number alone; a title the session wrote after it stays as written. A
-  number in code or inside another link, one by label or an address written
-  bare, stays theirs: ⌘-click goes where the link says. A number in raw
-  HTML, a comment's `<!--#12-->` or an attribute's `href="#12"`, is no link
-  at all.
+  number in code with other words or inside another link, one by label or an
+  address written bare, stays theirs: ⌘-click goes where the link says. A
+  number in raw HTML, a comment's `<!--#12-->` or an attribute's
+  `href="#12"`, is no link at all.
 - **An epic's tab stands apart.** Beside the console of a session leading an
   epic, the epic's tab is named **Epic** and never joins a group with the
   tasks, however little room there is. Right after it stand all the epic's
@@ -1145,6 +1158,13 @@ and this project uses
 
 ### Fixed
 
+- **A task's number in backticks is a link too.** Some sessions write `#42` in
+  backticks, and the Conversation and a task's feed showed it as code with
+  nothing to press. A number, `tez#41` or a routine's `@key` alone in backticks
+  is now the link it is without them; code with other words stays code.
+- **Sessions are told to write a task as `#12`.** Some wrote `№12`, which is no
+  link in the Conversation or a feed. Each session is told so as it starts, not
+  only for its entries in a feed; sessions open since before the update are not.
 - **A question over running work calls you again.** Claude Code 2.1.358 marks a
   session whose command still runs in another way, and saqlume took its
   question at the end of the turn for work going on.
@@ -1153,6 +1173,11 @@ and this project uses
   its Conversation was the other session's: what you wrote went into that
   session's draft, and the field came up empty. The Conversation is the new
   session's own from the first second, for Codex too.
+- **No stop where it is always refused.** The card of saqlume itself, its
+  helper, a terminal, or the shared service of Codex or Claude Code no longer
+  offers to stop it, and says why. The service no longer stands among the
+  **Orphans** under the session that happened to start it. A refused stop of a
+  process now speaks of the process, not of a session.
 - **A build daemon is not an orphan.** Gradle leaves its daemon running for the
   next builds, of other sessions too, and the Processes block listed it under
   **Orphans** as `java` and said that nothing waits for it. Gradle and Kotlin

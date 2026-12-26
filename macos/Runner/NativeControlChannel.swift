@@ -1487,6 +1487,8 @@ final class NativeControlChannel {
         ?? ViewMenuLabels.english.source,
       todo: call.arguments(named: "viewTodo") as String?
         ?? ViewMenuLabels.english.todo,
+      routines: call.arguments(named: "viewRoutines") as String?
+        ?? ViewMenuLabels.english.routines,
       worldTab: call.arguments(named: "viewWorldTab") as String?
         ?? ViewMenuLabels.english.worldTab,
       changesTab: call.arguments(named: "viewChangesTab") as String?

@@ -73,6 +73,8 @@ extension HelperRouteKind {
              // The window's word on events it printed or did not: a field
              // this build cannot name is an event told twice or never.
              .trackerEventsSeen, .trackerEventsMissed, .trackerEventsWait,
+             // The end of a session, asked for or called off (task 530).
+             .trackerEndSession,
              // The owner's presses on a periodic task: a field this build
              // cannot name is a run started or an end announced misread.
              .routineRun, .routineAnnounced, .limitCallsAnnounced,
@@ -946,6 +948,13 @@ extension HelperRouteRequest {
             try requireKeys(payload, kind: kind, required: ["project", "ids"])
             return .trackerEventsWait(
                 project: try projectPath(payload["project"]), ids: try eventIDs(payload["ids"]))
+        case .trackerEndSession:
+            try requireKeys(payload, kind: kind, required: ["project", "number", "action"])
+            guard let action = TrackerEndAction(rawValue: try string(payload["action"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .trackerEndSession(
+                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]), action: action)
         case .reviewStop, .reviewAgain:
             try requireKeys(payload, kind: kind, required: ["project", "number"])
             let (project, number) = (try projectPath(payload["project"]), try itemNumber(payload["number"]))
@@ -2223,7 +2232,7 @@ extension HelperRouteRequest {
         guard case let .object(fields)? = value else { throw HelperRouteValidationError.invalidPayload }
         try requireKeys(
             fields, kind: kind, required: ["rule", "runner"],
-            optional: ["zone", "command", "agent", "login", "model", "limit", "when", "on_return"])
+            optional: ["zone", "command", "agent", "login", "model", "limit", "when", "on_return", "place"])
         guard let runner = RoutineRunner(rawValue: try string(fields["runner"], maximum: 32)) else {
             throw HelperRouteValidationError.invalidPayload
         }
@@ -2236,7 +2245,8 @@ extension HelperRouteRequest {
             login: try text("login", 4_096), model: try text("model", 128),
             limit: try nullable(fields["limit"], integer) ?? RoutineFormat.defaultLimit,
             when: try text("when", 32), setsWhen: fields["when"] != nil,
-            onReturn: try text("on_return", 32), setsOnReturn: fields["on_return"] != nil)
+            onReturn: try text("on_return", 32), setsOnReturn: fields["on_return"] != nil,
+            place: try text("place", 32), setsPlace: fields["place"] != nil)
     }
 
     /// The kinds of a change of the owner's that name a routine by
@@ -3527,7 +3537,7 @@ extension HelperRouteRequest {
                   }),
                   event.timers.map((1...HookSanitizer.maximumTimers).contains) ?? true else { return false }
         }
-        if event.silent != nil, event.event != "Stop" { return false }
+        if event.silent != nil || event.resumed != nil, event.event != "Stop" { return false }
         if let answer = event.answer {
             guard event.event == "Stop",
                   SessionSummary.answerText(answer) == answer,

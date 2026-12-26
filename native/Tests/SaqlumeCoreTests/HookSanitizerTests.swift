@@ -250,6 +250,9 @@ final class HookSanitizerTests: XCTestCase {
         for said in ["", "  \n", "(no content)", "…", "—"] {
             XCTAssertEqual(try stop(.claude, ["last_assistant_message": said]).silent, true, said)
         }
+        XCTAssertEqual(try stop(.claude, ["stop_hook_active": true]).resumed, true)
+        XCTAssertNil(try stop(.claude, ["stop_hook_active": false]).resumed)
+        XCTAssertNil(try stop(.claude, ["stop_hook_active": true], event: "UserPromptSubmit").resumed)
         XCTAssertEqual(try stop(.claude, [:]).silent, true)
         XCTAssertEqual(try stop(.codex, [:]).silent, true)
         for said in ["Да?", "Пушить?", "2", "Готово. (no content)"] {

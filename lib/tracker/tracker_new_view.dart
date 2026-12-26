@@ -17,7 +17,6 @@ import '../markdown/md_doc.dart' show MdFrame;
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../panel/blocks/agent_marks.dart';
 import 'routine_key.dart';
-import 'routine_rule_choice.dart' show RoutineRuleKind;
 import 'tracker_book.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_grid.dart';
@@ -217,10 +216,10 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       _release = draft.release;
       _foundIn = draft.foundIn;
     }
-    if (_made.routine) {
+    if (_made.routine case final made?) {
       _routine = switch (draft?.routine) {
-        final routine? => RoutineSettingsForm.ofText(routine),
-        null => RoutineSettingsForm(),
+        final routine? => RoutineSettingsForm.ofText(routine, made: made),
+        null => RoutineSettingsForm(made: made),
       }..changes.addListener(_typed);
     }
     _follows = draft?.folder == null;
@@ -272,7 +271,8 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   /// A routine's key emptied stays the owner's, empty: Create waits for one
   /// (the first review of task 426, finding 12).
   void _folderTyped(String text) {
-    _follows = (text.isEmpty && !_made.routine) || text == _stem(_title.text);
+    _follows =
+        (text.isEmpty && _made.routine == null) || text == _stem(_title.text);
     _typed();
   }
 
@@ -281,7 +281,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   /// as typed: one not of the grammar is said so, not made one ([_keyRefusal],
   /// task 426).
   void _settleFolder() {
-    if (_follows || _made.routine) return;
+    if (_follows || _made.routine != null) return;
     final slug = trackerSlug(_folder.text);
     _follows = slug.isEmpty || slug == _stem(_title.text);
     _folder.text = _follows ? _stem(_title.text) : slug;
@@ -290,7 +290,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   /// The folder's name of [title]: a routine's key starts at the first
   /// letter (task 426, `routineKeyStem`).
   String _stem(String title) =>
-      _made.routine ? routineKeyStem(title) : trackerSlug(title);
+      _made.routine != null ? routineKeyStem(title) : trackerSlug(title);
 
   /// The routine's key the field holds: the title's while it follows it,
   /// else as the owner typed it.
@@ -630,9 +630,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
                               listenable: _routine!,
                               builder: (context, _) => AgentMark(
                                 trackerRoutineSign(
-                                  once:
-                                      _routine?.choice?.kind ==
-                                      RoutineRuleKind.once,
+                                  _routine?.kind ?? RoutineKind.periodic,
                                 ),
                                 key: const ValueKey(
                                   'tracker-new-periodic-sign',

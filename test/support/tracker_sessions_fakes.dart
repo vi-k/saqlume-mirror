@@ -1,3 +1,4 @@
+import 'package:saqlume/core/model/agent_session.dart' show SessionEnding;
 import 'package:saqlume/launch/new_session_rules.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_sessions.dart';
@@ -47,8 +48,18 @@ final class FakeSessionInput implements TrackerSessionInput {
   /// How many times [remove] was called.
   var removed = 0;
 
+  /// Whether [remove] takes it, as Claude Code does but for a worktree
+  /// with work on no remote.
+  var removes = true;
+
   @override
-  void remove() => removed++;
+  Future<bool> remove() async {
+    removed++;
+    return removes;
+  }
+
+  @override
+  SessionEnding? ending;
 
   @override
   bool askingOwner;

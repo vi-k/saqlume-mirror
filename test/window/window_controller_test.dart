@@ -96,7 +96,6 @@ void main() {
     ]);
     expect(last.blocksOf(PanelTab.todo), [
       CompactBlockKind.trackerReleases,
-      CompactBlockKind.trackerRoutine,
       CompactBlockKind.trackerWorking,
       CompactBlockKind.todo,
       CompactBlockKind.trackerDeferred,

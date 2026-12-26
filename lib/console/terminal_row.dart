@@ -1,6 +1,6 @@
 /// A terminal of the window with no agent as its row at the top of the block
 /// of agents shows it: its id, what it goes by, the folder its name begins
-/// with — home written `~`, as the sessions' folders are — and what its
+/// with, see [namedByFolder] — home written `~`, as the sessions' folders are — and what its
 /// shell runs now, null at its prompt; whether its shell waits for the
 /// owner to come in, see `BottomTerminal.asleep`; and what its card says. See
 /// `docs/records/2026-10-22-terminals-without-an-agent-design.md`.
@@ -104,9 +104,13 @@ String _withoutZeros(String digits) {
   return kept.isEmpty ? '0' : kept;
 }
 
+/// Whether [row] goes by its folder; one opened for a routine goes by the
+/// routine's title (task 522).
+bool namedByFolder(TerminalRow row) => row.name.startsWith(row.folder);
+
 /// The number after the folder in [row]'s name, 1 for none: see
 /// `terminalNames`.
 int _numberOf(TerminalRow row) {
-  if (row.name.length <= row.folder.length) return 1;
+  if (!namedByFolder(row) || row.name.length == row.folder.length) return 1;
   return int.tryParse(row.name.substring(row.folder.length).trim()) ?? 1;
 }

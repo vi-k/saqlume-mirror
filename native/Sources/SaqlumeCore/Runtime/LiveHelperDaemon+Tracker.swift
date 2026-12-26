@@ -387,7 +387,8 @@ extension LiveHelperDaemon {
         // (`command_changed`), as the snapshot's summary says it.
         if let routine = view.item.routine, routine.runner != .agent, let desk = routineDesk() {
             let script = RoutineSettings.script(project: index.project, folder: view.item.folder)
-            let print = RoutineSettings.print(runner: routine.runner, command: routine.command, script: script)
+            let print = RoutineSettings.print(
+                runner: routine.runner, command: routine.command, script: script, place: routine.place)
             let matches = await desk.printMatches(project: index.project, routineKey: key, print: print)
             payload["command_changed"] = .bool(!matches)
             // The script, for the owner to read before Allow (question 20 of
@@ -445,6 +446,7 @@ extension LiveHelperDaemon {
             "created": row.created.map(JSONValue.string) ?? .null, "closed": row.closed.map(JSONValue.string) ?? .null,
         ]
         if row.once { object["once"] = .bool(true) }
+        if row.manual { object["manual"] = .bool(true) }
         return .object(object)
     }
 
@@ -1958,7 +1960,8 @@ extension LiveHelperDaemon {
         } catch {
             // A change git did not commit stands on the disk: its events are
             // told all the same, and so is a move.
-            tellTrackerEvents(events)
+            let endings = await noteEndings(before: before, after: standing)
+            tellTrackerEvents(adding(endings, to: events).events)
             if case let .place(number, _, _) = change {
                 tellTrackerMove(of: number, before: before, after: standing)
             }
@@ -2019,6 +2022,7 @@ extension LiveHelperDaemon {
             if case let .answerQuestion(number, _, _, _) = change { await desk.staleHandoverFiles(number) } else { nil }
         // Before the holder hears of it and goes on (task 452).
         noteHeldTasks(before: before, after: index)
+        let endings = await noteEndings(before: before, after: index)
         var packet: Int?
         if case let .lineComments(number, sent, _, _, _, _) = change {
             packet = (try? await desk.task(number))?.comments?.packet(sent.id)?.number
@@ -2048,7 +2052,11 @@ extension LiveHelperDaemon {
         // answer gives them to the window to print into the holder's
         // console, and the helper tells the ones the window does not say it
         // printed. One that names nobody is in the item's feed already.
-        let (told, shown) = holdTrackerEvents(events, project: Self.trackerProject(of: project) ?? index.project)
+        // A session whose last work it closed hears in the same words that it
+        // ends, and one whose task goes by no stages hears it as an event too
+        // (task 530).
+        let (told, shown) = holdTrackerEvents(
+            adding(endings, to: events).events, project: Self.trackerProject(of: project) ?? index.project)
         // After the change took (a change the desk did not apply leaves the
         // index as it was), and only for words the window does not type into
         // the session's console itself. The window names the session it is
@@ -2666,9 +2674,7 @@ extension LiveHelperDaemon {
         let patience = dependencies.trackerEventPatience
         guard patience > .zero, case let .session(vendor, sessionID) = holder else { return nil }
         let session = "\(vendor.rawValue) \(sessionID)"
-        let serial = max(trackerState.wordSerial + 1, Int(Date().timeIntervalSince1970 * 1_000))
-        trackerState.wordSerial = serial
-        let id = "0-\(serial)"
+        let id = nextWordID()
         trackerState.unseenEvents[project, default: [:]][id] =
             TrackerStageEvent(id: id, number: 0, session: session, text: text, process: process)
         Task { [weak self] in
@@ -2708,9 +2714,7 @@ extension LiveHelperDaemon {
             tellTracker(holder, text, process: held.process, about: number)
             return
         }
-        let serial = max(trackerState.wordSerial + 1, Int(Date().timeIntervalSince1970 * 1_000))
-        trackerState.wordSerial = serial
-        let id = "0-\(serial)"
+        let id = nextWordID()
         trackerState.unseenEvents[project, default: [:]][id] =
             TrackerStageEvent(id: id, number: 0, session: held.id, text: text, process: held.process)
         trackerState.sessionWords[project, default: []].append(id)

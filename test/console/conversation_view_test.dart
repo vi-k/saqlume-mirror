@@ -509,6 +509,37 @@ void main() {
     expect(tasks.opened, isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // «в TT-3342 номера задач вывелись в Беседу без ссылок» (the owner,
+  // 2026-12-26).
+  testWidgets('a ⌘-click on a number in backticks opens its task', (
+    tester,
+  ) async {
+    final said = [
+      ConversationEntry(
+        kind: ConversationEntryKind.answer,
+        text: 'see `#41` now',
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+    ];
+    final tasks = _Tasks({41: 'The own one'});
+    await show(tester, said: said, of: ofTasks, trackerTasks: tasks);
+    final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+    final grid = tester.getRect(find.byType(MdGridView));
+    final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+    final page = conversationPage(said, time: (_) => '');
+    final words = view.linesBetween(page.frames[0].start, null)!;
+    // On the number, after «see »: the backticks are not drawn.
+    final at = Offset(
+      grid.left + (MdFrame.lead + 5.5) * cell.width,
+      grid.top + words.top + cell.height / 2,
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tasks.opened, [41]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   // The owner's task 86: «сессия может в своём ответе сослаться на файл из
   // своей задачи. но этот файл не открывается по нажатию, saqlume не
   // находит его».

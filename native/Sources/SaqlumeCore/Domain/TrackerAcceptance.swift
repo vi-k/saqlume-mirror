@@ -73,6 +73,9 @@ enum TrackerAcceptance {
         /// The words that tell a task stopped at a stage's limit to go on
         /// (task 72), the first the one a session names.
         let goOn: [String]
+        /// The words that tell the session which task to take next, before
+        /// its number (task 530): «бери #15».
+        let take: [String]
         /// The word that names the task, and the epic, on its last stage,
         /// as the phrase writes it (task 256): «задачу принимаю». Read by
         /// its stem, as a stage's name.
@@ -109,12 +112,12 @@ enum TrackerAcceptance {
         case .ru:
             Words(
                 accept: "принимаю", skip: ["пропусти", "пропускай"], and: ["и"],
-                goOn: ["продолжай", "продолжи"], task: "задачу", epic: "эпик", release: "выпуск", not: ["не"],
+                goOn: ["продолжай", "продолжи"], take: ["бери", "возьми"], task: "задачу", epic: "эпик", release: "выпуск", not: ["не"],
                 nameFirst: true,
                 cyrillic: true)
         case .en:
             Words(
-                accept: "accept", skip: ["skip"], and: ["and"], goOn: ["continue"], task: "task", epic: "epic",
+                accept: "accept", skip: ["skip"], and: ["and"], goOn: ["continue"], take: ["take"], task: "task", epic: "epic",
                 release: "release",
                 not: [
                     "not", "don't", "don’t", "dont", "doesn't", "doesn’t", "won't", "won’t", "can't", "can’t",
@@ -279,7 +282,7 @@ enum TrackerAcceptance {
     static func lines(of entry: String, by names: TrackerMentions? = nil) -> [String] {
         var fence: String?
         var kept: [String] = []
-        for line in entry.split(whereSeparator: \.isNewline).map(String.init) {
+        for line in entry.split(whereSeparator: \.isNewline).flatMap({ apartFromTheNext(String($0)) }) {
             let mark = fenceMark(line)
             if let open = fence {
                 if mark == open { fence = nil }
@@ -294,6 +297,36 @@ enum TrackerAcceptance {
         }
         return kept
     }
+
+    /// [line] as the lines it says (task 530): a line that accepts and ends
+    /// with an order to take another task, «#12 задачу принимаю, бери #15»,
+    /// is two, for each line is said to the tasks it names and read by
+    /// itself. The order is the last piece, a word of taking and numbers
+    /// alone, a word such as «задачу» or a project's name before each; with
+    /// no word of acceptance before it, or anything after the numbers, the
+    /// line is one.
+    static func apartFromTheNext(_ line: String) -> [String] {
+        let all = NSRange(line.startIndex..., in: line)
+        guard let match = nextPattern.firstMatch(in: line, range: all),
+              let order = Range(match.range(at: 1), in: line), let verb = Range(match.range(at: 2), in: line),
+              let whole = Range(match.range, in: line)
+        else { return [line] }
+        let read = AppLanguage.Resolved.allCases.map(words)
+        let before = String(line[..<whole.lowerBound])
+        guard read.contains(where: { words in
+            words.take.contains { same(String(line[verb]), $0, cyrillic: words.cyrillic) }
+        }), pieces(of: before).contains(where: { mentions($0, read.map { [$0.accept] }, read) })
+        else { return [line] }
+        return [before, String(line[order])]
+    }
+
+    /// The order to take a task that ends a line, after a separator: its
+    /// first word is matched against `Words.take`.
+    private static let nextPattern: NSRegularExpression = {
+        let task = #"(?:[\p{L}\p{N}_-]+\s*)?#[1-9][0-9]{0,8}(?![\p{L}\p{N}_])"#
+        return try! NSRegularExpression(
+            pattern: #"(?:[,.;—–]|(?<=\s)-(?=\s))\s*((\p{L}+)\s+\#(task)(?:(?:\s*,\s*|\s+)\#(task))*)[\s.!…]*$"#)
+    }()
 
     /// The fence [line] opens or closes a block of code with, «```» or
     /// «~~~», or nil.

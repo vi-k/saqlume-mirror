@@ -336,6 +336,49 @@ final class DescendantMembershipTests: XCTestCase {
         XCTAssertFalse(composition.orphanRows.flatMap { $0 }.map(\.pid).contains(100))
     }
 
+    /// Codex's shared server belongs to no session, whichever window started it
+    /// (task 535). One claimed before it was known for a server — or by a helper
+    /// before this one, and read back from the disk — is let go, with the group
+    /// it leads, and is no orphan; what the window left behind still is.
+    func testASharedServerASessionClaimedIsLetGoAndIsNoOrphan() {
+        let now = Date(timeIntervalSince1970: 1_777_000_000)
+        let server = Self.process(pid: 90_168, cores: 0, group: 90_168, basename: "codex")
+        let orphan = Self.process(pid: 103, cores: 0, group: 101)
+        var disk = DescendantMembership()
+        disk.remember(sessionID: "session-a", label: "codex", descendants: [server.identity, orphan.identity])
+        var membership = DescendantMembership(claims: disk.claims)
+        // The group is learned from the claim on a cycle that did not know the
+        // server yet, and must not claim it back on the next.
+        membership.claimStrays(among: [server, orphan], roots: [])
+
+        for _ in 0..<3 {
+            _ = LiveHelperDaemon.descendantRuleInputs(
+                processes: [server, orphan],
+                sessions: [],
+                aggregatesBySession: [:],
+                membership: &membership,
+                processorCount: 8,
+                observedAt: now,
+                sharedServers: [server.identity]
+            )
+            XCTAssertNil(membership.sessionID(of: server.identity))
+            XCTAssertEqual(membership.sessionID(of: orphan.identity), "session-a")
+        }
+        XCTAssertEqual(membership.changes(since: disk).released, [server.identity])
+        let composition = LiveHelperDaemon.consumerComposition(
+            processes: [server, orphan],
+            measuredSystemProcesses: [],
+            systemProcesses: [],
+            processorCount: 8,
+            home: "/Users/owner",
+            invocations: NoInvocations(),
+            membership: membership,
+            sharedServers: [server.identity]
+        )
+        XCTAssertEqual(composition.orphanRows.flatMap { $0 }.map(\.pid), [103])
+        XCTAssertEqual(composition.plainRows.flatMap { $0 }.map(\.pid), [], "idle, it is not in the list")
+    }
+
     /// A group nobody claimed says nothing: an application launchd started is
     /// in its own group, under launchd, and belongs to no session.
     func testAProcessUnderLaunchdInAGroupNobodyClaimedIsNobodys() {

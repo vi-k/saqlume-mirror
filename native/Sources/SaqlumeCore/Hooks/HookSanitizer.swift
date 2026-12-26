@@ -171,7 +171,8 @@ enum HookSanitizer {
             run: bashRun(event: event, in: object, cwd: cwd, home: home),
             outTasks: vendor == .claude && event == "Stop" ? outTasks(object) : nil,
             timers: vendor == .claude && event == "Stop" ? timers(object) : nil,
-            silent: event == "Stop" && isSilent(object["last_assistant_message"] as? String)
+            silent: event == "Stop" && isSilent(object["last_assistant_message"] as? String),
+            resumed: event == "Stop" && object["stop_hook_active"] as? Bool == true
         )
     }
 

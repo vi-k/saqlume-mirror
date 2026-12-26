@@ -339,7 +339,7 @@ void main() {
       final signs = {
         for (final kind in CompactBlockKind.values) ?blockSign(kind),
       };
-      expect(signs, hasLength(16));
+      expect(signs, hasLength(19));
       expect(blockSign(CompactBlockKind.agents), isNull);
 
       await open(tester, snapshot: snapshotJson(), side: WindowSide.right);
@@ -2331,6 +2331,38 @@ void main() {
       return [for (final row in drawn) row.name];
     }
 
+    // Task 522.
+    testWidgets("one opened for a routine goes by its title, its folder on "
+        'the card', (tester) async {
+      final controller = await open(tester);
+      controller.reportTerminalRows([
+        (
+          id: 't0000000a',
+          name: 'Watch',
+          folder: '~/development/my/saqlume',
+          running: 'Watch',
+          asleep: false,
+          facts: null,
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      final row = find.byKey(const ValueKey('terminal-t0000000a'));
+      expect(
+        find.descendant(of: row, matching: find.text('Watch')),
+        findsNWidgets(2),
+      );
+      await mouseOver(tester, row);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(TerminalHoverCard),
+          matching: find.text('~/development/my/saqlume'),
+        ),
+        findsOneWidget,
+      );
+    });
+
     /// The owner's word of 2026-10-23: «сортируй терминалы в Терминалах
     /// по алфавиту и номеру, с учётом разделителей, так, чтобы /a-b
     /// не оказался раньше /a/b, и чтобы /a был выше /a/b. при переходе
@@ -3721,7 +3753,7 @@ void main() {
         await tester.runAsync(pumpEventQueue);
         await tester.pumpAndSettle();
         final group = find.byKey(
-          const ValueKey('tracker-periodic-paused-fold'),
+          const ValueKey('tracker-routine-paused-periodic'),
         );
         expect(group, findsOneWidget);
         final routineBlock = find.byType(TrackerRoutineBlock);
@@ -5654,6 +5686,9 @@ void main() {
         'trackerDeferred',
         'trackerArchive',
         'loadDesk',
+        'trackerRoutineManual',
+        'trackerRoutineOnce',
+        'trackerRoutineArchive',
       ]);
     });
 
@@ -5726,6 +5761,9 @@ void main() {
         'trackerDeferred',
         'trackerArchive',
         'loadDesk',
+        'trackerRoutineManual',
+        'trackerRoutineOnce',
+        'trackerRoutineArchive',
       ]);
     });
 
@@ -5765,6 +5803,9 @@ void main() {
         'trackerDeferred',
         'trackerArchive',
         'loadDesk',
+        'trackerRoutineManual',
+        'trackerRoutineOnce',
+        'trackerRoutineArchive',
       ]);
     });
 
@@ -6091,6 +6132,9 @@ void main() {
         'trackerDeferred',
         'trackerArchive',
         'loadDesk',
+        'trackerRoutineManual',
+        'trackerRoutineOnce',
+        'trackerRoutineArchive',
       ]);
     });
   });
@@ -13884,6 +13928,91 @@ void main() {
       });
     }
 
+    // Task 530: the row and the card say that the session has finished and
+    // goes by itself, and what keeps it.
+    Map<String, Object?> finished({String outcome = 'done'}) => snapshotJson(
+      agents: [
+        {
+          ...agentSessionJson(
+            id: 'j',
+            vendor: 'claude',
+            state: 'waitingInput',
+            name: 'panel',
+            jobId: 'bb0b8993',
+          ),
+          'summary': {
+            'overall': 'Чиню панель агентов',
+            'at': '2026-11-06T13:40:00.000Z',
+            'ready_to_end_at': '2026-11-06T13:40:00.000Z',
+            'ending': {
+              'project': '/p/saqlume',
+              'kind': 'task',
+              'number': 530,
+              'title': 'Icons',
+              'outcome': outcome,
+              'at': '2026-11-06T13:39:00.000Z',
+              'seen': false,
+            },
+          },
+        },
+      ],
+    );
+
+    testWidgets('one that finished says so on its row in place of its load, '
+        'and on its card when it goes', (tester) async {
+      final host = _RecordingHost()..going.add('j');
+      await open(tester, snapshot: finished(), host: host);
+
+      expect(find.byKey(const Key('row-finished-j')), findsOneWidget);
+      expect(find.byKey(const Key('row-load-j')), findsNothing);
+
+      await card(tester);
+      expect(find.text('Finished #530'), findsOneWidget);
+      framed(
+        tester,
+        'agent-card-finished',
+        'It goes by itself once you have read its answer and left it. '
+            'Write to it and it stays.',
+      );
+    });
+
+    testWidgets('the card of the one in the centre asks only to leave it', (
+      tester,
+    ) async {
+      final host = _RecordingHost()..going.add('j');
+      final controller = await open(tester, snapshot: finished(), host: host);
+      controller.showConsole('bb0b8993');
+      await tester.pumpAndSettle();
+
+      await card(tester);
+      framed(
+        tester,
+        'agent-card-finished',
+        'It goes by itself once you leave it. Write to it and it stays.',
+      );
+    });
+
+    testWidgets('a lead the owner ended finished no item', (tester) async {
+      final host = _RecordingHost()..going.add('j');
+      await open(
+        tester,
+        snapshot: finished(outcome: 'asked'),
+        host: host,
+      );
+      await card(tester);
+      expect(find.text('Finished'), findsOneWidget);
+    });
+
+    testWidgets('one that ends but does not go yet says nothing of it', (
+      tester,
+    ) async {
+      await open(tester, snapshot: finished(), host: _RecordingHost());
+      await card(tester);
+      expect(find.byKey(const Key('row-finished-j')), findsNothing);
+      expect(find.byKey(const Key('row-load-j')), findsOneWidget);
+      expect(find.byKey(const ValueKey('agent-card-finished')), findsNothing);
+    });
+
     testWidgets('a session that says nothing has the detail in its frame', (
       tester,
     ) async {
@@ -16717,6 +16846,64 @@ void main() {
       );
     });
 
+    /// A process the helper never stops has no stop to press: its card says why
+    /// in its place, and keeps the pin. The owner pressed one on 2026-12-26 and
+    /// was refused twice (task 535).
+    testWidgets('a process never stopped says why in place of the stop', (
+      tester,
+    ) async {
+      const at = '2026-08-24T06:00:00.000Z';
+      const why = {
+        'saqlume': 'this is saqlume itself: it does not stop itself',
+        'helper': "this is saqlume's helper: saqlume does not stop it",
+        'terminal':
+            'saqlume does not stop terminals: other sessions may be running '
+            'in them',
+        'service':
+            "the agent's shared service: all its sessions depend on it, so "
+            'saqlume does not stop it',
+      };
+      await open(
+        tester,
+        withCentre: true,
+        snapshot: snapshotJson(
+          topConsumers: [
+            for (final (index, protection) in [...why.keys, null].indexed)
+              topConsumerJson(
+                programName: 'program-$index',
+                cpuCores: 0.9 - index / 10,
+                pid: 4000 + index,
+                startedAt: at,
+                stopProtection: protection,
+              ),
+          ],
+        ),
+      );
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      for (final (index, line) in [...why.values, null].indexed) {
+        await mouse.moveTo(tester.getCenter(_row('program-$index')));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(find.byKey(Key('row-pin-program-$index')), findsOneWidget);
+        expect(
+          find.byKey(Key('row-kill-${4000 + index}')),
+          line == null ? findsOneWidget : findsNothing,
+        );
+        for (final each in why.values) {
+          expect(
+            find.descendant(
+              of: find.byType(ConsumerHoverCard),
+              matching: find.text(each),
+            ),
+            each == line ? findsOneWidget : findsNothing,
+          );
+        }
+      }
+    });
+
     /// Pressing it opens the same two-step conversation a session gets, and the
     /// helper is asked about the process by the pair that names it.
     testWidgets('the stop asks the helper about that very process', (
@@ -16760,6 +16947,8 @@ void main() {
       });
       // A refusal is a sentence about this process, not about a session.
       expect(find.textContaining('That process is gone'), findsOneWidget);
+      expect(find.text('The stop did not start'), findsOneWidget);
+      expect(find.textContaining('session'), findsNothing);
     });
 
     /// The owner's word of 2026-10-30: «сразу делать то, что ожидаем. и только
@@ -16870,6 +17059,7 @@ void main() {
 
         await kill(tester);
 
+        expect(find.text('Not everything stopped'), findsOneWidget);
         expect(find.text('PID 4243'), findsOneWidget);
         expect(controller.topConsumers.map((process) => process.pid), [4242]);
       });
@@ -17681,6 +17871,7 @@ void main() {
       String? sessionName = 'skills',
       String? parentName,
       String programName = 'node',
+      String? stopProtection,
     }) => topConsumerJson(
       programName: programName,
       cpuCores: cores,
@@ -17690,6 +17881,7 @@ void main() {
       parentName: parentName,
       sessionId: session,
       sessionName: session == null ? null : sessionName,
+      stopProtection: stopProtection,
     );
 
     Finder inBlock(Finder finder) =>
@@ -17976,6 +18168,64 @@ void main() {
         helper.requests.where((request) => request.type == 'confirm_stop'),
         isEmpty,
       );
+    });
+
+    /// The helper refuses the whole row for one process it never stops, so one
+    /// is enough to leave the row without a stop (task 535).
+    testWidgets('one never stopped leaves the row without a stop', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        withCentre: true,
+        snapshot: snapshotJson(
+          agents: [agentSessionJson(id: 'session-a', name: 'skills')],
+          topConsumers: [
+            node(101, 0.3),
+            node(102, 0.2, stopProtection: 'service'),
+          ],
+        ),
+      );
+
+      await cardOver(tester, 'skills: node');
+
+      expect(find.byKey(const Key('row-pin-node')), findsOneWidget);
+      expect(find.byKey(const Key('row-kill-101')), findsNothing);
+      expect(
+        inCard(find.textContaining("the agent's shared service")),
+        findsOneWidget,
+      );
+    });
+
+    /// A refusal is about the processes the owner pressed, and says nothing
+    /// of a session (task 535).
+    testWidgets('a refused stop of the row speaks of its processes', (
+      tester,
+    ) async {
+      helper.reply('prepare_processes_stop', {
+        'state': 'rejected',
+        'operation': 'graceful',
+        'reason': 'unsafeTarget',
+      });
+      await open(
+        tester,
+        withCentre: true,
+        snapshot: snapshotJson(
+          agents: [agentSessionJson(id: 'session-a', name: 'skills')],
+          topConsumers: [node(101, 0.3), node(102, 0.2)],
+        ),
+      );
+
+      await cardOver(tester, 'skills: node');
+      await tester.tap(find.byKey(const Key('row-kill-101')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('The stop did not start'), findsOneWidget);
+      expect(
+        find.text('saqlume must not send one of these processes a signal.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('session'), findsNothing);
     });
 
     /// The owner's word of 2026-11-06: «если данные изменились, в окне это
@@ -23901,6 +24151,12 @@ class _RecordingHost implements PanelHost {
 
   @override
   TrackerHolding? get trackerHolding => holding;
+
+  /// The rows that go by themselves, by id.
+  final going = <String>{};
+
+  @override
+  bool goesByItself(AgentSession session) => going.contains(session.id);
 
   @override
   Future<JobRemoval> removeJob(String jobId, {String? project}) async {

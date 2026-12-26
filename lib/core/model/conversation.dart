@@ -305,7 +305,10 @@ final class ConversationEntry {
   /// tells it by its place ([ConversationShow.indexIn]).
   bool get notInTheSummary =>
       kind == ConversationEntryKind.prompt &&
-      (text.startsWith('!') || _windowsLine.hasMatch(text.trim()));
+      (text.startsWith('!') || isWindowsLine(text));
+
+  /// Whether [text], a prompt, is a line the window typed.
+  static bool isWindowsLine(String text) => _windowsLine.hasMatch(text.trim());
 
   /// The packet of the owner's comments on what the session changed this
   /// prompt is, which the window typed into its console (task 453): how many

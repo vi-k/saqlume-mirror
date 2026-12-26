@@ -29,6 +29,59 @@ enum StopProcessRole: String, Codable, Equatable, Sendable {
             true
         }
     }
+
+    /// The word the list of processes says for it (`TopConsumer.stopProtection`).
+    /// What adopts orphans has none: it is not in the table of our own
+    /// processes, which the list is made from.
+    var protection: StopProtection? {
+        switch self {
+        case .ordinary, .agentSession, .launchd: nil
+        case .saqlumeUI, .saqlumeHook: .saqlume
+        case .saqlumeHelper: .helper
+        case .externalTerminal: .terminal
+        case .vendorServer: .service
+        }
+    }
+}
+
+/// Why a process of the owner's is never stopped, by its name on the wire:
+/// the window offers no stop for it and says this in its card (task 535).
+enum StopProtection: String, Equatable, Sendable {
+    /// saqlume's own window or its hooks' bridge.
+    case saqlume
+    /// The helper itself.
+    case helper
+    /// A terminal, with whatever other sessions run in it.
+    case terminal
+    /// A vendor's shared server, which the sessions of all its windows need.
+    case service
+}
+
+/// Which role each process has in a stop. One judge for the stop, which
+/// refuses by it, and for the list of processes, which offers no stop where
+/// it would be refused.
+struct StopRoles: Sendable {
+    let helperPID: Int32
+    let sessionRoots: Set<ProcessIdentity>
+    let sharedServers: Set<ProcessIdentity>
+    let adopters: ProcessAdopters
+
+    func role(of process: ProcessSnapshot) -> StopProcessRole {
+        if process.identity.pid == helperPID { return .saqlumeHelper }
+        // Launchd, or on Linux the user's `systemd` too: what adopts an
+        // orphan is never stopped, and a child it took in is still ours to
+        // stop (task 428).
+        if adopters.contains(process.identity.pid) { return .launchd }
+        if sessionRoots.contains(process.identity) { return .agentSession }
+        if sharedServers.contains(process.identity) { return .vendorServer }
+        switch process.basename.lowercased() {
+        case "saqlume", "saqlume.app": return .saqlumeUI
+        case "saqlume-hook": return .saqlumeHook
+        case "terminal", "iterm2", "wezterm", "alacritty", "kitty", "ghostty", "warp":
+            return .externalTerminal
+        default: return .ordinary
+        }
+    }
 }
 
 struct StopControlProcess: Equatable, Sendable {

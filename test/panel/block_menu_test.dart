@@ -191,6 +191,7 @@ void main() {
       words.blockMenuToTab(words.tabExplorer),
       words.blockMenuToTab(words.tabSourceControl),
       words.blockMenuToTab(words.tabTodo),
+      words.blockMenuToTab(words.tabRoutines),
     ]);
     expect(find.text('Hide'), findsNothing);
     expect(find.text(words.blockMenuToTab(words.tabWorld)), findsNothing);
@@ -242,18 +243,21 @@ void main() {
       PanelTab.explorer,
       PanelTab.source,
       PanelTab.todo,
+      PanelTab.routines,
     ]);
     expect(places(PanelTab.health), [
       null,
       PanelTab.explorer,
       PanelTab.source,
       PanelTab.todo,
+      PanelTab.routines,
     ]);
     expect(places(PanelTab.todo), [
       null,
       PanelTab.health,
       PanelTab.explorer,
       PanelTab.source,
+      PanelTab.routines,
     ]);
   });
 
@@ -284,7 +288,6 @@ void main() {
     expect(opened.window.layout.left, isEmpty);
     expect(opened.window.layout.blocksOf(PanelTab.todo), [
       CompactBlockKind.trackerReleases,
-      CompactBlockKind.trackerRoutine,
       CompactBlockKind.trackerWorking,
       CompactBlockKind.todo,
       CompactBlockKind.trackerDeferred,
@@ -305,7 +308,6 @@ void main() {
       WindowLayout.decode(opened.memory.writes.last)!.blocksOf(PanelTab.todo),
       [
         CompactBlockKind.trackerReleases,
-        CompactBlockKind.trackerRoutine,
         CompactBlockKind.trackerWorking,
         CompactBlockKind.todo,
         CompactBlockKind.trackerDeferred,
@@ -325,7 +327,6 @@ void main() {
     );
     expect(opened.window.layout.blocksOf(PanelTab.todo), [
       CompactBlockKind.trackerReleases,
-      CompactBlockKind.trackerRoutine,
       CompactBlockKind.trackerWorking,
       CompactBlockKind.todo,
       CompactBlockKind.trackerDeferred,

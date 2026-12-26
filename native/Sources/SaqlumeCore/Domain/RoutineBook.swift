@@ -26,7 +26,8 @@ enum RoutineBook {
     /// What a tick does with [task] in [world].
     static func tick(_ task: RoutineTask, _ world: RoutineWorld) -> RoutineStep {
         if let run = task.run { return going(run, task, world) }
-        guard task.status == .open, let rule = task.rule else { return .none }
+        // A manual one has no moment, whatever `next` its file names.
+        guard task.status == .open, let rule = task.rule, !rule.isManual else { return .none }
         guard let next = task.next else {
             // A rule of one run whose moment has passed has no next.
             guard let armed = rule.next(after: world.now) else { return .none }
@@ -131,7 +132,9 @@ enum RoutineBook {
     /// How [task]'s run ends as [end] says; nil when no run is going.
     static func finish(_ task: RoutineTask, _ end: RoutineEnd, zone: TimeZone) -> RoutineFinish? {
         guard let run = task.run else { return nil }
-        if task.rule?.isOnce == true { return finishOnce(task, run, end, zone: zone) }
+        if let rule = task.rule, rule.isOnce || rule.isManual {
+            return finishWithoutNext(task, run, end, manual: rule.isManual, zone: zone)
+        }
         var status = task.status
         var next: Date? = nil
         var reason: String? = nil
@@ -163,22 +166,23 @@ enum RoutineBook {
             ended: RoutineFormat.stamp(end.at, zone: zone), by: run.by,
             outcome: end.outcome, report: end.report, why: end.why, log: end.log,
             session: end.session, next: next.map { RoutineFormat.stamp($0, zone: zone) },
-            nextReason: reason)
+            nextReason: reason, place: end.place)
         return RoutineFinish(
             line: line, status: status, next: next, nextReason: reason, lapsedShift: lapsed,
             noted: [.found, .failed, .stopped].contains(end.outcome))
     }
 
-    /// How the run of a routine of one run ends (task 393): nothing found
-    /// closes it, any other end leaves it stopped for the owner; a pause
-    /// pressed during the run gives way to the outcome. A next the run
-    /// asked for is not taken — another run is the owner's word — and goes
-    /// only into its line, for the owner to see.
-    private static func finishOnce(
-        _ task: RoutineTask, _ run: RoutineRunState, _ end: RoutineEnd, zone: TimeZone
+    /// How the run of a routine with no next run ends. One of one run (task
+    /// 393): nothing found closes it, any other end leaves it stopped for the
+    /// owner; a pause pressed during the run gives way to the outcome. A
+    /// [manual] one stays as it was, whatever the outcome (task 522). A next
+    /// the run asked for is not taken — another run is the owner's word — and
+    /// goes only into its line, for the owner to see.
+    private static func finishWithoutNext(
+        _ task: RoutineTask, _ run: RoutineRunState, _ end: RoutineEnd, manual: Bool, zone: TimeZone
     ) -> RoutineFinish {
         var status = task.status
-        if status == .open || status == .paused || status == .stopped {
+        if !manual, status == .open || status == .paused || status == .stopped {
             status = end.outcome == .nothing && end.why == nil ? .done : .stopped
         }
         let asked = end.next.map { RoutineFormat.stamp($0, zone: zone) } ?? task.runReport?.next
@@ -187,7 +191,7 @@ enum RoutineBook {
             id: run.id, started: RoutineFormat.stamp(run.started, zone: zone),
             ended: RoutineFormat.stamp(end.at, zone: zone), by: run.by,
             outcome: end.outcome, report: end.report, why: end.why, log: end.log,
-            session: end.session, next: asked, nextReason: asked == nil ? nil : reason)
+            session: end.session, next: asked, nextReason: asked == nil ? nil : reason, place: end.place)
         return RoutineFinish(
             line: line, status: status, next: nil, nextReason: nil, lapsedShift: false,
             noted: [.found, .failed, .stopped].contains(end.outcome), askedOnce: asked != nil)
@@ -247,6 +251,9 @@ enum RoutineBook {
             // The gate is for a start: what a run going does once it shuts
             // is `AwayPlan`'s. Working time when the desk counts it: no
             // sleep, no pause, no wait for a place on the load desk (R7).
+            // A command in the owner's terminal has none: `flutter run` goes
+            // all day (task 522).
+            if world.unlimited { return .none }
             let worked = world.commandSeconds.map(TimeInterval.init) ?? inPhase
             if worked > TimeInterval(task.limit) { return fail(.timeout, kill: true) }
             return .none
@@ -256,8 +263,9 @@ enum RoutineBook {
             var runs = task.runs
             var missed: RoutineRunLine? = nil
             // From its start, not its due: a run that waited in phase `away`
-            // started when it left it.
-            if task.runner == .agent, run.by != .catchUp,
+            // started when it left it. A manual one was due at no moment:
+            // nothing is missed or caught up.
+            if task.runner == .agent, task.rule?.isManual != true, run.by != .catchUp,
                 world.now.timeIntervalSince(run.started) - world.heldBySleep(since: run.started) > missedAfter
             {
                 runs += 1
@@ -446,6 +454,8 @@ struct RoutineWorld: Equatable, Sendable {
     /// The seconds the command going on has worked: no sleep, no wait for a
     /// place. Nil — the limit counts from the start of the phase.
     var commandSeconds: Int? = nil
+    /// The command going on is in the owner's terminal: no limit ends it.
+    var unlimited: Bool = false
 
     init(
         now: Date, zone: TimeZone, windowOpen: Bool, wokeAt: Date? = nil,
@@ -598,6 +608,9 @@ struct RoutineEnd: Equatable, Sendable {
     var why: String? = nil
     var session: String? = nil
     var log: String? = nil
+    /// `terminal` for a command that ran in the owner's terminal, where its
+    /// output stayed (task 522).
+    var place: String? = nil
     /// The next run the run asked for, and why.
     var next: Date? = nil
     var nextReason: String? = nil
@@ -609,13 +622,19 @@ struct RoutineEnd: Equatable, Sendable {
 
     init(
         outcome: RoutineOutcome, report: String, why: String? = nil, session: String? = nil,
-        log: String? = nil, next: Date? = nil, nextReason: String? = nil, at: Date, now: Date? = nil
+        log: String? = nil, next: Date? = nil, nextReason: String? = nil, at: Date, now: Date? = nil,
+        inTerminal: Bool = false
     ) {
+        if inTerminal {
+            place = RoutineRunLine.terminalPlace
+            self.log = nil
+        } else {
+            self.log = log
+        }
         self.outcome = outcome
         self.report = report
         self.why = why
         self.session = session
-        self.log = log
         self.next = next
         self.nextReason = nextReason
         self.at = at
@@ -633,9 +652,9 @@ struct RoutineFinish: Equatable, Sendable {
     var lapsedShift: Bool
     /// The outcome goes into the feed: found, failed or stopped.
     var noted: Bool
-    /// A run of a routine of one run asked for another at its line's next,
-    /// which is not taken: the feed says it, for the owner to see (the
-    /// review of task 393).
+    /// A run of a routine with no next run, of one run or manual, asked for
+    /// another at its line's next, which is not taken: the feed says it, for
+    /// the owner to see (the review of task 393).
     var askedOnce: Bool = false
     /// The run that begins in the same commit: an interrupted run's next,
     /// waiting in phase `away`. Written only if the header is still open
@@ -682,6 +701,12 @@ enum RoutineWhy: String, Sendable, CaseIterable {
     case loginFailed = "login failed"
     case turnFailed = "turn failed"
     case badResult = "bad result"
+    /// Its terminal or the window was closed under the command (task 522): a
+    /// quiet end.
+    case terminalClosed = "terminal closed"
+    /// The line typed into the owner's terminal began nothing in time, or the
+    /// window had no terminal for it.
+    case terminalNotStarted = "terminal not started"
 
     static func exit(_ code: Int32) -> String { "exit \(code)" }
     static func signal(_ number: Int32) -> String { "signal \(number)" }

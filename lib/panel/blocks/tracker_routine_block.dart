@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +12,7 @@ import '../../todo/todo_book.dart';
 import '../../todo/todo_row_parts.dart' show todoMarkWidth;
 import '../../todo/todo_rows.dart' show TodoNote;
 import '../../tracker/tracker_book.dart';
+import '../../tracker/tracker_item_block.dart' show routineBlockOf;
 import '../../tracker/tracker_model.dart'
     show
         TrackerGitState,
@@ -18,29 +21,42 @@ import '../../tracker/tracker_model.dart'
         trackerNewTabPath,
         trackerTabOf,
         trackerTabPath;
+import '../../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import '../../tracker/tracker_pill.dart';
 import '../../tracker/tracker_routine_words.dart';
 import '../../tracker/tracker_row_parts.dart';
 import '../../window/window_controller.dart';
+import '../block_arrangement.dart' show CompactBlockKind;
+import '../block_fold.dart' show BlockTab;
 import '../compact_block.dart';
 import 'agent_marks.dart';
 import 'agents_block.dart' show markCalling, markMoving;
 
-/// The periodic tasks of the project whose console the centre shows (task
-/// 84), under In Progress in the To Do tab: each with its pill, its rule
-/// and next time, and its last run; a press opens its tab, and the + of
-/// its heading the tab of a new one (task 323). They come from
-/// the helper's summary in the snapshot ([RoutineTaskSummary]), not the
+/// The window's terminals the commands of routines go in (task 522); tells
+/// when what it says changes.
+abstract interface class RoutineTerminals implements Listenable {
+  /// Shows the terminal the run of [project]'s [routine] goes in; null while
+  /// none of the window's has it.
+  VoidCallback? showing(String project, String routine);
+}
+
+/// The routines of one [kind] of the project whose console the centre shows
+/// (task 84; a block for each kind since task 522): each with its pill, its
+/// rule and next time, and its last run; a press opens its tab, and the + of
+/// its heading the tab of a new one of the same kind (task 323). They come
+/// from the helper's summary in the snapshot ([RoutineTaskSummary]), not the
 /// tracker: the helper keeps the schedule of every project.
 ///
-/// The tasks whose pill says paused stand under the others, under their
-/// row «Paused · N», folded unless the owner unfolded them, as an epic's
-/// closed tasks are: «периодические задачи на паузе пусть отдельной
-/// сворачиваемой группой как закрытые в эпике» (the owner, task 325). The
-/// one whose tab is on screen stands there folded too.
+/// Those whose pill says paused stand under the others, under their row
+/// «Paused · N», folded unless the owner unfolded them, as an epic's closed
+/// tasks are: «периодические задачи на паузе пусть отдельной сворачиваемой
+/// группой как закрытые в эпике» (the owner, task 325). The one whose tab is
+/// on screen stands there folded too. The closed stand in a block of their
+/// own ([TrackerRoutineArchiveBlock]).
 class TrackerRoutineBlock extends StatefulWidget {
   const TrackerRoutineBlock({
     super.key,
+    required this.kind,
     required this.book,
     required this.tasks,
     this.awayHold,
@@ -48,12 +64,16 @@ class TrackerRoutineBlock extends StatefulWidget {
     this.tracker,
     this.window,
     this.onCloseCard,
+    this.terminals,
   });
+
+  /// What starts the routines of the block.
+  final RoutineKind kind;
 
   /// Says whose console the centre shows.
   final TodoBook book;
 
-  /// The periodic tasks of every project, as the last snapshot says them.
+  /// The routines of every project, of any kind, as the last snapshot says them.
   final List<RoutineTaskSummary> tasks;
 
   /// Why runs for while the owner is away do not go though he is: `on
@@ -72,8 +92,11 @@ class TrackerRoutineBlock extends StatefulWidget {
   /// screen; none, and they stand folded.
   final WindowController? window;
 
-  /// Closes the panel's card before the tab of a new periodic task opens.
+  /// Closes the panel's card before the tab of a new routine opens.
   final VoidCallback? onCloseCard;
+
+  /// The window's terminals the runs go in (task 522); none without them.
+  final RoutineTerminals? terminals;
 
   @override
   State<TrackerRoutineBlock> createState() => _TrackerRoutineBlockState();
@@ -83,8 +106,16 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
   /// The key of the routine whose row is under the pointer.
   String? _lit;
 
-  /// The key of the closed routine whose row is under the pointer.
-  String? _litClosed;
+  /// The runs asked for by ▶ and not yet in the helper's summary, by their
+  /// routine: its row says RUNNING at once (task 522).
+  final Map<_RoutineId, _RunAsked> _asked = {};
+
+  /// Why the helper refused ▶, by the routine: its row says it till the next
+  /// press or the next word of it.
+  final Map<_RoutineId, String> _refused = {};
+
+  /// How long a row says RUNNING on the press alone.
+  static const _askedFor = Duration(seconds: 10);
 
   /// The projects whose tasks on pause are unfolded, which the group
   /// follows.
@@ -93,18 +124,75 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
   ValueListenable<Set<String>>? _watchPausedShown() =>
       widget.window?.watch((layout) => layout.trackerRoutinePausedShown);
 
-  /// The projects whose closed routines are unfolded (task 426).
-  late ValueListenable<Set<String>>? _closedShown = _watchClosedShown();
-
-  ValueListenable<Set<String>>? _watchClosedShown() =>
-      widget.window?.watch((layout) => layout.trackerRoutineClosedShown);
-
   @override
   void didUpdateWidget(TrackerRoutineBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.window, widget.window)) {
       _pausedShown = _watchPausedShown();
-      _closedShown = _watchClosedShown();
+    }
+    if (!identical(oldWidget.tasks, widget.tasks)) _hear(oldWidget.tasks);
+  }
+
+  @override
+  void dispose() {
+    for (final asked in _asked.values) {
+      asked.timer.cancel();
+    }
+    super.dispose();
+  }
+
+  /// Takes the helper's new word of the routines: a run asked for that began,
+  /// or ended already, needs the press no more, and a refusal goes with any
+  /// change of its routine.
+  void _hear(List<RoutineTaskSummary> before) {
+    if (_asked.isEmpty && _refused.isEmpty) return;
+    final said = {for (final task in before) _idOf(task): _wordOf(task)};
+    for (final task in widget.tasks) {
+      final id = _idOf(task);
+      if (_asked[id] case final asked?
+          when task.running || task.last?.id != asked.last) {
+        _forget(id);
+      }
+      if (said[id] != _wordOf(task)) _refused.remove(id);
+    }
+  }
+
+  void _forget(_RoutineId id) => _asked.remove(id)?.timer.cancel();
+
+  static _RoutineId _idOf(RoutineTaskSummary task) =>
+      (project: task.project, key: task.key);
+
+  /// What a row says of [task]: a change of it is a new word.
+  static Object _wordOf(RoutineTaskSummary task) => (
+    task.status,
+    task.phase,
+    task.run,
+    task.last?.id,
+    task.rule,
+    task.inTerminal,
+    task.commandChanged,
+  );
+
+  /// ▶: starts a run of [task] now. The row says RUNNING before the helper
+  /// does; a refusal takes that back and stands in the row.
+  Future<void> _run(TrackerBook tracker, RoutineTaskSummary task) async {
+    final id = _idOf(task);
+    if (_asked.containsKey(id)) return;
+    setState(() {
+      _refused.remove(id);
+      _asked[id] = (
+        last: task.last?.id,
+        timer: Timer(_askedFor, () => setState(() => _forget(id))),
+      );
+    });
+    try {
+      await tracker.runRoutine(task.project, task.key);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _forget(id);
+        _refused[id] = trackerRefusalSaid(AppLocalizations.of(context), error);
+      });
     }
   }
 
@@ -114,23 +202,19 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
       widget.book,
       ?widget.tracker,
       ?_pausedShown,
-      ?_closedShown,
       ?widget.window?.trackerShown,
+      ?widget.terminals,
     ]),
     builder: (context, _) {
       final words = AppLocalizations.of(context)!;
       final project = widget.book.shownProject;
       final tracker = widget.tracker;
-      final note = project == null
-          ? words.todoBlockNoConsole
-          : tracker == null || !tracker.connected
-          ? words.todoTrackerNeedsHelper
-          : !tracker.hasFolder(project)
-          ? words.trackerWorkingNoTracker
-          : null;
+      final kind = widget.kind;
+      final name = _blockName(context, kind.name, routineBlockOf(kind));
+      final note = _noRows(words, project, tracker);
       if (note != null || project == null || tracker == null) {
         return CompactBlock.body(
-          title: words.blockTrackerRoutine,
+          title: words.trackerRoutineBlock(name),
           body: TodoNote(note!),
         );
       }
@@ -140,28 +224,22 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
       final now = clock.now();
       final tasks = [
         for (final task in widget.tasks)
-          if (task.project == main)
+          if (task.project == main && task.kind == kind)
             (
               task: task,
-              state: RoutineRowState.of(
-                task,
-                now,
-                waitsForOwner: (holder) =>
-                    tracker.sessions?.console(holder)?.askingOwner ?? false,
-              ),
+              state: _asked.containsKey(_idOf(task))
+                  ? RoutineRowState.running
+                  : _stateOf(tracker, task, now),
             ),
       ]..sort((a, b) => a.task.key.compareTo(b.task.key));
       final paused = [
         for (final each in tasks)
           if (each.state == RoutineRowState.paused) each,
       ];
-      final open = _pausedShown?.value.contains(main) ?? false;
+      final folds = kind == RoutineKind.once ? '$main#once' : main;
+      final open = _pausedShown?.value.contains(folds) ?? false;
       final here = _hereKey(main);
-      // The routines' archive, by key, folded under its row (task 426).
-      final closed = [...?tracker.list(project)?.routineArchive]
-        ..sort((a, b) => a.key.compareTo(b.key));
-      final closedOpen = _closedShown?.value.contains(main) ?? false;
-      // A new periodic task is asked for in a tab, as a new task of the
+      // A new routine is asked for in a tab, as a new task of the
       // Backlog is: only where tabs open, and only over a list read that
       // keeps its history (task 323).
       final tab = widget.links?.tab;
@@ -169,10 +247,10 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
       final asks =
           tab != null && list != null && list.git == TrackerGitState.ok;
       return CompactBlock.body(
-        title: words.trackerRoutineBlock(tasks.length),
+        title: words.trackerRoutineBlockCount(name, tasks.length),
         titleAction: asks
             ? BlockAction.sign(
-                key: const ValueKey('tracker-periodic-add'),
+                key: ValueKey('tracker-routine-add-${kind.name}'),
                 sign: const AgentMark(AgentSign.plus, size: 12),
                 tooltip: words.trackerAddRoutine,
                 act: const Act(OwnerAction.itemNew, what: ActOf.routine),
@@ -182,13 +260,13 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
                     trackerNewTabPath(
                       main,
                       tracker.newDraftId(),
-                      routine: true,
+                      routine: kind,
                     ),
                   );
                 },
               )
             : null,
-        body: tasks.isEmpty && closed.isEmpty
+        body: tasks.isEmpty
             ? TodoNote(words.trackerRoutineNone)
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -198,24 +276,10 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
                     if (each.state != RoutineRowState.paused)
                       _row(context, words, main, each.task, each.state, now),
                   if (paused.isNotEmpty) ...[
-                    _pausedFold(context, words, main, paused.length, open),
+                    _pausedFold(context, words, folds, paused.length, open),
                     for (final each in paused)
                       if (open || each.task.key == here)
                         _row(context, words, main, each.task, each.state, now),
-                  ],
-                  if (closed.isNotEmpty) ...[
-                    _fold(
-                      context,
-                      key: const Key('tracker-periodic-closed-fold'),
-                      words: words.trackerRoutineClosedFold(closed.length),
-                      open: closedOpen,
-                      what: ActOf.closedRoutines,
-                      onPressed: (window) => window
-                          .setTrackerRoutineClosedShown(main, !closedOpen),
-                    ),
-                    for (final row in closed)
-                      if (closedOpen || row.key == here)
-                        _closedRow(context, main, row),
                   ],
                 ],
               ),
@@ -238,40 +302,24 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
   /// The row over the [count] tasks on pause, «Paused · N» and the fold
   /// mark at the right, as an epic's row over its closed tasks has them
   /// ([TrackerGroupFoldEntry]): a press anywhere on it folds or unfolds
-  /// them.
+  /// them, kept under [folds].
   Widget _pausedFold(
     BuildContext context,
     AppLocalizations words,
-    String project,
+    String folds,
     int count,
     bool open,
-  ) => _fold(
-    context,
-    key: const Key('tracker-periodic-paused-fold'),
-    words: words.trackerRoutinePausedFold(count),
-    open: open,
-    what: ActOf.paused,
-    onPressed: (window) => window.setTrackerRoutinePausedShown(project, !open),
-  );
-
-  /// A row that folds a group of rows under it: its [words] and the fold
-  /// mark at the right.
-  Widget _fold(
-    BuildContext context, {
-    required Key key,
-    required String words,
-    required bool open,
-    required ActOf what,
-    required void Function(WindowController window) onPressed,
-  }) {
+  ) {
     final theme = Theme.of(context);
     final quiet = trackerQuiet(theme, trackerHue(theme));
     final window = widget.window;
     return KeyedSubtree(
-      key: key,
+      key: Key('tracker-routine-paused-${widget.kind.name}'),
       child: PlainPress(
-        act: Act(OwnerAction.trackerView, what: what, on: !open),
-        onPressed: window == null ? null : () => onPressed(window),
+        act: Act(OwnerAction.trackerView, what: ActOf.paused, on: !open),
+        onPressed: window == null
+            ? null
+            : () => window.setTrackerRoutinePausedShown(folds, !open),
         child: Row(
           children: [
             Expanded(
@@ -281,7 +329,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
                   theme.textTheme.bodySmall,
                 ),
                 child: Text(
-                  words,
+                  words.trackerRoutinePausedFold(count),
                   style: smaller(
                     theme,
                     theme.textTheme.bodySmall,
@@ -306,74 +354,36 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
     );
   }
 
-  /// A closed routine's row: its title, and its key quiet under it — a
-  /// closed one has no rule's line; a press opens its tab, read only (task
-  /// 426).
-  Widget _closedRow(
-    BuildContext context,
-    String project,
-    TrackerRoutineArchiveRow row,
-  ) {
-    final theme = Theme.of(context);
-    final tint = trackerHue(theme);
-    final title = trackerName(theme, tint);
-    final quiet = smaller(
-      theme,
-      theme.textTheme.bodySmall,
-    )?.copyWith(color: trackerQuiet(theme, tint));
-    final press = widget.links?.pressItem;
-    final open = press == null
-        ? null
-        : () => press(project, TrackerRoutineKey(row.key));
-    return MouseRegion(
-      key: Key('tracker-periodic-closed-${row.key}'),
-      onEnter: (_) => setState(() => _litClosed = row.key),
-      onExit: (_) {
-        if (_litClosed == row.key) setState(() => _litClosed = null);
-      },
-      child: PlainPress(
-        act: null,
-        onPressed: open,
-        child: DecoratedBox(
-          decoration: trackerLitRow(theme, lit: _litClosed == row.key),
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 2),
-            child: Padding(
-              padding: trackerWordsPadding(context, title),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TrackerTypeMark(
-                    type: null,
-                    routine: trackerQuiet(theme, tint),
-                    once: row.once,
-                    style: title,
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        TrackerLeadTitle(
-                          text: row.title,
-                          style: title?.copyWith(
-                            color: trackerQuiet(theme, tint),
-                          ),
-                        ),
-                        Text(
-                          '@${row.key}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: quiet,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+  /// The button at the right of [task]'s title (task 522): ▶ runs it now,
+  /// always there while it can; a run in a terminal has that terminal's sign,
+  /// which shows it. None while a run goes elsewhere, for a command that waits
+  /// for Allow, and for a routine of one run, which a press by accident would
+  /// use up.
+  Widget? _action(AppLocalizations words, RoutineTaskSummary task) {
+    final tracker = widget.tracker;
+    if (tracker == null) return null;
+    if (task.running) {
+      final show = widget.terminals?.showing(task.project, task.key);
+      return show != null
+          ? RowAction.sign(
+              key: Key('tracker-periodic-terminal-${task.key}'),
+              sign: const AgentMark(AgentSign.shell),
+              tooltip: words.trackerRoutineShowTerminal,
+              act: const Act(OwnerAction.terminalOpen, place: ActOf.routine),
+              onPressed: show,
+            )
+          : null;
+    }
+    if (task.once || task.commandChanged || _asked.containsKey(_idOf(task))) {
+      return null;
+    }
+    return RowAction.sign(
+      key: Key('tracker-periodic-run-${task.key}'),
+      sign: const AgentMark(AgentSign.play),
+      tooltip: words.trackerRoutineRunNow,
+      // The book writes the press into the journal, as the tab's button.
+      act: null,
+      onPressed: () => unawaited(_run(tracker, task)),
     );
   }
 
@@ -395,6 +405,8 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
     final pill = state == RoutineRowState.idle
         ? ''
         : words.trackerRoutinePill(state.name);
+    final action = _action(words, task);
+    final refused = _refused[_idOf(task)];
     final last = task.last;
     final press = widget.links?.pressItem;
     final ref = TrackerRoutineKey(task.key);
@@ -423,30 +435,45 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
                     key: ValueKey('tracker-type-@${task.key}'),
                     type: null,
                     routine: trackerRoutineColour(theme.brightness),
-                    once: task.once,
+                    routineKind: task.kind,
                     style: title,
                   ),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (pill.isEmpty)
+                        if (pill.isEmpty && action == null)
                           TrackerLeadTitle(text: task.title, style: title)
                         else
                           TrackerFirstLineBeside(
                             text: task.title,
                             style: title,
-                            besideWidth: trackerPillWidth(context, pill),
-                            beside: TrackerPill(
-                              key: Key('tracker-periodic-pill-${task.key}'),
-                              words: pill,
-                              colour: routinePillColour(theme, state),
-                              // Neither waits for the owner's press (task 152).
-                              outlined:
-                                  state == RoutineRowState.paused ||
-                                  state == RoutineRowState.standing ||
-                                  state == RoutineRowState.awaitingAway,
-                              onPlate: true,
+                            besideWidth:
+                                (pill.isEmpty
+                                    ? 0
+                                    : trackerPillWidth(context, pill)) +
+                                (action == null ? 0 : _actionWidth),
+                            beside: Row(
+                              children: [
+                                if (pill.isNotEmpty)
+                                  Flexible(
+                                    child: TrackerPill(
+                                      key: Key(
+                                        'tracker-periodic-pill-${task.key}',
+                                      ),
+                                      words: pill,
+                                      colour: routinePillColour(theme, state),
+                                      // Neither waits for the owner's press
+                                      // (task 152).
+                                      outlined:
+                                          state == RoutineRowState.paused ||
+                                          state == RoutineRowState.standing ||
+                                          state == RoutineRowState.awaitingAway,
+                                      onPlate: true,
+                                    ),
+                                  ),
+                                ?action,
+                              ],
                             ),
                           ),
                         // The row's alarm clock stands in the column before the
@@ -483,39 +510,190 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
                               ),
                             ),
                           ),
-                        Text(
-                          key: Key('tracker-periodic-last-${task.key}'),
-                          switch (last) {
-                            final last? => routineRunWords(
-                              words,
-                              last,
-                              now: now,
+                        if (refused != null)
+                          Text(
+                            key: Key('tracker-periodic-refused-${task.key}'),
+                            refused,
+                            style: quiet?.copyWith(
+                              color: theme.colorScheme.error,
                             ),
-                            // A routine of one run has no first of its runs:
-                            // its one run (task 393).
-                            null when task.once && task.atWork =>
-                              task.paused == null
-                                  ? words.trackerRoutineOnceRunning
-                                  : words.trackerRoutineOnceRunPaused,
-                            null when task.once =>
-                              words.trackerRoutineOnceNotYet,
-                            // The first run going is no run «not yet» (the
-                            // owner's word, 2026-12-14).
-                            null when task.atWork =>
-                              task.paused == null
-                                  ? words.trackerRoutineFirstRun
-                                  : words.trackerRoutineFirstRunPaused,
-                            null => words.trackerRoutineNoRuns,
-                          },
+                          )
+                        else
+                          Text(
+                            key: Key('tracker-periodic-last-${task.key}'),
+                            switch (last) {
+                              final last? => routineRunWords(
+                                words,
+                                last,
+                                now: now,
+                                manual: task.manual,
+                              ),
+                              // A routine of one run has no first of its runs:
+                              // its one run (task 393).
+                              null when task.once && task.atWork =>
+                                task.paused == null
+                                    ? words.trackerRoutineOnceRunning
+                                    : words.trackerRoutineOnceRunPaused,
+                              null when task.once =>
+                                words.trackerRoutineOnceNotYet,
+                              // The first run going is no run «not yet» (the
+                              // owner's word, 2026-12-14).
+                              null when task.atWork =>
+                                task.paused == null
+                                    ? words.trackerRoutineFirstRun
+                                    : words.trackerRoutineFirstRunPaused,
+                              null => words.trackerRoutineNoRuns,
+                            },
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            // A run that found something is red, as an agent
+                            // calling (task 152, scene 5).
+                            style: last?.outcome == RoutineOutcome.found
+                                ? quiet?.copyWith(
+                                    color: markCalling(theme.brightness),
+                                  )
+                                : quiet,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The closed routines of the project whose console the centre shows, by
+/// their key, from the archive of its tracker (task 426), in a block of their
+/// own (task 522): «для закрытых отдельный блок - Архив» (the owner). A press
+/// opens one's tab, read only.
+class TrackerRoutineArchiveBlock extends StatefulWidget {
+  const TrackerRoutineArchiveBlock({
+    super.key,
+    required this.book,
+    this.links,
+    this.tracker,
+  });
+
+  /// Says whose console the centre shows.
+  final TodoBook book;
+
+  /// Opens a row's tab beside the console.
+  final ConsoleLinks? links;
+
+  /// The trackers, whose lists hold the archive; none without a helper.
+  final TrackerBook? tracker;
+
+  @override
+  State<TrackerRoutineArchiveBlock> createState() =>
+      _TrackerRoutineArchiveBlockState();
+}
+
+class _TrackerRoutineArchiveBlockState
+    extends State<TrackerRoutineArchiveBlock> {
+  /// The key of the routine whose row is under the pointer.
+  String? _lit;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.book, ?widget.tracker]),
+    builder: (context, _) {
+      final words = AppLocalizations.of(context)!;
+      final project = widget.book.shownProject;
+      final tracker = widget.tracker;
+      final name = _blockName(
+        context,
+        'archive',
+        CompactBlockKind.trackerRoutineArchive,
+      );
+      final note = _noRows(words, project, tracker);
+      if (note != null || project == null || tracker == null) {
+        return CompactBlock.body(
+          title: words.trackerRoutineBlock(name),
+          body: TodoNote(note!),
+        );
+      }
+      final list = tracker.list(project);
+      final closed = [...?list?.routineArchive]
+        ..sort((a, b) => a.key.compareTo(b.key));
+      return CompactBlock.body(
+        title: words.trackerRoutineBlockCount(name, closed.length),
+        body: closed.isEmpty
+            ? TodoNote(words.trackerRoutineArchiveNone)
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final row in closed)
+                    _closedRow(context, list?.project ?? project, row),
+                ],
+              ),
+      );
+    },
+  );
+
+  /// A closed routine's row: its title, and its key quiet under it — a
+  /// closed one has no rule's line; a press opens its tab, read only (task
+  /// 426).
+  Widget _closedRow(
+    BuildContext context,
+    String project,
+    TrackerRoutineArchiveRow row,
+  ) {
+    final theme = Theme.of(context);
+    final tint = trackerHue(theme);
+    final title = trackerName(theme, tint);
+    final quiet = smaller(
+      theme,
+      theme.textTheme.bodySmall,
+    )?.copyWith(color: trackerQuiet(theme, tint));
+    final press = widget.links?.pressItem;
+    final open = press == null
+        ? null
+        : () => press(project, TrackerRoutineKey(row.key));
+    return MouseRegion(
+      key: Key('tracker-periodic-closed-${row.key}'),
+      onEnter: (_) => setState(() => _lit = row.key),
+      onExit: (_) {
+        if (_lit == row.key) setState(() => _lit = null);
+      },
+      child: PlainPress(
+        act: null,
+        onPressed: open,
+        child: DecoratedBox(
+          decoration: trackerLitRow(theme, lit: _lit == row.key),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: Padding(
+              padding: trackerWordsPadding(context, title),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TrackerTypeMark(
+                    type: null,
+                    routine: trackerQuiet(theme, tint),
+                    routineKind: row.kind,
+                    style: title,
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TrackerLeadTitle(
+                          text: row.title,
+                          style: title?.copyWith(
+                            color: trackerQuiet(theme, tint),
+                          ),
+                        ),
+                        Text(
+                          '@${row.key}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          // A run that found something is red, as an agent
-                          // calling (task 152, scene 5).
-                          style: last?.outcome == RoutineOutcome.found
-                              ? quiet?.copyWith(
-                                  color: markCalling(theme.brightness),
-                                )
-                              : quiet,
+                          style: quiet,
                         ),
                       ],
                     ),
@@ -529,6 +707,67 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
     );
   }
 }
+
+/// The words of a block of routines, [name] in its own tab and with `Away`
+/// elsewhere (`trackerRoutineBlock`).
+String _blockName(BuildContext context, String name, CompactBlockKind block) =>
+    BlockTab.isHome(context, block) ? name : '${name}Away';
+
+/// Why a block of routines has no rows to show, or null when it may.
+String? _noRows(AppLocalizations words, String? project, TrackerBook? tracker) {
+  if (project == null) return words.todoBlockNoConsole;
+  if (tracker == null || !tracker.connected) {
+    return words.todoTrackerNeedsHelper;
+  }
+  return tracker.hasFolder(project) ? null : words.trackerWorkingNoTracker;
+}
+
+/// What the row of [task] says at [now], whether its session waits for the
+/// owner by [tracker]'s word of the sessions.
+RoutineRowState _stateOf(
+  TrackerBook tracker,
+  RoutineTaskSummary task,
+  DateTime now,
+) => RoutineRowState.of(
+  task,
+  now,
+  waitsForOwner: (holder) =>
+      tracker.sessions?.console(holder)?.askingOwner ?? false,
+);
+
+/// How many of [tasks] in the tracker of [project], a console's folder, stand
+/// till the owner presses something: the number on the button of the Routines
+/// tab (task 522).
+int routinesWaitingForOwner(
+  TrackerBook tracker,
+  Iterable<RoutineTaskSummary> tasks,
+  String? project,
+) {
+  if (project == null || !tracker.hasFolder(project)) return 0;
+  final main = tracker.list(project)?.project ?? project;
+  final now = clock.now();
+  return tasks
+      .where(
+        (task) =>
+            task.project == main &&
+            switch (_stateOf(tracker, task, now)) {
+              RoutineRowState.waitingForYou ||
+              RoutineRowState.commandChanged => true,
+              _ => false,
+            },
+      )
+      .length;
+}
+
+/// How wide a row's button is ([RowAction]).
+const _actionWidth = 22.0;
+
+/// A routine of any project, by its key there.
+typedef _RoutineId = ({String project, String key});
+
+/// A run asked for: the routine's last run as it was, and when to stop
+/// waiting for the helper's word.
+typedef _RunAsked = ({String? last, Timer timer});
 
 /// The colour of a periodic task's pill: a run going as a session at
 /// work, waiting for the owner and the condition met as a session calling,

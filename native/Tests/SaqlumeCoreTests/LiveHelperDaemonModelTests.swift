@@ -221,6 +221,41 @@ final class LiveHelperDaemonModelTests: XCTestCase {
         XCTAssertNotEqual(moved?.model, "gpt-5.5", "the old thread's model")
     }
 
+    /// codex's shared server is no session's orphan, whoever claimed it before
+    /// (task 535): idle it is not in the list of processes, busy it stands
+    /// there with no session, says why it is never stopped, and its claim is
+    /// let go of. Three cycles, for a list composed anew each time.
+    func testTheSharedServerASessionClaimedIsAProcessOfItsOwn() async throws {
+        let window = Self.codexProcess(pid: 8_998, age: 100)
+        let idle = Self.codexProcess(pid: 8_999, age: 500)
+        let busy = Self.codexProcess(pid: 8_999, age: 500, percent: 5)
+        let fixture = try DaemonFixture(
+            settings: Self.monitoring, processes: [[window, idle], [window, busy]])
+        defer { fixture.remove() }
+        let arguments = ModelSharedServerArguments(server: 8_999)
+        fixture.argumentClassifier = SubcommandArgumentClassifier(reader: arguments)
+        fixture.argumentReader = arguments
+        let running = try await fixture.start()
+        await running.daemon.claim(idle.identity, for: "session-a")
+
+        await running.daemon.runSamplingCycle()
+        let quiet = await running.daemon.shared.snapshot()
+        XCTAssertEqual(try XCTUnwrap(quiet).topConsumers.map(\.pid), [])
+        for _ in 0..<3 {
+            fixture.clock.advance(by: 5)
+            await running.daemon.runSamplingCycle()
+            let snapshot = await running.daemon.shared.snapshot()
+            let rows = try XCTUnwrap(snapshot).topConsumers
+            XCTAssertEqual(rows.map(\.pid), [8_999])
+            XCTAssertNil(rows.first?.orphaned)
+            XCTAssertNil(rows.first?.sessionID)
+            XCTAssertEqual(rows.first?.stopProtection, "service")
+        }
+        let claimed = await running.daemon.descendantMembership.count
+        XCTAssertEqual(claimed, 0)
+        await running.runtime.shutdown()
+    }
+
     // MARK: - Helpers
 
     private static func hook(
@@ -244,7 +279,7 @@ final class LiveHelperDaemonModelTests: XCTestCase {
         await daemon.shared.numberedSnapshot()?.generation ?? 0
     }
 
-    private static func codexProcess(pid: Int32, age: TimeInterval = 600) -> ProcessSnapshot {
+    private static func codexProcess(pid: Int32, age: TimeInterval = 600, percent: Double = 0) -> ProcessSnapshot {
         ProcessSnapshot(
             identity: ProcessIdentity(
                 pid: pid, startTime: UInt64(now.addingTimeInterval(-age).timeIntervalSince1970 * 1_000_000),
@@ -252,7 +287,7 @@ final class LiveHelperDaemonModelTests: XCTestCase {
             parentPID: 1,
             resolvedExecutablePath: "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/bin/codex",
             cwd: "/private/saqlume",
-            cpuPercent: MachineCPUShare(percent: 0),
+            cpuPercent: MachineCPUShare(percent: percent),
             residentBytes: 1_024,
             basename: "codex"
         )
@@ -288,5 +323,12 @@ private struct ModelNamedArguments: EphemeralArgumentReading {
 
     func arguments(of identity: ProcessIdentity) throws -> EphemeralArguments {
         EphemeralArguments(model: model)
+    }
+}
+
+private extension LiveHelperDaemon {
+    /// A claim as a helper before task 535 wrote it down.
+    func claim(_ process: ProcessIdentity, for session: String) {
+        descendantMembership.remember(sessionID: session, label: "codex", descendants: [process])
     }
 }

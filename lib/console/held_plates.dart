@@ -319,6 +319,18 @@ List<Widget> heldProgress(
   ),
 ];
 
+/// The words of what a session does now under the title of what it holds, on
+/// a plate or a section in [colour] (task 532): a line, cut where it does
+/// not fit and whole in a tooltip then. Keyed by the item's number [n].
+Widget heldStep(ThemeData theme, int n, String step, Color colour) => CutLine(
+  TextSpan(text: step),
+  textKey: ValueKey('held-$n-step'),
+  style: trackerPlateType(
+    theme,
+    12,
+  ).copyWith(color: trackerQuiet(theme, colour)),
+);
+
 /// A task, in the full view or the compact one, on a plate as the Agents
 /// block draws a section [depth] in: of no epic on its block's colour as
 /// one at the top; in its epic in the epic's colour a step on
@@ -332,13 +344,28 @@ List<Widget> heldProgress(
 /// ([_CompactLine]).
 /// The stages take their colours from the plate.
 class HeldTaskPlate extends StatelessWidget {
-  const HeldTaskPlate(this.keyed, {super.key, required this.view, this.epic});
+  const HeldTaskPlate(
+    this.keyed, {
+    super.key,
+    required this.view,
+    this.epic,
+    this.step,
+    this.beside,
+  });
 
   final HeldKeyed keyed;
   final HeldView view;
 
   /// The paint of the epic's section the plate stands in, none of no epic.
   final SectionPaint? epic;
+
+  /// What its session does now, in its own words ([heldStep]), under the
+  /// title in the full view alone (task 532).
+  final String? step;
+
+  /// What stands before its state's pill: how much waits for the owner's
+  /// decision, when it closed (task 532).
+  final Widget? beside;
 
   /// How many sections the plate stands in: 1 in its epic, 0 of none.
   int get depth => epic == null ? 0 : 1;
@@ -372,7 +399,7 @@ class HeldTaskPlate extends StatelessWidget {
                 type: task.type,
                 workflow: task.workflow,
                 routine: task.routine,
-                once: task.once,
+                routineKind: task.routineKind,
                 keyPrefix: 'held-$n-type',
                 onChange: turnType == null ? null : (_) => turnType(),
                 cell: HeldHeader.signCell,
@@ -402,6 +429,11 @@ class HeldTaskPlate extends StatelessWidget {
                     ),
                   ),
           ),
+          if (beside case final beside?)
+            Padding(
+              padding: const EdgeInsets.only(left: 6, top: HeldHeader.stateTop),
+              child: SelectionContainer.disabled(child: beside),
+            ),
           // Two points under the top of the line, as the mock stands it.
           if (view == HeldView.full || !task.plainWork)
             Padding(
@@ -462,6 +494,15 @@ class HeldTaskPlate extends StatelessWidget {
                 ),
               ),
             ),
+          if (view == HeldView.full)
+            if (step case final step?)
+              Padding(
+                padding: EdgeInsets.only(
+                  left: HeldHeader.signCell.width + HeldHeader.signGap,
+                  top: 2,
+                ),
+                child: heldStep(theme, n, step, colour),
+              ),
           if (view == HeldView.full && stages != null) ...[
             const SizedBox(height: HeldHeader.gap),
             SelectionContainer.disabled(

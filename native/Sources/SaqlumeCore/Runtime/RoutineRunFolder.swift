@@ -68,6 +68,28 @@ struct RoutineRunFolder: Equatable, Sendable {
         return descriptor
     }
 
+    /// Whether [descriptor], a hold of this folder, is of the folder there
+    /// is: a lock file removed while its hold was waited for is held by
+    /// nobody else, and its run is over.
+    func isHere(_ descriptor: Int32) -> Bool {
+        var held = stat()
+        var here = stat()
+        return fstat(descriptor, &held) == 0 && lstat(lock, &here) == 0
+            && held.st_ino == here.st_ino && held.st_dev == here.st_dev
+    }
+
+    /// Takes the folder of a run made for a terminal away, under its lock;
+    /// false when its keeper is at it, or was. A keeper that comes to the
+    /// lock later finds the folder gone (`isHere`) and starts nothing.
+    func giveUp() -> Bool {
+        guard FileManager.default.fileExists(atPath: path) else { return true }
+        guard let held = hold(patience: 0) else { return false }
+        defer { close(held) }
+        guard isHere(held), started == nil, end == nil else { return false }
+        remove()
+        return true
+    }
+
     /// Whether the run goes on.
     var isHeld: Bool {
         let descriptor = open(lock, O_RDONLY | O_CLOEXEC)
@@ -143,11 +165,20 @@ struct RoutineRunOrder: Codable, Equatable, Sendable {
     let log: String
     /// The Mac's boot the run began in (`kern.bootsessionuuid`).
     let boot: String?
+    /// The variables the run is told itself by, over the terminal's own: of a
+    /// run in a terminal alone (task 522), whose shell the helper did not
+    /// start.
+    var environment: [String: String]? = nil
+    /// When it was made for a terminal: the window types its line there, and
+    /// the keeper starts by it. Nil for a run in the background.
+    var terminal: Date? = nil
 
     init(
         project: String, owner: RunOwner, title: String, id: String, shell: String, command: String, log: String,
-        boot: String?
+        boot: String?, environment: [String: String]? = nil, terminal: Date? = nil
     ) {
+        self.environment = environment
+        self.terminal = terminal
         self.project = project
         switch owner {
         case let .routine(key): routine = key
@@ -190,6 +221,8 @@ struct RoutineRunOrder: Codable, Equatable, Sendable {
         command = try container.decode(String.self, forKey: .command)
         log = try container.decode(String.self, forKey: .log)
         boot = try container.decodeIfPresent(String.self, forKey: .boot)
+        environment = try container.decodeIfPresent([String: String].self, forKey: .environment)
+        terminal = try container.decodeIfPresent(Date.self, forKey: .terminal)
         // Version 1 names its number alone; version 2 a routine or a task,
         // exactly one. Any other is no order of a build this one meets.
         let fits = switch version {
@@ -229,11 +262,15 @@ struct RoutineRunOrder: Codable, Equatable, Sendable {
 }
 
 /// `started.json`: the command's process, the root of the run's tree. The
-/// keeper is none of it.
+/// keeper is none of it. In a terminal (task 522) the root is the keeper: it
+/// leads the group the command is in, and is there before the command.
 struct RoutineRunStarted: Codable, Equatable, Sendable {
     let pid: pid_t
     /// Nil for a command that ended before it was looked at.
     let identity: ProcessIdentity?
+    /// In a terminal, the command itself once it runs: the root left when
+    /// the keeper was killed.
+    var command: ProcessIdentity? = nil
 }
 
 /// `end.json`: how the command ended.
@@ -245,6 +282,10 @@ struct RoutineRunEnd: Codable, Equatable, Sendable {
     /// macOS refused it something.
     let denied: Bool
     let at: Date
+    /// In a terminal (task 522): the owner stopped it with Ctrl+C.
+    var interrupted: Bool? = nil
+    /// In a terminal: it was closed under the command.
+    var hungUp: Bool? = nil
 }
 
 /// `desk.json`: what the desk of periodic tasks remembers of a run and could

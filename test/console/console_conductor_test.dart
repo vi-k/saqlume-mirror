@@ -14,6 +14,7 @@ import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/console_session.dart';
 import 'package:saqlume/console/job_removal.dart';
+import 'package:saqlume/console/owner_sends.dart';
 import 'package:saqlume/console/saqlume_run_bin.dart';
 import 'package:saqlume/console/shell_terminal.dart';
 import 'package:saqlume/console/terminal_screen.dart';
@@ -2025,6 +2026,36 @@ void main() {
     // The review of task 277, finding 1: a task pasted into codex's
     // composer went only once its Return was pressed; the terminal gone,
     // and it never goes.
+    test("the owner's Return with words in codex's composer is told, one of "
+        'an empty composer or a list is not', () {
+      fakeAsync((async) {
+        final said = <String>[];
+        ownerSends.addListener(said.add);
+        addTearDown(() => ownerSends.removeListener(said.add));
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world);
+        final terminal = conductor.openTerminal('/Users/owner');
+        final shell = started(async, world, terminal);
+        void enter() => terminal.shell.terminal.onOutput!('\r');
+
+        shell
+          ..say('\x1b]133;A\x07% \x1b]133;B\x07codex\r\n\x1b]133;C\x07')
+          ..say('\x1b[?2004h\r\n› ');
+        async.elapse(const Duration(seconds: 2));
+        enter();
+        shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+        async.flushMicrotasks();
+        enter();
+        expect(said, isEmpty);
+
+        shell.say('\x1b[2J\x1b[H› one more thing');
+        async.elapse(const Duration(seconds: 1));
+        enter();
+        expect(said, [sentKeyOfTerminal('ttys010')]);
+        conductor.dispose();
+      });
+    });
+
     test("a task pasted into codex's composer tells its sender whether its "
         'Return was pressed', () {
       fakeAsync((async) {
@@ -2384,7 +2415,9 @@ void main() {
 
         // The next run: kept before its shell starts, read back when it does.
         final next = _conductor(async, world)
-          ..restoreTerminals([(id: terminal.id, folder: '/Users/owner')]);
+          ..restoreTerminals([
+            (id: terminal.id, folder: '/Users/owner', routine: null),
+          ]);
         final again = next.shellTerminals.single;
         expect(again.shell.keepsOutput, isTrue);
         unawaited(
@@ -2646,10 +2679,10 @@ void main() {
         final conductor = _conductor(async, world);
 
         conductor.restoreTerminals([
-          (id: 't0000000a', folder: '/Users/owner/work/panel'),
-          (id: '../../etc', folder: '/Users/owner'),
-          (id: 't0000000a', folder: '/Users/owner'),
-          (id: 't0000000b', folder: '/Users/owner'),
+          (id: 't0000000a', folder: '/Users/owner/work/panel', routine: null),
+          (id: '../../etc', folder: '/Users/owner', routine: null),
+          (id: 't0000000a', folder: '/Users/owner', routine: null),
+          (id: 't0000000b', folder: '/Users/owner', routine: null),
         ]);
 
         expect(

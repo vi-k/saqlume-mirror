@@ -12,6 +12,7 @@ void main() {
       'at 23:59 sun',
       'at 09:00 monthly 1',
       'at 00:05 monthly 31',
+      'manual',
     ]) {
       expect(RoutineRuleChoice.parse(rule)?.rule, rule, reason: rule);
     }

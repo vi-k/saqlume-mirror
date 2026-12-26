@@ -47,6 +47,9 @@ void main() {
         'trackerDeferred',
         'trackerArchive',
         'loadDesk',
+        'trackerRoutineManual',
+        'trackerRoutineOnce',
+        'trackerRoutineArchive',
       ]);
       expect(ids(arrangedChartRows(rows)), [
         'charts1',
@@ -89,6 +92,9 @@ void main() {
         'trackerDeferred',
         'trackerArchive',
         'loadDesk',
+        'trackerRoutineManual',
+        'trackerRoutineOnce',
+        'trackerRoutineArchive',
       ]);
       expect(arrangedRows(rows), rows);
     },
@@ -156,9 +162,14 @@ void main() {
 
   // «чтобы у каждого проекта было своё состояние блоков ToDo, Git и
   // Explorer» (the owner, 2026-12-25, task 521).
-  test('the blocks of a project are those of its three tabs', () {
+  test('the blocks of a project are those of its four tabs', () {
     expect(CompactBlockKind.values.where(blockOfProject).toSet(), {
-      for (final tab in [PanelTab.todo, PanelTab.source, PanelTab.explorer])
+      for (final tab in [
+        PanelTab.todo,
+        PanelTab.routines,
+        PanelTab.source,
+        PanelTab.explorer,
+      ])
         ...?initialTabBlocks[tab],
     });
   });

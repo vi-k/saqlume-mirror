@@ -165,6 +165,8 @@ struct ViewMenuLabels: Equatable {
   var explorer = "Explorer"
   var source = "Source Control"
   var todo = "To Do"
+  /// The tab of the project's routines, on ⌃⌘S (task 522).
+  var routines = "Routines"
   var worldTab = "World"
   /// The tab of the changes the centre shows, on ⌃⌘C: its item stays, and is
   /// unavailable while the centre shows none.
@@ -639,17 +641,18 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   /// The right panel's tabs, in the order of their buttons: the name the
   /// window knows each by, its letter under [tabMask] and its sign. A
   /// letter to remember each by — H for Health, E for Explorer, G for git,
-  /// T for To Do, W for the World — the owner's word of 2026-11-06 «клавиши
-  /// надо поменять. думаю, сделать буквенные, чтобы было легко запомнить»,
-  /// and of 2026-11-07 «ставь клавиши как рекомендуешь»; C for the changes
-  /// the centre shows (task 483). The signs are those of the buttons, as near
-  /// as SF Symbols come. Health stands first, the owner's task 29 of
-  /// 2026-11-30.
+  /// T for To Do, S for the routines, «сценарии» (task 522), W for the
+  /// World — the owner's word of 2026-11-06 «клавиши надо поменять.
+  /// думаю, сделать буквенные, чтобы было легко запомнить», and of
+  /// 2026-11-07 «ставь клавиши как рекомендуешь»; C for the changes the
+  /// centre shows (task 483). The signs are those of the buttons, as near as
+  /// SF Symbols come. Health stands first, the owner's task 29 of 2026-11-30.
   static let tabs: [(name: String, key: String, sign: String)] = [
     ("health", "h", "waveform.path.ecg.rectangle"),
     ("explorer", "e", "folder"),
     ("source", "g", "arrow.triangle.branch"),
     ("todo", "t", "checklist"),
+    ("routines", "s", "play.circle"),
     ("world", "w", worldSign),
     ("changes", "c", "plus.forwardslash.minus"),
   ]
@@ -666,8 +669,8 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   /// The words of [tabs], in their order.
   private static func tabWords(_ labels: ViewMenuLabels) -> [String] {
     [
-      labels.health, labels.explorer, labels.source, labels.todo, labels.worldTab,
-      labels.changesTab,
+      labels.health, labels.explorer, labels.source, labels.todo, labels.routines,
+      labels.worldTab, labels.changesTab,
     ]
   }
 

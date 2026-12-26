@@ -60,7 +60,7 @@ extension LiveHelperDaemon {
             change = {
                 $0.stopped(
                     at: at, silent: event.silent == true, tasks: event.outTasks ?? [], timers: event.timers ?? 0,
-                    process: process, others: others)
+                    process: process, others: others, resumed: event.resumed == true)
             }
         case HookEvent.stopSentBack: change = { $0.sentBack(at: at) }
         case "Interrupt", "StopFailure": change = { $0.cut(at: at) }
@@ -101,7 +101,8 @@ extension LiveHelperDaemon {
             heard[item.key] = HeardWait(
                 word: word, until: word.until(now: moment, uptime: uptime),
                 hasWaker: wakers[item.key]?.isEmpty == false,
-                timersOf: item.value.timers > 0 ? item.value.process : nil)
+                timersOf: item.value.timers > 0 ? item.value.process : nil,
+                tasksOut: !item.value.tasks.isEmpty)
         })
     }
 

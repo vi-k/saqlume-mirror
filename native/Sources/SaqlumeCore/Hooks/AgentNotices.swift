@@ -178,6 +178,25 @@ enum AgentNotices {
         }
     }
 
+    /// A turn after a session that is ending said `ready_to_end`: the word was
+    /// on the turn before, and a session that told the owner something since
+    /// says whether it may still go (`SummaryStopGuard.readyTurnMark`, task
+    /// 530).
+    static func readyAgain(in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            "Saqlume: you said this session may be ended, and a turn went on after that, so the word no "
+                + "longer stands. If nothing is left to do and you asked the owner nothing, call ready_to_end again. "
+                + "Otherwise pass suggestions to set_summary: what the owner might send you next, or an empty list. "
+                + "Then end the turn again without a word more to the owner: what you said before stands."
+        case .ru:
+            "Saqlume: ты сказал, что сессию можно завершить, а после этого прошёл ещё один ход, и те слова больше "
+                + "не в силе. Если дел не осталось и ты ни о чём не спросил владельца, позови ready_to_end снова. "
+                + "Иначе передай suggestions в set_summary: что владелец может прислать тебе дальше, или пустой "
+                + "список. Затем снова закончи ход, не добавляя владельцу ни слова: сказанное остаётся в силе."
+        }
+    }
+
     /// The owner's message that came while the session's turn went on and
     /// that the session has written no text to since (task 131): the reason
     /// its turn is sent back (`MidTurnAnswerGuard`). [at] is the message's

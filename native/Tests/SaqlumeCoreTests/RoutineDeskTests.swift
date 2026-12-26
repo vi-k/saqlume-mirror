@@ -208,7 +208,7 @@ final class RoutineDeskTests: XCTestCase {
         await made.ready()
         trackerDesk = made
         if printed {
-            prints.set(project: project, routineKey: .of("mail"), print: RoutineSettings.print(runner: .command, command: "tool/mail.sh", script: nil))
+            prints.set(project: project, routineKey: .of("mail"), print: RoutineSettings.print(runner: .command, command: "tool/mail.sh", script: nil, place: nil))
         }
         let desk = RoutineDesk(
             trackers: { _ in made }, commands: commands, window: window.port, prints: prints,
@@ -318,7 +318,7 @@ final class RoutineDeskTests: XCTestCase {
         let desk = try await makeTask(lines, printed: false)
         prints.set(
             project: project, routineKey: .of("mail"),
-            print: RoutineSettings.print(runner: .commandThenAgent, command: "tool/mail.sh", script: nil))
+            print: RoutineSettings.print(runner: .commandThenAgent, command: "tool/mail.sh", script: nil, place: nil))
         window.open = true
         _ = await desk.tick(RoutineTickFacts(windowOpen: true))
         XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
@@ -354,7 +354,7 @@ final class RoutineDeskTests: XCTestCase {
         let desk = try await makeTask(lines, printed: false)
         prints.set(
             project: project, routineKey: .of("mail"),
-            print: RoutineSettings.print(runner: .commandThenAgent, command: "tool/mail.sh", script: nil))
+            print: RoutineSettings.print(runner: .commandThenAgent, command: "tool/mail.sh", script: nil, place: nil))
         window.open = true
         window.refusal = .sessionNotStarted
         _ = await desk.tick(RoutineTickFacts(windowOpen: true))
@@ -412,7 +412,7 @@ final class RoutineDeskTests: XCTestCase {
             let desk = try await makeTask(commandTask(next: due.addingTimeInterval(86_400)))
             prints.set(
                 project: project, routineKey: .of("bill"),
-                print: RoutineSettings.print(runner: .command, command: "tool/mail.sh", script: nil))
+                print: RoutineSettings.print(runner: .command, command: "tool/mail.sh", script: nil, place: nil))
             try await save(trackerDesk)
             await desk.refresh(project: project)
             clock.pass(40)
@@ -1076,7 +1076,7 @@ final class RoutineDeskTests: XCTestCase {
         ])
         prints.set(
             project: project, routineKey: .of("mail"),
-            print: RoutineSettings.print(runner: .commandThenAgent, command: "tool/mail.sh", script: nil))
+            print: RoutineSettings.print(runner: .commandThenAgent, command: "tool/mail.sh", script: nil, place: nil))
         window.open = true
         let facts = RoutineTickFacts(windowOpen: true)
         await desk.tick(facts)

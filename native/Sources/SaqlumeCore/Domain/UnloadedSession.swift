@@ -82,6 +82,12 @@ struct UnloadedSession: Codable, Equatable, Sendable {
     /// показать на экране при возобновлении сессии» (the owner, 2026-11-27).
     let conversation: ConversationMark?
 
+    /// Why the session is ending, and when it said it may be: as a session
+    /// row's summary says (`SessionSummary.ending`, task 530). One unloaded
+    /// after it finished waits for the owner to read its answer.
+    let ending: SessionEnding?
+    let readyToEndAt: Date?
+
     /// Grows with what is kept of what the session changed, as a session
     /// row's `changes`; put as the snapshot is published
     /// (`Snapshot.marking(reviewing:changes:)`).
@@ -103,7 +109,9 @@ struct UnloadedSession: Codable, Equatable, Sendable {
         forgottenName: String? = nil,
         cliVersion: String? = nil,
         own: Bool? = nil,
-        conversation: ConversationMark? = nil
+        conversation: ConversationMark? = nil,
+        ending: SessionEnding? = nil,
+        readyToEndAt: Date? = nil
     ) {
         self.id = id
         self.vendor = vendor
@@ -121,16 +129,28 @@ struct UnloadedSession: Codable, Equatable, Sendable {
         self.cliVersion = cliVersion
         self.own = own
         self.conversation = conversation
+        self.ending = ending
+        self.readyToEndAt = readyToEndAt
     }
 
     /// The same conversation, the owner's or not, and nothing else changed.
     func with(own: Bool) -> UnloadedSession {
+        copy(own: own, ending: ending, readyToEndAt: readyToEndAt)
+    }
+
+    /// The same conversation with what its session's [summary] says of its
+    /// end.
+    func with(endingOf summary: SessionSummary?) -> UnloadedSession {
+        copy(own: own, ending: summary?.ending, readyToEndAt: summary?.ending == nil ? nil : summary?.readyToEndAt)
+    }
+
+    private func copy(own: Bool?, ending: SessionEnding?, readyToEndAt: Date?) -> UnloadedSession {
         var made = UnloadedSession(
             id: id, vendor: vendor, jobId: jobId, threadId: threadId, conversationId: conversationId,
             name: name, cwd: cwd,
             cwdBasename: cwdBasename, project: project, jobState: jobState, unloadedAt: unloadedAt,
             accountSlot: accountSlot, forgottenName: forgottenName, cliVersion: cliVersion, own: own,
-            conversation: conversation
+            conversation: conversation, ending: ending, readyToEndAt: readyToEndAt
         )
         made.changes = changes
         return made

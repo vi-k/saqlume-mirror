@@ -69,9 +69,10 @@ struct DescendantMembership: Equatable, Sendable {
     /// forgotten on the first cycle nothing runs in it; a process group cannot
     /// be joined from outside the terminal session that made it, so whatever is
     /// in it came out of that command. A root of a session is no stray, wherever
-    /// it hangs.
+    /// it hangs, and neither is a vendor's shared server ([servers]).
     mutating func claimStrays(
-        among processes: [ProcessSnapshot], roots: Set<ProcessIdentity>, adopters: ProcessAdopters? = nil
+        among processes: [ProcessSnapshot], roots: Set<ProcessIdentity>, adopters: ProcessAdopters? = nil,
+        servers: Set<ProcessIdentity> = []
     ) {
         let adopters = adopters ?? ProcessAdopters(processes: processes)
         func group(of process: ProcessSnapshot) -> ProcessGroup? {
@@ -87,11 +88,27 @@ struct DescendantMembership: Equatable, Sendable {
         for process in processes
         where adopters.adopted(process)
             && sessionsByProcess[process.identity] == nil
-            && !roots.contains(process.identity) {
+            && !roots.contains(process.identity)
+            && !servers.contains(process.identity) {
             guard let group = group(of: process), let session = sessionsByGroup[group] else {
                 continue
             }
             sessionsByProcess[process.identity] = session
+        }
+    }
+
+    /// Lets go of a vendor's shared servers (`ProcessTreeShape.detached`): one
+    /// works for the sessions of every window, so it is none's, whichever
+    /// started it (task 535).
+    ///
+    /// It can have been claimed all the same: under a window for the cycles it
+    /// was not known for a server, or by a helper before this rule, whose claim
+    /// came back from the disk. The group a server leads goes with its claim,
+    /// or `claimStrays` would claim it back by that group.
+    mutating func release(_ servers: Set<ProcessIdentity>) {
+        for server in servers {
+            sessionsByProcess[server] = nil
+            sessionsByGroup[ProcessGroup(id: server.pid, uid: server.uid)] = nil
         }
     }
 

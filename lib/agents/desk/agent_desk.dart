@@ -199,6 +199,10 @@ final class AgentDesk {
         answer = _routineEnd(call.arguments);
       case 'routine_say':
         answer = await _routineSay(call.arguments);
+      case 'routine_terminal':
+        answer = await _routineTerminal(call.arguments);
+      case 'routine_terminal_end':
+        answer = _routineTerminalEnd(call.arguments);
       default:
         answer = (result: null, error: 'unknown_call');
     }
@@ -281,6 +285,43 @@ final class AgentDesk {
     );
     if (!said) return (result: null, error: 'request_failed');
     return (result: const <String, Object?>{}, error: null);
+  }
+
+  /// `routine_terminal`: `{}` once the run's line is in a terminal,
+  /// `{refused}` with the word of why not, which ends the run at once.
+  Future<({Map<String, Object?>? result, String? error})> _routineTerminal(
+    Map<String, Object?> arguments,
+  ) async {
+    final RoutineTerminalOrder order;
+    try {
+      order = RoutineTerminalOrder.fromCall(arguments);
+    } on FormatException catch (error) {
+      _note('agent desk: run in a terminal unread: ${error.message}');
+      return (result: {'refused': 'unread'}, error: null);
+    }
+    final window = _routine();
+    if (window == null) return (result: {'refused': 'no_window'}, error: null);
+    final refused = await window.terminal(order);
+    _note(
+      'agent desk: run ${order.run} of ${order.project}: '
+      '${refused ?? 'in a terminal'}',
+    );
+    return (result: {'refused': ?refused}, error: null);
+  }
+
+  /// `routine_terminal_end`: the line not typed yet is not to be.
+  ({Map<String, Object?>? result, String? error}) _routineTerminalEnd(
+    Map<String, Object?> arguments,
+  ) {
+    final RoutineTerminalEndOrder order;
+    try {
+      order = RoutineTerminalEndOrder.fromCall(arguments);
+    } on FormatException catch (error) {
+      _note('agent desk: end in a terminal unread: ${error.message}');
+      return (result: null, error: 'request_failed');
+    }
+    _routine()?.terminalEnd(order);
+    return (result: const {}, error: null);
   }
 
   ({Map<String, Object?>? result, String? error}) _toldOfPrompt(

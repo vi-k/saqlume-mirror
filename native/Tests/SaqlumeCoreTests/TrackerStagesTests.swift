@@ -1217,6 +1217,27 @@ final class TrackerStagesTests: XCTestCase {
         ])
     }
 
+    // Task 530: the order to take the next task on the acceptance's own
+    // line. The task it names is not accepted by it.
+    func testTheNextTaskOnTheLineOfTheAcceptance() async throws {
+        try await acceptance("#1 design принимаю, бери #2", leavesOn: "plan")
+    }
+
+    func testTheTaskToTakeNextIsNotAccepted() async throws {
+        try await acceptance("#2 design принимаю, бери #1", leavesOn: "design")
+    }
+
+    private func acceptance(_ text: String, leavesOn stage: String) async throws {
+        let desk = try await taskDesk([
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "design", "entered": "design", "skipped": "requirements",
+        ])
+        _ = try await desk.apply(status(1, .review))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: text))
+        _ = try? await desk.apply(self.stage(1, "plan"))
+        XCTAssertEqual(doc("1-zadacha/task.md").stage, stage)
+    }
+
     // Task 156: a comment the owner writes in the task's own feed is said
     // to it whole. Another task's number in it is a reference, not an
     // address: «… оставь это задаче #83» accepted nothing on task 130.

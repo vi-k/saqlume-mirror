@@ -124,7 +124,7 @@ enum TrackerLimitTag: Equatable, Sendable {
 }
 
 /// The three cycles a workflow file describes.
-enum TrackerCycleKind: String, Sendable {
+enum TrackerCycleKind: String, Codable, Sendable {
     case task, epic, release
 }
 

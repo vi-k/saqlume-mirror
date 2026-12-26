@@ -17326,7 +17326,7 @@ extension TrackerRouteTests {
         ]), context: Self.windowCaller)
         let state = await running.daemon.trackerState
         let routine = try XCTUnwrap(state.routine)
-        let saved = RoutineSettings.print(runner: .command, command: "tool/mail.sh", script: nil)
+        let saved = RoutineSettings.print(runner: .command, command: "tool/mail.sh", script: nil, place: nil)
         let matches = await routine.printMatches(project: project, routineKey: .of("mail"), print: saved)
         XCTAssertTrue(matches)
 
@@ -17337,7 +17337,7 @@ extension TrackerRouteTests {
         let desks = await running.daemon.trackerState.desks
         await desks[project]?.rescan()
         let edited = await routine.printMatches(
-            project: project, routineKey: .of("mail"), print: RoutineSettings.print(runner: .command, command: "tool/other.sh", script: nil))
+            project: project, routineKey: .of("mail"), print: RoutineSettings.print(runner: .command, command: "tool/other.sh", script: nil, place: nil))
         XCTAssertFalse(edited, "an edit past the window keeps the owner's print")
 
         _ = try await running.daemon.handle(try Self.change(project, [
@@ -17345,7 +17345,7 @@ extension TrackerRouteTests {
             "settings": Self.routineSettings("tool/other.sh"),
         ]), context: Self.windowCaller)
         let allowed = await routine.printMatches(
-            project: project, routineKey: .of("mail"), print: RoutineSettings.print(runner: .command, command: "tool/other.sh", script: nil))
+            project: project, routineKey: .of("mail"), print: RoutineSettings.print(runner: .command, command: "tool/other.sh", script: nil, place: nil))
         XCTAssertTrue(allowed, "the owner's save allows the changed command")
     }
 
