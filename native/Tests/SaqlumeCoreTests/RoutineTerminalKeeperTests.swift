@@ -176,6 +176,23 @@ final class RoutineTerminalKeeperTests: XCTestCase {
         }
     }
 
+    /// Opened by a thread that blocks the signals, as Dispatch's workers do
+    /// on Linux: the shell hears its terminal go all the same.
+    func testAClosedTerminalEndsItWhoeverOpenedIt() throws {
+        var blocked = sigset_t()
+        var before = sigset_t()
+        sigemptyset(&blocked)
+        sigaddset(&blocked, SIGHUP)
+        pthread_sigmask(SIG_BLOCK, &blocked, &before)
+        defer { pthread_sigmask(SIG_SETMASK, &before, nil) }
+        try inEachShell("echo up; sleep 60") { shell, terminal, run in
+            XCTAssertTrue(waitFor { terminal.text.contains("up\r\n") }, shell)
+            terminal.close()
+            XCTAssertTrue(waitFor(5) { run.end != nil }, shell)
+            XCTAssertEqual(run.end?.hungUp, true, shell)
+        }
+    }
+
     /// Deaf to the hangup, with a child of its own: both are stopped, or the
     /// run would go on for good.
     func testACommandDeafToTheHangupIsStoppedWithItsGroup() throws {

@@ -60,13 +60,24 @@ final class TestTerminal: @unchecked Sendable {
         // The first terminal a session's leader opens is the session's: `sh`
         // opens it, since one opened by the spawn itself is not on macOS.
         #if canImport(Darwin)
-        let ownSession = Int16(POSIX_SPAWN_SETSID)
+        let ownSession = Int32(POSIX_SPAWN_SETSID)
         #else
         // glibc's and musl's `POSIX_SPAWN_SETSID`, which the first hides
         // behind `_GNU_SOURCE`.
-        let ownSession: Int16 = 0x80
+        let ownSession: Int32 = 0x80
         #endif
-        guard posix_spawnattr_setflags(&attributes, ownSession) == 0 else {
+        // Every signal as in a terminal of the owner's: a worker thread of
+        // Dispatch on Linux, which an `async` case runs on, blocks nearly
+        // all, and a shell that took that over never hears its terminal go.
+        var noSignals = sigset_t()
+        var allSignals = sigset_t()
+        sigemptyset(&noSignals)
+        sigfillset(&allSignals)
+        let flags = ownSession | Int32(POSIX_SPAWN_SETSIGMASK) | Int32(POSIX_SPAWN_SETSIGDEF)
+        guard posix_spawnattr_setsigmask(&attributes, &noSignals) == 0,
+            posix_spawnattr_setsigdefault(&attributes, &allSignals) == 0,
+            posix_spawnattr_setflags(&attributes, Int16(flags)) == 0
+        else {
             Libc.close(master)
             return nil
         }
