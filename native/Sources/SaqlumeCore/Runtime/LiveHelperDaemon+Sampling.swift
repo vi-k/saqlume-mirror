@@ -1147,7 +1147,9 @@ extension LiveHelperDaemon {
         }
         let jobsRead = readClaudeJobs()
         reapOrphans(processes)
+        await tellWaits(to: sessions, at: host.capturedAt)
         let delta = sessions.reconcile(processes: processes, events: [], now: host.capturedAt)
+        keepSeenWaits()
         settleSessionTurns(delta)
         for session in delta.started + delta.updated {
             enqueueSessionRecord(session, endedAt: nil)
@@ -1589,7 +1591,8 @@ extension LiveHelperDaemon {
                     picker: pickerDesk.picker(vendor: $0.vendor, ids: [$0.agentSessionID]),
                     consoleQuestions: consoleQuestions[$0.id],
                     threadId: delta.threads[$0.id]?.id ?? delta.shownThreads[$0.id],
-                    previousThreadId: previousThread(of: $0)
+                    previousThreadId: previousThread(of: $0),
+                    waiting: $0.waiting
                 )
 }, at: measured.capturedAt, fromWindow: fromWindow)
         // Read before the snapshot is built, so nothing awaits between the

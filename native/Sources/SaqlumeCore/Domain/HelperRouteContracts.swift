@@ -84,6 +84,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case leaveDeviceQueues = "leave_device_queues"
     case checkDeviceCommand = "check_device_command"
     case checkHeavyRun = "check_heavy_run"
+    case checkTurnEnd = "check_turn_end"
     case askPicker = "ask_picker"
     case answerPicker = "answer_picker"
     case declinePicker = "decline_picker"
@@ -198,6 +199,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .captureScreen, .describeApp, .describeCaller, .runInApp, .describeRun, .stopRun,
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
              .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
+             .checkTurnEnd,
              .grantNoticeTake, .grantNoticeDone, .grantNoticeReturn, .leaveDeviceQueues,
              // Waits for a program's answer, up to `LimitsProbe.patience`.
              .pollLimits,
@@ -396,6 +398,21 @@ struct HeavyRunCheck: Equatable, Sendable {
     let sessionID: String
     /// As `DeviceCommandCheck.process`.
     var process: ProcessIdentity? = nil
+}
+
+/// The stop guard asks whether a turn that ends owes a word of what its
+/// session waits for (`SummaryStopGuard`, task 529): the `Stop` as the
+/// bridge reads it, which the helper may have heard already or not yet.
+struct TurnEndCheck: Equatable, Sendable {
+    let vendor: AgentVendor
+    let sessionID: String
+    /// The moment of the `Stop`, as its event carries it.
+    let at: Date
+    /// How many background tasks and timers it named as still out.
+    var tasks = 0
+    var timers = 0
+    /// The turn told the owner nothing.
+    var silent = false
 }
 
 /// The picker guard asks the owner a session's picker (`PickerGuard`):
@@ -681,14 +698,17 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// The hook bridge asks whether a heavy run of a session is to go by the
     /// queue.
     case checkHeavyRun(HeavyRunCheck)
+    /// The stop guard's question at the end of a turn. See `TurnEndCheck`.
+    case checkTurnEnd(TurnEndCheck)
     /// A session says what it works on, what it does now and what the owner
     /// might say to it next, for the field under its console. See
     /// `SessionSummary`. [recommended] and [drafts] mark some of
     /// [suggestions]; [folder] is the project's copy its work is in, when it
-    /// stands elsewhere (task 453).
+    /// stands elsewhere (task 453); [waiting] is what it waits for, and
+    /// [knowsWaiting] says its server of MCP shows it the field (task 529).
     case setSummary(
         overall: String?, now: String?, suggestions: [String]?, recommended: [String]? = nil,
-        drafts: [String]? = nil, folder: String? = nil
+        drafts: [String]? = nil, folder: String? = nil, waiting: SessionWaitWord? = nil, knowsWaiting: Bool = false
     )
     /// A session says it has wrapped up and may be ended. See
     /// `SessionSummary.readyToEndAt`.
@@ -1076,6 +1096,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .leaveDeviceQueues: .leaveDeviceQueues
         case .checkDeviceCommand: .checkDeviceCommand
         case .checkHeavyRun: .checkHeavyRun
+        case .checkTurnEnd: .checkTurnEnd
         case .setSummary: .setSummary
         case .readyToEnd: .readyToEnd
         case .askPicker: .askPicker

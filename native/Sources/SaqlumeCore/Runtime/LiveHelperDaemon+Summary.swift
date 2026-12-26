@@ -19,8 +19,10 @@ extension LiveHelperDaemon {
 
     func setSummary(
         overall: String?, now: String?, suggestions: [String]? = nil, recommended: [String]? = nil,
-        drafts: [String]? = nil, folder: String? = nil, context: RequestContext
+        drafts: [String]? = nil, folder: String? = nil, waiting: SessionWaitWord? = nil, knowsWaiting: Bool = false,
+        context: RequestContext
     ) async throws -> HelperRouteResponse {
+        let wait = try waiting.map(Self.wait)
         let holder: LeaseHolder
         do {
             holder = try await callerLeaseHolder(context)
@@ -41,6 +43,9 @@ extension LiveHelperDaemon {
         }
         if suggestions != nil { summaryDueBox?.remove(vendor: vendor, sessionID: sessionID) }
         let moment = dependencies.clock()
+        if knowsWaiting || wait != nil {
+            await noteWait(wait, vendor: vendor, sessionID: sessionID, at: moment)
+        }
         var saved = true
         let summary: SessionSummary
         do {
@@ -79,6 +84,11 @@ extension LiveHelperDaemon {
         if let suggestions = summary.suggestions { payload["suggestions"] = .array(suggestions.map(JSONValue.string)) }
         if let recommended = summary.recommended { payload["recommended"] = .array(recommended.map(JSONValue.string)) }
         if let drafts = summary.drafts { payload["drafts"] = .array(drafts.map(JSONValue.string)) }
+        if let wait {
+            payload["waiting"] = .object([
+                "for": .string(wait.whom.rawValue), "what": .string(wait.what),
+            ])
+        }
         if !saved { payload["saved"] = .bool(false) }
         if folder == nil, await isCopyUnsure(of: holder) {
             payload["folder_unsure"] = .bool(true)
@@ -576,6 +586,8 @@ enum SessionSummaryRefusal: Error, Equatable, Sendable {
     case monitoringOff
     /// The folder it named is in no copy of a repository.
     case folder(String)
+    /// `waiting` says what a session may not say: which of it.
+    case waiting(String)
 
     init?(_ refusal: DeviceLeaseRefusal) {
         switch refusal {
@@ -594,6 +606,7 @@ extension SessionSummaryRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .sessionNotNamed: "session_not_named"
         case .monitoringOff: "monitoring_off"
         case .folder: "summary_folder"
+        case .waiting: "summary_waiting"
         }
     }
 
@@ -610,6 +623,8 @@ extension SessionSummaryRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case let .folder(path):
             "folder is the full path of the working copy your work is in, and \(path) is in no git "
                 + "repository. Leave it out when you work where you stand."
+        case let .waiting(why):
+            "waiting is not one saqlume keeps, and nothing changed: \(why)."
         }
     }
 

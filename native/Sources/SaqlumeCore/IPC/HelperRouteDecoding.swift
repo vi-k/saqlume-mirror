@@ -47,6 +47,8 @@ extension HelperRouteKind {
              // build cannot name is an intent it would honour misread.
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
              .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
+             // Sends a turn back: a field this build cannot name is another question.
+             .checkTurnEnd,
              // A field this build cannot name is a note lost or typed twice.
              .grantNoticeTake, .grantNoticeDone, .grantNoticeReturn, .leaveDeviceQueues,
              // Words the owner reads as the session's own: a field this build
@@ -629,13 +631,17 @@ extension HelperRouteRequest {
         case .setSummary:
             try requireKeys(
                 payload, kind: kind, required: [],
-                optional: ["overall", "now", "suggestions", "recommended", "drafts", "folder"]
+                optional: [
+                    "overall", "now", "suggestions", "recommended", "drafts", "folder", "waiting",
+                    TrackerFields.waitingMarkKey,
+                ]
             )
             let overall = try payload["overall"].map(summaryLine)
             let now = try payload["now"].map(summaryLine)
             let suggestions = try payload["suggestions"].map(summarySuggestions)
             let folder = try payload["folder"].map { try string($0, maximum: 4_096) }
-            guard overall != nil || now != nil || suggestions != nil || folder != nil else {
+            let waiting = try payload["waiting"].map(waitWord)
+            guard overall != nil || now != nil || suggestions != nil || folder != nil || waiting != nil else {
                 throw HelperRouteValidationError.invalidPayload
             }
             // A mark goes with the ways it marks, in the same call, by number.
@@ -643,7 +649,7 @@ extension HelperRouteRequest {
             let drafts = try payload["drafts"].map { try markedWays($0, of: suggestions) }
             return .setSummary(
                 overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts,
-                folder: folder
+                folder: folder, waiting: waiting, knowsWaiting: try payload[TrackerFields.waitingMarkKey].map { try flag($0) } ?? false
             )
         case .readyToEnd:
             try requireEmpty(payload, kind: kind)
@@ -814,6 +820,20 @@ extension HelperRouteRequest {
             return .checkHeavyRun(HeavyRunCheck(
                 vendor: vendor, sessionID: try identifierValue(payload["session_id"]),
                 process: try trackerProcess(payload["process"])))
+        case .checkTurnEnd:
+            try requireKeys(
+                payload, kind: kind, required: ["vendor", "session_id", "at"], optional: ["tasks", "timers", "silent"])
+            guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)),
+                  let at = ProtocolCodec.moment(from: try string(payload["at"], maximum: 64)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            let tasks = try payload["tasks"].map { try integer($0) } ?? 0
+            let timers = try payload["timers"].map { try integer($0) } ?? 0
+            guard (0...HookSanitizer.maximumOutTasks).contains(tasks), (0...HookSanitizer.maximumTimers).contains(timers)
+            else { throw HelperRouteValidationError.invalidPayload }
+            return .checkTurnEnd(TurnEndCheck(
+                vendor: vendor, sessionID: try identifierValue(payload["session_id"]), at: at,
+                tasks: tasks, timers: timers, silent: try payload["silent"].map { try flag($0) } ?? false))
         case .trackerList:
             try requireKeys(payload, kind: kind, required: ["project"])
             return .trackerList(project: try projectPath(payload["project"]))
@@ -2633,6 +2653,18 @@ extension HelperRouteRequest {
         return line
     }
 
+    /// What a session says it waits for, as it wrote it. Whether it is one
+    /// it may say is the route's to answer, in words the session reads.
+    private static func waitWord(_ value: JSONValue) throws -> SessionWaitWord {
+        guard case let .object(fields) = value, Set(fields.keys).isSubset(of: ["for", "what", "overdue_in"]) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        func text(_ key: String) throws -> String? {
+            try fields[key].map { try string($0, maximum: SessionSummary.longestLine * 4) }
+        }
+        return SessionWaitWord(whom: try text("for"), what: try text("what"), overdueIn: try text("overdue_in"))
+    }
+
     /// The ways a session offers the owner to go on: at most
     /// `SessionSummary.mostSuggestions`, each a line as `summaryLine` takes
     /// one, none twice. Empty takes the ones before away.
@@ -3484,6 +3516,18 @@ extension HelperRouteRequest {
         if let run = event.run {
             guard event.event == "PreToolUse", event.vendor != .agy, run.isWellFormed else { return false }
         }
+        // As the bridge takes them: from the end of a turn, the tasks and the
+        // timers from Claude Code's alone (task 529).
+        if event.outTasks != nil || event.timers != nil {
+            let tasks = event.outTasks ?? []
+            guard event.event == "Stop", event.vendor == .claude, Set(tasks).count == tasks.count,
+                  tasks.count <= HookSanitizer.maximumOutTasks,
+                  tasks.allSatisfy({
+                      HookSanitizer.isSafeToken($0, maximumByteCount: HookSanitizer.maximumTaskIDByteCount)
+                  }),
+                  event.timers.map((1...HookSanitizer.maximumTimers).contains) ?? true else { return false }
+        }
+        if event.silent != nil, event.event != "Stop" { return false }
         if let answer = event.answer {
             guard event.event == "Stop",
                   SessionSummary.answerText(answer) == answer,

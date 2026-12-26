@@ -5339,6 +5339,139 @@ void main() {
       expect(_withdrawn(host), isEmpty);
     });
 
+    // The session says itself what it waits for (task 529).
+    Map<String, Object?> saying(
+      String whom, {
+      String state = 'waitingInput',
+      String? what = 'Сборка',
+      String? attention,
+      String since = '2026-08-24T08:50:00.000Z',
+      bool overdue = false,
+      bool carried = false,
+    }) => agentSessionJson(
+      id: 'session-1',
+      name: 'server',
+      vendor: 'claude',
+      state: state,
+      waitingSince: state == 'waitingInput' ? since : null,
+      askedMidTurnSince: whom == 'owner' && state == 'backgroundJob'
+          ? since
+          : null,
+      askedMidTurnText: whom == 'owner' && state == 'backgroundJob'
+          ? what
+          : null,
+      attention: attention,
+      waiting: {
+        'for': whom,
+        'since': since,
+        if (!carried) 'what': what,
+        if (overdue) 'until': '2026-08-24T08:55:00.000Z',
+        if (overdue) 'overdue': true,
+        if (carried) 'carried': true,
+      },
+    );
+
+    waitingTest('a session waiting for its own is at work and calls nobody '
+        'till its limit has passed, then once', (time, controller) {
+      void publish(Map<String, Object?> row) {
+        helper.publish(snapshotJson(agents: [row]));
+        time.flushMicrotasks();
+      }
+
+      for (final state in ['waitingInput', 'backgroundJob']) {
+        publish(saying('own', state: state));
+        expect(controller.statusAgents.name, 'working', reason: state);
+      }
+      expect(_banners(host), isEmpty);
+
+      publish(
+        saying(
+          'own',
+          state: 'waitingInput',
+          attention: 'unseen',
+          overdue: true,
+        ),
+      );
+      expect(controller.statusAgents.name, 'calling');
+      expect(controller.statusAgentsSession, 'session-1');
+      expect(
+        _banners(host).single['body'],
+        'waits longer than it meant to: Сборка',
+      );
+      expect(_banners(host).single['id'], 'session-1@2026-08-24T08:50:00.000Z');
+      publish(
+        saying(
+          'own',
+          state: 'backgroundJob',
+          attention: 'unseen',
+          overdue: true,
+        ),
+      );
+      expect(_banners(host), hasLength(1), reason: 'the same wait');
+
+      helper.reply('acknowledge_session', {});
+      unawaited(controller.acknowledgeSession('session-1'));
+      time.flushMicrotasks();
+      expect(
+        helper.requests
+            .lastWhere((sent) => sent.type == 'acknowledge_session')
+            .payload,
+        {'session_id': 'session-1', 'since': '2026-08-24T08:50:00.000Z'},
+      );
+      expect(_withdrawn(host), ['session-1@2026-08-24T08:50:00.000Z']);
+      expect(controller.statusAgents.name, 'working');
+    });
+
+    waitingTest('a wait for the owner calls once with its words, over the '
+        'turns the owner did not start and the work under it', (time, _) {
+      void publish(Map<String, Object?> row) {
+        helper.publish(snapshotJson(agents: [row]));
+        time.flushMicrotasks();
+      }
+
+      publish(saying('owner', state: 'backgroundJob', attention: 'unseen'));
+      expect(_banners(host).single['body'], 'asks: Сборка');
+      for (var turn = 0; turn < 2; turn++) {
+        publish(saying('owner', state: 'working', carried: true));
+        publish(saying('owner', attention: 'unseen'));
+      }
+      expect(_banners(host), hasLength(1));
+      expect(_withdrawn(host), isEmpty);
+
+      // The turn spoke, and the word is gone: so is the banner.
+      publish(saying('owner', state: 'working', carried: true));
+      publish(agentSessionJson(id: 'session-1', name: 'server'));
+      expect(_withdrawn(host), ['session-1@2026-08-24T08:50:00.000Z']);
+
+      // With no work under it, the words are the banner's all the same.
+      publish(
+        saying('owner', attention: 'unseen', since: '2026-08-24T08:58:00.000Z'),
+      );
+      expect(_banners(host), hasLength(2));
+      expect(_banners(host).last['body'], 'asks: Сборка');
+      expect(_banners(host).last['quiet'], isNot(isTrue));
+    });
+
+    waitingTest(
+      'a window started in the middle of a carried turn keeps the banner of '
+      'the one before and rings no second time',
+      (time, _) {
+        for (final row in [
+          saying('owner', state: 'working', carried: true),
+          saying('owner', attention: 'unseen'),
+        ]) {
+          helper.publish(snapshotJson(agents: [row]));
+          time.flushMicrotasks();
+        }
+        expect(_withdrawn(host), isEmpty);
+        expect(
+          _banners(host).where((banner) => banner['quiet'] != true),
+          isEmpty,
+        );
+      },
+      delivered: ['session-1@2026-08-24T08:50:00.000Z'],
+    );
+
     waitingTest('a second question under the call says its words quietly', (
       time,
       _,

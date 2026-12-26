@@ -496,7 +496,8 @@ String turnEndBanner(AppLocalizations words, String kind) {
 AgentSessionState agentSessionShownState(AgentSession session) =>
     session.compactingSince != null ||
         session.agentCompactingSince != null ||
-        session.reviewing
+        session.reviewing ||
+        session.waitsOwn
     ? AgentSessionState.working
     : session.state;
 
@@ -525,6 +526,8 @@ String agentSessionStateLabel(AppLocalizations words, AgentSession session) {
   // A turn ended on the review the app runs says the review, in the colour
   // of work, and not a wait for the owner (task 390).
   if (session.reviewing) return words.agentStateReviewing;
+  // So does one that said it waits for something of its own (task 529).
+  if (session.waitsOwn) return words.agentStateWaitsOwn;
   final state = agentStateLabel(words, session.state, name: session.stateName);
   final failure = session.turnFailure;
   return failure == null || !session.isWaitingForOwner

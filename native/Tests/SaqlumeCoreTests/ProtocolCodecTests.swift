@@ -435,7 +435,7 @@ final class ProtocolCodecTests: XCTestCase {
                     command: ["make", "-j8"], since: Date(timeIntervalSince1970: 1_787_183_300),
                     noticedAt: Date(timeIntervalSince1970: 1_787_183_420), cores: 5.5, why: .notQueued, told: true),
             ],
-            reorders: true
+            orders: 3
         ))
         // Written back, the places stand first without a kind and the runs
         // after them with theirs; the row of the unknown kind is gone.

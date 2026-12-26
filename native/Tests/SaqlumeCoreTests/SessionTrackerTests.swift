@@ -8180,3 +8180,193 @@ extension SessionTrackerTests {
         XCTAssertEqual(waiting.waitingSince, world.at(62), "no question: the wait begins when it is shown")
     }
 }
+
+/// What a session said it waits for (task 529), as the row reads it.
+extension SessionTrackerTests {
+    private func said(
+        _ whom: SessionWait.Whom, in world: BlockedWorld, at stop: TimeInterval = 10, until: TimeInterval? = nil,
+        seen: Bool = false, carriedAt: TimeInterval? = nil, waker: Bool = false, timers: Bool = false
+    ) -> [String: HeardWait] {
+        var word = SessionWait(
+            whom: whom, what: "Чего жду", saidAt: ExactMoment(world.at(stop - 1)), since: ExactMoment(world.at(stop)),
+            carriedAt: carriedAt.map { ExactMoment(world.at($0)) }, term: nil, renewal: nil, basis: [], seen: false)
+        word.seen = seen
+        return [SessionTracker.waitKey(.codex, "S"): HeardWait(
+            word: word, until: until.map(world.at), hasWaker: waker,
+            timersOf: timers ? HookEvent.Process(world.process.identity) : nil)]
+    }
+
+    /// `own` over work that goes on calls nobody: neither by the job's
+    /// `blocked`, nor by its half an hour.
+    func testAnOwnWaitOverItsWorkCallsNobody() throws {
+        let world = blockedWorld()
+        _ = try world.tick(0, [world.event("PreToolUse", 0)])
+        world.job("blocked", at: 10.02, out: ["local_bash"])
+        world.tracker.setWaits(said(.own, in: world, until: 5_000))
+        for second in [12.0, 300, 700, 1_900, 3_600] {
+            let row = try world.tick(second, second == 12 ? [world.event("Stop", 10)] : [])
+            XCTAssertEqual(row.state, .backgroundJob, "at \(second) s")
+            XCTAssertNil(row.askedMidTurnSince, "at \(second) s")
+            XCTAssertNil(row.jobHeldSince, "at \(second) s")
+            XCTAssertFalse(row.jobAsksOutLoud, "at \(second) s")
+            XCTAssertNil(row.attention, "at \(second) s")
+            XCTAssertEqual(
+                row.waiting, WaitMark(for: "own", what: "Чего жду", since: world.at(10), until: world.at(5_000)))
+        }
+    }
+
+    /// The limit passed calls once, by the wait's beginning, and one he saw
+    /// is not called again, in this tracker or the next.
+    func testAnOwnWaitPastItsLimitCallsOnce() throws {
+        let world = blockedWorld()
+        _ = try world.tick(0, [world.event("PreToolUse", 0)])
+        world.job("working", at: 10.02, out: ["local_bash"])
+        world.tracker.setWaits(said(.own, in: world, until: 60))
+        XCTAssertNil(try world.tick(12, [world.event("Stop", 10)]).attention)
+        let late = try world.tick(62)
+        XCTAssertEqual(late.waiting?.overdue, true)
+        XCTAssertEqual(late.attention, .unseen)
+        XCTAssertEqual(world.tracker.waitsSeen, [:])
+        XCTAssertFalse(world.tracker.acknowledgeSession(id: late.id, since: world.at(300)))
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: late.id, since: world.at(10)))
+        XCTAssertEqual(world.tracker.waitsSeen, ["codex:s": world.at(10)])
+        XCTAssertEqual(try world.tick(67).attention, .seen)
+
+        let next = blockedWorld()
+        next.job("working", at: 10.02, out: ["local_bash"])
+        next.tracker.setWaits(said(.own, in: next, until: 60, seen: true))
+        XCTAssertEqual(try next.tick(72, [next.event("Stop", 10)]).attention, .seen)
+    }
+
+    /// With no work of its own out, a review, a queue or a timer holds the
+    /// quiet; once nothing is left to wake the session it calls, though the
+    /// owner looked at the quiet row before.
+    func testAnOwnWaitCallsWhenNothingIsLeftToWakeIt() throws {
+        for timers in [false, true] {
+            let world = blockedWorld()
+            _ = try world.tick(0, [world.event("PreToolUse", 0)])
+            world.tracker.setWaits(said(.own, in: world, waker: !timers, timers: timers))
+            let quiet = try world.tick(12, [world.event("Stop", 10)])
+            XCTAssertEqual(quiet.state, .waitingInput)
+            XCTAssertNil(quiet.attention)
+            XCTAssertEqual(quiet.waiting?.isOwn, true)
+            world.tracker.setOwnerTerminal("ttys009", at: world.at(20))
+            world.tracker.setOwnerTerminal(nil, at: world.at(21))
+            XCTAssertNil(try world.tick(700).attention)
+            world.tracker.setWaits(said(.own, in: world))
+            let calling = try world.tick(705)
+            XCTAssertNil(calling.waiting)
+            XCTAssertEqual(calling.attention, .unseen)
+            XCTAssertEqual(calling.waitingSince, world.at(705))
+        }
+    }
+
+    func testAnOwnWaitWithNothingToWakeItIsNoWord() throws {
+        let world = blockedWorld()
+        _ = try world.tick(0, [world.event("PreToolUse", 0)])
+        world.tracker.setWaits(said(.own, in: world))
+        let row = try world.tick(12, [world.event("Stop", 10)])
+        XCTAssertEqual(row.state, .waitingInput)
+        XCTAssertEqual(row.attention, .unseen)
+        XCTAssertNil(row.waiting)
+    }
+
+    /// `owner` over work calls with the session's words, whatever the job
+    /// says, and the wait after the work is the same one.
+    func testAnOwnersWaitCallsOverItsWorkAndAfterIt() throws {
+        for seen in [false, true] {
+            let world = blockedWorld()
+            _ = try world.tick(0, [world.event("PreToolUse", 0)])
+            world.job("working", at: 10.02, out: ["local_bash"])
+            world.tracker.setWaits(said(.owner, in: world))
+            let asked = try world.tick(12, [world.event("Stop", 10)])
+            XCTAssertEqual(asked.state, .backgroundJob)
+            XCTAssertEqual(asked.askedMidTurnSince, world.at(10))
+            XCTAssertEqual(asked.askedMidTurnText, "Чего жду")
+            XCTAssertEqual(asked.attention, .unseen)
+            if seen { XCTAssertTrue(world.tracker.acknowledgeSession(id: asked.id, since: world.at(10))) }
+            world.job("done", at: 60, out: [], workOut: false)
+            let waiting = try world.tick(62)
+            XCTAssertEqual(waiting.state, .waitingInput)
+            XCTAssertEqual(waiting.waitingSince, world.at(10))
+            XCTAssertEqual(waiting.waiting?.what, "Чего жду")
+            XCTAssertEqual(waiting.attention, seen ? .seen : .unseen)
+        }
+    }
+
+    /// Over a silent turn of a notice the wait is the same, seen stays seen,
+    /// and while the turn goes on the row says only that it is carried.
+    func testAnOwnersWaitSeenIsNotCalledAgainAfterASilentTurn() throws {
+        let world = blockedWorld()
+        _ = try world.tick(0, [world.event("PreToolUse", 0)])
+        world.tracker.setWaits(said(.owner, in: world))
+        let asked = try world.tick(12, [world.event("Stop", 10)])
+        XCTAssertEqual(asked.waitingSince, world.at(10))
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: asked.id, since: world.at(10)))
+        world.tracker.setWaits(said(.owner, in: world, seen: true, carriedAt: 30))
+        let carried = try world.tick(32, [world.event("UserPromptSubmit", 30)])
+        XCTAssertEqual(carried.state, .working)
+        XCTAssertNil(carried.attention)
+        XCTAssertEqual(carried.waiting, WaitMark(for: "owner", since: world.at(10), carried: true))
+        world.tracker.setWaits(said(.owner, in: world, seen: true))
+        let again = try world.tick(42, [world.event("Stop", 40)])
+        XCTAssertEqual(again.waitingSince, world.at(10))
+        XCTAssertEqual(again.attention, .seen)
+    }
+
+    /// Codex's files say nothing of a stop: after the helper's restart the
+    /// word is all that tells a rest from a silence, and the row waits.
+    func testAWordTellsTheStopAfterTheHelpersRestart() throws {
+        for (whom, waker) in [(SessionWait.Whom.owner, false), (.own, true), (.own, false)] {
+            let reader = ScriptedSessionMetadataReader()
+            reader.metadata = AgentSessionMetadata(name: "codex-a", reportedState: nil, sessionID: "s")
+            let world = BlockedWorld(
+                tracker: makeTracker(metadataReader: reader), jobs: FixtureClaudeJobReader(),
+                process: agentSnapshot(cpuPercent: MachineCPUShare(percent: 0)))
+            XCTAssertEqual(try world.tick(1_000).state, .idleInferred)
+            world.tracker.setWaits(said(whom, in: world, waker: waker))
+            let row = try world.tick(1_005)
+            XCTAssertEqual(row.state, .waitingInput)
+            XCTAssertEqual(row.attention, waker ? nil : .unseen)
+            XCTAssertEqual(row.waiting?.since, whom == .own && !waker ? nil : world.at(10))
+            XCTAssertEqual(try world.tick(1_010).attention, waker ? nil : .unseen)
+        }
+    }
+
+    /// At work, at a question of permission and after a turn an error ended
+    /// the word is not read.
+    func testAWordIsReadOnlyAtRest() throws {
+        for (event, state) in [("PreToolUse", AgentSessionState.working), ("PermissionRequest", .waitingPermission)] {
+            let world = blockedWorld()
+            _ = try world.tick(0, [world.event("PreToolUse", 0)])
+            world.tracker.setWaits(said(.own, in: world, waker: true))
+            _ = try world.tick(12, [world.event("Stop", 10)])
+            _ = try world.tick(22, [world.event(event, 20)])
+            let row = try world.tick(40)
+            XCTAssertEqual(row.state, state)
+            XCTAssertNil(row.waiting, event)
+        }
+    }
+
+    /// Claude Code 2.1.358 writes `shell` into the session's file after the
+    /// stop, and the job's `blocked` behind it was never read. `busy` is the
+    /// agent at work, and asks nothing.
+    func testAJobsQuestionIsReadUnderTheSessionFilesShell() throws {
+        for (word, asks) in [(AgentSessionState.backgroundJob, true), (.working, false)] {
+            let reader = ScriptedSessionMetadataReader()
+            let jobs = FixtureClaudeJobReader()
+            let shelled = BlockedWorld(
+                tracker: makeTracker(metadataReader: reader, jobs: jobs), jobs: jobs, process: agentSnapshot())
+            reader.metadata = AgentSessionMetadata(
+                name: "a", reportedState: word, stateReportedAt: shelled.at(10.1), sessionIDs: [], jobID: "19826431")
+            _ = try shelled.tick(0, [shelled.event("PreToolUse", 0)])
+            shelled.job("blocked", at: 10.02, out: ["local_bash"])
+            for second in [12.0, 700] {
+                let row = try shelled.tick(second, second == 12 ? [shelled.event("Stop", 10)] : [])
+                XCTAssertEqual(row.state, word, "at \(second) s")
+                XCTAssertEqual(row.askedMidTurnSince, asks ? shelled.at(10) : nil, "at \(second) s")
+                XCTAssertEqual(row.attention, asks ? .unseen : nil, "at \(second) s")
+            }
+        }
+    }
+}

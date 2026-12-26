@@ -512,11 +512,16 @@ final class _ShellViewState extends State<ShellView> {
   /// composer ([ShellTerminal.putTask]), as in a console, chosen of the
   /// list [list] says; the keys go to the terminal.
   void _suggest(String text, {required bool send, Object? list}) {
-    if (widget.session case final session?) {
+    final session = widget.session;
+    if (session != null) {
+      if (chosenWays.stripSending(session.id)) return;
       wayPressed(session, text, send: send, place: WayPlace.strip, list: list);
     }
     final terminal = widget.terminal;
     if (send ? _send(text) : terminal.putTask(text)) {
+      if (session != null && send) {
+        chosenWays.stripSent(session.id, () => terminal.taskWaits);
+      }
       _focus.requestFocus();
     }
   }

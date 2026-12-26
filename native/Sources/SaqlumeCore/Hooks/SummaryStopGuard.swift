@@ -38,6 +38,11 @@ import Foundation
 ///
 /// And it reminds the session of what it owes the tracker's feeds
 /// (`FeedDue`, task 447), once, as of its suggestions.
+///
+/// And it asks what the session waits for, when its turn ends with something
+/// left to wake it and no word of it (`SessionWait`, task 529). By a question
+/// to the helper, not a notice: the answer goes by the queues, the reviews
+/// and the word of this very moment.
 struct SummaryStopGuard: Sendable {
     /// The box of the summaries due; nil says nothing.
     let due: LeaseNoticeBox?
@@ -66,6 +71,10 @@ struct SummaryStopGuard: Sendable {
     /// too; nil asks nothing of it.
     var answer: MidTurnAnswerGuard? = nil
 
+    /// The line to the helper to ask by whether the turn owes a word of its
+    /// wait; nil asks nothing.
+    var waits: (any DeviceGuardLine)? = nil
+
     /// The fewest letters of prose an answer must have to be held to the
     /// owner's writing system: a word or two in another is no drift.
     static let fewestAnswerLetters = 40
@@ -87,7 +96,10 @@ struct SummaryStopGuard: Sendable {
     /// The answer for the agent's CLI to the end of a turn, or `nil` for a
     /// payload that is not the end of a turn, a turn sent back already with
     /// no comments come since, or one with nothing to send it back for.
-    func answer(vendor: AgentVendor, input: Data) -> Data? {
+    ///
+    /// [askedAt] is the moment the bridge stamps the `Stop` with when the
+    /// input has none, as the event's sender does.
+    func answer(vendor: AgentVendor, input: Data, askedAt: Date = Date()) -> Data? {
         guard vendor != .agy,
               let stop = try? JSONDecoder().decode(Stop.self, from: input),
               stop.hookEventName == "Stop",
@@ -110,19 +122,46 @@ struct SummaryStopGuard: Sendable {
         if !owed.isEmpty {
             reasons.append(AgentNotices.feedDue(owed, answered: answered, in: language))
         }
+        var summary: String?
         if let due, let mark = due.take(vendor: vendor, sessionID: sessionID) {
             if !answered {
                 // Owed an answer as well: it is the turn's last message.
-                reasons.append(AgentNotices.summaryDueWithAnswer(in: language))
+                summary = AgentNotices.summaryDueWithAnswer(in: language)
             } else if mark != Self.noticeTurnMark {
-                reasons.append(AgentNotices.summaryDue(in: language))
+                summary = AgentNotices.summaryDue(in: language)
             } else if !Self.quiet(stop.lastAssistantMessage) {
-                reasons.append(AgentNotices.summaryDueAfterNotice(in: language))
+                summary = AgentNotices.summaryDueAfterNotice(in: language)
             }
         }
+        if let wait = waitDue(vendor: vendor, input: input, askedAt: askedAt) {
+            // One reason for the two fields: one call of the tool.
+            summary = [summary, AgentNotices.waitingDue(
+                before: wait.before, beside: summary != nil, answered: answered, in: language
+            )].compactMap { $0 }.joined(separator: " ")
+        }
+        if let summary { reasons.append(summary) }
         if let commented { reasons.append(commented) }
         guard !reasons.isEmpty else { return nil }
         return Self.sendBack(reasons.joined(separator: "\n\n"))
+    }
+
+    private struct WaitDue { let before: String? }
+
+    /// Whether the turn owes a word of what its session waits for, and the
+    /// word it said before. Nothing when the helper is not there, is slow,
+    /// or knows no such question.
+    private func waitDue(vendor: AgentVendor, input: Data, askedAt: Date) -> WaitDue? {
+        guard let waits, let ended = try? HookSanitizer.sanitize(vendor: vendor, input: input, receivedAt: askedAt),
+              ended.event == "Stop", ended.subagentID == nil,
+              case let .object(answer)? = waits.verdict([
+                  "vendor": .string(vendor.rawValue), "session_id": .string(ended.sessionID),
+                  "at": .string(ProtocolCodec.wireMoment(ended.timestamp)),
+                  "tasks": .number(Double(ended.outTasks?.count ?? 0)),
+                  "timers": .number(Double(ended.timers ?? 0)), "silent": .bool(ended.silent == true),
+              ]),
+              answer["ask"] == .bool(true) else { return nil }
+        guard case let .string(before)? = answer["what"] else { return WaitDue(before: nil) }
+        return WaitDue(before: before)
     }
 
     /// Whether the turn's last message has left the writing system of the

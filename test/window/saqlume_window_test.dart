@@ -56,8 +56,7 @@ import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/compact_panel.dart';
 import 'package:saqlume/project/git_watch.dart';
-import 'package:saqlume/shared/charts/machine_lanes.dart'
-    show thermalFairWords;
+import 'package:saqlume/shared/charts/machine_lanes.dart' show thermalFairWords;
 import 'package:saqlume/shared/charts/metric_chart.dart';
 import 'package:saqlume/shared/whole_items_row.dart';
 import 'package:saqlume/todo/todo_book.dart';
@@ -7121,7 +7120,7 @@ void main() {
               ),
               'summary': {
                 'now': 'жду',
-                'suggestions': ['влей'],
+                'suggestions': ['/rename it', 'влей'],
                 'at': '2026-12-15T11:00:00.000Z',
               },
             },
@@ -7129,8 +7128,23 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final typed = consoles.ptys.last.written..clear();
+      // One right after a command takes no press till the command's Return:
+      // both went under it (the review of task 495, finding 1).
       await tester.tap(find.byKey(const ValueKey('strip-suggestion-0')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('strip-suggestion-1')));
       await tester.pump(const Duration(seconds: 1));
+      expect(typed, ['\x1b[200~/rename it\x1b[201~', '\r']);
+      expect(
+        pressed.where((line) => line['event'] == 'suggestion_pressed'),
+        hasLength(1),
+      );
+      pressed.clear();
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('strip-suggestion-1')));
+      await tester.pump(const Duration(seconds: 1));
+      expect(typed.skip(2), ['\x1b[200~влей\x1b[201~', '\r']);
       final said = pressed.singleWhere(
         (line) => line['event'] == 'suggestion_pressed',
       );

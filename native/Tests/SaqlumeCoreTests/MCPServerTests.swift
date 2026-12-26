@@ -1476,6 +1476,7 @@ final class MCPServerTests: XCTestCase {
             .string("add_release"), .string("release_moves"), .string("composition"),
             .string("routine_key"), .string("release_sets"), .string("type_fields"), .string("owner_words"),
             .string("task_folder"), .string("line_comments"), .string("session_folder"),
+            .string("session_waiting"),
         ]))
     }
 
@@ -1631,6 +1632,32 @@ final class MCPServerTests: XCTestCase {
                 XCTAssertTrue(text(of: result).contains("tracker_fields_unsupported"), text(of: result))
                 XCTAssertEqual(helper.asked.count, asked)
             }
+        }
+    }
+
+    /// The thirteenth group (task 529): a session says what it waits for, and
+    /// its server marks its calls, only to a helper that keeps it.
+    func testAWaitIsSaidOnlyToAHelperThatKeepsIt() async throws {
+        for known in [false, true] {
+            let helper = FakeHelperLine()
+            guard case var .object(caller) = typeFieldsCaller(ownCaller, typeFields: true),
+                case let .array(named)? = caller["tracker_fields"]
+            else { return XCTFail("no fields") }
+            caller["tracker_fields"] = .array(named + (known ? TrackerFields.waits : []).map(JSONValue.string))
+            helper.answer("describe_caller", .object(caller))
+            helper.answer("set_summary", .object(["shown": .bool(true)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+            let listed = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_summary" })
+            let properties = (tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+            XCTAssertEqual(properties?["waiting"] != nil, known)
+            XCTAssertEqual((tool["description"] as? String)?.contains("waiting"), known)
+            let wait = JSONValue.object(["for": .string("own"), "what": .string("the build")])
+            _ = await server.handle(call(3, "set_summary", ["now": .string("reading"), "waiting": wait]))
+            XCTAssertEqual(helper.asked.last?.arguments["waiting"], known ? wait : nil)
+            XCTAssertEqual(helper.asked.last?.arguments["knows_waiting"], known ? .bool(true) : nil)
         }
     }
 

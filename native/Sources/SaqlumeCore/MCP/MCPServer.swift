@@ -102,6 +102,9 @@ public actor MCPServer {
     /// And the twelfth, of task 453 (`TrackerFields.sessionFolders`): the
     /// working copy of a session.
     private var sessionFoldersKnown = false
+    /// And the thirteenth, of task 529 (`TrackerFields.waits`): what a
+    /// session waits for.
+    private var waitsKnown = false
     private var initialized = false
 
     /// The question `initialize` asked, until it is answered: a `tools/list`
@@ -170,6 +173,7 @@ public actor MCPServer {
         taskFoldersKnown = heard.taskFoldersKnown
         lineCommentsKnown = heard.lineCommentsKnown
         sessionFoldersKnown = heard.sessionFoldersKnown
+        waitsKnown = heard.waitsKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -209,7 +213,8 @@ public actor MCPServer {
         let worded = ownersWordsKnown ? typed : SaqlumeTools.withoutOwnersWords(typed)
         let copied = taskFoldersKnown ? worded : SaqlumeTools.withoutTaskFolders(worded)
         let commented = lineCommentsKnown ? copied : SaqlumeTools.withoutLineComments(copied)
-        return sessionFoldersKnown ? commented : SaqlumeTools.withoutSessionFolders(commented)
+        let placed = sessionFoldersKnown ? commented : SaqlumeTools.withoutSessionFolders(commented)
+        return waitsKnown ? placed : SaqlumeTools.withoutWaits(placed)
     }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
@@ -278,6 +283,7 @@ public actor MCPServer {
             arguments = SaqlumeTools.ownersWordsArguments(of: name, arguments, known: ownersWordsKnown)
             arguments = SaqlumeTools.taskFolderArguments(of: name, arguments, known: taskFoldersKnown)
             arguments = SaqlumeTools.sessionFolderArguments(of: name, arguments, known: sessionFoldersKnown)
+            arguments = SaqlumeTools.waitArguments(of: name, arguments, known: waitsKnown)
             if forThreads, case let .object(meta)? = params["_meta"],
                case let .string(thread)? = meta["threadId"] {
                 arguments["thread"] = .string(thread)
@@ -341,6 +347,7 @@ public actor MCPServer {
         taskFoldersKnown = heard?.taskFoldersKnown ?? false
         lineCommentsKnown = heard?.lineCommentsKnown ?? false
         sessionFoldersKnown = heard?.sessionFoldersKnown ?? false
+        waitsKnown = heard?.waitsKnown ?? false
     }
 
     /// Whether the helper says the caller is in an own session, whether it
@@ -351,7 +358,7 @@ public actor MCPServer {
         own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool, briefsKnown: Bool,
         judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool, releaseSetsKnown: Bool,
         typeFieldsKnown: Bool, ownersWordsKnown: Bool, taskFoldersKnown: Bool,
-        lineCommentsKnown: Bool, sessionFoldersKnown: Bool
+        lineCommentsKnown: Bool, sessionFoldersKnown: Bool, waitsKnown: Bool
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -375,7 +382,8 @@ public actor MCPServer {
             named.isSuperset(of: TrackerFields.ownersWords),
             named.isSuperset(of: TrackerFields.taskFolders),
             named.isSuperset(of: TrackerFields.lineComments),
-            named.isSuperset(of: TrackerFields.sessionFolders)
+            named.isSuperset(of: TrackerFields.sessionFolders),
+            named.isSuperset(of: TrackerFields.waits)
         )
     }
 

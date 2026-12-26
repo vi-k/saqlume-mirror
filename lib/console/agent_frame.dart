@@ -649,16 +649,19 @@ final class _AgentFrameState extends State<AgentFrame> {
           recommended: ways.recommended,
           drafts: ways.drafts,
           quiet: chosenWays.of(session!.id, list: ways.list),
+          // Spent too while what was pressed here is not typed yet, a
+          // command that spends no list by itself ([_spendsWays]).
           spent:
-              ways.spent ??
-              latestWaysSpent(
-                session.summary?.suggestionsAt,
-                sent: [
-                  for (final each in sentPrompts.of(sentKeyOf(session)))
-                    each.entry,
-                ],
-                working: agentAtWork(session),
-              ),
+              chosenWays.stripSending(session.id) ||
+              (ways.spent ??
+                  latestWaysSpent(
+                    session.summary?.suggestionsAt,
+                    sent: [
+                      for (final each in sentPrompts.of(sentKeyOf(session)))
+                        each.entry,
+                    ],
+                    working: agentAtWork(session),
+                  )),
           // Not the handle's bold: «подсказки на полосе сделай не
           // жирными» (the owner, 2026-11-13).
           style: DrawerLine.wordStyle.copyWith(

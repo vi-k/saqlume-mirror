@@ -10,6 +10,15 @@ and this project uses
 
 ### Added
 
+- **A session says what it waits for.** A session whose build, check or
+  subagent still runs tells saqlume whether it waits for that or for you.
+  Waiting for its own, its row says **waits for its own**, looks at work and
+  does not call you, unless the time it set itself has passed; then it calls
+  once. Waiting for you, it calls at once, over whatever still runs, and the
+  banner says its words. The card of its row says what it waits for. Until now
+  saqlume guessed by the clock: a session called after ten minutes of its own
+  work, and one with a question kept quiet. Sessions open since before the
+  update go by the old rules until they are started again.
 - **What a task changed.** **Changes** in the bar of a task's tab opens a tab
   of every file the task changed, each with its lines added and removed, and of
   the stretches of its work: before the review, after each round of it, after
@@ -666,6 +675,13 @@ and this project uses
 
 ### Changed
 
+- **A suggested command goes on its own.** In a session's Conversation, while a
+  command (`/…` or `!…`) stands in the prompt or is on its way, the other
+  suggestions take no click, and while the prompt holds anything else, the
+  commands take none: sent together, the phrases became part of the command.
+  The ones that take no click are fainter than those you chose. One you put
+  into the prompt and wiped unsent has its colour back, and a command sent
+  leaves the other suggestions live.
 - **An epic's tasks in three sections.** Under an epic in the panel stand **In
   progress**, **Pending** and **Done** in place of open, deferred and closed.
   All three are folded at first, and saqlume remembers what you unfold. A task
@@ -1128,6 +1144,9 @@ and this project uses
 
 ### Fixed
 
+- **A question over running work calls you again.** Claude Code 2.1.358 marks a
+  session whose command still runs in another way, and saqlume took its
+  question at the end of the turn for work going on.
 - **A build daemon is not an orphan.** Gradle leaves its daemon running for the
   next builds, of other sessions too, and the Processes block listed it under
   **Orphans** as `java` and said that nothing waits for it. Gradle and Kotlin

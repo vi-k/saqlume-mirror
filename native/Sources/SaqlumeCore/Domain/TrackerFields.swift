@@ -126,6 +126,18 @@ enum TrackerFields {
         "folder": ["set_summary"], "changes": ["answer_comments"],
     ]
 
+    /// The thirteenth group (task 529): what a session waits for when its
+    /// turn ends, `waiting` of `set_summary`. A server shows it only when
+    /// the helper names it, and then marks its calls (`waitingMarkKey`): a
+    /// session whose schema lacks the field is not asked for it.
+    static let waits = ["session_waiting"]
+
+    /// The tools whose calls carry a field of the thirteenth group, by field.
+    static let waitFields: [String: Set<String>] = ["waiting": ["set_summary"]]
+
+    /// The mark of the thirteenth group.
+    static let waitingMarkKey = "knows_waiting"
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

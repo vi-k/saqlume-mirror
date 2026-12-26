@@ -65,9 +65,9 @@ void main() {
     List<Map<String, Object?>> holders = const [],
     List<Map<String, Object?>> waiting = const [],
     List<Map<String, Object?>> standing = const [],
-    bool reorders = true,
+    int? orders = 0,
   }) => {
-    'reorders': reorders,
+    'orders': ?orders,
     'held': held,
     'places': 2,
     'share': {'cpus': 7, 'memory_mb': 16384},
@@ -312,7 +312,7 @@ void main() {
 
     test('is shown at once, and the snapshot confirms it', () async {
       helper
-        ..reply('set_load_order', {'changed': true, 'saved': true})
+        ..reply('set_load_order', {'changed': true, 'saved': true, 'orders': 1})
         ..hold('set_load_order');
       final controller = await connected(desk(waiting: line('abc')));
 
@@ -327,17 +327,17 @@ void main() {
       await pressed;
       expect(shown(controller), 'acb');
       expect(beats.live(_limit), 1);
-      await show(desk(waiting: line('acb')));
+      await show(desk(waiting: line('acb'), orders: 1));
       expect(beats.live(_limit), 0);
       // The snapshot speaks for itself now, one that came since and all.
-      await show(desk(waiting: line('abcd')));
+      await show(desk(waiting: line('abcd'), orders: 1));
       expect(shown(controller), 'abcd');
       expect(controller.loadDeskProblems, isEmpty);
     });
 
     test('of presses made while one is on its way the last is sent', () async {
       helper
-        ..reply('set_load_order', {'changed': true, 'saved': true})
+        ..reply('set_load_order', {'changed': true, 'saved': true, 'orders': 1})
         ..hold('set_load_order');
       final controller = await connected(desk(waiting: line('abcde')));
 
@@ -356,7 +356,7 @@ void main() {
     test('up and back at once: a snapshot from before does not swallow the '
         'second press', () async {
       helper
-        ..reply('set_load_order', {'changed': true, 'saved': true})
+        ..reply('set_load_order', {'changed': true, 'saved': true, 'orders': 1})
         ..hold('set_load_order');
       final controller = await connected(desk(waiting: line('ab')));
 
@@ -369,9 +369,56 @@ void main() {
       expect(sent(), ['ba', 'ab']);
     });
 
+    // The review of task 526: the order the answer finds in the last
+    // snapshot is one from before both presses.
+    test('up and back at once, the snapshots late: the rows do not jump to '
+        'the order taken back', () async {
+      helper
+        ..replyInTurn('set_load_order', [
+          {'changed': true, 'saved': true, 'orders': 1},
+          {'changed': true, 'saved': true, 'orders': 2},
+        ])
+        ..hold('set_load_order');
+      final controller = await connected(desk(waiting: line('ab')));
+
+      final pressed = controller.moveLoadRun('b', up: true);
+      await controller.moveLoadRun('b', up: false);
+      helper.letGo('set_load_order');
+      await pressed;
+      expect(sent(), ['ba', 'ab']);
+      await show(desk(waiting: line('ba'), orders: 1));
+      expect(shown(controller), 'ab');
+      expect(beats.live(_limit), 1);
+      await show(desk(waiting: line('ab'), orders: 2));
+      expect(shown(controller), 'ab');
+      expect(beats.live(_limit), 0);
+    });
+
+    test('up, down and up at once: the second order changes nothing there, '
+        'and still waits for its snapshot', () async {
+      helper
+        ..replyInTurn('set_load_order', [
+          {'changed': true, 'saved': true, 'orders': 1},
+          {'changed': false, 'saved': true, 'orders': 1},
+        ])
+        ..hold('set_load_order');
+      final controller = await connected(desk(waiting: line('ab')));
+
+      final pressed = controller.moveLoadRun('b', up: true);
+      await controller.moveLoadRun('b', up: false);
+      await controller.moveLoadRun('b', up: true);
+      helper.letGo('set_load_order');
+      await pressed;
+      expect(sent(), ['ba', 'ba']);
+      expect(shown(controller), 'ba');
+      await show(desk(waiting: line('ba'), orders: 1));
+      expect(shown(controller), 'ba');
+      expect(beats.live(_limit), 0);
+    });
+
     test('the queue moves on under the order', () async {
       helper
-        ..reply('set_load_order', {'changed': true, 'saved': true})
+        ..reply('set_load_order', {'changed': true, 'saved': true, 'orders': 1})
         ..hold('set_load_order');
       final controller = await connected(desk(waiting: line('abc')));
 
@@ -381,7 +428,7 @@ void main() {
       expect(shown(controller), 'cbd');
       helper.letGo('set_load_order');
       await pressed;
-      await show(desk(waiting: line('cbd')));
+      await show(desk(waiting: line('cbd'), orders: 1));
       expect(beats.live(_limit), 0);
     });
 
@@ -400,14 +447,22 @@ void main() {
       // The next press takes the sentence away, whosever it is.
       helper
         ..stopRefusing('set_load_order')
-        ..reply('set_load_order', {'changed': true, 'saved': true});
+        ..reply('set_load_order', {
+          'changed': true,
+          'saved': true,
+          'orders': 1,
+        });
       await controller.moveLoadRun('a', up: false);
       expect(controller.loadDeskProblems, isEmpty);
       expect(sent(), ['acb', 'bac']);
     });
 
     test('an order not written down stands, and says so', () async {
-      helper.reply('set_load_order', {'changed': true, 'saved': false});
+      helper.reply('set_load_order', {
+        'changed': true,
+        'saved': false,
+        'orders': 1,
+      });
       final controller = await connected(desk(waiting: line('ab')));
       await controller.moveLoadRun('a', up: false);
       expect(shown(controller), 'ba');
@@ -416,7 +471,11 @@ void main() {
 
     test('an order that changed nothing there is let go at once', () async {
       // The run was put on pause, or given its place, before it came.
-      helper.reply('set_load_order', {'changed': false, 'saved': true});
+      helper.reply('set_load_order', {
+        'changed': false,
+        'saved': true,
+        'orders': 0,
+      });
       final controller = await connected(desk(waiting: line('ab')));
       await controller.moveLoadRun('a', up: false);
       expect(shown(controller), 'ab');
@@ -426,7 +485,11 @@ void main() {
 
     test('an answer whose snapshot never comes lets the order go in five '
         'seconds', () async {
-      helper.reply('set_load_order', {'changed': true, 'saved': true});
+      helper.reply('set_load_order', {
+        'changed': true,
+        'saved': true,
+        'orders': 1,
+      });
       final controller = await connected(desk(waiting: line('ab')));
       await controller.moveLoadRun('a', up: false);
       expect(shown(controller), 'ba');
@@ -445,7 +508,7 @@ void main() {
       await controller.moveLoadRun('b', up: false);
       await controller.moveLoadRun('i', up: true);
       await controller.moveLoadRun('t1', up: true);
-      await show(desk(waiting: line('ab'), reorders: false));
+      await show(desk(waiting: line('ab'), orders: null));
       await controller.moveLoadRun('b', up: true);
       expect(sent(), isEmpty);
     });

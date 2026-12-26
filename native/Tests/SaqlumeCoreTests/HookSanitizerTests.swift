@@ -219,6 +219,44 @@ final class HookSanitizerTests: XCTestCase {
         XCTAssertEqual(try answer(.codex, "(no content)"), "(no content)")
     }
 
+    /// The end of a turn says what is still out to wake the session, by id
+    /// alone, and whether it told the owner anything (task 529).
+    func testAStopSaysWhatIsOutAndWhetherItWasSilent() throws {
+        func stop(_ vendor: AgentVendor, _ extra: [String: Any], event: String = "Stop") throws -> HookEvent {
+            var object: [String: Any] = [
+                "session_id": "waits", "cwd": "/Users/example/work/saqlume", "hook_event_name": event,
+            ]
+            object.merge(extra) { _, new in new }
+            return try HookSanitizer.sanitize(
+                vendor: vendor, input: JSONSerialization.data(withJSONObject: object), receivedAt: Date())
+        }
+        let out: [String: Any] = [
+            "background_tasks": [
+                ["id": "b1", "type": "shell", "status": "running", "command": "secret --token x"],
+                ["id": "b2", "type": "shell", "status": "completed"],
+                ["id": "b1", "status": "running"], ["id": "two words"], ["type": "shell"], "b9",
+            ] as [Any],
+            "session_crons": [["id": "c1", "prompt": "secret"]],
+        ]
+        let event = try stop(.claude, out)
+        XCTAssertEqual(event.outTasks, ["b1"])
+        XCTAssertEqual(event.timers, 1)
+        XCTAssertFalse(String(decoding: try hookEncoder().encode(event), as: UTF8.self).contains("secret"))
+        XCTAssertNil(try stop(.codex, out).outTasks)
+        XCTAssertNil(try stop(.codex, out).timers)
+        XCTAssertNil(try stop(.claude, out, event: "UserPromptSubmit").outTasks)
+        XCTAssertNil(try stop(.claude, ["background_tasks": [], "session_crons": []]).outTasks)
+
+        for said in ["", "  \n", "(no content)", "…", "—"] {
+            XCTAssertEqual(try stop(.claude, ["last_assistant_message": said]).silent, true, said)
+        }
+        XCTAssertEqual(try stop(.claude, [:]).silent, true)
+        XCTAssertEqual(try stop(.codex, [:]).silent, true)
+        for said in ["Да?", "Пушить?", "2", "Готово. (no content)"] {
+            XCTAssertNil(try stop(.claude, ["last_assistant_message": said]).silent, said)
+        }
+    }
+
     /// Everything Saqlume asks an agent to send has to survive this gate.
     ///
     /// Four lists say what a hook event is, and they are held in four files:

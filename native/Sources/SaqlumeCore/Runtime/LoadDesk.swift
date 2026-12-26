@@ -363,6 +363,9 @@ actor LoadDesk {
         return changed
     }
 
+    /// How many orders changed the queue since the desk was made.
+    private(set) var orders = 0
+
     /// The owner puts the waiting in the order of [tokens] (`LoadBook.order`,
     /// task 526). Whether anything moved; every waiter whose line reads
     /// otherwise is told, and a write that failed is thrown after, the order
@@ -371,6 +374,7 @@ actor LoadDesk {
     func order(_ tokens: [String]) throws -> Bool {
         let before = state()
         guard book.order(tokens) else { return false }
+        orders += 1
         refresh(now: clock())
         published(from: before)
         try writeState()
@@ -639,7 +643,7 @@ actor LoadDesk {
             holders: holders, waiting: waiting,
             outside: lastProbe.taken.filter { !counted.contains($0.place) },
             standing: standing.sorted { ($0.stoodAt, $0.token) < ($1.stoodAt, $1.token) },
-            reorders: true)
+            orders: orders)
     }
 
     /// The root of the process tree of every run the desk counts, holders

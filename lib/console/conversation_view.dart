@@ -839,21 +839,19 @@ class _ConversationViewState extends State<ConversationView> {
     _readUnderAgain();
   }
 
-  /// The ways of the last list, spent or not, that take no press now, with
-  /// Command neither ([waysBlocked]): drawn fainter than the chosen ones
-  /// ([MdInk.off]). The lists before it stay as they are: the page is not
-  /// redrawn all over as the owner writes.
+  /// The ways of the page's lists, spent or not, that take no press now,
+  /// with Command neither ([waysBlocked]): drawn fainter than the chosen
+  /// ones ([MdInk.off]). They change as the field is written into first or
+  /// emptied, not with each letter.
   Set<String> _blockedNow() {
     final blocked = waysBlocked(widget.session.id);
     if (blocked == WaysBlocked.none) return const {};
-    for (final entry in _all.reversed) {
-      if (entry.kind != ConversationEntryKind.suggestions) continue;
-      return {
-        for (final way in entry.text.split('\n'))
-          if (blocked.blocks(way)) way.trim(),
-      };
-    }
-    return const {};
+    return {
+      for (final entry in _all)
+        if (entry.kind == ConversationEntryKind.suggestions)
+          for (final way in entry.text.split('\n'))
+            if (blocked.blocks(way)) way.trim(),
+    };
   }
 
   /// The list [ways], an entry of ways to go on, is of, as [chosenWays]
@@ -3542,11 +3540,6 @@ class ConversationToEnd extends StatelessWidget {
   String Function(int count)? packet,
 }) {
   bool answers(int index) => _answersAt(entries, index);
-  final lastWays = blocked.isEmpty
-      ? -1
-      : entries.lastIndexWhere(
-          (entry) => entry.kind == ConversationEntryKind.suggestions,
-        );
   final text = StringBuffer();
   final frames = <MdFrame>[];
   for (final (index, entry) in entries.indexed) {
@@ -3948,7 +3941,7 @@ class ConversationToEnd extends StatelessWidget {
           );
           text.write(written);
           final range = (start: at, end: at + written.length);
-          if (index == lastWays && blocked.contains(way.trim())) {
+          if (blocked.contains(way.trim())) {
             off.add(range);
           } else if (!spent) {
             (chosen.contains(way.trim()) ? quiet : lit).add(range);

@@ -354,7 +354,7 @@ void main() {
               },
           ],
         ),
-        'reorders': reorders,
+        if (reorders) 'orders': 0,
       })!;
     }
 
@@ -364,7 +364,7 @@ void main() {
       final one = line('abcd');
       expect(tokens(one.ordered(['c', 'gone', 'a'])), 'cbad');
       expect(one.ordered(['c', 'a']).holders, one.holders);
-      expect(one.ordered(['c', 'a']).reorders, isTrue);
+      expect(one.ordered(['c', 'a']).orders, 0);
       expect(one.ordered(['a', 'b', 'd']), same(one));
       expect(one.ordered(const []), same(one));
     });

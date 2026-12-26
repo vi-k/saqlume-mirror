@@ -197,6 +197,10 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
     /// one reading (the review of task 403, round 1, finding 4).
     let askedMidTurnText: String?
 
+    /// What the session said it waits for, while the row rests on it (task
+    /// 529).
+    let waiting: WaitMark?
+
     /// Which model this session runs, and which of the two answers that is. Both
     /// or neither: a model with nothing to say about where it came from would be
     /// a claim the panel cannot weigh. See `SessionModelSource`.
@@ -302,6 +306,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         attention: SessionAttention? = nil,
         askedMidTurnSince: Date? = nil,
         askedMidTurnText: String? = nil,
+        waiting: WaitMark? = nil,
         model: String? = nil,
         modelSource: SessionModelSource? = nil,
         login: ClaudeLogin = .unnamed,
@@ -336,6 +341,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         self.attention = attention
         self.askedMidTurnSince = askedMidTurnSince
         self.askedMidTurnText = askedMidTurnText
+        self.waiting = waiting
         self.model = model
         self.modelSource = modelSource
         self.login = login
@@ -375,6 +381,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
             attention: .seen,
             askedMidTurnSince: askedMidTurnSince,
             askedMidTurnText: askedMidTurnText,
+            waiting: waiting,
             model: model,
             modelSource: modelSource,
             login: login,
@@ -886,6 +893,9 @@ final class SessionTracker: @unchecked Sendable {
     /// from their conversations after the last cycle (`setOpenQuestions`,
     /// task 403).
     private var openQuestions: [String: [OpenQuestion]] = [:]
+    /// What each session said it waits for, by `waitKey`, as the book had it
+    /// before this cycle (`setWaits`, task 529).
+    private var waits: [String: HeardWait] = [:]
     private static let pendingHookEventCapacity = 256
 
     /// The thread a process under a shared server works for, and the program
@@ -1135,9 +1145,11 @@ final class SessionTracker: @unchecked Sendable {
                   entry.session.attention != nil else { return false }
             if let since {
                 let session = entry.session
-                let begun = session.state.isWaitingForOwner
-                    ? session.waitingSince
-                    : session.jobHeldSince ?? session.askedMidTurnSince
+                let begun = session.waiting?.overdue == true
+                    ? session.waiting?.since
+                    : session.state.isWaitingForOwner
+                        ? session.waitingSince
+                        : session.jobHeldSince ?? session.askedMidTurnSince
                 // The wire keeps whole seconds at worst: the same second is
                 // the same episode.
                 guard let begun, abs(begun.timeIntervalSince(since)) < 1 else { return false }
@@ -1154,6 +1166,39 @@ final class SessionTracker: @unchecked Sendable {
     /// 403). A row not named has none.
     func setOpenQuestions(_ questions: [String: [OpenQuestion]]) {
         lock.withLock { openQuestions = questions }
+    }
+
+    /// What the sessions said they wait for, by `waitKey`: the next cycle
+    /// reads them (task 529).
+    func setWaits(_ heard: [String: HeardWait]) {
+        lock.withLock { waits = heard }
+    }
+
+    static func waitKey(_ vendor: AgentVendor, _ sessionID: String) -> String {
+        "\(vendor.rawValue):\(sessionID.lowercased())"
+    }
+
+    /// The waits whose call the owner has seen, by `waitKey`, with the
+    /// beginning each goes by: for the book to remember over a restart.
+    var waitsSeen: [String: Date] {
+        lock.withLock {
+            Dictionary(
+                entries.values.compactMap { entry in
+                    guard let mark = entry.session.waiting, mark.carried != true, entry.session.attention == .seen,
+                          let id = entry.session.agentSessionID else { return nil }
+                    return (Self.waitKey(entry.session.vendor, id), mark.since)
+                }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
+    /// The row that is this session, when one row alone is.
+    func row(ofSession id: String, vendor: AgentVendor) -> TrackedAgentSession? {
+        lock.withLock {
+            let rows = entries.values.filter {
+                $0.session.vendor == vendor && $0.session.agentSessionID?.lowercased() == id.lowercased()
+            }
+            return rows.count == 1 ? rows.first?.session : nil
+        }
     }
 
     /// The terminal the owner is sitting in, or nothing when what is in front of
@@ -2564,17 +2609,22 @@ final class SessionTracker: @unchecked Sendable {
             // asks mid-turn does (task 403). Its moment is the stop's — a
             // stop the hooks read with subagents out is one too — and its
             // words the job's own line.
+            //
+            // Under `shell` too: Claude Code 2.1.358 writes it into the
+            // session's file after the stop, and the job's `blocked` was not
+            // read behind it (task 529). Not under `busy`: the agent works.
             let jobAfterTheStop: (state: AgentSessionState, question: OpenQuestion?)? = {
-                guard !jobBehindTheStop, let id = published?.jobID, let job = jobs.job(id: id),
+                let heldByAShell = jobBehindTheStop && published?.reportedState == .backgroundJob
+                guard !jobBehindTheStop || heldByAShell, let id = published?.jobID, let job = jobs.job(id: id),
                       let wordAt = job.updatedAt else { return nil }
                 func written(after stop: Date?) -> Bool {
                     stop.map { wordAt >= $0.addingTimeInterval(-Self.stopWriteTolerance) } ?? false
                 }
-                let shown: AgentSessionState = !job.inFlight.isEmpty
+                let shown: AgentSessionState = !heldByAShell && !job.inFlight.isEmpty
                     && job.inFlight.allSatisfy { $0 == "local_agent" } ? .runningSubagents : .backgroundJob
                 switch job.state {
                 case "working":
-                    guard currentReportedState == .waitingInput, !job.nothingOut,
+                    guard !heldByAShell, currentReportedState == .waitingInput, !job.nothingOut,
                           written(after: hookBinding?.saidAt) else { return nil }
                     return (shown, nil)
                 case "blocked":
@@ -2590,7 +2640,6 @@ final class SessionTracker: @unchecked Sendable {
                     return nil
                 }
             }()
-            let questionAtTheStop = jobAfterTheStop?.question
             // The mirror of it, for the stop that never arrived. An event can
             // be lost — the hook writes into a socket with a tenth of a second
             // to spare and says nothing when it fails — and then the newest
@@ -2656,6 +2705,20 @@ final class SessionTracker: @unchecked Sendable {
             } else {
                 state = inferredState
                 stateSource = .process
+            }
+            // The session's own word of what it waits for (task 529), the
+            // conversation on its screen alone: a window on a thread nothing
+            // names yet has none.
+            let heardWait: HeardWait? = published?.showsUnknownThread == true ? nil
+                : (hookBinding?.sessionID ?? published?.sessionID ?? previous?.agentSessionID).flatMap {
+                    waits[Self.waitKey(vendor, $0)]
+                }
+            let standingWait = heardWait.flatMap { $0.word.stands ? $0 : nil }
+            // A process that only looks idle, whose word stands: the stop the
+            // helper was restarted after, which codex's files do not tell.
+            if state == .idleInferred, standingWait != nil {
+                state = .waitingInput
+                stateSource = .agentFile
             }
             // Keep codex's short permission requests in the previous state for
             // every consumer, not just for notifications: codex runs the
@@ -2793,6 +2856,37 @@ final class SessionTracker: @unchecked Sendable {
                     confirmedWaitingSince = since
                 }
             }
+            // The word is read while the row rests: not at work, nor at a
+            // question of permission or a picker, nor after a turn an error
+            // ended, nor beside a question codex asked mid-turn.
+            let codexAsks = vendor == .codex
+                && openQuestions[stableSessionID(vendor: vendor, identity: process.identity)]?.isEmpty == false
+            let restsOnTheWord = [.waitingInput, .backgroundJob, .runningSubagents].contains(state)
+                && published?.asksForAnAnswer != true && !codexAsks
+                && !(hookBinding?.reportedState == .waitingInput && hookBinding?.failure != nil)
+            let readWait = restsOnTheWord ? standingWait : nil
+            let ownersWait = readWait.flatMap { $0.word.whom == .owner ? $0.word : nil }
+            // Its own work calls nobody while something is there to wake the
+            // session; with nothing left it is as if it said no word.
+            let ownWait: HeardWait? = readWait.flatMap { heard in
+                guard heard.word.whom == .own else { return nil }
+                let wakes = state != .waitingInput || heard.hasWaker
+                    || heard.timersOf.map { $0 == HookEvent.Process(process.identity) } ?? false
+                return wakes ? heard : nil
+            }
+            let overdue = ownWait?.until.map { now >= $0 } ?? false
+            // Nothing is left to wake a session that rested on its own work:
+            // the call begins now, whatever he saw while it was quiet.
+            let quietEnded = previous?.waiting?.isOwn == true && previous?.waiting?.carried != true
+                && previous?.state == .waitingInput && state == .waitingInput && ownWait == nil && ownersWait == nil
+                && !waitBeganAgain
+            let questionAtTheStop: OpenQuestion? = if ownWait != nil {
+                nil
+            } else if let ownersWait, let since = ownersWait.since, state != .waitingInput {
+                (at: since.date, words: ownersWait.what)
+            } else {
+                jobAfterTheStop?.question
+            }
             // An episode of waiting begins when the state first waits and runs
             // until it stops waiting; a tick in between changes nothing about it.
             // It begins at the event's own time when a hook said so — the tick is
@@ -2807,10 +2901,20 @@ final class SessionTracker: @unchecked Sendable {
             let restBegan = restIsShown || restNobodySaw
                 ? published?.stateReportedAt.map { min($0, now) }
                 : nil
+            //
+            // A wait the session named goes by its own beginning, over a
+            // silent turn and a restart alike: one name, one call. A wait
+            // shown since before that beginning was another.
+            let namedSince = state == .waitingInput ? (ownersWait ?? ownWait?.word)?.since?.date : nil
+            let isTheNamedWait = namedSince.map { named in
+                previous?.waitingSince.map { $0 >= named.addingTimeInterval(-1) } ?? false
+            } ?? true
             let episodeContinues = previous?.waitingSince != nil && state.isWaitingForOwner
-                && !restNobodySaw && !waitBeganAgain
+                && !restNobodySaw && !waitBeganAgain && !quietEnded && isTheNamedWait
             let waitingSince: Date? = switch (state.isWaitingForOwner, episodeContinues) {
             case (false, _): nil
+            case (true, _) where namedSince != nil: namedSince
+            case (true, false) where quietEnded: now
             case (true, true): previous?.waitingSince
             case (true, false): restBegan ?? confirmedWaitingSince
                 ?? (stateSource == .hook ? hookBinding?.waitingSince ?? now : now)
@@ -2863,7 +2967,7 @@ final class SessionTracker: @unchecked Sendable {
             // Not while the job's question calls: one call to a row, and the
             // question's — a job asks nothing of him he has not been asked
             // already, and one he has seen does not call again (task 434).
-            let jobCalls = holdsJob && questionAtTheStop == nil
+            let jobCalls = holdsJob && questionAtTheStop == nil && ownWait == nil
             let jobAsksForHim = jobCalls && backgroundSince.map {
                 now.timeIntervalSince($0) >= backgroundJobPatience
             } ?? false
@@ -2924,7 +3028,8 @@ final class SessionTracker: @unchecked Sendable {
             let fileSaidItSince = fileWaitSaidAt != previousEntry?.fileWaitSaidAt || heldSinceTheFileSaidIt
                 ? fileWaitSaidAt : nil
             let hooksBegan = pendingWaitingSince ?? confirmedWaitingSince ?? waitingSince
-            let newWaitBegan: Date? = stateSource == .agentFile
+            let newWaitBegan: Date? = namedSince != nil || quietEnded ? waitingSince
+                : stateSource == .agentFile
                 ? fileWaitSaidAt ?? waitingSince
                 : [fileSaidItSince, hooksBegan].compactMap { $0 }.min()
             let cameAfterItBegan = lastVisit.map { visit in
@@ -2968,7 +3073,10 @@ final class SessionTracker: @unchecked Sendable {
             // A visit sees the questions asked before it, not one asked
             // after he left (the review of task 403, round 1, finding 3).
             let visitedThrough = lastVisit.flatMap { visit in asked.last { $0 <= visit } }
-            let questionSeenThrough = [seenBefore, visitedThrough].compactMap { $0 }.max()
+            // What the book remembers of an owner's wait he has seen, over a
+            // silent turn and a restart.
+            let seenByTheBook = ownersWait.flatMap { $0.seen ? $0.since?.date : nil }
+            let questionSeenThrough = [seenBefore, visitedThrough, seenByTheBook].compactMap { $0 }.max()
             // One episode for the questions asked while it calls, so a second
             // one rings nothing; a question after one he saw begins another.
             let askedMidTurnSince: Date? = if lastAsked == nil {
@@ -2988,7 +3096,20 @@ final class SessionTracker: @unchecked Sendable {
             } else {
                 nil
             }
+            // The seventh episode: the limit the session gave its own work has
+            // passed, and the work still goes on. One call, by the wait's
+            // beginning.
+            let overdueAttention: SessionAttention? = if overdue, let ownWait {
+                ownerIsHere || ownWait.word.seen
+                    || (previous?.waiting?.overdue == true && previous?.waiting?.since == ownWait.word.since?.date
+                        && previous?.attention == .seen)
+                    || (lastVisit.flatMap { visit in ownWait.until.map { visit >= $0 } } ?? false)
+                    ? .seen : .unseen
+            } else {
+                nil
+            }
             let attention: SessionAttention? = switch (state.isWaitingForOwner, episodeContinues) {
+            case _ where ownWait != nil: overdueAttention
             case (false, _): if jobHeldContinues, let asked = previous?.attention {
                 ownerIsHere ? .seen : asked
             } else if jobAsksForHim {
@@ -3005,6 +3126,15 @@ final class SessionTracker: @unchecked Sendable {
             case (true, false): ownerHasSeenItStop
                 || (questionSeenThrough.flatMap { seen in newWaitBegan.map { seen >= $0 } } ?? false)
                 ? .seen : .unseen
+            }
+            let waiting: WaitMark? = if let word = ownersWait ?? ownWait?.word, let since = word.since {
+                WaitMark(
+                    for: word.whom.rawValue, what: word.what, since: since.date, until: ownWait?.until,
+                    overdue: overdue ? true : nil)
+            } else if let word = heardWait?.word, word.carriedAt != nil, let since = word.since {
+                WaitMark(for: word.whom.rawValue, since: since.date, carried: true)
+            } else {
+                nil
             }
             // Read once and carried: the command line of a running process cannot
             // change, and this cycle comes round every five seconds. A session
@@ -3102,6 +3232,7 @@ final class SessionTracker: @unchecked Sendable {
                 attention: attention,
                 askedMidTurnSince: askedMidTurnSince,
                 askedMidTurnText: askedMidTurnSince == nil ? nil : questions.last?.words,
+                waiting: waiting,
                 model: model,
                 modelSource: modelSource,
                 login: named.login,

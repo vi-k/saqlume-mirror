@@ -505,10 +505,15 @@ final class _ConsoleViewState extends State<ConsoleView> {
   /// it ([ConsoleSession.type]'s `after`): the owner gathers a few into one
   /// message.
   void _suggest(String text, {required bool send, Object? list}) {
-    if (widget.session case final session?) {
+    final session = widget.session;
+    if (session != null) {
+      if (chosenWays.stripSending(session.id)) return;
       wayPressed(session, text, send: send, place: WayPlace.strip, list: list);
     }
-    widget.console.type(text, send: send, after: true);
+    final console = widget.console..type(text, send: send, after: true);
+    if (session != null && send) {
+      chosenWays.stripSent(session.id, () => console.typingWaits);
+    }
     _consoleFocus.requestFocus();
   }
 

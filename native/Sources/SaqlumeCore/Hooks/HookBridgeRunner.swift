@@ -194,7 +194,8 @@ public struct HookBridgeRunner {
                 comments: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.commentFolder),
                 reader: noticeReader,
                 language: AgentNotices.read(boxes: boxes),
-                answer: MidTurnAnswerGuard(language: AgentNotices.read(boxes: boxes))
+                answer: MidTurnAnswerGuard(language: AgentNotices.read(boxes: boxes)),
+                waits: UnixSocketDeviceGuardLine(socketURL: socketURL, route: "check_turn_end")
             ),
             pickerGuard: PickerGuard(line: UnixSocketPickerGuardLine(socketURL: socketURL)),
             permissionGuard: PermissionGuard(line: UnixSocketPickerGuardLine(
@@ -253,7 +254,7 @@ public struct HookBridgeRunner {
         // Read before the guard thinks, as the sender reads its own moment
         // when it starts.
         let asked = receivedAt()
-        if let sendBack = stopGuard.answer(vendor: invocation.vendor, input: input) {
+        if let sendBack = stopGuard.answer(vendor: invocation.vendor, input: input, askedAt: asked) {
             if let events { tellSentBack(vendor: invocation.vendor, stop: input, askedAt: asked, through: events) }
             return sendBack
         }

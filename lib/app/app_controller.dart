@@ -2436,9 +2436,12 @@ final class AppController extends ChangeNotifier {
   }
 
   /// When the episode [row] calls for began, as the helper weighs a press
-  /// on it: the wait, the job holding it, or codex's question.
+  /// on it: the wait, the limit it overran, the job holding it, or codex's
+  /// question.
   static DateTime? _episodeSince(AgentSession row) => row.isWaitingForOwner
       ? row.waitingSince
+      : row.isWaitOverdue
+      ? row.waiting!.since
       : row.jobHeldSince ?? row.askedMidTurnSince;
 
   /// The name of a session's episode among those he pressed «Видел» on.
@@ -3784,10 +3787,11 @@ final class AppController extends ChangeNotifier {
   static const _loadOrderKey = 'order';
 
   /// The order of the waiting the owner pressed (task 526), whole, and the
-  /// run pressed last: laid over the desk until a snapshot shows it. No
-  /// snapshot takes it off before the helper answered it: one from before
+  /// run pressed last: laid over the desk until a snapshot from after it.
+  /// Which one is, the count of the orders says ([LoadDesk.orders]), `after`
+  /// once the helper answered, and not the order it shows: one from before
   /// the press may show the very order a second press went back to.
-  ({List<String> order, String token, bool answered})? _loadOrderAsked;
+  ({List<String> order, String token, int? after})? _loadOrderAsked;
 
   /// Whether an order is on its way: the next one pressed waits for its
   /// answer, so that no order overtakes a later one.
@@ -4028,7 +4032,7 @@ final class AppController extends ChangeNotifier {
           },
       ],
       token: token,
-      answered: false,
+      after: null,
     );
     _notify();
     if (_loadOrderSending) return;
@@ -4036,7 +4040,7 @@ final class AppController extends ChangeNotifier {
     try {
       while (true) {
         final asked = _loadOrderAsked;
-        if (asked == null || asked.answered) break;
+        if (asked == null || asked.after != null) break;
         final answer = await _client.request<Map<String, Object?>>(
           type: 'set_load_order',
           payload: {'order': asked.order},
@@ -4048,15 +4052,17 @@ final class AppController extends ChangeNotifier {
             lookupAppLocalizations(resolvedLocale).failureLoadOrderNotSaved,
           );
         }
-        // Nothing changed there, and no snapshot will come to show it.
-        if (answer['changed'] == false ||
-            _orderShown(_snapshot?.loadDesk, asked.order)) {
+        final after = switch (answer['orders']) {
+          final int orders => orders,
+          _ => 0,
+        };
+        if (_orderShown(_snapshot?.loadDesk, after)) {
           _loadOrderAsked = null;
         } else {
           _loadOrderAsked = (
             order: asked.order,
             token: asked.token,
-            answered: true,
+            after: after,
           );
           _waitForLoadSnapshot(_loadOrderKey);
         }
@@ -4075,9 +4081,9 @@ final class AppController extends ChangeNotifier {
     _loadOrderProblem = token;
   }
 
-  /// Whether [desk] stands in [order] already, of those that wait still.
-  static bool _orderShown(LoadDesk? desk, List<String> order) =>
-      desk == null || identical(desk.ordered(order), desk);
+  /// Whether [desk] is from after the order the helper counted as [after].
+  static bool _orderShown(LoadDesk? desk, int after) =>
+      desk == null || (desk.orders ?? after) >= after;
 
   /// Whether [desk] shows the run of [token] stopping, or has it no more.
   static bool _stopShown(LoadDesk? desk, String token) => desk == null
@@ -4120,7 +4126,7 @@ final class AppController extends ChangeNotifier {
     if (key == loadHoldKey) {
       if (_loadHoldAsked?.answered ?? false) _loadHoldAsked = null;
     } else if (key == _loadOrderKey) {
-      if (_loadOrderAsked?.answered ?? false) _loadOrderAsked = null;
+      if (_loadOrderAsked?.after != null) _loadOrderAsked = null;
     } else {
       if (_loadStopsAsked[key]?.answered ?? false) _loadStopsAsked.remove(key);
       if (_loadPausesAsked[key]?.answered ?? false) {
@@ -4160,8 +4166,8 @@ final class AppController extends ChangeNotifier {
       _loadHoldAsked = null;
       _loadPressesAnswered.remove(loadHoldKey)?.call();
     }
-    if (_loadOrderAsked case (:final order, token: _, answered: true)
-        when _orderShown(desk, order)) {
+    if (_loadOrderAsked?.after case final after?
+        when _orderShown(desk, after)) {
       _loadOrderAsked = null;
       _loadPressesAnswered.remove(_loadOrderKey)?.call();
     }
@@ -5735,8 +5741,10 @@ final class AppController extends ChangeNotifier {
     if (agents == StatusAgents.none) return null;
     DateTime? since(AgentSession session) => switch (agents) {
       // A question codex asked mid-turn calls from its asking (task 403).
+      // One waiting past the limit it set, from its limit (task 529).
       StatusAgents.calling || StatusAgents.waiting =>
-        session.waitingSince ??
+        (session.isWaitOverdue ? session.waiting!.until : null) ??
+            session.waitingSince ??
             session.jobHeldSince ??
             session.askedMidTurnSince ??
             session.stateSince,
@@ -5792,15 +5800,18 @@ final class AppController extends ChangeNotifier {
         StatusAgents.calling =>
           (session.isWaitingForOwner ||
                   session.state == AgentSessionState.backgroundJob ||
-                  session.askedMidTurnSince != null) &&
+                  session.askedMidTurnSince != null ||
+                  session.isWaitOverdue) &&
               session.attention == SessionAttention.unseen,
         StatusAgents.waiting => session.isWaitingForOwner,
         // The states the panel draws the robot at work for; a job holding a
         // session is work too, as the panel's robot in its window says. So
         // is a turn ended on the review the app runs (task 390), whatever
-        // the agent's last word: its row wears the robot at work.
+        // the agent's last word: its row wears the robot at work. And one
+        // waiting for something of its own (task 529).
         StatusAgents.working =>
           session.reviewing ||
+              session.waitsOwn ||
               switch (session.state) {
                 AgentSessionState.working ||
                 AgentSessionState.runningSubagents ||
@@ -6311,6 +6322,34 @@ final class AppController extends ChangeNotifier {
     return asking;
   }
 
+  /// The sessions waiting for something of their own past the limit they set
+  /// (task 529) that he has not seen, under the wait's beginning.
+  Map<String, AgentSession> _overdueWaits(Snapshot snapshot) {
+    final muted = settings.mutedSessions.toSet();
+    return {
+      for (final session in snapshot.agents)
+        if (session.isWaitOverdue &&
+            session.attention == SessionAttention.unseen &&
+            !_seenPressed(session) &&
+            !muted.contains(session.id) &&
+            session.startedBy == AgentSessionOrigin.owner)
+          '${session.id}@${session.waiting!.since.toIso8601String()}': session,
+    };
+  }
+
+  /// The episodes of waits carried through a turn the owner did not start:
+  /// the turn may end in the same wait, so its banner stays and is not said
+  /// again (task 529). Not one the owner no longer watches.
+  Set<String> _carriedWaits(Snapshot snapshot) {
+    final muted = settings.mutedSessions.toSet();
+    return {
+      for (final session in snapshot.agents)
+        if (session.waiting case SessionWaiting(carried: true, :final since)
+            when !muted.contains(session.id))
+          '${session.id}@${since.toIso8601String()}',
+    };
+  }
+
   /// The banners as the owner's presses leave them: «Видел» and «Не
   /// отслеживать» take a banner back at the press, and a refusal calls again.
   void _announceWaitingNow() {
@@ -6324,29 +6363,35 @@ final class AppController extends ChangeNotifier {
     // The helper confirms waiting before publishing it. Only one engine owns
     // banners; no second delay belongs in this presentation layer.
     if (!speaksToHost || _disposed || !isConnected) return;
-    // Three kinds of episode, one queue of banners: a session is waiting,
-    // held or asking mid-turn, one at a time, so their keys cannot collide.
+    // Four kinds of episode, one queue of banners: a session is waiting,
+    // held, asking mid-turn or past its limit, one at a time, so their keys
+    // cannot collide.
     final unseen = {
       ..._unseenWaiting(snapshot),
       ..._callingJobs(snapshot),
       ..._askingMidTurn(snapshot),
+      ..._overdueWaits(snapshot),
     };
-    for (final episode in _announcedEpisodes.difference(unseen.keys.toSet())) {
+    final standing = {...unseen.keys, ..._carriedWaits(snapshot)};
+    for (final episode in _announcedEpisodes.difference(standing)) {
       unawaited(
         _native.withdrawNotification(episode).catchError((Object _) {}),
       );
     }
-    _announcedEpisodes.retainAll(unseen.keys);
-    _episodeFailures.removeWhere((episode, _) => !unseen.containsKey(episode));
-    _episodeQuestions.removeWhere((episode, _) => !unseen.containsKey(episode));
+    _announcedEpisodes.retainAll(standing);
+    _episodeFailures.removeWhere((episode, _) => !standing.contains(episode));
+    _episodeQuestions.removeWhere((episode, _) => !standing.contains(episode));
     final words = lookupAppLocalizations(resolvedLocale);
     for (final entry in unseen.entries) {
       final episode = entry.key;
       final session = entry.value;
       final failure = session.isWaitingForOwner ? session.turnFailure : null;
       // A question's banner says the last question asked: a new one under
-      // the same episode changes its words.
-      final asked = session.isWaitingForOwner || session.jobHeldSince != null
+      // the same episode changes its words. A session's own word of what it
+      // waits for is one too (task 529), with work out or none.
+      final asked = session.isWaitingForOwner
+          ? session.waiting?.what
+          : session.jobHeldSince != null
           ? null
           : session.askedMidTurnText;
       final told = !_announcedEpisodes.add(episode);
@@ -6375,11 +6420,15 @@ final class AppController extends ChangeNotifier {
           asked == null || asked.trim().isEmpty
               ? words.agentWaitsForYou
               : words.agentAsksMidTurn(asked),
+        _ when session.isWaitOverdue => words.agentWaitsLonger(
+          session.waiting!.what ?? words.agentStateWaitsOwn,
+        ),
         // A turn an API error ended says what ended it: the owner's move
         // after a limit is not the one after a question. So does one Claude
         // Code or another session cut (task 189).
         _ => switch (session.turnFailure) {
           final failure? => turnEndBanner(words, failure),
+          null when asked != null => words.agentAsksMidTurn(asked),
           null => words.agentWaitsForYou,
         },
       };

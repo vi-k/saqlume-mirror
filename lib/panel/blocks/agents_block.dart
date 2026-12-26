@@ -2818,7 +2818,9 @@ AgentMark? sessionMark(
       // agent's last word, which no branch below reads as work. The column
       // went empty at such a row, the owner's word of 2026-12-18:
       // «почему-то стали пропадать значки у некоторых сессий».
-      : session.reviewing
+      // One that said it waits for something of its own wears it too, till
+      // the limit it set has passed and it calls (task 529).
+      : session.reviewing || (session.waitsOwn && !unseen)
       ? _workingMark(session, theme, isMuted: isMuted, still: still)
       // A wait after a turn an API error ended: the calling and the waiting
       // robot in red, their eyes crossed out — the owner's word of
@@ -3737,22 +3739,24 @@ bool isHatched(AgentSession session, Set<String>? consoleTerminals) =>
     : isForeign(session);
 
 /// Whether a session is calling the owner: his own work, waiting for him,
-/// holding a job past the helper's patience, or asking a question while its
-/// work goes on (tasks 403 and 434), and not yet seen — the row a banner went
+/// holding a job past the helper's patience, asking a question while its
+/// work goes on (tasks 403 and 434), or waiting for its own past the limit it
+/// set (task 529), and not yet seen — the row a banner went
 /// out for. While the episode of a job is young it carries no
 /// attention at all, so it does not call.
 bool isCalling(AgentSession session, {required Set<String> muted}) =>
     isOwnWork(session, muted: muted) &&
     (session.isWaitingForOwner ||
         session.state == AgentSessionState.backgroundJob ||
-        session.askedMidTurnSince != null) &&
+        session.askedMidTurnSince != null ||
+        session.isWaitOverdue) &&
     session.attention == SessionAttention.unseen;
 
 /// Whether a session is at work as the mark column reads it: the cup, or the
 /// cup in a window while a job holds it. A state this build cannot name wears
 /// the cup too.
 bool isAtWork(AgentSession session) =>
-    session.reviewing || _stateAtWork(session.state);
+    session.reviewing || session.waitsOwn || _stateAtWork(session.state);
 
 /// Whether [state] is at work as the mark column reads it.
 bool _stateAtWork(AgentSessionState state) => switch (state) {

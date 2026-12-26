@@ -168,8 +168,46 @@ enum HookSanitizer {
             interruptSource: interruptSource,
             pictures: pictures,
             cwd: subagentID == nil && tellsTheFolder(event: event, in: object) ? folder(cwd) : nil,
-            run: bashRun(event: event, in: object, cwd: cwd, home: home)
+            run: bashRun(event: event, in: object, cwd: cwd, home: home),
+            outTasks: vendor == .claude && event == "Stop" ? outTasks(object) : nil,
+            timers: vendor == .claude && event == "Stop" ? timers(object) : nil,
+            silent: event == "Stop" && isSilent(object["last_assistant_message"] as? String)
         )
+    }
+
+    /// The most background tasks of one `Stop` taken, and the longest id.
+    static let maximumOutTasks = 32
+    static let maximumTaskIDByteCount = 64
+
+    /// The most timers of one `Stop` counted.
+    static let maximumTimers = 99
+
+    /// The ids of the tasks a `Stop` of Claude Code's names as still out
+    /// (`background_tasks`): one out of shape is passed over. A task with a
+    /// status that is not `running` is not out.
+    static func outTasks(_ object: [String: Any]) -> [String] {
+        var ids: [String] = []
+        for case let task as [String: Any] in object["background_tasks"] as? [Any] ?? [] {
+            guard let id = task["id"] as? String, isSafeToken(id, maximumByteCount: maximumTaskIDByteCount),
+                  (task["status"] as? String).map({ $0 == "running" }) ?? true, !ids.contains(id) else { continue }
+            ids.append(id)
+            if ids.count == maximumOutTasks { break }
+        }
+        return ids
+    }
+
+    /// How many timers a `Stop` of Claude Code's names (`session_crons`).
+    static func timers(_ object: [String: Any]) -> Int {
+        min((object["session_crons"] as? [Any])?.count ?? 0, maximumTimers)
+    }
+
+    /// Whether a turn that ended on [said] told the owner nothing: no letter
+    /// and no digit, or the stand-in Claude Code gives such a turn. Not the
+    /// guard's measure of a report (`SummaryStopGuard.quiet`): «Пушить?» is
+    /// shorter than one, and it is a question (task 529).
+    static func isSilent(_ said: String?) -> Bool {
+        guard let said, !saysNothing(said) else { return true }
+        return !said.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains)
     }
 
     /// The run of a Bash call that is about to start (`HookEvent.run`), a

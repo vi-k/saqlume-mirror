@@ -50,6 +50,37 @@ final class HookEventFieldTests: XCTestCase {
         }
     }
 
+    /// What a turn left to wake the session is taken as the bridge sends it:
+    /// from the end of a turn, the tasks and timers of Claude Code's alone
+    /// (task 529).
+    func testTheRouteTakesWhatIsOutAsTheBridgeDoes() throws {
+        var payload = base
+        payload["out_tasks"] = .array([.string("b1a2"), .string("c3")])
+        payload["timers"] = .number(2)
+        payload["silent"] = .bool(true)
+        let event = try decoded(payload)
+        XCTAssertEqual(event.outTasks, ["b1a2", "c3"])
+        XCTAssertEqual(event.timers, 2)
+        XCTAssertEqual(event.silent, true)
+        XCTAssertEqual(
+            HookEvent.ignorable(in: payload.keys.sorted()), ["out_tasks", "silent", "timers"])
+        let refused: [[String: JSONValue]] = [
+            ["out_tasks": .array([.string("a b")])],
+            ["out_tasks": .array([.string("a"), .string("a")])],
+            ["out_tasks": .array((0..<33).map { .string("t\($0)") })],
+            ["timers": .number(-1)], ["timers": .number(100)],
+            ["event": .string("PostToolUse")],
+            ["vendor": .string("codex")],
+        ]
+        for extra in refused {
+            XCTAssertThrowsError(try decoded(payload.merging(extra) { _, new in new }), "\(extra)")
+        }
+        var codex = base
+        codex["vendor"] = .string("codex")
+        codex["silent"] = .bool(true)
+        XCTAssertEqual(try decoded(codex).silent, true)
+    }
+
     /// The folder of the session is taken as the bridge sends it: whole, of
     /// the session itself, on the events that say it (task 453).
     func testTheRouteTakesTheSessionsFolderAsTheBridgeDoes() throws {
@@ -143,7 +174,8 @@ final class HookEventFieldTests: XCTestCase {
             ),
             HookEvent(
                 vendor: .claude, event: "Stop", sessionID: "session-1", cwdBasename: "saqlume",
-                timestamp: moment, stopReason: "end_turn", answer: "Done", model: "claude-haiku-5-5"
+                timestamp: moment, stopReason: "end_turn", answer: "Done", model: "claude-haiku-5-5",
+                outTasks: ["b1a2"], timers: 1, silent: true
             ),
             {
                 var event = HookEvent(
@@ -197,16 +229,16 @@ final class HookEventFieldTests: XCTestCase {
         // before 2026-12-04 refuses with the words, and a compaction with
         // who began it (task 318), the session's model (task 329), and who
         // cut a turn (task 189), the pictures sent with the words (task
-        // 401), the folder it stands in (task 453), and the run of a Bash
-        // call (task 463).
+        // 401), the folder it stands in (task 453), the run of a Bash
+        // call (task 463), and what the end of a turn left out (task 529).
         let payload = try HookEvent.withEveryField.payload()
 
         XCTAssertEqual(
             payload[HookEvent.ignorableKey],
             .array([
                 .string("asked_tool"), .string("asked_what"), .string("compaction"), .string("cwd"), .string("failure"),
-                .string("failure_text"), .string("interrupt_source"), .string("model"), .string("pictures"),
-                .string("process"), .string("run"),
+                .string("failure_text"), .string("interrupt_source"), .string("model"), .string("out_tasks"),
+                .string("pictures"), .string("process"), .string("run"), .string("silent"), .string("timers"),
             ])
         )
         XCTAssertEqual(Set(payload.keys), HookEvent.wireFields.union([HookEvent.ignorableKey]))
@@ -262,7 +294,10 @@ extension HookEvent {
         interruptSource: "system",
         pictures: ["/tmp/image-1.png"],
         cwd: "/Users/me/saqlume",
-        run: HeavyRunCall(nil)
+        run: HeavyRunCall(nil),
+        outTasks: ["b1a2"],
+        timers: 1,
+        silent: true
         )
         event.process = HookEvent.Process(ProcessIdentity(pid: 4242, startTime: 7, uid: getuid()))
         return event

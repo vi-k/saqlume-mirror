@@ -1786,6 +1786,14 @@ For Claude Code and Codex saqlume also hooks the end of a turn: a session that
 has not passed its suggestions to `set_summary` since your last message is sent
 back once to pass them, and then ends its turn as before.
 
+A session with work of its own going on, a build or a check, says there too
+what it waits for. Waiting for its own, its row reads **waits for its own** and
+calls you only if the time it set itself has passed; waiting for you, it calls
+at once, whatever still runs under it, and the banner carries its words. Its
+card says what it waits for. A session that ends a turn on work of its own and
+does not say is asked once. Sessions open since before the update say nothing
+of it until they are started again.
+
 **Settings → Agent hooks** reads each agent's configuration and says what
 stands there: not installed, installed, or installed but needing a hand — with
 the reason beside it. What is wrong with the hook bridge is said once above the

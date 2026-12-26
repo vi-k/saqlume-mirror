@@ -6145,6 +6145,51 @@ void main() {
           expect(pty.written, ['\x1b[200~build it\x1b[201~', '\r']);
         });
 
+        // The review of task 495, finding 1: the phrase took the command's
+        // place before its paste, and went under one Enter with it after.
+        for (final (ms, meta) in [
+          (100, false),
+          (300, false),
+          (100, true),
+          (300, true),
+        ]) {
+          testWidgets('take no press for $ms ms after a command, not typed '
+              'yet${meta ? ', with Command' : ''}', (tester) async {
+            final id = 'own-hasty-$ms-$meta';
+            final pty = await failing(
+              tester,
+              id,
+              asked,
+              summary: {
+                ...given,
+                'suggestions': ['/rename it', 'build it'],
+              },
+            );
+            await tester.tap(box(0));
+            await tester.pump(Duration(milliseconds: ms));
+            expect(quiet(tester, 1), isTrue);
+            if (meta) {
+              await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+            }
+            await tester.tap(box(1));
+            if (meta) {
+              await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+            }
+            await tester.pump(const Duration(milliseconds: 600));
+            await tester.pump(const Duration(seconds: 1));
+            expect(pty.written, ['\x1b[200~/rename it\x1b[201~', '\r']);
+            expect(chosenWays.of(id), isNot(contains('build it')));
+            pty.written.clear();
+
+            await tester.pump();
+            expect(quiet(tester, 1), isFalse, reason: 'live once it went');
+            await tester.tap(box(1));
+            await tester.pump(const Duration(milliseconds: 600));
+            await tester.pump(const Duration(seconds: 11));
+            expect(pty.written, ['\x1b[200~build it\x1b[201~', '\r']);
+          });
+        }
+
         testWidgets('are spent while the agent is at work: a plain click '
             'sends nothing, one with Command puts the way into the prompt', (
           tester,

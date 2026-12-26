@@ -138,6 +138,10 @@
   "@agentStateCompacting": {
     "description": "A session's state while its context is compacted, by the owner's /compact or by the agent itself, in place of «working» (task 318)."
   },
+  "agentStateWaitsOwn": "waits for its own",
+  "@agentStateWaitsOwn": {
+    "description": "State of a session that said it waits for something of its own, a build or a check, and not for the owner (task 529)."
+  },
   "agentStateReviewing": "review goes on",
   "@agentStateReviewing": {
     "description": "A session's state while the app runs the review of the task it holds, in place of «waiting for input»: it ended its turn on start_review (task 390)."
@@ -876,6 +880,15 @@
     "description": "Banner body for a session whose background job has held it past the calling threshold. Its own words, not the waiting banner's: the panel does not know the owner is needed, only how long the job has held.",
     "placeholders": {
       "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "agentWaitsLonger": "waits longer than it meant to: {what}",
+  "@agentWaitsLonger": {
+    "description": "Banner body for a session that waits for something of its own past the limit it set (task 529). Its own words of what follow.",
+    "placeholders": {
+      "what": {
         "type": "String"
       }
     }
@@ -5236,6 +5249,35 @@
   "sessionWordsOverall": "Goal",
   "@sessionWordsOverall": {
     "description": "Label of the line, in the field under an agent's console and over its terminal's strip, that says what the session works on as a whole, in the session's own words (its set_summary). A colon follows it."
+  },
+  "sessionWordsWaits": "Waits for",
+  "@sessionWordsWaits": {
+    "description": "Label of the words, in a session's card, that say what of its own the session waits for (task 529)."
+  },
+  "sessionWordsWaitsForYou": "Waits for you",
+  "@sessionWordsWaitsForYou": {
+    "description": "Label of the words, in a session's card, that say what the session waits for from the owner (task 529)."
+  },
+  "sessionWaitCallsAfter": "I will call after {time}.",
+  "@sessionWaitCallsAfter": {
+    "description": "Under what a session waits for, when it calls the owner if that has not come (task 529). The panel shows it as the session's words.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionWaitLimitPassed": "{day, select, today{The limit passed at {time}.} other{The limit passed on {time}.}}",
+  "@sessionWaitLimitPassed": {
+    "description": "Under what a session waits for, that the limit it set has passed (task 529). The time is a bare clock for today, and a day with its clock otherwise.",
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
   },
   "sessionWordsNow": "Step",
   "@sessionWordsNow": {

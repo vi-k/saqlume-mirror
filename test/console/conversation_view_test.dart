@@ -4587,7 +4587,7 @@ void main() {
       expect(await pressed(0), hasLength(2));
     });
 
-    test('only the last list has its blocked ways fainter, spent too', () {
+    test('every list has its blocked ways fainter, spent too', () {
       final said = [
         entry(ConversationEntryKind.suggestions, 'да\n/clear', 0),
         entry(ConversationEntryKind.answer, 'готово', 1),
@@ -4603,7 +4603,7 @@ void main() {
         ).frames[index].spans)
           span.ink,
       ];
-      expect(inks(0), isEmpty, reason: 'spent whole, as it was');
+      expect(inks(0), [MdInk.off], reason: 'the rest quiet by the frame');
       expect(inks(2), [MdInk.quiet, MdInk.off]);
       expect(inks(2, working: true), [MdInk.off]);
     });

@@ -293,11 +293,11 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   /// Whether a look at the open card's row waits for the end of the frame.
   bool _cardLookPending = false;
 
-  /// The key of the open card if its run waited as the card opened: its
-  /// buttons of the order keep their places till the card closes, whatever
-  /// became of the run, so that no other button comes under a pointer that
-  /// has just pressed one of them (task 526).
-  String? _cardOfWaiter;
+  /// The run of the open card as the card opened: the buttons it had then
+  /// stand first and keep their places till the card closes, whatever became
+  /// of the run, so that no other button comes under a pointer that is on one
+  /// of them (task 526).
+  LoadDeskRow? _cardOpened;
 
   /// The project and the checkout of each folder runs were started in, as
   /// git leaves them: read once per folder.
@@ -307,8 +307,10 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   void didUpdateWidget(LoadDeskBlock old) {
     super.didUpdateWidget(old);
     if (old.cardFor != widget.cardFor) {
-      final key = widget.cardFor;
-      _cardOfWaiter = key != null && _rowOf(key) is LoadWaiter ? key : null;
+      _cardOpened = switch (widget.cardFor) {
+        final key? => _rowOf(key),
+        null => null,
+      };
     }
     // The card reads the desk as it builds: drawn again when what it reads
     // moved, and only then — a card drawn again draws nothing new otherwise.
@@ -827,7 +829,8 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
 
   /// The pause of a run that can stand, or the going on of one that something
   /// keeps; one that waits for a place alone has nothing to let go, and may be
-  /// kept from going on. None for a run told to stop.
+  /// kept from going on. None for a run told to stop. At rest for one that
+  /// waits.
   Widget? _pauseButton(
     BuildContext context,
     AppLocalizations words,
@@ -842,10 +845,12 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
         paused = pausing;
       case LoadStanding(stopping: false, :final by):
         paused = by.isNotEmpty;
+      case LoadWaiter():
+        paused = false;
       case _:
         return null;
     }
-    if (widget.underWay?.call(run.token) ?? false) {
+    if (run is! LoadWaiter && (widget.underWay?.call(run.token) ?? false)) {
       return inCard ? null : _turning(context, run.token);
     }
     final verb = paused ? 'go-on' : 'pause';
@@ -856,12 +861,14 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       sign: AgentMark(paused ? AgentSign.play : AgentSign.pause),
       tooltip: paused ? words.rowActionGoOnRun : words.rowActionPauseRun,
       act: Act(OwnerAction.loadPress, what: ActOf.pause, on: !paused),
-      onPressed: () => pause(run.token, paused: !paused),
+      onPressed: run is LoadWaiter
+          ? null
+          : () => pause(run.token, paused: !paused),
     );
   }
 
   /// The stop of a run that holds a place or stands, or the turning of its
-  /// press under way.
+  /// press under way. At rest for one that waits.
   Widget? _stopButton(
     BuildContext context,
     AppLocalizations words,
@@ -870,7 +877,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   }) {
     final stop = widget.onStop;
     if (stop == null) return null;
-    if (widget.underWay?.call(run.token) ?? false) {
+    if (run is! LoadWaiter && (widget.underWay?.call(run.token) ?? false)) {
       return inCard ? null : _turning(context, run.token);
     }
     final stopping = switch (run) {
@@ -887,7 +894,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       ),
       tooltip: stopping ? words.rowActionKillRun : words.rowActionStopRun,
       act: Act(OwnerAction.loadPress, what: stopping ? ActOf.kill : ActOf.stop),
-      onPressed: () => stop(run, kill: stopping),
+      onPressed: run is LoadWaiter ? null : () => stop(run, kill: stopping),
     );
   }
 
@@ -1118,23 +1125,31 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     );
   }
 
-  /// The pause and the stop along the card's edge, read as the card builds by the row's
+  /// The buttons along the card's edge, read as the card builds by the row's
   /// key: the desk moves while it is open, and a stop pressed there stops this
-  /// run, wherever it stands now, and none once it is gone.
+  /// run, wherever it stands now, and none once it is gone. Those of the run
+  /// as the card opened stand first, at rest once they are not for it.
   RowCardActions _actions(String key) => RowCardActions((context) {
-    return switch (_rowOf(key)) {
-      final LoadWaiter waiter => _moveButtons(context, waiter),
-      final LoadRun run && (LoadHolder() || LoadStanding()) => [
-        if (_cardOfWaiter == key) ..._moveButtons(context, run),
-        ?_pauseButton(
-          context,
-          AppLocalizations.of(context)!,
-          run,
-          inCard: true,
-        ),
-        ?_stopButton(context, AppLocalizations.of(context)!, run, inCard: true),
+    final opened = _cardOpened?.key == key ? _cardOpened : null;
+    final row = _rowOf(key);
+    if (row is! LoadRun) return const [];
+    final words = AppLocalizations.of(context)!;
+    List<Widget> own() => [
+      ?_pauseButton(context, words, row, inCard: true),
+      ?_stopButton(context, words, row, inCard: true),
+    ];
+    return switch (row) {
+      LoadWaiter() => switch (_moveButtons(context, row)) {
+        [] => const [],
+        final moves => [
+          if (opened is LoadHolder || opened is LoadStanding) ...own(),
+          ...moves,
+        ],
+      },
+      LoadHolder() || LoadStanding() => [
+        if (opened is LoadWaiter) ..._moveButtons(context, row),
+        ...own(),
       ],
-      LoadOutsideRow() || null => const [],
     };
   });
 
@@ -1144,12 +1159,12 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   List<Widget> _moveButtons(BuildContext context, LoadRun run) {
     final desk = widget.desk;
     final move = widget.onMove;
-    if (desk == null || !desk.reorders || move == null) return const [];
+    if (desk == null || desk.orders == null || move == null) return const [];
     final words = AppLocalizations.of(context)!;
     return [
-      for (final up in [true, false])
+      for (final (way, up) in [('up', true), ('down', false)])
         RowAction.sign(
-          key: Key('load-${up ? 'up' : 'down'}-${run.token}'),
+          key: Key('load-$way-${run.token}'),
           sign: AgentMark(up ? AgentSign.up : AgentSign.down),
           tooltip: up ? words.rowActionRunUp : words.rowActionRunDown,
           act: Act(OwnerAction.loadPress, what: up ? ActOf.up : ActOf.down),

@@ -169,6 +169,7 @@ class AgentSession {
     this.lastCompaction,
     this.own,
     this.reviewing = false,
+    this.waiting,
     this.attention,
     this.model,
     this.modelSource,
@@ -366,6 +367,23 @@ class AgentSession {
   /// review, not the owner. It is not waiting for them, and its state says
   /// the review goes on. The helper marks it as it publishes the snapshot.
   final bool reviewing;
+
+  /// What the session says it waits for (`waiting` of its `set_summary`,
+  /// task 529), while the helper holds it true. A word beside the state, not
+  /// in place of it.
+  final SessionWaiting? waiting;
+
+  /// Whether the session waits for something of its own rather than for the
+  /// owner: it is not calling, but for a limit it set and overran
+  /// ([isWaitOverdue]).
+  bool get waitsOwn => switch (waiting) {
+    final said? => said.isOwn && !said.carried,
+    null => false,
+  };
+
+  /// Whether what it waits for has not come by the limit it set: a call of
+  /// its own, under the wait's beginning.
+  bool get isWaitOverdue => waitsOwn && waiting!.overdue;
 
   /// Whether the owner has seen this episode. Nothing while the agent is
   /// neither waiting nor holding a job that has asked for him. See
@@ -666,6 +684,7 @@ class AgentSession {
     lastCompaction: lastCompaction,
     own: own,
     reviewing: reviewing,
+    waiting: waiting,
     attention: attention,
     model: model,
     modelSource: modelSource,
@@ -720,6 +739,7 @@ class AgentSession {
   /// Whether the agent has stopped and the next move is the owner's.
   bool get isWaitingForOwner =>
       !reviewing &&
+      !waitsOwn &&
       (state == AgentSessionState.waitingInput ||
           state == AgentSessionState.waitingPermission);
 
@@ -788,6 +808,7 @@ class AgentSession {
     lastCompaction: CompactionSpan.fromJson(json['last_compaction']),
     own: json['own'] is bool ? json['own']! as bool : null,
     reviewing: json['reviewing'] == true,
+    waiting: SessionWaiting.fromJson(json['waiting']),
     attention: _attention(json['attention']),
     model: optionalString(json, 'model'),
     modelSource: _modelSource(json['model_source']),
@@ -855,6 +876,7 @@ class AgentSession {
       other.lastCompaction == lastCompaction &&
       other.own == own &&
       other.reviewing == reviewing &&
+      other.waiting == waiting &&
       other.attention == attention &&
       other.model == model &&
       other.modelSource == modelSource &&
@@ -917,6 +939,7 @@ class AgentSession {
     lastCompaction,
     own,
     reviewing,
+    waiting,
     attention,
     model,
     modelSource,
@@ -975,6 +998,74 @@ final class CompactionSpan {
 
   @override
   int get hashCode => Object.hash(startedAt, endedAt);
+}
+
+/// What a session says it waits for: the owner, or something of its own
+/// (task 529).
+final class SessionWaiting {
+  const SessionWaiting({
+    required this.isOwn,
+    this.what,
+    required this.since,
+    this.until,
+    this.overdue = false,
+    this.carried = false,
+  });
+
+  /// Whether it waits for something of its own; else for the owner.
+  final bool isOwn;
+
+  /// Its own words of what. None while [carried].
+  final String? what;
+
+  /// When the wait began, which names it: it calls once.
+  final DateTime since;
+
+  /// When it is to call if what it waits for has not come, and none when it
+  /// set no limit.
+  final DateTime? until;
+
+  /// Whether [until] has passed with the wait still on.
+  final bool overdue;
+
+  /// A turn the owner did not start goes on, and may end in the same wait:
+  /// the row says the work, and its banner stays.
+  final bool carried;
+
+  /// The wait the helper sent, or nothing when it is not whole or waits for
+  /// whom this build does not know.
+  static SessionWaiting? fromJson(Object? json) => switch (json) {
+    {'for': final String whom && ('own' || 'owner'), 'since': final String at}
+        when DateTime.tryParse(at) != null =>
+      SessionWaiting(
+        isOwn: whom == 'own',
+        what: switch (json['what']) {
+          final String what when what.trim().isNotEmpty => what,
+          _ => null,
+        },
+        since: DateTime.parse(at),
+        until: switch (json['until']) {
+          final String until => DateTime.tryParse(until),
+          _ => null,
+        },
+        overdue: json['overdue'] == true,
+        carried: json['carried'] == true,
+      ),
+    _ => null,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is SessionWaiting &&
+      other.isOwn == isOwn &&
+      other.what == what &&
+      other.since == since &&
+      other.until == until &&
+      other.overdue == overdue &&
+      other.carried == carried;
+
+  @override
+  int get hashCode => Object.hash(isOwn, what, since, until, overdue, carried);
 }
 
 /// The question of permission a session waits on, as the helper says it

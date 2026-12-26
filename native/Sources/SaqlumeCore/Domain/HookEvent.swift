@@ -116,6 +116,17 @@ struct HookEvent: Codable, Equatable, Sendable {
     /// for a call with no run or several; nil for any other tool. No word of
     /// the command is in it.
     let run: HeavyRunCall?
+    /// The ids of the background tasks still out at the end of a turn, from
+    /// Claude Code's `Stop` (`background_tasks`, 2.1.358): what a session
+    /// that waits for its own work waits for (`SessionWait`, task 529).
+    /// Nothing else of a task leaves the bridge. Nil with none.
+    let outTasks: [String]?
+    /// How many timers are to wake the session, from the same `Stop`
+    /// (`session_crons`). Nil with none.
+    let timers: Int?
+    /// The turn told the owner nothing (`HookSanitizer.isSilent`): what the
+    /// session said it waits for before it still stands. True or nil.
+    let silent: Bool?
 
     /// The process of the session the owner typed into, as its bridge found
     /// it above itself (`NoticeReader.session`), on `UserPromptSubmit`: the
@@ -171,7 +182,10 @@ struct HookEvent: Codable, Equatable, Sendable {
         interruptSource: String? = nil,
         pictures: [String]? = nil,
         cwd: String? = nil,
-        run: HeavyRunCall? = nil
+        run: HeavyRunCall? = nil,
+        outTasks: [String]? = nil,
+        timers: Int? = nil,
+        silent: Bool? = nil
     ) {
         self.vendor = vendor
         self.event = event
@@ -198,6 +212,9 @@ struct HookEvent: Codable, Equatable, Sendable {
         self.pictures = pictures?.isEmpty == true ? nil : pictures
         self.cwd = cwd
         self.run = run
+        self.outTasks = outTasks?.isEmpty == true ? nil : outTasks
+        self.timers = timers == 0 ? nil : timers
+        self.silent = silent == true ? true : nil
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -226,6 +243,9 @@ struct HookEvent: Codable, Equatable, Sendable {
         case pictures
         case cwd
         case run
+        case outTasks
+        case timers
+        case silent
         case process
     }
 }
@@ -352,6 +372,9 @@ extension HookEvent.CodingKeys {
             .ignorable
         // A helper before task 463 measures no runs.
         case .run:
+            .ignorable
+        // A helper before task 529 keeps no waits of sessions.
+        case .outTasks, .timers, .silent:
             .ignorable
         }
     }

@@ -420,7 +420,9 @@ extension LiveHelperDaemon {
             saved = false
             Task { await self.logFailure(component: "load_desk", operation: "order", error: error) }
         }
-        return HelperRouteResponse(type: "load_order", payload: ["changed": .bool(changed), "saved": .bool(saved)])
+        return HelperRouteResponse(
+            type: "load_order",
+            payload: ["changed": .bool(changed), "saved": .bool(saved), "orders": .number(Double(await desk.orders))])
     }
 
     /// The owner stops the run of `token`: TERM, and KILL on every stop

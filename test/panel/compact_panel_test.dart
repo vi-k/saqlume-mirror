@@ -13838,6 +13838,52 @@ void main() {
       expect(find.textContaining('Rebased the branch'), findsNothing);
     });
 
+    // Task 529: what it waits for, under its step, and its limit.
+    for (final (name, waiting, label, text) in [
+      (
+        'its own, to a limit',
+        {'for': 'own', 'until': '2026-08-24T09:30:00.000Z'},
+        'Waits for',
+        'Сборку. I will call after 09:30.',
+      ),
+      (
+        'its own, past the limit',
+        {'for': 'own', 'until': '2026-08-24T08:55:00.000Z', 'overdue': true},
+        'Waits for',
+        'Сборку. The limit passed at 08:55.',
+      ),
+      (
+        'its own, past a limit of the day before',
+        {'for': 'own', 'until': '2026-08-23T08:55:00.000Z', 'overdue': true},
+        'Waits for',
+        'Сборку. The limit passed on Aug 23 08:55.',
+      ),
+      ('the owner', {'for': 'owner'}, 'Waits for you', 'Сборку'),
+    ]) {
+      testWidgets('the card says it waits for $name', (tester) async {
+        final json = snapshot();
+        final row = (json['agents']! as List).single as Map<String, Object?>;
+        row['waiting'] = {
+          'what': 'Сборку',
+          'since': '2026-08-24T08:50:00.000Z',
+          ...waiting,
+        };
+        await open(tester, snapshot: json);
+        await card(tester);
+
+        framed(tester, 'agent-card-waits', text);
+        expect(find.text(label), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.byKey(const ValueKey('agent-card-now'))).dy,
+          lessThan(
+            tester
+                .getTopLeft(find.byKey(const ValueKey('agent-card-waits')))
+                .dy,
+          ),
+        );
+      });
+    }
+
     testWidgets('a session that says nothing has the detail in its frame', (
       tester,
     ) async {
@@ -23069,7 +23115,7 @@ void main() {
       ],
       'standing': standing,
       'outside': <Object?>[],
-      'reorders': true,
+      'orders': 0,
     };
 
     Finder loadBlock() => find.ancestor(
@@ -23217,7 +23263,11 @@ void main() {
 
       testWidgets('presses one after another by a mouse that stands still '
           'take the run to the top, and its card stays', (tester) async {
-        helper.reply('set_load_order', {'changed': true, 'saved': true});
+        helper.reply('set_load_order', {
+          'changed': true,
+          'saved': true,
+          'orders': 1,
+        });
         final tokens = ['a', 'b', 'c', 'd', 'e'];
         await open(
           tester,
@@ -23260,6 +23310,68 @@ void main() {
         await tester.pump(Duration.zero);
         await tester.pumpAndSettle();
         expect(card, findsNothing);
+      });
+
+      testWidgets('a paused run let go under its card: neither the queue nor '
+          'its place brings another button under the pointer', (tester) async {
+        helper.reply('set_load_order', {
+          'changed': true,
+          'saved': true,
+          'orders': 1,
+        });
+        final paused = {
+          ...holder(),
+          'token': 'x',
+          'stood_at': '2026-08-20T00:02:00Z',
+          'by': ['owner'],
+        };
+        await open(
+          tester,
+          withCentre: true,
+          snapshot: snapshotJson(
+            loadDesk: desk(standing: [paused], waiting: ['a']),
+          ),
+        );
+        await tester.ensureVisible(row('x'));
+        await tester.pumpAndSettle();
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(tester.getCenter(row('x')));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        final stop = find.byKey(const Key('load-card-stop-x'));
+        final spot = tester.getCenter(stop);
+        await mouse.moveTo(spot);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+
+        helper.publish(snapshotJson(loadDesk: desk(waiting: ['a', 'x'])));
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(stop), spot);
+        expect(
+          tester.getTopLeft(up('x')).dy,
+          greaterThan(tester.getRect(stop).bottom - 1),
+        );
+        await mouse.down(spot);
+        await mouse.up();
+        await tester.pumpAndSettle();
+        expect(asked('set_load_order'), isEmpty);
+        expect(find.byType(Dialog), findsNothing);
+
+        helper.publish(
+          snapshotJson(
+            loadDesk: desk(
+              holders: [
+                {...holder(), 'token': 'x', 'pausable': true},
+              ],
+              waiting: ['a'],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(stop), spot);
+        expect(up('x'), findsNothing);
       });
 
       testWidgets('a run gone past the edge of the list keeps its card while '

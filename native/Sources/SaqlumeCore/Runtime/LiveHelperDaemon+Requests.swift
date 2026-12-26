@@ -145,6 +145,9 @@ extension LiveHelperDaemon {
             // Claude Code's word of a turn the owner cut from the window is
             // the owner's, whoever it names.
             let event = ownersCuts.owned(said)
+            // Before the tracker hears the event: a cycle between the two
+            // would call for a stop whose word it had not read.
+            await noteWaits(of: event)
             guard sessions?.acceptHookEvent(event) == true else {
                 throw LiveHelperDaemonError.stageUnavailable
             }
@@ -512,6 +515,8 @@ extension LiveHelperDaemon {
             return try await checkDeviceCommand(check)
         case let .checkHeavyRun(check):
             return checkHeavyRun(check)
+        case let .checkTurnEnd(check):
+            return await checkTurnEnd(check)
         case .readyToEnd:
             return try await readyToEnd(context: context)
         case let .askPicker(ask):
@@ -526,10 +531,10 @@ extension LiveHelperDaemon {
             return await askPermission(ask)
         case let .answerPermission(answer):
             return try await answerPermission(answer, context: context)
-        case let .setSummary(overall, now, suggestions, recommended, drafts, folder):
+        case let .setSummary(overall, now, suggestions, recommended, drafts, folder, waiting, knowsWaiting):
             return try await setSummary(
                 overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts,
-                folder: folder, context: context
+                folder: folder, waiting: waiting, knowsWaiting: knowsWaiting, context: context
             )
         case .describeHooks:
             await initialHookSetup?.value
@@ -805,6 +810,7 @@ extension LiveHelperDaemon {
             // the second the agent answered. The answer says whether anything moved.
             let changed = sessions?.acknowledgeSession(id: sessionID, since: since) ?? false
             if changed {
+                keepSeenWaits()
                 // Republished now rather than on the next tick: he clicked, and the
                 // row should step down while his hand is still on the mouse.
                 await republishAgents { $0.id == sessionID ? $0.marked(attention: .seen) : $0 }
@@ -823,6 +829,7 @@ extension LiveHelperDaemon {
             // already coalesces bursts, so this costs few publications.
             let moved = sessions?.ownerTerminal != tty
             let changed = sessions?.setOwnerTerminal(tty, at: dependencies.clock()) ?? false
+            if changed { keepSeenWaits() }
             if changed, let tty {
                 await republishAgents {
                     $0.tty == tty && $0.attention == SessionAttention.unseen.rawValue

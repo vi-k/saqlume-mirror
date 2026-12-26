@@ -106,6 +106,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SessionConversation.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SessionLimits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SessionModel.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SessionSummary.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SessionWait.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Settings.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Snapshot.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SpokenSpan.swift
@@ -357,6 +358,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerVisits.
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerAnalytics.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerWorkflow.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerTypes.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Waits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveStopAdapters.swift

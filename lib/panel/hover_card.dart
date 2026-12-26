@@ -546,7 +546,7 @@ class AgentHoverCard extends StatelessWidget {
         // words under the console: «в карточке сессии показывай блоки Задача
         // и Сейчас вместо detail» (the owner's TODO.md, 2026-11-15). The
         // words are the session's, not the panel's, and the frame says so.
-        if (_said(session.summary) case final said? when said.isNotEmpty)
+        if (_said(session, words, now) case final said when said.isNotEmpty)
           for (final (key, label, text) in said) ...[
             const SizedBox(height: _groupGap),
             _SaidFrame(frameKey: key, label: label(words), text: text),
@@ -2631,18 +2631,50 @@ String commonDirectoryRoot(Iterable<String> paths) {
   return cut <= 0 ? '' : shared.substring(0, cut + 1);
 }
 
-/// The task and the step of [summary] that it says, by their keys and
-/// labels, the task first, as the field under the console has them.
-List<(String, String Function(AppLocalizations), String)>? _said(
-  SessionSummary? summary,
-) => summary == null
-    ? null
-    : [
-        if (summary.overall case final overall?)
-          ('agent-card-overall', (w) => w.sessionWordsOverall, overall),
-        if (summary.now case final now?)
-          ('agent-card-now', (w) => w.sessionWordsNow, now),
-      ];
+/// The task and the step [session] says of its work, by their keys and
+/// labels, the task first, as the field under the console has them, and what
+/// it waits for under them (task 529).
+List<(String, String Function(AppLocalizations), String)> _said(
+  AgentSession session,
+  AppLocalizations words,
+  DateTime? now,
+) => [
+  if (session.summary?.overall case final overall?)
+    ('agent-card-overall', (w) => w.sessionWordsOverall, overall),
+  if (session.summary?.now case final now?)
+    ('agent-card-now', (w) => w.sessionWordsNow, now),
+  if (session.waiting
+      case SessionWaiting(:final what?, :final isOwn) && final waiting)
+    (
+      'agent-card-waits',
+      (w) => isOwn ? w.sessionWordsWaits : w.sessionWordsWaitsForYou,
+      switch (_waitLimit(waiting, words, now)) {
+        final limit? => '${_asSentence(what)} $limit',
+        null => what,
+      },
+    ),
+];
+
+/// [text] with a full stop, unless it ends a sentence already: the panel's
+/// own follows it.
+String _asSentence(String text) {
+  final said = text.trimRight();
+  return RegExp(r'[.!?…]$').hasMatch(said) ? said : '$said.';
+}
+
+/// When [waiting] is to call, or that it was to: a sentence of its own.
+String? _waitLimit(
+  SessionWaiting waiting,
+  AppLocalizations words,
+  DateTime? now,
+) {
+  final until = waiting.until;
+  if (until == null) return null;
+  final time = _clockOrDay(words, until, now);
+  if (!waiting.overdue) return words.sessionWaitCallsAfter(time);
+  final today = time == formatClockTime(words, until);
+  return words.sessionWaitLimitPassed(today ? 'today' : 'other', time);
+}
 
 /// Words the session says of itself, whole, in a frame of the card's rule
 /// colour as wide as the card, however short they are: «расширь контур

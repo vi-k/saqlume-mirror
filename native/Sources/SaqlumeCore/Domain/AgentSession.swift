@@ -346,6 +346,10 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// nothing is kept. Set with [reviewing].
     private(set) var changes: Int? = nil
 
+    /// What the session said it waits for (`set_summary`'s `waiting`, task
+    /// 529): nothing when it said none, or nothing is left to wake it.
+    let waiting: WaitMark?
+
     init(
         id: String,
         vendor: AgentVendor,
@@ -400,7 +404,8 @@ struct AgentSession: Codable, Equatable, Sendable {
         contextWindow: ContextWindow? = nil,
         threadId: String? = nil,
         previousThreadId: String? = nil,
-        own: Bool? = nil
+        own: Bool? = nil,
+        waiting: WaitMark? = nil
     ) {
         self.id = id
         self.vendor = vendor
@@ -456,6 +461,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         self.threadId = threadId
         self.previousThreadId = previousThreadId
         self.own = own
+        self.waiting = waiting
     }
 
     /// The same session marked as waiting for the review of a task it holds,
@@ -594,7 +600,8 @@ struct AgentSession: Codable, Equatable, Sendable {
             contextWindow: contextWindow,
             threadId: threadId,
             previousThreadId: previousThreadId,
-            own: own
+            own: own,
+            waiting: waiting
         )
     }
 }

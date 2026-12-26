@@ -61,6 +61,8 @@ enum AgentNotices {
                 + "send you next, if there are obvious ways to go on, in the order you think best, "
                 + "and by their numbers the ones you recommend in recommended "
                 + "and the ones the owner has to correct before sending in drafts. "
+                + "If something will still wake you after the turn, pass waiting: whether you wait for the "
+                + "owner or for work of your own. "
                 + "If set_summary is deferred, load it through tool search first."
         case .ru:
             "Saqlume: на сообщение владельца отвечай текстом в чат: строка set_summary под "
@@ -72,7 +74,8 @@ enum AgentNotices {
                 + "Перед концом хода передай в set_summary suggestions: что владелец может прислать "
                 + "тебе дальше, если есть очевидные пути, в лучшем на твой взгляд порядке; их номера — "
                 + "в recommended для тех, что советуешь, и в drafts для тех, что владельцу надо "
-                + "поправить перед отправкой. Если set_summary отложен, сперва загрузи его через "
+                + "поправить перед отправкой. Если после хода тебя ещё что-то разбудит, передай waiting: "
+                + "ждёшь ты владельца или свою работу. Если set_summary отложен, сперва загрузи его через "
                 + "поиск инструментов."
         }
     }
@@ -140,6 +143,38 @@ enum AgentNotices {
                 + "или пустой список, если предложить нечего. Если set_summary отложен, сперва загрузи его через поиск "
                 + "инструментов. Затем снова закончи ход, не добавляя владельцу ни слова: сказанное "
                 + "остаётся в силе, строка о предложениях не нужна."
+        }
+    }
+
+    /// At the end of a turn that leaves something to wake the session and no
+    /// word of what it waits for (task 529). [before] is what it said it
+    /// waits for last; [beside] another reason that asks for `set_summary`
+    /// already, [answered] whether the owner's message has its answer.
+    static func waitingDue(
+        before: String?, beside: Bool, answered: Bool, in language: AppLanguage.Resolved
+    ) -> String {
+        switch language {
+        case .en:
+            (beside ? "In the same call pass waiting too: something" : "Saqlume: your turn ends, something")
+                + " of yours will still wake you, and the owner is not told whether you wait for them. "
+                + (beside ? "The fields of waiting: " : "Call set_summary with waiting: ")
+                + "for: owner if without their answer the work goes no further, own if your own work wakes you and "
+                + "you need nothing of them; what: what you wait for; overdue_in, with own: after how long something "
+                + "is wrong."
+                + (before.map { " Last you waited for «\($0)»: if it is the same, repeat what word for word." } ?? "")
+                + (beside || !answered ? "" : " If set_summary is deferred, load it through tool search first. Then "
+                    + "end the turn again without a word more to the owner: what you said before stands.")
+        case .ru:
+            (beside ? "Тем же вызовом передай и waiting: тебя" : "Saqlume: ход кончается, тебя")
+                + " ещё разбудит что-то своё, а владельцу не сказано, ждёшь ли ты его. "
+                + (beside ? "Поля waiting: " : "Вызови set_summary с waiting: ")
+                + "for — owner, если без ответа владельца работа дальше не пойдёт, own, если тебя разбудит своя "
+                + "работа и от владельца ничего не нужно; what — чего ждёшь; overdue_in, только с own, — через "
+                + "сколько что-то не так."
+                + (before.map { " В прошлый раз ты ждал «\($0)»: если ждёшь того же, повтори what слово в слово." } ?? "")
+                + (beside || !answered ? "" : " Если set_summary отложен, сперва загрузи его через поиск "
+                    + "инструментов. Затем снова закончи ход, не добавляя владельцу ни слова: сказанное остаётся "
+                    + "в силе.")
         }
     }
 

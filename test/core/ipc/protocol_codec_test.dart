@@ -47,7 +47,7 @@ void main() {
         .whereType<File>()
         .where((file) => file.path.endsWith('.jsonl'))
         .toList();
-    expect(files.length, 148);
+    expect(files.length, 149);
 
     // A route whose payload has several shapes (`tracker_change`) has a line
     // for each.
@@ -463,7 +463,7 @@ void main() {
         passedBy: true,
       ),
     ]);
-    expect(desk.reorders, isTrue);
+    expect(desk.orders, 3);
     expect(desk.outside, [
       const LoadTakenPlace(place: 3, label: 'hisbible check.sh'),
       const LoadTakenPlace(place: 4),

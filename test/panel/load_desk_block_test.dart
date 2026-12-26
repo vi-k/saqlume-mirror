@@ -168,7 +168,7 @@ void main() {
     outside: outside,
     standing: standing,
     cpus: cpus,
-    reorders: reorders,
+    orders: reorders ? 0 : null,
   );
 
   final session = AgentSession.fromJson(
@@ -352,6 +352,36 @@ void main() {
       );
       await tester.pump();
       expect(buttons(tester).last, 'load-down-w1');
+    });
+
+    // The review of task 526: «Stop» became «Down» under a still pointer,
+    // and then «Stop» again.
+    testWidgets('a card opened on a paused run keeps its own two where they '
+        'are, and the order goes under them', (tester) async {
+      await pump(tester, desk(standing: [standing(token: 'w1')]));
+      await mouseOn(tester, row('run:w1'));
+      expect(buttons(tester), ['load-card-go-on-w1', 'load-card-stop-w1']);
+      await pump(
+        tester,
+        desk(
+          waiting: [
+            waiter(),
+            waiter(token: 'b', position: 2),
+          ],
+        ),
+        // The answer to «Go on» may still be on its way.
+        underWay: (key) => key == 'w1',
+      );
+      await tester.pump();
+      expect(buttons(tester), [
+        '[load-card-pause-w1]',
+        '[load-card-stop-w1]',
+        '[load-up-w1]',
+        'load-down-w1',
+      ]);
+      await pump(tester, desk(holders: [holder(token: 'w1', pausable: true)]));
+      await tester.pump();
+      expect(buttons(tester), ['load-card-pause-w1', 'load-card-stop-w1']);
     });
 
     testWidgets('a card opened on a run with a place has them not', (

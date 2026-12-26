@@ -2108,6 +2108,9 @@ enum SaqlumeTools {
         required: ["release"]
     )
 
+    /// The word of `waiting` in the summary tool's description.
+    private static let waitingWord = " When you end a turn and something will still wake you, pass waiting too."
+
     /// Loaded with the session, not deferred behind Claude Code's tool search:
     /// a deferred tool is a name the agent has to look up before it can call
     /// it, and a session that saw the reminder and skipped the lookup never
@@ -2131,7 +2134,7 @@ enum SaqlumeTools {
             + "not the phrase set_task review answered) is refused, summary_words_not_counted, with "
             + "the phrase that would, and nothing changes; drafts are not looked at. While you lead "
             + "an open epic, one that ends, clears or leaves the session (/clear, /exit), drafts "
-            + "too, is refused, summary_ends_the_session, and nothing changes.",
+            + "too, is refused, summary_ends_the_session, and nothing changes." + waitingWord,
         properties: [
             "overall": .object([
                 "type": .string("string"),
@@ -2150,6 +2153,46 @@ enum SaqlumeTools {
                         + "Saqlume shows the owner your changes from it. Say it once, when you go to work there, "
                         + "as in a worktree you made with a command, or when an answer asks for it "
                         + "(folder_unsure)."
+                ),
+            ]),
+            "waiting": .object([
+                "type": .string("object"),
+                "properties": .object([
+                    "for": .object([
+                        "type": .string("string"),
+                        "enum": .array([.string("owner"), .string("own")]),
+                        "description": .string(
+                            "owner: without the owner's answer or deed the work goes no further, even if something "
+                                + "of yours still runs; ways they may take or leave do not count. own: something "
+                                + "else wakes you, and you need nothing of the owner."
+                        ),
+                    ]),
+                    "what": .object([
+                        "type": .string("string"),
+                        "minLength": .number(1),
+                        "maxLength": .number(Double(SessionSummary.longestLine)),
+                        "description": .string(
+                            "What you wait for, one plain sentence in the language the owner writes to you: they "
+                                + "read it on your row and in the call."
+                        ),
+                    ]),
+                    "overdue_in": .object([
+                        "type": .string("string"),
+                        "pattern": .string(durationPattern),
+                        "description": .string(
+                            "With own alone: how long from now something is wrong if you still wait, like 30m or "
+                                + "2h, from a minute to 48h. A limit, not a forecast: allow for a queue. Give it "
+                                + "whenever you can: without it nobody tells the owner that the work hangs."
+                        ),
+                    ]),
+                ]),
+                "required": .array([.string("for"), .string("what")]),
+                "additionalProperties": .bool(false),
+                "description": .string(
+                    "What you wait for when your turn ends and something will still wake you: a background task, a "
+                        + "subagent, a timer, a review, a phone's queue. The owner is called by it, or left alone. "
+                        + "In a turn a notice started, pass it again if you wrote the owner a word; if you wait for "
+                        + "the same thing, with what word for word. A subagent never passes it."
                 ),
             ]),
             "suggestions": .object([
@@ -2512,6 +2555,31 @@ enum SaqlumeTools {
         guard !known else { return given }
         var arguments = given
         for (field, tools) in TrackerFields.sessionFolderFields where tools.contains(tool) { arguments[field] = nil }
+        return arguments
+    }
+
+    /// [tools] for a helper from before task 529 (`TrackerFields.waits`): no
+    /// `waiting` of `set_summary`, nor the word of it.
+    static func withoutWaits(_ tools: [JSONValue]) -> [JSONValue] {
+        without(nil, fields: TrackerFields.waitFields, in: tools).map { tool in
+            guard case var .object(listed) = tool, listed["name"] == .string("set_summary"),
+                case let .string(text)? = listed["description"]
+            else { return tool }
+            listed["description"] = .string(text.replacingOccurrences(of: waitingWord, with: ""))
+            return .object(listed)
+        }
+    }
+
+    /// The arguments of a call of [tool] with the mark of the thirteenth
+    /// group when the helper said it [known] it, and without its field when
+    /// it did not (task 529).
+    static func waitArguments(
+        of tool: String, _ given: [String: JSONValue], known: Bool
+    ) -> [String: JSONValue] {
+        var arguments = given
+        guard tool == "set_summary" else { return arguments }
+        arguments[TrackerFields.waitingMarkKey] = known ? .bool(true) : nil
+        if !known { arguments["waiting"] = nil }
         return arguments
     }
 

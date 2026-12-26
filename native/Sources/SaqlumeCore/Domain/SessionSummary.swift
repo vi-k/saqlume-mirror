@@ -344,6 +344,10 @@ final class SessionSummaryBook: @unchecked Sendable {
     /// only: a reminder lost to a restart comes again.
     private var stepsTaken: [String: Date] = [:]
     private var reminded: [String: Date] = [:]
+    /// What each session said it waits for (`SessionWait`, task 529), on
+    /// disk too: a restarted helper neither forgets a wait nor calls again
+    /// for one the owner has seen.
+    private var waits: [String: SessionWaitState] = [:]
 
     /// The book kept at `url`, read from it now; none, in memory only.
     init(url: URL?, now: Date = Date()) {
@@ -357,6 +361,50 @@ final class SessionSummaryBook: @unchecked Sendable {
         armedWords = (file.armed ?? [:])
             .mapValues { $0.filter { now.timeIntervalSince($0.at) < Self.armedKeptFor } }
             .filter { !$0.value.isEmpty }
+        waits = (file.waits ?? [:]).filter { now.timeIntervalSince($0.value.touchedAt.date) < Self.keptFor }
+    }
+
+    /// The wait of a session, by any of the ids it may go by.
+    func wait(vendor: AgentVendor, ids: [String?]) -> SessionWaitState? {
+        lock.withLock { ids.lazy.compactMap { $0 }.compactMap { self.waits[Self.key(vendor, $0)] }.first }
+    }
+
+    /// The waits the sessions said, by the book's keys.
+    var waitsSaid: [String: SessionWaitState] {
+        lock.withLock { waits.filter { $0.value.word?.since != nil } }
+    }
+
+    /// The owner has seen the call of the wait under [key] that began at
+    /// [since].
+    func sawWait(_ key: String, since: Date) {
+        let snapshot = lock.withLock { () -> File? in
+            guard let word = waits[key]?.word, !word.seen, word.since?.date == since else { return nil }
+            waits[key]?.word?.seen = true
+            return fileLocked()
+        }
+        if let snapshot { try? write(snapshot) }
+    }
+
+    /// Changes the wait of a session and keeps it, on disk when it changed.
+    /// Only a session's own word begins one ([creating]): the turns of a
+    /// session that never says what it waits for are not kept.
+    @discardableResult
+    func changeWait(
+        vendor: AgentVendor, sessionID: String, at moment: Date, creating: Bool = false,
+        _ change: (inout SessionWaitState) -> Void
+    ) -> SessionWaitState? {
+        let (state, snapshot) = lock.withLock { () -> (SessionWaitState?, File?) in
+            let key = Self.key(vendor, sessionID)
+            let before = waits[key]
+            guard before != nil || creating else { return (nil, nil) }
+            var state = before ?? SessionWaitState(touchedAt: moment)
+            change(&state)
+            guard state != before else { return (state, nil) }
+            waits[key] = state
+            return (state, fileLocked())
+        }
+        if let snapshot { try? write(snapshot) }
+        return state
     }
 
     /// A summary whose kept message is not the owner's by today's rule —
@@ -584,7 +632,10 @@ final class SessionSummaryBook: @unchecked Sendable {
 
     /// What the book keeps on disk, as it stands; called under [lock].
     private func fileLocked() -> File {
-        File(version: File.currentVersion, summaries: entries, armed: armedWords.isEmpty ? nil : armedWords)
+        File(
+            version: File.currentVersion, summaries: entries, armed: armedWords.isEmpty ? nil : armedWords,
+            waits: waits.isEmpty ? nil : waits
+        )
     }
 
     private func write(_ file: File) throws {
@@ -603,7 +654,7 @@ final class SessionSummaryBook: @unchecked Sendable {
     }
 
     private static func key(_ vendor: AgentVendor, _ sessionID: String) -> String {
-        "\(vendor.rawValue):\(sessionID.lowercased())"
+        SessionTracker.waitKey(vendor, sessionID)
     }
 
     private struct File: Codable {
@@ -613,11 +664,17 @@ final class SessionSummaryBook: @unchecked Sendable {
         /// [armedWords]; none in a book an older helper wrote, which reads
         /// a book with them and leaves them out.
         let armed: [String: [ArmedWords]]?
+        /// [waits]; read and left out as [armed] is.
+        let waits: [String: SessionWaitState]?
 
-        init(version: Int, summaries: [String: SessionSummary], armed: [String: [ArmedWords]]?) {
+        init(
+            version: Int, summaries: [String: SessionSummary], armed: [String: [ArmedWords]]?,
+            waits: [String: SessionWaitState]?
+        ) {
             self.version = version
             self.summaries = summaries
             self.armed = armed
+            self.waits = waits
         }
 
         /// Armed words that do not read are none: the summaries beside them
@@ -628,6 +685,7 @@ final class SessionSummaryBook: @unchecked Sendable {
             version = try container.decode(Int.self, forKey: .version)
             summaries = try container.decode([String: SessionSummary].self, forKey: .summaries)
             armed = try? container.decodeIfPresent([String: [ArmedWords]].self, forKey: .armed)
+            waits = try? container.decodeIfPresent([String: SessionWaitState].self, forKey: .waits)
         }
     }
 

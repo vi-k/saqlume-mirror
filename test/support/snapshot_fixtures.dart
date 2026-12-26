@@ -83,6 +83,7 @@ Map<String, Object?> agentSessionJson({
   String? parentSessionName,
   String? parentSessionId,
   bool? own,
+  Map<String, Object?>? waiting,
 }) => {
   'id': id,
   'vendor': vendor,
@@ -109,6 +110,7 @@ Map<String, Object?> agentSessionJson({
   'job_asks_out_loud': ?jobAsksOutLoud,
   'asked_mid_turn_since': ?askedMidTurnSince,
   'asked_mid_turn_text': ?askedMidTurnText,
+  'waiting': ?waiting,
   'turn_failure': ?turnFailure,
   'attention': ?attention,
   'tty': ?tty,

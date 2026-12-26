@@ -32,14 +32,17 @@ struct LoadDeskState: Codable, Equatable, Sendable {
     /// The runs that stand without a place, in the order they came (task
     /// 152). A window that does not know the list shows none of them.
     var standing: [LoadDeskStanding] = []
-    /// This helper takes the owner's order of the waiting (`set_load_order`,
-    /// task 526): a window draws no buttons for one that does not.
-    var reorders = false
+    /// How many times the owner changed the order of the waiting since this
+    /// helper started (`set_load_order`, task 526). The answer to an order says
+    /// the count too, and a window knows by it whether this desk is from
+    /// before that order or after. Nil from a helper that takes none: a window
+    /// draws no buttons for one.
+    var orders: Int? = nil
 }
 
 extension LoadDeskState {
     private enum CodingKeys: String, CodingKey {
-        case held, places, share, files, holders, waiting, outside, cpus, standing, reorders
+        case held, places, share, files, holders, waiting, outside, cpus, standing, orders
     }
 
     /// One row of `outside`: a place, a session's run, or a row of a kind
@@ -74,7 +77,7 @@ extension LoadDeskState {
             cpus: try container.decodeIfPresent(Int.self, forKey: .cpus),
             sessionRuns: outside.compactMap { if case let .run(run) = $0 { run } else { nil } },
             standing: try container.decodeIfPresent([LoadDeskStanding].self, forKey: .standing) ?? [],
-            reorders: try container.decodeIfPresent(Bool.self, forKey: .reorders) ?? false)
+            orders: try container.decodeIfPresent(Int.self, forKey: .orders))
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -87,7 +90,7 @@ extension LoadDeskState {
         try container.encode(holders, forKey: .holders)
         try container.encode(waiting, forKey: .waiting)
         if !standing.isEmpty { try container.encode(standing, forKey: .standing) }
-        if reorders { try container.encode(true, forKey: .reorders) }
+        try container.encodeIfPresent(orders, forKey: .orders)
         var rows = container.nestedUnkeyedContainer(forKey: .outside)
         for place in outside { try rows.encode(place) }
         for run in sessionRuns { try rows.encode(run) }

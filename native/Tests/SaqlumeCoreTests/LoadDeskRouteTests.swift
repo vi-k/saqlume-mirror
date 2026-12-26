@@ -402,7 +402,8 @@ final class LoadDeskRouteTests: XCTestCase {
         let order = try await running.daemon.handle(
             .setLoadOrder(tokens: [token, "nobody"]), context: caller(Self.window, running))
         XCTAssertEqual(order.type, "load_order")
-        XCTAssertEqual(order.payload, ["changed": .bool(false), "saved": .bool(true)], "a run with a place does not move")
+        XCTAssertEqual(order.payload, ["changed": .bool(false), "saved": .bool(true), "orders": .number(0)],
+            "a run with a place does not move")
         let unknown = await Self.failureCode {
             try await running.daemon.handle(.stopLoadRun(token: "nobody"), context: self.caller(Self.window, running))
         }

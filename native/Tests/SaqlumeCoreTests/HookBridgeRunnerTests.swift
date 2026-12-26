@@ -452,12 +452,14 @@ final class HookBridgeRunnerTests: XCTestCase {
 
         var received = Data()
         let deadline = Date().addingTimeInterval(5)
-        while !received.contains(0x0A), Date() < deadline {
+        while received.filter({ $0 == 0x0A }).count < 2, Date() < deadline {
             received = listener.receive(byteCount: received.count + 1, timeout: 0.1) ?? received
         }
-        let line = try XCTUnwrap(received.split(separator: 0x0A).first, "nothing reached the helper")
-        let request = try ProtocolCodec.decodeRequest(Data(line))
-        XCTAssertEqual(request.type, "hook_event")
+        let requests = try received.split(separator: 0x0A).map { try ProtocolCodec.decodeRequest(Data($0)) }
+        // It asks whether the turn owes a word of its wait (task 529), and
+        // a helper that does not answer costs only that.
+        XCTAssertEqual(requests.map(\.type), ["check_turn_end", "hook_event"])
+        let request = try XCTUnwrap(requests.last, "nothing reached the helper")
         let event = try ProtocolCodec.decodeDomain(HookEvent.self, from: request.payload)
         XCTAssertEqual(event.event, HookEvent.stopSentBack)
         XCTAssertEqual(event.sessionID, "session-1")
@@ -1880,9 +1882,16 @@ private final class HookTestListener: @unchecked Sendable {
         queue.async { [self] in accept() }
     }
 
+    /// One connection after another, as the guard asks first and tells after.
     private func accept() {
-        let connection = Libc.accept(descriptor, nil, nil)
-        guard connection >= 0 else { return }
+        while true {
+            let connection = Libc.accept(descriptor, nil, nil)
+            guard connection >= 0 else { return }
+            read(connection)
+        }
+    }
+
+    private func read(_ connection: Int32) {
         defer { Libc.close(connection) }
         var buffer = [UInt8](repeating: 0, count: 4_096)
         while true {

@@ -358,6 +358,10 @@ final class RuntimeRequestRouterTests: XCTestCase {
             ("check_heavy_run", [
                 "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d-4f5e-9a2b-8c1d2e3f4a5b"),
             ], .checkHeavyRun),
+            ("check_turn_end", [
+                "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d-4f5e-9a2b-8c1d2e3f4a5b"),
+                "at": .string("2026-12-26T04:00:00Z"),
+            ], .checkTurnEnd),
         ]
 
         for (index, item) in cases.enumerated() {
@@ -386,12 +390,31 @@ final class RuntimeRequestRouterTests: XCTestCase {
             "recommended": .array([.number(3), .number(1)]),
             "drafts": .array([.number(2)]),
         ])
-        guard case let .setSummary(_, _, suggestions, recommended, drafts, _) = request else {
+        guard case let .setSummary(_, _, suggestions, recommended, drafts, _, _, _) = request else {
             return XCTFail("not a summary: \(request)")
         }
         XCTAssertEqual(suggestions, ["run the checks", "show it", "merge it"])
         XCTAssertEqual(recommended, ["merge it", "run the checks"])
         XCTAssertEqual(drafts, ["show it"])
+    }
+
+    /// What a session waits for goes alone or beside its lines, with nothing
+    /// this build cannot name (task 529).
+    func testAWaitIsReadAsTheSessionWroteIt() throws {
+        let wait: [String: JSONValue] = [
+            "for": .string("own"), "what": .string("сборка"), "overdue_in": .string("30m"),
+        ]
+        let request = try HelperRouteRequest.decode(
+            kind: .setSummary, payload: ["waiting": .object(wait), "knows_waiting": .bool(true)])
+        XCTAssertEqual(request, .setSummary(
+            overall: nil, now: nil, suggestions: nil,
+            waiting: SessionWaitWord(whom: "own", what: "сборка", overdueIn: "30m"), knowsWaiting: true))
+        for payload: [String: JSONValue] in [
+            ["knows_waiting": .bool(true)], ["waiting": .string("own")],
+            ["waiting": .object(wait.merging(["mood": .string("calm")]) { $1 })],
+        ] {
+            XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .setSummary, payload: payload), "\(payload)")
+        }
     }
 
     /// The window's «Видел» names the episode the owner saw by its

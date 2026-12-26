@@ -22,7 +22,7 @@ final class LoadDesk {
     this.outside = const [],
     this.standing = const [],
     this.cpus,
-    this.reorders = false,
+    this.orders,
   });
 
   /// Whether the owner holds the queue: no new run gets a place.
@@ -56,9 +56,11 @@ final class LoadDesk {
   /// measures none (task 150).
   final int? cpus;
 
-  /// Whether the helper takes the owner's order of the waiting
-  /// (`set_load_order`, task 526); an older one does not say.
-  final bool reorders;
+  /// How many times the owner's order changed the queue since the helper
+  /// started (`set_load_order`, task 526): the answer to an order says the
+  /// count too, and a desk with a lesser one is from before it. Null from an
+  /// older helper, which takes none.
+  final int? orders;
 
   /// How many sessions' runs go past the queue.
   int get bypassing => outside.whereType<LoadSessionRun>().length;
@@ -103,7 +105,10 @@ final class LoadDesk {
           final int cpus when cpus > 0 => cpus,
           _ => null,
         },
-        reorders: map['reorders'] == true,
+        orders: switch (map['orders']) {
+          final int orders => orders,
+          _ => null,
+        },
       );
     } on FormatException {
       return null;
@@ -129,7 +134,7 @@ final class LoadDesk {
           outside: outside,
           standing: standing,
           cpus: cpus,
-          reorders: reorders,
+          orders: orders,
         );
 
   /// The waiting, in the order the helper serves them.
@@ -141,7 +146,7 @@ final class LoadDesk {
   /// from one into another (`LoadBook.order`). Null at the group's edge, for
   /// a run that does not wait and from a helper that takes no order.
   LoadWaiter? neighbour(String token, {required bool up}) {
-    if (!reorders) return null;
+    if (orders == null) return null;
     final group = [...queue];
     final mine = group.where((waiter) => waiter.token == token).firstOrNull;
     if (mine == null) return null;
@@ -181,7 +186,7 @@ final class LoadDesk {
       outside: outside,
       standing: standing,
       cpus: cpus,
-      reorders: reorders,
+      orders: orders,
     );
   }
 
@@ -225,14 +230,14 @@ final class LoadDesk {
     outside: outside,
     standing: List.unmodifiable(standing.map(standingOf)),
     cpus: cpus,
-    reorders: reorders,
+    orders: orders,
   );
 
   @override
   bool operator ==(Object other) =>
       other is LoadDesk &&
       other.cpus == cpus &&
-      other.reorders == reorders &&
+      other.orders == orders &&
       other.held == held &&
       other.places == places &&
       other.share == share &&
@@ -253,7 +258,7 @@ final class LoadDesk {
     Object.hashAll(outside),
     Object.hashAll(standing),
     cpus,
-    reorders,
+    orders,
   );
 }
 

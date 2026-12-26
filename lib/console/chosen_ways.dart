@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../app/action_log.dart';
@@ -289,6 +291,34 @@ final class ChosenWays extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// What the terminal's strip sent into a session's console, by session:
+  /// whether it still waits to be typed, and the wake that asks again.
+  final _stripSends = <String, ({bool Function() waits, Timer wake})>{};
+
+  static const _stripAsks = Duration(milliseconds: 200);
+
+  /// Says a way pressed on the strip of [session] is sent, and [waits] while
+  /// its console has not typed it with its Enter: the strip takes no press
+  /// till then. A phrase pressed right after a command took its place or
+  /// went under one Enter with it (the review of task 495, finding 1).
+  void stripSent(String session, bool Function() waits) {
+    _stripSends.remove(session)?.wake.cancel();
+    if (!waits()) return;
+    _stripSends[session] = (
+      waits: waits,
+      wake: Timer.periodic(_stripAsks, (_) {
+        if (!stripSending(session)) {
+          _stripSends.remove(session)?.wake.cancel();
+          notifyListeners();
+        }
+      }),
+    );
+    notifyListeners();
+  }
+
+  /// Whether what the strip of [session] sent still waits ([stripSent]).
+  bool stripSending(String session) => _stripSends[session]?.waits() ?? false;
 
   /// The ways chosen by being put into History's prompt of a session and
   /// not sent since, by session, each with the key of its list ([of]).
