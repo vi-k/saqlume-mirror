@@ -6114,7 +6114,11 @@ void main() {
         final start = find.byKey(const Key('tracker-tab-start'));
         await settleIo(
           tester,
-          () => find.textContaining('todo.md').evaluate().isNotEmpty,
+          // The Backlog on the left looks for the file by itself, and may be
+          // the first to name it: the button is what is pressed.
+          () =>
+              start.evaluate().isNotEmpty &&
+              tester.widget<ButtonStyleButton>(start).enabled,
         );
         Directory('$project/.tracker').createSync();
         listed();

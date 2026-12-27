@@ -53,7 +53,13 @@ TabBlocks withoutTracker(TabBlocks stored, GuestUnder under) {
       waiting.remove(next);
       continue;
     }
-    final guest = waiting.removeAt(0);
+    // First the one that waits for no other: placed after it, the other
+    // still finds the place it is to stand under.
+    final guest = waiting.firstWhere(
+      (kind) => !waiting.contains(under[kind]),
+      orElse: () => waiting.first,
+    );
+    waiting.remove(guest);
     final home = homeOf(guest);
     final partner = blockPartner(guest);
     final beside = partner == null ? -1 : home.indexOf(partner);

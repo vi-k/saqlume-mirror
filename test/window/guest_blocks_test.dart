@@ -250,6 +250,20 @@ void main() {
         _files,
       ]);
     });
+
+    // The review of 2026-12-27: the pair went back to the order it is stored
+    // in once the block over it was gone.
+    test('that changed places stays so once the block over it is gone', () {
+      final swapped = bare(withGuests([_files])).carriedToTab(
+        _files,
+        PanelTab.explorer,
+        beside: _mainFiles,
+        before: true,
+      );
+      expect(swapped.guestUnder, {_files: _openFiles, _mainFiles: _files});
+      final gone = bare(tracked(swapped).carriedToLeft(_openFiles));
+      expect(gone.blocksOf(PanelTab.explorer), [_files, _mainFiles]);
+    });
   });
 
   test('places written by hand that name each other, or no block, are as '
